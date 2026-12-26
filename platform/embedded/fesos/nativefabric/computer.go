@@ -17,6 +17,7 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
 
 type sessionDisplayEndpoint interface {
@@ -105,6 +106,7 @@ type computerIO struct {
 	standardCore     bool
 	standardScanout  bool
 	misterShell      bool
+	coreV2           bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
@@ -113,6 +115,7 @@ type computerIO struct {
 	romBatch            spectrumROMBatchPlatform
 	mediaBatch          heldMediaBatchPlatform
 	liveMediaBatch      liveMediaBatchPlatform
+	coreV2MediaBatch    coreV2MediaBatchPlatform
 	inputBatch          inputBatchPlatform
 	sessionDisplayBatch sessionDisplayBatchPlatform
 	misterShellBatch    misterShellBatchPlatform
@@ -129,6 +132,10 @@ type heldMediaBatchPlatform interface {
 
 type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
+}
+
+type coreV2MediaBatchPlatform interface {
+	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 }
 
 type inputBatchPlatform interface {
@@ -165,6 +172,12 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withBatch(false, send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.mediaBatch == nil {
 		return send(c)
 	}
@@ -172,6 +185,12 @@ func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
 }
 
 func (c *computerIO) WithLiveMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withDataBatch(send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.liveMediaBatch == nil {
 		return errors.New("native fabric: live C64 media batch unavailable")
 	}
@@ -262,9 +281,10 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		(!c.standardCore && (offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset))
 	writeAllowed := offset == cg.FesDe25ComputerGpoOffset
 	if c.misterShell {
-		valid = offset&3 == 0 && offset <= cg.FesMisterShellUartOffset
+		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
-			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset
+			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
 		return 0, errors.New("native fabric: computer aperture retired or access outside contract")
@@ -286,7 +306,11 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 	}
 	c.lastTiming = computer.AccessTiming{Offset: offset, Write: write}
 	start := now()
-	if c.c64MACGeneration != 0 && (c.closing || write && !c64LiveMailboxWord(value)) {
+	liveWord := c64LiveMailboxWord(value)
+	if c.coreV2 {
+		liveWord = coreV2LiveMailboxWord(value)
+	}
+	if c.c64MACGeneration != 0 && (c.closing || write && !liveWord) {
 		return 0, errors.New("native C64: operation requires the contained computer aperture")
 	}
 	err := c.observeAperture()
@@ -349,6 +373,7 @@ type ComputerObservation struct {
 type ComputerSession struct {
 	mu      sync.Mutex
 	control *computer.Computer
+	coreV2  *computer.CoreV2
 	mister  *mistershell.Driver
 	dreamcast *dreamcastSession
 	port    *computerIO
@@ -359,6 +384,8 @@ type ComputerSession struct {
 }
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }
+
+func (s *ComputerSession) CoreV2() *computer.CoreV2 { return s.coreV2 }
 
 func (s *ComputerSession) MisterShell() *mistershell.Driver { return s.mister }
 
@@ -436,6 +463,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	standardCore := binding.program != nil && binding.program.standardCore
 	standardScanout := standardCore && binding.program.standardScanout
 	isMisterShell := binding.program != nil && binding.program.misterShell
+	isCoreV2 := binding.program != nil && binding.program.coreV2
 	maxDelta := uint64(2)
 	if standardScanout {
 		maxDelta = 3
@@ -455,7 +483,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell}}
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell, coreV2: isCoreV2}}
 	if binding.program != nil && binding.program.dreamcast {
 		if s.dreamcast, err = identifyDreamcast(s.port, m.BuildID); err != nil {
 			_, cleanup := s.Close(ctx)
@@ -501,6 +529,15 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	}
 	if isMisterShell {
 		s.mister, err = mistershell.Open(ctx, s.port, limits, m.Minor)
+	} else if isCoreV2 {
+		s.port.coreV2MediaBatch, _ = cpu.(coreV2MediaBatchPlatform)
+		var buildV2 [16]byte
+		copy(buildV2[:], build)
+		s.coreV2, err = computer.OpenCoreV2(ctx, s.port, limits, computer.CoreV2Identity{
+			Minor:        m.Minor,
+			Capabilities: runtimeadmission.DE25CoreV2Capabilities(binding.program.descriptor),
+			Build:        buildV2,
+		})
 	} else if _, secure := cpu.(InitialTapePlatform); secure && !spectrum {
 		s.control, err = computer.OpenWithInitialTape(ctx, s.port, limits, wantID, s.port.loadInitialTape)
 	} else {
@@ -536,6 +573,9 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	}
 	if s.control != nil {
 		err = s.control.Hold(ctx)
+		out.HoldAcknowledged = err == nil
+	} else if s.coreV2 != nil {
+		err = s.coreV2.Hold(ctx)
 		out.HoldAcknowledged = err == nil
 	} else if s.mister != nil {
 		err = s.mister.Quiesce(ctx)

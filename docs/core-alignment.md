@@ -36,10 +36,9 @@ of the current tree.
 1. FES allows both OSS (`oss`) and Quartus (`quartus`) as product toolchains
    (policy accepted in #1163; see
    [Quartus-built cores](design/quartus-cores.md)). On DE10-Nano, the registered
-   recipes for the ZX81 family (`fes.zx81`, `fes.zx80`, `fes.ts1000`,
-   `fes.ts1500`), PC/XT (`fes.pcxt-dos`) and `fes.pc386` select Quartus Lite
-   17.0.2 (Yosys front end for PC/XT and pc386; Quartus front end for the ZX81
-   family); every other registered DE10 recipe builds the HIP/nextpnr OSS lane,
+   recipes for the ZX81 (`fes.zx81`), PC/XT (`fes.pcxt-dos`) and `fes.pc386` select Quartus Lite
+   17.0.2 (Yosys front end for PC/XT and pc386; Quartus front end for the
+   ZX81); every other registered DE10 recipe builds the HIP/nextpnr OSS lane,
    and nextpnr builds for the Quartus-primary cores are advisory. On DE25-Nano,
    six registered recipes (`fes.menu`, `fes.zx81`, `fes.spectrum`,
    `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`) select Quartus Pro 26.3. A recipe
@@ -56,11 +55,11 @@ of the current tree.
    #277). The repository-level `sources/misteross/toolchain.lock` also pins
    Mistral `8fcc4cb4` and nextpnr `9128800f`, deliberately before nextpnr
    #172; two registered OSS locks (`fes-sg1000` and `fes-sms`) match it.
-   Eight other registered OSS locks select newer nextpnr commits: Apple II,
-   Atari ST and C64 (PAL + NTSC) pin nextpnr `5fe55f3d` (nextpnr #276, #910,
+   Eight other registered OSS locks select newer nextpnr commits: Apple II and
+   Atari ST pin nextpnr `5fe55f3d` (nextpnr #276, #910,
    #1007); Menu pins `1eecf877`; Pong pins `552ba246` (#887); RISC-V pins
-   `8f453ebc` (#945); Spectrum (48K/128K/+3/Pentagon) pins nextpnr main
-   `bd7a1c0d` (#1001); RAM Tester pins `219c260e` (nextpnr #343, the AD20
+   `8f453ebc` (#945); Spectrum (#1001) and C64 pin nextpnr main
+   `bd7a1c0d`; RAM Tester pins `219c260e` (nextpnr #343, the AD20
    forwarder's early bound and the 0 pF late bounds its read-hold gate uses); and Coleco pins
    nextpnr `bec82e36`. The ZX81 family, PC/XT and pc386
    registered DE10 recipes select their per-core `quartus.lock` (Quartus Lite
@@ -79,9 +78,9 @@ of the current tree.
    not a second product CPU. TV80/T80 is the historical selection still
    instantiated by Coleco and SMS. ZX81, SG-1000 and the Spectrum models
    select `fes_z80_nmos`. A sibling already on the first-party
-   CPU does not qualify the others. There is no newer first-party 6502 or
-   68000; `cpu6502` and `fx68k` stay until a replacement exists. Do not add a
-   third Z80.
+   CPU does not qualify the others. There is no newer first-party 6502, so
+   `cpu6502` stays. The first-party 68000 is `m68000`; Atari ST uses it
+   and new cores do too. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.
@@ -118,9 +117,8 @@ The bootstrap image installs `fes.menu` only (#919, 20 October 2026).
 Playable offerings are catalog installations through the core library, and
 `config/core-library.toml` registers them with a standing: supported
 (`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.ramtest`), experimental
-(`fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`,
-`fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.atari-st`, `fes.c64`,
-`fes.c64-ntsc`, `fes.apple2`, `fes.riscv`, `fes.pcxt-dos`, `fes.pc386`).
+(`fes.spectrum`, `fes.atari-st`, `fes.c64`,
+`fes.apple2`, `fes.riscv`, `fes.pcxt-dos`, `fes.pc386`).
 Registration is not acceptance, and no playable package is in the image. SMS
 and SG-1000 retain development recipes but are outside the first-party catalog.
 The first table below is the former nine-package image set; its evidence limits
@@ -130,19 +128,18 @@ are unchanged.
 | --- | --- | --- | --- |
 | `fes.menu` | Idle scanout. Not a game. Splash is still the product idle fallback. | Current lock: `cores/fes-menu/toolchain.lock`. | No factory-image acceptance of this bitstream. |
 | `fes.pong` 1.1.0 | ROM-less game. Settings and best rally persist. The [10 Oct kit B load](validation/2026-10-10-optimizer-video-area.md) showed the field and Stop. | `cores/fes-pong/toolchain.lock`, single-PLL gate, optimizer scaler. | That note is a bounded video/Stop check, not gameplay or image acceptance. |
-| `fes.zx81` 1.7.0 | Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.0, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
-| `fes.zx80` 0.1.0, `fes.ts1000` 0.1.0, `fes.ts1500` 0.1.0 | Experimental package-only shells of the ZX81 machine. Not in the factory image. | One shell, `fes_z80_nmos`, sync M10K, format 3. Registered lock `cores/fes-zx81/quartus.lock`; `cores/fes-zx81/toolchain.lock` is advisory. | No sealed package and no hardware acceptance. ZX80 is PAL, 4 KiB ROM, 1 KiB RAM, no NMI. TS1000 is NTSC, 8 KiB ROM, 2 KiB RAM. TS1500 is NTSC, 8 KiB ROM, 16 KiB RAM. |
+| `fes.zx81` 2.0.0 | ZX81, ZX80, TS1000 and TS1500 by setting. Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.1, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
 | `fes.coleco` 1.5.0 | Reduced ColecoVision. Native video parts are mandatory. Optional SGM. An 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge mirrored at `0x8000`, padded with `0xff`. Launcher overlay and surround through the session display. | `fes.application` 1.0, native video parts, shared display plane after the part, sync M10K, format 4. Current lock: `cores/fes-coleco/toolchain.lock`. | Still TV80. Not retail-complete. The 3 Oct note does not accept these bytes. The 1.4.0 display plane is not accepted on a kit. The BIOS and cartridge address map of 1.5.0 (archive DeanoC/fes#1120) booted the BIOS title screen and the Donkey Kong cartridge screen on kit A, as an overlay with no gameplay keys. |
 | `fes.sms` 1.4.0 | 32 KiB Master System slice. No mapper. Do not use `fes.mastersystem`. | Sync M10K, format 3. Current lock: `cores/fes-sms/toolchain.lock`. | Still TV80. Named kit audio is artifact-scoped and does not accept a shared-pin seal. |
 | `fes.sg1000` 1.4.0 | 16 KiB slice. | `fes_z80_nmos`, sync M10K, format 3, `fes.application` with two gamepad ports. Current lock: `cores/fes-sg1000/toolchain.lock`. | The earlier 1.2.0 kit audio and 1.3.0 development diagnostics do not qualify 1.4.0. |
-| `fes.spectrum` 0.6.0, `fes.spectrum128` 0.4.0, `fes.spectrum-plus3` 0.5.0, `fes.pentagon` 0.5.0 | Experimental library packages (DE10 tier 1, v1 scope); no longer in the image. Bundled Amstrad ROMs cover 48K, 128K and +3 (`docs/bundled-firmware.md`); Pentagon firmware stays user-supplied. | One shell, `fes_z80_nmos` with ULA clock stretching, session display plane, turbo tape 2.0 played from HPS DDR port 1 (`fes_media_ddr`), snapshots, +3/TR-DOS disks, sync M10K, format 3. Current lock: `cores/fes-spectrum/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`). | The [8 Nov game acceptance](validation/2026-11-08-spectrum-game-acceptance/summary.md) (#1530) passed on kit B across all four models (joysticks and 128K AY music exercised; Manic Miner key-collection remained inconclusive). Expansion remains untested on hardware; later seals need their own kit evidence. |
+| `fes.spectrum` 1.0.0 | ZX Spectrum 48K, 128K/+2, +2A/+3 and Pentagon 128 by setting. Experimental library package (DE10 tier 1, v1 scope); no longer in the image. Bundled Amstrad ROMs cover 48K, 128K and +3 (`docs/bundled-firmware.md`); Pentagon firmware stays user-supplied. | `fes.computer` 1.1, `fes_z80_nmos` with ULA clock stretching, session display plane, turbo tape 2.0 played from HPS DDR port 1 (`fes_media_ddr`), snapshots, +3/TR-DOS disks, sync M10K, format 3. Current lock: `cores/fes-spectrum/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`). | The [8 Nov game acceptance](validation/2026-11-08-spectrum-game-acceptance/summary.md) (#1530) passed on kit B with the four one-model packages and does not accept this one (joysticks and 128K AY music exercised; Manic Miner key-collection remained inconclusive). Expansion remains untested on hardware; later seals need their own kit evidence. |
 | `fes.ramtest` 1.1.0 | SDRAM and HPS DDR tester. Supported library utility using the OSS 100 MHz variant; not in the bootstrap image. | Current lock: `cores/fes-ramtest/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`). | The OSS 130 MHz package was removed; 100 MHz is the only sealed rate. No exact-image hardware acceptance. |
 | `fes.atari-st` 0.2.0 | Library standing experimental (DE10 tier 1, v1 scope); no longer in the image. GEM, mouse, writable geometry-aware disks, video parts and [8 Nov game acceptance](validation/2026-11-08-atari-st-main-package/summary.md) have passed on named artifacts. | Video parts, sync M10K, format 3. Current lock: `cores/fes-atari-st/toolchain.lock` (Yosys `a4f4f071`, nextpnr `5fe55f3d`). | Built-in Direct fallback remains; no session-display plane yet (in-play disk swap waits on #946). Borders, later demo sections, audio fidelity and release-package HIL (#1354) stay open. |
 
 | Package | Usable as | Matches | Does not match |
 | --- | --- | --- | --- |
 | `fes.riscv` 0.1.0 | Original RV32I demo. No historical machine, no audio, no user programs. | Current lock: `cores/fes-riscv/toolchain.lock`. Qualified ALU package `c6c11fcd…` (build `a7118693…`, [receipt](validation/riscv-timing-alu-2026-10-11.json)) closed 74.25 MHz. Its both-kit loads showed the scene, timer colour and Stop. | Not in the image. Those ALU loads did not test the gamepad. The [11 Oct video diagnostic](validation/2026-10-11-riscv-video-diagnostic.md) of baseline `72f3b2be…` (build `39ccdf04…`) is a static-scene and Stop check; candidate `85bf8676…` there is a video comparison only. Neither is a gamepad check. The [4 Oct kit A load](validation/2026-10-04-riscv-kit-a.md) of `e5c4bd79…` (build `55de600f…`) observed dpad-right. No seal accepts another package. |
-| `fes.c64` 0.5.0, `fes.c64-ntsc` 0.5.0 | PAL is DE10 tier 1 (v1 scope) with [7–8 Nov game acceptance](validation/2026-11-07-c64-game-acceptance/summary.md) (#1531) on package `668a640d25bfdf7b…`; `fes.c64-ntsc` (#2104) is experimental and held back from v1. Opt-in MOS8580 SID (`--sid-model 8580`, #2128) is available alongside the default 6581. | `fes.computer` 1.0, native 1541 D64, shared display plane, sync M10K, format 3, audited source closure. Current lock: `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`, nextpnr `5fe55f3d`, Mistral `8fcc4cb4`). | Native D64 stays read-only (no disk writes). `fes.c64-ntsc` and opt-in MOS8580 lack kit acceptance; release-package HIL (#1354) and whole-demo/analogue audio remain open. |
+| `fes.c64` 1.0.0 | Commodore 64 (PAL, NTSC, early NTSC, PAL-N) and 64C (PAL, NTSC) by setting. DE10 tier 1 (v1 scope); its PAL predecessor has [7–8 Nov game acceptance](validation/2026-11-07-c64-game-acceptance/summary.md) (#1531) on package `668a640d25bfdf7b…`. | `fes.computer` 1.1 with the `fes.machine.model` setting, native 1541 D64, shared display plane, sync M10K, format 3, audited source closure. Current lock: `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`, Mistral `8fcc4cb4`). | Native D64 stays read-only (no disk writes). The one core lacks kit acceptance; release-package HIL (#1354) and whole-demo/analogue audio remain open. |
 | `fes.apple2` 0.1.0 | Package-only pathfinder. A Sept 27 kit diagnostic covered linked firmware, four cards and a live disk swap. | Sync M10K, format 3. Current lock: `cores/fes-apple2/toolchain.lock`. Audited static source closure. | The Sept 27 note does not accept a shared-pin seal. Product default remains HIP. The shared-pin route reported with the lock move was exploratory and is not a recorded seal, so this pin is still open. A recorded compiler-read derive of the source closure waits on that seal. No writes. No Apple ROM. No image acceptance. |
 | `fes.pcxt-dos` 0.1.0 | DE10 tier 1 (v2 scope) IBM PC/XT FreeDOS machine ([8–10 Nov qualification](validation/2026-11-08-pcxt-qualification-reruns/summary.md), #1529). | `fes.computer` 1.1, Quartus Lite (`cores/fes-pcxt/quartus.lock`, Yosys `a4f4f071`), `design-v2` (#2097), format 2. Separate DE25 Quartus Pro recipe (#2069). | No session-display plane yet; external interface timing (#835) and physical ISA remain open. |
 | `fes.pc386` 0.1.0 | DE10 tier 1 (v2 scope; promoted 20–21 Nov with documented timing exceptions). | `fes.computer` 1.1, `fes_i386_cpu`, cycle-exact VGA + shared display plane, Quartus Lite (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`), `design-v2` (#1984 S4), format 2. | Open issues: #1494 pin timing, #2013 Ultima VI speaker pitch, #1853/#1866 Ultima VII pace; DE25 pc386/486 work is in progress. |
@@ -188,8 +185,8 @@ two display contracts.
 Compared to the repository-level pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`,
 nextpnr `9128800f`), only `fes-sg1000` and `fes-sms` match it today. The other
 registered OSS locks pin newer nextpnr commits: Menu (`1eecf877`), Pong
-(`552ba246`), RISC-V (`8f453ebc`), Apple II / Atari ST / C64 (`5fe55f3d`,
-#910/#1007), Spectrum (`bd7a1c0d`), RAM Tester (`219c260e`) and Coleco (`bec82e36`).
+(`552ba246`), RISC-V (`8f453ebc`), Apple II / Atari ST (`5fe55f3d`,
+#910/#1007), Spectrum / C64 (`bd7a1c0d`), RAM Tester (`219c260e`) and Coleco (`bec82e36`).
 Every toolchain lock pins that same Yosys. Registered DE10 ZX81-family, PC/XT
 and pc386 recipes select their `quartus.lock` (Quartus Lite 17.0.2), with
 ZX81's nextpnr lock (`1eecf877`) advisory and PC/XT's unregistered diagnostic
@@ -200,7 +197,7 @@ are shown in `config/core-recipes.toml`.
 
 | Order | Core | Current lock / recorded pin | Why this order |
 | --- | --- | --- | --- |
-| 1 | `fes.c64` | `cores/fes-c64/toolchain.lock` (nextpnr `5fe55f3d` since #1007; recorded pin `9128800f`) | The recorded CUDA package `1d599353eaef5502…` (build `6f865fddebe62184…`) predates the per-core lock layout. Supporting evidence: a HIP build of archive DeanoC/fes#749 head `8b713d5d5716f47bfbc58582957e77ade4878565` on the same commits (Yosys `5391eeb1`, Mistral `8fcc4cb4`, nextpnr `9128800f`), on Powerboat's RX 7900 XTX, package `22ecf46827b3f57b55f7b5e5187167c7177bf29dc931870721aba629639a9dbf`, build `4c90ff27c072d8fbfa81366f2bd7d9a1`, timing system 54.51/52.22, pixel 82.79/74.25, audio 215.33/12.29. The kit B HIL (archive DeanoC/fes#749) showed BASIC READY and clean video. The 6 Oct kit note does not accept the CUDA bytes. Keyboard transposition (archive DeanoC/fes#750) is unrelated. |
+| 1 | `fes.c64` | `cores/fes-c64/toolchain.lock` (nextpnr `bd7a1c0d`; recorded pin `9128800f`) | The recorded CUDA package `1d599353eaef5502…` (build `6f865fddebe62184…`) predates the per-core lock layout. Supporting evidence: a HIP build of archive DeanoC/fes#749 head `8b713d5d5716f47bfbc58582957e77ade4878565` on the same commits (Yosys `5391eeb1`, Mistral `8fcc4cb4`, nextpnr `9128800f`), on Powerboat's RX 7900 XTX, package `22ecf46827b3f57b55f7b5e5187167c7177bf29dc931870721aba629639a9dbf`, build `4c90ff27c072d8fbfa81366f2bd7d9a1`, timing system 54.51/52.22, pixel 82.79/74.25, audio 215.33/12.29. The kit B HIL (archive DeanoC/fes#749) showed BASIC READY and clean video. The 6 Oct kit note does not accept the CUDA bytes. Keyboard transposition (archive DeanoC/fes#750) is unrelated. |
 | 2 | `fes.atari-st` | `cores/fes-atari-st/toolchain.lock` (nextpnr `5fe55f3d` since #910, own cache slot) | Factory. The October kit notes do not accept a shared-pin seal. |
 | 3 | `fes.coleco` | `cores/fes-coleco/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`: current main includes #296 and #299 and retains #289, #290 and #292, own cache slot) | Factory, cart fence, native video. `toolchains/coleco-expansion.lock` moved onto the shared pin with the socket diagnostic and is not a second selected lock. |
 | 4 | `fes.apple2`, `fes.spectrum` | `cores/fes-apple2/toolchain.lock`, `cores/fes-spectrum/toolchain.lock` (Apple II on nextpnr `5fe55f3d` since #1007; Spectrum on nextpnr main `bd7a1c0d`) | Same multi-region cart support. Both files started at the shared commits. |
@@ -209,9 +206,9 @@ are shown in `config/core-recipes.toml`.
 
 The recipe `lock_path` selects each per-core file, and its producer
 authenticates that file. Pong, ZX81, RISC-V, RAM Tester and Coleco have moved
-their nextpnr pins forward under the per-pin timer tracker (#876). Apple II and
-C64 use nextpnr `5fe55f3d` for its F0/F1 boundary route-through map (#1007), and
-Atari ST followed (#910). Spectrum uses nextpnr main `bd7a1c0d`, which contains
+their nextpnr pins forward under the per-pin timer tracker (#876). Apple II
+uses nextpnr `5fe55f3d` for its F0/F1 boundary route-through map (#1007), and
+Atari ST followed (#910). Spectrum and C64 use nextpnr main `bd7a1c0d`, which contains
 #276 as merged; Coleco uses `bec82e36` and the shared Yosys `a4f4f071`. Only SMS and
 SG-1000 still share the repository-level slot.
 

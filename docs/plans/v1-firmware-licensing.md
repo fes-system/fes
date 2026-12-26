@@ -161,6 +161,5 @@ Deano answered these decisions in the PR discussion on 1 November 2026.
 
 ## Notes for #387 and #1344
 
-- The Atari ST RBF already contains FX68K under GPL-3.0-or-later. That notice belongs to the #387 RBF audit, not to firmware.
 - `fetch_atari_st_emutos.py` describes its EmuTOS test input as "GPLv2-or-later". Keep that existing label for the bundle: E1 says GPL version 2 but does not say "only", and EmuTOS-authored headers allow later versions. Do not replace the existing label with GPL-2.0-only.
 - A bundled firmware object needs a manifest: name, version, SHA-256, licence, notice text and source location. It should be a separate core-media object that the host imports and selects by default, never part of a sealed package.

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package usb
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrStall reports a USB endpoint STALL handshake.
+var ErrStall = errors.New("usb: endpoint stalled")
 
 // Speed matches USB 2.0 root/hub port speeds (and DWC2 HPRT.PRTSPD encoding).
 type Speed uint8

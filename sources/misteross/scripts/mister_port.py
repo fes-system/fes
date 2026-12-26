@@ -39,7 +39,7 @@ STANDINGS = ("tier1", "supported", "experimental", "diagnostic")
 # expression from fes/licenses.json, the source from the pin.
 TOP_FIELDS = {"version", "core_id", "project", "name", "version_label", "system", "family_id", "label",
               "description", "core_class", "standing", "upstream_repo", "mirror_branch", "credits",
-              "interfaces", "media_profile", "presentation", "licence"}
+              "interfaces", "media_profile", "presentation", "licence", "media", "firmware"}
 REQUIRED = {"version", "core_id", "project", "system", "label", "core_class", "standing", "upstream_repo",
             "interfaces", "media_profile"}
 MEDIA_FIELDS = {"extensions", "requires_media", "system_menu_label", "supports_saves", "firmware_required",
@@ -209,6 +209,15 @@ def parse_metadata(raw, *, core_id=None):
     licence = data.get("licence", {})
     if not isinstance(licence, dict) or set(licence) - {"default", "overrides"}:
         raise PortError("licence is a table of default and overrides")
+    if "media" in data or "firmware" in data:
+        try:
+            from . import core_package as format6_slots
+        except ImportError:
+            import core_package as format6_slots
+        if "media" in data:
+            format6_slots.validate_media(data["media"], PortError)
+        if "firmware" in data:
+            format6_slots.validate_firmware(data["firmware"], PortError)
     return data
 
 

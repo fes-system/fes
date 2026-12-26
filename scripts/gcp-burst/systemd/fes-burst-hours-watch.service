@@ -1,0 +1,6 @@
+[Unit]
+Description=Hold back the burst VM wake config while its month is over the limit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/lib/fes-burst-hours/burst_hours.py watch

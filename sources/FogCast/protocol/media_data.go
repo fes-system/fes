@@ -86,8 +86,8 @@ func PersistentMediaBound(p *CorePackageStatus) bool {
 }
 
 // PersistentMediaStatusValid accepts a bound persistent unit, the empty
-// fixed ATA unit reported before a library disk is loaded, or a pc386 or
-// PC/XT package whose machine record alone makes it persistent.
+// fixed ATA unit reported before a library disk is loaded, or a pc386,
+// PC/XT or family core package whose machine record alone makes it persistent.
 func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !activeComputer(p) {
 		return false
@@ -98,7 +98,8 @@ func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !ComputerAtaDiskABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
 		return false
 	}
-	if activeInterface(p, Pc386MachineInterface()) && !activeInterface(p, AtaDiskInterface()) {
+	if (activeInterface(p, Pc386MachineInterface()) || activeInterface(p, MachineModelInterface())) &&
+		!activeInterface(p, AtaDiskInterface()) {
 		return true
 	}
 	if activeInterface(p, PcxtMachineInterface()) && !activeInterface(p, AtaDiskInterface()) {
@@ -167,11 +168,11 @@ func (b LibraryMediaBinding) Valid() bool {
 		(!b.WriteProtected || PcFloppyUnit(b.Unit)) && ValidMediaGameID(b.GameID) && ValidateDigest(b.BaseMediaID) == nil
 }
 
-// AdmitsSize checks the image size against the binding's drive.
+// AdmitsSize checks the image size against the binding's drive. Which
+// machine it is, and so which of a floppy drive's formats, is not in the binding.
 func (b LibraryMediaBinding) AdmitsSize(size int64) bool {
 	if PcFloppyUnit(b.Unit) {
-		drive, ok := PcFloppyDrive(size)
-		return ok && drive == b.Unit
+		return PcFloppyUnitTakes(b.Unit, size)
 	}
 	return AdmitLibraryFloppySize(size)
 }

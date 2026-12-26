@@ -33,7 +33,13 @@ func GenerateABI(abi *pack.ABIFile) (string, error) {
 		fmt.Fprintf(&b, "`define %s_MAJOR 32'h%08x\n", name, iface.Major)
 		fmt.Fprintf(&b, "`define %s_MINOR 32'h%08x\n", name, iface.Minor)
 		fmt.Fprintf(&b, "`define %s_CAPABILITY_BIT 32'h%08x\n", name, iface.CapabilityBit)
-		fmt.Fprintf(&b, "`define %s_CAPABILITY_MASK 32'h%08x\n", name, uint32(1)<<iface.CapabilityBit)
+		if abi.Major >= 2 {
+			fmt.Fprintf(&b, "`define %s_CAPABILITY_MASK 64'h%016x\n", name, uint64(1)<<iface.CapabilityBit)
+			fmt.Fprintf(&b, "`define %s_CAPABILITY_WORD 32'h%08x\n", name, uint32(iface.CapabilityBit/16))
+			fmt.Fprintf(&b, "`define %s_CAPABILITY_WORD_MASK 16'h%04x\n", name, uint16(1)<<(iface.CapabilityBit%16))
+		} else {
+			fmt.Fprintf(&b, "`define %s_CAPABILITY_MASK 32'h%08x\n", name, uint32(1)<<iface.CapabilityBit)
+		}
 	}
 	fmt.Fprintf(&b, "\n`endif // %s\n", guard)
 	return b.String(), nil
@@ -56,7 +62,11 @@ func validateABIMacros(abi *pack.ABIFile) error {
 	}
 	for _, iface := range abi.Interfaces {
 		name := prefix + "_INTERFACE_" + verilogInterfaceName(iface.ID)
-		for _, suffix := range []string{"_MAJOR", "_MINOR", "_CAPABILITY_BIT", "_CAPABILITY_MASK"} {
+		suffixes := []string{"_MAJOR", "_MINOR", "_CAPABILITY_BIT", "_CAPABILITY_MASK"}
+		if abi.Major >= 2 {
+			suffixes = append(suffixes, "_CAPABILITY_WORD", "_CAPABILITY_WORD_MASK")
+		}
+		for _, suffix := range suffixes {
 			if err := add(name + suffix); err != nil {
 				return err
 			}

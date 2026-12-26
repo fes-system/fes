@@ -360,8 +360,9 @@ destination panel, which were removed. Captures are in the
 - **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
   Utilities) with counts, and a wall of machine tiles grouped by maker under
   headings. A tile names the machine and its game count. Only a machine with
-  a MiSTer port is badged (PORT, or +PORT beside FES models). The wall turns
-  whole pages as focus moves.
+  a MiSTer port is badged (PORT, or +PORT beside FES models). Where the words
+  don't fit, as beside the badge, the count is the number alone; it is never
+  cut short. The wall turns whole pages as focus moves.
 - **System view.** Every machine opens the same screen: the model row
   (LB/RB), a machine card with an FES or PORT badge, readiness and up to five
   facts over one Start button, the drive row, and every game for the model,

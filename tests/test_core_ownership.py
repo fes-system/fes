@@ -66,11 +66,11 @@ class OwnershipTest(unittest.TestCase):
         self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
 
     def test_board_paths_add_to_the_core(self):
-        de25 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum', board='de25-nano'))
-        de10 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum'))
-        self.assertIn('sources/misteross/boards/de25nano/spectrum', de25)
-        self.assertNotIn('sources/misteross/boards/de25nano/spectrum', de10)
-        self.assertIn('sources/misteross/cores/fes-spectrum', de25)
+        de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))
+        de10 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest'))
+        self.assertIn('sources/misteross/boards/de25nano/ramtest', de25)
+        self.assertNotIn('sources/misteross/boards/de25nano/ramtest', de10)
+        self.assertIn('sources/misteross/cores/fes-ramtest', de25)
 
     def test_unknown_core_and_escaping_paths_are_refused(self):
         recipe = recipes.recipe_for('fes.menu')
@@ -112,7 +112,7 @@ class ContractTest(unittest.TestCase):
     def test_every_interface_a_producer_declares_is_offered(self):
         # An unlisted interface reads as withdrawn and rebuilds its cores every night.
         misteross = ROOT / 'sources/misteross'
-        declared = re.compile(r"""['"](fes\.(?:capture|expansion|joystick|media|fabric|video)\.[a-z0-9.-]*[a-z0-9])['"]""")
+        declared = re.compile(r"""['"](fes\.(?:arcade|audio|capture|expansion|joystick|keyboard|media|memory|fabric|video)\.[a-z0-9.-]*[a-z0-9])['"]""")
         missing = {}
         for folder in ('scripts', 'boards', 'cores'):
             for path in (misteross / folder).rglob('*.py'):

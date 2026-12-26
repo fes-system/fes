@@ -5,16 +5,20 @@ hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
-FogCast CLI commands (a fixture:<name> argument is that fixture's path),
-and reads from the host API.  A step
+FogCast CLI commands (a fixture:<name> argument is that fixture's path, a
+game:<name> argument a file of the core's staged test game), pad buttons,
+and host API steps, which read a path or put a JSON body to it.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
 layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
-tone, which checks the machine's audio rate).
+tone, which checks the machine's audio rate).  Sound marked "required" fails
+the step when none could be recorded; otherwise a run on network capture skips
+the sound check when the package streams none.
 
-Every fes.media.*, fes.mouse.* and fes.audio.* interface the package declares must be
+Every fes.media.*, fes.mouse.*, fes.audio.* and fes.machine.* interface the package
+declares must be
 covered by a step, or named not_applicable with the reason.  Interfaces
 nobody covers are listed as pending, so a missing check is visible rather
 than silently passing.
@@ -51,7 +55,7 @@ import de25_boot_screen  # noqa: E402
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
 MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
 HID_BASE = 0x1000
-COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.")
+COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.", "fes.machine.")
 
 # USB HID keyboard usages (page 0x07).
 USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
@@ -60,6 +64,10 @@ USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
           "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "semicolon": 0x33, "comma": 0x36, "period": 0x37, "slash": 0x38,
           "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52, "leftctrl": 0xE0}
 TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equal", "/": "slash"}
+# Pad button codes of the host's input events. "coin" is the R button: the
+# MiSTer arcade cores name R as their default for Coin ("jn,...,R").
+PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
+               "coin": 112}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
 
@@ -107,24 +115,17 @@ def zx81_text(text: str) -> bytes:
     return bytes(out)
 
 
-def zx81_p(message: str, collapsed: bool = True) -> bytes:
+def zx81_p(message: str) -> bytes:
     """A program-less ZX81 .p whose saved display holds `message` on line 0.
 
     LOAD restores the display file, so the message is on screen once the
-    tape has loaded.  The file is memory 0x4009..E_LINE-1.  By default the
-    display is collapsed (the message, then 23 empty lines), as a 1 KiB ZX81
-    saves it: a full 793-byte display fills a 1 KiB machine, which then
-    refuses keys.  The 16 KiB TS1500 showed a blank screen after loading the
-    collapsed tape on Kit D25, so its tape carries the full display
-    (collapsed=False), which it loads.
+    tape has loaded.  The file is memory 0x4009..E_LINE-1.  It carries the full
+    793-byte display a 16 KiB machine saves.
     """
     d_file = 0x407D
-    if collapsed:
-        display = bytearray([0x76]) + zx81_text(message) + b"\x76" + b"\x76" * 23
-    else:
-        display = bytearray([0x76])
-        for row in range(24):
-            display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
+    display = bytearray([0x76])
+    for row in range(24):
+        display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
     vars_ = d_file + len(display)
     e_line = vars_ + 1
     sv = bytearray()
@@ -509,6 +510,7 @@ NES_FONT = {
     "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
     "B": [0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00],
     "G": [0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00],
+    "I": [0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00],
 }
 
 
@@ -735,6 +737,82 @@ def nes_region_rom(pal: bool = True) -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+MEGADRIVE_NTSC_TEXT = "SEGA NTSC PASS"
+MEGADRIVE_PAL_TEXT = "SEGA PAL PASS"
+MEGADRIVE_FAIL_TEXT = "SEGA FAIL"
+
+
+def megadrive_data_rom(pal: bool = False, size: int = 1 << 20) -> bytes:
+    """A Mega Drive cartridge that checks every word of its own data and then
+    shows one of the texts above, laid out as nes_text_rom lays out its
+    message. A game still looks right on a core that takes a few SDRAM words
+    too early; here a single wrong bit in 3 million words read shows.
+
+    The data starts at $10000: word i of 64 KiB block b is b * $3D29 + $1234 +
+    i * step, with one of four steps. Twice over, the 68000 reads each block,
+    one DMA copies it to VRAM and 1,024 DMAs of 32 words to CRAM, and every
+    word is compared (in CRAM the nine bits it keeps). The screen is black
+    meanwhile, about 15 s. The header names the region, the text the one that
+    the console reports. Assembled from 68000 source.
+    """
+    nes_tiles, rows = _nes_text_tiles([MEGADRIVE_FAIL_TEXT, MEGADRIVE_NTSC_TEXT, MEGADRIVE_PAL_TEXT])
+    # An NES tile's plane 0 row as eight 4-bit pixels, colour 1 on 0; tile 0 stays blank.
+    tiles = b"".join(bytes((line >> (7 - x) & 1) << 4 | line >> (6 - x) & 1 for x in range(0, 8, 2))
+                     for tile in range(1, 1 + max(map(max, rows))) for line in nes_tiles[16 * tile:16 * tile + 8])
+    code = bytes.fromhex(
+        "46fc2700 41f900c00004 43f900c00000"  # 0200: move #$2700,sr; lea $C00004,a0; lea $C00000,a1: VDP control, data
+        "700f c03900a10001 6708"           # 0210: moveq #15,d0; and.b $A10001,d0; beq 0222: no TMSS
+        "23f8010000a14000"                 # 021A: move.l $100,$A14000: "SEGA"
+        "45fa014a 7012 309a 51c8fffc"      # 0222: lea 036E,a2; moveq #18,d0; move (a2)+,(a0); dbra d0,0228: registers
+        "7c00 20bcc07e0000 3286"           # 022E: moveq #0,d6: no wrong bits yet; colour 63, the backdrop: black
+        "7e01 45f900010000"                # 0238: moveq #1,d7; 023A: lea $10000,a2: a pass
+        "2a0a 4845 7803 c845 d844 383b4072"  # 0240: a block: d5 = a2 >> 16; d4 = steps[d5 & 3]
+        "cafc3d29 06451234"                # 024E: mulu #$3D29,d5; add #$1234,d5: its first word
+        "264a 3605 303c7fff"               # 0256: move.l a2,a3; move d5,d3; move #32767,d0
+        "321b b741 8c41 d644 51c8fff6"     # 025E: d6 |= (a3)+ ^ d3; d3 += d4; dbra d0,025E: the 68000 reads it
+        "264a 223c93009480 287c40000080 614c"  # 026A: a DMA of 32,768 words to VRAM 0
+        "20bc00000000 3605 74ff 303c7fff 6166"  # 027A: VRAM from 0 on, compared
+        "3605 343c0eee 287cc0000080"       # 028A: move d5,d3; move #$0EEE,d2: CRAM's bits; a4: a DMA to CRAM 0
+        "223c93209400 6128"                # 0296: a DMA of 32 words
+        "7020 2080 701f 614a"              # 029E: CRAM from 0 on, compared
+        "47eb0040 300b 66e8"               # 02A6: lea 64(a3),a3; move a3,d0; bne 0296
+        + "244b b5fc" + struct.pack(">I", size).hex() + "6688"  # 02AE: move.l a3,a2; cmpa.l #size,a2; bne 0240
+        + "51cfff80 6042"                  # 02B8: dbra d7,023A; bra 0300
+        "9e37 7fff 5555 0001"              # 02BE: the steps
+        "2081 200b e288"                   # 02C6: a DMA from a3: d1 its length registers, a4 its command
+        "323c9500 1200 3081 e088"          # 02CC: registers 21 to 23: the source, in words
+        "323c9600 1200 3081 e088"
+        "323c9700 1200 3081"
+        "2f0c 309f 309f 4e75"              # 02E8: move.l a4,-(sp); move (sp)+,(a0) twice, from RAM as Sega asks; rts
+        "3211 b741 c242 8c41 d644 51c8fff4 4e75"  # 02F0: d6 |= ((a1) ^ d3) & d2; d3 += d4; dbra d0,02F0; rts
+        "7200 20bc40000000 303c3fff 2281 51c8fffc"  # 0300: clear VRAM
+        "20bc40000010 2281"                # 0312: VSRAM: no scrolling
+        "20bcc0000000 22bc0eee0000"        # 031A: CRAM: white, black
+        "20bc40200000 45fa0252"            # 0326: VRAM $20, tile 1; lea 0580,a2
+        + "303c" + struct.pack(">H", len(tiles) // 2 - 1).hex() + "329a 51c8fffc"  # 0330: the letters
+        + "45fa00c4 4a46 6612"             # 033A: lea 0400,a2; tst d6; bne 0354: wrong bits
+        "45ea0080 0839000600a10001 6704 45ea0080"  # 0342: the NTSC text, or PAL's when bit 6 of $A10001 is set
+        "20bc43800003 703f 329a 51c8fffc"  # 0354: 64 map entries: rows 14 and 15 of plane A, at $C000
+        "30bc8700 20bc8c008144 60fe"       # 0362: backdrop colour 0; 32 columns, screen on; 036C: bra 036C
+        # 036E: H40, screen off, DMA on, planes $C000 and $E000 of 32x32, sprites $F000, backdrop 63, scroll table $FC00
+        "8004 8114 8230 8300 8407 8578 8600 873f 8800 8900 8aff 8b00 8c81 8d3f 8e00 8f02 9000 9100 9200"
+    )
+    rom = bytearray(size)
+    rom[:0x100] = struct.pack(">64I", 0xFFFE00, 0x200, *[0x36C] * 62)  # stack, entry, every exception
+    rom[0x100:0x200] = b" " * 256
+    for at, field in ((0x100, b"SEGA MEGA DRIVE (C)FES  2026.DEC"), (0x120, b"FES DATA CHECK"), (0x150, b"FES DATA CHECK"),
+                      (0x180, b"GM 00000000-00"), (0x190, b"J"), (0x1F0, b"E" if pal else b"U"),
+                      (0x1A0, struct.pack(">4I", 0, size - 1, 0xFF0000, 0xFFFFFF)),
+                      (0x200, code), (0x400, struct.pack(">192H", *b"".join(rows))), (0x580, tiles)):
+        rom[at:at + len(field)] = field
+    for block in range(1, size >> 16):
+        step = (0x9E37, 0x7FFF, 0x5555, 0x0001)[block & 3]
+        struct.pack_into(">32768H", rom, block << 16,
+                         *[(block * 0x3D29 + 0x1234 + i * step) & 0xFFFF for i in range(32768)])
+    struct.pack_into(">H", rom, 0x18E, sum(struct.unpack_from(f">{(size - 0x200) // 2}H", rom, 0x200)) & 0xFFFF)
+    return bytes(rom)
+
+
 # Real NES software: Damian Yerrick's port of Artemio Urbina's 240p Test
 # Suite (GPL-2.0-or-later), an UNROM cartridge with CHR RAM. Fetched from its
 # release at test time and checked against the pinned digest; not committed.
@@ -775,7 +853,6 @@ KEY_GAP = 0.15
 
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
-    "zx81-fes-tape-ok-full.p": lambda: zx81_p("FES TAPE OK", collapsed=False),
     "zx80-fes-tape-ok.o": lambda: zx80_o("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "spectrum-fes-tape-pulses.pzx": lambda: spectrum_pzx("FES TAPE PULSES OK"),
@@ -795,6 +872,8 @@ FIXTURES = {
     "nes-240p-suite.nes": nes_240p_suite,
     "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
     "gba-fes-text.gba": lambda: gba_text_rom("FES GBA OK"),
+    "megadrive-fes-data.md": megadrive_data_rom,
+    "megadrive-fes-data-pal.md": lambda: megadrive_data_rom(pal=True),
 }
 
 
@@ -804,34 +883,6 @@ def load_spec(path: Path = SPEC) -> dict:
     spec = json.loads(path.read_text())
     if spec.get("format") != 1 or not isinstance(spec.get("cores"), dict):
         raise ValueError("unsupported conformance spec")
-    # A model that runs another core's steps names it: {"same_as": core}.  It
-    # may swap fixtures those steps use: {"same_as": core, "fixtures": {old: new}}.
-    declared = dict(spec["cores"])
-    for core, entry in declared.items():
-        if "same_as" in entry:
-            base = declared.get(entry["same_as"])
-            swap = entry.get("fixtures", {})
-            if (set(entry) - {"same_as", "fixtures"} or not isinstance(base, dict) or "same_as" in base
-                    or not isinstance(swap, dict)):
-                raise ValueError(f"{core}: same_as names one core with steps of its own, and only fixtures besides")
-            for old, new in swap.items():
-                if new not in FIXTURES:
-                    raise ValueError(f"{core}: unknown fixture {new}")
-                used = [s for s in base["steps"] if old in s.get("media", [])[1:]
-                        or f"fixture:{old}" in s.get("cli", [])]
-                if not used:
-                    raise ValueError(f"{core}: {entry['same_as']} uses no fixture {old}")
-            if not swap:
-                spec["cores"][core] = base
-                continue
-            entry = json.loads(json.dumps(base))
-            for step in entry["steps"]:
-                if "media" in step:
-                    step["media"] = [step["media"][0]] + [swap.get(a, a) for a in step["media"][1:]]
-                if "cli" in step:
-                    step["cli"] = [f"fixture:{swap[a[8:]]}" if a.startswith("fixture:") and a[8:] in swap else a
-                                   for a in step["cli"]]
-            spec["cores"][core] = entry
     for core, entry in spec["cores"].items():
         gap = entry.get("key_gap", KEY_GAP)
         if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not KEY_GAP <= gap <= 2:
@@ -852,15 +903,19 @@ def load_spec(path: Path = SPEC) -> dict:
                 names.add(name)
             elif "expect" in step:
                 raise ValueError(f"{core}: a step with an expectation needs a name")
-            actions = [k for k in ("keys", "mouse", "media", "cli", "api") if k in step]
+            actions = [k for k in ("keys", "pad", "mouse", "media", "cli", "api") if k in step]
             if len(actions) != 1:
-                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media, cli or api")
+                raise ValueError(f"{core}: each step does exactly one of keys, pad, mouse, media, cli or api")
             if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
-                raise ValueError(f"{core}: an api step reads one /api/v1/ path")
+                raise ValueError(f"{core}: an api step names one /api/v1/ path")
+            if "put" in step and ("api" not in step or not isinstance(step["put"], dict)):
+                raise ValueError(f"{core}: put is the JSON body of an api step")
             # A text: token may name a run variable ({stamp}); check it spelled
             # with a digit in each variable's place.
             for token in expand_keys([re.sub(r"\{[a-z_]+\}", "0", t) for t in step.get("keys", [])]):
                 key_tap(token)
+            if set(step.get("pad", [])) - set(PAD_BUTTONS):
+                raise ValueError(f"{core}: unknown pad button in {name}")
             if "bind" in step and "cli" not in step and "api" not in step:
                 raise ValueError(f"{core}: only a cli or api step binds values")
             media = step.get("media")
@@ -877,8 +932,10 @@ def load_spec(path: Path = SPEC) -> dict:
                                             or core not in de25_boot_screen.CHECKS):
                 raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
             audio = expect.get("audio")
-            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
-                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
+            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms", "required"}
+                                      or "min_rms" not in audio or audio.get("required", True) is not True):
+                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, "
+                                 "and only tone_hz/tolerance/required besides")
             if {"saved_tape", "saved_tapes_now"} & set(expect) and "api" not in step:
                 raise ValueError(f"{core}: saved_tape and saved_tapes_now read a tape list from an api step")
             if expect.get("saved_tapes_now"):
@@ -889,6 +946,18 @@ def load_spec(path: Path = SPEC) -> dict:
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
+
+
+def reply_field(value: object, field: str) -> str:
+    """A field of an API reply as text; "games.0.id" reaches into lists and objects.  Missing is ""."""
+    for part in field.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        elif isinstance(value, dict):
+            value = value.get(part, "")
+        else:
+            return ""
+    return str(value)
 
 
 def package_interfaces(package: Path) -> list[str]:
@@ -1151,11 +1220,11 @@ class Host:
         self.api, self.fogcast, self.out = api.rstrip("/"), fogcast, out
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def req(self, path: str, data: dict | None = None, timeout: float = 45) -> dict:
+    def req(self, path: str, data: dict | None = None, timeout: float = 45, method: str | None = None) -> dict:
         body = None if data is None else json.dumps(data).encode()
         headers = {} if data is None else {"Content-Type": "application/json"}
         try:
-            with self.opener.open(urllib.request.Request(self.api + path, data=body, headers=headers),
+            with self.opener.open(urllib.request.Request(self.api + path, data=body, headers=headers, method=method),
                                   timeout=timeout) as r:
                 raw = r.read(1 << 20)
         except urllib.error.HTTPError as e:
@@ -1177,6 +1246,15 @@ class Host:
         if mods:
             body["modifiers"] = mods
         return self.req("/api/v1/session/input/tap", body)
+
+    def press(self, button: str) -> dict:
+        for action in (1, 0):
+            reply = self.req("/api/v1/session/input/event", {"event": {
+                "Player": 0, "Device": 1, "Kind": 1, "Action": action, "Code": PAD_BUTTONS[button], "Value": 0}})
+            if "error" in reply:
+                break
+            time.sleep(0.2)
+        return reply
 
     def cli(self, *args: str) -> tuple[int, dict, str]:
         # A media change can outlive its reply (the host finishes it under its
@@ -1389,7 +1467,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         kit: str | None = None, recorder=AudioRecorder, package_id: str = "",
         not_applicable: dict | None = None, key_gap: float = KEY_GAP,
         skip_hdmi_audio: bool = False, audio_url: str | None = None,
-        network_recorder=NetworkAudioRecorder) -> dict:
+        network_recorder=NetworkAudioRecorder, games: Path | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -1426,6 +1504,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         recorder_started = False
         cleanup_incomplete = False
         if "audio" in expect:
+            may_skip = skip_hdmi_audio and not expect["audio"].get("required")
             if audio_url:
                 try:
                     evidence = out / f"audio-{index:02d}-{name}"
@@ -1433,7 +1512,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     rec = network_recorder(evidence, audio_url)
                     rec.start()
                     source = (getattr(rec, "source", "") or "").strip().lower()
-                    if source == "silence" and skip_hdmi_audio:
+                    if source == "silence" and may_skip:
                         try:
                             rec.stop(allow_empty=True)
                         except (AudioError, OSError, ValueError, wave.Error) as stop_exc:
@@ -1456,13 +1535,13 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     if cleanup_incomplete:
                         ok = False
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
-                    elif skip_hdmi_audio:
+                    elif may_skip:
                         report["skipped_hdmi_audio"] = True
                         detail.append(f"skipped_hdmi_audio (network audio unavailable: {exc})")
                     else:
                         ok = False
                         detail.append(f"network audio capture did not start: {exc}")
-            elif skip_hdmi_audio:
+            elif may_skip:
                 report["skipped_hdmi_audio"] = True
                 detail.append("skipped_hdmi_audio")
             else:
@@ -1481,6 +1560,8 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
                     else:
                         detail.append(f"audio capture did not start: {exc}")
+        # The step's own action sets ok next; sound that was not recorded still fails it.
+        recording = ok
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
@@ -1496,6 +1577,16 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                             break
                         time.sleep(key_gap)
                     detail.append("keys " + " ".join(step["keys"]))
+                elif "pad" in step:
+                    ok = bool(session_id)
+                    for button in step["pad"] if ok else []:
+                        reply = host.press(button)
+                        if "error" in reply:
+                            ok = False
+                            detail.append(f"{button}: {reply}")
+                            break
+                        time.sleep(0.5)
+                    detail.append("pad " + " ".join(step["pad"]) + ("" if session_id else ": no input session"))
                 elif "mouse" in step:
                     dx, dy, buttons = step["mouse"]
                     rc, _, text = host.cli("mouse", str(dx), str(dy), str(buttons))
@@ -1517,10 +1608,14 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     detail.append(f"{' '.join(args[:1] + [Path(a).name for a in args[1:]])} rc={rc} {text[:160]}")
                 elif "api" in step:
                     path = step["api"].format(**variables)
-                    value = host.req(path)
+                    if "put" in step:
+                        body = {k: v.format(**variables) if isinstance(v, str) else v for k, v in step["put"].items()}
+                        value = host.req(path, body, method="PUT")
+                    else:
+                        value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
-                        bound = str(value.get(field, "")) if ok else ""
+                        bound = reply_field(value, field) if ok else ""
                         if var == "expected_media_id":
                             # core-media-select uses "none" for an empty current
                             # selection; keep this exception scoped to its expected-ID bind.
@@ -1542,7 +1637,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         variables[expect["saved_tape"]] = new[-1] if new else ""
                         ok = ok and bool(new)
                         detail.append(f"saved tapes {len(saved)}, new {len(new)}")
-                    detail.append(f"GET {path} {json.dumps(value)[:160]}")
+                    detail.append(f"{'PUT' if 'put' in step else 'GET'} {path} {json.dumps(value)[:160]}")
                 else:
                     args = []
                     for arg in step["cli"]:
@@ -1556,6 +1651,8 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                                 text = stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr)
                                 raise FixtureError(f"fixture {fixture.name} not built: {exc} {text[-300:]}") from exc
                             args.append(str(fixture))
+                        elif arg.startswith("game:"):
+                            args.append(str((games or Path()) / arg[len("game:"):]))
                         else:
                             args.append(arg.format(**variables))
                     rc, value, text = host.cli(*args)
@@ -1629,6 +1726,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         except (AudioError, OSError, ValueError, wave.Error) as exc:
                             ok = False
                             detail.append(f"audio capture failed: {exc}")
+        ok = ok and recording
         if not cleanup_incomplete:
             previous = after if grabbed else previous
         if step.get("name"):
@@ -1656,6 +1754,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="skip HDMI audio capture checks when running with network frame capture")
     parser.add_argument("--audio-url", default="",
                         help="streaming WAV URL (e.g. /api/v1/session/audio/stream?format=wav) for network audio checks")
+    parser.add_argument("--games", type=Path, help="the core's staged test game (de25_hil_games.py), for game: arguments")
     args = parser.parse_args(argv)
     entry = load_spec(args.spec)["cores"].get(args.core)
     if not entry:
@@ -1666,7 +1765,7 @@ def main(argv: list[str] | None = None) -> int:
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
                  key_gap=entry.get("key_gap", KEY_GAP),
                  skip_hdmi_audio=args.skip_hdmi_audio,
-                 audio_url=args.audio_url or None)
+                 audio_url=args.audio_url or None, games=args.games)
     if entry.get("no_media_video"):
         # The smoke's core_video check (a picture with no media) is not
         # applicable, for the stated reason.

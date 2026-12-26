@@ -668,12 +668,17 @@ func (a *App) releasePlayHIDLocked() {
 	a.queuePlayHIDLocked(events)
 }
 
-func hardwareRoomWord(kind InputKind) string {
-	if kind == InputKeyboard {
+// hardwareRoomWord names the control that opens a running machine's controls.
+func hardwareRoomWord(session SessionSnapshot, kind InputKind) string {
+	switch {
+	case kind == InputKeyboard:
 		return "Home or F12"
-	}
-	if kind == InputMouse {
+	case kind == InputMouse:
 		return "Home"
+	case session.KeypadSelect:
+		return "GUIDE"
+	case session.SelectHold && !session.ControlsOpen:
+		return "hold SELECT"
 	}
 	return "SELECT"
 }
@@ -692,7 +697,7 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 		return
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
-	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Affinity)))
+	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Session, snap.Affinity)))
 }
 
 func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {

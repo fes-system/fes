@@ -2,8 +2,11 @@ package protocol
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func TestPcFloppyDrivesAndSizes(t *testing.T) {
@@ -17,14 +20,70 @@ func TestPcFloppyDrivesAndSizes(t *testing.T) {
 			t.Fatal("admitted", size)
 		}
 	}
-	if m := PcFloppySizeError(PcFloppyUnitA, 1228800).Message; !strings.Contains(m, "put it in B:") {
+	if m := PcFloppySizeError(PcFloppyUnitA, 1228800, false).Message; !strings.Contains(m, "put it in B:") {
 		t.Fatal(m)
 	}
-	if m := PcFloppySizeError(PcFloppyUnitB, 1474560).Message; !strings.Contains(m, "put it in A:") {
+	if m := PcFloppySizeError(PcFloppyUnitB, 1474560, false).Message; !strings.Contains(m, "put it in A:") {
 		t.Fatal(m)
 	}
-	if m := PcFloppySizeError(PcFloppyUnitA, 2949120).Message; !strings.Contains(m, "2.88M") {
+	if m := PcFloppySizeError(PcFloppyUnitA, 2949120, false).Message; !strings.Contains(m, "2.88M") {
 		t.Fatal(m)
+	}
+}
+
+// A machine that declares fes.media.pc-floppy-adf reads an ADF in both drives
+// and no PC disk; a PC machine reads no ADF.
+func TestPcFloppyAdf(t *testing.T) {
+	pc := corepackage.Descriptor{ABI: corepackage.Contract{ID: ComputerABIID, Major: 1, Minor: 1}, Interfaces: []corepackage.Interface{
+		{ID: PcFloppyInterface().ID, Major: 1, Required: true}, {ID: AtaDiskInterface().ID, Major: 1, Required: true}}}
+	amiga := pc
+	amiga.Interfaces = append(slices.Clone(pc.Interfaces), corepackage.Interface{ID: PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	if DeclaresPcFloppyAdf(pc) || !DeclaresPcFloppyAdf(amiga) {
+		t.Fatal("declaration")
+	}
+	for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
+		if !PcFloppyDriveReads(unit, AdfBytes, true) || PcFloppyDriveReads(unit, AdfBytes, false) ||
+			PcFloppyDriveReads(unit, 737280, true) || PcFloppyDriveReads(unit, AdfBytes-512, true) {
+			t.Fatal("unit", unit)
+		}
+		if !(StagedFloppy{Unit: unit, SHA256: strings.Repeat("a", 64), Size: AdfBytes}).Valid() {
+			t.Fatal("staged", unit)
+		}
+	}
+	if PcFloppyDriveReads(0, AdfBytes, true) || PcFloppyDriveReads(3, AdfBytes, true) || !AdmitPcFloppySize(AdfBytes) {
+		t.Fatal("units and sizes")
+	}
+	if !AdmitPcFloppyName("Workbench.ADF", true) || AdmitPcFloppyName("boot.img", true) || AdmitPcFloppyName("Workbench.adf", false) {
+		t.Fatal("names")
+	}
+	if PcFloppyDriveName(PcFloppyUnitA, true) != "DF0:" || PcFloppyDriveName(PcFloppyUnitB, true) != "DF1:" {
+		t.Fatal("drive names")
+	}
+	if m := PcFloppySizeError(PcFloppyUnitA, 737280, true).Message; !strings.Contains(m, "901120") {
+		t.Fatal(m)
+	}
+	drives := 0
+	for _, capability := range DeclaredCoreMediaCapabilities(amiga) {
+		if capability.Role != FloppyRole {
+			continue
+		}
+		drives++
+		if capability.Format != "adf" || capability.MinBytes != AdfBytes || capability.MaxBytes != AdfBytes || !slices.Equal(capability.Extensions, []string{".adf"}) {
+			t.Fatal(capability)
+		}
+	}
+	if drives != 2 {
+		t.Fatal(drives)
+	}
+	no := false
+	unit := MediaUnitStatus{Unit: PcFloppyUnitB, Interface: PcFloppyInterface(), MinBytes: uint32(AdfBytes),
+		MaxBytes: uint32(AdfBytes), ChunkBytes: 512, State: MediaUnitEmpty, Saveable: &no}
+	if !unit.Valid() || !PcFloppyUnitAdf(unit) {
+		t.Fatal(unit)
+	}
+	unit.MinBytes = uint32(PcFloppyMinBytes)
+	if unit.Valid() || PcFloppyUnitAdf(unit) {
+		t.Fatal("half an ADF range accepted")
 	}
 }
 

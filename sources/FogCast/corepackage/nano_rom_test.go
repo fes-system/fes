@@ -134,7 +134,7 @@ func TestNanoHeldROMRejectsWrongSourcesAndBitstreamStaging(t *testing.T) {
 // A mailbox-upload package retains its source the same way: the receipt binds
 // the source digest to the unchanged payload, at any size the format allows.
 func TestNanoFirmwareUploadRetainsSourceAndUnchangedFPGA(t *testing.T) {
-	for _, size := range []int{16384, 32768, 196608} {
+	for _, size := range []int{16384, 32768, 196608, 524288, MaxUploadROMSize} {
 		a, _, payload := nanoFixture(t, fmt.Sprintf("valid-nano-upload-%d", size))
 		d := a.Inspection().Descriptor
 		image := bytes.Repeat([]byte{0x5a}, size)

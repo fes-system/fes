@@ -110,7 +110,7 @@ marked as path-specific are not requirements of the other lane.
 
 | Boundary | Current accommodation and ownership |
 | --- | --- |
-| Toolchain selection | Apple II and C64 use nextpnr `5fe55f3d` (#276), Spectrum uses nextpnr main `bd7a1c0d` (#276 merged), and Coleco v2 pins nextpnr `bec82e36` (#296, #299; retains #289, #290 and #292); every lock pins Yosys `a4f4f071`. Each validates its matching F0/F1 boundary `$ROUTETHRU` map. The Coleco development shell uses the repository-level nextpnr `9128800f` and its C/D map. SMS and SG-1000 match the repository-level pins (Yosys `a4f4f071`, nextpnr `9128800f`, Mistral `8fcc4cb4`). Quartus needs neither lock. |
+| Toolchain selection | Apple II uses nextpnr `5fe55f3d` (#276), Spectrum and C64 use nextpnr main `bd7a1c0d` (#276 merged), and Coleco v2 pins nextpnr `bec82e36` (#296, #299; retains #289, #290 and #292); every lock pins Yosys `a4f4f071`. Each validates its matching F0/F1 boundary `$ROUTETHRU` map. The Coleco development shell uses the repository-level nextpnr `9128800f` and its C/D map. SMS and SG-1000 match the repository-level pins (Yosys `a4f4f071`, nextpnr `9128800f`, Mistral `8fcc4cb4`). Quartus needs neither lock. |
 | Verilog/VHDL frontend | OSS uses Verilog TV80/T80pa with `TV80_REFRESH=1`; Quartus may retain its VHDL T80pa path. This is an OSS frontend choice, not a nextpnr gap. |
 | Machine RAM | Both lanes use registered-address RAM semantics. OSS selects `coleco_dpram` with registered `ram_style="m10k_tdp"`; Quartus uses `altsyncram`. Default simulation alone keeps asynchronous reads. |
 | Registered media bridge | Both lanes prime the mailbox result, delay the cartridge write address, flush the final byte, and re-arm on `media_ready` falling or reset rising. This is required by the registered memory schedule in both lanes. |
@@ -445,8 +445,9 @@ expansion socket as the machine and expansion simulations.
 `make sim-fes-zx81-openrom` builds the generated C++ model and support code
 with `OPT_FAST=-O3 OPT_GLOBAL=-O3`. Verilator's own `-O3` controls model
 generation; the separate Make flags select the C++ optimization. The
-`build/sim/fes-zx81-openrom-cxx-o3-{1,0,ts1000}` directories separate these
-objects from earlier size-optimized builds. The target retains all three full
+`build/sim/fes-zx81-openrom-cxx-o3` directory separates these objects from
+earlier size-optimized builds. The model is an input of the machine, so one
+build runs the 1 KiB, 16 KiB and TS1000 machines. The target retains all three full
 machine checks and both starter-tape loads when those tapes are available.
 It takes over an hour, so it is not part of `make sim-fes-zx81`: CI runs it when
 a ZX81 change lands on main (`scripts/long_simulations.py`).
@@ -489,9 +490,9 @@ The existing BASIC and expansion simulations remain part of `make sim-fes-zx81`.
 
 ## FES ZX81 Quartus package
 
-`make build-fes-zx81-quartus MODEL=zx81|zx80|ts1000|ts1500` runs
+`make build-fes-zx81-quartus` runs
 `scripts/build_fes_zx81_quartus.py`, the Quartus Prime Lite 17.0.2 producer for
-the ZX81 family (design and decisions D1-D6: archive DeanoC/fes#1873). It
+the ZX81 (design and decisions D1-D6: archive DeanoC/fes#1873). It
 authenticates `quartus_sh` against `cores/fes-zx81/quartus.lock` and Quartus's
 own front end reads the RTL; no Yosys or nextpnr is involved. The board shell is
 the same `cores/fes-zx81/rtl/top.v` (`QUARTUS=1`: HPS I2C at
@@ -525,12 +526,9 @@ live separately under `build/zx81-bus-validation-cart/<recipe-sha>/` and survive
 diagnostic cleanup.
 
 `make build-fes-zx81` is the Yosys/nextpnr-mistral recipe for the same
-`fes.zx81` 1.7.0 package. `make build-fes-zx80`, `make build-fes-ts1000` and
-`make build-fes-ts1500` pass `--model` to that producer for the experimental
-package-only shells. They share `cores/fes-zx81/toolchain.lock`. The producer authenticates that lock.
+`fes.zx81` 2.0.0 package. The producer authenticates `cores/fes-zx81/toolchain.lock`.
 `make build-fes-zx81` writes `build/fes-zx81-oss/build-inputs.json` before synthesis.
-The sibling models write `build/fes-zx80-oss`, `build/fes-ts1000-oss` and
-`build/fes-ts1500-oss`. Each build embeds that
+The build embeds that
 record's 128-bit id as `BUILD_ID`. Synthesis is `synth_intel_alm` with
 M10K allowed and MLAB forbidden. The only DSP cells are exactly three unsigned
 `MISTRAL_MUL9X9` display-plane products; wider multipliers are forbidden. The issue-236 candidate profile uses setup-relative private LUT input assignment
@@ -890,12 +888,11 @@ video result or hardware-support claim.
 
 ## FES ZX Spectrum
 
-`cores/fes-spectrum` builds four described cores from one shell on the
-`fes.computer` 1.0 mailbox: `fes.spectrum` 0.6.0 (48K), `fes.spectrum128`
-0.4.0 (128K/+2), `fes.spectrum-plus3` 0.5.0 (+2A/+3 with its uPD765A disk
-drive) and `fes.pentagon` 0.5.0 (Pentagon 128 with a Beta 128 TR-DOS drive).
-Each loads tapes in turbo, about three times faster. The `SPECTRUM_MODEL_*` define selects the
-model; [its README](../../cores/fes-spectrum/README.md) lists each model's
+`cores/fes-spectrum` builds one described core, `fes.spectrum` 1.0.0, on the
+`fes.computer` 1.1 mailbox. It is the 48K, the 128K/+2, the +2A/+3 with its
+uPD765A disk drive and the Pentagon 128 with a Beta 128 TR-DOS drive, and loads
+tapes in turbo, about three times faster. `fes_machine_model` holds the model
+setting while the machine is in reset; [its README](../../cores/fes-spectrum/README.md) lists each model's
 memory map, timing and firmware. The machine runs `fes_z80_nmos` on clock
 enables from `spectrum_ula.sv`, which owns the model's T-state rate, frame
 interrupt, contention, screen fetch, floating bus and rendering. Contention
@@ -907,26 +904,24 @@ kind and T state for this; it exposes no other new state.
 The ULA renders each 8-pixel chunk (bitmap byte, ink, paper) in the system
 domain into one of three 320x240 frame banks; `spectrum_video.v` shows the
 newest complete bank 3x3 in 720p60 through the shared session-display plane.
-The 128K-class models add
+The 128K-class models use
 paged 128 KiB RAM and the `zonx_ay` AY-3-8912. The timing model matches Fuse
 1.6.0: the Fuse Z80 core tests' contention points, model boot traces and
 fetch-point race sweeps are recorded in the README; they are simulations.
 
-Firmware is 16, 32 or 64 blank synchronous 1024x10 M10K lanes (column 5 rows
-32-55 and 73-80, column 14 rows 32-63) on the live system clock, with reads
+Firmware is 160 blank synchronous 1024x10 M10K lanes (`FIRMWARE_LANES` in the
+producer; columns 5, 14 and 26) holding every model's ROMs, on the live system clock, with reads
 enabled and active-low writes disabled. The lane selector is registered with
 the M10K read address and the final data register supplies stage two. The
-ROM-map producer requires `CFG_ASYNC_READ=0`, and every lane of the model must
+ROM-map producer requires `CFG_ASYNC_READ=0`, and every lane must
 share a live `CLK1`, hold `B1EN` and active-low `A1EN` high, and keep clears
-inactive without secondary-clock or byte-enable connections; no lane beyond
-the model's may exist. The optional `sim-fes-spectrum-rom` target exercises
+inactive without secondary-clock or byte-enable connections; no other lane
+may exist. The optional `sim-fes-spectrum-rom` target exercises
 the production branch with the selected Yosys `mem_sim.v`.
 
-`make build-fes-spectrum` and its model siblings (`scripts/build_fes_spectrum_oss.py
---model`, `cores/fes-spectrum/toolchain.lock`, `make toolchain-fes-spectrum`)
-are the format-3 seals. Each model has its own FES recipe row; the shared
-producer names the core it builds in its record, so each P&R recipe digest
-enters that core's identity. Synthesis must keep exact block counts, three
+`make build-fes-spectrum` (`scripts/build_fes_spectrum_oss.py`,
+`cores/fes-spectrum/toolchain.lock`, `make toolchain-fes-spectrum`) is the
+format-3 seal. Synthesis must keep exact block counts, three
 unsigned display-plane DSP products and the read-only plane DDR port, and the
 52.224, 74.25 and 12.288 MHz domains must pass. The shell reserves the one
 `FES_RESERVED_RECT` region from `scripts/spectrum_slots.py`

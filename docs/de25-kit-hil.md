@@ -97,8 +97,9 @@ kit argument, use the runner that matches the kit you claimed.
 Every DE25 run (interactive, agent, or script) MUST claim through
 [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
 (Powerboat copy `~/lander-hilq/de25_pool.py`) with `--wait --run` — for
-example `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`
-(with optional `--wait-timeout` or `--kit <SHORT|SERIAL>`) — to join the
+example `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`
+(with optional `--wait-timeout`; `--kit` only
+[when the test needs that kit](ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)) — to join the
 file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Waiters are served in FIFO ticket
 order. Hand-rolling `flock` on `~/kit-status/de25-<SERIAL>-STATUS.lock` /
@@ -143,7 +144,11 @@ capture). A preflight exit (rc=3) that never claimed or mutated the kit (no
 `state.json`, or `claimed` and `mutated` not true) is unmutated and is also
 FREE. A kit the job changed without a verified restore stays `RESTORE_INCOMPLETE`.
 
-[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Pass `--run-dir <dir>` (alias of `--evidence`, or set `DE25_RUN_DIR=<dir>`) so the pool binds restore evidence explicitly to the job: `de25_pool.py --needs-video no --wait --run -- python3 scripts/powerboat/de25-pcp5-quake-run.py --run-dir <dir> ...`.
+A job script of your own checks `DE25_POOL_HELD`, `DE25_SERIAL` and
+`DE25_CLAIM_TOKEN` before its first connection, and exits 3 when one is missing.
+Then a trial start on the host cannot reach a kit.
+
+[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Pass `--run-dir <dir>` (alias of `--evidence`, or set `DE25_RUN_DIR=<dir>`) so the pool binds restore evidence explicitly to the job: `de25_pool.py --needs-video no --joined-kits --wait --run -- python3 scripts/powerboat/de25-pcp5-quake-run.py --run-dir <dir> ...`. `--joined-kits` also allows the kits that [joined the pool by themselves](ops/kit-provisioning.md); the runner reads such a kit's identity from the record in `DE25_RESTORE_BASELINE`.
 
 ## Run and capture
 
@@ -173,12 +178,12 @@ the sealer on that same directory, and that retry still runs.
 - A core is directly targeted only when its own core directory
   (`sources/misteross/cores/fes-<name>/` or that core's
   `boards/de25nano/<name>/` tree) or its own registered producer script
-  changes. A producer shared by a family (the ZX81 script also builds ZX80,
-  TS1000 and TS1500) targets the family's primary recipe, not every member.
+  changes. A producer shared by a family (the Spectrum script also builds the 128K,
+  +3 and Pentagon) targets the family's primary recipe, not every member.
 - One model per targeted core. The producer's first model is the default.
   A changed path whose name contains the model (`128`, `nativepal`) builds
   that model instead. An explicit selection can still be written
-  `fes.spectrum@128`.
+  `fes.pc386@486sx`.
 - Shared and fail-safe paths do not cascade. `core:ALL`, `core:de25-ALL`,
   `UNRECOGNISED`, shared RTL, scanout, board files (`machine/board.py`), and
   build helpers map to nothing while a direct core is present. With no direct
@@ -207,13 +212,13 @@ selection, or firmware generator moved, or that the merge base does not have.
 When no package input moved (a runtime, software or image change), it builds
 MENU so the kit still runs an exact-head package. There is no PR cap.
 
-A producer with models (Spectrum `48`/`128`/`plus3`/`pentagon`/`native48`,
-Atari ST `520st`, C64 `pal`/`nativepal`) offers them as its `--model` choices.
+A producer with models (Spectrum `spectrum`/`native48`,
+Atari ST `520st`, C64 `c64`) offers them as its `--model` choices.
 Each model is its own package with its own BUILD_ID. On the nightly plan, all
 models of one recipe share one source closure, so a source change cannot be
 attributed to a single model: the identities decide, and every model whose
 identity moved is built. A PR seal does not do that. An explicit selection can
-still name one model as `fes.spectrum@128`.
+still name one model as `fes.pc386@486sx`.
 
 Each producer is judged by its `build-summary.json` (exact head revision,
 package candidate, timing admitted, planned model) and one exported `.fcore`,
@@ -275,6 +280,21 @@ It verifies the reader has only read-only VGA and PCM mappings and no setup
 descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
+
+Several MiSTer ports show and play nothing without a game: the Neo Geo,
+PlayStation, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time Pilot and
+Arkanoid boards. Their conformance steps play one from this host's own files,
+named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
+name other folders). An arcade game's MRA file comes from the port's fork at a
+fixed commit. The runner copies the game to a library that goes when the run
+ends, and does not start when a file is missing. The steps start the game, with
+coins where it needs them, and fail on a black or still picture, on silence,
+and when no sound could be recorded.
+
+The Mega Drive first runs two cartridges that the steps make themselves, one for
+each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compare
+every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM
+words too early fails there, although a game on it can look and sound right.
 
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its

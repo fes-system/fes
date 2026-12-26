@@ -855,6 +855,74 @@ void store_and_unary_directed() {
         b.snapshot();
     }
 }
+
+void radix4_div_sqrt_directed() {
+    // Exercise FDIV/FDIVR/FDIVP/FSQRT across all 3 PC precisions (00=24b, 10=53b, 11=64b)
+    // and all 4 rounding modes, plus special values and odd/even remaining counts.
+    constexpr uint16_t pc_cws[3] = {0x007fu, 0x027fu, 0x037fu};
+    const char *pc_names[3] = {"pc24", "pc53", "pc64"};
+    for (int p = 0; p < 3; ++p) {
+        for (uint16_t rc = 0; rc < 4; ++rc) {
+            const uint16_t cw = static_cast<uint16_t>(pc_cws[p] | (rc << 10));
+            Bus b(std::string("r4-div-") + pc_names[p] + "-rc" + std::to_string(rc));
+            b.issue({0x12d, 4, cw}); b.drain();
+            // 1.0 / 3.0, 7.0 / 22.0, 355.0 / 113.0, FDIVR, FDIVP, FSQRT(2), FSQRT(3)
+            b.issue(fld(0x40400000u)); // 3.0
+            b.issue(fld(0x3f800000u)); // 1.0
+            b.issue(div_st1);          // 1/3
+            b.issue(fld(0x41b00000u)); // 22.0
+            b.issue(fld(0x40e00000u)); // 7.0
+            b.issue({0x4f1});          // FDIVR ST(1), ST
+            b.issue(fld(0x42e20000u)); // 113.0
+            b.issue(fld(0x43b18000u)); // 355.0
+            b.issue({0x6f9});          // FDIVRP ST(1), ST
+            b.issue(fld(0x40000000u)); // 2.0
+            b.issue({0x1fa});          // FSQRT
+            b.issue(fld(0x40400000u)); // 3.0
+            b.issue({0x1fa});          // FSQRT
+            b.issue(fnstsw);
+            b.snapshot();
+        }
+    }
+    // Check PC=11 FDIV cycle latency (should be ~2x faster than 1-bit restoring ~75 cyc).
+    {
+        Bus b("r4-div-latency");
+        b.issue({0x12d, 4, 0x037fu}); b.drain();
+        b.issue(fld(0x40e00000u)); // 7.0
+        b.issue(fld(0x40400000u)); // 3.0
+        b.drain();
+        const uint64_t t0 = b.cycle;
+        b.issue(div_st1);
+        b.drain();
+        const uint64_t lat = b.cycle - t0;
+#if QUEUE_DEPTH > 0
+        if (lat > 52) {
+            throw std::runtime_error("radix-4 PC=11 FDIV latency too high: " + std::to_string(lat));
+        }
+#endif
+        b.snapshot();
+    }
+    // Boundary numerators (exact powers, 1-ULP apart, a<b, a==b, a>b, subnormal/zero/inf/nan)
+    {
+        Bus b("r4-div-edges");
+        b.issue({0x12d, 4, 0x037fu}); b.drain();
+        constexpr std::array<uint32_t, 8> vals = {
+            0x3f800000u, 0x3f800001u, 0x3fffffffu, 0x40000000u,
+            0x00000001u, 0x7f7fffffu, 0x7f800000u, 0x00000000u,
+        };
+        for (size_t i = 0; i < vals.size(); ++i) {
+            b.issue(fld(vals[(i + 1) % vals.size()]));
+            b.issue(fld(vals[i]));
+            b.issue(div_st1);
+            b.issue(fstp);
+            b.issue(fstp);
+        }
+        b.issue(fld(0x00000001u)); b.issue({0x1fa}); b.issue(fstp);
+        b.issue(fld(0x7f7fffffu)); b.issue({0x1fa}); b.issue(fstp);
+        b.issue(fnstsw);
+        b.snapshot();
+    }
+}
 }
 
 int main(int argc, char **argv) {
@@ -867,6 +935,7 @@ int main(int argc, char **argv) {
         exceptions();
         overlap_directed();
         store_and_unary_directed();
+        radix4_div_sqrt_directed();
         for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());

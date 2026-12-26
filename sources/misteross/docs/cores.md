@@ -37,21 +37,13 @@ nothing by itself.
 | --- | --- | --- | --- | --- | --- |
 | `fes.menu` | `cores/fes-menu` | `fes.application` with menu display and HPS DDR | `cores/fes-menu/toolchain.lock` | `make build-fes-menu-package` | bootstrap image; idle display, not playable |
 | `fes.pong` | `cores/fes-pong` | `fes.simple-game` | `cores/fes-pong/toolchain.lock` | `make build-fes-pong` | supported |
-| `fes.zx81` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-zx81` | supported |
-| `fes.zx80` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-zx80` | experimental; PAL, 4 KiB ROM, 1 KiB RAM, no NMI |
-| `fes.ts1000` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-ts1000` | experimental; NTSC, 8 KiB ROM, 2 KiB RAM |
-| `fes.ts1500` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-ts1500` | experimental; NTSC, 8 KiB ROM, 16 KiB RAM |
+| `fes.zx81` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-zx81` | supported; ZX81, ZX80, TS1000 and TS1500 by setting |
 | `fes.coleco` | `cores/fes-coleco` | `fes.application` with session display and HPS DDR | `cores/fes-coleco/toolchain.lock` | `make build-fes-coleco-native-video` (FES selects the native variant) | supported; optional Coleco bus 2.0 and mandatory linked native video; Direct and Scanlines parts ship alongside |
 | `fes.sms` | `cores/fes-sms` | `fes.simple-computer` | `cores/fes-sms/toolchain.lock` | `make build-fes-sms` | outside first-party catalog |
 | `fes.sg1000` | `cores/fes-sg1000` | `fes.application` | `cores/fes-sg1000/toolchain.lock` | `make build-fes-sg1000` | outside first-party catalog |
 | `fes.apple2` | `cores/fes-apple2` | `fes.computer` | `cores/fes-apple2/toolchain.lock` | `make build-fes-apple2` (HIP default; shared-pin seal still open) | experimental; per-slot cards via `scripts/build_apple2_slot_card.py` |
-| `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` (shared-pin CUDA seal recorded) | experimental; cartridge cards via `scripts/build_c64_slot_card.py` |
-| `fes.c64-ntsc` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64-ntsc` | experimental; standard NTSC 6567R8 |
-| `fes.c64-pal-n` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | parent `make core-dev CORE_DEV_ARGS='prepare --core fes.c64-pal-n --output out/core-dev/c64-pal-n-001'` | experimental; Drean 6572 PAL-N, MOS6581 |
-| `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; four edge sockets |
-| `fes.spectrum128` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum128` | experimental; four edge sockets |
-| `fes.spectrum-plus3` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum-plus3` | experimental; four edge sockets |
-| `fes.pentagon` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-pentagon` | experimental; four edge sockets |
+| `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
+| `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
 | `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
 | `fes.riscv` | `cores/fes-riscv` | `fes.application` with `fes.gamepad` | `cores/fes-riscv/toolchain.lock` | `make build-fes-riscv` | experimental; original RV32I CPU from `cores/fes-common/rtl/riscv` |
@@ -242,6 +234,14 @@ lists the memory map, firmware and seal. Firmware is assembled by
 `cores/fes-riscv/firmware/assemble.py`; regenerate the lane images after
 editing `firmware.S`, because the producer rejects stale images.
 
+## Shared 68000
+
+`make sim-fes-m68000` tests the cycle-accurate 68000 in
+`cores/fes-common/rtl/m68000`: recorded single-step vectors, corner cases, bus
+pins and a program under wait states, interrupts and DMA. It takes about a
+minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
+how to connect it and what each test covers. Atari ST uses it.
+
 ## Original Z80
 
 `make sim-fes-z80` validates original NMOS and documented fast CPU variants in
@@ -297,8 +297,8 @@ install and keeps sharing the other tools. Pong's
 lock pins nextpnr `552ba246`, Menu's and ZX81's pin `1eecf877` (Menu moved
 when its blitter took DSP multipliers), RISC-V's pins `8f453ebc`, and
 Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
-Apple II, C64 (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
-F0/F1 boundary `$ROUTETHRU` map, and Spectrum pins nextpnr main `bd7a1c0d`
+Apple II (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
+F0/F1 boundary `$ROUTETHRU` map, and Spectrum and C64 pin nextpnr main `bd7a1c0d`
 (#1001, which contains #276 as merged). The cache holds one install per tool
 and commit. Every toolchain.lock pins Yosys `a4f4f071` (bumped from
 `d273c1cb`; gcc-14/g++-14, #277), so they share one Yosys install. The

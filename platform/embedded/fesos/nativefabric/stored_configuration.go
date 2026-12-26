@@ -47,7 +47,7 @@ func (v *HPSContextVerifier) PreflightStoredConfiguration(control, configuration
 	}
 	inspection := selection.Inspection()
 	d, id := inspection.Descriptor, v.Identity()
-	if inspection.PackageID != id.PackageID || d.Format != 2 || d.Core.ID != id.CoreID ||
+	if inspection.PackageID != id.PackageID || (d.Format != 2 && d.Format != 6) || d.Core.ID != id.CoreID ||
 		d.Target.Platform != id.Platform || d.Target.Device != id.Device || d.Target.ProgrammingProfile != id.ProgrammingProfile ||
 		d.ABI.ID != id.ABI || d.ABI.Major != int64(id.Major) || d.ABI.Minor != int64(id.Minor) ||
 		d.Build.ID != id.BuildID || d.Payload.Size != int64(m.CoreSize) || d.Payload.SHA256 != m.CoreSHA256 {

@@ -68,8 +68,14 @@ class I486dxDeriveTest(unittest.TestCase):
         self.assertEqual(re.findall(r'^module (\w+)', text, re.M), ['fes_i486dx_cpu'])
         self.assertIn('    fes_i486dx_l1i l1i (\n', text)
         self.assertIn('    fes_i386_l1d l1d (\n', text)
+        self.assertIn('    fes_i486dx_dfwd dfwd (\n', text)
+        self.assertIn('    fes_i486dx_agu agu (\n', text)
+        self.assertIn('ag_late_scale <= late_scale;', text)
         self.assertNotIn('fes_i386_l1i l1i', text)
-        self.assertIn("d_out.ldfwd = 1'b0;", text)
+        self.assertNotIn('fes_i386_dfwd dfwd', text)
+        self.assertNotIn('fes_i386_agu agu', text)
+        self.assertNotIn("d_out.ldfwd = 1'b0;", text)
+        self.assertIn('d_out.ldfwd = u.cls == fes_i386_pkg::UOP_ALU', text)
         self.assertEqual(text.count(f'fes_i486dx_x87 #(.QUEUE_DEPTH({dx.QUEUE_DEPTH})) x87'), 1)
         self.assertEqual(len(record['changes']), len(dx.CPU_EDITS) + 1)
 
@@ -91,7 +97,7 @@ class I486dxDeriveTest(unittest.TestCase):
     def test_a_moved_anchor_fails(self):
         source = (ROOT / dx.CPU_UPSTREAM).read_bytes()
         with self.assertRaisesRegex(ValueError, 'anchor'):
-            dx.derive_cpu(source.replace(dx.LDFWD_BEFORE, dx.LDFWD_BEFORE.replace(b'SIZE_32', b'SIZE_16')))
+            dx.derive_cpu(source.replace(b'    fes_i386_dfwd dfwd (\n', b'    fes_i386_dfwd dfwd_moved (\n'))
 
     def test_the_forks_are_synced_with_their_upstream(self):
         dx.check_forks(ROOT)
@@ -105,7 +111,8 @@ class I486dxDeriveTest(unittest.TestCase):
         swapped = dx.cpu_sources(yosys_netlist.CPU_SOURCES, '/derived/fes_i486dx_cpu.sv')
         changed = {old: new for old, new in zip(yosys_netlist.CPU_SOURCES, swapped) if old != new}
         self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv', dx.I386 + 'fes_i386_x87.sv',
-                                        dx.I386 + 'fes_x87_trans.sv'})
+                                        dx.I386 + 'fes_x87_slow.sv', dx.I386 + 'fes_x87_trans.sv',
+                                        dx.I386 + 'fes_i386_dfwd.sv', dx.I386 + 'fes_i386_agu.sv'})
         self.assertEqual(changed[dx.CPU_UPSTREAM], '/derived/fes_i486dx_cpu.sv')
 
     def test_the_de10_cpu_closure_names_no_dx_file(self):
@@ -141,7 +148,7 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models(self):
         self.assertEqual(tuple(self.build.MODELS), ('486sx', '486dx'))
         clock = self.build.model_clock('486dx')
-        self.assertEqual((clock['c0'], clock['mhz']), (26, '120.512821'))
+        self.assertEqual((clock['c0'], clock['mhz']), (25, '125.333333'))
         self.assertNotEqual(clock['pll_ip'], self.build.model_clock('486sx')['pll_ip'])
 
     def test_the_486sx_is_fes_i386_cpu_at_i486_1_without_the_387(self):

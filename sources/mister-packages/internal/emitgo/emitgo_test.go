@@ -150,3 +150,32 @@ func TestGenerateABIRejectsGeneratedSymbolCollisions(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateABIMajor2ExtensibleCapabilities(t *testing.T) {
+	abi := &pack.ABIFile{
+		Schema: pack.SchemaV1,
+		Kind:   "abi",
+		ID:     "fes.example",
+		Major:  2,
+		Minor:  0,
+		Tag:    9,
+		Interfaces: []pack.ABIInterface{
+			{ID: "fes.video.scanout", Major: 1, Minor: 0, CapabilityBit: 0},
+			{ID: "fes.storage.ext", Major: 1, Minor: 0, CapabilityBit: 40},
+		},
+	}
+	text, err := GenerateABI(abi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"FesExampleCapabilityVideoScanout     uint64 = 0x1",
+		"FesExampleCapabilityVideoScanoutBit  uint8  = 0",
+		"FesExampleCapabilityStorageExt       uint64 = 0x10000000000",
+		"FesExampleCapabilityStorageExtBit    uint8  = 40",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+}

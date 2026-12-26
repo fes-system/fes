@@ -144,8 +144,8 @@ PRAGMA foreign_keys = ON;`
 	defer reopened.Close()
 
 	var version int
-	if err := reopened.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 32 {
-		t.Fatalf("user_version=%d err=%v, want 32", version, err)
+	if err := reopened.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("user_version=%d err=%v, want %d", version, err, schemaVersion)
 	}
 	fkRows, err := reopened.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {

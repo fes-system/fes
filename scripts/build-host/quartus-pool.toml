@@ -1,0 +1,22 @@
+# /etc/fes/quartus-pool.toml on the rented 128 GB build host.
+# Four Pro jobs at 8 threads each, every one booked at the 26 GiB Dreamcast peak.
+hostname = "fes-hetzner"
+ram_gib = 124
+reserve_gib = 12
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[pro]
+ipgen_peak_gib = 26
+fit_peak_gib = 12
+
+[slots]
+pro = 4
+lite = 4
+
+[runs]
+keep_last = 20
+max_age_hours = 48
+auto_prune = true

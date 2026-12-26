@@ -106,17 +106,22 @@ current worker, adapters or checker, its request names the newest commit that
 changed them as `policy_main`, and the kit runs those executables against the
 old bytes. A byte-identical rebuild reuses the package an earlier main sealed,
 and that package records the earlier main as its build revision. Its request
-names that revision as `package_revision` (an ancestor of `main`), and the kit
-runs the host, kit software and smoke at it, so the smoke's same-revision
-package check holds unchanged.
+names that revision as `package_revision` (an ancestor of `main`), and the
+smoke checks the package against it.
+
+A DE25 kit runs the host and kit software of `policy_main` (`main` when the
+request names none), not those of the package's own commit. That is what a user
+runs the package with, and a fault fixed in newer kit software cannot fail an
+older package. The result records the commit as `software_revision`.
 
 Simulation results gate only cells being rebuilt. The job records every
 simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). A stale DE25 combined proof receipt fails the `de25-combined` family,
-which holds back only the DE25 ZX81-family cells. A held-back cell keeps its previous qualified object, and the
+family). The `de25-combined` family runs the DE25 ZX81 client proof with its
+native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
 is kept.
@@ -135,6 +140,11 @@ A result that is missing, unfinished or failed holds its cells back. Rerun the
 failed job, or start the workflow by hand on main.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
+Each preparation gets a private package cache. A pull request can have the
+same design inputs as main but a different recorded revision. The build host
+can share authenticated tools and downloads. Qualification checks the sealed
+revision before staging, and a retry bypasses an older rejected PR candidate
+without modifying it.
 A prepared candidate survives a failed or delayed kit run, and later nights
 keep qualifying that same candidate until something the core owns changes
 again. Candidates enter the qualified store only after applicable hardware
@@ -391,6 +401,11 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 `~/.local/share/fes-qualification/bin/nightly-kit-worker.py`. For each request
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
+A request from the distribution's nightly also names its distribution commit.
+The launcher checks fes-system/fes-distribution out at that commit and sets
+`FES_DISTRIBUTION` to it before anything reads a recipe, so the kit sees the
+same pins the farm built. The worker refuses a request whose simulation
+receipt names another distribution commit.
 HILQ owns the kit claims and restore.
 A `DE10` requirement expands to B then A; the worker checks their ledgers
 every 60 seconds (`FES_NIGHTLY_KIT_POLL_SECONDS`) until one is free. Every
@@ -404,9 +419,16 @@ A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
-Builds run one after another. Each finished package goes to its board's kit
-line while the next one builds: one DE10 test at a time, two for DE25. The
-batch starts no build after 20 hours and stops waiting for kits after 22, so
+One DE10 core and two DE25 cores build at once. DE10 builds share the farm's
+checkout, so they take turns. A DE25 build runs through
+`sources/misteross/scripts/quartus_jobs.py remote`, which picks a local Quartus
+host with a free Pro slot, builds there in a checkout of its own and copies the
+package back. Two builds leave one of the three local Pro slots to pull
+requests, and the paid cloud host is never used. A DE25 build that has not
+finished 9 hours after it started waiting for a slot fails for the night.
+
+Each finished package goes to its board's kit line while other cores build:
+one DE10 test at a time, two for DE25. The batch starts no build after 20 hours and stops waiting for kits after 22, so
 releases are published before the job's 24-hour limit. Unfinished cells carry
 on the next night from their built package.
 

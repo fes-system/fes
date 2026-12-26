@@ -78,6 +78,24 @@ def check_nightly_runs(simulation, head):
         raise ValueError("main nightly has not reached hardware qualification")
 
 
+def check_distribution(req):
+    """The pins this request's recipes come from are the distribution commit it names.
+
+    A distribution nightly's request names its distribution commit, and the
+    launcher checks that commit out as FES_DISTRIBUTION before any recipe is
+    read (ADR 0015). fes's own nightly names none and reads fes's pins."""
+    commit = req.get("distribution")
+    checkout = os.environ.get("FES_DISTRIBUTION")
+    if commit is None:
+        if checkout:
+            raise ValueError("FES_DISTRIBUTION is set for a request that names no distribution")
+        return
+    if not re.fullmatch("[a-f0-9]{40}", commit) or not checkout:
+        raise ValueError("invalid distribution commit")
+    if subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip() != commit:
+        raise ValueError("FES_DISTRIBUTION is not the request's distribution commit")
+
+
 # DE10 MENU is an image service package: kit software boots the one the OS
 # image selects (docs/core-packages.md), and no kit test may change the image.
 DE10_MENU_SELECTION = "/usr/share/mister-runtime/selections/fes-menu.package.toml"
@@ -253,6 +271,8 @@ def de25_pool_command(req, video_mode, wait_seconds):
         if len(kits) != 1:
             raise ValueError("name one DE25 kit, or DE25 for any")
         command += ["--kit", serials[kits[0]]]
+    elif video_mode != "hdmi":
+        command += ["--joined-kits"]
     if wait_seconds:
         command += ["--wait", "--wait-timeout", str(wait_seconds)]
     return [*command, "--run"]
@@ -350,17 +370,17 @@ def accept(binding):
         raise ValueError("DE10 pc386 needs its registered FreeDOS boot check")
     # The launcher has just fetched origin/main.
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
-    # A reused byte-identical package records the main that first sealed it;
-    # the kit runs host, kit software and smoke at that recorded revision.
+    check_distribution(req)
+    # A reused byte-identical package records the main that first sealed it, and
+    # the kit result names that revision.
     kit_head = req.get("package_revision", head)
     if not re.fullmatch("[a-f0-9]{40}", kit_head):
         raise ValueError("invalid package revision")
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", kit_head, head], check=True)
     policy_head = req.get("policy_main", head)
-    if board == "de10-nano":
-        if not re.fullmatch("[a-f0-9]{40}", policy_head):
-            raise ValueError("invalid policy revision")
-        subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
+    if not re.fullmatch("[a-f0-9]{40}", policy_head):
+        raise ValueError("invalid policy revision")
+    subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
     folder = BASE / "runs" / binding
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "lock").open("a") as lock:
@@ -404,6 +424,8 @@ def accept(binding):
         if simulation.get("main") != head:
             raise ValueError("missing main nightly simulation receipt")
         check_nightly_runs(simulation, head)
+        if simulation.get("distribution") != req.get("distribution"):
+            raise ValueError("kit request and simulation receipt name different distribution commits")
         if not archive.exists():
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):
@@ -462,6 +484,8 @@ def accept(binding):
                         or smoke["hil_check"].get("package_id") != req["package_id"]):
                     raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
                 smoke["hil_check_sha256"] = req["hil"]["sha256"]
+            if board == "de25-nano":
+                smoke["software_revision"] = policy_head
             if client:
                 smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
             observed = evidence / "out/release-software.txt"
@@ -496,14 +520,15 @@ def accept(binding):
 
         def run_de25(evidence, remaining):
             # de25_pool owns the queue, the claim and the release. HILQ keeps the
-            # exact-head package smoke and verified restore; the source watcher
+            # package smoke and verified restore, with host and kit software from
+            # the policy revision, as a user would run the package; the watcher
             # selects the exact frozen core runner so its adapter hook executes
             # before restore and release.
             evidence.mkdir()
             video_mode = cell_video_mode(req)
             env = dict(base_env, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                        C_VID="/dev/v4l/by-id/fes-ms2109-hil", DE25_VIDEO_MODE=video_mode,
-                       DE25_RUN_DIR=str(evidence),
+                       DE25_RUN_DIR=str(evidence), FES_NIGHTLY_SOFTWARE_HEAD=policy_head,
                        FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
             command = [*de25_pool_command(req, video_mode, remaining),
                        "bash", str(Path(__file__).with_name("hil-de25-watch.sh").resolve()),

@@ -123,6 +123,7 @@ essential action.
 | Favorite | hold North / Y (library browse only) | Toggle favorite |
 | Filters | hold West / X (library browse only) | Filter overlay |
 | Stop a live session | East / B, or `s`, while now-playing | Session Stop (not a room explore action) |
+| Open a running kit machine's controls | Guide, or hold Select alone (1 s) on one pad | System workbench or Change media. A shorter Select, or one with another button, goes to the machine |
 | Stop a kit session | hold Select + Start (1 s) on one pad | Stop the current host session and release its kit lease |
 
 System menu (GUIDE / `o`) remains a tap. Settings includes a **Home** row:

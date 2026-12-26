@@ -126,8 +126,8 @@ put the card back in the board and switch it on.
 
 INSTALL = no
 
-Do not switch the board off while its light blinks fast.
-When the light stays on, switch the power off and on again.
+Do not switch the board off while its light marked HPS_LED blinks fast.
+When HPS_LED stays on, switch the power off and on again.
 
 Last result: %s
 `
@@ -179,4 +179,13 @@ func Pending(path string) bool {
 func WriteResult(path, result string) error {
 	text := fmt.Sprintf(requestText, result)
 	return writeFile(path, []byte(strings.ReplaceAll(text, "\n", "\r\n")))
+}
+
+// StartedFPGAFirst says whether this start began with the FPGA. Then the start
+// script switched off the FPGA manager in the device tree, whose status is at
+// path. The flash can say otherwise already: a change counts from the next time
+// that the power is switched on.
+func StartedFPGAFirst(path string) bool {
+	status, err := os.ReadFile(path)
+	return err == nil && string(status) == "disabled\x00"
 }

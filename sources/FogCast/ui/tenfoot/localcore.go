@@ -27,6 +27,7 @@ const (
 	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
 	machineStatusUnknown  = "Can't tell if this machine is free."
 	sessionStopChordHold  = time.Second
+	sessionSetupHold      = time.Second
 )
 
 // localPadSender is the kit-local input socket. *localfeed.Feed implements it.

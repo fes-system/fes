@@ -70,6 +70,12 @@ SIGNATURE_KEYS = {
     'signature',
     'timing_signoff_sha256',
 }
+PERSONA_ID_RE = re.compile(r'[a-z0-9][a-z0-9_]{0,31}\Z')
+CORE_ID_RE = re.compile(r'fes\.[a-z0-9][a-z0-9.-]{0,62}\Z')
+CAPTURE_MODES = frozenset(('de25-native', 'pc386-native'))
+# Build-record parameter naming the separately built persona packages of a
+# composed bundle, as 'id=package_id' pairs (build_hdmi_pr_persona_package.py).
+PERSONA_PACKAGES = 'persona_packages'
 REGION_RE = re.compile(r'(?:X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+(?:\s*;\s*|\s+|$))+')
 
 CSR_OFFSETS = {
@@ -428,6 +434,42 @@ def signoff_check(revisions: dict, personas: tuple[str, ...]) -> dict:
     }
 
 
+def persona_revision(pid: str) -> str:
+    """The Quartus revision and sign-off row name the kits expect for a persona."""
+    return f'persona_{pid}_b2'
+
+
+def check_persona_spec(pid, spec: dict) -> dict:
+    """Check the id, core, hardware id and capture mode of a separately built persona."""
+    if not isinstance(pid, str) or PERSONA_ID_RE.fullmatch(pid) is None or pid == 'idle':
+        raise BuildError(f'invalid HDMI+PR persona id: {pid!r}')
+    core_id, hardware_id, capture = spec.get('core_id'), spec.get('hardware_id'), spec.get('capture', '')
+    if not isinstance(core_id, str) or CORE_ID_RE.fullmatch(core_id) is None:
+        raise BuildError('invalid HDMI+PR persona core_id for ' + pid)
+    if type(hardware_id) is not int or not PERSONAS['idle']['hardware_id'] < hardware_id <= 0xffffffff:
+        raise BuildError('invalid HDMI+PR persona hardware_id for ' + pid)
+    if capture != '' and capture not in CAPTURE_MODES:
+        raise BuildError('invalid HDMI+PR persona capture mode for ' + pid)
+    checked = {'core_id': core_id, 'hardware_id': hardware_id}
+    if capture:
+        checked['capture'] = capture
+    return checked
+
+
+def composed_packages(record: dict) -> dict[str, str]:
+    """Return {persona id: package_id} of the persona packages a build record composes."""
+    text = (record.get('parameters') or {}).get(PERSONA_PACKAGES)
+    if text is None:
+        return {}
+    packages = {}
+    for item in str(text).split(','):
+        pid, _, package_id = item.partition('=')
+        if PERSONA_ID_RE.fullmatch(pid) is None or HEX64_RE.fullmatch(package_id) is None or pid in packages:
+            raise BuildError('HDMI+PR build record names an invalid persona package: ' + repr(item))
+        packages[pid] = package_id
+    return packages
+
+
 def _manifest_package_id(body: dict) -> str:
     payload = {k: v for k, v in body.items() if k != 'package_id'}
     return hashlib.sha256(b'fes-hdmi-pr-shell-bundle-v1\0' + _canonical_json(payload)).hexdigest()
@@ -594,9 +636,19 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
     if pof0.get('region_id') != EXPECTED_REGION_ID or HEX64_RE.fullmatch(pof0.get('hash', '') or '') is None:
         raise BuildError('HDMI+PR bundle POF0 identity is invalid')
 
-    personas = selected_personas([p['id'] for p in manifest.get('personas', [])])
-    if personas != selected_personas(record.get('parameters', {}).get('personas', '')):
+    # Personas compiled with the shell follow this tree's registry. A persona
+    # composed from its own package may belong to a family this tree does not
+    # have, so its entry is checked against the package the record names.
+    packages = composed_packages(record)
+    listed = [p['id'] for p in manifest.get('personas', [])]
+    selected_personas([pid for pid in listed if pid not in packages])
+    recorded = str(record.get('parameters', {}).get('personas', '')).split(',')
+    if len(set(listed)) != len(listed) or sorted(listed) != sorted(recorded) or not set(packages) <= set(listed):
         raise BuildError('HDMI+PR bundle persona set differs from build-inputs.json')
+    specs = {entry['id']: (check_persona_spec(entry['id'], entry) if entry['id'] in packages
+                           else PERSONAS[entry['id']]) for entry in manifest['personas']}
+    if len({spec['hardware_id'] for spec in specs.values()}) != len(specs):
+        raise BuildError('HDMI+PR bundle personas share a hardware_id')
 
     signoff_bytes = _snapshot_regular(bundle / 'timing-signoff.json', MAX_BUNDLE_FILE_BYTES, 'timing-signoff.json')
     signoff = json.loads(signoff_bytes)
@@ -604,7 +656,7 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
             or signoff.get('contract') != CONTRACT
             or signoff.get('pof0') != pof0):
         raise BuildError('HDMI+PR bundle lacks qualified timing sign-off')
-    expected_revs = {'pr_base_b2', *(PERSONAS[name]['revision'] for name in personas)}
+    expected_revs = {'pr_base_b2', *(persona_revision(pid) for pid in listed)}
     if set(signoff.get('revisions', {})) != expected_revs:
         raise BuildError('HDMI+PR timing sign-off revision set differs')
     for rev, row in signoff['revisions'].items():
@@ -628,9 +680,11 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
 
     for entry in manifest['personas']:
         pid = entry['id']
-        spec = PERSONAS[pid]
+        spec = specs[pid]
         fname = f'persona_{pid}.rbf'
         expected_files.add(fname)
+        if entry.get('package_id') != packages.get(pid):
+            raise BuildError('HDMI+PR persona package differs from build-inputs.json for ' + pid)
         if (entry.get('file') != fname
                 or entry.get('core_id') != spec['core_id']
                 or entry.get('hardware_id') != spec['hardware_id']):
@@ -855,35 +909,14 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
     shell_bytes = _snapshot_regular(shell_rbf, MAX_BUNDLE_FILE_BYTES, 'shell.core.rbf')
     shell_sha = hashlib.sha256(shell_bytes).hexdigest()
 
-    persona_entries = []
     files: dict[str, bytes] = {'shell.core.rbf': shell_bytes}
+    persona_entries = []
     for pid in selected_personas(personas):
-        spec = PERSONAS[pid]
         fname = f'persona_{pid}.rbf'
-        data = _snapshot_regular(persona_rbfs[pid], MAX_BUNDLE_FILE_BYTES, fname)
-        psha = hashlib.sha256(data).hexdigest()
-        files[fname] = data
-        persona_entry = {
-            'id': pid,
-            'core_id': spec['core_id'],
-            'hardware_id': spec['hardware_id'],
-            'file': fname,
-            'size': len(data),
-            'sha256': psha,
-            'selection': {
-                'base_sha256': shell_sha,
-                'persona_sha256': psha,
-                'control_build_id': control_build_id,
-                'hardware_id': spec['hardware_id'],
-                'root_qdb_sha256': root_qdb_sha256,
-                'interface_sha256': interface_sha256(),
-                'clock_reset_sha256': clock_reset_sha256(),
-                'pof0_hash': pof0['hash'],
-            },
-        }
-        if spec.get('capture'):
-            persona_entry['capture'] = spec['capture']
-        persona_entries.append(persona_entry)
+        files[fname] = _snapshot_regular(persona_rbfs[pid], MAX_BUNDLE_FILE_BYTES, fname)
+        persona_entries.append(persona_entry(pid, PERSONAS[pid], files[fname], shell_sha=shell_sha,
+                                             control_build_id=control_build_id,
+                                             root_qdb_sha256=root_qdb_sha256, pof0=pof0))
 
     manifest = {
         'format': BUNDLE_FORMAT,
@@ -902,8 +935,42 @@ def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shel
         'shell': {'file': 'shell.core.rbf', 'size': len(shell_bytes), 'sha256': shell_sha},
         'personas': persona_entries,
     }
-    manifest['package_id'] = _manifest_package_id(manifest)
+    return publish_bundle(destination, manifest, record_bytes=record_bytes, signoff=signoff, files=files)
 
+
+def persona_entry(pid: str, spec: dict, data: bytes, *, shell_sha: str, control_build_id: str,
+                  root_qdb_sha256: str, pof0: dict) -> dict:
+    """Return the manifest entry of one persona, bound to the static shell it was compiled against."""
+    digest = hashlib.sha256(data).hexdigest()
+    entry = {
+        'id': pid,
+        'core_id': spec['core_id'],
+        'hardware_id': spec['hardware_id'],
+        'file': f'persona_{pid}.rbf',
+        'size': len(data),
+        'sha256': digest,
+        'selection': {
+            'base_sha256': shell_sha,
+            'persona_sha256': digest,
+            'control_build_id': control_build_id,
+            'hardware_id': spec['hardware_id'],
+            'root_qdb_sha256': root_qdb_sha256,
+            'interface_sha256': interface_sha256(),
+            'clock_reset_sha256': clock_reset_sha256(),
+            'pof0_hash': pof0['hash'],
+        },
+    }
+    if spec.get('capture'):
+        entry['capture'] = spec['capture']
+    return entry
+
+
+def publish_bundle(destination: Path, manifest: dict, *, record_bytes: bytes, signoff: dict,
+                   files: dict[str, bytes]) -> Path:
+    """Write a bundle's payloads and metadata read-only, publish it atomically and verify it."""
+    manifest = dict(manifest)
+    manifest['package_id'] = _manifest_package_id(manifest)
+    files = dict(files)
     files['build-inputs.json'] = record_bytes
     files['timing-signoff.json'] = json.dumps(signoff, indent=2, sort_keys=True).encode('utf-8') + b'\n'
     files['manifest.json'] = json.dumps(manifest, indent=2, sort_keys=True).encode('utf-8') + b'\n'
@@ -1185,6 +1252,31 @@ def _load_explore(root: Path):
     return common.scanout(root).load(Path(root) / EXPLORE_SCRIPT, 'de25_hdmi_pr_shell_explore')
 
 
+def write_revisions(explore, project: Path, specs: dict[str, dict], extra_qsf: dict[str, str],
+                    *, placement: str, routing: str) -> None:
+    """Write the project file and the settings of pr_base_b2 and the given persona revisions."""
+    common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
+    revs = ['pr_base_b2', *(spec['revision'] for spec in specs.values())]
+    (project / 'golden_top.qpf').write_text(
+        'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
+    )
+    (project / 'pr_base_b2.qsf').write_text(
+        common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
+        partition_qsf + explore.region_qsf(placement, routing) +
+        'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
+        sdc_lines
+    )
+    for pid, spec in specs.items():
+        slot = '' if pid == 'idle' else (
+            extra_qsf[pid] +
+            f'set_instance_assignment -name ENTITY_REBINDING {spec["entity"]} -to slot_inst\n')
+        (project / f'{spec["revision"]}.qsf').write_text(
+            common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+            'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+            partition_qsf + slot + sdc_lines
+        )
+
+
 def _note_rejected(part: str, key: str, reason: str) -> None:
     print(f'de25-hdmi-pr-shell: cache: rejected {part} entry {key}: {reason}; rebuilding it', file=sys.stderr)
 
@@ -1321,35 +1413,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf = {pid: getattr(explore, f'stage_{pid}_sources')(project, output)
                                  for pid in pending if pid != 'idle'}
 
-                    common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
-                    reserved = explore.region_qsf(placement, routing)
-                    revs = ['pr_base_b2', *(PERSONAS[name]['revision'] for name in pending)]
-                    (project / 'golden_top.qpf').write_text(
-                        'QUARTUS_VERSION = "26.3"\n' + ''.join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
-                    )
-                    (project / 'pr_base_b2.qsf').write_text(
-                        common_qsf + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
-                        partition_qsf + reserved +
-                        'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b2.qdb -to |\n' +
-                        sdc_lines
-                    )
-                    for pid in pending:
-                        spec = PERSONAS[pid]
-                        rev = spec['revision']
-                        if pid == 'idle':
-                            (project / f'{rev}.qsf').write_text(
-                                common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
-                                'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                                partition_qsf + sdc_lines
-                            )
-                        else:
-                            (project / f'{rev}.qsf').write_text(
-                                common_qsf + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
-                                'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
-                                partition_qsf + extra_qsf[pid] +
-                                f'set_instance_assignment -name ENTITY_REBINDING {spec["entity"]} -to slot_inst\n' +
-                                sdc_lines
-                            )
+                    write_revisions(explore, project, {pid: PERSONAS[pid] for pid in pending}, extra_qsf,
+                                    placement=placement, routing=routing)
 
                     if static_doc is not None:
                         try:

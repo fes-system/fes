@@ -144,7 +144,7 @@ func initialMediaMatches(response Protocol2Response, initial *corepackage.Staged
 	// in the bitstream (format 2) or has it uploaded (format 3, DE25).
 	shape := firmware
 	if expected == protocol.PcxtFloppyInterface() {
-		shape = firmware || (d.Format == 2 && d.ROM == nil && len(d.ROMs) == 0)
+		shape = firmware || ((d.Format == 2 || d.Format == 6) && d.ROM == nil && len(d.ROMs) == 0)
 	}
 	return shape && protocol.DescriptorMediaWrite(d, expected) && ok && unit.Interface == expected && protocol.PersistentMediaUnitCapable(p, unit) && (initial.Size == 0 || (initial.Size >= int64(unit.MinBytes) && initial.Size <= int64(unit.MaxBytes))) && unit.State == protocol.MediaUnitReady && unit.Persistence != nil && unit.Persistence.Valid() && unit.Persistence.GameID == initial.GameID && unit.Persistence.BaseMediaID == initial.BaseMediaID
 }

@@ -365,14 +365,18 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined')
-# Simulations of runtime (not RTL) inputs: the plan selects them without the
-# fpga lane, whose producer suites they do not need.
+         'de25-combined', 'm68070')
+# Simulations with runtime inputs: a runtime change selects them without the
+# fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined'})
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+                                   'de25-combined', 'm68070'})
+# The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
+# nightly covers the shared Z80 it also compiles.
+DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
+    'boards/de25nano/link-proof/', 'boards/de25nano/zx81-hps/', 'cores/fes-zx81/rtl/'))
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -611,6 +615,7 @@ SHARED_RTL = {
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
+    'fes_machine_model.sv': ('zx81', 'spectrum', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
@@ -695,7 +700,8 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
-            if name == 'build_hdmi_pr_shell_package.py':
+            if name in ('build_hdmi_pr_shell_package.py', 'build_hdmi_pr_shell_release.py',
+                        'build_hdmi_pr_persona_package.py'):
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
@@ -753,8 +759,7 @@ def fpga_cores(path):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
-            if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
-                        'zx81_top.v'):
+            if name in ('fes_zx81_core.v', 'zx81_machine_clock.v', 'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
         if parts[2] == 'zx81':
             # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.
@@ -820,6 +825,11 @@ def fpga_cores(path):
                 return ('z80', 'sg1000', 'spectrum', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
+                and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
+            if parts[2] == 'sim':
+                return ('m68000',), 'shared 68000 tests'
+            return ('m68000', 'atari-st'), 'shared 68000 and its consumers'
+        if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
@@ -837,6 +847,8 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68070':
+            return ('m68070',), 'original SCC68070 CPU and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
             if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
@@ -859,6 +871,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if parts[1:] == ('fes-common', 'sim', 'machine_model_tb.sv'):
+            return ('zx81',), 'family model setting bench, run with the ZX81 simulations'
         if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
             return ('pc286', 'pc386', 'pcp5'), 'Shared FES AT and VGA firmware'
         if parts[1] == 'fes-pc386' and parts[2:] in (
@@ -880,8 +894,6 @@ def fpga_cores(path):
                 return ('coleco', 'sms'), 'shared TV80 consumers'
             if len(parts) >= 5 and parts[3] == 'cpu6502':
                 return ('apple2', 'c64'), 'shared 6502 consumers'
-            if len(parts) >= 5 and parts[3] == 'fx68k':
-                return ('atari-st',), 'shared 68000 consumer'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
@@ -902,9 +914,11 @@ def fpga_cores(path):
         if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py'):
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
+        if parts[1] == 'fes_68070_oracle.py':
+            return ('m68070',), 'SCC68070 lockstep oracle provisioning'
         if parts[1] in ('pcxt_bios.py', 'build_fes_xt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):
@@ -957,6 +971,9 @@ BENCH_INPUTS = {
                               COMMON + 'rtl/fes_audio_capture_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
+    'm68000': frozenset(COMMON + 'rtl/m68000/' + name for name in (
+        'm68000.sv', 'm68000_alu.sv', 'm68000_bus.sv', 'm68000_decode.sv', 'm68000_muldiv.sv',
+        'm68000_pkg.sv', 'm68000_ucode.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (
@@ -966,6 +983,10 @@ BENCH_INPUTS = {
         'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
         'fes_dps_hvio_avl.v', 'fes_pll_reconfig_hvio.v', 'fes_dps_native_phy.v',
         'fes_clock_measure.v')),
+    'm68070': frozenset({COMMON + 'rtl/m68070/' + name for name in (
+        'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
+        'fes_68070_i2c.sv', 'fes_68070_dma.sv')} | {
+        COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
@@ -1018,20 +1039,11 @@ def runtime_test_source(path):
 
 
 def de25_combined_proof_source(path):
-    """Captured inputs of the DE25 combined client proof receipt.
+    """Runtime files the DE25 combined client proof compiles.
 
-    A pull request that changes one of the runtime files runs the proof itself
-    (the `de25-combined` simulation, native client), not a hash check of the
-    committed receipt. The nightly compares the receipt with the runtime files
-    (`make check-fes-de25-combined-receipt`; a stale receipt holds back the DE25
-    ZX81-family cells and is refreshed by rerunning the proof with both
-    clients); `boards/de25nano/link-proof/build_test.py` checks the ZX81
-    bench's own inputs. That keeps a runtime change from failing every
-    later pull request's fpga lane (DeanoC/fes#1842, and fes#531, #529, #538).
-
-    The set is not restated here. `scripts/test_policy.py` declares it once and
-    the proof, this planner and that test all derive from the declaration, so a
-    new capture line cannot reach one reader and miss another.
+    A pull request that changes one runs the proof (the `de25-combined`
+    simulation) with the native client; the nightly runs it with the native and
+    AArch64 clients. `scripts/test_policy.py` declares the set once.
     """
     return (path.startswith(MODULE_ROOTS['runtime'] + '/') and
             de25_combined_proof_captures(path))
@@ -1129,6 +1141,10 @@ def plan(paths, producer=True):
             selected.add('parent')
             reasons.append(f'{path}: generated HIL planner inventory; component sources unchanged')
             continue
+        if path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            selected.add('parent')
+            reasons.append(f'{path}: DE25 kit test steps and games; component sources unchanged')
+            continue
         if path == 'config/core-library.toml':
             selected.add('parent')
             reasons.append(f'{path}: published catalog metadata; component sources unchanged')
@@ -1190,6 +1206,8 @@ def plan(paths, producer=True):
             consumers, reason = fpga_cores(path)
             narrowed = pr_cores(path, consumers)
             cores.update(narrowed)
+            if path.startswith(DE25_COMBINED_PROOF_ROOTS) and not path.endswith('.md'):
+                cores.add('de25-combined')
             deferred = [core for core in consumers if core not in narrowed]
             if deferred:
                 reason += '; nightly covers ' + ', '.join(deferred)
@@ -1203,7 +1221,7 @@ def plan(paths, producer=True):
             cores.add('de25-combined')
             reasons.append(f'{path}: compiled by the DE25 combined client proof; '
                            'runtime, host protocol consumers and the native proof '
-                           'run (the nightly checks the committed receipt)')
+                           'run (the nightly adds the AArch64 client)')
         elif owner == 'runtime' and runtime_test_source(path):
             selected.update(('parent', 'runtime'))
             reasons.append(f'{path}: native runtime tests and parent integration; host inputs unchanged')

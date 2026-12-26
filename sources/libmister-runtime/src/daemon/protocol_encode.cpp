@@ -12,6 +12,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/pc386_machine.hpp"
+#include "native/machine_model.hpp"
 #include "native/pcxt_machine.hpp"
 
 namespace mister {
@@ -248,6 +249,92 @@ void AppendDescriptor(BoundedOutput* output, const CoreDescriptor& descriptor)
 		AppendQuoted(output, source.notice);
 		output->Append("}");
 	}
+	if (descriptor.has_media) {
+		output->Append(",\"media\":{\"slots\":[");
+		for (std::size_t i = 0; i < descriptor.media.slots.size(); ++i) {
+			if (i != 0) output->Append(',');
+			const CoreMediaSlot& s = descriptor.media.slots[i];
+			output->Append("{\"id\":");
+			AppendQuoted(output, s.id);
+			output->Append(",\"kind\":");
+			AppendQuoted(output, s.kind);
+			output->Append(",\"transport\":");
+			AppendQuoted(output, s.transport);
+			output->Append(",\"target_index\":");
+			output->Append(std::to_string(s.target_index));
+			output->Append(s.required ? ",\"required\":true" : ",\"required\":false");
+			output->Append(s.hot_swap ? ",\"hot_swap\":true" : ",\"hot_swap\":false");
+			output->Append(s.writable ? ",\"writable\":true" : ",\"writable\":false");
+			if (!s.extensions.empty()) {
+				output->Append(",\"extensions\":[");
+				for (std::size_t k = 0; k < s.extensions.size(); ++k) {
+					if (k != 0) output->Append(',');
+					AppendQuoted(output, s.extensions[k]);
+				}
+				output->Append("]");
+			}
+			output->Append(",\"min_bytes\":");
+			output->Append(std::to_string(s.min_bytes));
+			output->Append(",\"max_bytes\":");
+			output->Append(std::to_string(s.max_bytes));
+			if (!s.format.empty()) {
+				output->Append(",\"format\":");
+				AppendQuoted(output, s.format);
+			}
+			if (!s.icon.empty()) {
+				output->Append(",\"icon\":");
+				AppendQuoted(output, s.icon);
+			}
+			output->Append("}");
+		}
+		output->Append("]}");
+	}
+	if (descriptor.has_firmware) {
+		output->Append(",\"firmware\":{\"slots\":[");
+		for (std::size_t i = 0; i < descriptor.firmware.slots.size(); ++i) {
+			if (i != 0) output->Append(',');
+			const CoreFirmwareSlot& s = descriptor.firmware.slots[i];
+			output->Append("{\"id\":");
+			AppendQuoted(output, s.id);
+			output->Append(s.required ? ",\"required\":true" : ",\"required\":false");
+			output->Append(",\"delivery\":");
+			AppendQuoted(output, s.delivery);
+			if (!s.when_extensions.empty()) {
+				output->Append(",\"when_extensions\":[");
+				for (std::size_t k = 0; k < s.when_extensions.size(); ++k) {
+					if (k != 0) output->Append(',');
+					AppendQuoted(output, s.when_extensions[k]);
+				}
+				output->Append("]");
+			}
+			if (s.region_keyed) output->Append(",\"region_keyed\":true");
+			output->Append(",\"files\":[");
+			for (std::size_t j = 0; j < s.files.size(); ++j) {
+				if (j != 0) output->Append(',');
+				const CoreFirmwareFile& f = s.files[j];
+				output->Append("{\"role\":");
+				AppendQuoted(output, f.role);
+				output->Append(",\"target_index\":");
+				output->Append(std::to_string(f.target_index));
+				if (!f.candidates.empty()) {
+					output->Append(",\"candidates\":[");
+					for (std::size_t k = 0; k < f.candidates.size(); ++k) {
+						if (k != 0) output->Append(',');
+						AppendQuoted(output, f.candidates[k]);
+					}
+					output->Append("]");
+				}
+				output->Append(",\"sizes\":[");
+				for (std::size_t k = 0; k < f.sizes.size(); ++k) {
+					if (k != 0) output->Append(',');
+					output->Append(std::to_string(f.sizes[k]));
+				}
+				output->Append("]}");
+			}
+			output->Append("]}");
+		}
+		output->Append("]}");
+	}
 	output->Append("}");
 }
 
@@ -323,9 +410,10 @@ void AppendCapabilities(BoundedOutput* output, const Status& status)
 		output->Append(std::to_string(media.chunk_bytes));
 		output->Append("}");
 	}
-	// Present for every active fes.computer generation, empty without media.
+	// Present for every active fes.computer or fes.core 2.0 generation, empty without media.
 	if (status.generation != 0 && !status.active_package.package_id.empty() &&
-		status.active_package.descriptor.abi.id == native::generated::FesComputerABIID) {
+		(status.active_package.descriptor.abi.id == native::generated::FesComputerABIID ||
+		 status.active_package.descriptor.abi.id == "fes.core")) {
 		output->Append(",\"media_units\":[");
 		for (std::size_t index = 0; index < status.capabilities.media_units.size(); ++index) {
 			const MediaUnitCapability& unit = status.capabilities.media_units[index];
@@ -692,6 +780,13 @@ void AppendCoreData(BoundedOutput* output, const CoreData* core_data)
 		AppendQuoted(output, core_data->game_id);
 		output->Append(",\"pcxt_machine\":{\"video_card\":" + std::to_string(m.video_card) +
 			",\"mono_tint\":" + std::to_string(m.mono_tint) + "}");
+	} else if (core_data->layout.id == native::generated::FesComputerInterfaceMachineModelID) {
+		// A per-game record of a family core: its game and next-launch settings.
+		const MachineModelSettings m = native::ModelSettings(core_data->words);
+		output->Append(",\"game_id\":");
+		AppendQuoted(output, core_data->game_id);
+		output->Append(",\"machine_model\":{\"model\":" + std::to_string(m.model) +
+			",\"memory\":" + std::to_string(m.memory) + "}");
 	} else {
 		// A per-game pc386 record: its game and next-launch settings.
 		const Pc386MachineSettings m = native::Pc386Settings(core_data->words);

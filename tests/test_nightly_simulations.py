@@ -56,7 +56,7 @@ class LongResultsTest(unittest.TestCase):
 
     def test_a_long_simulation_holds_back_only_its_own_cores(self):
         for name, cores in (('pcxt-com', {'fes.pcxt-dos'}),
-                            ('zx81-openrom', {'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})):
+                            ('zx81-openrom', {'fes.zx81'})):
             receipt = dict(families=dict(family_results(jobs()), **dict.fromkeys(LONG_SIMULATIONS, 'success')))
             receipt['families'][name] = 'failure'
             self.assertEqual({core for board in recipes.BOARDS
@@ -78,15 +78,20 @@ class FamilyResultsTest(unittest.TestCase):
         self.assertEqual(results['pc386'], 'failure')
         self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
 
-    def test_a_stale_combined_receipt_holds_back_only_the_de25_zx81_family(self):
-        stale = 'regression / fpga-simulation (de25-combined, check-fes-de25-combined-receipt)'
-        receipt = dict(families=dict(family_results(jobs(**{stale: 'failure'})),
+    def test_github_keeps_every_job_name_whole(self):
+        # GitHub cuts a job name after 100 characters; a cut name matches no target, so it reads as a failure.
+        for family, targets in TARGETS.items():
+            for target in targets:
+                self.assertLessEqual(len(f'regression / fpga-simulation ({family}, {target})'), 100, target)
+
+    def test_a_failed_combined_proof_holds_back_only_the_de25_zx81(self):
+        proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
+        receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),
                                      **dict.fromkeys(LONG_SIMULATIONS, 'success')))
-        zx81 = {'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'}
         held = {(board, core) for board in recipes.BOARDS
                 for core, recipe in recipes.load_recipes(board=board).items()
                 if nightly.simulation_blocker(receipt, recipe)}
-        self.assertEqual(held, {('de25-nano', core) for core in zx81})
+        self.assertEqual(held, {('de25-nano', 'fes.zx81')})
 
     def test_distribution_reads_fpga_simulations_from_fes_nightly_only(self):
         # The distribution's own run plans native sims; fes's nightly ran the fes ones.

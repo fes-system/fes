@@ -34,7 +34,7 @@ module fes_sh7091_intc (
         logic external_pin;
     } interrupt_t;
     interrupt_t external_irq, gpio, dma, tmu0, tmu1, tmu2, rtc, sci, scif, watchdog, refresh;
-    interrupt_t external_or_dma, tmu01, tmu2_or_rtc, serial, watchdog_or_refresh;
+    interrupt_t external_or_dma, tmu01, tmu2_or_rtc, serial, watchdog_or_refresh, timer_or_peripheral;
     logic mask_interrupts, cpu_external, ack_external, winner_external_pin;
     logic [3:0] unused_winner_level;
     logic [11:0] winner_event_code;
@@ -70,9 +70,13 @@ module fes_sh7091_intc (
     assign tmu2_or_rtc = higher_priority(tmu2, rtc);
     assign watchdog_or_refresh = higher_priority(watchdog, refresh);
     assign serial = higher_priority(sci, scif);
+    // Standby masks both serial ports, the watchdog and refresh together.
+    // The timer/RTC pair wins a level-zero tie even when every member
+    // of that group is masked. Keep its event code in that case too.
+    assign timer_or_peripheral = standby ? tmu2_or_rtc :
+        higher_priority(tmu2_or_rtc, higher_priority(serial, watchdog_or_refresh));
     assign {unused_winner_level, winner_event_code, winner_external_pin} =
-        higher_priority(higher_priority(external_or_dma, tmu01),
-                        higher_priority(tmu2_or_rtc, higher_priority(serial, watchdog_or_refresh)));
+        higher_priority(higher_priority(external_or_dma, tmu01), timer_or_peripheral);
 
     // A group exceeding IMASK is sufficient for the maximum level to
     // exceed it. Publish each threshold beside the event on the original
@@ -82,7 +86,7 @@ module fes_sh7091_intc (
         always_ff @(posedge clk)
             above_threshold[level] <= !reset && !mask_interrupts &&
                 (external_or_dma.level > MASK || tmu01.level > MASK || tmu2_or_rtc.level > MASK ||
-                 serial.level > MASK || watchdog_or_refresh.level > MASK);
+                 (!standby && (serial.level > MASK || watchdog_or_refresh.level > MASK)));
     end
     assign cpu_above_mask = {1'b0, above_threshold};
 

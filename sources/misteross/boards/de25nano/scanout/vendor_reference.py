@@ -13,6 +13,7 @@ from boards.de25nano.display import build as display
 from boards.de25nano.scanout import hdmi_inputs
 from scripts.fes_build_common import BuildError
 
+REPOSITORY = Path(__file__).resolve().parents[5]
 POLICY = 'de25-terasic-hdmi-reference-v1'
 ARCHIVE_SHA256 = 'f79f0eff3b0f9d042fdb61ddcf43efec77b0ebc13248eea100b94e47a1189b66'
 PREFIX = 'Demonstration/FPGA/HDMI_ASx4/'
@@ -91,6 +92,17 @@ def profile(members, *, stereo=None):
             **transmitter_audio}
 
 
+def native_family_computer(core_id):
+    """Whether a native family's fes/core.toml [de25] names the core a computer (ADR 0015)."""
+    from scripts import core_family
+    from scripts.functional_execution import read_execution_data
+    try:
+        family = core_family.de25_cores(REPOSITORY, reader=read_execution_data).get(core_id)
+    except core_family.FamilyError as error:
+        raise BuildError('DE25 Terasic HDMI reference: ' + str(error)) from error
+    return family is not None and family['input_profile'] == 'computer'
+
+
 def validate_project(project, expected, core_id, *, standard_core=False):
     project = Path(project)
     require(pins((project / 'golden_top.qsf').read_text()) == expected['pins'],
@@ -111,9 +123,11 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
                                                'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5',
-                                               'fes.ramtest') or
+                                               'fes.ramtest', 'fes.core-pilot') or
                              # Every MiSTer port shares the DE25 MiSTer shell's board (ADR 0011).
-                             re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None),
+                             re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None or
+                             # So does every native family's computer; fes doesn't list those it doesn't hold.
+                             native_family_computer(core_id)),
             'unsupported standard-core reference selection')
     # The Dreamcast WIP producer keeps the managed MENU board shell and
     # forwarded pixel clock. Only the guest framebuffer source is different.

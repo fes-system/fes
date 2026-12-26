@@ -53,7 +53,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 	for _, p := range packages {
 		d := p.Descriptor
 		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == profile &&
-			d.Format == 2 && directCDPackageTakesDisc(d) {
+			(d.Format == 2 || d.Format == 6) && directCDPackageTakesDisc(d) {
 			if entry.PackageID != "" {
 				return catalog.CoreEntry{}, directCDPackageError("install only one " + name + " package")
 			}
@@ -141,7 +141,34 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
-		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge and BIOS"
+		bios := s.neoGeoBIOS
+		var fwSlot *corepackage.FirmwareSlotDescriptor
+		if core.Format == 6 && core.Firmware != nil {
+			for i := range core.Firmware.Slots {
+				if core.Firmware.Slots[i].Delivery == "mister-neogeo-pack" {
+					fwSlot = &core.Firmware.Slots[i]
+					if p := s.misterBootROMs[fwSlot.ID]; p != "" {
+						bios = p
+					}
+					break
+				}
+			}
+		}
+		if fwSlot != nil {
+			slot := *fwSlot
+			open = func(ctx context.Context, root, cart, biosDir string) (*catalog.PceCDImage, error) {
+				return catalog.OpenNeoGeoWithSlot(ctx, root, cart, biosDir, slot)
+			}
+		} else {
+			open = catalog.OpenNeoGeo
+		}
+		what = "Neo Geo cartridge and BIOS"
+		image, err := open(ctx, root.Path, game.RelativePath, bios)
+		if err != nil {
+			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+				Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
+		}
+		return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 	case protocol.N64Platform:
 		open, bios, what = catalog.OpenN64, s.n64Boot, "N64 cartridge and boot ROM"
 	case protocol.DreamcastPlatform:

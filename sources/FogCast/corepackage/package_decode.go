@@ -187,9 +187,9 @@ func decodeROMMapContext(ctx context.Context, retain bool, manifest, payload []b
 		}
 		return descriptor, nil, nil
 	}
-	if descriptor.Format == 2 {
+	if descriptor.Format == 2 || descriptor.Format == 6 {
 		if mapping != nil {
-			return Descriptor{}, nil, errors.New("format 2 cannot contain ROM map")
+			return Descriptor{}, nil, fmt.Errorf("format %d cannot contain ROM map", descriptor.Format)
 		}
 	} else {
 		var size int64
@@ -230,15 +230,23 @@ func decodeROMMapContext(ctx context.Context, retain bool, manifest, payload []b
 
 func validateShape(root map[string]any) error {
 	required := []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}
+	optional := []string{"source"}
 	if root["format"] == int64(3) {
 		required = append(required, "rom")
 	} else if root["format"] == int64(4) {
 		required = append(required, "roms", "rom_map")
 	} else if root["format"] == int64(5) {
 		required = append(required, "static_expansion")
+	} else if root["format"] == int64(6) {
+		optional = append(optional, "media", "firmware")
 	}
-	if err := exactKeys(root, required, []string{"source"}, "manifest"); err != nil {
+	if err := exactKeys(root, required, optional, "manifest"); err != nil {
 		return err
+	}
+	if root["format"] == int64(6) {
+		if err := validateFormat6Shape(root); err != nil {
+			return err
+		}
 	}
 	if source, present := root["source"]; present {
 		table, ok := source.(map[string]any)

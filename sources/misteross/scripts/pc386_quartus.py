@@ -433,9 +433,6 @@ def project_qsf(root: Path, project: Path, build_id: str, seed: int, *, threads:
         "set_global_assignment -name IGNORE_PARTITIONS ON",
         "set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF",
         'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"',
-        # Allow local copies of high-fanout cache enables during fitting.
-        "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON",
-        "set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON",
         "set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS",
         f"set_global_assignment -name NUM_PARALLEL_PROCESSORS {threads}",
         f"set_global_assignment -name SEED {_check_seed(seed)}",

@@ -60,6 +60,11 @@ type fakeMisterShellPort struct {
 	displayEnabled bool
 	displaySuppr   bool
 	displayCrop960 bool
+
+	audioCapMagic    uint32
+	audioCapOverflow bool
+	audioCapFIFO     []uint32
+	audioCapClears   int
 }
 
 func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
@@ -98,6 +103,19 @@ func (f *fakeMisterShellPort) Read32(offset uint32) (uint32, error) {
 		return f.reply, nil
 	case cg.FesMisterShellUartOffset:
 		return 0, nil
+	case cg.FesMisterShellAudioCapCsrOffset:
+		csr := (f.audioCapMagic << 16) | uint32(len(f.audioCapFIFO))&cg.FesMisterShellAudioCapLevelMask
+		if f.audioCapOverflow {
+			csr |= cg.FesMisterShellAudioCapOverflow
+		}
+		return csr, nil
+	case cg.FesMisterShellAudioCapPopOffset:
+		if len(f.audioCapFIFO) == 0 {
+			return 0, nil
+		}
+		v := f.audioCapFIFO[0]
+		f.audioCapFIFO = f.audioCapFIFO[1:]
+		return v, nil
 	default:
 		return 0, computer.ErrArgument
 	}
@@ -112,6 +130,13 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 		return nil
 	case cg.FesMisterShellFaultOffset:
 		f.fault &^= value
+		return nil
+	case cg.FesMisterShellAudioCapCsrOffset:
+		if value&cg.FesMisterShellAudioCapClear != 0 {
+			f.audioCapClears++
+			f.audioCapFIFO = nil
+			f.audioCapOverflow = false
+		}
 		return nil
 	case cg.FesMisterShellGpoOffset:
 		f.gpo = value
@@ -828,7 +853,7 @@ func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
 	menu := &programServiceMenu{
 		standardMACReceipt: func() (maccontrol.Receipt, bool) { return want, true },
 	}
-	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile} {
+	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile, runtimeadmission.DE25CoreV2Profile} {
 		fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: profile})
 		if !ok || fn == nil {
 			t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (non-nil, true)", profile, fn != nil, ok)

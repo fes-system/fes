@@ -64,8 +64,14 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
 # the machine's builtin RAM block changes; the audio RTL/SDC payloads, clocks,
 # PCM and compiled audio wiring are unchanged, and each fit still needs its own
 # fitted clock/path review.
-# The standard packages the exception covers, and the model each one selects.
-STANDARD_MODELS = {'fes.zx81': 'zx81', 'fes.zx80': 'zx80', 'fes.ts1000': 'ts1000', 'fes.ts1500': 'ts1500'}
+# The one-core review (2026-12-25, approved by Deano) replaces the four per-model
+# packages with fes.zx81, whose model and memory size are run-time settings.
+# It fits 16 KiB of internal RAM (fitted.STANDARD_RAM_KIB), drops the model
+# define from the QSF and connects the mailbox's settings words. The audio
+# RTL/SDC payloads, clocks, PCM and compiled audio wiring are unchanged; see
+# docs/validation/2026-12-25-de25-zx81-one-core/audio-reference-source.json.
+# The standard package the exception covers.
+STANDARD_CORE = 'fes.zx81'
 # Option 2 (minimal scanout + CPU-HDMI FVI1 capture) ZX81-family profile: same
 # audio serializer, stock audio PLL, and constant-0 PCM without the legacy
 # expansion socket or dual-720p scanout.
@@ -73,11 +79,11 @@ MINIMAL_SOURCES = {
     'boards/de25nano/zx81-hps/fes_de25_audio.v': '9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33',
     'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
     'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
-    'boards/de25nano/shared-rtl/fes_zx81_min_core.v': '6cc4264030d2ec3b5c9612f899c317357bdd13d58ee2f0c97a619bee96f75b24',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '3ceccdc7d5196fdc58b787367a4425ce132e84fd699d6fb88fb46575f3eefda7',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'c5eac12e8ed541495044629348d2749be7ada74a62d5354a069b56763f340c9c',
+    'boards/de25nano/shared-rtl/fes_zx81_min_core.v': 'eaa5daf1fe862a2726191934d71a1eec99df141c737119e674c11fee0ae3b3b1',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '589b3f93821bc439717065238919762cbf28af5bedb137ec795e8fbdde588d7d',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'f7993c17fc2675585b1bcd17b157b9eb7b77e515897e2f3991c13f3376cbbc33',
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
-    'boards/de25nano/zx81-hps/min_build.py': '4094085e2d0565712fea33ade076e5f9b796734401a116d8a65ebccc1474b861',
+    'boards/de25nano/zx81-hps/min_build.py': '3427380231a80b58a1e0ce61a5f41026293761e8a1b291bd348325a62d3d1c4b',
 }
 MINIMAL_STAGED_NAMES = {
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
@@ -102,8 +108,14 @@ SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL}
-PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
+                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL}
+# The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
+# IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
+# every model's.
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-cd32')
+                    for standard in ('', '-ntsc'))
+PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
+                  'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
                   'fes.pcp5': 'boards/de25nano/pcp5/clocks.py',
                   'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
 # Every MiSTer port shares the DE25 MiSTer shell's PLL. Its machine clock is
@@ -154,7 +166,7 @@ MACHINE_SOURCES = {
 }
 # Machines, beside every MiSTer port, wired with separate left/right PCM channels into the same unchanged
 # fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
-STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5'}
+STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', *AMIGA_CORES}
 
 
 def require(condition, message):
@@ -165,8 +177,7 @@ def require(condition, message):
 def _verify_stock_audio(directory, record, expected, sources, staged_names, connections,
                         *, require_no_expansion=False):
     params = record['parameters']
-    require(type(params.get('core_id')) is str and params['core_id'] in STANDARD_MODELS and
-            params.get('model') == STANDARD_MODELS[params['core_id']] and
+    require(params.get('core_id') == STANDARD_CORE and 'model' not in params and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()) and
             fitted.standard_ram(params),
             'requires the selected standard stock-RAM reference profile')
@@ -225,7 +236,7 @@ def eligible_machine(directory, record):
                 'expansion_socket': False, 'audio_clock_reference_policy': MACHINE_POLICY}
     pll = machine_pll(params)
     require(pll is not None and
-            (params.get('programming_profile') == 'de25-linux-computer-v1' or async_inputs.native_upload_shell(params) or
+            (params.get('programming_profile') in ('de25-linux-computer-v1', 'de25-core-v2') or async_inputs.native_upload_shell(params) or
              async_inputs.mister_port(params)) and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
             'requires a standard machine-PLL profile')

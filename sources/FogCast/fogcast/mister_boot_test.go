@@ -93,13 +93,19 @@ func TestABootROMThatWouldOverfillTheStreamIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	gba := misterShellPort("p", "mister.gba", true).Descriptor
+	// A 32 MiB cartridge WITH its 16 KiB BIOS succeeds under the separate boot-ROM overhead (#724).
 	full := &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: protocol.MaxMediaStreamBytes, stream: true}
-	_, err := withMisterBootROMs(gba, map[string]string{"gba_bios": path}, full)
+	if got, err := withMisterBootROMs(gba, map[string]string{"gba_bios": path}, full); err != nil || got.size != protocol.MaxMediaStreamBytes+12+8+(16<<10) {
+		t.Fatalf("a 32 MiB cartridge with a BIOS: got=%v err=%v", got, err)
+	}
+	// A cartridge exceeding MaxMediaStreamBytes is still refused.
+	over := &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: protocol.MaxMediaStreamBytes + 1, stream: true}
+	_, err := withMisterBootROMs(gba, map[string]string{"gba_bios": path}, over)
 	var apiErr *protocol.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest {
-		t.Fatalf("a 32 MiB cartridge with a BIOS: %v", err)
+		t.Fatalf("an oversized cartridge with a BIOS: %v", err)
 	}
-	// Without the BIOS the same cartridge is untouched.
+	// Without the BIOS the 32 MiB cartridge is untouched.
 	if got, err := withMisterBootROMs(gba, nil, full); err != nil || got != full {
 		t.Fatalf("a 32 MiB cartridge alone: %v", err)
 	}

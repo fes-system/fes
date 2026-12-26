@@ -5,20 +5,27 @@ a free slot.
     quartus_jobs.py status [--edition E]
         This host's slots for each edition and who holds them.
 
-    quartus_jobs.py run --edition E [--label L] [--peak-gib N] -- COMMAND...
+    quartus_jobs.py run --edition E [--label L] [--peak-gib N] [--stay] -- COMMAND...
         Hold a slot of this host's pool for E while COMMAND runs. For a shell
-        script, a manual quartus_sh, or a script whose bytes cannot change.
+        script, a manual quartus_sh, uncommitted bytes, or a job that must stay
+        on this host. For a pushed commit, prefer `remote` so another host can
+        take the job. A direct `run` that has waited for memory for
+        --yield-after-minutes (default 3) releases its slot and exits 76 when
+        another local host is ready; it does not resubmit the job. --stay keeps
+        waiting here.
 
-    quartus_jobs.py pick --edition E [--needs-vendor de25]
+    quartus_jobs.py pick --edition E [--burst] [--needs-vendor de25]
         Probe both build hosts and print the one to use: free slots first,
-        then the most available memory. Reads /proc/locks, so it contends for
+        then the most available memory. --burst also considers the paid cloud
+        host when no local host is ready. Reads /proc/locks, so it contends for
         nothing. --needs-vendor de25 (or FES_QUARTUS_NEEDS_VENDOR=de25) requires
         the Terasic resource zip on a burst host before that host is chosen.
 
-    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] -- COMMAND...
+    quartus_jobs.py remote --edition E [--host auto|HOST] [--burst] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] [--fetch DIR] -- COMMAND...
         Check a pushed commit out, clean, into a new run directory under
         /data/projects/fes-quartus on the chosen host and run COMMAND there
-        from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
+        from sources/misteross, under `run`. It waits for a local host; only
+        --burst, or naming the cloud host with --host, uses paid cloud time. In COMMAND, `{run}` becomes a new run directory on /data and
         `{cache}` that host's toolchain cache. Output goes on /data, never to
         /tmp (Powerboat's /tmp is a shared tmpfs). A job that unpacks the DE25
         Terasic zip declares that with --needs-vendor de25, with
@@ -28,6 +35,8 @@ a free slot.
         The current run stays intact
         until returned to its caller; later automatic pruning preserves
         `package/`, final bitstreams, logs and reports while slimming it.
+        --fetch DIR copies the job's `{run}/package` to the new directory DIR
+        here once the job has ended, also when it failed and left one.
 
     quartus_jobs.py prune [--slim] [--dry-run] [--json]
         Delete completed runs outside the host retention window and slim the
@@ -40,7 +49,15 @@ a free slot.
 left in the background, prints a heartbeat every minute (also written to
 $FES_QUARTUS_RUN_DIR/heartbeat), and stops the job at its time cap
 (--cap-minutes, default 240; exit 124). Both `run` and `remote` refuse a
-filesystem with under 30 GiB free (exit 75). It reports the peak resident set size of the job's
+filesystem with under 30 GiB free (exit 75). A direct `run` that is still
+waiting for memory after --yield-after-minutes (default 3) asks `pick` whether
+another local host is ready. If one is, `run` releases the slot, starts
+nothing, and exits 76 with that host named; resubmit with `remote`. If none
+is ready, it keeps waiting. `--stay` skips that check. A `run` that
+`remote` starts also skips it, because `remote` sets `--deadline-epoch`.
+The paid burst host is never chosen or named unless burst
+was asked for. Exit 76 is recorded as status "other-host-ready" in
+result.json, not as a failed build. It reports the peak resident set size of the job's
 processes, and
 writes it to $FES_QUARTUS_RUN_DIR/peak-rss.json when that is set: the figure
 the pools in quartus_tools are sized from.
@@ -94,6 +111,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -105,15 +123,17 @@ if str(ROOT) not in sys.path:
 from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
-# each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
-# on-demand cloud burst host so free local slots never spend cloud credits.
-LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+# each edition's QUARTUS_ROOTDIR there. Local hosts (no hourly charge, the rented
+# fes-hetzner included) are always tried before an on-demand cloud burst host,
+# which costs money and is used only when asked for (--burst or --host).
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
 TOOLCHAIN_CACHES = {"powerboat": "/data/fes-out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
+                    "fes-hetzner": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 # DE25 producers authenticate the Terasic resource zip against both board
 # locks. sync-from-powerboat.sh installs that exact file here.
@@ -137,7 +157,7 @@ SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAli
 # Run on the probed host, with the slot paths as arguments: which are held and
 # how much memory is available. Standard library only, no source tree needed.
 PROBE = r"""
-import json, os, sys
+import json, os, shutil, sys
 def key(path):
     try: s = os.stat(path)
     except OSError: return None
@@ -255,6 +275,10 @@ for holder, peak in held_peaks.items():
 reserved = sum(max(0, peak - tree_rss(top)) for top, peak in groups.items())
 committed = sum(groups.values())
 
+def free_disk(path):
+    while not os.path.isdir(path): path = os.path.dirname(path)
+    return shutil.disk_usage(path).free // 1024 ** 3
+
 def command(pid):
     try: return open("/proc/%d/cmdline" % pid, "rb").read(4096).replace(b"\0", b" ").decode(errors="replace").strip()[:120]
     except OSError: return ""
@@ -265,6 +289,7 @@ print(json.dumps({"slots": {p: key(p) in held for p in config["slots"]},
                   "available_kib": mem["MemAvailable"], "reserved_kib": reserved,
                   "committed_kib": committed, "pool_cap_kib": config.get("pool_cap_kib"),
                   "host_reserve_kib": config.get("host_reserve_kib", 0),
+                  "free_disk_gib": free_disk(config["projects"]),
                   "home": os.path.expanduser("~")}))
 """.replace("__HOLDER_CLASSES__", repr(quartus_workloads.HOLDER_CLASSES))
 
@@ -285,7 +310,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
             if prior is None or peak_gib > prior["full_peak_gib"]:
                 peaks[path] = {"edition": name, "full_peak_gib": peak_gib, "fit_peak_gib": fit_gib}
     cap = None if pool.ram_gib is None else pool.ram_gib - (pool.reserve_gib or 0)
-    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS,
+    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS, "projects": PROJECTS,
                          "pool_cap_kib": None if cap is None else cap * 1024 * 1024,
                          "host_reserve_kib": (pool.reserve_gib or 0) * 1024 * 1024},
                         separators=(",", ":"))
@@ -336,6 +361,9 @@ def not_ready_reason(p: dict, edition: str, workload: dict | None = None) -> str
     if cap is not None and committed_after > cap:
         reasons.append(f"committed peaks would be {committed_after // gib} GiB, "
                        f"above the {cap // gib} GiB pool cap")
+    # A run there would refuse to start (exit 75); wait or use another host.
+    if p.get("free_disk_gib", MIN_FREE_GIB) < MIN_FREE_GIB:
+        reasons.append(f"{PROJECTS} has {p['free_disk_gib']} GiB free, under {MIN_FREE_GIB} GiB")
     return " and ".join(reasons) or None
 
 
@@ -647,14 +675,14 @@ with tempfile.TemporaryDirectory() as tmp:
         return False, f"toolchain probe failed: {error}"
 
 
-def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
+def pick(edition: str, timeout: float = 60, *, allow_burst: bool = False,
          command: list[str] | None = None, needs_vendor: str | None = None,
          revision: str = "HEAD", needs_toolchain: str | None = None,
          exclude: frozenset[str] = frozenset()) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
-    when no local host can admit the job. A job that declares
+    with ``allow_burst`` and when no local host can admit the job. A job that declares
     ``--needs-vendor de25`` runs only on a host whose Terasic resource zip
     matches vendor.lock.toml."""
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
@@ -756,6 +784,16 @@ DEFAULT_CAP_MINUTES = 240
 KILL_GRACE_SECONDS = 60
 HEARTBEAT_SECONDS = 60
 MIN_FREE_GIB = 30
+# A direct run that has waited this long for memory may yield to another
+# local host. Override with --yield-after-minutes or
+# FES_QUARTUS_YIELD_AFTER_SECONDS. 76 is distinct from refused (75) and
+# capped (124) so a caller can tell "nothing started; another host is ready".
+DEFAULT_YIELD_AFTER_SECONDS = 180
+YIELD_AFTER_ENV = "FES_QUARTUS_YIELD_AFTER_SECONDS"
+YIELD_PROBE_SECONDS = 9
+OTHER_HOST_EXIT = 76
+# chip-30x0-ai-dev is also reached as fes-build-3090.
+HOST_ALIASES = {"fes-build-3090": "chip-30x0-ai-dev", "chip-30x0-ai-dev": "fes-build-3090"}
 
 
 def _children_of_self() -> set[int]:
@@ -1337,13 +1375,68 @@ def outstanding_kib(own_slot: str) -> int:
     return _outstanding_from_peaks_kib(_running_job_peaks_kib(own_slot))
 
 
+def _this_machine_hosts() -> frozenset[str]:
+    """LOCAL_HOSTS names that are this machine, including known aliases."""
+    me = local_host()
+    short = me.split(".", 1)[0]
+    names = {me, short, me.lower(), short.lower()}
+    lowered = {name.lower() for name in names}
+    for host in (*LOCAL_HOSTS, *HOST_ALIASES, *HOST_ALIASES.values()):
+        if host.lower() in lowered:
+            names.add(host)
+            alias = HOST_ALIASES.get(host)
+            if alias:
+                names.add(alias)
+    return frozenset(names)
+
+
+def other_ready_local_host(edition: str, command: list[str] | None = None,
+                           timeout: float = YIELD_PROBE_SECONDS) -> str | None:
+    """A local host other than this one that pick would dispatch to, or None.
+
+    Burst hosts are never considered: this check is for a direct `run`, which
+    did not ask for paid cloud time. Probe failures and timeouts count as not
+    ready, so an unreachable host cannot fail the local wait."""
+    exclude = _this_machine_hosts()
+    try:
+        host, _probes, ready = pick(edition, timeout=timeout, allow_burst=False,
+                                    command=command, exclude=exclude)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"quartus_jobs: could not check other hosts: {error}", file=sys.stderr, flush=True)
+        return None
+    if not ready or not host or host in BURST_HOSTS or host in exclude:
+        return None
+    return host
+
+
+def resolved_yield_after_seconds(cli_seconds: float | None = None) -> float:
+    """Seconds a direct run waits for memory before it may yield. CLI wins."""
+    if cli_seconds is not None:
+        value = cli_seconds
+    else:
+        raw = os.environ.get(YIELD_AFTER_ENV, "").strip()
+        if raw:
+            try:
+                value = float(raw)
+            except ValueError as error:
+                raise SystemExit(f"{YIELD_AFTER_ENV} must be a number of seconds, not {raw!r}") from error
+        else:
+            value = float(DEFAULT_YIELD_AFTER_SECONDS)
+    if not math.isfinite(value) or value < 0:
+        raise SystemExit(f"the yield wait must be a finite number of seconds >= 0, not {value}")
+    return value
+
+
 def admit(edition: str, slot: str, deadline: float = float("inf"),
-          command: list[str] | None = None) -> bool:
+          command: list[str] | None = None, *,
+          yield_after: float | None = None) -> bool | str:
     """Wait for memory reserve and pool capacity before starting a job.
 
     The host-wide lock serialises the check, so a new holder is included in
     the next caller's committed peaks and outstanding growth. False when the
-    deadline passes first; the wait counts against the job's time cap."""
+    deadline passes first; the wait counts against the job's time cap.
+    A hostname when yield_after is set, that wait has passed, and another
+    local host is ready: the caller must release the slot and start nothing."""
     pool = quartus_tools.resolve_pool()
     edition = quartus_tools.edition_class(edition)
     gib_kib = 1024 * 1024
@@ -1354,6 +1447,9 @@ def admit(edition: str, slot: str, deadline: float = float("inf"),
     reserve = (pool.reserve_gib or 0) * gib_kib
     pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
+    # Pool admission tests mock monotonic with a short tick list; only the
+    # yield path needs a wait-start stamp.
+    next_yield_check = None if yield_after is None else time.monotonic() + yield_after
     try:
         while True:
             with open(ADMISSION_LOCK, "a") as guard:
@@ -1383,7 +1479,19 @@ def admit(edition: str, slot: str, deadline: float = float("inf"),
                 message += (f", committed peaks would be {committed_after / gib_kib:g} GiB, "
                             f"above the {pool_cap / gib_kib:g} GiB pool cap")
             print(message, file=sys.stderr, flush=True)
-            time.sleep(max(0.0, min(ADMISSION_RETRY_SECONDS, deadline - time.monotonic())))
+            # Probe other hosts only after the bounded wait, and never while
+            # holding the admission lock, so a slow probe cannot stall local
+            # admission of another job. Recheck memory afterwards: it may have
+            # freed while the probe ran.
+            if next_yield_check is not None and time.monotonic() >= next_yield_check:
+                other = other_ready_local_host(edition, command, timeout=YIELD_PROBE_SECONDS)
+                if other:
+                    return other
+                next_yield_check = time.monotonic() + REPROBE_SECONDS
+            sleep_for = min(ADMISSION_RETRY_SECONDS, deadline - time.monotonic())
+            if next_yield_check is not None:
+                sleep_for = min(sleep_for, next_yield_check - time.monotonic())
+            time.sleep(max(0.0, sleep_for))
     finally:
         marker.unlink(missing_ok=True)
 
@@ -2196,9 +2304,10 @@ def auto_prune_best_effort() -> None:
 
 
 def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.0,
-        cap_seconds: float = DEFAULT_CAP_MINUTES * 60, deadline_epoch: float | None = None) -> int:
-    """_run, with a notification of how it ended: finished, failed, refused
-    or a wrapper error."""
+        cap_seconds: float = DEFAULT_CAP_MINUTES * 60, deadline_epoch: float | None = None,
+        stay: bool = False, yield_after_seconds: float | None = None) -> int:
+    """_run, with a notification of how it ended: finished, failed, refused,
+    capped, other-host-ready, or a wrapper error."""
     peak = quartus_tools.peak_rss_gib(edition)
     workload = _classify(
         command, quartus_tools.edition_class(edition), peak, repo=REPO)
@@ -2217,18 +2326,23 @@ def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.
             return 124
     try:
         outcome: dict = {}
-        code = _run(edition, label, command, sample_seconds, cap_seconds, outcome)
+        code = _run(edition, label, command, sample_seconds, cap_seconds, outcome,
+                    stay=stay, yield_after_seconds=yield_after_seconds,
+                    deadline_epoch=deadline_epoch)
     except BaseException as error:
         notify(dict(base, finished_utc=datetime.now(timezone.utc).isoformat(), status="wrapper-error",
                     error=f"{type(error).__name__}: {error}"))
         raise
     # Cancelled only when this wrapper relayed a cancellation; a job that
-    # crashed (139) or chose a high exit code failed.
+    # crashed (139) or chose a high exit code failed. Exit 76 started nothing:
+    # another local host was ready, and this is not a failed build.
     status = "cancelled" if outcome.get("cancelled") else \
-        {0: "finished", 75: "refused", 124: "capped"}.get(code, "failed")
+        {0: "finished", 75: "refused", 124: "capped", OTHER_HOST_EXIT: "other-host-ready"}.get(code, "failed")
     if "workload" in outcome:
         base["workload"] = outcome["workload"]
         base["reserved_peak_gib"] = outcome.get("reserved_peak_gib", base["reserved_peak_gib"])
+    if outcome.get("other_host"):
+        base["other_host"] = outcome["other_host"]
     notify(dict(base, finished_utc=datetime.now(timezone.utc).isoformat(), status=status, exit=code))
     return code
 
@@ -2242,7 +2356,9 @@ def job_environment(edition: str) -> dict:
 
 
 def _run(edition: str, label: str, command: list[str], sample_seconds: float,
-         cap_seconds: float, outcome: dict | None = None) -> int:
+         cap_seconds: float, outcome: dict | None = None, *,
+         stay: bool = False, yield_after_seconds: float | None = None,
+         deadline_epoch: float | None = None) -> int:
     """COMMAND under a slot of this host's pool.
 
     The slot is released only when every process of the job has exited,
@@ -2283,7 +2399,11 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         try:
             slot = stack.enter_context(quartus_tools.quartus_lease(
                 edition, label=label or Path(command[0]).name, deadline=deadline))
-            admitted = admit(edition, slot, deadline, command)
+            # remote always sets --deadline-epoch; --stay is the explicit
+            # opt-out for a job that must keep waiting on this host.
+            yield_after = None if stay or deadline_epoch is not None else \
+                resolved_yield_after_seconds(yield_after_seconds)
+            admitted = admit(edition, slot, deadline, command, yield_after=yield_after)
         except quartus_tools.QuartusLeaseTimeout:
             print(f"quartus_jobs: time cap of {cap_seconds / 60:g} min reached waiting for a slot; "
                   "nothing was started", file=sys.stderr, flush=True)
@@ -2297,6 +2417,15 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         finally:
             for sig, handler in waiting.items():
                 signal.signal(sig, handler)
+        if isinstance(admitted, str):
+            print(f"quartus_jobs: waited for memory on {local_host()}; {admitted} is ready. "
+                  "Nothing was started and the slot is released. Resubmit with "
+                  f"python3 scripts/quartus_jobs.py remote --edition {edition} --host {admitted} -- ... "
+                  "(or remote --host auto). If this job must stay here, rerun with --stay.",
+                  file=sys.stderr, flush=True)
+            if outcome is not None:
+                outcome["other_host"] = admitted
+            return OTHER_HOST_EXIT
         if not admitted:
             print(f"quartus_jobs: time cap of {cap_seconds / 60:g} min reached waiting for memory; "
                   "nothing was started", file=sys.stderr, flush=True)
@@ -2530,7 +2659,7 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str, *, allow_burst: bool = True, needs_vendor: str | None = None,
+                 commit: str, *, allow_burst: bool = False, needs_vendor: str | None = None,
                  needs_toolchain: str | None = None, exclude: frozenset[str] = frozenset()):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
@@ -2550,7 +2679,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
             if (needs_de25 and host is None and
                     not any(p.get("vendor_archive_ok") for p in probes) and not can_wake_for_vendor):
                 print("quartus_jobs: no build host has the locked DE25 vendor archive; "
-                      f"install it at {DE25_VENDOR_DIR} on a local host or configure an eligible burst host",
+                      f"install it at {DE25_VENDOR_DIR} on a local host, or pass --burst with an eligible burst host configured",
                       file=sys.stderr, flush=True)
                 return 2
             if not ready and burst_allowed:
@@ -2682,6 +2811,27 @@ CAPABILITY_REFUSAL = re.compile(r"no ready\b.*\bslot\b|toolchain not ready|insta
                                re.IGNORECASE)
 
 
+def fetch_package(host: str, run_dir: str, destination: Path, timeout: float = 900) -> bool:
+    """Copy a finished job's package/ to the new directory destination here,
+    keeping its file modes. False when the job left none or the copy failed."""
+    pack = f"test -d {shlex.quote(run_dir)}/package && tar -C {shlex.quote(run_dir)}/package -cf - ."
+    source = ["sh", "-c", pack] if host == local_host() else [*SSH, host, pack]
+    destination.mkdir()
+    with tempfile.TemporaryFile() as archive:
+        try:
+            if subprocess.run(source, stdin=subprocess.DEVNULL, stdout=archive, timeout=timeout,
+                              check=False).returncode == 0:
+                archive.seek(0)
+                if subprocess.run(["tar", "-C", str(destination), "-xpf", "-"], stdin=archive,
+                                  timeout=timeout, check=False).returncode == 0:
+                    return True
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"quartus_jobs: could not copy {host}:{run_dir}/package: {error}", file=sys.stderr)
+    _make_tree_writable(destination)
+    shutil.rmtree(destination)
+    return False
+
+
 def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> bool:
     """Whether the finished run on *host* refused for a missing toolchain slot."""
     q = shlex.quote
@@ -2697,11 +2847,13 @@ def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> b
 
 
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
-           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True,
+           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = False,
            needs_vendor: str | None = None, needs_toolchain: str | None = None,
-           _excluded: frozenset[str] = frozenset()) -> int:
+           fetch: Path | None = None, _excluded: frozenset[str] = frozenset()) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
+    if fetch is not None and (fetch.exists() or not fetch.parent.is_dir()):
+        raise SystemExit(f"--fetch needs a new directory in an existing one, not {fetch}")
     commit = resolve_pushed(revision)
     origin = subprocess.check_output(["git", "-C", str(REPO), "remote", "get-url", "origin"], text=True).strip()
     if url_has_credentials(origin):
@@ -2797,6 +2949,9 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # FES_QUARTUS_NOTIFY (not forwarded over SSH) hears every outcome here,
     # including a remote that failed before the wrapper started.
     code = result.returncode
+    if fetch is not None and not cancelled and not fetch_package(host, run_dir, fetch) and code == 0:
+        print(f"quartus_jobs: the job left no package to copy at {host}:{run_dir}/package", file=sys.stderr)
+        code = 1
     # Cancelled only when this dispatcher cancelled; any other nonzero exit
     # (a crash on the host, ssh's own 255, a failed setup) is a failure.
     status = "cancelled" if cancelled else {0: "finished", 75: "refused", 124: "capped"}.get(code, "remote-failed")
@@ -2811,8 +2966,8 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
         if remaining_minutes > 0 and set(HOSTS) - excluded:
             return remote(edition, "auto", revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
-                          needs_toolchain=needs_toolchain, _excluded=frozenset(excluded))
-    return result.returncode
+                          needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(excluded))
+    return code
 
 
 def cap_minutes(text: str) -> float:
@@ -2821,6 +2976,16 @@ def cap_minutes(text: str) -> float:
     value = float(text)
     if not math.isfinite(value) or value <= 0:
         raise argparse.ArgumentTypeError(f"the time cap must be a finite, positive number of minutes, not {text}")
+    return value
+
+
+def yield_after_minutes(text: str) -> float:
+    """Minutes to wait for memory before a direct run may yield. Zero checks
+    at once; a negative or non-finite value is refused."""
+    value = float(text)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(
+            f"the yield wait must be a finite number of minutes >= 0, not {text}")
     return value
 
 
@@ -2844,7 +3009,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("pick")
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
-    sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
+    sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                     help="also consider the paid cloud burst host when no local host is ready")
     sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                      help="require this vendor archive on a burst host "
                           "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
@@ -2867,6 +3033,14 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             sub.add_argument("--deadline-epoch", type=float, default=None,
                              help="an absolute end (Unix time) the cap may not pass; set by remote")
+            sub.add_argument("--stay", action="store_true",
+                             help="keep waiting for memory on this host even if another local host "
+                                  "is ready")
+            sub.add_argument("--yield-after-minutes", type=yield_after_minutes,
+                             default=None,
+                             help="after waiting this long for memory, exit 76 if another local "
+                                  "host is ready (default 3, or FES_QUARTUS_YIELD_AFTER_SECONDS); "
+                                  "ignored with --stay")
         sub.add_argument("--cap-minutes", type=cap_minutes, default=DEFAULT_CAP_MINUTES,
                          help="stop the job after this long (default %(default)s); exit 124")
         sub.add_argument("--peak-gib", type=peak_gib, default=None,
@@ -2877,8 +3051,11 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--needs-toolchain", choices=("pc386",), default=None)
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
-            sub.add_argument("--no-burst", action="store_true",
-                             help="wait for local build hosts instead of spilling to a cloud burst host")
+            sub.add_argument("--fetch", type=Path, default=None, metavar="DIR",
+                             help="copy the job's {run}/package to this new local directory when it ends")
+            sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                             help="spill to the paid cloud burst host when no local host is ready "
+                                  "(default: wait for a local host)")
             sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                              help="require this vendor archive on a burst host "
                                   "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
@@ -2893,7 +3070,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "status":
         return status(args.edition)
     if args.action == "pick":
-        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst,
+        host, probes, ready = pick(args.edition, allow_burst=args.burst,
                                    needs_vendor=args.needs_vendor, needs_toolchain=args.needs_toolchain)
         if host is None and not args.json:
             errors = "; ".join(p["error"] for p in probes if "error" in p)
@@ -2902,8 +3079,10 @@ def main(argv: list[str] | None = None) -> int:
               else host + ("" if ready else " (no host ready: a remote job would wait)"))
         return 0
     if args.action == "run":
+        yield_after_seconds = None if args.yield_after_minutes is None else args.yield_after_minutes * 60
         code = run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
-                   deadline_epoch=args.deadline_epoch)
+                   deadline_epoch=args.deadline_epoch, stay=args.stay,
+                   yield_after_seconds=yield_after_seconds)
         auto_prune_best_effort()
         return code
     if args.action == "prune":
@@ -2934,8 +3113,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"quartus_jobs: extra {entry['action']} {entry['path']}")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
-                  allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None),
-                  needs_toolchain=getattr(args, "needs_toolchain", None))
+                  allow_burst=args.burst, needs_vendor=getattr(args, "needs_vendor", None),
+                  needs_toolchain=getattr(args, "needs_toolchain", None), fetch=getattr(args, "fetch", None))
 
 
 if __name__ == "__main__":

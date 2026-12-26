@@ -316,9 +316,11 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "ntp":
 		return s.cmdNTP(ctx, rest, stdout, stderr)
 	case "usb", "lsusb":
-		return s.cmdUSB(stdout, stderr)
+		return s.cmdUSB(ctx, rest, stdout, stderr)
 	case "hdmi":
 		return s.cmdHDMI(ctx, rest, stdout, stderr)
+	case "audio":
+		return s.cmdAudio(ctx, rest, stdout, stderr)
 	case "bt":
 		return s.cmdBT(ctx, rest, stdout, stderr)
 	case "core":
@@ -393,8 +395,9 @@ var builtinDocs = []builtinDoc{
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
-	{"usb", "usb", "List USB input devices (alias: lsusb)"},
+	{"usb", "usb [status|eject]", "List USB devices or eject /usb0 (alias: lsusb)"},
 	{"hdmi", "hdmi [status|reinit]", "Inspect or re-initialize HDMI output"},
+	{"audio", "audio [status|test [left|right|both|sweep]]", "Inspect audio path or play L/R stereo test tone"},
 	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
 	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},
 	{"ssh", "ssh [status|enable|password|port|disable]", "Inspect or configure FES/SSH.JSON"},
@@ -404,7 +407,7 @@ var builtinDocs = []builtinDoc{
 	{"restore", "restore [-l] <archive.zip>", "Inspect or restore a user data backup"},
 	{"clear", "clear", "Clear terminal screen (Ctrl-L)"},
 	{"date", "date", "Show current UTC time"},
-	{"packages", "packages [list|select <core> <pkg>|rm <pkg>]", "List, select, or remove core packages"},
+	{"packages", "packages [list|install [--select] <path.fcore>|select <core> <pkg>|rm <pkg>|refresh]", "List, install, select, remove, or refresh core packages"},
 	{"uname", "uname", "Show runtime identity"},
 	{"echo", "echo [text...]", "Print arguments"},
 	{"reboot", "reboot", "Reboot the console"},
@@ -1569,6 +1572,8 @@ func (s *Session) cmdDate(stdout io.Writer) int {
 	return 0
 }
 
+const maxPackageInstallBytes = 64 << 20
+
 func (s *Session) cmdPackages(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	sub := "list"
 	if len(args) > 0 {
@@ -1595,6 +1600,100 @@ func (s *Session) cmdPackages(ctx context.Context, args []string, stdout, stderr
 				mark = "*"
 			}
 			fmt.Fprintf(stdout, "%s %-20s %-12s %s\n", mark, p.CoreID, p.Version, p.PackageID)
+		}
+		return 0
+	case "install":
+		var selectAfter bool
+		var pathArg string
+		for _, a := range args[1:] {
+			switch a {
+			case "-s", "--select":
+				selectAfter = true
+			default:
+				if strings.HasPrefix(a, "-") || pathArg != "" {
+					fmt.Fprintln(stderr, "usage: packages install [--select] <path.fcore>")
+					return 1
+				}
+				pathArg = a
+			}
+		}
+		if pathArg == "" {
+			fmt.Fprintln(stderr, "usage: packages install [--select] <path.fcore>")
+			return 1
+		}
+		if s.cfg.Tools.Packages == nil || s.cfg.Tools.Packages.Install == nil {
+			fmt.Fprintln(stderr, "packages: install unavailable")
+			return 1
+		}
+		if !s.requireFS(stderr) {
+			return 1
+		}
+		display, fsPath, err := ResolvePath(s.cwd, pathArg)
+		if err != nil {
+			fmt.Fprintf(stderr, "packages install: %v\n", err)
+			return 1
+		}
+		f, err := s.cfg.FS.Open(fsPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "packages install: %s: %v\n", display, err)
+			return 1
+		}
+		info, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			fmt.Fprintf(stderr, "packages install: %s: %v\n", display, statErr)
+			return 1
+		}
+		if info.IsDir() {
+			_ = f.Close()
+			fmt.Fprintf(stderr, "packages install: %s: is a directory\n", display)
+			return 1
+		}
+		if info.Size() == 0 {
+			_ = f.Close()
+			fmt.Fprintf(stderr, "packages install: %s: file is empty\n", display)
+			return 1
+		}
+		if info.Size() > maxPackageInstallBytes {
+			_ = f.Close()
+			fmt.Fprintf(stderr, "packages install: %s: exceeds 64 MiB limit\n", display)
+			return 1
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxPackageInstallBytes+1))
+		_ = f.Close()
+		if readErr != nil {
+			fmt.Fprintf(stderr, "packages install: %s: %v\n", display, readErr)
+			return 1
+		}
+		if err := ctx.Err(); err != nil {
+			fmt.Fprintf(stderr, "packages install: %s: %v\n", display, err)
+			return 1
+		}
+		if len(data) == 0 {
+			fmt.Fprintf(stderr, "packages install: %s: file is empty\n", display)
+			return 1
+		}
+		if int64(len(data)) > maxPackageInstallBytes {
+			fmt.Fprintf(stderr, "packages install: %s: exceeds 64 MiB limit\n", display)
+			return 1
+		}
+		res, err := s.cfg.Tools.Packages.Install(ctx, data, selectAfter)
+		if err != nil {
+			fmt.Fprintf(stderr, "packages install: %s: %v\n", display, err)
+			return 1
+		}
+		switch {
+		case res.Created && res.Selected:
+			fmt.Fprintf(stdout, "installed and selected %s %s %s\n", res.CoreID, res.Version, res.PackageID)
+		case res.Created && !res.Selected:
+			fmt.Fprintf(stdout, "installed %s %s %s\n", res.CoreID, res.Version, res.PackageID)
+		case !res.Created && res.Selected:
+			fmt.Fprintf(stdout, "already installed; selected %s %s %s\n", res.CoreID, res.Version, res.PackageID)
+		default:
+			fmt.Fprintf(stdout, "already installed %s %s %s\n", res.CoreID, res.Version, res.PackageID)
+		}
+		if res.RefreshWarning != "" {
+			fmt.Fprintf(stderr, "warning: library refresh failed: %s\n", res.RefreshWarning)
 		}
 		return 0
 	case "select":
@@ -1627,8 +1726,23 @@ func (s *Session) cmdPackages(ctx context.Context, args []string, stdout, stderr
 		}
 		fmt.Fprintf(stdout, "removed %s\n", args[1])
 		return 0
+	case "refresh":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: packages refresh")
+			return 1
+		}
+		if s.cfg.Tools.Packages == nil || s.cfg.Tools.Packages.Refresh == nil {
+			fmt.Fprintln(stderr, "packages: refresh unavailable")
+			return 1
+		}
+		if err := s.cfg.Tools.Packages.Refresh(ctx); err != nil {
+			fmt.Fprintf(stderr, "packages refresh: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "refreshed core and game library")
+		return 0
 	default:
-		fmt.Fprintln(stderr, "usage: packages [list|select <core_id> <package_id>|rm <package_id>]")
+		fmt.Fprintln(stderr, "usage: packages [list|install [--select] <path.fcore>|select <core_id> <package_id>|rm <package_id>|refresh]")
 		return 1
 	}
 }

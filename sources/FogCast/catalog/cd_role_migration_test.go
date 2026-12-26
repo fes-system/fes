@@ -182,8 +182,8 @@ func TestSchemaV30MigratesToV31CdRole(t *testing.T) {
 	if err := reopened.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatalf("PRAGMA user_version: %v", err)
 	}
-	if version != 32 {
-		t.Fatalf("user_version = %d, want 32", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 	discBytes := bytes.Repeat([]byte{0xab}, 2048)
 	disc, _, err := reopened.ImportCdMediaStream(ctx, int64(len(discBytes)), bytes.NewReader(discBytes))

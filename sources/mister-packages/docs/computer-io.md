@@ -53,6 +53,7 @@ removable media by unit.
 | fes.pcxt.machine | 23 | The 4-word PC/XT settings layout of the persistence words |
 | fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
 | fes.media.atapi-cd | 25 | Unit 3: an ATAPI CD-ROM drive ([ATAPI CD-ROM](#atapi-cd-rom)) |
+| fes.machine.model | 26 | The 4-word model and memory layout of the persistence words, for a core that is a family of machines |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
@@ -74,8 +75,8 @@ interfaces declares ABI 1.1, and a 1.0 manifest declares none. The ATA disk is
 a unit-0 medium and requires `fes.memory.hps-ddr`. The PC floppy
 (`fes.media.pc-floppy`) occupies units 1 and 2 and requires the ATA disk,
 whose Disk operations it shares; it is not a unit-0 medium. The ATAPI CD-ROM
-(`fes.media.atapi-cd`) occupies unit 3 and requires both `fes.media.ata-disk`
-and `fes.memory.hps-ddr`; it is not a unit-0 medium. `fes.persistence.words`
+(`fes.media.atapi-cd`) occupies unit 3 and requires `fes.memory.hps-ddr`, but no
+ATA disk; it is not a unit-0 medium. `fes.persistence.words`
 requires exactly one registered layout, and the only one in this registry is
 `fes.pc386.machine`; each requires the other.
 Expansion interfaces such as `fes.expansion.apple2-bus`,
@@ -629,7 +630,16 @@ controller formats: cylinders 40 or 80, heads 1 or 2, and 8, 9, 15, 18, 21
 or 36 sectors per track, with size = cylinders × heads × sectors per track ×
 512 (160K, 180K, 320K, 360K, 720K, 1.2M, 1.44M, 1.68M DMF and 2.88M). Which
 drive takes which format is the machine's, not the ABI's: the host refuses a
-disk the drive cannot read. A floppy has no dirty map: DiskInfo field 4 reads
+disk the drive cannot read.
+
+The interface says nothing about the drives' kind. An Amiga declares it with
+`fes.media.pc-floppy-adf` 1.0, which is required and adds no unit, operation or
+capability bit: units 1 and 2 are then DF0: and DF1:, and each takes only an ADF
+of 901,120 bytes (80 cylinders, 2 heads, 11 sectors per track), which no PC drive
+takes. DiskInfo reports 901,120 as both the minimum and the maximum. A DE25
+package can declare it; the DE10 runtime refuses it.
+
+A floppy has no dirty map: DiskInfo field 4 reads
 0 and DiskDirty stays unit 0's.
 
 The operations differ from the ATA disk's only in when they are valid:
@@ -660,16 +670,17 @@ way, before the ATA disk. The durable record is `fes.pc386-floppy.image` 1.0
 ## ATAPI CD-ROM
 
 `fes.media.atapi-cd` 1.0 (bit 25) is a secondary-IDE ATAPI CD-ROM drive on
-unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.media.ata-disk` and
-`fes.memory.hps-ddr` and keeps ABI 1.1. Disc data does not pass through
+unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.memory.hps-ddr` and
+keeps ABI 1.1. A core may have it without `fes.media.ata-disk`: the Disk
+operations then have unit 3 alone, and reject the others with `InvalidIndex`. Disc data does not pass through
 `DiskCommit`: the runtime maps `[0x02000000, 0x02500000)`
 (`FesComputerAtapiCdWindowOffset`, `FesComputerAtapiCdWindowBytes`) via an
 uncached read-write window grant and serves MMC-1 commands through the
 `fes.fabric.pc386-atapi-cd` control page and ring.
 
 - **DiskInfo** for unit 3 reports minimum bytes (`2048`), maximum bytes
-  (`943718400`, 900 MiB), chunk `0`, state (`EMPTY=0`, `LOADING=1`,
-  `READY=2`), flags `0`, and wrapping change `epoch` incremented on Commit and
+  (`943718400`, 900 MiB), chunk `0`, state (`EMPTY=1`, `LOADING=2`,
+  `READY=3`), flags `0`, and wrapping change `epoch` incremented on Commit and
   Eject.
 - **DiskControl** accepts `Prepare` (`0`, waits for any in-flight DDR transfer
   in the ATAPI transport to drain), `Commit` (`1`, from `LOADING` to `READY`),
@@ -765,6 +776,27 @@ Commit (`DataControl` 2) rejects any out-of-range video card (`> 2`), tint
 (`> 2`), or nonzero reserved word with invalid argument (`3`), preserving prior
 live words and staging. Settings take effect on execution release (`Execution`
 1) while held. An absent game record starts `{0, 0, 0, 0}` (`cga`, `white`).
+
+### fes.machine.model 1.0
+
+Layout tag 5, 4 words, paired with `fes.persistence.words` 1.0 on capability
+bit 26 (`fes.computer` 1.1), stored per library game as a `FESGAME1` record.
+One core that can be any machine of its family (ZX81, ZX80 and the Timex
+models, for one) declares it. Words:
+
+| Word | Content | Values | Default |
+| --- | --- | --- | --- |
+| 0 | Model | 0..15, named by the core | 0 |
+| 1 | Memory size | 0..15, named by the core | 0 |
+| 2..3 | Reserved | 0 | 0 |
+
+The layout does not name the values, because each family has its own. The
+core's `fes/options.json` names them, and 0 is always its first model with its
+first memory size. Commit rejects a value above the core's own last model or
+memory size, or a nonzero reserved word, with invalid argument (`3`),
+preserving prior live words and staging. A host rejects a record with a value
+above 15 before it sends anything. Settings take effect on execution release
+while held, so the machine is only ever switched under reset.
 
 ## Wall clock
 

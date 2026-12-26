@@ -32,10 +32,10 @@ class ProfileTests(unittest.TestCase):
             self.assertIn('ram_block_type = "M20K"', (local / "zx81_dpram.v").read_text())
             for name in ("zx81_machine.sv",):
                 self.assertEqual((local / name).read_bytes(), frozen["files"][build.PROFILE.FILES[name].relative_to(build.PROFILE.ROOT).as_posix()])
-            original = (local / "firmware/assembled/zx81-openrom.bin").read_bytes()
+            image = b"".join((local / f"firmware/assembled/{name}-openrom.bin").read_bytes() for name in ("zx81", "zx80"))
             padded = (local / "zx8x.hex").read_bytes().split()
-            self.assertEqual(bytes(int(word, 16) for word in padded[:8192]), original)
-            self.assertEqual(padded[8192:], [b"ff"] * 8192)
+            self.assertEqual(bytes(int(word, 16) for word in padded[:12288]), image)
+            self.assertEqual(padded[12288:], [b"ff"] * 4096)
             self.assertIn(b"DEPTH = 16384;", (local / "zx8x.mif").read_bytes())
             self.assertIn(b"3FFF: FF;", (local / "zx8x.mif").read_bytes())
             self.assertIn("state == RUNNING ? {response_data_q[31:8], memory_peek}", (local / "shell.v").read_text())

@@ -42,6 +42,8 @@ module fes_sdram_de25 #(
     parameter integer OPEN_ROW = 1,
     parameter integer BANK_LOW = 0,
     parameter integer REFRESH_POSTPONE = 4,
+    // fes_sdram's refresh window: owed refreshes start only while refresh_allow is high.
+    parameter integer REFRESH_WINDOW = 0,
     parameter integer T_RCD_PS = 18000,
     parameter integer T_RP_PS = 18000,
     parameter integer T_RAS_PS = 42000,
@@ -80,6 +82,8 @@ module fes_sdram_de25 #(
     output wire [DATA_W-1:0] rd_data,
     output wire              wr_ack,
     input  wire              stop,
+    input  wire              refresh_allow,
+    output wire [3:0]        refresh_owed,
     output wire              busy,
     output wire              dram_clk,
     output wire              dram_cke,
@@ -123,13 +127,13 @@ module fes_sdram_de25 #(
         .T_RC_PS(T_RC_PS), .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
         .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS), .T_INIT_PS(T_INIT_PS),
         .INIT_CKE_LOW(0), .EMRS(1), .EMRS_BA(2'b10), .EMRS_VALUE(13'd0),
-        .REFRESH_POSTPONE(REFRESH_POSTPONE)
+        .REFRESH_POSTPONE(REFRESH_POSTPONE), .REFRESH_WINDOW(REFRESH_WINDOW)
     ) controller (
         .clk(clk), .reset(reset), .ready(ready),
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be),
         .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(wr_ack),
-        .stop(stop), .busy(busy),
+        .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(refresh_owed), .busy(busy),
         .sd_cke(dram_cke), .sd_cs_n(dram_cs_n), .sd_ras_n(dram_ras_n), .sd_cas_n(dram_cas_n),
         .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_addr), .sd_dqm(dram_dqm),
         .sd_dq_out(dq_o), .sd_dq_oe(dq_oe), .sd_dq_in(dq_sample)

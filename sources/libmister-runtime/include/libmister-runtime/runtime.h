@@ -158,6 +158,45 @@ struct CoreStaticExpansion {
 	std::string root_qdb_sha256, interface_sha256, clock_reset_sha256, pof0_hash;
 };
 
+struct CoreMediaSlot {
+	std::string id;
+	std::string kind;
+	std::string transport;
+	std::uint8_t target_index = 0;
+	bool required = false;
+	bool hot_swap = false;
+	bool writable = false;
+	std::vector<std::string> extensions;
+	std::uint64_t min_bytes = 0;
+	std::uint64_t max_bytes = 0;
+	std::string format;
+	std::string icon;
+};
+
+struct CoreMediaDeclaration {
+	std::vector<CoreMediaSlot> slots;
+};
+
+struct CoreFirmwareFile {
+	std::string role;
+	std::uint8_t target_index = 0;
+	std::vector<std::string> candidates;
+	std::vector<std::uint64_t> sizes;
+};
+
+struct CoreFirmwareSlot {
+	std::string id;
+	bool required = false;
+	std::string delivery;
+	std::vector<std::string> when_extensions;
+	bool region_keyed = false;
+	std::vector<CoreFirmwareFile> files;
+};
+
+struct CoreFirmwareDeclaration {
+	std::vector<CoreFirmwareSlot> slots;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -172,6 +211,10 @@ struct CoreDescriptor {
 	CoreStaticExpansion static_expansion;
 	bool has_source = false;
 	CoreSource source;
+	bool has_media = false;
+	CoreMediaDeclaration media;
+	bool has_firmware = false;
+	CoreFirmwareDeclaration firmware;
 };
 
 struct SupportedInterface {
@@ -373,6 +416,12 @@ struct PcxtMachineSettings {
 	std::uint16_t mono_tint = 0;
 };
 
+// fes.machine.model 1.0 settings, words 0..1 of its record. The core names the values.
+struct MachineModelSettings {
+	std::uint16_t model = 0;
+	std::uint16_t memory = 0;
+};
+
 struct CoreData {
 	std::string package_id;
 	std::string core_id;
@@ -426,13 +475,16 @@ struct AtaDiskImage {
 	std::uint8_t translation = 0;
 };
 
-// A next-launch settings change: Pong's paddle speed, the pc386 settings, or the PC/XT settings.
+// A next-launch settings change: Pong's paddle speed, or the settings of
+// a library game's pc386, PC/XT or family machine.
 struct CoreSettingsUpdate {
 	std::uint16_t paddle_speed = 1;
 	bool pc386 = false;
 	Pc386MachineSettings machine;
 	bool pcxt = false;
 	PcxtMachineSettings pcxt_machine;
+	bool model = false;
+	MachineModelSettings machine_model;
 };
 
 struct CorePackageInspection {
@@ -1210,13 +1262,15 @@ public:
 	Error LoadInitializedComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&,
 		const std::string&, const std::string&);
 	Error LoadROMCore(const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
-	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
+	// game_id keys the per-game record of a machine that keeps one.
+	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr, const std::string& game_id = "");
 	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
 	// Launch-time firmware upload: `firmware_path` is the ROM source the link
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,
 		const std::string& data_root, const std::string& firmware_path, const CoreROMLink&,
-		const InitialComputerMedia* = nullptr, const std::string& game_id = "");
+		const InitialComputerMedia* = nullptr, const std::string& game_id = "",
+		const AtaDiskImage* disk = nullptr, const std::vector<InitialComputerMedia>* floppies = nullptr);
 	Error LoadROMsCore(const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLinks&);

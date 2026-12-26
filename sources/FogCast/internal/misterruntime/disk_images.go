@@ -226,7 +226,7 @@ func stagedImageMatches(path, sha string) bool {
 }
 
 // resolveStagedFloppies fills each launch floppy's size from its staged file.
-func (r *Runtime) resolveStagedFloppies(machine *protocol.LibraryMachineBinding) ([]floppyRequest, *protocol.APIError) {
+func (r *Runtime) resolveStagedFloppies(machine *protocol.LibraryMachineBinding, adf bool) ([]floppyRequest, *protocol.APIError) {
 	if machine == nil || len(machine.Floppies) == 0 {
 		return nil, nil
 	}
@@ -238,8 +238,8 @@ func (r *Runtime) resolveStagedFloppies(machine *protocol.LibraryMachineBinding)
 			return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "floppy image is not staged on the kit", Phase: "admission"}
 		}
 		f.Size = size
-		if !f.Valid() {
-			return nil, protocol.PcFloppySizeError(f.Unit, size)
+		if !f.Valid() || !protocol.PcFloppyDriveReads(f.Unit, size, adf) {
+			return nil, protocol.PcFloppySizeError(f.Unit, size, adf)
 		}
 		// A floppy is small enough to check on every launch: a copy that no
 		// longer matches its digest is removed, so the next launch stages it.

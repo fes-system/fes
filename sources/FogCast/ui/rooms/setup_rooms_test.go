@@ -12,6 +12,8 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // setupStatusFeed is a room.setup_status() a test can change.
@@ -216,6 +218,32 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	}
 }
 
+// Two machines that start the same scanned games each show them; the total
+// counts them once.
+func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		second := gameBoyPresentations()[0]
+		second.CoreID, second.FamilyID, second.Label = "community.gameboy", "community-gameboy", "Pocket"
+		second.Presentation = &corecatalog.PresentationV2{FamilyLabel: "Pocket", Media: "Cartridge"}
+		return append(gameBoyPresentations(), second)
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{gameBoyCore, {PackageID: corePongID, CoreID: "community.gameboy", Needs: "none", Launchable: true, Cartridge: true}}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: &homeServices{}, total: 3}, Local: local, CorePresentations: presented,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Game Boy  3 games\n") && strings.Contains(frameText(f), "Pocket  3 games\n")
+	})
+	if text := frameText(f); !strings.Contains(text, "3\nGAMES FOUND\n") {
+		t.Fatalf("Ready's total:\n%s", text)
+	}
+}
+
 func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
 		machineEntry("zx81", "fes.zx81", ""),
@@ -305,6 +333,30 @@ func TestSetupControllersWaitsForAPad(t *testing.T) {
 	}
 	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
 		t.Fatalf("waiting step opens on %+v", d)
+	}
+}
+
+// The waiting heading must show whole in every theme and at every usual
+// picture size: the retro theme's pixel face cut it to "PICK UP A CO...".
+func TestSetupControllersHeadingFits(t *testing.T) {
+	const heading = "PICK UP A CONTROLLER"
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
+			r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Width: size[0], Height: size[1], Theme: th, Setup: Setup{Step: 1, Steps: 6, ID: "controllers"}})
+			t.Cleanup(r.Close)
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), heading) })
+			for _, op := range f.Ops {
+				if op.Text != heading {
+					continue
+				}
+				if w := gfx.MeasureTextWeight(op.Text, op.Size, op.Face); w > op.MaxW {
+					t.Errorf("%s at %dx%d: heading is %d px wide but has %d", th.Name, size[0], size[1], w, op.MaxW)
+				}
+			}
+		}
 	}
 }
 

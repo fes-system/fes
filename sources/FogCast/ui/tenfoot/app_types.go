@@ -51,7 +51,9 @@ type SessionSnapshot struct {
 	ControlsOpen      bool
 	MediaSelector     bool // The kit session plane is available for direct media controls.
 	// KeypadSelect keeps Select with a keypad machine; Guide opens controls.
-	KeypadSelect        bool
+	KeypadSelect bool
+	// SelectHold gives the machine Select too; held alone it opens controls.
+	SelectHold          bool
 	KeyboardHID         bool // The running core receives physical Escape and Backspace.
 	KeyboardUnavailable bool // This kit window cannot safely delegate a physical keyboard.
 	HardwareRoom        bool

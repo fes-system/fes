@@ -64,9 +64,10 @@ type Driver struct {
 	joystick    []JoystickEntry
 	options     []statusOption
 	statusWords [8]uint16
-	fileSent    bool
-	running     bool
-	display     *Display
+	fileSent                  bool
+	running                   bool
+	audioCapOverflowRemaining int
+	display                   *Display
 }
 
 // Open validates the fes.mister-shell hardware block, synchronizes with the

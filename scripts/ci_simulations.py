@@ -22,13 +22,14 @@ TARGETS = {
         'sim-fes-coleco-sgm-' + name for name in
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
     'sms': ('sim-fes-sms sim-fes-sms-oss',),
-    'sg1000': ('sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio',),
+    'sg1000': ('sim-fes-sg1000 sim-fes-sg1000-oss', 'sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio'),
     'apple2': ('sim-fes-apple2',),
     # Four independent groups that together are exactly sim-fes-c64.
     'c64': ('sim-fes-c64-cpu-group', 'sim-fes-c64-video-a-group',
             'sim-fes-c64-video-b-group', 'sim-fes-c64-system-group'),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
+    'm68000': ('sim-fes-m68000',),
     'atari-st': ('sim-fes-atari-st',),
     'ramtest': ('sim-fes-ramtest',),
     'riscv': ('sim-fes-riscv',),
@@ -45,17 +46,15 @@ TARGETS = {
     'de25-ramtest': ('sim-fes-de25-ramtest',),
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
+    'm68070': ('sim-fes-m68070',),
     'sdram': ('sim-fes-sdram',),
-    # The proof with the native client, then the committed two-client receipt
-    # against every file it records. A stale receipt holds back the cells that
-    # depend on this family, not every core.
-    'de25-combined': ('sim-fes-de25-combined', 'check-fes-de25-combined-receipt'),
+    'de25-combined': ('sim-fes-de25-combined-full',),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).
 # Families not listed are already fast and run the same target in both tiers.
 SMOKE_TARGETS = {
-    # Refreshing the receipt needs the DE25 SDK, so only the full tier checks it.
+    # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),

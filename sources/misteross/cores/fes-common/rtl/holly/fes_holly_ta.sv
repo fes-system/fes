@@ -255,7 +255,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
     assign translucent_mode = list == 2 && untextured_depth &&
                               (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
-                              (keep_color || clear_color || inverse_source_color || one_one ||
+                              (opaque_replace || keep_color || clear_color || inverse_source_color || one_one ||
                                (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
@@ -267,7 +267,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                           (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
-    // Palette selectors overlap scan order and stride. Linear YUV422
+    // Palette selectors overlap scan order and stride. Linear direct-color and YUV422
     // may use StrideSel. Indexed mipmaps are twiddled and uncompressed.
     wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && !words[3][30];
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
@@ -283,8 +283,19 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // The single-sample path also handles bilinear sprite textures
     // requesting SupSample. Preserve the existing polygon and mip gates.
     wire sprite_single_sample = sprite_header && words[2][14:13] == 1 && !words[3][31];
+    // MODULATE uses texture alpha. IgnoreTexA makes SRCALPHA unity,
+    // including the opaque Power Stone selection backdrop.
+    wire unity_modulate = modulate && words[2][19];
+    wire opaque_modulate = unity_modulate && (words[2] & 32'hff40_0000) == 32'h9400_0000;
+    wire color_blend = !words[2][22] &&
+        (words[2][31:24] inside {8'h30, 8'h38, 8'h6c} ||
+         (words[2][31:24] == 8'h98 && unity_modulate));
+    // Power Stone uses two single-level passes to populate the secondary
+    // accumulator, then reads it as the source for a primary alpha blend.
+    wire accumulator = modulate && !words[3][31] && words[2][23:22] == 2 &&
+                       words[2][31:24] inside {8'h21, 8'h25, 8'h96};
     wire translucent_texture = (!words[2][12] || sprite_single_sample) &&
-        (source_alpha_blend || inverse_source_color || unity_add || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
+        (color_blend || accumulator || source_alpha_blend || inverse_source_color || unity_add || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hff78_1000) == 32'h9400_0000);
@@ -292,18 +303,20 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // other PT polygons, the raster forces GEQUAL and writes accepted Z.
     wire punch_decal = list == 4 && !sprite_header && indexed_texture &&
                        words[2][7:6] == 0 && (words[2] & 32'hfff8_1000) == 32'h9480_0000;
-    assign texture_mode = ((list == 0 && opaque_replace) ||
+    assign texture_mode = ((list == 0 && (opaque_replace || opaque_modulate)) ||
                            (list == 2 && translucent_texture) ||
                            (list == 4 && punch_texture) || punch_decal) &&
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
+                           // Autosort overrides NEVER per tile, after binning.
+                           (list == 2 && !sprite_header && words[1][31:29] == 0) ||
                            (words[1][31:29] == 7 && (punch_decal || (list inside {3'd0, 3'd2})))) &&
                           (!sprite_header || !words[1][28]) && (list == 2 || punch_decal || !words[1][26]) &&
                           // The two trilinear passes need a second level only on mipmapped textures.
                           (!words[2][14] || !words[3][31]) && (!decal || punch_decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
-                              (!words[3][25] || (yuv_texture && words[3][26]))));
+                              (!words[3][25] || words[3][26])));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
@@ -611,10 +624,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                 uv16 <= words[0][0];
                 if (sprite_header) begin
                     // Sprite colours belong to the header and apply to all four corners.
-                    // The translucent raster uses SRCALPHA/INVSRCALPHA for
-                    // flat sprites. A source alpha of one implements ONE/ZERO.
-                    decoded_argb <= list == 2 && !words[0][3] && sprite_replace ?
-                        {8'hff,words[4][23:0]} : words[4];
+                    decoded_argb <= words[4];
                     decoded_offset <= words[0][2] ? words[5] : 32'd0;
                 end
                 float_color_mode <= words[0][5:4] == 1;
@@ -660,7 +670,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
             list_open <= 0;
             header <= 0;
             strip_size <= 0;
-            strip_limit <= 3;
+            // Group_En clear reuses the previous strip length, even when
+            // TA_LIST_INIT starts a fresh parameter buffer (Zombie Revenge).
+            if (reset) strip_limit <= 3;
             fault <= 0;
             sprite_second <= 0;
             color_second <= 0;

@@ -21,16 +21,13 @@ SOURCE_NOTICE = SourceNotice(
     license='GPL-3.0-or-later',
     summary=(
         'FES Atari ST RTL follows the licence notices in its source files (GPL-3.0-or-later overall).',
-        'Includes FX68K 68000 (Jorge Cwik, GPL-3.0-or-later, https://github.com/ijor/fx68k commit 0602ee4627b10f301298f2673d826cdd6baa9327).',
         'Includes YM2149 volume tables from Hatari v2.5.0 (GPL-2.0-or-later; data measured by Paulo Simoes, Copyright 2012 Paulo Simoes).',
         'User TOS or EmuTOS firmware is uploaded at launch and is not part of this package.',
     ),
     licences=(
-        ('FX68K (GPL-3.0-or-later)', 'cores/fes-common/rtl/fx68k/LICENSE'),
         ('Hatari YM2149 volume table (GPL-2.0-or-later)', 'cores/fes-atari-st/data/GPL-2.0.txt'),
     ),
     provenance=(
-        ('FX68K upstream provenance', 'cores/fes-common/rtl/fx68k/source.json'),
         ('Hatari YM2149 provenance', 'cores/fes-atari-st/data/source.json'),
     ),
 )

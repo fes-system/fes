@@ -489,7 +489,11 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        p1_pass_wb, p1_pass_fwd_ok;
     logic [10:0] q_op [QUEUE_DEPTH];
     logic [31:0] q_mem [QUEUE_DEPTH];
-    logic [10:0] head_op;
+    logic [QUEUE_DEPTH-1:0] q_norm32, q_zero32;
+    logic        wb_zero32, wb_normal32, head_mem_zero32;
+    logic [10:0] head_op, head_op_r;
+    q_kind_e     head_kind_r;
+    logic [25:0] head_dec_r;
     logic [31:0] head_mem;
     ptag_t q_arith_tag;
     logic [2:0] q_swap_slot;
@@ -1421,7 +1425,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        sc_disp_valid, sc_slow_reserved;
     logic        slow_ready, slow_valid, sc_fast_accept, sc_fast_ready;
     fes_x87_pkg::raw_t slow_raw;
-    fes_x87_pkg::request_t sc_req_s, sc_disp, sc_norm;
+    fes_x87_pkg::request_t sc_req_s, sc_norm;
 
     assign sc_is_slow   = (sc_req_op == XOP_DIV) || (sc_req_op == XOP_SQRT);
     assign sc_norm_slow = (sc_norm.op == fes_x87_pkg::OP_DIV) || (sc_norm.op == fes_x87_pkg::OP_SQRT);
@@ -1429,13 +1433,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                        && !(p1_valid && p1.is_scalar) && (sc_req_op != 3'd7)
                        && (!sc_is_slow || (slow_ready && !sc_slow_reserved));
     wire sc_accept = sc_req_valid && bk_req_ready;
-    wire sc_op_needs_norm = (sc_disp.op != fes_x87_pkg::OP_CMP) && (sc_disp.op != fes_x87_pkg::OP_UCMP);
-    wire sc_need_norm_a = sc_disp_valid && sc_op_needs_norm && sc_disp.ua.is_denormal && !sc_disp.ua.significand[63];
-    wire sc_need_norm_b = sc_disp_valid && sc_op_needs_norm && (sc_disp.op != fes_x87_pkg::OP_SQRT)
-                       && sc_disp.ub.is_denormal && !sc_disp.ub.significand[63];
+    wire sc_op_needs_norm = (sc_norm.op != fes_x87_pkg::OP_CMP) && (sc_norm.op != fes_x87_pkg::OP_UCMP);
+    wire sc_need_norm_a = sc_disp_valid && sc_op_needs_norm && sc_norm.ua.is_denormal && !sc_norm.ua.significand[63];
+    wire sc_need_norm_b = sc_disp_valid && sc_op_needs_norm && (sc_norm.op != fes_x87_pkg::OP_SQRT)
+                       && sc_norm.ub.is_denormal && !sc_norm.ub.significand[63];
     assign sc_norm_busy = sc_need_norm_a || sc_need_norm_b;
-    wire [63:0] sc_nsig = sc_need_norm_a ? sc_disp.ua.significand : sc_disp.ub.significand;
-    wire signed [17:0] sc_nexp = sc_need_norm_a ? sc_disp.ua.exponent : sc_disp.ub.exponent;
+    wire [63:0] sc_nsig = sc_need_norm_a ? sc_norm.ua.significand : sc_norm.ub.significand;
+    wire signed [17:0] sc_nexp = sc_need_norm_a ? sc_norm.ua.exponent : sc_norm.ub.exponent;
     wire sc_sh_byte = (sc_nsig[63:56] == 8'd0);
     wire [63:0] sc_nsig_next = sc_sh_byte ? {sc_nsig[55:0], 8'd0} : {sc_nsig[62:0], 1'b0};
     wire signed [17:0] sc_nexp_next = sc_nexp - (sc_sh_byte ? 18'sd8 : 18'sd1);
@@ -1459,23 +1463,21 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         end else begin
             if (sc_norm_busy) begin
                 if (sc_need_norm_a) begin
-                    sc_disp.ua.significand <= sc_nsig_next;
-                    sc_disp.ua.exponent    <= sc_nexp_next;
+                    sc_norm.ua.significand <= sc_nsig_next;
+                    sc_norm.ua.exponent    <= sc_nexp_next;
                 end else begin
-                    sc_disp.ub.significand <= sc_nsig_next;
-                    sc_disp.ub.exponent    <= sc_nexp_next;
+                    sc_norm.ub.significand <= sc_nsig_next;
+                    sc_norm.ub.exponent    <= sc_nexp_next;
                 end
             end else if (!sc_norm_valid || sc_fast_fire || sc_slow_fire) begin
                 if (sc_disp_valid) begin
-                    sc_norm       <= sc_disp;
                     sc_norm_valid <= 1'b1;
                     sc_disp_valid <= 1'b0;
                 end else if (sc_accept) begin
+                    sc_norm <= sc_req_s;
                     if (sc_req_a[63] && sc_req_b[63]) begin
-                        sc_norm       <= sc_req_s;
                         sc_norm_valid <= 1'b1;
                     end else begin
-                        sc_disp       <= sc_req_s;
                         sc_disp_valid <= 1'b1;
                         sc_norm_valid <= 1'b0;
                     end
@@ -1489,7 +1491,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     end
 
     // Shared iterative divide / square root lane.
-    fes_x87_slow slow (
+    fes_i486dx_x87_slow slow (
         .clk, .reset(reset || f1), .flush(bk_cancel),
         .in_valid(sc_norm_valid && sc_norm_slow), .in_ready(slow_ready), .req(sc_norm),
         .out_valid(slow_valid), .out_ready(!p4_sc_valid), .res(slow_raw)
@@ -1997,7 +1999,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // operation cannot raise the board's asynchronous BUSY# latch.
     // ---- Overlapped issue decode & free-tag allocator ----
     logic        q_candidate, q_work, q_idle, q_pipe_open, q_can_bypass, q_normal32, q_early_pop;
-    logic        h_is_d8, h_is_dc, h_is_de, h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
+    logic        h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
     logic        h_is_push32, h_is_push_i32, h_is_fchs_fabs, h_is_fld_st, h_is_fst_st, h_is_fstp_st;
     logic        h_is_cmp_m32, h_is_cmp_reg, h_is_fcompp, h_is_cmp, h_cmp_pop1, h_cmp_pop2, h_cmp_ea, h_cmp_eb;
     logic [2:0]  h_cmp_ti_idx;
@@ -2029,7 +2031,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         q_spec_pops = sp;
     end
     assign spec_top  = top + q_spec_pops;
-    assign head_kind = q_kind[q_slot_t'(q_head)];
+    assign head_kind = head_kind_r;
     assign head_meta = q_st_meta[q_slot_t'(q_head)];
 
     assign q_candidate = iss_first && iss_last && !iss_wait && (&cw[5:0])
@@ -2064,7 +2066,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // even when its WB pulse is present on the same edge.
     assign q_commit = wb && wb_last && !flush && q_wbptr != q_tail;
     assign scalar_wb = wb && q_wbptr == q_tail && !q_active && !pipe_busy;
-    assign head_op = q_op[q_slot_t'(q_head)];
+    assign head_op = head_op_r;
     // On an empty committed prefix, the first retiring instruction can go
     // directly to the executor; its load operand is on the WB bus this edge.
     assign head_mem = q_head == q_wbptr ? wb_val : q_mem[q_slot_t'(q_head)];
@@ -2079,13 +2081,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign q_early_pop = q_active && seq == A_CAP && cur != X87_CMP && cur_op_raw[10:9] == 2'b11
                       && !empty[top] && !empty[top + cur_i];
     assign q_swap_slot = top + head_op[2:0];
-    assign q_normal32 = (head_mem[30:23] != 0 && head_mem[30:23] != 8'hff)
-                     || head_mem[30:0] == 0;
-    assign h_is_push32 = head_op[10:8] == 3'd1 && head_op[7:6] != 2'b11
-                      && head_op[5:3] == 0 && q_normal32 && empty[push_i];
-    assign h_is_push_i32 = head_op[10:8] == 3'b011 && head_op[7:6] != 2'b11
-                        && head_op[5:3] == 3'd0 && empty[push_i];
-    assign q_push_val = head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
+    assign wb_zero32 = (wb_val[30:0] == 31'd0);
+    assign wb_normal32 = (wb_val[30:23] != 8'd0 && wb_val[30:23] != 8'hff) || wb_zero32;
+    assign q_normal32 = (q_head == q_wbptr) ? wb_normal32 : q_norm32[q_slot_t'(q_head)];
+    assign head_mem_zero32 = (q_head == q_wbptr) ? wb_zero32 : q_zero32[q_slot_t'(q_head)];
+    assign h_is_push32 = head_dec_r[23] && q_normal32 && empty[push_i];
+    assign h_is_push_i32 = head_dec_r[24] && empty[push_i];
+    assign q_push_val = head_mem_zero32 ? {head_mem[31], 79'd0}
                       : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
 
     // Free physical tag finder (marks architectural slots and in-flight non-scalar tags).
@@ -2115,49 +2117,85 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         h_free_tag     = free_pick[P_BITS-1:0];
     end
 
-    always_comb begin
-        h_is_d8    = (head_op[10:8] == 3'b000);
-        h_is_dc    = (head_op[10:8] == 3'b100);
-        h_is_de    = (head_op[10:8] == 3'b110);
-        h_is_mem   = h_is_d8 && (head_op[7:6] != 2'b11);
-        h_is_reg_i = (head_op[7:6] == 2'b11) && (h_is_d8 || h_is_dc || h_is_de);
-        h_is_pop   = h_is_de && (head_op[7:6] == 2'b11);
-        h_dsti     = (h_is_dc || h_is_de) && (head_op[7:6] == 2'b11);
-        case (head_op[5:3])
-            3'd0:    h_arith_op = XOP_ADD;
-            3'd1:    h_arith_op = XOP_MUL;
+    // Pre-decode static queue-opcode fields on enqueue and mirror the head entry
+    // in registers so q_start / pipe_do_* never decode through q_op[q_head].
+    function automatic logic [25:0] decode_q_op(input logic [10:0] op);
+        logic       is_d8, is_dc, is_de, is_mem, is_reg_i, is_pop, dsti;
+        logic [2:0] aop;
+        logic       rev, is_arith, is_cmp_m32, is_cmp_reg, is_fcompp, is_cmp, cmp_pop1;
+        logic [2:0] cmp_ti_idx;
+        logic       is_fchs_fabs, is_fld_st, is_fst_st, is_fstp_st, u_wr;
+        logic       is_swap_op, is_fstp0_op, is_push32_op, is_push_i32_op;
+        is_d8    = (op[10:8] == 3'b000);
+        is_dc    = (op[10:8] == 3'b100);
+        is_de    = (op[10:8] == 3'b110);
+        is_mem   = is_d8 && (op[7:6] != 2'b11);
+        is_reg_i = (op[7:6] == 2'b11) && (is_d8 || is_dc || is_de);
+        is_pop   = is_de && (op[7:6] == 2'b11);
+        dsti     = (is_dc || is_de) && (op[7:6] == 2'b11);
+        case (op[5:3])
+            3'd0:    aop = XOP_ADD;
+            3'd1:    aop = XOP_MUL;
             3'd4,
-            3'd5:    h_arith_op = XOP_SUB;
-            default: h_arith_op = 3'd7;
+            3'd5:    aop = XOP_SUB;
+            default: aop = 3'd7;
         endcase
-        h_rev = (h_arith_op == XOP_SUB)
-             && (h_is_reg_i ? (h_dsti ? !head_op[3] : head_op[3]) : (head_op[5:3] == 3'd5));
-        h_is_arith   = (h_is_mem || h_is_reg_i) && (h_arith_op != 3'd7);
-        h_dst_slot   = h_dsti ? (top + head_op[2:0]) : top;
-        h_ea         = h_dsti ? empty[top + head_op[2:0]] : empty[top];
-        h_eb         = h_dsti ? empty[top] : (h_is_mem ? 1'b0 : empty[top + head_op[2:0]]);
-        h_ta         = reg_name[h_dsti ? (top + head_op[2:0]) : top];
-        h_tb         = reg_name[h_dsti ? top : (top + head_op[2:0])];
+        rev          = (aop == XOP_SUB)
+                    && (is_reg_i ? (dsti ? !op[3] : op[3]) : (op[5:3] == 3'd5));
+        is_arith     = (is_mem || is_reg_i) && (aop != 3'd7);
+        is_cmp_m32   = is_d8 && (op[7:6] != 2'b11) && (op[5:4] == 2'b01);
+        is_cmp_reg   = (op[10:4] == 7'b000_1101);
+        is_fcompp    = (op == 11'h6d9);
+        is_cmp       = is_cmp_m32 || is_cmp_reg || is_fcompp;
+        cmp_pop1     = (is_cmp_m32 || is_cmp_reg) && op[3];
+        cmp_ti_idx   = is_fcompp ? 3'd1 : op[2:0];
+        is_fchs_fabs = (op == 11'h1e0) || (op == 11'h1e1);
+        is_fld_st    = (op[10:3] == 8'h38);
+        is_fst_st    = (op[10:4] == 7'h5d);
+        is_fstp_st   = is_fst_st && op[3];
+        u_wr         = is_fchs_fabs || is_fld_st || (is_fst_st && !(is_fstp_st && op[2:0] == 3'd0));
+        is_swap_op   = (op[10:3] == 8'h39);
+        is_fstp0_op  = (op == 11'h5d8);
+        is_push32_op   = (op[10:8] == 3'd1) && (op[7:6] != 2'b11) && (op[5:3] == 3'd0);
+        is_push_i32_op = (op[10:8] == 3'b011) && (op[7:6] != 2'b11) && (op[5:3] == 3'd0);
+        decode_q_op  = {u_wr, is_push_i32_op, is_push32_op, is_fstp0_op, is_swap_op,
+                        is_fstp_st, is_fst_st, is_fld_st, is_fchs_fabs,
+                        cmp_ti_idx, cmp_pop1, is_cmp, is_fcompp, is_cmp_reg, is_cmp_m32,
+                        rev, aop, dsti, is_pop, is_reg_i, is_mem, is_arith};
+    endfunction
+
+    always_comb begin
+        h_is_arith   = head_dec_r[0];
+        h_is_mem     = head_dec_r[1];
+        h_is_reg_i   = head_dec_r[2];
+        h_is_pop     = head_dec_r[3];
+        h_dsti       = head_dec_r[4];
+        h_arith_op   = head_dec_r[7:5];
+        h_rev        = head_dec_r[8];
+        h_dst_slot   = h_dsti ? (top + head_op_r[2:0]) : top;
+        h_ea         = h_dsti ? empty[top + head_op_r[2:0]] : empty[top];
+        h_eb         = h_dsti ? empty[top] : (h_is_mem ? 1'b0 : empty[top + head_op_r[2:0]]);
+        h_ta         = reg_name[h_dsti ? (top + head_op_r[2:0]) : top];
+        h_tb         = reg_name[h_dsti ? top : (top + head_op_r[2:0])];
         h_t0         = reg_name[top];
-        h_ti         = reg_name[top + head_op[2:0]];
+        h_ti         = reg_name[top + head_op_r[2:0]];
 
-        h_is_fchs_fabs = (head_op == 11'h1e0) || (head_op == 11'h1e1);
-        h_is_fld_st    = (head_op[10:3] == 8'h38);
-        h_is_fst_st    = (head_op[10:4] == 7'h5d);
-        h_is_fstp_st   = h_is_fst_st && head_op[3];
-        h_u_wr         = h_is_fchs_fabs || h_is_fld_st || (h_is_fst_st && !(h_is_fstp_st && head_op[2:0] == 3'd0));
-        h_u_dst_slot   = h_is_fld_st ? push_i : (h_is_fst_st ? (top + head_op[2:0]) : top);
-
-        h_is_cmp_m32 = (head_op[10:8] == 3'b000) && (head_op[7:6] != 2'b11) && (head_op[5:4] == 2'b01);
-        h_is_cmp_reg = (head_op[10:4] == 7'b000_1101);
-        h_is_fcompp  = (head_op == 11'h6d9);
-        h_is_cmp     = h_is_cmp_m32 || h_is_cmp_reg || h_is_fcompp;
-        h_cmp_pop1   = (h_is_cmp_m32 || h_is_cmp_reg) && head_op[3];
-        h_cmp_pop2   = h_is_fcompp;
-        h_cmp_ti_idx = h_is_fcompp ? 3'd1 : head_op[2:0];
-        h_cmp_tb     = reg_name[top + h_cmp_ti_idx];
-        h_cmp_ea     = empty[top];
-        h_cmp_eb     = h_is_cmp_m32 ? 1'b0 : empty[top + h_cmp_ti_idx];
+        h_is_cmp_m32   = head_dec_r[9];
+        h_is_cmp_reg   = head_dec_r[10];
+        h_is_fcompp    = head_dec_r[11];
+        h_is_cmp       = head_dec_r[12];
+        h_cmp_pop1     = head_dec_r[13];
+        h_cmp_pop2     = h_is_fcompp;
+        h_cmp_ti_idx   = head_dec_r[16:14];
+        h_is_fchs_fabs = head_dec_r[17];
+        h_is_fld_st    = head_dec_r[18];
+        h_is_fst_st    = head_dec_r[19];
+        h_is_fstp_st   = head_dec_r[20];
+        h_u_wr         = head_dec_r[25];
+        h_u_dst_slot   = h_is_fld_st ? push_i : (h_is_fst_st ? (top + head_op_r[2:0]) : top);
+        h_cmp_tb       = reg_name[top + h_cmp_ti_idx];
+        h_cmp_ea       = empty[top];
+        h_cmp_eb       = h_is_cmp_m32 ? 1'b0 : empty[top + h_cmp_ti_idx];
 
         h_src_a        = h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0);
 
@@ -2208,8 +2246,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         pipe_raw_stall   = 1'b0;
         pipe_drain_stall = 1'b0;
         if (q_work && (head_kind == QK_NORM) && q_pipe_open
-            && !(head_op[10:3] == 8'h39 && !empty[top] && !empty[q_swap_slot])
-            && !(head_op == 11'h5d8 && !empty[top]) && !h_is_push32) begin
+            && !(head_dec_r[21] && !empty[top] && !empty[q_swap_slot])
+            && !(head_dec_r[22] && !empty[top]) && !h_is_push32) begin
             if (h_pipe_elig_arith) begin
                 if (h_raw_a || h_raw_b) pipe_raw_stall = 1'b1;
                 else if (pipe_ready && (h_has_free_tag || (h_is_pop && head_op[2:0] == 3'd0))) pipe_do_arith = 1'b1;
@@ -2234,16 +2272,16 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign h_n24_a    = h_p4_fwd_a ? p4_fwd_n24 : (h_p1_fwd_a ? p1.pass_n24 : narrow24_bits[h_ta]);
     assign h_n24_b    = h_is_mem ? 1'b1 : (h_p4_fwd_b ? p4_fwd_n24 : (h_p1_fwd_b ? p1.pass_n24 : narrow24_bits[h_tb]));
     assign h_z_a      = h_p4_fwd_a ? 1'b0 : (h_p1_fwd_a ? p1.pass_zero : (cls_bits[h_ta] == 2'b01));
-    assign h_z_b      = h_is_mem ? (head_mem[30:0] == 31'd0) : (h_p4_fwd_b ? 1'b0 : (h_p1_fwd_b ? p1.pass_zero : (cls_bits[h_tb] == 2'b01)));
+    assign h_z_b      = h_is_mem ? head_mem_zero32 : (h_p4_fwd_b ? 1'b0 : (h_p1_fwd_b ? p1.pass_zero : (cls_bits[h_tb] == 2'b01)));
     assign sc_n24     = (sc_norm.ua.significand[39:0] == 40'd0) && (sc_norm.ub.significand[39:0] == 40'd0);
     assign sc_spec    = sc_norm.ua.is_unsupported || sc_norm.ub.is_unsupported
                      || sc_norm.ua.is_nan || sc_norm.ub.is_nan
                      || sc_norm.ua.is_inf || sc_norm.ub.is_inf
                      || sc_norm.ua.is_zero || sc_norm.ub.is_zero;
 
-    assign q_swap  = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && head_op[10:3] == 8'h39
+    assign q_swap  = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && head_dec_r[21]
                   && !empty[top] && !empty[q_swap_slot];
-    assign q_fstp0 = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && head_op == 11'h5d8
+    assign q_fstp0 = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && head_dec_r[22]
                   && !empty[top];
     assign q_push  = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && !rw_en && seq != S_APPLY
                   && !p4_rf_wr && !(p1_pass_wb && p1.wr_en) && h_has_free_tag && h_is_push32;
@@ -2278,11 +2316,27 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             q_captured <= 0;
             q_clear_c1 <= 0;
             tag_override <= 0;
+            head_op_r <= '0;
+            head_kind_r <= QK_NORM;
+            head_dec_r <= '0;
             for (int k = 0; k < QUEUE_DEPTH; k++) begin
                 q_kind[k]    <= QK_NORM;
                 q_st_meta[k] <= '0;
             end
         end else begin
+            q_ptr_t      next_head;
+            q_slot_t     q_next_slot;
+            logic        enq_any;
+            logic [10:0] enq_op;
+            q_kind_e     enq_kind;
+            logic [25:0] enq_dec, next_dec;
+            next_head   = q_pop ? (q_head + q_ptr_t'(1)) : q_head;
+            q_next_slot = q_slot_t'(q_head + q_ptr_t'(1));
+            enq_any     = (q_enqueue || q_st_enq) && !flush;
+            enq_op      = q_enqueue ? iss_op : cur_op_raw;
+            enq_kind    = q_enqueue ? (q_stsw_fast ? QK_NOP : QK_NORM) : (cur_pop ? QK_ST_POP : QK_ST);
+            enq_dec     = decode_q_op(enq_op);
+            next_dec    = decode_q_op(q_op[q_next_slot]);
             if (q_enqueue) begin
                 q_op[q_slot_t'(q_tail)]   <= iss_op;
                 q_kind[q_slot_t'(q_tail)] <= q_stsw_fast ? QK_NOP : QK_NORM;
@@ -2293,8 +2347,19 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 q_st_meta[q_slot_t'(q_tail)] <= {cur_pop, psf, pc1, pfl};
                 q_tail <= q_tail + q_ptr_t'(1);
             end
+            if (enq_any && next_head == q_tail) begin
+                head_op_r   <= enq_op;
+                head_kind_r <= enq_kind;
+                head_dec_r  <= enq_dec;
+            end else if (q_pop) begin
+                head_op_r   <= q_op[q_next_slot];
+                head_kind_r <= q_kind[q_next_slot];
+                head_dec_r  <= next_dec;
+            end
             if (q_commit) begin
                 q_mem[q_slot_t'(q_wbptr)] <= wb_val;
+                q_norm32[q_slot_t'(q_wbptr)] <= wb_normal32;
+                q_zero32[q_slot_t'(q_wbptr)] <= wb_zero32;
                 q_wbptr <= q_wbptr + q_ptr_t'(1);
             end
             if (flush) q_tail <= q_wbptr;
@@ -2337,6 +2402,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 reg_name[push_i] <= h_free_tag;
             end
         end
+`ifndef SYNTHESIS
+        if (!reset && !f1 && q_work) begin
+            assert(head_op_r == q_op[q_slot_t'(q_head)]);
+            assert(head_kind_r == q_kind[q_slot_t'(q_head)]);
+            assert(head_dec_r == decode_q_op(q_op[q_slot_t'(q_head)]));
+        end
+`endif
     end
     assign env_load = started && (cur == X87_LDENV || cur == X87_RSTOR);
     // The cycle FNINIT or FNSAVE commits, which is when the CPU clears the

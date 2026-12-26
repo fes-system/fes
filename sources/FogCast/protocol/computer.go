@@ -167,11 +167,12 @@ const (
 	SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3"
 )
 
-// SpectrumDiskSystem reports the disk system of the descriptor's unit-1
-// Spectrum disk: the one controller it declares beside the cassette.
-func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System, bool) {
+// SpectrumDiskSystems reports the disk systems of the descriptor's unit-1
+// Spectrum disk: the controllers it declares beside the cassette. Two need the
+// model setting that chooses between them.
+func SpectrumDiskSystems(descriptor corepackage.Descriptor) []spectrumdisks.System {
 	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
-		return 0, false
+		return nil
 	}
 	tape, disk, trdos, plus3 := false, false, false, false
 	wantTape, wantDisk := SpectrumTapeInterface(), SpectrumDiskInterface()
@@ -187,13 +188,17 @@ func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System
 			plus3 = plus3 || i.ID == SpectrumDiskPlus3InterfaceID
 		}
 	}
-	if !tape || !disk || trdos == plus3 {
-		return 0, false
+	if !tape || !disk || trdos && plus3 && !DeclaresMachineModel(descriptor) {
+		return nil
+	}
+	var systems []spectrumdisks.System
+	if trdos {
+		systems = append(systems, spectrumdisks.TRDOS)
 	}
 	if plus3 {
-		return spectrumdisks.Plus3, true
+		systems = append(systems, spectrumdisks.Plus3)
 	}
-	return spectrumdisks.TRDOS, true
+	return systems
 }
 
 // Zx81TapeInterface is the unit-0 ZX81 .p contract.
@@ -284,23 +289,31 @@ func MouseRelativeInterface() RuntimeContract {
 }
 
 func MouseRelativeCapable(p *CorePackageStatus) bool {
+	if activeCoreV2(p) {
+		return activeInterface(p, CoreInputPointerInterface())
+	}
 	return activeComputer(p) && activeInterface(p, MouseRelativeInterface())
 }
 
 // KeyboardHIDABI reports an ABI whose sessions take key state as USB HID
-// usages: a supported fes.computer, or the MiSTer shell, where the runtime
-// turns the state into hps_io's PS/2 keys.
+// usages: a supported fes.computer, fes.core 2.0, or the MiSTer shell, where
+// the runtime turns the state into hps_io's PS/2 keys.
 func KeyboardHIDABI(id string, major, minor int64) bool {
-	return ComputerABI(id, major, minor) || (id == MisterShellABIID && major == 1)
+	return ComputerABI(id, major, minor) || CoreV2ABI(id, major, minor) || (id == MisterShellABIID && major == 1)
 }
 
 // KeyboardHIDCapable reports an active generation of a KeyboardHIDABI that
-// negotiated fes.keyboard.hid 1.0 or fes.keyboard.events 1.0. Such sessions
-// forward physical key state as USB HID usages; the core owns every character
-// mapping.
+// negotiated fes.keyboard.hid 1.0, fes.keyboard.events 1.0, or fes.input.keyboard
+// 1.0. Such sessions forward physical key state as USB HID usages; the core
+// owns every character mapping.
 func KeyboardHIDCapable(p *CorePackageStatus) bool {
-	return p != nil && KeyboardHIDABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) &&
-		(activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface()))
+	if p == nil || !KeyboardHIDABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
+		return false
+	}
+	if activeCoreV2(p) {
+		return activeInterface(p, CoreInputKeyboardInterface())
+	}
+	return activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface())
 }
 
 // MediaUnitStatus is one runtime-reported media unit. The runtime reads its
@@ -351,12 +364,15 @@ func (u MediaUnitStatus) Valid() bool {
 	}
 	maxBytes := MaxComputerMediaBytes
 	chunkBytes := ComputerMediaChunkBytes
-	if u.Interface.ID == AtaDiskInterface().ID {
+	if u.Interface.ID == AtaDiskInterface().ID || u.Interface.ID == StorageBlockInterface().ID {
 		maxBytes = AtaDiskPagedMaxBytes
 		chunkBytes = AtaDiskChunkBytes
 	} else if u.Interface.ID == AtapiCdInterface().ID {
 		maxBytes = AtapiCdMaxBytes
 		chunkBytes = AtapiCdSectorBytes
+	} else if u.Interface.ID == StorageRomLoadInterface().ID || u.Interface.ID == StorageRemovableInterface().ID {
+		maxBytes = CoreMediaMaxBytes
+		chunkBytes = CoreMediaChunkBytes
 	}
 	if u.Unit >= uint8(generated.FesComputerMediaUnitCount) || u.MinBytes < generated.FesComputerMediaMinBytes ||
 		u.MinBytes > u.MaxBytes || int64(u.MaxBytes) > maxBytes || u.ChunkBytes != chunkBytes ||
@@ -384,7 +400,7 @@ func (u MediaUnitStatus) Valid() bool {
 			int64(u.MinBytes) == PcxtFloppyBytes && int64(u.MaxBytes) == PcxtFloppyBytes
 	case PcFloppyInterface().ID:
 		return u.Interface == PcFloppyInterface() && PcFloppyUnit(u.Unit) && !u.CanSave() &&
-			int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes &&
+			(PcFloppyUnitAdf(u) || int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes) &&
 			(u.Persistence == nil || u.State == MediaUnitReady)
 	case AtapiCdInterface().ID:
 		return u.Interface == AtapiCdInterface() && u.Unit == AtapiCdUnit && u.Persistence == nil &&
@@ -410,13 +426,26 @@ func (u MediaUnitStatus) Valid() bool {
 		return u.Interface == SpectrumDiskInterface() && u.Unit == SpectrumDiskUnit &&
 			int64(u.MinBytes) == SpectrumDiskMinBytes && int64(u.MaxBytes) == SpectrumDiskMaxBytes
 	}
+	if u.Interface.ID == StorageRomLoadInterface().ID {
+		return u.Interface == StorageRomLoadInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= CoreMediaMaxBytes
+	}
+	if u.Interface.ID == StorageRemovableInterface().ID {
+		return u.Interface == StorageRemovableInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= CoreMediaMaxBytes
+	}
+	if u.Interface.ID == StorageBlockInterface().ID {
+		return u.Interface == StorageBlockInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= AtaDiskPagedMaxBytes &&
+			u.ChunkBytes == AtaDiskChunkBytes
+	}
 	return true
 }
 
-// MediaUnit returns the observed unit of an active fes.computer generation
-// when its interface is also active. Unknown or absent units return false.
+// MediaUnit returns the observed unit of an active fes.computer or fes.core 2.0
+// generation when its interface is also active. Unknown or absent units return false.
 func MediaUnit(p *CorePackageStatus, unit uint8) (MediaUnitStatus, bool) {
-	if !activeComputer(p) {
+	if !activeComputer(p) && !activeCoreV2(p) {
 		return MediaUnitStatus{}, false
 	}
 	for _, u := range p.MediaUnits {
@@ -465,11 +494,16 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
 	}
 	if DeclaresPcFloppy(descriptor) {
+		format, adf := "pc-floppy-raw", DeclaresPcFloppyAdf(descriptor)
+		if adf {
+			format = "adf"
+		}
+		minimum, maximum := PcFloppyLimits(adf)
 		for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
 			u := unit
-			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: "pc-floppy-raw",
-				MinBytes: PcFloppyMinBytes, MaxBytes: PcFloppyMaxBytes, Interface: PcFloppyInterface(),
-				Transport: ComputerMediaTransport, Unit: &u, Extensions: []string{".img", ".ima", ".vfd"}})
+			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: format,
+				MinBytes: minimum, MaxBytes: maximum, Interface: PcFloppyInterface(),
+				Transport: ComputerMediaTransport, Unit: &u, Extensions: PcFloppyExtensions(adf)})
 		}
 	}
 	if DeclaresAtapiCd(descriptor) {
@@ -524,29 +558,37 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		spectrumDisk := SpectrumDiskInterface()
-		system, declared := SpectrumDiskSystem(descriptor)
+		systems := SpectrumDiskSystems(descriptor)
 		if contract.ID == spectrumDisk.ID && contract.Major == int64(spectrumDisk.Major) &&
-			contract.Minor == int64(spectrumDisk.Minor) && declared {
-			// The library holds the system's .trd and .scl, or .dsk, images;
+			contract.Minor == int64(spectrumDisk.Minor) && len(systems) != 0 {
+			// The library holds each system's .trd and .scl, or .dsk, images;
 			// the host converts one to the unit's raw track image when it is
 			// inserted.
 			unit := SpectrumDiskUnit
 			format := "spectrum-disk-trdos"
-			if system == spectrumdisks.Plus3 {
+			if len(systems) == 2 {
+				format = "spectrum-disk"
+			} else if systems[0] == spectrumdisks.Plus3 {
 				format = "spectrum-disk-plus3"
+			}
+			var extensions []string
+			for _, system := range systems {
+				extensions = append(extensions, system.Extensions()...)
 			}
 			result = append(result, CoreMediaCapability{Role: DiskRole, Format: format,
 				MinBytes: 1, MaxBytes: SpectrumDiskImageMaxBytes, Interface: spectrumDisk,
-				Transport: ComputerMediaTransport, Unit: &unit, Extensions: system.Extensions()})
+				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		zx81 := Zx81TapeInterface()
 		if contract.ID == zx81.ID && contract.Major == int64(zx81.Major) && contract.Minor == int64(zx81.Minor) {
 			unit := Zx81TapeUnit
 			format, extensions := "zx81-p", []string{".p"}
-			// Named exception (docs/core-packages.md): fes.media.zx81-tape
-			// 1.0 carries no image format, so the ZX80 is known by core id
-			// until the ZX81 shell is rebuilt with a declared format.
-			if descriptor.Core.ID == "fes.zx80" {
+			// The family core runs the ZX80 too. Named exception
+			// (docs/core-packages.md): fes.media.zx81-tape 1.0 carries no
+			// image format, so an installed ZX80-only core is known by id.
+			if DeclaresMachineModel(descriptor) {
+				extensions = append(extensions, ".o")
+			} else if descriptor.Core.ID == "fes.zx80" {
 				format, extensions = "zx80-o", []string{".o"}
 			}
 			result = append(result, CoreMediaCapability{Role: CassetteRole, Format: format,
@@ -560,8 +602,8 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 // Zx81TapeMaxBytesFor binds the declared limit to the known DE25 BRAM target;
 // other implementations retain the shared computer ABI's full-size window.
 // Named exception (docs/core-packages.md): the tape interface declares no
-// size, so the DE25 limit is keyed by core id until the ZX81 shell is rebuilt
-// with a declared one.
+// size, so the DE25 limit is keyed by core id. Installed packages of the
+// retired single-machine cores keep theirs.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
 	de25 := descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS"
 	if de25 && descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" && descriptor.Core.ID == "fes.zx81" {

@@ -11,7 +11,7 @@ module sid_audio_sim_top #(parameter bit PREPARED=1'b0) (
 );
     c64_sid #(.PREPARE_PHASE(PREPARED), .PREPARE_ENVELOPE(PREPARED),
               .FILTER_AUDIO(1'b1), .RESID_FILTER(1'b1)) dut (
-        .clk(clk), .reset(reset), .phi(phi), .cs(cs), .we(we),
+        .clk(clk), .sid_8580(1'b0), .reset(reset), .phi(phi), .cs(cs), .we(we),
         .addr(addr), .din(din), .dout(dout), .sample(sample)
     );
     assign env3=dut.env_read[2];

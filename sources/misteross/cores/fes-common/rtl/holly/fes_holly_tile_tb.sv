@@ -15,14 +15,15 @@ module fes_holly_tile_tb;
     logic [47:0] expected [0:1023];
 
     logic cmd_blend = 0;
-    logic [2:0] cmd_blend_mode = 0;
+    logic [3:0] cmd_blend_mode = 0;
     logic cmd_depth_always = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;
     wire unused_prefetch_grant, unused_prefetch_return;
-    wire unused_shadow_ready;
+    wire unused_shadow_ready, unused_draw_ready;
     fes_holly_tile dut (
         .argb1555(1'b0), .fb_alpha_threshold('0),
+        .draw_fast(1'b0), .draw_address('0), .draw_ready(unused_draw_ready),
         .modifier_fragment(1'b0), .modifier_or(1'b0), .shadow_seed(1'b0), .shadow_receiver(1'b0),
         .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),
         .shadow_command_ready(unused_shadow_ready),

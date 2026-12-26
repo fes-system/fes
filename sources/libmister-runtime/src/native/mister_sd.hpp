@@ -47,9 +47,12 @@ public:
 	const std::vector<std::uint8_t>& image() const { return image_; }
 	// The writes the core has made to the image.
 	std::size_t writes() const { return writes_; }
+	// The bytes it has read, any of them more than once and past the end too.
+	std::uint64_t read_bytes() const { return read_bytes_; }
 private:
 	std::vector<std::uint8_t> image_;
 	std::size_t writes_ = 0;
+	std::uint64_t read_bytes_ = 0;
 };
 
 // A disk the user launched, on the slot the core's configuration string gives

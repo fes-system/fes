@@ -19,11 +19,8 @@ bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
 (`fes.menu`, `fes.pong`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`,
-`fes.c64`, `fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c`,
-`fes.c64c-ntsc`, `fes.spectrum`, `fes.spectrum128`,
-`fes.spectrum-plus3`, `fes.pentagon`, `fes.riscv`, `fes.ramtest` and
-`fes.atari-st`), the DE10 Quartus Lite producers for the ZX81 family
-(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), `fes.pcxt-dos`, `fes.pc286` and
+`fes.c64`, `fes.spectrum`, `fes.riscv`, `fes.ramtest` and
+`fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
 `fes.pc386`). The default
@@ -123,27 +120,45 @@ Both DE10 Commodore 64 models use the same 36 KiB `c64-firmware` layout with
 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541 ROM in that order. The disk interface is `fes.media.c64-disk` 1.0, an exact
 174,848-byte `.d64` on media unit 0, read only. Its two cartridge sockets are
 the optional `fes.expansion.c64-bus` 1.0.
-The ZX Spectrum models each require their exact firmware: the 48K
-(`fes.spectrum`) a 16 KiB `spectrum-firmware` image covering `$0000–$3FFF`,
-the 128K/+2 (`fes.spectrum128`) a 32 KiB `spectrum128-firmware` (editor ROM,
-then 48 BASIC), the +2A/+3 (`fes.spectrum-plus3`) a 64 KiB
-`spectrum-plus3-firmware` (ROMs 0–3 in order) and the Pentagon 128
-(`fes.pentagon`) a 48 KiB `pentagon-firmware` (128, 48 BASIC, then TR-DOS).
-Their edge cards, tape (`.tzx`, `.tap`, `.pzx` or `.csw`) and the Pentagon's
-TR-DOS disk (`.trd` or `.scl`) are separate inputs (see the
+`fes.spectrum` is the 48K, the 128K/+2, the +2A/+3 and the Pentagon 128 in one
+package. Its Model setting (`fes.machine.model`) chooses the machine at launch.
+The package requires one 160 KiB `spectrum-firmware`: the 16 KiB 48K ROM, the
+32 KiB 128K ROMs (editor, then 48 BASIC), the 64 KiB +3 ROMs (0–3 in order) and
+the 48 KiB Pentagon ROMs (128, 48 BASIC, then TR-DOS). FogCast also takes any one
+of those files on its own and puts it in its place in the image. A model whose
+ROM is not there does not launch. Edge cards, tapes (`.tzx`, `.tap`, `.pzx` or
+`.csw`) and disks are separate inputs; a `.dsk` makes the title a +3, a `.trd`
+or `.scl` a Pentagon, and a snapshot picks a model that can run it (see the
 [core README](../sources/misteross/cores/fes-spectrum/README.md)).
-The ZX81 family shares one shell. `fes.zx81` requires an 8192-byte
-`machine-rom`. The experimental package-only models require their own firmware:
-`fes.zx80` a 4096-byte `zx80-rom`, `fes.ts1000` an 8192-byte `ts1000-firmware`,
-and `fes.ts1500` an 8192-byte `ts1500-firmware`. All four keep
-`fes.media.zx81-tape`. `fes.zx81`, `fes.ts1000` and `fes.ts1500` also require
-`fes.media.zx81-tape-write` for the ZX81 ROM BASIC SAVE path. `fes.zx80` loads
-a raw image at `$4000`.
-Two checks still key on core id, as named exceptions: whether the tape unit
-takes ZX80 `.o` or ZX81 `.p` images (`fes.zx80` is `.o`), and the DE25 tape
-size limit (`protocol.Zx81TapeMaxBytesFor`). `fes.media.zx81-tape` 1.0 carries
-neither. Both move to a declared tape format and size when the ZX81 shell is
-next rebuilt; packages already sealed keep working until then.
+`fes.c64` is the C64 and C64C in one package. Its Model setting chooses PAL, NTSC,
+early NTSC or PAL-N timing and the 6581 or 8580 SID. Every model takes the same
+36 KiB `c64-firmware`. A title of the one-model packages it replaces
+(`fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c` and
+`fes.c64c-ntsc`) moves to it at its next launch, with the same model, ROM and disk.
+
+Installed one-model packages (`fes.spectrum` before 1.0.0, `fes.spectrum128`,
+`fes.spectrum-plus3` and `fes.pentagon`) keep working with their own firmware
+(16 KiB `spectrum-firmware`, 32 KiB `spectrum128-firmware`, 64 KiB
+`spectrum-plus3-firmware`, 48 KiB `pentagon-firmware`). When a `fes.spectrum`
+package with the model setting is installed for the same kit, a title of one of
+them moves to it at its next launch, with the same model, ROM, media and saves.
+A title with an expansion fitted stays where it is.
+`fes.zx81` is the ZX81, ZX80, TS1000 and TS1500 in one package. Its Model and
+Memory settings (`fes.machine.model`) choose the machine at launch. The DE10
+package requires a 12288-byte `machine-rom`: the 8 KiB ZX81 or Timex ROM, then
+the 4 KiB ZX80 ROM. FogCast also takes either ROM file on its own and puts it in
+its place in the image. The tape unit takes `.p` programs and ZX80 `.o` programs;
+choosing a `.o` tape makes the title a ZX80, and a `.p` tape makes a ZX80 title a
+ZX81 again.
+Installed packages of the four earlier cores, one per model, keep working:
+`fes.zx80` takes a 4096-byte `zx80-rom` and `.o` tapes only, `fes.ts1000` and
+`fes.ts1500` an 8192-byte `ts1000-firmware` or `ts1500-firmware`. When a
+`fes.zx81` package with the model setting is installed for the same kit, a title
+of one of them moves to it at its next launch, with the same model, ROM, tape and
+saves. A title with an expansion fitted stays where it is.
+The tape size limit on the DE25 (`protocol.Zx81TapeMaxBytesFor`) and the `.o`
+rule of `fes.zx80` key on core id, because `fes.media.zx81-tape` 1.0 carries
+neither.
 Hardware evidence is tied to the exact tested package and software; rebuilding
 a package does not inherit earlier acceptance. Cartridge ROM packages must remove redundant reset-held application
 blob/stream mailboxes; firmware ROM packages may retain separate tape/disk input.
@@ -201,10 +216,9 @@ build identity and provenance all validate. A miss runs that recipe once and
 the result goes through the same checks.
 
 The FES package producers use the authenticated HIP/nextpnr route, except
-where a core's registered row selects Quartus: the ZX81 family (`fes.zx81`,
-`fes.zx80`, `fes.ts1000`, `fes.ts1500`) and PC/XT. A miss for one of those
+where a core's registered row selects Quartus: `fes.zx81` and PC/XT. A miss for one of those
 runs its Quartus Lite producer, authenticated against the core's
-`quartus.lock` through `QUARTUS_ROOTDIR`; the ZX81 family's nextpnr build is
+`quartus.lock` through `QUARTUS_ROOTDIR`; the ZX81's nextpnr build is
 advisory and is never selected for a package or image.
 Functional builds also require `/usr/bin/strace` with `--kill-on-exit` support
 for compiler input checks. The tracer and its libraries are fingerprinted;

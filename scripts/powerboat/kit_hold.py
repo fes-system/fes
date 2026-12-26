@@ -10,7 +10,8 @@ stays HELD (status flags it) until someone releases it.
     kit_hold.py hold KIT --owner NAME --reason TEXT [--until ISO | --for 2h] [--force]
     kit_hold.py release KIT --owner NAME (--unchanged | --verified EVIDENCE) [--force]
 
-KIT is A, B, J8G (also D25, TRWU8J8G) or CBL (also TRWU8CBL). Releasing a hold
+KIT is A, B, J8G (also D25, TRWU8J8G), CBL (also TRWU8CBL) or a kit that joined
+the pool by itself (kit_join.py), by its short name or serial. Releasing a hold
 someone else owns needs --force. `--unchanged` is only accepted when the kit was
 FREE before the hold; it re-issues that FREE heading. Otherwise verify the kit's
 baseline and pass the evidence with --verified. A write takes the kit's ledger
@@ -41,9 +42,13 @@ def _kits() -> dict[str, dict]:
                    "write_locks": (KS / f"kit{k}.lock", KS / f"kit{k}-STATUS.md.lock"),
                    "locks": (KS / f"kit{k}.lock", KS / f"kit{k}-STATUS.md.lock", FHL / f"lander-kit{k}.lock",
                              FHL / f"kit{k}.lock", HOME / f"tmp/lander-kit{k}.lock")}
-    for name, serial in (("J8G", "TRWU8J8G"), ("CBL", "TRWU8CBL")):
+    # A joined kit's ledger has another name, but its locks do not (de25_pool.py).
+    joined = {p.name[len("joined-de25-"):-len("-STATUS.md")]: p for p in sorted(KS.glob("joined-de25-*-STATUS.md"))}
+    de25 = {"TRWU8J8G": KS / "de25-TRWU8J8G-STATUS.md", "TRWU8CBL": KS / "de25-TRWU8CBL-STATUS.md"}
+    for serial, status in {**joined, **de25}.items():
+        name = serial[-3:].upper()
         base = KS / f"de25-{serial}-STATUS"
-        kits[name] = {"label": "D25", "kit_id": f"de25-{name.lower()}", "status": KS / f"de25-{serial}-STATUS.md",
+        kits[name] = {"label": "D25", "kit_id": f"de25-{name.lower()}", "serial": serial, "status": status,
                       "write_locks": (Path(f"{base}.lock"), Path(f"{base}.md.lock")),
                       "locks": (Path(f"{base}.lock"), Path(f"{base}.md.lock"), KS / f"de25-{serial}-UART.lock",
                                 FHL / f"de25-{name.lower()}.lock")}
@@ -51,7 +56,8 @@ def _kits() -> dict[str, dict]:
 
 
 KITS = _kits()
-ALIASES = {"D25": "J8G", "TRWU8J8G": "J8G", "TRWU8CBL": "CBL", "KITA": "A", "KITB": "B"}
+ALIASES = {"D25": "J8G", "KITA": "A", "KITB": "B",
+           **{info["serial"].upper(): name for name, info in KITS.items() if "serial" in info}}
 STATE_RE = re.compile(r"\bKIT (\S+) (FREE|IN USE|HELD|HOLD|RESTORE_INCOMPLETE|CLAIMED)\b")
 HELD_RE = re.compile(r"\bKIT \S+ HELD \((?P<kit>[^)]*)\) — owner (?P<owner>[^;]*); reason (?P<reason>[^;]*); "
                      r"until (?P<until>\S+); held (?P<held>\S+?)\.?$")
@@ -65,7 +71,7 @@ class Refused(Exception):
 def kit(name: str) -> tuple[str, dict]:
     key = ALIASES.get(name.upper(), name.upper())
     if key not in KITS:
-        raise Refused(f"unknown kit {name!r}; use A, B, J8G or CBL")
+        raise Refused(f"unknown kit {name!r}; use {', '.join(KITS)}")
     return key, KITS[key]
 
 

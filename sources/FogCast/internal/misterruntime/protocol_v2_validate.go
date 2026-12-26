@@ -157,7 +157,8 @@ func validSupportedInterfaces(interfaces []Protocol2Interface) bool {
 func validMediaUnits(response Protocol2Response) bool {
 	active := response.ActivePackage
 	if active == nil || !positive(response.Generation) ||
-		!protocol.ComputerABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
+		(!protocol.ComputerABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) &&
+			!protocol.CoreV2ABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor)) {
 		return false
 	}
 	packageStatus := computerMediaStatus(response).CorePackage
@@ -401,6 +402,11 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
 			return false
 		}
+	case "de25-core-v2":
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" ||
+			!corepackage.SupportedCoreV2ABI(active.Descriptor.ABI) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -626,8 +632,8 @@ func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaU
 		}
 		return false
 	}
-	// With no disk, a pc386 machine record alone is persistent.
-	return protocol.DeclaresPc386Machine(d) && !protocol.DeclaresAtaDisk(d)
+	// With no disk, a pc386 or family machine record alone is persistent.
+	return (protocol.DeclaresPc386Machine(d) || protocol.DeclaresMachineModel(d)) && !protocol.DeclaresAtaDisk(d)
 }
 
 func protocol2MediaStatus(active Protocol2ActivePackage, capabilities Protocol2Capabilities) *protocol.CorePackageStatus {

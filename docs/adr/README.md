@@ -20,7 +20,7 @@ This directory records lasting architectural and project-structure decisions for
 | [0005](0005-new-org-fresh-repositories.md) | Publish FES from Fresh Repositories in a New GitHub Organization | Accepted |
 | [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted; native cores superseded by 0013 |
 | [0007](0007-core-release-is-a-signed-catalog-entry.md) | A Release Is a Signed Catalog Entry with a Readable Version | Accepted |
-| [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted |
+| [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted; §1 superseded in part by 0016 |
 | [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted |
 | [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted |
 | [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted; pins move by 0015 |
@@ -28,3 +28,4 @@ This directory records lasting architectural and project-structure decisions for
 | [0013](0013-native-cores-in-family-repositories.md) | Native Cores Move to Per-Family Repositories Pinned Like Ports | Accepted; pins move to the distribution repository by 0015 |
 | [0014](0014-firmware-from-the-catalog.md) | Firmware and Disks Come From the Catalog | Accepted |
 | [0015](0015-fes-is-a-leaf-distribution-repository.md) | fes Is a Leaf; a Distribution Repository Lists What Ships | Accepted |
+| [0016](0016-unified-core-abi-and-declarative-slots.md) | Unified Native Core ABI (`fes.core` 2.0) and Declarative `.fcore` Format 6 Slots | Accepted |

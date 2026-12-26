@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Qualify a single frozen main checkout and publish exact release selections."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -254,6 +255,13 @@ LAST_BUILD_SECONDS = BATCH_SECONDS - 2 * 3600
 # Kit tests in flight per board. de25_pool shares its two kits by queue; DE10
 # cells look for a free kit themselves, so they go one at a time.
 KIT_TESTS = {"de10-nano": 1, "de25-nano": 2}
+# Builds at once on each board. DE10 builds share this checkout, so they take
+# turns. Each DE25 build has its own checkout on whichever local Quartus host
+# has a free Pro slot. The two hosts have three, so pull requests keep one.
+BUILDS = {"de10-nano": 1, "de25-nano": 2}
+# The most one DE25 build may take, including its wait for a Pro slot. A seal
+# run for a pull request can hold a slot for eight hours.
+REMOTE_BUILD_SECONDS = 9 * 3600
 # Lines of a failed build's own log to repeat in the job log.
 BUILD_LOG_TAIL = 80
 
@@ -385,6 +393,19 @@ def package_manifest(directory):
         return tomllib.loads(archive.extractfile(member).read().decode("utf-8"))
 
 
+def candidate_path(store, recipe, build, native):
+    identity = [recipe.board, recipe.core_id, build]
+    candidate = store / "candidates" / digest(encoded(identity))
+    # Older workers staged an unrelated PR archive before rejecting its revision.
+    # Leave that slot untouched, but never let it block a clean retry of this build.
+    if not native and candidate.exists():
+        main = read(candidate / "prepared.json")["sources"]["misteross"]
+        revision = package_manifest(candidate).get("build", {}).get("revision", main)
+        if revision != main and not is_ancestor(revision, main):
+            return store / "candidates" / digest(encoded([*identity, "main-only"]))
+    return candidate
+
+
 def rebuild_reasons(store, sha, recipe, base, requested, registry, native=None):
     """Why this cell's package must be rebuilt at sha; empty keeps the package.
 
@@ -408,7 +429,7 @@ def rebuild_reasons(store, sha, recipe, base, requested, registry, native=None):
         changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
     if changed:
         reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
-    candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
+    candidate = candidate_path(store, recipe, base["build"], native)
     if not candidate.exists():
         # Preparation failed (a route failure or tool outage): build again.
         return [*reasons, "package not prepared"]
@@ -442,18 +463,82 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def build_package(recipe, output, log, native=None):
+def distribution_commit():
+    """The distribution commit whose pins this run qualifies, or None in fes's own nightly."""
+    if cores.DISTRIBUTION == ROOT:
+        return None
+    return subprocess.check_output(["git", "-C", cores.DISTRIBUTION, "rev-parse", "HEAD"], text=True).strip()
+
+
+def distribution_checkout():
+    """Shell lines that check this distribution's commit out on a build host (ADR 0015)."""
+    if cores.DISTRIBUTION == ROOT:
+        return []
+
+    def ask(*args):
+        return subprocess.check_output(["git", "-C", cores.DISTRIBUTION, *args], text=True).strip()
+
+    if ask("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("a DE25 build needs a clean distribution checkout")
+    return ["git init -q {run}/distribution",
+            shlex.join(["git", "-C", "{run}/distribution", "fetch", "-q", "--depth=1",
+                        ask("remote", "get-url", "origin"), distribution_commit()]),
+            "git -C {run}/distribution checkout -q --detach FETCH_HEAD",
+            "export FES_DISTRIBUTION={run}/distribution"]
+
+
+def remote_build(sha, recipe, output, seconds, native=None):
+    """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
+
+    quartus_jobs waits for a host with a free Pro slot and the memory for one
+    job, checks sha out there and holds the slot. Share authenticated tools
+    and downloads, but scope sealed packages to the job. A design cache hit
+    can name a PR revision even when its functional inputs match main."""
+    lines = [
+        "set -eu",
+        'export FES_QUARTUS_PRO_ROOTDIR="$QUARTUS_ROOTDIR"',
+        'export FES_CORE_TOOLCHAIN_ROOT="$FES_TOOLCHAIN_CACHE_ROOT"',
+        'export FES_CACHE_ROOT="$(dirname "$(dirname {run})")/nightly-cache"',
+        'export FES_ARTIFACT_CACHE_ROOT="{run}/core-packages"',
+        "cd ../..",
+        *distribution_checkout(),
+    ]
+    if native:
+        # Assembly is deterministic; stage checks the commit it produced.
+        lines += [shlex.join(["python3", "scripts/native_core.py", "assemble", "--repo", native["repo"],
+                              "--commit", native["commit"], "--output", "{run}/assembled"]),
+                  "cd {run}/assembled"]
+    lines.append(shlex.join(["exec", "python3", "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                             "--core", recipe.core_id, "--output", "{run}/package"]))
+    return [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "remote", "--edition", "pro",
+            "--host", "auto", "--needs-vendor", "de25",
+            # Only the pc386 lock's Yosys elaborates DE25 cores.
+            *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
+            "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),
+            "--fetch", str(output), "--", "bash", "-c", "\n".join(lines)]
+
+
+def build_package(sha, recipe, output, log, seconds, native=None):
     """Prepare a cell with core_dev, a native cell with its assembled tree's own.
 
-    Kit tests print to the job log while this runs, so the build writes to its
-    own file. A failure repeats the end of that file in the job log."""
+    A DE10 cell builds here, a DE25 cell on a Quartus host. Kit tests and other
+    builds print to the job log while this runs, so the build writes to its own
+    file. A failure repeats the end of that file in the job log."""
+    if recipe.board == "de25-nano":
+        command, cwd = remote_build(sha, recipe, output, seconds, native), ROOT
+    else:
+        command = [sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                   "--core", recipe.core_id, "--output", str(output)]
+        cwd = native["tree"] if native else ROOT
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    if recipe.board != "de25-nano":
+        # stage supplies a new temporary parent for each local preparation.
+        env["FES_ARTIFACT_CACHE_ROOT"] = str(output.parent.resolve() / "core-packages")
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as stream:
-        result = subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
-                                 "--core", recipe.core_id, "--output", str(output)],
-                                cwd=native["tree"] if native else ROOT, stdout=stream, stderr=subprocess.STDOUT,
+        result = subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
                                 # Unbuffered, so messages and errors keep their order in the file.
-                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+                                env=env)
     if result.returncode:
         lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
         name = recipe.board + "/" + recipe.core_id
@@ -473,25 +558,39 @@ class Staged:
     request: dict
 
 
-def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=None):
+def check_package_revision(manifest, main, native):
+    """Native archives bind the assembled tree; in-tree archives may name an earlier main."""
+    recorded = manifest.get("build", {}).get("revision", native["assembled"] if native else main)
+    if native:
+        if recorded != native["assembled"]:
+            raise ValueError("native package records a revision other than its assembled tree")
+    elif recorded != main and not is_ancestor(recorded, main):
+        raise ValueError("package records a revision outside the nightly main")
+    return recorded
+
+
+def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=None,
+          seconds=REMOTE_BUILD_SECONDS):
     """Build and stage a cell's package. Returns the retained object's identity
     instead when the build reproduced an already qualified package."""
     # Keep the prepared bytes for an offline HIL worker and retry an identical
     # input without moving the evidence request to the next day's main SHA.
     # The slot follows the build key alone, so a changed acceptance requirement
     # reuses the prepared package and only asks for a new kit verdict.
-    slot = digest(encoded([recipe.board, recipe.core_id, build]))
-    candidate = store / "candidates" / slot
+    candidate = candidate_path(store, recipe, build, native)
     if not candidate.exists():
         if replaces is not None:
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            result = build_package(recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log", native)
+            result = build_package(sha, recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log",
+                                   seconds, native)
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
-            problems = core_ownership.incompatibilities(package_manifest(root), core_ownership.contract_registry())
+            manifest = package_manifest(root)
+            check_package_revision(manifest, sha, native)
+            problems = core_ownership.incompatibilities(manifest, core_ownership.contract_registry())
             if problems:
                 # rebuild_reasons would rebuild this package again every night.
                 raise ValueError("new package is already incompatible: " + "; ".join(problems))
@@ -509,6 +608,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
+    recorded = check_package_revision(package_manifest(candidate), result["sources"]["misteross"], native)
     hil = hil_requirements(recipe)
     if previous and replaces is None:
         prior = store / "objects" / hex_digest(previous)
@@ -524,6 +624,12 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    # The kit reads this cell's recipe from the pins its receipt names (ADR
+    # 0015). A reused candidate keeps the receipt it was staged with, so the
+    # request names that receipt's distribution commit, not today's.
+    distribution = read(candidate / "simulations.json").get("distribution")
+    if distribution is not None:
+        request["distribution"] = distribution
     if native:
         request["native"] = request_native(native)
         if result["sources"]["misteross"] != native["assembled"]:
@@ -531,16 +637,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
-    # A byte-identical build reuses the package an earlier main sealed, and the
-    # package records that main. The kit tests it at its recorded revision.
-    recorded = package_manifest(candidate).get("build", {}).get(
-        "revision", native["assembled"] if native else request["main"])
-    if native:
-        if recorded != native["assembled"]:
-            raise ValueError("native package records a revision other than its assembled tree")
-    elif recorded != request["main"]:
-        if not is_ancestor(recorded, request["main"]):
-            raise ValueError("package records a revision outside the nightly main")
+    if recorded != request["main"] and not native:
         request["package_revision"] = recorded
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
@@ -697,7 +794,6 @@ def load_lock(store, identity):
 # consumer edges in scripts/affected.py). A failing family holds back only
 # these cells; an unlisted core needs every family.
 _AUDIO = ("application",)
-_ZX81 = ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
@@ -712,18 +808,16 @@ SIMULATION_FAMILIES = {
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    **{core: ("zx81", "zx81-openrom", "z80", *_AUDIO) for core in _ZX81},
-    **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
-                                           "fes.c64c", "fes.c64c-ntsc")},
-    **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
-                                                       "fes.pentagon")},
+    "fes.zx81": ("zx81", "zx81-openrom", "z80", *_AUDIO),
+    "fes.c64": ("c64", *_AUDIO),
+    "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
     # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    **{("de25-nano", core): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
+    ("de25-nano", "fes.zx81"): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO),
 }
 
 
@@ -799,6 +893,10 @@ def passed(receipt):
 
 
 # One cell's failure; the other cells go on.
+class TooLate(ValueError):
+    """The batch has no time left to start this build."""
+
+
 CELL_ERRORS = (ValueError, OSError, RuntimeError, subprocess.SubprocessError)
 
 
@@ -837,6 +935,7 @@ def batch(store, sha, config, simulations=None, requested=()):
             failed = True
         held = held_cells(state, family_errors)
         contracts = core_ownership.contract_registry()
+        building = {}  # Future -> (cell name, recipe, acceptance key, base build)
         testing = {}  # Future -> (cell name, acceptance key, base build)
 
         def fail(name, key, error):
@@ -860,28 +959,55 @@ def batch(store, sha, config, simulations=None, requested=()):
                                         previous_main=state["cells"][name].get("main"), **base)
             print(f"{name}: qualified {identity}", flush=True)
 
-        def collect(futures):
-            for future in futures:
-                name, key, base = testing.pop(future)
-                try:
-                    qualified(name, key, base, future.result())
-                except NeedsImage as error:
-                    skip(name, key, error)
-                except CELL_ERRORS as error:
-                    fail(name, key, error)
-                write(state_path, encoded(state))
+        def package(name, recipe, base, key, previous, native, reasons):
+            # Runs on the board's build line.
+            left = LAST_BUILD_SECONDS - (time.monotonic() - started)
+            if reasons:
+                if left <= 0:
+                    raise TooLate("no time left tonight to rebuild: " + "; ".join(reasons))
+                print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
+            return stage(store, sha, recipe, base["build"], key, previous, native=native,
+                         seconds=min(REMOTE_BUILD_SECONDS, max(left, 0)))
 
-        # Builds run one after another here; each finished package goes to its
-        # board's kit line while the next one builds. Only this thread writes state.
+        def built(future):
+            name, recipe, key, base = building.pop(future)
+            cell = state["cells"][name]
+            try:
+                staged = future.result()
+            except TooLate as error:
+                fail(name, None, error)
+                return
+            except CELL_ERRORS as error:
+                cell["pending"] = dict(cell.get("pending") or {}, base=base)
+                fail(name, key, error)
+                return
+            if not isinstance(staged, Staged):
+                qualified(name, key, base, staged)
+                return
+            cell["pending"] = dict(cell.get("pending") or {}, base=base, main=sha, inputs=key,
+                                   error="kit test in progress")
+            testing[kits[recipe.board].submit(accept_staged, store, staged, config.get("accept"),
+                                              started + BATCH_SECONDS)] = name, key, base
+
+        def tested(future):
+            name, key, base = testing.pop(future)
+            try:
+                qualified(name, key, base, future.result())
+            except NeedsImage as error:
+                skip(name, key, error)
+            except CELL_ERRORS as error:
+                fail(name, key, error)
+
+        # Each board has a line of builds and a line of kit tests; a finished
+        # package moves from one to the other. Only this thread writes state.
+        lines = {board: ThreadPoolExecutor(BUILDS[board], "build-" + board) for board in registry}
         kits = {board: ThreadPoolExecutor(KIT_TESTS[board], "kit-" + board) for board in registry}
         try:
             for board, registered in registry.items():
                 for core, recipe in registered.items():
-                    collect([future for future in testing if future.done()])
                     name = board + "/" + core
                     cell = state["cells"].setdefault(name, {})
                     native = natives.get(name)
-                    key = None
                     try:
                         pending = cell.get("pending") or {}
                         base = pending.get("base") or (cell.get("build") and
@@ -894,30 +1020,24 @@ def batch(store, sha, config, simulations=None, requested=()):
                                 # Keep this cell's previous qualified object; other
                                 # cells qualify independently of this failure.
                                 raise ValueError(blocker)
-                            if time.monotonic() - started > LAST_BUILD_SECONDS:
-                                raise ValueError("no time left tonight to rebuild: " + "; ".join(reasons))
-                            print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
-                            built = native["assembled"] if native else sha
-                            base = dict(build=build_identity(built, recipe), built=built,
+                            commit = native["assembled"] if native else sha
+                            base = dict(build=build_identity(commit, recipe), built=commit,
                                         recipe=core_ownership.recipe_digest(recipe),
                                         **({"native": request_native(native)} if native else {}))
                         key = acceptance_key(base["build"], recipe)
                         if not reasons and key == cell.get("key") and not pending:
                             continue
-                        cell["pending"] = dict(pending, base=base)
-                        staged = stage(store, sha, recipe, base["build"], key, cell.get("object"), native=native)
-                        if isinstance(staged, Staged):
-                            cell["pending"].update(main=sha, inputs=key, error="kit test in progress")
-                            testing[kits[board].submit(accept_staged, store, staged, config.get("accept"),
-                                                       started + BATCH_SECONDS)] = name, key, base
-                        else:
-                            qualified(name, key, base, staged)
+                        building[lines[board].submit(package, name, recipe, base, key, cell.get("object"),
+                                                     native, reasons)] = name, recipe, key, base
                     except CELL_ERRORS as error:
-                        fail(name, key, error)
+                        fail(name, None, error)
+            write(state_path, encoded(state))
+            while building or testing:
+                for future in wait([*building, *testing], return_when=FIRST_COMPLETED).done:
+                    (built if future in building else tested)(future)
                     write(state_path, encoded(state))
-            collect(as_completed(list(testing)))
         finally:
-            for line in kits.values():
+            for line in (*lines.values(), *kits.values()):
                 line.shutdown(cancel_futures=True)
         return int(publish_releases(store, sha, config, state, registry, held) or failed)
 

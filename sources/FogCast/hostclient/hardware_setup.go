@@ -178,7 +178,9 @@ func (c *Client) SelectCoreEntryROM(ctx context.Context, game, pkg, rom, expecte
 	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(game)+"/rom", map[string]string{
 		"package_id": pkg, "rom_id": rom, "expected_media_id": expected, "media_id": id,
 	}, &result)
-	if err == nil && (result.GameID != game || result.PackageID != pkg || result.ROMID != rom || result.MediaID != id) {
+	// The host stores one machine's ROM of a family image as a whole image, so
+	// the selected digest can differ from the file's.
+	if err == nil && (result.GameID != game || result.PackageID != pkg || result.ROMID != rom || (result.MediaID == "") != (id == "")) {
 		err = fmt.Errorf("selected ROM identity mismatch")
 	}
 	return result, err

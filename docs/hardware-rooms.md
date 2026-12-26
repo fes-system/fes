@@ -15,9 +15,8 @@ Sinclair workbench.
 and Pentagon models, Apple II, Atari ST, ColecoVision, Sega Master System,
 SG-1000, Pong, RAM Tester and RISC-V. **Next system** chooses one of
 the system families. **Variant** chooses a model within that family's workbench:
-Spectrum has 48K, 128K, +3 and Pentagon 128; the ZX81 family has ZX81, ZX80,
-TS1000 and TS1500. Each family remembers its last browsed variant. Single-model
-families have no variant selector. The family stays in the header while the
+Spectrum has 48K, 128K, +3 and Pentagon 128. Each family remembers its last browsed variant. Single-core
+families, such as the ZX81, have no variant selector. The family stays in the header while the
 selected variant supplies its own setup, media guidance and library entries.
 
 The first time a family is shown, the launcher puts its firmware card over the
@@ -72,8 +71,8 @@ nor establish hardware acceptance of an installed core or software bundle.
 
 **Sinclair setup** (`example.hardware`) retains its specialist
 rear-connector shelf, admitted expansion previews and attributed starter
-cassettes. **Set up ZX81** chooses ZX81, ZX80, TS1000 or TS1500, then an
-installed sealed package and its BASIC ROM. Prepared ZX81-family rows open
+cassettes. **Set up ZX81** chooses an installed sealed package and its BASIC
+ROM; the Model setting makes it a ZX81, ZX80, TS1000 or TS1500. Prepared ZX81-family rows open
 this setup; other families use the shared System setup template. Both templates
 open through Systems or the running session, rather than appearing as duplicate
 rooms or startup choices.
@@ -134,9 +133,10 @@ then applies its ordinary media, firmware and persistence checks before launch.
 Entries with an exact-package expansion keep their selected package.
 
 On the capable kit display and on a separate host display, the live room is available. During play,
-the **Hardware room** button, keyboard **Home**, or a single controller
-**Select/View** press opens the room without stopping the machine. The letter
-H remains a computer key. Arrows/d-pad navigate; Enter/A confirms; Escape/B
+the **Hardware room** button, keyboard **Home**, or controller **Select/View**
+opens the room without stopping the machine. On a kit the machine has Select
+too, so hold it alone for a second to open the room; on a host display one
+press does it. The letter H remains a computer key. Arrows/d-pad navigate; Enter/A confirms; Escape/B
 returns. On kit HDMI the room is a dark translucent overlay, so the machine
 stays visible, dimmed, behind it. **Return to play** or Back first closes the
 display plane, or with the TV surround keeps it shown with machine focus,

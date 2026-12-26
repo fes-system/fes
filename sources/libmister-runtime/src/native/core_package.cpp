@@ -11,7 +11,10 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_display_plane.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
+#include "native/machine_record.hpp"
 #include "native/sha256.hpp"
 
 #include <toml.hpp>
@@ -432,6 +435,190 @@ static Error ParseSource(const toml::table& root, CoreSource* source)
 	return {};
 }
 
+// Exact validation rules matching Go corepackage/format6.go (ADR 0016).
+static bool ValidMediaExtension(const std::string& ext)
+{
+	if (ext.size() < 2 || ext.size() > 16 || ext[0] != '.') return false;
+	for (std::size_t i = 1; i < ext.size(); ++i) {
+		const char c = ext[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+	}
+	return true;
+}
+
+static bool ValidFirmwareCandidate(const std::string& name)
+{
+	if (name.empty() || name.size() > 128 || name == "." || name == ".." ||
+		name.find("..") != std::string::npos) return false;
+	for (unsigned char c : name) {
+		if (c == '/' || c == '\\' || c < 32 || c == 127) return false;
+	}
+	return ValidUtf8Text(name, 128, false);
+}
+
+static bool ParseUniqueExtensions(const toml::table& table, const char* key,
+	std::size_t limit, std::vector<std::string>* out)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr) return true;
+	if (!value->is_array()) return false;
+	const auto& arr = value->as_array(std::nothrow);
+	if (arr.size() > limit) return false;
+	std::set<std::string> seen;
+	for (const toml::value& item : arr) {
+		if (!item.is_string()) return false;
+		const std::string& ext = item.as_string(std::nothrow).str;
+		if (!ValidMediaExtension(ext) || !seen.insert(ext).second) return false;
+		out->push_back(ext);
+	}
+	return true;
+}
+
+static bool BoolField(const toml::table& table, const char* key, bool* output)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr || !value->is_boolean()) return false;
+	*output = value->as_boolean(std::nothrow);
+	return true;
+}
+
+static Error ParseMedia(const toml::table& root, CoreMediaDeclaration* media)
+{
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "media", &table);
+	if (!error.ok()) return error;
+	if (!(error = CheckKeys(*table, {"slots"})).ok()) return error;
+	const toml::value* slots_val = Field(*table, "slots");
+	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("media.slots must be an array");
+	const auto& slots = slots_val->as_array(std::nothrow);
+	if (slots.empty() || slots.size() > 8) return Invalid("media.slots must contain 1 through 8 slots");
+	static const std::set<std::string> kKinds = {"cartridge", "disk", "floppy", "hard_disk", "disc", "cassette", "romset"};
+	static const std::set<std::string> kTrans = {"rom-load", "removable", "block", "mister-ioctl", "mister-sd"};
+	std::set<std::string> seen;
+	for (const toml::value& item : slots) {
+		if (!item.is_table()) return Invalid("media slot must be a table");
+		const toml::table& slot_tbl = item.as_table(std::nothrow);
+		error = CheckKeys(slot_tbl,
+			{"id", "kind", "transport", "target_index", "required", "hot_swap", "writable", "min_bytes", "max_bytes"},
+			{"extensions", "format", "icon"});
+		if (!error.ok()) return error;
+		CoreMediaSlot slot;
+		std::int64_t target_index = 0, min_bytes = 0, max_bytes = 0;
+		if (!(error = StringField(slot_tbl, "id", &slot.id)).ok() ||
+			!(error = StringField(slot_tbl, "kind", &slot.kind)).ok() ||
+			!(error = StringField(slot_tbl, "transport", &slot.transport)).ok() ||
+			!(error = IntegerField(slot_tbl, "target_index", &target_index)).ok() ||
+			!(error = IntegerField(slot_tbl, "min_bytes", &min_bytes)).ok() ||
+			!(error = IntegerField(slot_tbl, "max_bytes", &max_bytes)).ok()) return error;
+		if (!BoolField(slot_tbl, "required", &slot.required) ||
+			!BoolField(slot_tbl, "hot_swap", &slot.hot_swap) ||
+			!BoolField(slot_tbl, "writable", &slot.writable))
+			return Invalid("media slot flags must be booleans");
+		if (!ValidIdentifier(slot.id) || !seen.insert(slot.id).second ||
+			kKinds.count(slot.kind) == 0 || kTrans.count(slot.transport) == 0 ||
+			target_index < 0 || target_index > 255 ||
+			min_bytes < 1 || min_bytes > 943718400 ||
+			max_bytes < min_bytes || max_bytes > 943718400)
+			return Invalid("invalid media slot declaration");
+		slot.target_index = static_cast<std::uint8_t>(target_index);
+		slot.min_bytes = static_cast<std::uint64_t>(min_bytes);
+		slot.max_bytes = static_cast<std::uint64_t>(max_bytes);
+		if (!ParseUniqueExtensions(slot_tbl, "extensions", 32, &slot.extensions))
+			return Invalid("invalid media slot extensions");
+		if (Field(slot_tbl, "format") != nullptr) {
+			if (!(error = StringField(slot_tbl, "format", &slot.format)).ok()) return error;
+			if (!ValidIdentifier(slot.format)) return Invalid("invalid media slot format");
+		}
+		if (Field(slot_tbl, "icon") != nullptr) {
+			if (!(error = StringField(slot_tbl, "icon", &slot.icon)).ok()) return error;
+			if (!ValidIdentifier(slot.icon)) return Invalid("invalid media slot icon");
+		}
+		media->slots.push_back(std::move(slot));
+	}
+	return {};
+}
+
+static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* firmware)
+{
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "firmware", &table);
+	if (!error.ok()) return error;
+	if (!(error = CheckKeys(*table, {"slots"})).ok()) return error;
+	const toml::value* slots_val = Field(*table, "slots");
+	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
+	const auto& slots = slots_val->as_array(std::nothrow);
+	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack"};
+	std::set<std::string> seen_slots;
+	for (const toml::value& item : slots) {
+		if (!item.is_table()) return Invalid("firmware slot must be a table");
+		const toml::table& slot_tbl = item.as_table(std::nothrow);
+		error = CheckKeys(slot_tbl, {"id", "required", "delivery", "files"}, {"when_extensions", "region_keyed"});
+		if (!error.ok()) return error;
+		CoreFirmwareSlot slot;
+		if (!(error = StringField(slot_tbl, "id", &slot.id)).ok() ||
+			!(error = StringField(slot_tbl, "delivery", &slot.delivery)).ok()) return error;
+		if (!BoolField(slot_tbl, "required", &slot.required))
+			return Invalid("firmware slot required must be boolean");
+		if (Field(slot_tbl, "region_keyed") != nullptr && !BoolField(slot_tbl, "region_keyed", &slot.region_keyed))
+			return Invalid("firmware slot region_keyed must be boolean");
+		if (!ValidIdentifier(slot.id) || !seen_slots.insert(slot.id).second || kDeliveries.count(slot.delivery) == 0)
+			return Invalid("invalid firmware slot declaration");
+		if (!ParseUniqueExtensions(slot_tbl, "when_extensions", 16, &slot.when_extensions))
+			return Invalid("invalid firmware slot when_extensions");
+		const toml::value* files_val = Field(slot_tbl, "files");
+		if (files_val == nullptr || !files_val->is_array()) return Invalid("firmware slot files must be an array");
+		const auto& files = files_val->as_array(std::nothrow);
+		if (files.empty() || files.size() > 8) return Invalid("firmware slot files must contain 1 through 8 entries");
+		const bool multi_file = files.size() > 1;
+		std::set<std::string> seen_roles;
+		for (const toml::value& fitem : files) {
+			if (!fitem.is_table()) return Invalid("firmware file must be a table");
+			const toml::table& ftbl = fitem.as_table(std::nothrow);
+			if (!(error = CheckKeys(ftbl, {"role", "target_index", "sizes"}, {"candidates"})).ok()) return error;
+			CoreFirmwareFile file;
+			std::int64_t target_index = 0;
+			if (!(error = StringField(ftbl, "role", &file.role)).ok() ||
+				!(error = IntegerField(ftbl, "target_index", &target_index)).ok()) return error;
+			if (!ValidIdentifier(file.role) || !seen_roles.insert(file.role).second ||
+				target_index < 0 || target_index > 255)
+				return Invalid("invalid firmware file declaration");
+			file.target_index = static_cast<std::uint8_t>(target_index);
+			const toml::value* cand_val = Field(ftbl, "candidates");
+			if (cand_val != nullptr) {
+				if (!cand_val->is_array()) return Invalid("firmware file candidates must be an array");
+				const auto& cands = cand_val->as_array(std::nothrow);
+				if (cands.size() > 8) return Invalid("firmware file candidates exceeds 8 entries");
+				std::set<std::string> seen_cands;
+				for (const toml::value& citem : cands) {
+					if (!citem.is_string()) return Invalid("firmware candidate must be a string");
+					const std::string& name = citem.as_string(std::nothrow).str;
+					if (!ValidFirmwareCandidate(name) || !seen_cands.insert(name).second)
+						return Invalid("invalid or duplicate firmware candidate");
+					file.candidates.push_back(name);
+				}
+			}
+			if (multi_file && file.candidates.empty())
+				return Invalid("multi-file firmware slot requires candidates");
+			const toml::value* sizes_val = Field(ftbl, "sizes");
+			if (sizes_val == nullptr || !sizes_val->is_array()) return Invalid("firmware file sizes must be an array");
+			const auto& sizes = sizes_val->as_array(std::nothrow);
+			if (sizes.empty() || sizes.size() > 8) return Invalid("firmware file sizes must contain 1 through 8 entries");
+			std::set<std::uint64_t> seen_sizes;
+			for (const toml::value& sitem : sizes) {
+				if (!sitem.is_integer()) return Invalid("firmware size must be an integer");
+				const std::int64_t sz = sitem.as_integer(std::nothrow);
+				if (sz < 1 || sz > 16777216 || !seen_sizes.insert(static_cast<std::uint64_t>(sz)).second)
+					return Invalid("invalid or duplicate firmware size");
+				file.sizes.push_back(static_cast<std::uint64_t>(sz));
+			}
+			slot.files.push_back(std::move(file));
+		}
+		firmware->slots.push_back(std::move(slot));
+	}
+	return {};
+}
+
 Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 {
 	try {
@@ -442,13 +629,15 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 		std::int64_t format = 0;
 		Error error = IntegerField(root, "format", &format);
 		if (!error.ok()) return error;
-		if (format != 2 && format != 3 && format != 4 && format != 5) return Invalid("unsupported core manifest format");
+		if (format != 2 && format != 3 && format != 4 && format != 5 && format != 6) return Invalid("unsupported core manifest format");
 		error = format == 3 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "rom"}, {"source"}) :
 			format == 4 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "roms", "rom_map"}, {"source"}) :
 			format == 5 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}, {"source"}) :
+			format == 6 ? CheckKeys(root,
+			{"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source", "media", "firmware"}) :
 			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source"});
 		if (!error.ok()) return error;
 		CoreDescriptor candidate;
@@ -467,7 +656,8 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			if (!error.ok()) return error;
 			if (!ValidIdentifier(candidate.rom.id) ||
 				(candidate.rom.role != "firmware" && candidate.rom.role != "cartridge") ||
-				source_size < 1024 || source_size > 262144 || source_size % 1024 != 0 ||
+				source_size < 1024 || source_size > generated::FesFirmwareUploadMaxBytes ||
+				source_size % 1024 != 0 ||
 				candidate.rom.file != "rom-map.json" || size < 1 ||
 				size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
 				!ValidHex(candidate.rom.sha256, 64, true)) return Invalid("invalid ROM map metadata");
@@ -613,6 +803,13 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			interface.required = required->as_boolean(std::nothrow);
 			candidate.interfaces.push_back(std::move(interface));
 		}
+		// A ROM map names at most 256 blocks of 1 KiB; only an uploaded ROM may be larger.
+		if (format == 3 && candidate.rom.source_size > 262144 &&
+			(candidate.target.platform != generated::kDe25NanoProgrammingPlatform ||
+			 std::none_of(candidate.interfaces.begin(), candidate.interfaces.end(),
+				[](const auto& interface) { return interface.id == kFirmwareUploadInterfaceID &&
+					interface.major == 1 && interface.minor == 0 && interface.required; })))
+			return Invalid("a ROM over 256 KiB requires fes.fabric.firmware-upload 1.0");
 
 		if ((error = TableField(root, "build", &build)).ok()) error = CheckKeys(*build,
 			{"id", "repository", "revision", "recipe_sha256", "toolchain"});
@@ -632,6 +829,16 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			error = ParseSource(root, &candidate.source);
 			if (!error.ok()) return error;
 			candidate.has_source = true;
+		}
+		if (format == 6 && Field(root, "media") != nullptr) {
+			error = ParseMedia(root, &candidate.media);
+			if (!error.ok()) return error;
+			candidate.has_media = true;
+		}
+		if (format == 6 && Field(root, "firmware") != nullptr) {
+			error = ParseFirmware(root, &candidate.firmware);
+			if (!error.ok()) return error;
+			candidate.has_firmware = true;
 		}
 		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
 			candidate.target.programming_profile != "de25-linux-static-computer-v1"))
@@ -724,7 +931,8 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 		return Invalid("payload digest does not match manifest");
 
 	Sha256 package_hash;
-	const std::string domain = descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+	const std::string domain = descriptor.format == 6 ? "FES-CORE-PACKAGE-6\n" :
+		descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
 		descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
 		descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
 	package_hash.Update(domain.data(), domain.size());
@@ -852,7 +1060,8 @@ Error RecheckCorePackage(const OpenedCorePackage& package)
 		Sha256Hex(payload_hash.Final()) != package.descriptor.payload.sha256)
 		return changed();
 	Sha256 package_hash;
-	const std::string domain = package.descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+	const std::string domain = package.descriptor.format == 6 ? "FES-CORE-PACKAGE-6\n" :
+		package.descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
 		package.descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
 		package.descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
 	package_hash.Update(domain.data(), domain.size());
@@ -968,6 +1177,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
    return CheckDe25DreamcastContract(descriptor);
   if (descriptor.target.programming_profile == "de25-mister-shell-v1")
    return CheckDe25MisterShellContract(descriptor);
+  if (descriptor.target.programming_profile == "de25-core-v2")
+   return CheckDe25CoreV2Contract(descriptor);
   if(descriptor.target.programming_profile=="de25-linux-computer-v1" ||
      descriptor.target.programming_profile=="de25-linux-static-computer-v1")
    return CheckDe25StandardComputerContract(descriptor);
@@ -1122,6 +1333,76 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				"application requires fixed video and stream requires blob media");
 		return {};
 	}
+	if (descriptor.abi.id == FesCoreABIID &&
+		descriptor.abi.major == FesCoreABIMajor) {
+		if (descriptor.abi.minor > FesCoreABIMinor || !descriptor.core.system.empty())
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"unsupported fes.core ABI minor or system declaration");
+		if (descriptor.format != 2 && descriptor.format != 6)
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"fes.core 2.0 requires format 2 or format 6");
+		bool scanout = false, overlay = false, blitter = false, hps_ddr = false;
+		bool audio = false, host_pcm = false, display_plane = false;
+		bool rom_load = false, removable = false, block = false;
+		for (std::size_t i = 0; i < descriptor.interfaces.size(); ++i)
+			for (std::size_t j = 0; j < i; ++j)
+				if (descriptor.interfaces[i].id == descriptor.interfaces[j].id)
+					return CompatibilityError(ErrorCode::unsupported_interface, "duplicate fes.core 2.0 interface");
+		for (const auto& iface : descriptor.interfaces) {
+			const bool exact10 = iface.major == 1 && iface.minor == 0;
+			if (iface.id == FesCoreInterfaceVideoScanoutID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.scanout must be required 1.0");
+				scanout = true;
+			} else if (iface.id == FesCoreInterfaceVideoOverlayID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.overlay must be required 1.0");
+				overlay = true;
+			} else if (iface.id == FesCoreInterfaceVideoBlitterID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.blitter must be required 1.0");
+				blitter = true;
+			} else if (iface.id == FesCoreInterfaceMemoryHpsDdrID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.memory.hps-ddr must be required 1.0");
+				hps_ddr = true;
+			} else if (iface.id == FesCoreInterfaceAudioPcmS16Stereo48kID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.pcm-s16-stereo-48k must be required 1.0");
+				audio = true;
+			} else if (iface.id == FesCoreInterfaceAudioHostPcmID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.host-pcm must be required 1.0");
+				host_pcm = true;
+			} else if (iface.id == kDisplayPlaneInterfaceID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "display-plane must be required 1.0");
+				display_plane = true;
+			} else if (iface.id == FesCoreInterfaceInputGamepadID ||
+				iface.id == FesCoreInterfaceInputKeypadID ||
+				iface.id == FesCoreInterfaceInputKeyboardID ||
+				iface.id == FesCoreInterfaceInputPointerID ||
+				iface.id == FesCoreInterfacePersistStateID ||
+				iface.id == FesCoreInterfaceRtcWallClockID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.core 2.0 operational interface must be required 1.0");
+			} else if (iface.id == FesCoreInterfaceStorageRomLoadID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.rom-load must be required 1.0");
+				rom_load = true;
+			} else if (iface.id == FesCoreInterfaceStorageRemovableID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.removable must be required 1.0");
+				removable = true;
+			} else if (iface.id == FesCoreInterfaceStorageBlockID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.block must be required 1.0");
+				block = true;
+			} else if (iface.required) {
+				return CompatibilityError(ErrorCode::unsupported_interface, "required fes.core 2.0 interface is unsupported");
+			}
+		}
+		if (!scanout)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.core 2.0 requires fes.video.scanout");
+		if (overlay && (!hps_ddr || !display_plane))
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.overlay requires HPS DDR and display-plane");
+		if (blitter && !overlay)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.blitter requires fes.video.overlay");
+		if (host_pcm && !audio)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.host-pcm requires fes.audio.pcm-s16-stereo-48k");
+		if (block && !hps_ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.block requires fes.memory.hps-ddr");
+		return CheckCoreV2Slots(descriptor, rom_load, removable, block);
+	}
 	if (descriptor.abi.id == FesComputerABIID &&
 		descriptor.abi.major == FesComputerABIMajor) {
 		if (descriptor.abi.minor > FesComputerABIMinor || !descriptor.core.system.empty())
@@ -1175,6 +1456,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePersistenceWordsID ||
 				interface.id == FesComputerInterfacePc386MachineID ||
 				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceMachineModelID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
 				interface.id == FesComputerInterfaceMediaAtapiCdID ||
@@ -1210,6 +1492,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePersistenceWordsID ||
 				interface.id == FesComputerInterfacePc386MachineID ||
 				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceMachineModelID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
@@ -1396,7 +1679,7 @@ Error CorePersistenceLayout(const CoreDescriptor& descriptor, VersionedContract*
 		return {ErrorCode::invalid_request, "missing persistence layout output"};
 	*output = {};
 	// One registered layout per core: Pong's progress on fes.simple-game,
-	// or fes.pc386.machine / fes.pcxt.machine on fes.computer.
+	// or one per-game machine layout on fes.computer.
 	const bool computer = descriptor.abi.id == generated::FesComputerABIID;
 	bool words = false;
 	unsigned layouts = 0;
@@ -1410,8 +1693,7 @@ Error CorePersistenceLayout(const CoreDescriptor& descriptor, VersionedContract*
 			words = true;
 		}
 		const bool match = computer ?
-			(interface.id == generated::FesComputerInterfacePc386MachineID ||
-			 interface.id == generated::FesComputerInterfacePcxtMachineID) :
+			FindMachineRecord(interface.id) != nullptr :
 			(interface.id == generated::FesGpInterfacePongProgressID);
 		if (match) {
 			++layouts;

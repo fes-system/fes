@@ -99,7 +99,7 @@ func CdImageRequestError() *APIError {
 // CueTrack describes one parsed track in a canonical cue sheet table.
 type CueTrack struct {
 	Number     uint8
-	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, AUDIO
+	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, CDI/2352, AUDIO
 	StartLBA   uint32
 	EndLBA     uint32
 	PregapLBA  uint32
@@ -107,6 +107,7 @@ type CueTrack struct {
 	FileOffset int64
 	SectorSize int64
 	IsAudio    bool
+	Control    uint8 // Red Book Q-subchannel control flags (PRE=0x01, DCP=0x02, 4CH=0x08)
 }
 
 // CueSheetError reports a CUE parse failure with its 1-based line number.
@@ -137,7 +138,8 @@ func cueSectorSize(trackType string) (int64, bool, bool) {
 	switch strings.ToUpper(trackType) {
 	case "MODE1/2048":
 		return 2048, false, true
-	case "MODE1/2352", "MODE2/2352":
+	// CDI/2352 is a CD-i disc's track: raw Mode 2 sectors, as MODE2/2352.
+	case "MODE1/2352", "MODE2/2352", "CDI/2352":
 		return 2352, false, true
 	case "AUDIO":
 		return 2352, true, true
@@ -147,14 +149,16 @@ func cueSectorSize(trackType string) (int64, bool, bool) {
 }
 
 // ParseCueSheet parses a .cue sheet into a canonical track table using fileSize
-// to resolve and validate referenced .bin files.
-func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([]CueTrack, error) {
+// to resolve and validate referenced files. For a WAVE file, fileSize gives the size
+// of its samples, and offsets in the track table count from the first sample.
+func ParseCueSheet(cueText string, fileSize func(name string, wave bool) (int64, error)) ([]CueTrack, error) {
 	lines := strings.Split(strings.ReplaceAll(cueText, "\r\n", "\n"), "\n")
 	type parsedTrack struct {
 		number     uint8
 		trackType  string
 		sectorSize int64
 		isAudio    bool
+		control    uint8
 		file       string
 		fileSize   int64
 		pregapLBA  uint32
@@ -166,6 +170,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 	}
 	var currentFile string
 	var currentFileSize int64
+	var currentWave bool
 	var rawTracks []parsedTrack
 	curIdx := -1
 
@@ -181,13 +186,35 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		}
 		kw := strings.ToUpper(fields[0])
 		switch kw {
-		case "REM":
-			continue
-		case "CATALOG", "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "FLAGS", "POSTGAP":
+		case "REM", "CATALOG", "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE":
+			continue // names and numbers, which don't change what is where on the disc
+		case "POSTGAP":
 			return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported directive %q", kw)}
+		case "FLAGS":
+			if curIdx < 0 || len(fields) < 2 {
+				return nil, &CueSheetError{Line: lineNo, Message: "FLAGS requires a preceding TRACK and at least one flag"}
+			}
+			for _, f := range fields[1:] {
+				switch strings.ToUpper(f) {
+				case "PRE":
+					rawTracks[curIdx].control |= 0x01
+				case "DCP":
+					rawTracks[curIdx].control |= 0x02
+				case "4CH":
+					rawTracks[curIdx].control |= 0x08
+				default:
+					return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported track flag %q", f)}
+				}
+			}
 		case "FILE":
-			if len(fields) < 3 || strings.ToUpper(fields[len(fields)-1]) != "BINARY" {
-				return nil, &CueSheetError{Line: lineNo, Message: "FILE requires a filename and BINARY format"}
+			var format string
+			if len(fields) >= 3 {
+				format = strings.ToUpper(fields[len(fields)-1])
+			}
+			// The standard name is WAVE. Some tools write WAV.
+			wave := format == "WAVE" || format == "WAV"
+			if !wave && format != "BINARY" {
+				return nil, &CueSheetError{Line: lineNo, Message: "FILE requires a filename and BINARY or WAVE format"}
 			}
 			name := fields[1]
 			if name == "" {
@@ -196,12 +223,16 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			if fileSize == nil {
 				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("missing file size lookup for %q", name)}
 			}
-			sz, err := fileSize(name)
+			sz, err := fileSize(name, wave)
+			if errors.Is(err, errWaveFormat) {
+				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("%q: %v", name, err)}
+			}
 			if err != nil || sz <= 0 {
 				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("referenced file %q is missing or empty", name)}
 			}
 			currentFile = name
 			currentFileSize = sz
+			currentWave = wave
 		case "TRACK":
 			if currentFile == "" {
 				return nil, &CueSheetError{Line: lineNo, Message: "TRACK appears before FILE"}
@@ -216,6 +247,9 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			ss, isAudio, ok := cueSectorSize(fields[2])
 			if !ok {
 				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported track type %q", fields[2])}
+			}
+			if currentWave && !isAudio {
+				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("data track in WAVE file %q", currentFile)}
 			}
 			if isAudio && currentFileSize%2352 != 0 {
 				return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("audio track file %q size %d is not a whole number of 2352-byte sectors", currentFile, currentFileSize)}
@@ -310,17 +344,73 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			FileOffset: fileOffset,
 			SectorSize: tr.sectorSize,
 			IsAudio:    tr.isAudio,
+			Control:    tr.control,
 		})
 		discLBA = endLBA
 	}
 	return out, nil
 }
 
-// CueBackingFile is one deduplicated backing .bin file in a FESCD01 image.
+// CueBackingFile is one deduplicated backing file in a FESCD01 image. Size is what
+// it takes there: Skip bytes at its start are left out, and zeros fill up the last
+// sector of a WAVE file, whose samples need not end with one.
 type CueBackingFile struct {
 	Path   string
 	Offset int64
 	Size   int64
+	Skip   int64
+	Pad    int64
+}
+
+var errWaveFormat = errors.New("not a WAVE file of 44.1 kHz stereo with 16 bits")
+
+// waveSubformatPCM is KSDATAFORMAT_SUBTYPE_PCM as it lies in a file.
+const waveSubformatPCM = "\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+
+// waveSamples finds the samples of a WAVE file that can be a CD's audio track.
+func waveSamples(path string) (offset, size int64, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, 0, err
+	}
+	var head [12]byte
+	if _, err := io.ReadFull(f, head[:]); err != nil || string(head[:4]) != "RIFF" || string(head[8:]) != "WAVE" {
+		return 0, 0, errWaveFormat
+	}
+	formatOK := false
+	for at := int64(len(head)); ; {
+		var chunk [8]byte
+		if _, err := f.ReadAt(chunk[:], at); err != nil {
+			return 0, 0, errWaveFormat
+		}
+		at += int64(len(chunk))
+		length := int64(binary.LittleEndian.Uint32(chunk[4:]))
+		switch string(chunk[:4]) {
+		case "fmt ":
+			format := make([]byte, min(length, 40))
+			if _, err := f.ReadAt(format, at); err != nil || len(format) < 16 {
+				return 0, 0, errWaveFormat
+			}
+			// PCM, or the extensible form whose subformat says the same.
+			tag := binary.LittleEndian.Uint16(format[0:])
+			pcm := tag == 1 || tag == 0xfffe && len(format) == 40 && string(format[24:]) == waveSubformatPCM
+			formatOK = pcm && binary.LittleEndian.Uint16(format[2:]) == 2 &&
+				binary.LittleEndian.Uint32(format[4:]) == 44100 && binary.LittleEndian.Uint16(format[14:]) == 16
+		case "data":
+			// A program that wrote to a pipe leaves a length that is too large.
+			length = min(length, st.Size()-at) &^ 3
+			if !formatOK || length <= 0 {
+				return 0, 0, errWaveFormat
+			}
+			return at, length, nil
+		}
+		at += length + length&1
+	}
 }
 
 // CueDiscPlan describes a validated .cue sheet plus its backing files ready for FESCD01 streaming.
@@ -372,7 +462,7 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 	fileIndex := map[string]int{}
 	var payloadBytes int64
 
-	tracks, err := ParseCueSheet(string(raw), func(name string) (int64, error) {
+	tracks, err := ParseCueSheet(string(raw), func(name string, wave bool) (int64, error) {
 		rel, ok := confinedCueReference(name)
 		if !ok {
 			return 0, fmt.Errorf("disallowed relative path %q", name)
@@ -385,18 +475,23 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		if statErr != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
 			return 0, errors.New("missing or non-regular file")
 		}
-		if payloadBytes > AtapiCdMaxBytes-FesCdHeaderBytes-st.Size() {
+		file := CueBackingFile{Path: full, Offset: FesCdHeaderBytes + payloadBytes, Size: st.Size()}
+		if wave {
+			skip, size, waveErr := waveSamples(full)
+			if waveErr != nil {
+				return 0, waveErr
+			}
+			file.Skip, file.Pad = skip, (2352-size%2352)%2352
+			file.Size = size + file.Pad
+		}
+		if payloadBytes > AtapiCdMaxBytes-FesCdHeaderBytes-file.Size {
 			return 0, fmt.Errorf("CUE disc exceeds %d MiB limit", AtapiCdMaxBytes>>20)
 		}
 		idx := len(files)
-		files = append(files, CueBackingFile{
-			Path:   full,
-			Offset: FesCdHeaderBytes + payloadBytes,
-			Size:   st.Size(),
-		})
+		files = append(files, file)
 		fileIndex[rel] = idx
-		payloadBytes += st.Size()
-		return st.Size(), nil
+		payloadBytes += file.Size
+		return file.Size, nil
 	})
 	if err != nil {
 		return nil, &APIError{Code: CodeBadRequest, Phase: "request", Message: err.Error()}
@@ -431,17 +526,17 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		e := plan.Header[32+i*FesCdTrackBytes:]
 		e[0] = tr.Number
 		if tr.IsAudio {
-			e[1] = 0x10
+			e[1] = 0x10 | (tr.Control & 0x0b)
 			e[2] = 0x01
 		} else {
-			e[1] = 0x14
+			e[1] = 0x14 | (tr.Control & 0x0b)
 			e[2] = 0x00
 		}
 		var userOffset uint16
 		switch strings.ToUpper(tr.Type) {
 		case "MODE1/2352":
 			userOffset = 16
-		case "MODE2/2352":
+		case "MODE2/2352", "CDI/2352":
 			userOffset = 24
 		}
 		binary.LittleEndian.PutUint16(e[4:6], uint16(tr.SectorSize))
@@ -458,7 +553,7 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 }
 
 // OpenCueDiscStream returns an io.ReadCloser streaming the 4 KiB FESCD01 header
-// followed by each deduplicated .bin file with O(1) memory overhead.
+// followed by each deduplicated backing file with O(1) memory overhead.
 func OpenCueDiscStream(plan *CueDiscPlan) (io.ReadCloser, error) {
 	if plan == nil {
 		return nil, errors.New("nil cue disc plan")
@@ -475,7 +570,7 @@ func OpenCueDiscStream(plan *CueDiscPlan) (io.ReadCloser, error) {
 			return nil, err
 		}
 		closers = append(closers, f)
-		readers = append(readers, io.LimitReader(f, bf.Size))
+		readers = append(readers, io.NewSectionReader(f, bf.Skip, bf.Size-bf.Pad), bytes.NewReader(make([]byte, bf.Pad)))
 	}
 	return &multiReadCloser{
 		reader:  io.MultiReader(readers...),

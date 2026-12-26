@@ -231,3 +231,58 @@ func TestDisplayFrameAndStreamAllowedWithoutKitLease(t *testing.T) {
 		t.Fatalf("expected 200 stream without kit lease, got status=%d err=%v", resp.StatusCode, readErr)
 	}
 }
+
+func TestReadOnlyMonitorCORSHeadersAndPreflight(t *testing.T) {
+	ctrl := &fakeDisplayFrameController{
+		fakeController: &fakeController{status: protocol.Status{State: protocol.StateIdle}},
+		frame:          testRGB24Frame(),
+	}
+	handler := httpapi.New(ctrl, "test-token", "test", nil)
+
+	for _, path := range []string{"/v1/status", "/v1/display/frame", "/v1/display/stream", "/v1/audio/stream"} {
+		opt := httptest.NewRequest(http.MethodOptions, path, nil)
+		opt.Header.Set("Origin", "http://127.0.0.1:8788")
+		opt.Header.Set("Access-Control-Request-Method", http.MethodGet)
+		opt.Header.Set("Access-Control-Request-Headers", "Authorization")
+		wOpt := httptest.NewRecorder()
+		handler.ServeHTTP(wOpt, opt)
+		if wOpt.Code != http.StatusNoContent {
+			t.Fatalf("OPTIONS %s = %d, want 204", path, wOpt.Code)
+		}
+		if wOpt.Header().Get("Access-Control-Allow-Origin") != "*" ||
+			wOpt.Header().Get("Access-Control-Allow-Headers") != "Authorization" {
+			t.Fatalf("OPTIONS %s missing CORS headers: %v", path, wOpt.Header())
+		}
+	}
+
+	reqStatus := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+	reqStatus.Header.Set("Authorization", "Bearer test-token")
+	wStatus := httptest.NewRecorder()
+	handler.ServeHTTP(wStatus, reqStatus)
+	if wStatus.Code != http.StatusOK || wStatus.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("GET /v1/status code=%d allow-origin=%q", wStatus.Code, wStatus.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	reqFrame := httptest.NewRequest(http.MethodGet, "/v1/display/frame?format=raw", nil)
+	reqFrame.Header.Set("Authorization", "Bearer test-token")
+	wFrame := httptest.NewRecorder()
+	handler.ServeHTTP(wFrame, reqFrame)
+	exposed := wFrame.Header().Get("Access-Control-Expose-Headers")
+	if wFrame.Code != http.StatusOK || !strings.Contains(exposed, protocol.DisplayFrameWidthHeader) || !strings.Contains(exposed, protocol.AudioStreamSampleRateHeader) {
+		t.Fatalf("GET /v1/display/frame code=%d exposed=%q", wFrame.Code, exposed)
+	}
+
+	// Unauthenticated GET still returns 401 with CORS header so browsers can read the status.
+	wUnauth := httptest.NewRecorder()
+	handler.ServeHTTP(wUnauth, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	if wUnauth.Code != http.StatusUnauthorized || wUnauth.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("unauth GET /v1/status code=%d allow-origin=%q", wUnauth.Code, wUnauth.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// Mutating endpoint must not advertise CORS.
+	wStop := httptest.NewRecorder()
+	handler.ServeHTTP(wStop, httptest.NewRequest(http.MethodOptions, "/v1/stop", nil))
+	if wStop.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("OPTIONS /v1/stop unexpectedly set CORS headers: %v", wStop.Header())
+	}
+}

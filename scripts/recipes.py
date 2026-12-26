@@ -30,7 +30,10 @@ def shared_cache_root():
 
 
 CACHE_ROOT = shared_cache_root()
-TOOLCHAIN_CACHE_ROOT = CACHE_ROOT / "misteross-toolchains"
+# A Quartus host can keep its toolchains somewhere else than its other caches.
+TOOLCHAIN_CACHE_ROOT = Path(os.environ.get("FES_CORE_TOOLCHAIN_ROOT", str(CACHE_ROOT / "misteross-toolchains")))
+if not TOOLCHAIN_CACHE_ROOT.is_absolute():
+    raise ValueError("FES_CORE_TOOLCHAIN_ROOT must be absolute")
 ARTIFACT_CACHE_ROOT = Path(os.environ.get("FES_ARTIFACT_CACHE_ROOT", str(CACHE_ROOT / "core-packages")))
 if not ARTIFACT_CACHE_ROOT.is_absolute():
     raise ValueError("FES_ARTIFACT_CACHE_ROOT must be absolute")

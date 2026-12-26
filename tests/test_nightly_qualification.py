@@ -1,6 +1,7 @@
 from dataclasses import replace
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -36,8 +38,15 @@ class BuildLogTest(unittest.TestCase):
         self.log = root / "logs/de10-nano-fes.pong.log"
         self.stderr = io.StringIO()
         with redirect_stderr(self.stderr):
-            return nightly.build_package(nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
-                                         {"tree": root / "tree"})
+            return nightly.build_package("1" * 40, nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
+                                         60, {"tree": root / "tree"})
+
+    def test_local_prepare_uses_private_packages_and_shared_tools(self):
+        with patch.dict(os.environ, FES_CACHE_ROOT="/shared", FES_ARTIFACT_CACHE_ROOT="/pr/archives"):
+            self.build("import os\n"
+                       "assert os.environ['FES_CACHE_ROOT'] == '/shared'\n"
+                       "assert pathlib.Path(os.environ['FES_ARTIFACT_CACHE_ROOT']) == out.parent / 'core-packages'\n"
+                       "(out / 'prepared.json').write_text('{}')\n")
 
     def test_output_goes_to_the_log_and_not_the_job(self):
         result = self.build("print('route ok', sys.argv[1:6])\n"
@@ -60,6 +69,79 @@ class BuildLogTest(unittest.TestCase):
     def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
         with self.assertRaisesRegex(ValueError, "build ended with 3"):
             self.build("sys.exit(3)\n")
+
+
+class RemoteBuildTest(unittest.TestCase):
+    """A DE25 cell is prepared on a Quartus host through quartus_jobs remote."""
+
+    def command(self, core="fes.zx81", native=None):
+        recipe = nightly.recipes.recipe_for(core, board="de25-nano")
+        argv = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200, native)
+        split = argv.index("--")
+        self.assertEqual(argv[split + 1:-1], ["bash", "-c"])
+        # Without the producer's own line, which the Quartus lease guard refuses to start here.
+        self.assertEqual(subprocess.run(["bash", "-n", "-c", argv[-1].rpartition("\n")[0]]).returncode, 0)
+        return argv[:split], argv[-1]
+
+    def test_it_uses_a_local_host_and_copies_the_package_back(self):
+        options, script = self.command()
+        self.assertNotIn("--burst", options)  # Cloud time needs Deano's word.
+        for name, value in (("--host", "auto"), ("--commit", "1" * 40), ("--cap-minutes", "120"),
+                            ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
+            self.assertEqual(options[options.index(name) + 1], value)
+        self.assertNotIn("--needs-toolchain", options)
+        self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
+        # Keep the authenticated toolchain and downloads shared.
+        run = "/data/projects/fes-quartus/runs/one"
+        shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
+                                         + 'echo "$FES_CORE_TOOLCHAIN_ROOT $FES_CACHE_ROOT"'], text=True,
+                                        env=dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                                                 FES_CACHE_ROOT="/shared"))
+        self.assertEqual(shown.split(), ["/tools", "/data/projects/fes-quartus/nightly-cache"])
+        self.assertNotIn("FES_DISTRIBUTION", script)
+
+    def test_pcp5_cannot_reuse_a_pull_requests_packages_on_the_same_host(self):
+        _, script = self.command("fes.pcp5")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shared = root / "nightly-cache/core-packages"
+            shared.mkdir(parents=True)
+            (shared / "pr-package").touch()
+            env = dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                       FES_ARTIFACT_CACHE_ROOT=str(shared))
+            for job in ("first", "retry"):
+                run = root / "runs" / job
+                run.mkdir(parents=True)
+                preamble = script.replace("{run}", str(run)).split("cd ../..")[0]
+                cache = subprocess.check_output(["bash", "-c", preamble + 'echo "$FES_ARTIFACT_CACHE_ROOT"'],
+                                                text=True, env=env)
+                self.assertEqual(Path(cache.strip()), run / "core-packages")
+                (run / "core-packages").mkdir()
+            self.assertTrue((shared / "pr-package").exists())
+
+    def test_a_yosys_front_end_needs_a_host_with_that_toolchain(self):
+        options, _ = self.command("fes.pc386")
+        self.assertEqual(options[options.index("--needs-toolchain") + 1], "pc386")
+
+    def test_a_native_cell_is_assembled_on_the_host(self):
+        _, script = self.command(native=dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40))
+        self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
+                      + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
+
+    def test_a_distribution_is_checked_out_at_its_own_commit(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(nightly.cores, "DISTRIBUTION", Path(directory)):
+            for args in (["init", "-q"], ["remote", "add", "origin", "https://example.invalid/distribution"],
+                         ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                          "--allow-empty", "-m", "pins"]):
+                subprocess.run(["git", "-C", directory, *args], check=True)
+            head = subprocess.check_output(["git", "-C", directory, "rev-parse", "HEAD"], text=True).strip()
+            _, script = self.command()
+            self.assertIn("https://example.invalid/distribution " + head, script)
+            self.assertIn("export FES_DISTRIBUTION={run}/distribution", script)
+            (Path(directory) / "cores.toml").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "clean distribution"):
+                self.command()
 
 
 class NightlyTest(unittest.TestCase):
@@ -105,7 +187,7 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, recipe, output, log, native=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]
@@ -140,9 +222,10 @@ class NightlyTest(unittest.TestCase):
 
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
-        receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families,
-                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
+        receipt.write_bytes(nightly.encoded(dict(dict(main=self.sha, producers_sha=self.sha,
+                                                      families=self.families,
+                                                      run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1"),
+                                                 **getattr(self, "receipt_extra", {}))))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
     def requests(self):
@@ -206,10 +289,56 @@ class NightlyTest(unittest.TestCase):
         cells = nightly.read(self.store / "state.json")["cells"]
         self.assertTrue(all("outside the nightly main" in c["pending"]["error"] for c in cells.values()))
 
+    def test_rejected_package_does_not_poison_a_retry_of_the_same_main(self):
+        self.manifest = dict(COMPATIBLE, build={"revision": "9" * 40})
+        self.patch(nightly, "is_ancestor", return_value=False)
+        self.run_batch()
+        self.assertFalse(self.requests())
+        self.assertEqual(list((self.store / "candidates").iterdir()), [])
+        before = len(self.built)
+        self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
+        self.run_batch()
+        self.assertGreater(len(self.built), before)
+        self.assertTrue(self.requests())
+
+    def test_retry_ignores_legacy_pr_candidate_but_keeps_its_evidence(self):
+        recipe = nightly.recipes.recipe_for("fes.pong")
+        folder = self.store / "candidates"
+        folder.mkdir(exist_ok=True)
+        old = nightly.candidate_path(self.store, recipe, nightly.build_identity(self.sha, recipe), None)
+        self.prepare(recipe.core_id, old, recipe.board)
+        original = (old / "core.fcore").read_bytes()
+        outside = dict(COMPATIBLE, build={"revision": "9" * 40})
+        nightly.package_manifest.side_effect = lambda path: outside if path == old else COMPATIBLE
+        self.patch(nightly, "is_ancestor", return_value=False)
+        self.built.clear()
+        self.run_batch()
+        self.assertIn((self.sha, recipe.core_id), self.built)
+        self.assertTrue(any(r["core"] == recipe.core_id for _, r in self.requests()))
+        self.assertEqual((old / "core.fcore").read_bytes(), original)
+        self.built.clear()
+        self.run_batch()
+        self.assertEqual(self.built, [])
+
     def test_package_built_at_the_nightly_main_names_no_separate_revision(self):
         self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
         self.run_batch()
         self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
+
+    def test_fes_nightly_requests_name_no_distribution(self):
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all("distribution" not in r for _b, r in self.requests()))
+
+    def test_a_distribution_request_names_the_pins_of_its_candidates_receipt(self):
+        self.receipt_extra = dict(
+            run_url="https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1",
+            fes_run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1", distribution="d" * 40)
+        # The distribution checkout has moved on since; the receipt's pins built the candidate.
+        self.patch(nightly, "distribution_commit", return_value="e" * 40)
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all(r["distribution"] == "d" * 40 for _b, r in self.requests()))
 
     def pin_family(self, commit="c" * 40, assembled="a" * 40, fes_ref="1" * 40):
         """Pin a native family 'demo' whose one core builds in a fake assembled tree."""
@@ -382,8 +511,11 @@ class NightlyTest(unittest.TestCase):
         def prepare(core, folder, board):
             result = self.prepare(core, folder, board)
             if len(self.built) == 2:
-                state = self.cells()[board + "/" + self.built[0][1]]
-                self.assertEqual(state["pending"]["error"], "kit test in progress")
+                # The next build starts while the main thread records the first.
+                name, deadline = board + "/" + self.built[0][1], time.monotonic() + 10
+                while "pending" not in self.cells()[name] and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(self.cells()[name]["pending"]["error"], "kit test in progress")
                 second_built.set()
             return result
         self.build = prepare
@@ -393,6 +525,33 @@ class NightlyTest(unittest.TestCase):
         for cell in self.cells().values():
             self.assertIn("object", cell)
             self.assertNotIn("pending", cell)
+
+    def test_boards_build_side_by_side_within_their_own_limits(self):
+        pong = nightly.recipes.recipe_for("fes.pong")
+        self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
+            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.riscv")})
+        self.patch(nightly, "simulation_blocker", return_value=None)
+        self.patch(nightly, "stage", side_effect=ValueError("built"))
+        lock, running, peak = threading.Lock(), dict.fromkeys(nightly.BUILDS, 0), dict.fromkeys(nightly.BUILDS, 0)
+        together = threading.Barrier(sum(nightly.BUILDS.values()))
+
+        def stage(store, sha, recipe, *args, **kwargs):
+            with lock:
+                running[recipe.board] += 1
+                peak[recipe.board] = max(peak[recipe.board], running[recipe.board])
+            # One DE10 and two DE25 builds must be running at the same time.
+            if (recipe.board, recipe.core_id) in (("de10-nano", "fes.pong"), ("de25-nano", "fes.pong"),
+                                                  ("de25-nano", "fes.menu")):
+                together.wait(10)
+            with lock:
+                running[recipe.board] -= 1
+            raise ValueError("built")
+        nightly.stage.side_effect = stage
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(peak, nightly.BUILDS)
+        self.assertEqual(nightly.stage.call_count, 6)
+        self.assertEqual({cell["pending"]["error"] for cell in self.cells().values()}, {"built"})
+        self.assertTrue(all("base" in cell["pending"] for cell in self.cells().values()))
 
     def test_one_failed_kit_test_does_not_hold_the_others(self):
         def on_request(request, timeout):

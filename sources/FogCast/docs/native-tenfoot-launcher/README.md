@@ -75,8 +75,10 @@ software-replay of the FC2D stream, not a programmed 2D core. `linuxfb` and
 `-menu-socket`) and `-gfx linuxfb` to the framebuffer shell.
 
 For an active library ZX81 package that reports `fes.video.session-display` 1.0
-and `fes.memory.hps-ddr` 1.0, **Home** on a keyboard or **Select/View** on a pad
-opens the hardware workbench on the same HDMI output. The launcher waits for the
+and `fes.memory.hps-ddr` 1.0, **Home** on a keyboard, or **Select/View** held
+alone for a second on a pad, opens the hardware workbench on the same HDMI
+output. A shorter Select, or one combined with another button, goes to the
+machine. The launcher waits for the
 captured host session's display request before showing controls; the FPGA switches
 pixels after the first complete menu frame. Arrows/D-pad navigate, Enter/A
 confirms, and Back/Esc/B returns to the running machine. **Select+Start held for

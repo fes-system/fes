@@ -8,6 +8,7 @@
 #include "native/ata_disk.hpp"
 #include "native/atari_st_geometry.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/media_data.hpp"
 
@@ -183,7 +184,7 @@ Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Requ
 }
 
 Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_machine,
-	Request* parsed)
+	bool machine_model, Request* parsed)
 {
 	Error error;
 	const std::string* revision = nullptr;
@@ -221,6 +222,19 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 		parsed->settings.pcxt_machine.video_card = static_cast<std::uint16_t>(card->integer_value);
 		parsed->settings.pcxt_machine.mono_tint = static_cast<std::uint16_t>(tint->integer_value);
 		parsed->settings.pcxt = true;
+	} else if (machine_model) {
+		const auto* settings = Find(root, "machine_model");
+		const char* const keys[] = {"model", "memory"};
+		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 2, &error))
+			return Invalid("invalid machine model settings");
+		const auto* model = Find(*settings, "model");
+		const auto* memory = Find(*settings, "memory");
+		if (!BoundedInteger(model, 0, native::generated::FesComputerMachineModelModelMax) ||
+			!BoundedInteger(memory, 0, native::generated::FesComputerMachineModelMemoryMax))
+			return Invalid("invalid machine model settings");
+		parsed->settings.machine_model.model = static_cast<std::uint16_t>(model->integer_value);
+		parsed->settings.machine_model.memory = static_cast<std::uint16_t>(memory->integer_value);
+		parsed->settings.model = true;
 	} else {
 		const auto* speed = Find(root, "paddle_speed");
 		if (!BoundedInteger(speed, 0, 2))
@@ -361,16 +375,29 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		programmed_key, two_sources ? "rom_links" : "rom_link", "initial_media"};
 	const char* with_root[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", programmed_key, two_sources ? "rom_links" : "rom_link",
-		"initial_media", "game_id"};
+		"initial_media", "game_id", "ata_disk", "floppies"};
 	const char* with_cart[] = {"protocol", "operation", "package_path", "package_id",
 		parts ? "parts" : slots ? "expansions" : "expansion_path",
 		"payload_path", "composition", "programmed_path",
 		two_sources ? "rom_links" : "rom_link", "initial_media"};
 	const char* const* fields = plain;
 	unsigned count = 7;
-	if (library) { fields = with_root; count = 9; }
+	// Only an uploaded ROM leaves room for the disks of a library game.
+	if (library) { fields = with_root; count = upload ? 11 : 9; }
 	if (composed) { fields = with_cart; count = 10; }
 	if (!HasOnly(root, fields, count, &error)) return error;
+	const auto* disk = Find(root, "ata_disk");
+	const auto* floppies = Find(root, "floppies");
+	if ((disk || floppies) && Find(root, "initial_media"))
+		return Invalid("a firmware load cannot combine initial_media with ata_disk or floppies");
+	if (disk) {
+		error = ParseLibraryAtaDisk(root, *disk, parsed);
+		if (!error.ok()) return error;
+	}
+	if (floppies) {
+		error = ParseLibraryFloppies(root, *floppies, parsed);
+		if (!error.ok()) return error;
+	}
 	if (const auto* initial = Find(root, "initial_media")) {
 		if (two_sources || initial->type != json::Type::object)
 			return Invalid("initial_media requires a single-ROM load and object");
@@ -444,7 +471,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		if (!StringMember(root, "data_root", &root_path, &error) || !Path(*root_path))
 			return Invalid("invalid initialized core data root");
 		if (const auto* game = Find(root, "game_id")) {
-			if (game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
+			if (two_sources || game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
 				return Invalid("invalid core-data game identity");
 			parsed->game_id = game->string_value;
 		}
@@ -531,28 +558,48 @@ Error ParseInspectOrLoadCoreRequest(const json::Value& root, const std::string& 
 	if (const auto* initial = Find(root, "initial_media")) {
 		if (operation != "load_core" || initial->type != json::Type::object)
 			return Invalid("initial_media requires a core load and object");
-		const char* keys[] = {"path", "size", "unit", "data_root", "game_id", "base_media_id"};
-		if (!HasOnly(*initial, keys, 6, &error)) return error;
-		const std::string *path = nullptr, *data_root = nullptr, *game = nullptr, *base = nullptr;
-		if (!StringMember(*initial, "path", &path, &error) ||
-			!StringMember(*initial, "data_root", &data_root, &error) ||
-			!StringMember(*initial, "game_id", &game, &error) ||
-			!StringMember(*initial, "base_media_id", &base, &error))
-			return error;
-		if (!Path(*path) || !Path(*data_root) || !PackageID(*base) ||
-			game->empty() || game->size() > 256 ||
-			!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
-			!BoundedInteger(Find(*initial, "size"),
-				native::generated::FesComputerPcxtFloppyBytes,
-				native::generated::FesComputerPcxtFloppyBytes))
-			return Invalid("invalid initial PC/XT disk");
-		if (!IsValidGameSlug(*game))
-			return Invalid("invalid initial disk game identity");
-		parsed->has_initial_media = true;
-		parsed->initial_media.path = *path;
-		parsed->initial_media.data_root = *data_root;
-		parsed->initial_media.size = native::generated::FesComputerPcxtFloppyBytes;
-		parsed->initial_media.binding = {*game, *base, 0};
+		if (Find(*initial, "data_root") == nullptr) {
+			const char* keys[] = {"path", "size", "unit", "base_media_id"};
+			if (!HasOnly(*initial, keys, 4, &error)) return error;
+			const std::string *path = nullptr, *base = nullptr;
+			if (!StringMember(*initial, "path", &path, &error) ||
+				!StringMember(*initial, "base_media_id", &base, &error))
+				return error;
+			const auto* size = Find(*initial, "size");
+			if (!Path(*path) || !PackageID(*base) ||
+				!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
+				!BoundedInteger(size,
+					native::generated::FesCoreMediaMinBytes,
+					native::generated::FesCoreMediaMaxBytes))
+				return Invalid("invalid initial read-only media");
+			parsed->has_initial_media = true;
+			parsed->initial_media.path = *path;
+			parsed->initial_media.size = static_cast<std::uint32_t>(size->integer_value);
+			parsed->initial_media.binding = {"", *base, 0};
+		} else {
+			const char* keys[] = {"path", "size", "unit", "data_root", "game_id", "base_media_id"};
+			if (!HasOnly(*initial, keys, 6, &error)) return error;
+			const std::string *path = nullptr, *data_root = nullptr, *game = nullptr, *base = nullptr;
+			if (!StringMember(*initial, "path", &path, &error) ||
+				!StringMember(*initial, "data_root", &data_root, &error) ||
+				!StringMember(*initial, "game_id", &game, &error) ||
+				!StringMember(*initial, "base_media_id", &base, &error))
+				return error;
+			if (!Path(*path) || !Path(*data_root) || !PackageID(*base) ||
+				game->empty() || game->size() > 256 ||
+				!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
+				!BoundedInteger(Find(*initial, "size"),
+					native::generated::FesComputerPcxtFloppyBytes,
+					native::generated::FesComputerPcxtFloppyBytes))
+				return Invalid("invalid initial PC/XT disk");
+			if (!IsValidGameSlug(*game))
+				return Invalid("invalid initial disk game identity");
+			parsed->has_initial_media = true;
+			parsed->initial_media.path = *path;
+			parsed->initial_media.data_root = *data_root;
+			parsed->initial_media.size = native::generated::FesComputerPcxtFloppyBytes;
+			parsed->initial_media.binding = {*game, *base, 0};
+		}
 	}
 	const std::string* package_path = nullptr;
 	const std::string* package_id = nullptr;
@@ -575,18 +622,19 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 {
 	Error error;
 	const bool update = operation == "update_core_settings";
-	// game_id keys a fes.computer package's per-game record; a pc386 or
-	// pcxt update carries machine settings instead of Pong's paddle speed.
+	// game_id keys a fes.computer package's per-game record; a machine
+	// record's update carries its settings instead of Pong's paddle speed.
 	const bool machine = Find(root, "machine") != nullptr;
 	const bool pcxt_machine = Find(root, "pcxt_machine") != nullptr;
-	if (update && machine && pcxt_machine)
-		return Invalid("settings update cannot include both machine and pcxt_machine");
+	const bool machine_model = Find(root, "machine_model") != nullptr;
+	if (update && machine + pcxt_machine + machine_model > 1)
+		return Invalid("settings update carries one machine layout");
 	const bool load = operation == "load_library_core";
 	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi")))
 		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image or midi");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
-		pcxt_machine ? "pcxt_machine" : (machine ? "machine" : "paddle_speed")};
+		machine_model ? "machine_model" : pcxt_machine ? "pcxt_machine" : machine ? "machine" : "paddle_speed"};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "initial_media"};
 	if (!(load ? HasOnly(root, load_fields, 11, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
@@ -632,7 +680,7 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	parsed->operation = operation == "load_library_core"
 		? Operation::load_library_core
 		: Operation::inspect_core_data;
-	if (update) return ParseCoreSettingsUpdate(root, machine, pcxt_machine, parsed);
+	if (update) return ParseCoreSettingsUpdate(root, machine, pcxt_machine, machine_model, parsed);
 	return {};
 }
 

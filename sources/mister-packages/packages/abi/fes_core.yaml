@@ -1,0 +1,609 @@
+schema: mister-packages.v1
+kind: abi
+id: fes.core
+description: >-
+  Unified native core mailbox ABI (ADR 0016 Phase 2). Replaces the split
+  between fes.application 1.x and fes.computer 1.x with one composable contract:
+  self-describing extensible capability words, core-driven scanout video info
+  and optional overlay/blitter, fixed 48 kHz stereo PCM audio, generic
+  gamepad/keypad/keyboard/pointer inputs, and four generic storage/persistence
+  transports (rom-load, removable, block, persist.state + rtc.wall-clock).
+  Pair with .fcore format 6 declarative [[media.slots]] and [[firmware.slots]].
+major: 2
+minor: 0
+tag: 6
+constants:
+  # Shared FES GP 32-bit framing.
+  - name: FesCoreSignature
+    value: 0xf5000000
+  - name: FesCoreRequestMask
+    value: 0x80000000
+  - name: FesCoreOpcodeMask
+    value: 0x7f000000
+  - name: FesCoreIndexMask
+    value: 0x00ff0000
+  - name: FesCoreArgumentMask
+    value: 0x0000ffff
+  - name: FesCoreAckMask
+    value: 0x00800000
+  - name: FesCoreErrorMask
+    value: 0x00400000
+  - name: FesCoreResponseMask
+    value: 0x0000ffff
+  # Identity layout. Word 7 holds cap_word_count N (1..16); words 8..15 hold
+  # the 128-bit build ID; words 16..16+N-1 carry 16-bit capability words.
+  - name: FesCoreIdentityMagic0
+    value: 0x4546
+  - name: FesCoreIdentityMagic1
+    value: 0x3153
+  - name: FesCoreTransportMajor
+    value: 1
+  - name: FesCoreTransportMinor
+    value: 0
+  - name: FesCoreAbiTag
+    value: 6
+  - name: FesCoreAbiMajor
+    value: 2
+  - name: FesCoreAbiMinor
+    value: 0
+  - name: FesCoreIdentityMagic0Index
+    value: 0
+  - name: FesCoreIdentityMagic1Index
+    value: 1
+  - name: FesCoreIdentityTransportMajorIndex
+    value: 2
+  - name: FesCoreIdentityTransportMinorIndex
+    value: 3
+  - name: FesCoreIdentityAbiTagIndex
+    value: 4
+  - name: FesCoreIdentityAbiMajorIndex
+    value: 5
+  - name: FesCoreIdentityAbiMinorIndex
+    value: 6
+  - name: FesCoreIdentityCapWordCountIndex
+    value: 7
+  - name: FesCoreIdentityBuildIDStartIndex
+    value: 8
+  - name: FesCoreIdentityBaseWordCount
+    value: 16
+  - name: FesCoreIdentityCapabilitiesStartIndex
+    value: 16
+  - name: FesCoreIdentityCapWordCount
+    value: 4
+  - name: FesCoreIdentityMaxCapWords
+    value: 16
+  - name: FesCoreIdentityWordCount
+    value: 20
+  # Error codes.
+  - name: FesCoreErrorInvalidOpcode
+    value: 1
+  - name: FesCoreErrorInvalidIndex
+    value: 2
+  - name: FesCoreErrorInvalidArgument
+    value: 3
+  - name: FesCoreErrorInvalidState
+    value: 4
+  # Opcodes.
+  - name: FesCoreOpcodeIdentity
+    value: 1
+  - name: FesCoreOpcodeExecution
+    value: 2
+  - name: FesCoreOpcodeVideoInfo
+    value: 3
+  - name: FesCoreOpcodeGamepadButtons
+    value: 4
+  - name: FesCoreOpcodeGamepadAnalog
+    value: 5
+  - name: FesCoreOpcodeKeypadState
+    value: 6
+  - name: FesCoreOpcodeKeyboardHid
+    value: 7
+  - name: FesCoreOpcodeKeyboardEvent
+    value: 8
+  - name: FesCoreOpcodeKeyboardStatus
+    value: 9
+  - name: FesCoreOpcodePointerRelative
+    value: 10
+  - name: FesCoreOpcodePointerAbsolute
+    value: 11
+  # Overlay, blitter and host audio opcodes match fes.application 1.x / fes.computer 1.x.
+  - name: FesCoreOpcodeOverlayInfo
+    value: 18
+  - name: FesCoreOpcodeOverlayConfigure
+    value: 19
+  - name: FesCoreOpcodeOverlayControl
+    value: 20
+  - name: FesCoreOpcodeOverlaySubmit
+    value: 21
+  - name: FesCoreOpcodeBlitControl
+    value: 22
+  - name: FesCoreOpcodeHostAudio
+    value: 23
+  # Generic unit-indexed media (rom-load and removable).
+  - name: FesCoreOpcodeMediaInfo
+    value: 32
+  - name: FesCoreOpcodeMediaBegin
+    value: 33
+  - name: FesCoreOpcodeMediaChunk
+    value: 34
+  - name: FesCoreOpcodeMediaData
+    value: 35
+  - name: FesCoreOpcodeMediaCommit
+    value: 36
+  - name: FesCoreOpcodeMediaEject
+    value: 37
+  - name: FesCoreOpcodeMediaSnapshotInfo
+    value: 38
+  - name: FesCoreOpcodeMediaSnapshotControl
+    value: 39
+  - name: FesCoreOpcodeMediaSnapshotChunk
+    value: 40
+  - name: FesCoreOpcodeMediaSnapshotData
+    value: 41
+  # Generic block storage (shared HPS DDR window).
+  - name: FesCoreOpcodeBlockInfo
+    value: 48
+  - name: FesCoreOpcodeBlockControl
+    value: 49
+  - name: FesCoreOpcodeBlockCommit
+    value: 50
+  - name: FesCoreOpcodeBlockDirty
+    value: 51
+  # Generic persistent state words and wall clock.
+  - name: FesCoreOpcodePersistInfo
+    value: 56
+  - name: FesCoreOpcodePersistControl
+    value: 57
+  - name: FesCoreOpcodePersistRead
+    value: 58
+  - name: FesCoreOpcodePersistWrite
+    value: 59
+  - name: FesCoreOpcodeWallClock
+    value: 60
+  # Execution control.
+  - name: FesCoreControlIndex
+    value: 0
+  - name: FesCoreExecutionHoldReset
+    value: 0
+  - name: FesCoreExecutionRelease
+    value: 1
+  # VideoInfo fields (opcode 3).
+  - name: FesCoreVideoInfoWordCount
+    value: 8
+  - name: FesCoreVideoInfoWidthIndex
+    value: 0
+  - name: FesCoreVideoInfoHeightIndex
+    value: 1
+  - name: FesCoreVideoInfoAspectNumIndex
+    value: 2
+  - name: FesCoreVideoInfoAspectDenIndex
+    value: 3
+  - name: FesCoreVideoInfoRotationIndex
+    value: 4
+  - name: FesCoreVideoInfoRefreshMhzLoIndex
+    value: 5
+  - name: FesCoreVideoInfoRefreshMhzHiIndex
+    value: 6
+  - name: FesCoreVideoInfoStatusFlagsIndex
+    value: 7
+  - name: FesCoreVideoRotationMask
+    value: 3
+  - name: FesCoreVideoRotation0
+    value: 0
+  - name: FesCoreVideoRotation90
+    value: 1
+  - name: FesCoreVideoRotation180
+    value: 2
+  - name: FesCoreVideoRotation270
+    value: 3
+  - name: FesCoreVideoStatusReadyMask
+    value: 1
+  - name: FesCoreVideoStatusInterlacedMask
+    value: 2
+  # Gamepad (opcodes 4, 5). Bits 0..7 match legacy Up..Start.
+  - name: FesCoreGamepadPortCount
+    value: 4
+  - name: FesCoreGamepadButtonUp
+    value: 0x0001
+  - name: FesCoreGamepadButtonDown
+    value: 0x0002
+  - name: FesCoreGamepadButtonLeft
+    value: 0x0004
+  - name: FesCoreGamepadButtonRight
+    value: 0x0008
+  - name: FesCoreGamepadButtonA
+    value: 0x0010
+  - name: FesCoreGamepadButtonB
+    value: 0x0020
+  - name: FesCoreGamepadButtonSelect
+    value: 0x0040
+  - name: FesCoreGamepadButtonStart
+    value: 0x0080
+  - name: FesCoreGamepadButtonX
+    value: 0x0100
+  - name: FesCoreGamepadButtonY
+    value: 0x0200
+  - name: FesCoreGamepadButtonL
+    value: 0x0400
+  - name: FesCoreGamepadButtonR
+    value: 0x0800
+  - name: FesCoreGamepadButtonL2
+    value: 0x1000
+  - name: FesCoreGamepadButtonR2
+    value: 0x2000
+  - name: FesCoreGamepadButtonC
+    value: 0x4000
+  - name: FesCoreGamepadButtonZ
+    value: 0x8000
+  - name: FesCoreGamepadButtonMask
+    value: 0xffff
+  - name: FesCoreGamepadAxisCount
+    value: 4
+  # Keypad (opcode 6).
+  - name: FesCoreKeypadPortCount
+    value: 4
+  - name: FesCoreKeypadMask
+    value: 0xffff
+  # Keyboard (opcodes 7, 8, 9). Row layout matches fes.computer 1.x.
+  - name: FesCoreKeyboardRowCount
+    value: 9
+  - name: FesCoreKeyboardUsageRows
+    value: 8
+  - name: FesCoreKeyboardModifierRow
+    value: 8
+  - name: FesCoreKeyboardRowMask
+    value: 0xffff
+  - name: FesCoreKeyboardReservedRow0Mask
+    value: 0x000f
+  - name: FesCoreKeyboardModifierMask
+    value: 0x00ff
+  - name: FesCoreKeyboardModifierFirstUsage
+    value: 0xe0
+  - name: FesCoreKeyboardEventRelease
+    value: 0
+  - name: FesCoreKeyboardEventPress
+    value: 1
+  - name: FesCoreKeyboardStatusQueueIndex
+    value: 0
+  - name: FesCoreKeyboardStatusModeIndex
+    value: 1
+  - name: FesCoreKeyboardModeHidRowsMask
+    value: 1
+  - name: FesCoreKeyboardModeEventQueueMask
+    value: 2
+  - name: FesCoreKeyboardStatusAcceptedMask
+    value: 0x8000
+  - name: FesCoreKeyboardStatusQueuedMask
+    value: 0x4000
+  - name: FesCoreKeyboardStatusDeliveredMask
+    value: 0x003f
+  - name: FesCoreKeyboardStatusDroppedShift
+    value: 8
+  - name: FesCoreKeyboardStatusDroppedMask
+    value: 0x3f00
+  - name: FesCoreKeyboardStatusCountModulus
+    value: 64
+  # Pointer (opcodes 10, 11).
+  - name: FesCorePointerPortCount
+    value: 2
+  - name: FesCorePointerButtonMask
+    value: 0x0f
+  - name: FesCorePointerPortShift
+    value: 4
+  - name: FesCorePointerAbsStride
+    value: 4
+  - name: FesCorePointerAbsXField
+    value: 0
+  - name: FesCorePointerAbsYField
+    value: 1
+  - name: FesCorePointerAbsCommitField
+    value: 2
+  # Overlay display (opcodes 18..21).
+  - name: FesCoreOverlayInfoWidthIndex
+    value: 0
+  - name: FesCoreOverlayInfoHeightIndex
+    value: 1
+  - name: FesCoreOverlayInfoStrideIndex
+    value: 2
+  - name: FesCoreOverlayInfoFrameBytesLoIndex
+    value: 3
+  - name: FesCoreOverlayInfoFrameBytesHiIndex
+    value: 4
+  - name: FesCoreOverlayInfoSlotBytesLoIndex
+    value: 5
+  - name: FesCoreOverlayInfoSlotBytesHiIndex
+    value: 6
+  - name: FesCoreOverlayInfoPixelFormatIndex
+    value: 7
+  - name: FesCoreOverlayInfoSlotCountIndex
+    value: 8
+  - name: FesCoreOverlayInfoStateIndex
+    value: 9
+  - name: FesCoreOverlayInfoSequenceLoIndex
+    value: 10
+  - name: FesCoreOverlayInfoSequenceHiIndex
+    value: 11
+  - name: FesCoreOverlayInfoUnderflowsLoIndex
+    value: 12
+  - name: FesCoreOverlayInfoUnderflowsHiIndex
+    value: 13
+  - name: FesCoreOverlayStateConfigured
+    value: 1
+  - name: FesCoreOverlayStateEnabled
+    value: 2
+  - name: FesCoreOverlayStatePending
+    value: 4
+  - name: FesCoreOverlayStateQuiesced
+    value: 8
+  - name: FesCoreOverlayStateFaulted
+    value: 16
+  - name: FesCoreOverlayConfigureLayoutIndex
+    value: 0
+  - name: FesCoreOverlayLayoutFullscreen
+    value: 0
+  - name: FesCoreOverlayLayoutAlphaBlend
+    value: 1
+  - name: FesCoreOverlayControlQuiesce
+    value: 0
+  - name: FesCoreOverlayControlEnable
+    value: 1
+  - name: FesCoreOverlayControlHide
+    value: 2
+  - name: FesCoreOverlaySubmitSequenceLoIndex
+    value: 0
+  - name: FesCoreOverlaySubmitSequenceHiIndex
+    value: 1
+  - name: FesCoreOverlaySubmitCommitIndex
+    value: 2
+  # Blitter (opcode 22).
+  - name: FesCoreBlitFirstIndex
+    value: 0
+  - name: FesCoreBlitCountIndex
+    value: 1
+  - name: FesCoreBlitRunIndex
+    value: 2
+  - name: FesCoreBlitStateIndex
+    value: 3
+  - name: FesCoreBlitCompletedIndex
+    value: 4
+  - name: FesCoreBlitOpEnd
+    value: 0
+  - name: FesCoreBlitOpFill
+    value: 1
+  - name: FesCoreBlitOpFillBlend
+    value: 2
+  - name: FesCoreBlitOpCopy
+    value: 3
+  - name: FesCoreBlitOpBlend
+    value: 4
+  - name: FesCoreBlitOpExpand
+    value: 5
+  - name: FesCoreBlitStateBusy
+    value: 1
+  - name: FesCoreBlitStateFaulted
+    value: 2
+  # Host audio FIFO (opcode 23).
+  - name: FesCoreHostAudioInfoIndex
+    value: 0
+  - name: FesCoreHostAudioClearIndex
+    value: 1
+  - name: FesCoreHostAudioPushMonoIndex
+    value: 2
+  - name: FesCoreHostAudioLeftIndex
+    value: 3
+  - name: FesCoreHostAudioPushRightIndex
+    value: 4
+  - name: FesCoreHostAudioCommitIndex
+    value: 5
+  - name: FesCoreHostAudioMagic
+    value: 0x4d41
+  - name: FesCoreHostAudioDepth
+    value: 2048
+  # Media units (opcodes 32..37).
+  - name: FesCoreMediaUnitCount
+    value: 8
+  - name: FesCoreMediaInfoStride
+    value: 8
+  - name: FesCoreMediaInfoMinLoField
+    value: 0
+  - name: FesCoreMediaInfoMinHiField
+    value: 1
+  - name: FesCoreMediaInfoMaxLoField
+    value: 2
+  - name: FesCoreMediaInfoMaxHiField
+    value: 3
+  - name: FesCoreMediaInfoChunkMaxField
+    value: 4
+  - name: FesCoreMediaInfoStateField
+    value: 5
+  - name: FesCoreMediaInfoFlagsField
+    value: 6
+  - name: FesCoreMediaInfoEpochField
+    value: 7
+  - name: FesCoreMediaStateAbsent
+    value: 0
+  - name: FesCoreMediaStateEmpty
+    value: 1
+  - name: FesCoreMediaStateLoading
+    value: 2
+  - name: FesCoreMediaStateReady
+    value: 3
+  - name: FesCoreMediaFlagRomLoadOnlyMask
+    value: 1
+  - name: FesCoreMediaFlagHotSwapMask
+    value: 2
+  - name: FesCoreMediaFlagWritableMask
+    value: 4
+  - name: FesCoreMediaFlagDirtyMask
+    value: 8
+  - name: FesCoreMediaFlagBusyMask
+    value: 16
+  - name: FesCoreMediaHeaderStride
+    value: 4
+  - name: FesCoreMediaBeginTotalLoWord
+    value: 0
+  - name: FesCoreMediaBeginTotalHiWord
+    value: 1
+  - name: FesCoreMediaBeginCRC32LoWord
+    value: 2
+  - name: FesCoreMediaBeginCRC32HiWord
+    value: 3
+  - name: FesCoreMediaChunkOffsetLoWord
+    value: 0
+  - name: FesCoreMediaChunkOffsetHiWord
+    value: 1
+  - name: FesCoreMediaChunkLengthWord
+    value: 2
+  - name: FesCoreMediaMinBytes
+    value: 1
+  - name: FesCoreMediaMaxBytes
+    value: 33554432
+  - name: FesCoreMediaChunkMaxBytes
+    value: 512
+  - name: FesCoreMediaCRC32Initial
+    value: 0xffffffff
+  - name: FesCoreMediaCRC32Polynomial
+    value: 0xedb88320
+  - name: FesCoreMediaCRC32FinalXor
+    value: 0xffffffff
+  # Media snapshot (opcodes 38..41).
+  - name: FesCoreMediaSnapshotInfoStride
+    value: 8
+  - name: FesCoreMediaSnapshotFreeze
+    value: 0
+  - name: FesCoreMediaSnapshotResume
+    value: 1
+  - name: FesCoreMediaSnapshotSaved
+    value: 2
+  # Block storage (opcodes 48..51).
+  - name: FesCoreBlockInfoStride
+    value: 8
+  - name: FesCoreBlockInfoMinLoField
+    value: 0
+  - name: FesCoreBlockInfoMinHiField
+    value: 1
+  - name: FesCoreBlockInfoMaxLoField
+    value: 2
+  - name: FesCoreBlockInfoMaxHiField
+    value: 3
+  - name: FesCoreBlockInfoChunkSectorsField
+    value: 4
+  - name: FesCoreBlockInfoStateField
+    value: 5
+  - name: FesCoreBlockInfoFlagsField
+    value: 6
+  - name: FesCoreBlockInfoEpochField
+    value: 7
+  - name: FesCoreBlockStateVerifying
+    value: 4
+  - name: FesCoreBlockControlPrepare
+    value: 0
+  - name: FesCoreBlockControlCommit
+    value: 1
+  - name: FesCoreBlockControlEject
+    value: 2
+  - name: FesCoreBlockControlFreeze
+    value: 3
+  - name: FesCoreBlockControlResume
+    value: 4
+  - name: FesCoreBlockControlSaved
+    value: 5
+  - name: FesCoreBlockCommitWordCount
+    value: 8
+  - name: FesCoreBlockDirtyWordCount
+    value: 128
+  # Persistent state words (opcodes 56..59).
+  - name: FesCorePersistInfoWordCountIndex
+    value: 0
+  - name: FesCorePersistInfoLayoutTagIndex
+    value: 1
+  - name: FesCorePersistInfoLayoutMajorIndex
+    value: 2
+  - name: FesCorePersistInfoLayoutMinorIndex
+    value: 3
+  - name: FesCorePersistControlFreeze
+    value: 0
+  - name: FesCorePersistControlBegin
+    value: 1
+  - name: FesCorePersistControlCommit
+    value: 2
+  - name: FesCorePersistControlResume
+    value: 3
+  - name: FesCorePersistMaximumWords
+    value: 256
+  # Wall clock (opcode 60).
+  - name: FesCoreWallClockWordCount
+    value: 4
+  - name: FesCoreWallClockYearWord
+    value: 0
+  - name: FesCoreWallClockMonthDayWord
+    value: 1
+  - name: FesCoreWallClockHourMinuteWord
+    value: 2
+  - name: FesCoreWallClockSecondWeekdayWord
+    value: 3
+  - name: FesCoreWallClockMinYear
+    value: 1980
+  - name: FesCoreWallClockMaxYear
+    value: 2099
+interfaces:
+  - id: fes.video.scanout
+    major: 1
+    minor: 0
+    capability_bit: 0
+  - id: fes.video.overlay
+    major: 1
+    minor: 0
+    capability_bit: 1
+  - id: fes.video.blitter
+    major: 1
+    minor: 0
+    capability_bit: 2
+  - id: fes.memory.hps-ddr
+    major: 1
+    minor: 0
+    capability_bit: 3
+  - id: fes.audio.pcm-s16-stereo-48k
+    major: 1
+    minor: 0
+    capability_bit: 8
+  - id: fes.audio.host-pcm
+    major: 1
+    minor: 0
+    capability_bit: 9
+  - id: fes.input.gamepad
+    major: 1
+    minor: 0
+    capability_bit: 12
+  - id: fes.input.keypad
+    major: 1
+    minor: 0
+    capability_bit: 13
+  - id: fes.input.keyboard
+    major: 1
+    minor: 0
+    capability_bit: 14
+  - id: fes.input.pointer
+    major: 1
+    minor: 0
+    capability_bit: 15
+  - id: fes.storage.rom-load
+    major: 1
+    minor: 0
+    capability_bit: 16
+  - id: fes.storage.removable
+    major: 1
+    minor: 0
+    capability_bit: 17
+  - id: fes.storage.block
+    major: 1
+    minor: 0
+    capability_bit: 18
+  - id: fes.persist.state
+    major: 1
+    minor: 0
+    capability_bit: 19
+  - id: fes.rtc.wall-clock
+    major: 1
+    minor: 0
+    capability_bit: 20

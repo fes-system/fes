@@ -10,6 +10,7 @@
 version = 1
 
 [interfaces]
+"fes.arcade.rotation" = 1
 "fes.capture.de25-native" = 1
 "fes.capture.pc386-native" = 1
 "fes.expansion.apple2-bus" = 1
@@ -19,6 +20,7 @@ version = 1
 "fes.expansion.spectrum-bus" = 1
 "fes.expansion.zx81-bus" = 2
 "fes.joystick.keyboard-matrix" = 1
+"fes.media.pc-floppy-adf" = 1
 "fes.media.spectrum-disk-plus3" = 1
 "fes.media.spectrum-disk-trdos" = 1
 "fes.media.spectrum-snapshot" = 1

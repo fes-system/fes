@@ -60,8 +60,8 @@ func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSe
 		if err != nil {
 			return UploadedSelection{}, err
 		}
-		if archive.Inspection().Descriptor.Format != 2 {
-			return UploadedSelection{}, errors.New("package store: format-3/4 uploaded package requires ROM input transport")
+		if archive.Inspection().Descriptor.Format != 2 && archive.Inspection().Descriptor.Format != 6 {
+			return UploadedSelection{}, errors.New("package store: format-3/4/5 uploaded package requires ROM input transport")
 		}
 		return UploadedSelection{Archive: archive}, nil
 	}
@@ -78,7 +78,7 @@ func (s *Store) RetainUploaded(ctx context.Context, up UploadedSelection) (*Sele
 	}
 	insp := up.Archive.Inspection()
 	switch insp.Descriptor.Format {
-	case 2:
+	case 2, 6:
 		if up.Linked != nil {
 			return nil, ErrState
 		}
@@ -191,7 +191,7 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 	if err != nil {
 		return UploadedSelection{}, err
 	}
-	romBytes, err := tr.read("rom.bin", 256<<10)
+	romBytes, err := tr.read("rom.bin", corepackage.MaxUploadROMSize)
 	if err != nil {
 		return UploadedSelection{}, err
 	}

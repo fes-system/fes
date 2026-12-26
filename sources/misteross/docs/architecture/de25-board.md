@@ -440,9 +440,8 @@ it does not qualify the DE25 allocation/transport adapters or a DE25 RBF.
 
 The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81-hps/build.py --standard-core`,
 `prepare_standard_component`, `standard-clocks.sdc`, `zx81-standard` link-proof
-profile, and `--static-expansion` producer have been retired; standalone DE25
-ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) build
-through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
+profile, and `--static-expansion` producer have been retired; the standalone DE25
+`fes.zx81` package builds through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
 CPU-HDMI (`FVI1`) path (`fes_de25_zx81_min_standard`).
 
 `fes_de25_audio.v` connects the standard coherent stereo PCM/I2S path to
@@ -1048,3 +1047,57 @@ and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.
 the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.
+
+### Separately built personas
+
+One persona can be built without the others, so a core's own repository can do
+it. `build_hdmi_pr_shell_release.py` and `build_hdmi_pr_persona_package.py` in
+`boards/de25nano/producers/` write three kinds of output, each to a new
+directory the caller names:
+
+| Step | Output | Contents |
+|---|---|---|
+| `build_hdmi_pr_shell_release.py` | shell release | `bundle/` (the sealed idle-only bundle), `root_b2.qdb`, `pr_base_b2.slot0.pmsf`, `pr_base_b2.static.msf`, `pr_base_b2.sof`, `project.tar` and `shell-release.json` |
+| `build_hdmi_pr_persona_package.py build` | persona package | `persona_<id>.rbf`, `build-inputs.json` and `persona.json` with its timing sign-off |
+| `build_hdmi_pr_persona_package.py compose` | shell bundle | an ordinary format 2 bundle: the released one plus the persona packages |
+
+fes owns the static shell and the composition; the core owns its persona. A
+persona package names the static shell it was compiled against, and `compose`
+refuses it for any other. The build applies the bundle build's timing,
+root-partition, integrity and POF0 checks. A shell release holds vendor IP and
+stays on our build hosts. Commands:
+[Build one persona against a released shell](../../../../docs/de25-pr-shell-personas.md#build-one-persona-against-a-released-shell).
+
+## DE25 `fes.core` 2.0 Format 6 pilot (`de25-core-v2`)
+
+`boards/de25nano/producers/build_core_pilot_package.py` builds the standalone
+pure-BRAM `fes.core-pilot` package (`programming_profile = "de25-core-v2"`,
+`abi = fes.core 2.0`, `manifest_format = 6`) through `build_machine_package.py`
+using the same Quartus Pro 26.3 timing, CDC/signoff review, and artifact-export
+gates as the standard DE25 ZX81 producer. Its RTL and signoff basis live under
+`boards/de25nano/core_pilot/` (`fes_de25_core_pilot_standard.v`,
+`fes_de25_core_pilot_video.v`, `signoff_bases.py`, and Verilator bench
+`sim/core_pilot_tb.cpp`).
+
+- **Producer invocation** (from `sources/misteross/`):
+  `python3 boards/de25nano/producers/build_core_pilot_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`
+  (supports `--compile-only`, `--license-file`, and `--package-output`).
+- **Host simulation:** `make sim-fes-de25-core-pilot` (exercises identity,
+  video, unit-0 `rom-load` live-swap rejection, unit-1 `removable`
+  hot-swap/eject, gamepad, overlay, and reset hold).
+- **Output paths:**
+  - Compile tree: `build/de25-core_pilot/<build-id>/attempt-*/`
+    (`core.rbf`, `manifest.toml`, `build-inputs.json`, `signoff-timing.json`,
+    `build-summary.json`).
+  - Sealed Format 6 package: `build/packages/<package-id>/` and
+    `build/packages/<package-id>.fcore` (or `--package-output`).
+- **Capabilities and qualification boundary:** pure-BRAM
+  (`BOARD_SDRAM = False`, `WINDOW = False`) pilot exposing unit-0 `rom-load`
+  cartridge (`16..16384` bytes, uploadable only while held in reset), unit-1
+  `removable` disk (`16..16384` bytes, live hot-swap/eject),
+  `fes.video.scanout` 1.0, `fes.video.overlay` 1.0,
+  `fes.fabric.video.display-plane` 1.0, `fes.input.gamepad` 1.0, and
+  `fes.audio.pcm-s16-stereo-48k` 1.0. It is not registered in
+  `config/core-library.toml`. misteross ends at the sealed `.fcore`/RBF
+  artifact; DE25 Linux (`libmister-runtime` + `FogCast`) and bare-metal FesOS
+  qualification are separate hardware gates.

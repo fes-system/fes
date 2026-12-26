@@ -83,10 +83,7 @@ func (s *Service) InsertLibraryDisk(parent context.Context, b protocol.LibraryMe
 		return protocol.Status{}, mediaUnchanged(mapCoreMediaError(err))
 	}
 	defer reader.Close()
-	if protocol.PcFloppyUnit(b.Unit) && !b.AdmitsSize(info.Size) {
-		return protocol.Status{}, mediaUnchanged(protocol.PcFloppySizeError(b.Unit, info.Size))
-	}
-	if !b.AdmitsSize(info.Size) {
+	if !protocol.PcFloppyUnit(b.Unit) && !b.AdmitsSize(info.Size) {
 		return protocol.Status{}, mediaUnchanged(protocol.DiskMediaRequestError())
 	}
 	status, err := s.insertBoundMediaUnitLocked(ctx, info.Size, reader, b.MediaUnitBinding, &b)

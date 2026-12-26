@@ -268,10 +268,37 @@ void TestServiceCddaStopBeforeEject()
 	service.Stop();
 }
 
+void TestDelayLog()
+{
+	using Clock = AtapiCdDelayLog::Clock;
+	const auto at = [](unsigned ms) { return Clock::time_point(std::chrono::milliseconds(ms)); };
+	AtapiCdDelayLog log(100);
+	AtapiCdDelayLog::Delay delay;
+
+	log.Note(99, 0xbe, 1);
+	assert(!log.Take(at(0), false, &delay));
+
+	log.Note(300, 0xbe, 2);
+	log.Note(200, 0x28, 1);
+	assert(log.Take(at(0), false, &delay));
+	assert(delay.us == 300 && delay.count == 2 && delay.opcode == 0xbe && delay.lba == 2);
+	assert(!log.Take(at(0), true, &delay));
+
+	// The next report waits for the interval, unless the worker is ending.
+	log.Note(150, 0x28, 1);
+	assert(!log.Take(at(4999), false, &delay));
+	assert(log.Take(at(5000), false, &delay));
+	assert(delay.us == 150 && delay.count == 1 && delay.opcode == 0x28 && delay.lba == 1);
+	log.Note(120, 0xbe, 2);
+	assert(log.Take(at(5001), true, &delay));
+	assert(delay.us == 120);
+}
+
 } // namespace
 
 int main()
 {
+	TestDelayLog();
 	TestServiceLifecycleAndGuestLock();
 	TestServiceCddaStopBeforeEject();
 	return 0;

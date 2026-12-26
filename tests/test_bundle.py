@@ -25,23 +25,6 @@ class BundleTest(unittest.TestCase):
         module.ARTIFACT_CACHE_ROOT = Path(cache.name)
         return module
 
-    def test_c64c_core_dev_selection_runs_real_producer_hooks(self):
-        from tests.committed_misteross_fixture import make_snapshot
-        module = self.module()
-        with tempfile.TemporaryDirectory() as temporary:
-            source = make_snapshot(temporary)
-            subprocess.run(["git", "-C", str(source), "remote", "add", "origin",
-                            "https://github.com/fes-system/fes.git"], check=True)
-            for core_id, region in (("fes.c64c", "pal"), ("fes.c64c-ntsc", "ntsc")):
-                with self.subTest(core_id=core_id):
-                    recipe = module.recipe_for(core_id)
-                    record = json.loads(module.canonical_package_record(
-                        source, recipe=recipe, selection_only=True))
-                    self.assertEqual(record["parameters"]["core_id"], core_id)
-                    self.assertEqual(record["parameters"]["model"], region)
-                    self.assertEqual(record["parameters"]["sid_model"], "8580")
-                    self.assertTrue(record["parameters"]["selection_only"])
-
     def test_pcxt_selection_only_records_its_yosys_front_end(self):
         from tests.committed_misteross_fixture import make_snapshot
         module = self.module()
@@ -136,6 +119,36 @@ class BundleTest(unittest.TestCase):
                 command = (check if selection_only else bounded).call_args.args[0]
                 self.assertEqual(command[command.index("--gpu-router") + 1], "CUDA")
                 self.assertIn('options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]', command[2])
+
+    def test_de25_cpu_only_host_uses_off_for_identity_and_build(self):
+        module = self.module()
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            env = {"PATH": temporary}
+            for core in ("fes.pc386", "fes.pcp5"):
+                recipe = module.recipe_for(core, board="de25-nano")
+                with self.subTest(core=core), patch.object(module, "authenticate_misteross_origin"), \
+                        patch.object(module.subprocess, "check_output", return_value=b"{}\n") as record, \
+                        patch.object(module.artifact_cache, "functional_key", return_value="k"), \
+                        patch.object(module.subprocess, "run") as build, \
+                        patch.object(module.Path, "is_file", return_value=False):
+                    module.canonical_package_record(source, recipe=recipe, env=env)
+                    module._build_package(source, recipe=recipe, env=env)
+                    for args in (record.call_args.args[0], build.call_args.args[0]):
+                        self.assertEqual(args[args.index("--gpu-router") + 1], "OFF")
+                self.assertEqual(module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "OFF"}, recipe), "OFF")
+
+    def test_de25_pcp5_prepares_fes_rom_pair_before_sealing(self):
+        module = self.module()
+        recipe = module.recipe_for("fes.pcp5", board="de25-nano")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            with patch.object(module.subprocess, "run") as run_mock:
+                module._build_package(source, recipe=recipe, env={})
+            firmware, producer = run_mock.call_args_list
+            self.assertEqual(firmware.args[0], [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py",
+                                                "--rom", "--download"])
+            self.assertIn(recipe.producer_script, producer.args[0])
 
     def test_de10_pc386_build_prepares_fes_at_firmware(self):
         module = self.module()
@@ -275,7 +288,7 @@ def create_build_record(root, repository, revision, tools, execution, **options)
                 "pfg": Path("/opt/quartus/bin/quartus_pfg"),
             }
             for env, expected_router in (
-                ({"PATH": "/usr/bin"}, "HIP"),
+                ({"FES_GPU_ROUTER": "HIP", "PATH": "/usr/bin"}, "HIP"),
                 ({"FES_GPU_ROUTER": "CUDA", "PATH": "/usr/bin"}, "CUDA"),
             ):
                 with self.subTest(router=expected_router), \

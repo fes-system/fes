@@ -96,18 +96,15 @@ def execute(args):
     clients={"native":[str(native)]}
     tools={"verilator":subprocess.check_output([args.verilator,"--version"],text=True).strip(),"cxx":subprocess.check_output([args.cxx,"--version"],text=True).strip()}
     if not args.native_only:
-        if not all((args.builder_image,args.sdk_volume,args.sdk_cxx,args.qemu)):raise ValueError("AArch64 SDK image/volume/compiler and QEMU required")
+        cross,qemu=(shutil.which(command) for command in (args.aarch64_cxx,args.qemu))
+        if not cross or not qemu:raise ValueError(f"the AArch64 client needs {args.aarch64_cxx} and {args.qemu} (or --native-only)")
         arm=output/"client-aarch64"
-        container=["docker","run","--rm","--network=none","--user",f"{os.getuid()}:{os.getgid()}","--mount",f"type=volume,src={args.sdk_volume},dst=/build,readonly","--mount",f"type=bind,src={snapshot},dst=/src,readonly","--mount",f"type=bind,src={output},dst=/out",args.builder_image]
-        sdk_files=[args.sdk_cxx,args.sdk_cxx+".br_real"]
-        before=helpers.run([*container,"sha256sum",*sdk_files],logs/"sdk-before.txt")
-        container_include=Path("/src/sources/libmister-runtime"); container_bench=Path("/src")/HERE.relative_to(ROOT)
-        armflags=["-std=c++14","-O2","-Wall","-Wextra","-Werror","-pthread","-static","-I"+str(container_include/"src"),"-I"+str(container_include/"include")]
-        helpers.run([*container,args.sdk_cxx,*armflags,str(container_bench/"client.cpp"),*[str(container_include/"src/native"/n.name) for n in sources],"-o","/out/client-aarch64"],logs/"aarch64-build.log",timeout=300)
+        helpers.run([cross,*flags,"-static",str(bench/"client.cpp"),*map(str,sources),"-o",str(arm)],logs/"aarch64-build.log",timeout=300)
         helpers.arm_elf(arm)
-        qemu=output/"qemu-aarch64";shutil.copyfile(args.qemu,qemu);qemu.chmod(0o700)
-        clients["aarch64-cortex-a76"]=[str(qemu),"-cpu","cortex-a76",str(arm)]
-        tools.update(builder_image=args.builder_image,sdk_volume=args.sdk_volume,sdk_before=before.decode(),qemu_sha256=helpers.sha(qemu.read_bytes()),qemu_version=helpers.run([str(qemu),"--version"],logs/"qemu-version.txt").decode())
+        clients["aarch64-cortex-a76"]=[qemu,"-cpu","cortex-a76",str(arm)]
+        for tool in (cross,qemu):
+            path=Path(tool).resolve();native_tools[str(path)]=helpers.sha(path.read_bytes())
+        tools.update(aarch64_cxx=subprocess.check_output([cross,"--version"],text=True).strip(),qemu=subprocess.check_output([qemu,"--version"],text=True).strip())
     def suite(architecture,command):
         rows=[]
         for scenario in selected:
@@ -145,10 +142,9 @@ def execute(args):
     for name,expected in inputs['source_sha256'].items():
         if helpers.sha((ROOT/name).read_bytes())!=expected:raise ValueError("production recipe/RTL source changed during proof")
     for name,expected in native_tools.items():
-        if helpers.sha(Path(name).read_bytes())!=expected:raise ValueError("native tool changed during proof")
+        if helpers.sha(Path(name).read_bytes())!=expected:raise ValueError("tool changed during proof")
     for name,data in captured.items():
         if (ROOT/name).read_bytes()!=data:raise ValueError("test/runtime source changed during proof")
-    if not args.native_only and helpers.run([*container,"sha256sum",*sdk_files],logs/"sdk-after.txt")!=before:raise ValueError("SDK changed")
     report={"status":"passed","kind":"actual-dual-client-combined-ZX81-PR-RTL","source_revision":inputs['source_revision'],"production_source_committed":inputs['source_committed'],"test_source_committed":test_committed,"compiler_source_sha256":inputs['source_sha256'],"test_runtime_source_sha256":{n:helpers.sha(d) for n,d in captured.items()},"results":results,"tools":dict(tools,native_tools_sha256=native_tools),"selected_build_id":args.build_id,"binaries_sha256":{p.name:helpers.sha(p.read_bytes()) for p in ([native,obj/"Vfes_de25_combined_sim"]+([] if args.native_only else [arm]))},"physical_PR":"selection-mux-model-only","memory":"behavioral","hardware":"not-run"}
     (output/'proof.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({"status":"passed","cases":len(results)}))
 
@@ -160,8 +156,7 @@ def main():
     p.add_argument('--scenario',action='append',choices=SCENARIOS)
     p.add_argument('--build-id',default='00112233445566778899aabbccddeeff')
     p.add_argument('--cxx',default='c++');p.add_argument('--verilator',default='verilator')
-    for n in ('builder-image','sdk-volume','sdk-cxx'):p.add_argument('--'+n)
-    p.add_argument('--qemu',type=Path)
+    p.add_argument('--aarch64-cxx',default='aarch64-linux-gnu-g++');p.add_argument('--qemu',default='qemu-aarch64-static')
     args=p.parse_args()
     if not re.fullmatch('[0-9a-f]{32}',args.build_id) or args.build_id=='0'*32:
         p.error('build ID must be nonzero lowercase 128-bit hex')

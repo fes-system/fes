@@ -56,11 +56,13 @@ decides whether an absent signature is acceptable.
   `GET /v1/audio/stream?format=pcm|wav|raw|fesa` serves 48 kHz stereo `s16le`
   audio with exact wire parity to Linux `mister-agent` (independent 4-stream
   cap, outside `isKitLeaseGuardedRoute` and `ReadOnly` gating, per-chunk
-  `SetWriteDeadline(10s)`). Priority is the `pc386`/`pcp5` `PCM1` ring
-  (`source="pcm1"`, detached synchronously before HPS window release), the
-  DE25 PR-shell `0x4143` generic audio capture FIFO (`source="fpga_fifo"`),
-  and timed 20 ms silence (`source="silence"`). `FESA` `mono_ns` shares the
-  same SNTP-proof `monoclock.NowNS()` epoch as `FESF`.
+  `SetWriteDeadline(10s)`). Priority is the shared HPS-window capture ring
+  (`source="pcm2"` stereo or legacy `source="pcm1"` mono upmixed to stereo,
+  detached synchronously before HPS window release), the DE25 PR-shell or
+  MiSTer shell 1.10+ `0x4143` stereo audio capture FIFO (`source="fpga_fifo"`),
+  and timed 20 ms silence (`source="silence"`). `FESA` carries `first_sequence`
+  alongside `sequence` for discontinuity/gap reporting and shares the same
+  SNTP-proof `monoclock.NowNS()` epoch as `FESF`.
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
   (`network: null`; `tests/test_fesos_build_agent.py` pins all dormancy routes).

@@ -2,9 +2,11 @@
 module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 1,
                           parameter bit MODIFIER_VOLUMES = 0) (
     input logic clk, reset, start,
+    input logic [1:0] discard_parity,
+    output logic [1:0] omitted_rows,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
-    input logic six_words, feed_presort, clamp_supported,
+    input logic six_words, feed_presort, clamp_supported, full_color_range,
     input logic [4:0] stride_32,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
@@ -15,7 +17,6 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // These are the existing physical-write observation and frame fences.
     input logic batch_line_available, batch_snoop,
     input logic [17:0] batch_snoop_line,
-    input logic batch_allow_hit,
     input logic shadow_roster_valid,
     input logic [5:0] shadow_scope_count,
     output logic shadow_lookup_en,
@@ -49,7 +50,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [88:0] material,
+    output logic depth_narrow, depth_nonzero,
+    output logic [89:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][31:0] offset_argb,
@@ -67,7 +69,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_FETCH, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD,
         UV_RANGE, UV_BASE, UV_REBASE, TAG_BUCKET, TAG_RECORD,
         MOD_SCOPE, MOD_WAIT, MOD_CLASSIFY, MOD_HEADER, MOD_MERGE, MOD_APPLY,
-        MOD_DISPATCH, MOD_CLIP_NEXT, TEX_Q_TAIL, TAG_DRAIN} state_t;
+        MOD_DISPATCH, MOD_CLIP_NEXT, TEX_Q_TAIL, TAG_DRAIN, NEXT_HEADER} state_t;
     state_t state;
     logic [22:0] region_cursor, object_ptr, block_ptr;
     // The walk is relative to the selected parameter record. Even
@@ -81,12 +83,23 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [2:0] tri_index;
     logic [5:0] mask_bits;
     logic six, type_two, first_region, presort, last_region, no_writeout;
+    // In a field render, consume the following descriptor before clearing
+    // this tile. Retain its complete control and coordinates until REGION.
+    // These are committed words, like the current descriptor. Never re-read
+    // one after using its clear bit, even on a line eviction or a snoop.
+    logic have_header;
+    logic [15:0] held_header;
+    logic [22:0] header_address;
+    wire [15:0] header_fields = have_header ? held_header : {rdata[31:28],rdata[13:2]};
+    wire [31:28] region_flags = header_fields[15:12];
+    wire [13:2] region_xy = header_fields[11:0];
+    wire check_next = |discard_parity && full_color_range && !region_flags[31] &&
+                      !region_flags[30] && !region_flags[28];
     logic [31:0] isp,tsp,tcw;
     logic [4:0] texture_stride;
     logic [2:0][31:0] colors;
-    logic signed [2:0][31:0] x,y;
+    logic signed [2:0][33:0] x,y;
     logic [2:0] wide_x, wide_y;
-    logic [31:0] batch_vertex_data;
     // X/Y, UV and depth arrive on different vertex fields. Share one
     // significand shift while retaining each conversion's rounding and range.
     // Accept the next word while the shared shifter converts the last one.
@@ -95,7 +108,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [2:0] decode_field;
     logic [1:0] decode_vertex;
     logic decode_valid;
-    wire [7:0] vertex_exponent = batch_vertex_data[30:23];
+    wire [7:0] vertex_exponent = rdata[30:23];
     wire [7:0] decode_exponent = decode_word[30:23];
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // X and Y enter the rasterizer on a 1/256-pixel grid. Depth setup
@@ -123,31 +136,33 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Exponent 118 starts at exactly half of one grid unit. Fold sign
     // into the rounding carry so both signs need only one addition.
     // For a negative magnitude m and increment r, -(m+r) = ~m + (1-r).
-    wire [25:0] grid_floor = decode_exponent <= 8'd118 ? 26'd0 : vertex_twice[26:1];
+    wire [27:0] grid_floor = decode_exponent <= 8'd118 ? 28'd0 : vertex_twice[28:1];
     wire grid_increment = decode_exponent == 8'd118 ? |decode_word[22:0] :
                           decode_exponent > 8'd118 && round_up;
     wire negative = decode_word[31];
-    wire [25:0] signed_grid = (grid_floor ^ {26{negative}}) + 26'(grid_increment ^ negative);
-    wire signed [31:0] screen_coordinate = decode_exponent >= 8'd144 ?
-        (negative ? 32'sh80000000 : 32'sh7fffffc0) : $signed({signed_grid,6'd0});
+    wire [27:0] signed_grid = (grid_floor ^ {28{negative}}) + 28'(grid_increment ^ negative);
+    wire signed [33:0] screen_coordinate = decode_exponent >= 8'd146 ?
+        (negative ? 34'sh200000000 : 34'sh1ffffffc0) : $signed({signed_grid,6'd0});
 `else
     // Within each consumer's unclamped range the shift fits five bits.
     // At screen E=112 the old shift of 32 rounded the magnitude to one.
     wire [4:0] vertex_shift = (decode_field == 3'd2 ? 5'd6 : 5'd16) - decode_exponent[4:0];
     wire [32:0] vertex_twice = {1'b1, decode_word[22:0], 9'b0} >> vertex_shift;
-    wire signed [31:0] vertex_rounded = decode_exponent == 8'd112 ? 32'sd1 :
-        32'((vertex_twice + 1'b1) >> 1);
-    wire signed [31:0] screen_coordinate = decode_exponent < 112 ? 32'sd0 :
-        decode_exponent >= 144 ? (decode_word[31] ? 32'sh80000000 : 32'sh7fffffff) :
+    // At E=145 the unshifted significand is already in Q20.14.
+    wire signed [33:0] vertex_rounded = decode_exponent == 112 ? 34'sd1 :
+        decode_exponent == 145 ? $signed({2'b01,decode_word[22:0],9'b0}) :
+        $signed({2'b0,vertex_twice[32:1]}) + 34'(vertex_twice[0]);
+    wire signed [33:0] screen_coordinate = decode_exponent < 112 ? 34'sd0 :
+        decode_exponent >= 146 ? (decode_word[31] ? 34'sh200000000 : 34'sh1ffffffff) :
         decode_word[31] ? -vertex_rounded : vertex_rounded;
 `endif
     wire [24:0] vertex_uv_magnitude = decode_exponent < 113 ? 25'd0 :
         decode_exponent > 136 ? 25'h100_0000 : vertex_twice[25:1];
     wire [31:0] vertex_depth = decode_word[31] || decode_exponent < 103 ? 32'd0 :
         decode_exponent > 134 ? 32'hffff_ffff : vertex_twice[32:1];
-    localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
-    localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
-    localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
+    localparam logic signed [33:0] NORMAL_MAX = (1 << 25)-1;
+    localparam logic signed [33:0] NORMAL_MIN_X = -(1 << 25) + ((34'(TILES_X)-1) << 19);
+    localparam logic signed [33:0] NORMAL_MIN_Y = -(1 << 25) + ((34'(TILES_Y)-1) << 19);
     logic [2:0][25:0] wide_u, wide_v;
     logic [2:0] over_u, over_v;
     logic uv_axis;
@@ -159,7 +174,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Signed 18-bit UV includes -131072 but excludes +131072.
     // At exponent 130 the low six fraction bits truncate before negation.
     wire over_uv = vertex_exponent > 8'd130 ||
-        (vertex_exponent == 8'd130 && (!batch_vertex_data[31] || |batch_vertex_data[22:6]));
+        (vertex_exponent == 8'd130 && (!rdata[31] || |rdata[22:6]));
     // Without mipmaps either trilinear pass samples the one level bilinearly.
     wire bilinear = |tsp[14:13];
     wire repeat_u = !tsp[16] && (|over_u);
@@ -310,34 +325,61 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [77:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
     wire [77:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,26'd0} : {BG_BOTTOM,26'd0,26'd0};
     wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
-    logic clip_ready, clip_valid, clip_done, clip_unsupported;
+    logic clip_ready, clip_valid, clip_finishing, clip_unsupported;
     logic [2:0][25:0] clip_x, clip_y;
     logic [2:0][31:0] clip_q;
     wire clip_draw = MODIFIER_VOLUMES && state == MOD_CLIP_NEXT && clip_valid;
     // One scale for both axes and every tile of a triangle. Large triangles
-    // trade six subpixel bits for range without growing the edge multipliers.
+    // trade eight subpixel bits for range without growing the edge multipliers.
     assign wide_coordinates = !bg && !clip_draw && (|wide_x || |wide_y);
     wire [2:0][25:0] raster_x, raster_y;
     for (genvar i = 0; i < 3; i++) begin : raster_coord
-        assign raster_x[i] = wide_coordinates ? x[i][31:6] : x[i][25:0];
-        assign raster_y[i] = wide_coordinates ? y[i][31:6] : y[i][25:0];
+        assign raster_x[i] = wide_coordinates ? x[i][33:8] : x[i][25:0];
+        assign raster_y[i] = wide_coordinates ? y[i][33:8] : y[i][25:0];
     end
     // A depth-only triangle can enter DRAW immediately after Z2.
     // Forward it for that cycle, then the stored copy covers backpressure.
     wire final_z = decode_valid && decode_vertex == 2 && decode_field == 2;
     wire [95:0] draw_z = {final_z ? vertex_depth : z[2], z[1], z[0]};
+    // Evaluate the LOD predicates before the late clip decision. A
+    // zero Q also fits the narrow domain but is excluded from VQ64.
+    function automatic logic [1:0] depth_flags(input logic [95:0] q);
+        return {!(|{q[95:82],q[63:50],q[31:18]}),
+                (|q[95:64]) && (|q[63:32]) && (|q[31:0])};
+    endfunction
+    assign {depth_narrow,depth_nonzero} = bg ? depth_flags({3{bg_z}}) :
+        clip_draw ? depth_flags(clip_q) : depth_flags(draw_z);
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : clip_draw ? {1'b0,16'b0,clip_q,clip_y,clip_x}
                          : {isp[31:29]==6,flat_rgb,draw_z,raster_y,raster_x};
     // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
-    // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
-    // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
-    wire zero_zero = list_word == 3 && tsp[31:24] == 8'h00;
-    wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
+    // Material bits {89,87,79,71} travel with each fragment to the tile.
+    logic [3:0] blend_op;
+    always_comb begin
+        blend_op = 0;
+        if (list_word == 3)
+            case (tsp[31:24])
+                8'h04, 8'h24, 8'h84: blend_op = 1;
+                8'h0c: blend_op = 2;
+                8'h30: blend_op = 3;
+                8'h08: blend_op = 4;
+                8'h00: blend_op = 5;
+                8'h38, 8'h98: blend_op = 6; // TA admits 98 only with unity source alpha
+                8'h6c: blend_op = 7;
+                8'h21: blend_op = 8;
+                8'h25: blend_op = 9;
+                8'h96: blend_op = 10;
+                default: blend_op = 0;
+            endcase
+    end
     // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
     // Textured ONE/ONE is limited to modulation, where substituting
     // unity texture alpha leaves RGB unchanged.
     wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
+    // ONE/ZERO on an untextured strip skips the blend arithmetic.
+    // UseAlpha still controls the alpha stored for later destination reads.
+    wire replace_color = list_word == 3 && tsp[31:24] == 8'h20;
+    wire force_alpha = unity_add || (replace_color && !tsp[20]);
     wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
     // Bits 78:72 retain the palette enable and bank. Linear textures
     // reuse bits 76:72 for the selected pitch in units of 32 texels.
@@ -345,14 +387,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // even if the tile mask or the sort skipped intervening triangles.
     // 84:83 retains the TSP shading instruction. 82 and 81 select
     // unity texture and vertex alpha respectively.
-    // Preserve ZWriteDis on presorted translucent lists. Bit 87
-    // selects ZERO/SRCCOLOR (100) and ZERO/ZERO (101).
-    assign material = bg ? {26'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {list_word == 3 && isp[26],zero_zero || (list_word == 3 && tsp[31:24] == 8'h08),
+    // Preserve ZWriteDis on presorted translucent lists.
+    assign material = bg ? {27'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {blend_op[3],list_word == 3 && isp[26],blend_op[2],
                        isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
-                       (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
-                       tcw[29],tcw[26:21],zero_zero || dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
-                       list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
+                       (list_word inside {1,3}) && isp[31:29] == 7,blend_op[1],
+                       tcw[29],tcw[26:21],blend_op[0],tcw[31:30],
+                       list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : (list_word == 3 && !replace_color),
                        isp[25],isp[25] ? bilinear : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][31:0] offsets;
@@ -457,7 +498,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Collisions affect locality only. Each span retains the full primitive tag.
     wire flush_tags = state == TAG_FLUSH;
     wire [26:0] saved_tag = flush_tags ? run_owner[26:0] : closed_owner;
-    wire [9:0] saved_first = flush_tags ? run_first : closed_first;
+    // A field uses logical rows 16..31, preserving the existing end test.
+    // Convert back to the tile's physical row only at the two memory ports.
+    // X and the four-lane owner comparison still visit the complete row.
+    function automatic logic [9:0] tile_pixel(input logic [9:0] pos, input logic [1:0] omit);
+        return (|omit) ? {pos[8:5],omit[0],pos[4:0]} : pos;
+    endfunction
+    wire [9:0] scan_begin = {|omitted_rows,9'b0};
+    wire [9:0] saved_first = tile_pixel(flush_tags ? run_first : closed_first, omitted_rows);
     wire save_span = (state == TAG_SCAN && scan_close) || (flush_tags && run_owner[27]);
     wire [4:0] run_last_x = flush_tags ? 5'd31 : closed_last_x;
     // The four-lane owner scan emits at most one closed span per clock.
@@ -519,10 +567,30 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assert property (@(posedge clk) disable iff (reset)
         pending_span |-> state inside {TAG_SCAN, TAG_FLUSH, TAG_DRAIN});
     assert property (@(posedge clk) disable iff (reset) state == TAG_DRAIN |-> pending_span);
+    assert property (@(posedge clk) disable iff (reset)
+        pending_span |-> !omitted_rows[pending_first[5]]);
+    assert property (@(posedge clk) disable iff (reset)
+        resolve |-> !omitted_rows[span_first[5]]);
+    assert property (@(posedge clk) disable iff (reset)
+        save_span |-> !omitted_rows[saved_first[5]] && saved_first[4:0] <= run_last_x);
+    assert property (@(posedge clk) disable iff (reset)
+        tag_read |-> !omitted_rows[tag_address[5]]);
+    assert property (@(posedge clk) disable iff (reset)
+        state == TAG_SCAN && |omitted_rows |-> scan_pixel[9]);
+    assert property (@(posedge clk) disable iff (reset)
+        state == TAG_FLUSH && run_owner[27] |-> run_first[9:5] == 5'd31);
+    assert property (@(posedge clk) disable iff (reset)
+        state == REGION && have_header |-> !valid && header_address == region_cursor);
+    assert property (@(posedge clk) disable iff (reset)
+        state == NEXT_HEADER |-> !have_header && valid && !last_region && !no_writeout &&
+                                 address == region_cursor + (six ? 23'd20 : 23'd16));
+    assert property (@(posedge clk) disable iff (reset)
+        |omitted_rows |-> have_header && !held_header[14] && !last_region &&
+                         !no_writeout && full_color_range && omitted_rows == discard_parity);
 `endif
     assign tag_read = (state == TAG_START && raster_idle) ||
                       (state == TAG_SCAN && scan_advance_group && !scan_finish);
-    assign tag_address = state == TAG_START ? 10'd0 : scan_next;
+    assign tag_address = tile_pixel(state == TAG_START ? scan_begin : scan_next, omitted_rows);
     assign visibility = state == DRAW && list_word == 1 && !resolving;
     assign resolve = state == DRAW && list_word == 1 && resolving;
     // TAG_START clears cached_valid at each tile. Only the resident decoded
@@ -575,9 +643,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             .start(state == MOD_DISPATCH && mod_clip_required && clip_ready), .ready(clip_ready),
             .cache_slot(mod_pointer_address[5:3]),
             .raw_write(mod_decode && ready), .raw_write_word({field_index[1:0],vertex_index}),
-            .raw_write_data(batch_vertex_data),
+            .raw_write_data(rdata),
             .out_valid(clip_valid), .out_ready(clip_draw && accepted), .out_last(clip_last),
-            .out_x(clip_x), .out_y(clip_y), .out_q(clip_q), .done(clip_done),
+            .out_x(clip_x), .out_y(clip_y), .out_q(clip_q), .finishing(clip_finishing),
             .unsupported(clip_unsupported)
         );
 `ifdef VERILATOR
@@ -586,6 +654,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state==MOD_DISPATCH && mod_clip_required==$past(mod_clip_required || clip_field));
         assert property (@(posedge clk) disable iff (reset || !shadow_roster_valid)
             direct_modifier && !accepted |=> direct_modifier && $stable(triangle));
+        assert property (@(posedge clk) disable iff (reset)
+            state inside {MOD_DISPATCH, MOD_CLIP_NEXT} |-> mod_active);
         assert property (@(posedge clk) disable iff (reset || !shadow_roster_valid)
             state==MOD_DISPATCH |-> mod_active && draw==!mod_clip_required && modifier_draw==draw);
         assert property (@(posedge clk) disable iff (reset || !shadow_roster_valid)
@@ -593,7 +663,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
     end else begin : no_modifier_clip
         assign mod_clip_required = 0;
-        assign {clip_ready,clip_valid,clip_done,clip_unsupported,clip_x,clip_y,clip_q} = '0;
+        assign {clip_ready,clip_valid,clip_finishing,clip_unsupported,clip_x,clip_y,clip_q} = '0;
     end
     function automatic logic inside_modifier_record(input logic [22:2] addr, first);
         logic [17:0] delta;
@@ -647,7 +717,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign caption_size_u=tsp[5:3];
     assign caption_size_v=tsp[2:0];
     assign caption_word_valid=caption_collect && uv_vertex_write && field_index<=4;
-    assign caption_word_data=batch_vertex_data;
+    assign caption_word_data=rdata;
     assign caption_constant=state==DRAW && drawing_sorted && !mod_active &&
         colors[0]==colors[1] && colors[0]==colors[2] &&
         offset_argb[0]==offset_argb[1] && offset_argb[0]==offset_argb[2];
@@ -666,31 +736,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire batch_submit = (state == SELECT_TRI && mask_bits[5] && !scan) ||
                         (state == SORT_VERTEX && sort_vertex_go);
     wire unused_batch_line_low = &{1'b0,batch_snoop_line[6:0]};
-    logic batch_busy, batch_raw, batch_cached_valid;
-    logic [31:0] batch_cached_data;
-    wire batch_hit_word = state == VERTEX && !mod_decode && batch_cached_valid && batch_allow_hit;
-    wire batch_raw_word = state == VERTEX && !mod_decode && batch_raw && ready;
-    wire batch_wait_lookup = state == VERTEX && !mod_decode && !batch_raw && !batch_cached_valid;
-    // Raw refills and modifier vertices take the region word. A stalled
-    // batch hit keeps its cache data selected until the hazard clears.
-    assign batch_vertex_data = (batch_raw || mod_active) ? rdata : batch_cached_data;
-    fes_holly_vertex_batch_payload batch_cache (
-        .clk, .reset,
-        .flush_request(start || !batch_line_available), .abort_batch(1'b0),
-        .snoop_valid(batch_snoop), .snoop_global(1'b0),
-        .snoop_page(batch_snoop_line[17:7]),
-        .start(batch_submit), .base(first_vertex), .skip, .depth_only,
-        .active(batch_busy), .use_uncached(batch_raw),
-        .raw_accepted(batch_raw_word), .raw_data(rdata),
-        .data_valid(batch_cached_valid), .data(batch_cached_data), .data_accepted(batch_hit_word)
-    );
-    assign valid = ((state inside {REGION, POINTER, OBJECT, HEADER, BG_HEADER, BG_COLOR, SORT_Z, MOD_HEADER}) ||
-                    (state == VERTEX && (batch_raw || mod_decode))) && !(state == POINTER && skip_modifier);
-`ifdef VERILATOR
-    assert property (@(posedge clk) disable iff (reset) state == VERTEX && !mod_decode |-> batch_busy);
-    assert property (@(posedge clk) disable iff (reset) batch_wait_lookup |-> !valid);
-    assert property (@(posedge clk) disable iff (reset) !(batch_hit_word && batch_raw_word));
-`endif
+    // The line store serves repeated vertex reads and observes the same
+    // write snoops as all other region words. Accept one word per edge.
+    assign valid = (state inside {REGION, NEXT_HEADER, POINTER, OBJECT, HEADER, BG_HEADER,
+                                   BG_COLOR, SORT_Z, MOD_HEADER, VERTEX}) &&
+                   !(state == REGION && have_header) && !(state == POINTER && skip_modifier);
     // Both region headers and list pointers are committed cursor values.
     // Move the cursor on the same edges that advance the list and region.
     logic [22:0] list_step;
@@ -708,17 +758,18 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [22:0] next_region_cursor = region_cursor + region_step;
     always_comb case (state)
         REGION, POINTER: address = region_cursor;
+        NEXT_HEADER: address = header_address;
         OBJECT: address = object_ptr;
         default: address = word_ptr;
     endcase
 
     // These payloads retain history through all other states. Express the
     // enables independently of the state machine's transition muxes.
-    wire vertex_word = batch_raw_word || batch_hit_word || (mod_decode && ready);
+    wire vertex_word = state == VERTEX && ready;
     always_ff @(posedge clk) begin
         decode_valid <= !reset && vertex_word;
         if (vertex_word) begin
-            decode_word <= batch_vertex_data;
+            decode_word <= rdata;
             decode_field <= field_index;
             decode_vertex <= vertex_index;
         end
@@ -740,7 +791,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
         vertex_word |=> decode_valid &&
-            {decode_word,decode_vertex,decode_field}==$past({batch_vertex_data,vertex_index,field_index}));
+            {decode_word,decode_vertex,decode_field}==$past({rdata,vertex_index,field_index}));
     assert property (@(posedge clk) disable iff (reset) !vertex_word |=> !decode_valid);
     assert property (@(posedge clk) disable iff (reset)
         state==DRAW && !accepted |=> $stable(triangle));
@@ -749,7 +800,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
-        vertex_word |-> batch_vertex_data == (batch_hit_word ? batch_cached_data : rdata));
+        vertex_word |-> valid && ready);
 `endif
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // Keep the submitted FP32 geometry until the raster accepts this triangle.
@@ -770,7 +821,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     end
     always_ff @(posedge clk) begin
         if (!reset && state==VERTEX && vertex_word && field_index<=2)
-            raw_geometry[{vertex_index,field_index[1:0]}] <= batch_vertex_data;
+            raw_geometry[{vertex_index,field_index[1:0]}] <= rdata;
         raw_geometry_q <= raw_geometry[depth_read_address];
         clipped_read <= clip_draw;
         case (depth_read_address[1:0])
@@ -789,7 +840,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                    state==TEX_Q_TAIL);
     wire [1:0] align_vertex = state==TEX_Q_TAIL ? uv_point : 2'(field_index - 3'd3);
     wire [7:0] align_delta = max_exponent - exponent[align_vertex];
-    wire [23:0] raw_significand = {|batch_vertex_data[30:23],batch_vertex_data[22:0]};
+    wire [23:0] raw_significand = {|rdata[30:23],rdata[22:0]};
     // Capture in vertex order, then rotate the same three words through
     // the aligner in order. Each pass makes one full revolution, even
     // when the final two alignments are performed by TEX_Q_TAIL.
@@ -818,7 +869,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assert property (@(posedge clk) disable iff (reset)
         state==TEX_Q_TAIL |-> isp[25] && !depth_only && (uv_point==1 || uv_point==2));
 `endif
-    wire uv_vertex_write = !reset && state == VERTEX && (batch_raw_word || batch_hit_word);
+    wire uv_vertex_write = !reset && vertex_word && !mod_decode;
     wire uv_rebase_write = !reset && state == UV_REBASE;
     // A mirror period is 2^15 units. Low bits and parity never
     // change during rebasing, so only select the eleven high bits.
@@ -846,6 +897,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
+            have_header <= 0;
+            omitted_rows <= 0;
             mod_tile <= 0;
         end else if (mod_active && !shadow_roster_valid) state <= FAILED;
         else case (state)
@@ -882,14 +935,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             end
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
-            REGION: if (ready) begin
+            REGION: if (ready || have_header) begin
                 region_cursor <= next_region_cursor;
                 // Windows CE can supply six-word tiles in type-one mode.
                 // Only infer the longer layout for an initial presorted
                 // no-writeout pass. PreSort alone does not change type one.
-                if (first_region) six <= type_two || rdata[31:28] == 4'h3;
+                if (first_region) six <= type_two || region_flags == 4'h3;
                 first_region <= 0;
-                auto_sort <= !(type_two ? rdata[29] : presort);
+                auto_sort <= !(type_two ? region_flags[29] : presort);
                 entry_count <= 0;
                 output_index <= 0;
                 scan_ordinal <= 0;
@@ -897,16 +950,28 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 more_entries <= 0;
                 drawing_sorted <= 0;
                 // Only fold tiles fully covered by the two background triangles.
-                fold_background <= bg_enabled && bg_uniform && rdata[7:2] < 28 && rdata[13:8] < 15;
-                tile_x <= rdata[7:2];
-                tile_y <= rdata[13:8];
-                last_region <= rdata[31];
-                no_writeout <= rdata[28];
-                mod_tile <= MODIFIER_VOLUMES && shadow_roster_valid && !rdata[30];
+                fold_background <= bg_enabled && bg_uniform && region_xy[7:2] < 28 && region_xy[13:8] < 15;
+                tile_x <= region_xy[7:2];
+                tile_y <= region_xy[13:8];
+                last_region <= region_flags[31];
+                no_writeout <= region_flags[28];
+                mod_tile <= MODIFIER_VOLUMES && shadow_roster_valid && !region_flags[30];
                 resolving <= 0;
                 saw_opaque <= 0;
                 list_word <= 1;
-                state <= rdata[30] ? POINTER : CLEAR;
+                have_header <= 0;
+                omitted_rows <= 0;
+                // The next descriptor is 5 or 6 words past this one.
+                header_address <= region_cursor + (six ? 23'd24 : 23'd20);
+                state <= region_flags[30] ? POINTER : check_next ? NEXT_HEADER : CLEAR;
+            end
+            NEXT_HEADER: if (ready) begin
+                held_header <= {rdata[31:28],rdata[13:2]};
+                have_header <= 1;
+                // Preserve both parities if the following region can reuse
+                // colors. The last region always leaves a complete tile.
+                omitted_rows <= rdata[30] ? 2'b00 : discard_parity;
+                state <= CLEAR;
             end
             CLEAR: if (accepted) state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
             POINTER: if (skip_modifier) state <= NEXT_LIST;
@@ -994,7 +1059,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             MOD_DISPATCH: if (mod_clip_required) begin
                 if (clip_ready) state <= MOD_CLIP_NEXT;
             end else if (accepted) state <= OBJECT;
-            MOD_CLIP_NEXT: if (clip_done) state <= clip_unsupported ? FAILED : OBJECT;
+            // This state retains list 2 and its modifier tile. The
+            // roster-loss check above takes precedence over FINISH.
+            MOD_CLIP_NEXT: if (!start && clip_finishing)
+                state <= clip_unsupported ? FAILED : OBJECT;
             MOD_MERGE: if (shadow_command_ready) begin
                 mod_scope_touched <= 0;
                 if (mod_finishing) state <= MOD_APPLY;
@@ -1023,6 +1091,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 // The raster supports per-channel upper RGB bounds only.
                 // Reject nonzero minima or restricted alpha before shading.
                 if (header_word == 1 && rdata[21] && !clamp_supported) state <= FAILED;
+                // Presorted NEVER rejects the whole strip. Autosort instead
+                // compares GEQUAL, so keep its sorted entries for drawing.
+                else if (header_word == 0 && list_word == 3 && !auto_sort && rdata[31:29] == 0)
+                    state <= OBJECT;
                 else if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
@@ -1098,21 +1170,21 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 record_word <= next_record_word;
                 case (field_index)
                     2: begin
-                        exponent[vertex_index] <= batch_vertex_data[30:23];
+                        exponent[vertex_index] <= rdata[30:23];
                     end
                     3: if (isp[25]) begin
                         over_u[vertex_index] <= over_uv;
                     end else begin
                         // Override every untextured vertex before Gouraud
                         // interpolation. The original depth and TSP survive.
-                        colors[vertex_index] <= {keep_color ? 8'd0 : unity_add ? 8'hff : batch_vertex_data[31:24],
-                                                 batch_vertex_data[23:0]};
+                        colors[vertex_index] <= {keep_color ? 8'd0 : force_alpha ? 8'hff : rdata[31:24],
+                                                 rdata[23:0]};
                     end
                     4: begin
                         over_v[vertex_index] <= over_uv;
                     end
-                    5: colors[vertex_index] <= batch_vertex_data;
-                    6: offsets[vertex_index] <= batch_vertex_data;
+                    5: colors[vertex_index] <= rdata;
+                    6: offsets[vertex_index] <= rdata;
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin
@@ -1179,7 +1251,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= POINTER;
             end
             TAG_START: if (raster_idle) begin
-                scan_pixel <= 0;
+                scan_pixel <= scan_begin;
                 cached_valid <= 0;
                 state <= TAG_SCAN;
             end
@@ -1193,7 +1265,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 bucket <= 0;
                 // Any earlier record commits on this edge. Wait one more
                 // cycle only when flush itself emits the final valid span.
-                state <= run_owner[27] ? TAG_DRAIN : TAG_BUCKET;
+                state <= save_span ? TAG_DRAIN : TAG_BUCKET;
             end
             TAG_DRAIN: state <= TAG_BUCKET;
             TAG_BUCKET: if (bucket[5]) state <= NEXT_LIST;

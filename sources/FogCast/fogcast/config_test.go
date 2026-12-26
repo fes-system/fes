@@ -759,14 +759,17 @@ func TestLoadConfigReadsTheUsersMisterBootROMs(t *testing.T) {
 	config, err := fogcast.LoadConfig(writeConfig(t, base+`
 [firmware.mister]
 gba_bios = "/srv/firmware/gba_bios.bin"
+custom_port_bios = "/srv/firmware/custom.bin"
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Firmware.Mister["gba_bios"] != "/srv/firmware/gba_bios.bin" || len(config.Firmware.Mister) != 1 {
+	if config.Firmware.Mister["gba_bios"] != "/srv/firmware/gba_bios.bin" ||
+		config.Firmware.Mister["custom_port_bios"] != "/srv/firmware/custom.bin" ||
+		len(config.Firmware.Mister) != 2 {
 		t.Fatalf("firmware config = %#v", config.Firmware)
 	}
-	for _, entry := range []string{`gba_bios = "gba_bios.bin"`, `gba_bios = "/srv/../gba_bios.bin"`, `unknown_bios = "/srv/bios.bin"`} {
+	for _, entry := range []string{`gba_bios = "gba_bios.bin"`, `gba_bios = "/srv/../gba_bios.bin"`, `Bad_ID = "/srv/bios.bin"`, `"../bad" = "/srv/bios.bin"`} {
 		if _, err := fogcast.LoadConfig(writeConfig(t, base+"\n[firmware.mister]\n"+entry+"\n")); err == nil {
 			t.Fatalf("%s was accepted", entry)
 		}

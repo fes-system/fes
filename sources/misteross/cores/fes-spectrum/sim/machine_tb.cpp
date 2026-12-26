@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// usage: Vspectrum_sim_top MODEL [--turbo]
 // Host simulation of one Spectrum model with the open diagnostic firmware:
 // paging, AY read-back, keyboard matrix, Kempston, probe card, the turbo tape
 // that the firmware's own loader starts (through the deck's loader detection)
@@ -21,12 +22,10 @@
 
 namespace {
 
-#ifndef SPECTRUM_MODEL_NAME
-#define SPECTRUM_MODEL_NAME "48K"
-#endif
+const SpectrumModel* model = nullptr;
 
 [[noreturn]] void fail(const std::string& message) {
-    std::cerr << "fes.spectrum " SPECTRUM_MODEL_NAME ": " << message << '\n';
+    std::cerr << "fes.spectrum " << (model ? model->name : "?") << ": " << message << '\n';
     std::exit(EXIT_FAILURE);
 }
 
@@ -46,8 +45,11 @@ std::string hex(unsigned value) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    require(argc > 1, "usage: MODEL [--turbo]");
+    model = &spectrum_model(argv[1]);
     Vspectrum_sim_top dut;
     auto& root = *dut.rootp;
+    dut.model = model->number;
     auto bank = [&](unsigned number, unsigned offset) -> unsigned {
         const uint8_t* memory = spectrum_ram_bank(root, number);
         require(memory != nullptr, "no RAM bank " + std::to_string(number));
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
     dut.clk_sys = 0;
     dut.reset = 1;
     // --turbo runs every T state in turbo; the results must not change.
-    for (int i = 1; i < argc; ++i)
+    for (int i = 2; i < argc; ++i)
         if (std::string(argv[i]) == "--turbo") dut.turbo_always = 1;
     dut.matrix = 0xffffffffffULL & ~(1ULL << 5);  // A held
     dut.kempston = 0x11;                          // right + fire
@@ -130,7 +132,7 @@ int main(int argc, char** argv) {
     }
     require(bank(2, 0) == 0xa5, "diagnostic marker missing at $8000");
     require(bank(2, 6) == 0xc3, "timing marker missing at $8006");
-    if (spectrum_ram_bank(root, 7) != nullptr) {
+    if (model->paged()) {
         require(bank(7, 0) == 0x77, "bank 7 did not receive $77 through $7FFD");
         require(bank(0, 0) == 0x66, "bank 0 did not return to $C000");
         require(bank(2, 5) == 0x0f, "AY register 8 read back " + hex(bank(2, 5)));
@@ -145,9 +147,9 @@ int main(int argc, char** argv) {
     require(pilot_seen, "tape pilot edges were not 1200 T-states apart");
     // The contended marker is a regression check on ULA timing, recorded from
     // the Fuse-matched simulation of this firmware.
-    require(marker_t == SPECTRUM_MARKER_T,
+    require(marker_t == model->marker_t,
             "timing marker at T " + std::to_string(marker_t) + " (frame " + std::to_string(marker_frame) +
-            "), expected " + std::to_string(SPECTRUM_MARKER_T));
+            "), expected " + std::to_string(model->marker_t));
     // A chunk word is {bitmap, ink, paper}; a set bitmap bit shows ink.
     auto pixel = [&](int x, int y) {
         const uint32_t word = frame[y * 40 + x / 8];
@@ -160,7 +162,7 @@ int main(int argc, char** argv) {
     // FLASH swaps ink and paper every 16 frames, as the ULA and Fuse do. The
     // last paper cell of the shown screen becomes a solid byte with FLASH,
     // blue paper and yellow ink; its chunk is row 215, chunk 35.
-    const bool shadow = spectrum_ram_bank(root, 7) != nullptr && (root.MACHINE(port_7ffd) & 0x08);
+    const bool shadow = model->paged() && (root.MACHINE(port_7ffd) & 0x08);
     uint8_t* screen = spectrum_ram_bank(root, shadow ? 7 : 5);
     screen[0x17ff] = 0xff;
     screen[0x1aff] = 0x80 | (1 << 3) | 6;
@@ -177,6 +179,6 @@ int main(int argc, char** argv) {
     }
     require(swaps.size() >= 2 && swaps[1] - swaps[0] == 16,
             "FLASH did not swap every 16 frames (" + std::to_string(swaps.size()) + " swaps)");
-    std::cout << "fes.spectrum " SPECTRUM_MODEL_NAME " machine: ok (marker T " << marker_t << ")\n";
+    std::cout << "fes.spectrum " << (model ? model->name : "?") << " machine: ok (marker T " << marker_t << ")\n";
     return 0;
 }

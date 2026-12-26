@@ -25,6 +25,12 @@ class FakeDispatch:
 
 
 class SimJobsTests(unittest.TestCase):
+    def setUp(self):
+        # The selection tests describe two local hosts, whatever the real list has.
+        hosts = mock.patch.object(sim_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev"))
+        hosts.start()
+        self.addCleanup(hosts.stop)
+
     def test_expand_targets_from_cores_and_explicit(self):
         smoke = sim_jobs.expand_targets(["pcxt"], [], tier="smoke")
         self.assertIn("sim-fes-pcxt-smoke", smoke)
@@ -67,10 +73,16 @@ class SimJobsTests(unittest.TestCase):
 
         with mock.patch.object(sim_jobs, "probe", side_effect=busy_local_probe), \
                 mock.patch.object(sim_jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, clean = sim_jobs.pick(allow_burst=True)
+            self.assertEqual(host, "fes-gcp-burst")
+            self.assertTrue(clean)
+            self.assertIn("fes-gcp-burst", probed)
+
+            probed.clear()
             host, _, clean = sim_jobs.pick()
-        self.assertEqual(host, "fes-gcp-burst")
-        self.assertTrue(clean)
-        self.assertIn("fes-gcp-burst", probed)
+        self.assertIn(host, sim_jobs.LOCAL_HOSTS)
+        self.assertFalse(clean)
+        self.assertNotIn("fes-gcp-burst", probed, "paid cloud time needs --burst")
 
     def test_remote_wakes_burst_host_and_notifies_on_finish(self):
         gib = 1024 ** 2
@@ -103,7 +115,7 @@ class SimJobsTests(unittest.TestCase):
                     mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(0)) as launched, \
                     mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
-                rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke")
+                rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke", allow_burst=True)
 
             self.assertEqual(rc, 0)
             wake_mock.assert_called_once()

@@ -28,6 +28,7 @@ struct Bus {
     unsigned reads = 0;
     unsigned video_beats = 0;
     unsigned guest_replies = 0;
+    unsigned guest_accepts = 0;
     unsigned writes = 0;
     std::vector<std::uint32_t> before_frame;
     unsigned starts = 0;
@@ -135,15 +136,22 @@ struct Bus {
         if (dut.scanout_latch) ++starts;
         if (dut.capture_drop) ++drops;
         if (dut.capture_fault) ++faults;
+        const bool accepted = dut.guest_valid && dut.guest_ready;
         dut.clk = 1;
         dut.eval();
+        if (accepted) {
+            ++guest_accepts;
+            dut.guest_valid = 0;
+        }
+        assert(guest_replies <= guest_accepts);
         ++cycle;
     }
 
     void Idle()
     {
         for (unsigned i = 0; i < 1650000; ++i) {
-            if (!dut.capture_busy && !dut.capture_fault && !read_count && !response_delay && !write_count)
+            if (!dut.capture_busy && !dut.capture_fault && !read_count && !response_delay &&
+                !write_count && !dut.guest_valid && guest_accepts == guest_replies)
                 return;
             Tick();
         }
@@ -183,9 +191,9 @@ struct Bus {
                 assert(slots[slot * kWordsPerSlot + kCommitWord + i] == 0);
     }
 
-    void Start(unsigned depth, unsigned height, bool woven, unsigned base, bool allow_239 = false)
+    void Start(unsigned depth, unsigned height, bool woven, unsigned base, bool allow_239 = false, unsigned width = 640)
     {
-        const unsigned words = 160 * std::max(2u, depth + 1);
+        const unsigned words = width / 4 * std::max(2u, depth + 1);
         dut.fb_depth = depth;
         dut.fb_size = ((woven ? words + 1 : 1) << 20) | ((height - 1) << 10) | (words - 1);
         dut.fb_address = base;
@@ -196,14 +204,14 @@ struct Bus {
         dut.frame_start = 0;
     }
 
-    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base) const
+    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base, unsigned width = 640) const
     {
         const unsigned rows = height == 480 ? 480 : 240;
         const unsigned stride = 200 * std::max(2u, depth + 1);
-        const unsigned words = 160 * std::max(2u, depth + 1);
+        const unsigned words = width / 4 * std::max(2u, depth + 1);
         const unsigned start = slot * kWordsPerSlot;
         const auto* trailer = slots.data() + start + kCommitWord;
-        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | 640));
+        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | width));
         assert(trailer[4] == (depth <= 1 ? kMagic565 : depth == 2 ? kMagic24 : kMagic32));
         assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
         for (unsigned y = 0; y < rows; ++y) {
@@ -225,16 +233,97 @@ struct Bus {
         }
     }
 };
-}
 
-int main()
+// Exercise both bank orders with a real HPS slot consumer. An untouched
+// partner may be held. A new picture, geometry or write must be visible.
+void TestFields(bool odd)
 {
     Bus bus;
+    auto& d = bus.dut;
     bus.Reset();
-    // Interleave a guest beat after each capture burst. The request only
-    // starts once the capture has an active read so Reset/Idle can drain.
-    struct Scene { unsigned depth, height, base; bool woven, allow239; };
+    const unsigned target = odd ? 0x600000 : 0x200000;
+    const unsigned partner = target ^ 0x400000;
+    d.scaler = 0x20800 | (unsigned(odd) << 18);
+    const auto request = [&](unsigned base) {
+        d.field_number = base == target ? odd : !odd;
+        bus.before_frame = bus.slots;
+        bus.Start(2, 238, false, base);
+    };
+    const auto check = [&](unsigned base, unsigned number) {
+        bus.Idle();
+        assert(bus.starts == number && bus.faults == 0);
+        bus.Check((number - 1) % 3, number, 2, 238, false, base);
+    };
+    const auto draw = [&] {
+        d.start_render = 1;
+        bus.Tick();
+        d.start_render = 0;
+        d.address = target >> 2;
+        d.writing = d.writer = d.linear = 1;
+        bus.Tick();
+        d.writing = d.writer = 0;
+    };
+    const auto finish = [&] {
+        d.frame_done = 1;
+        bus.Tick();
+        d.frame_done = 0;
+        bus.Tick();
+    };
+
+    request(partner);
+    check(partner, 1);
+    draw();
+    request(target);
+    const unsigned reads = bus.reads;
+    for (unsigned i = 0; i != 16; ++i) bus.Tick();
+    assert(bus.starts == 1 && bus.reads == reads);
+    finish();
+    check(target, 2);
+    request(partner);
+    bus.Tick();
+    assert(bus.starts == 2 && !d.capture_busy && bus.before_frame == bus.slots);
+
+    // Repeated same parity. Dirty the other bank through the interleaved
+    // aperture. The next sample of that page must not be suppressed.
+    draw();
+    finish();
+    request(target);
+    check(target, 3);
+    d.linear = 0;
+    d.address = ((partner & 0x3fffff) >> 1) | (partner >> 22);
+    d.writing = 1;
+    bus.Tick();
+    d.writing = 0;
+    request(partner);
+    check(partner, 4);
+
+    // A held request expires at vblank. Finishing later must not retry it.
+    draw();
+    request(target);
+    d.vblank = 1;
+    bus.Tick();
+    d.vblank = 0;
+    finish();
+    assert(bus.starts == 4 && !d.capture_busy);
+    request(target);
+    check(target, 5);
+}
+}
+int main()
+{
+    TestFields(false);
+    TestFields(true);
+    std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");
+    Bus bus;
+    bus.Reset();
+    // A guest address may be queued before the last video reply. Hold
+    // valid until acceptance and let Idle drain outstanding responses.
+    struct Scene { unsigned depth, height, base; bool woven, allow239; unsigned width = 640; };
     const Scene scenes[] = {
+        // Ready 2 Rumble Boxing uses FB_R_SIZE 0x0f13b8ef.
+        {2, 239, 0x00600000, true, true, 320},
+        {2, 239, 0x006003c0, true, true, 320},
+        {2, 239, 0x00790340, true, true, 320}, // Final byte in VRAM.
         // 3rd Strike alternates pages and interleaved RGB565 fields.
         {1, 227, 0x00200000, true, false},
         {1, 227, 0x00200500, true, false},
@@ -260,26 +349,29 @@ int main()
         bus.before_frame = bus.slots;
         const unsigned start = bus.cycle;
         const unsigned video_start = bus.video_beats;
-        bus.Start(scene.depth, scene.height, scene.woven, scene.base, scene.allow239);
+        bus.Start(scene.depth, scene.height, scene.woven, scene.base, scene.allow239, scene.width);
         bus.dut.fb_depth = scene.depth == 0 ? 1 : 0; // The active capture owns the latched format.
         while (bus.dut.capture_busy && bus.cycle - start < 1650000) {
             bus.dut.guest_address = kGuestAddress;
-            bus.dut.guest_valid = bus.read_count || bus.cycle % 3 == 0;
+            bus.dut.guest_valid = bus.dut.guest_valid || bus.read_count || bus.cycle % 3 == 0;
             bus.Tick();
         }
-        bus.dut.guest_valid = 0;
         bus.Idle();
         assert(bus.cycle - start < 1650000);
         // A 32-byte AXI beat supplies 16 bytes from the selected VRAM bank.
         // Padded rows must not issue reads.
-        assert(bus.video_beats - video_start == scene.height * 40 * std::max(2u, scene.depth + 1));
-        bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base);
-        std::printf("PASS format=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
-            scene.depth, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
+        assert(bus.video_beats - video_start == scene.height * (scene.width / 16) * std::max(2u, scene.depth + 1));
+        bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base, scene.width);
+        std::printf("PASS format=%u width=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
+            scene.depth, scene.width, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
     }
     assert(bus.starts == std::size(scenes) && bus.faults == 0 && bus.guest_replies > 1000);
 
     const unsigned before = bus.writes;
+    bus.Start(2, 239, true, 0, false, 320);
+    bus.Start(2, 239, false, 0, true, 320);
+    bus.Start(2, 240, true, 0, true, 320);
+    bus.Start(2, 239, true, 0x790350, true, 320);
     bus.Start(1, 230, true, 0, false);
     bus.Start(1, 232, true, 0, false);
     bus.Start(1, 231, false, 0, false);
@@ -288,7 +380,7 @@ int main()
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 8);
+    assert(bus.writes == before && bus.drops == 12);
 
     const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
@@ -305,7 +397,7 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 9);
+    assert(bus.slots[target] == 0 && bus.drops == 13);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();
@@ -347,12 +439,60 @@ int main()
         bus.dut.guest_valid = 1;
         bus.Tick();
     }
-    bus.dut.guest_valid = 0;
     bus.Idle();
     assert(bus.cycle - start < 1650000);
     bus.Check(1, 2, 3, 480, false, 0x004001b0);
     std::printf("PASS XRGB8888 under continuous guest reads with 24/32-cycle response delays, cycles=%u\n",
         bus.cycle - start);
+
+    // Delay the first pixel write response until the next source read is
+    // either in flight or complete. No second write can use an unconfirmed
+    // slot, and hold must keep the original grant until the response.
+    enum Event { Success, WriteError, Expiry, Hold };
+    for (unsigned latency : {0u, 90u}) {
+        for (auto event : {Success, WriteError, Expiry, Hold}) {
+            Bus overlap;
+            overlap.Reset();
+            overlap.before_frame = overlap.slots;
+            const auto writes = overlap.writes;
+            overlap.Start(2, 240, false, 0x00200000);
+            // One invalidation followed by the eight beats of the first group.
+            for (int i = 0; i < 128 && overlap.writes < writes + 9; ++i) overlap.Tick();
+            assert(overlap.writes == writes + 9 && overlap.response_delay && !overlap.write_count);
+            const auto reads = overlap.reads;
+            overlap.response_delay = 48;
+            overlap.response_fault = event == WriteError;
+            overlap.read_latency = latency;
+            for (unsigned i = 0; i < 48; ++i) {
+                if (i == 32) {
+                    assert(overlap.reads == reads + 1);
+                    assert(overlap.read_count == (latency ? 8u : 0u));
+                    overlap.dut.hold = event == Hold;
+                    overlap.dut.frame_start = event == Expiry;
+                }
+                assert(overlap.dut.capture_busy && !overlap.dut.window_idle && !overlap.dut.avm_write);
+                overlap.Tick();
+                overlap.dut.frame_start = 0;
+                assert(overlap.writes == writes + 9 && !overlap.slots[kCommitWord]);
+            }
+            assert(overlap.dut.window_idle == (event == Hold));
+            overlap.dut.hold = 0;
+            overlap.read_latency = 0;
+            overlap.Idle();
+            assert(overlap.faults == (event == WriteError));
+            assert(overlap.drops == (event == Expiry));
+            if (event == Success) {
+                overlap.Check(0, 1, 2, 240, false, 0x00200000);
+            } else {
+                assert(!overlap.slots[kCommitWord]);
+                overlap.before_frame = overlap.slots;
+                overlap.Start(2, 240, false, 0x00600000);
+                overlap.Idle();
+                overlap.Check(0, 1, 2, 240, false, 0x00600000);
+            }
+        }
+    }
+    std::puts("PASS overlapped pixel reads, response faults, expiry and grant drain");
 
     for (bool accepted : {false, true}) {
         Bus rapid;

@@ -247,7 +247,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 			return nil, errors.New("native fabric: DE25 uploaded firmware differs from retained receipt")
 		}
 	} else {
-		if d.Format != 2 || selection.Linked() != nil {
+		if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil {
 			return nil, errors.New("native fabric: DE25 format-2 standard package cannot carry linked ROMs")
 		}
 	}
@@ -354,6 +354,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		return nil, err
 	}
 	dreamcast := d.Target.ProgrammingProfile == protocol.DreamcastProfile
+	isCoreV2 := d.Target.ProgrammingProfile == runtimeadmission.DE25CoreV2Profile
 	if dreamcast {
 		if !protocol.DeclaresDreamcast(d) || !l.de25StandardScanout {
 			return nil, errors.New("native fabric: Dreamcast requires the CPU HDMI package and standard scanout platform")
@@ -361,10 +362,14 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		if len(selection.Tape()) != 0 && selection.TapeFormat() != packagestore.DreamcastGDIFormat {
 			return nil, errors.New("native fabric: Dreamcast requires a GDI descriptor")
 		}
+	} else if isCoreV2 {
+		if err := runtimeadmission.CheckDE25CoreV2Contract(d); err != nil {
+			return nil, err
+		}
 	} else if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
 		return nil, err
 	}
-	if d.Format != 2 || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
+	if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
 		return nil, errors.New("native fabric: DE25 direct package cannot carry linked ROMs or disks")
 	}
 	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
@@ -451,7 +456,35 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		tape = selection.Tape()
 	}
 	var media0BaseSHA string
-	if len(tape) != 0 {
+	if len(tape) != 0 && isCoreV2 {
+		declaresStorage := false
+		for _, iface := range d.Interfaces {
+			if (iface.ID == cg.FesCoreInterfaceStorageRomLoadID || iface.ID == cg.FesCoreInterfaceStorageRemovableID) &&
+				iface.Major == 1 && iface.Minor == 0 && iface.Required {
+				declaresStorage = true
+				break
+			}
+		}
+		if !declaresStorage || int64(len(tape)) < int64(cg.FesCoreMediaMinBytes) || int64(len(tape)) > int64(cg.FesCoreMediaMaxBytes) {
+			return nil, errors.New("native fabric: fes.core 2.0 initial media requires declared storage interface within bounds")
+		}
+		if d.Format == 6 && d.Media != nil {
+			matched := false
+			for _, slot := range d.Media.Slots {
+				if slot.TargetIndex == 0 && (slot.Transport == "rom-load" || slot.Transport == "removable") {
+					if int64(len(tape)) < slot.MinBytes || int64(len(tape)) > slot.MaxBytes {
+						return nil, errors.New("native fabric: fes.core 2.0 initial media size outside unit 0 slot bounds")
+					}
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, errors.New("native fabric: fes.core 2.0 initial media requires a declared unit 0 slot")
+			}
+		}
+		media0BaseSHA = sha256HexBytes(tape)
+	} else if len(tape) != 0 {
 		declaresBlob := false
 		for _, iface := range d.Interfaces {
 			if iface.ID == "fes.media.blob" && iface.Major == 1 && iface.Minor == 0 && iface.Required {
@@ -485,7 +518,8 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
-		misterShell:      !dreamcast,
+		misterShell:      !dreamcast && !isCoreV2,
+		coreV2:           isCoreV2,
 		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,
@@ -509,6 +543,8 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		// follows that window, separate from the computer GP aperture.
 		p.computer.CPUBase = dreamcastBase
 		p.computer.Span = dreamcastSpan
+	} else if isCoreV2 {
+		p.computer.Span = cg.FesDe25ComputerSpan
 	}
 	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
 	return &StoredConfigurationPlan{state: &storedConfigurationPlan{
@@ -569,8 +605,8 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			tape = zxrs
 			media0Fmt = unit0Fmt
 		case packagestore.SpectrumDiskFormat:
-			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) && d.Core.ID != "fes.spectrum-plus3" {
-				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires fes.spectrum-plus3")
+			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires a declared Spectrum disk unit")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt

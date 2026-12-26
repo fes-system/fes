@@ -5,10 +5,13 @@
 package atapicd
 
 import (
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -139,9 +142,69 @@ func FromISOImage(img BackingImage) (*Disc, error) {
 	}, nil
 }
 
-// FromISOBytes creates a single data-track Disc backed by in-memory ISO bytes.
-func FromISOBytes(iso []byte) (*Disc, error) {
-	return FromISOImage(BytesImage{Data: iso})
+// FromImage creates a Disc from a staged CD image: the FESCD01 container that
+// FogCast makes of a CUE sheet and its files, or else a plain ISO.
+func FromImage(img BackingImage) (*Disc, error) {
+	if img == nil {
+		return nil, errors.New("atapicd: backing image is required")
+	}
+	var magic [len(protocol.FesCdMagic)]byte
+	if img.Size() >= int64(len(magic)) {
+		if err := readFull(img, magic[:]); err != nil {
+			return nil, err
+		}
+	}
+	if string(magic[:]) == protocol.FesCdMagic {
+		return fromFesCdImage(img)
+	}
+	return FromISOImage(img)
+}
+
+func readFull(img BackingImage, dst []byte) error {
+	if _, err := io.ReadFull(io.NewSectionReader(img, 0, int64(len(dst))), dst); err != nil {
+		return fmt.Errorf("atapicd: read CD image header: %w", err)
+	}
+	return nil
+}
+
+func fromFesCdImage(img BackingImage) (*Disc, error) {
+	size := img.Size()
+	if size <= protocol.FesCdHeaderBytes {
+		return nil, errors.New("atapicd: truncated FESCD01 image")
+	}
+	hdr := make([]byte, protocol.FesCdHeaderBytes)
+	if err := readFull(img, hdr); err != nil {
+		return nil, err
+	}
+	if err := protocol.ValidateFesCdHeader(hdr, size); err != nil {
+		return nil, fmt.Errorf("atapicd: %w", err)
+	}
+	le := binary.LittleEndian
+	tracks := make([]Track, le.Uint32(hdr[12:16]))
+	for i := range tracks {
+		e := hdr[32+i*protocol.FesCdTrackBytes:]
+		tracks[i] = Track{
+			Number:     e[0],
+			Control:    e[1],
+			IsAudio:    e[2]&0x01 != 0,
+			SectorSize: le.Uint16(e[4:6]),
+			UserOffset: le.Uint16(e[6:8]),
+			PregapLBA:  le.Uint32(e[8:12]),
+			StartLBA:   le.Uint32(e[12:16]),
+			EndLBA:     le.Uint32(e[16:20]),
+			FileOffset: le.Uint64(e[24:32]),
+		}
+	}
+	return &Disc{
+		files:        []BackingImage{img},
+		tracks:       tracks,
+		totalSectors: le.Uint32(hdr[16:20]),
+	}, nil
+}
+
+// FromBytes creates a Disc backed by an in-memory CD image.
+func FromBytes(image []byte) (*Disc, error) {
+	return FromImage(BytesImage{Data: image})
 }
 
 func (d *Disc) TotalSectors() uint32 {

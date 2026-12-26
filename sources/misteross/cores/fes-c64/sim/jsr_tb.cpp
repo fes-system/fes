@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include "pal_sprite_slot.h"
 int main(int argc,char **argv) {
     if(argc!=2)return 2;
     std::array<uint8_t,36864> firmware{};firmware[16381]=0x0f;
@@ -34,6 +35,7 @@ int main(int argc,char **argv) {
                 // Establish a PAL badline around the first opcode. From here
                 // the real motherboard, VIC BA and CPU stack cycles run freely.
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__phi_div=(phase+61)%63;
+                r->ready_sim_top__DOT__machine__DOT__vic__DOT__sprite_slot=pal_sprite_slot(r->ready_sim_top__DOT__machine__DOT__vic__DOT__phi_div+1);
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__raster=phase==1?50:51;
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__regs[0x11]=0x1b;
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__fetch__DOT__den_seen=1;

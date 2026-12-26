@@ -7,6 +7,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/de25_nano_programming.hpp"
 #include "native/generated/fes_mister_shell.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/features.hpp"
 #include <array>
@@ -123,7 +124,9 @@ struct De25MachineInterface {
 constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
 constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
-constexpr std::array<De25MachineInterface, 27> kDe25MachineInterfaces = {{
+// The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
+constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
+constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -156,6 +159,7 @@ constexpr std::array<De25MachineInterface, 27> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
 	{{generated::FesComputerInterfacePersistenceWordsID, 1, 0}, 1, {}, false},
 	{{generated::FesComputerInterfacePcxtMachineID, 1, 0}, 1, {}, false},
+	{{generated::FesComputerInterfaceMachineModelID, 1, 0}, 1, {}, false},
 	// A machine whose memory is a window in HPS DDR, with its ATA drive
 	// always served on demand over that window.
 	{{generated::FesComputerInterfaceMemoryHpsDdrID, 1, 0}, 0, {kDe25HpsWindowInterfaceID}, true},
@@ -166,6 +170,7 @@ constexpr std::array<De25MachineInterface, 27> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
+	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 }};
@@ -279,10 +284,10 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		for (std::size_t j = 0; j < i; ++j)
 			if (units[i].unit == units[j].unit && De25Declares(descriptor, units[i].id) &&
 				De25Declares(descriptor, units[j].id)) return differ();
-	const bool pcxt_layout = De25Declares(descriptor, FesComputerInterfacePcxtMachineID);
-	const bool pc386_layout = De25Declares(descriptor, FesComputerInterfacePc386MachineID);
-	if ((pcxt_layout && pc386_layout) ||
-		De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (pcxt_layout || pc386_layout))
+	const int layouts = De25Declares(descriptor, FesComputerInterfacePcxtMachineID) +
+		De25Declares(descriptor, FesComputerInterfacePc386MachineID) +
+		De25Declares(descriptor, FesComputerInterfaceMachineModelID);
+	if (layouts > 1 || De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (layouts == 1))
 		return differ();
 	if (static_profile && !static_bus) return differ();
 	*needed_minor = abi_minor;
@@ -316,14 +321,19 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 		if (key_events && std::string(candidate.id) == FesComputerInterfaceKeyboardHidID) continue;
 		if (!De25Declares(descriptor, candidate.id)) return differ();
 	}
-	// A disk unit needs exactly one controller that names its image format,
-	// and the static profile's bus is the ZX81 cassette machine's.
+	// A disk unit needs a controller that names its image format. Two belong
+	// only to a machine whose model setting chooses between them. The static
+	// profile's bus is the ZX81 cassette machine's.
 	const bool plus3 = De25Declares(descriptor, kDe25SpectrumDiskPlus3InterfaceID);
 	const bool trdos = De25Declares(descriptor, kDe25SpectrumDiskTrdosInterfaceID);
-	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos) return differ();
+	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && !plus3 && !trdos) return differ();
+	if (plus3 && trdos && !De25Declares(descriptor, FesComputerInterfaceMachineModelID)) return differ();
 	if (static_profile && !De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeID)) return differ();
 	const bool firmware = DeclaresFirmwareUpload(descriptor);
-	if (descriptor.format != (static_profile ? 5u : firmware ? 3u : 2u) || descriptor.core.id.empty() ||
+	const bool format_ok = static_profile ? descriptor.format == 5u :
+		firmware ? descriptor.format == 3u :
+		(descriptor.format == 2u || descriptor.format == 6u);
+	if (!format_ok || descriptor.core.id.empty() ||
 		!descriptor.core.system.empty() || descriptor.abi.id != FesComputerABIID ||
 		descriptor.abi.major != 1 || descriptor.abi.minor < abi_minor ||
 		descriptor.abi.minor > FesComputerABIMinor)
@@ -358,7 +368,7 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
 		descriptor.target.programming_profile != "de25-mister-shell-v1")
 		return {ErrorCode::unsupported_target, "DE25 MiSTer shell target/profile differs", "compatibility"};
-	if (descriptor.format != 2 || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
+	if ((descriptor.format != 2 && descriptor.format != 6) || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
 		descriptor.core.id.size() == 7 || !descriptor.core.system.empty() ||
 		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||
 		descriptor.abi.minor > FesMisterShellABIMinor)
@@ -395,7 +405,7 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 inline Error CheckDe25ComputerContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
-	if (descriptor.format != 2 || descriptor.core.id.empty() || !descriptor.core.system.empty() ||
+	if ((descriptor.format != 2 && descriptor.format != 6) || descriptor.core.id.empty() || !descriptor.core.system.empty() ||
 		descriptor.abi.id != FesComputerABIID || descriptor.abi.major != 1 ||
 		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3)
 		return {ErrorCode::unsupported_abi, "DE25 driver requires the exact BRAM computer contract", "compatibility"};
@@ -412,5 +422,141 @@ inline Error CheckDe25ComputerContract(const CoreDescriptor& descriptor)
 		seen |= bit;
 	}
 	return {};
+}
+// Shared Format 6 slot-vs-storage cross-check for fes.core 2.0.
+inline Error CheckCoreV2Slots(const CoreDescriptor& descriptor, bool has_rom_load,
+	bool has_removable, bool has_block)
+{
+	std::uint64_t media_units = 0;
+	std::uint64_t fw_rom_load_units = 0;
+	if (descriptor.has_media) {
+		for (const auto& slot : descriptor.media.slots) {
+			if (slot.transport == "rom-load" && !has_rom_load)
+				return {ErrorCode::unsupported_interface, "media slot rom-load requires fes.storage.rom-load", "compatibility"};
+			if (slot.transport == "removable" && !has_removable)
+				return {ErrorCode::unsupported_interface, "media slot removable requires fes.storage.removable", "compatibility"};
+			if (slot.transport == "block" && !has_block)
+				return {ErrorCode::unsupported_interface, "media slot block requires fes.storage.block", "compatibility"};
+			if (slot.target_index < 64) {
+				const std::uint64_t bit = std::uint64_t(1) << slot.target_index;
+				if ((media_units & bit) != 0)
+					return {ErrorCode::invalid_request, "duplicate fes.core media slot target_index", "compatibility"};
+				media_units |= bit;
+			}
+		}
+	}
+	if (descriptor.has_firmware) {
+		for (const auto& slot : descriptor.firmware.slots) {
+			if (slot.delivery != "rom-load") continue;
+			if (!has_rom_load)
+				return {ErrorCode::unsupported_interface, "firmware slot rom-load requires fes.storage.rom-load", "compatibility"};
+			for (const auto& file : slot.files) {
+				if (file.target_index < 64) {
+					const std::uint64_t bit = std::uint64_t(1) << file.target_index;
+					if ((media_units & bit) != 0 || (fw_rom_load_units & bit) != 0)
+						return {ErrorCode::invalid_request, "firmware rom-load target_index collides with media slot", "compatibility"};
+					fw_rom_load_units |= bit;
+				}
+			}
+		}
+	}
+	return {};
+}
+// Unified native core ABI (fes.core 2.0) on DE25 profile.
+inline Error CheckDe25CoreV2Contract(const CoreDescriptor& descriptor)
+{
+	using namespace generated;
+	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
+		descriptor.target.device != kDe25NanoProgrammingDevice ||
+		descriptor.target.programming_profile != "de25-core-v2")
+		return {ErrorCode::unsupported_target, "DE25 fes.core 2.0 target/profile differs", "compatibility"};
+	if ((descriptor.format != 2 && descriptor.format != 6) || descriptor.core.id.empty() ||
+		!descriptor.core.system.empty() || descriptor.abi.id != FesCoreABIID ||
+		descriptor.abi.major != FesCoreABIMajor || descriptor.abi.minor > FesCoreABIMinor)
+		return {ErrorCode::unsupported_abi, "DE25 fes.core 2.0 requires format 2 or 6 and fes.core 2.0 ABI", "compatibility"};
+	auto has = [&](const char* id, std::uint16_t major, std::uint16_t minor, bool required = true) {
+		for (const auto& interface : descriptor.interfaces)
+			if (interface.id == id && interface.required == required &&
+				interface.major == major && interface.minor == minor)
+				return true;
+		return false;
+	};
+	bool scanout = false, overlay = false, blitter = false, hps_ddr = false;
+	bool audio = false, host_pcm = false;
+	bool rom_load = false, removable = false, block = false;
+	bool display_plane = false, de25_scanout = false, hps_window = false;
+	for (std::size_t i = 0; i < descriptor.interfaces.size(); ++i)
+		for (std::size_t j = 0; j < i; ++j)
+			if (descriptor.interfaces[i].id == descriptor.interfaces[j].id)
+				return {ErrorCode::unsupported_interface, "duplicate fes.core 2.0 interface", "compatibility"};
+	for (const auto& iface : descriptor.interfaces) {
+		const bool exact10 = iface.major == 1 && iface.minor == 0;
+		if (iface.id == FesCoreInterfaceVideoScanoutID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.video.scanout must be required 1.0", "compatibility"};
+			scanout = true;
+		} else if (iface.id == FesCoreInterfaceVideoOverlayID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.video.overlay must be required 1.0", "compatibility"};
+			overlay = true;
+		} else if (iface.id == FesCoreInterfaceVideoBlitterID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.video.blitter must be required 1.0", "compatibility"};
+			blitter = true;
+		} else if (iface.id == FesCoreInterfaceMemoryHpsDdrID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.memory.hps-ddr must be required 1.0", "compatibility"};
+			hps_ddr = true;
+		} else if (iface.id == FesCoreInterfaceAudioPcmS16Stereo48kID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.audio.pcm-s16-stereo-48k must be required 1.0", "compatibility"};
+			audio = true;
+		} else if (iface.id == FesCoreInterfaceAudioHostPcmID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.audio.host-pcm must be required 1.0", "compatibility"};
+			host_pcm = true;
+		} else if (iface.id == FesCoreInterfaceInputGamepadID ||
+			iface.id == FesCoreInterfaceInputKeypadID ||
+			iface.id == FesCoreInterfaceInputKeyboardID ||
+			iface.id == FesCoreInterfaceInputPointerID ||
+			iface.id == FesCoreInterfacePersistStateID ||
+			iface.id == FesCoreInterfaceRtcWallClockID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.core 2.0 operational interface must be required 1.0", "compatibility"};
+		} else if (iface.id == FesCoreInterfaceStorageRomLoadID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.storage.rom-load must be required 1.0", "compatibility"};
+			rom_load = true;
+		} else if (iface.id == FesCoreInterfaceStorageRemovableID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.storage.removable must be required 1.0", "compatibility"};
+			removable = true;
+		} else if (iface.id == FesCoreInterfaceStorageBlockID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "fes.storage.block must be required 1.0", "compatibility"};
+			block = true;
+		} else if (iface.id == "fes.fabric.video.display-plane") {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "display-plane must be required 1.0", "compatibility"};
+			display_plane = true;
+		} else if (iface.id == "fes.fabric.de25-scanout") {
+			if (!iface.required || iface.major != 1 || iface.minor != 3) return {ErrorCode::unsupported_interface, "de25-scanout must be required 1.3", "compatibility"};
+			de25_scanout = true;
+		} else if (iface.id == kDe25HpsWindowInterfaceID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-hps-window must be required 1.0", "compatibility"};
+			hps_window = true;
+		} else if (iface.id == kDe25RawCaptureInterfaceID) {
+			if (iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-native capture must be optional 1.0", "compatibility"};
+		} else if (iface.required) {
+			return {ErrorCode::unsupported_interface, "required fes.core 2.0 interface is unsupported", "compatibility"};
+		}
+	}
+	if (!scanout)
+		return {ErrorCode::unsupported_interface, "fes.core 2.0 requires fes.video.scanout", "compatibility"};
+	if (overlay && (!display_plane || !de25_scanout))
+		return {ErrorCode::unsupported_interface, "fes.video.overlay requires display-plane 1.0 and de25-scanout 1.3", "compatibility"};
+	if (blitter && !overlay)
+		return {ErrorCode::unsupported_interface, "fes.video.blitter requires fes.video.overlay", "compatibility"};
+	if (host_pcm && !audio)
+		return {ErrorCode::unsupported_interface, "fes.audio.host-pcm requires fes.audio.pcm-s16-stereo-48k", "compatibility"};
+	if (hps_ddr != hps_window)
+		return {ErrorCode::unsupported_interface, "fes.memory.hps-ddr and fes.fabric.de25-hps-window must be declared together", "compatibility"};
+	if (block && !hps_ddr)
+		return {ErrorCode::unsupported_interface, "fes.storage.block requires fes.memory.hps-ddr", "compatibility"};
+	if (has(kDe25RawCaptureInterfaceID, 1, 0, false) && !hps_window)
+		return {ErrorCode::unsupported_interface, "de25-native capture requires fes.fabric.de25-hps-window", "compatibility"};
+	Error slots = CheckCoreV2Slots(descriptor, rom_load, removable, block);
+	if (!slots.ok()) return slots;
+	std::array<std::uint32_t,4> words{};
+	return De25BuildWords(descriptor.build.id, &words);
 }
 } }

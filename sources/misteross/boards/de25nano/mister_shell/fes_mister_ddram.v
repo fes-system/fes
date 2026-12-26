@@ -28,6 +28,11 @@
 // is sure to hold every beat of it: credit counts the return entries owed
 // to accepted reads until the core side takes them.
 //
+// BUSY is low in every clock that gives a word to a core that does one thing
+// at a time. MiSTer's usual ddram.sv is one: it looks at DOUT_READY only while
+// BUSY is low, so a word that came with BUSY high would be lost, and it would
+// wait for it for ever.
+//
 // flush (machine_clk, level) resets both sides. The machine side raises it
 // on every hold and keeps it until the core side has acknowledged; the core
 // side keeps BUSY high from the moment it sees it until it sees it fall, so
@@ -163,10 +168,9 @@ module fes_mister_ddram #(
     wire take_kept = take_read && one_word && quiet && same_line && line_valid[ddram_addr[1:0]];
     wire take_line = take_read && one_word && quiet && !take_kept;
     wire line_written = take_write && (write_left != 8'd0 || !one_word || same_line);
-    // Once the word asked for is out, the core waits the few clocks until the
-    // rest of its line is in, so a read that follows at once finds it.
-    wire line_ending = line_filling && !(rdata_valid && line_word == 2'd3) &&
-                       (line_word > line_asked || (rdata_valid && line_word == line_asked));
+    // After the clock that gives the word asked for, the core waits the few
+    // clocks until the rest of its line is in, so its next read finds it.
+    wire line_ending = line_filling && !(rdata_valid && line_word == 2'd3) && line_word > line_asked;
     wire line_old = line_age >= READ_AHEAD_CLOCKS[9:0];
 
     wire [RDATA_AW:0] read_entries = take_kept ? {(RDATA_AW + 1){1'b0}} :

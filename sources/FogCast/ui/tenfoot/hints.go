@@ -227,11 +227,7 @@ func (s Snapshot) headerHintWords() string {
 				if s.Session.MediaSelector {
 					label = "change media"
 				}
-				word := hardwareRoomWord(kind)
-				if s.Session.KeypadSelect && word == "SELECT" {
-					word = "GUIDE"
-				}
-				hint += "  " + word + " " + label
+				hint += "  " + hardwareRoomWord(s.Session, kind) + " " + label
 			}
 		}
 		if h := strings.TrimSpace(s.Session.InputHint); h != "" {

@@ -37,14 +37,17 @@ module fes_dreamcast_frame_export (
     logic expand555;
     logic [8:0] source_rows, output_rows, row;
     logic [7:0] row_beats, column;
-    logic [8:0] source_stride;
-    logic [7:0] destination_stride;
-    logic [22:4] source_row, source_cursor;
+    logic double_stride;
+    logic [22:4] source_cursor;
     logic [16:0] destination_cursor;
     logic [3:0] burst_length;
     logic [2:0] beat;
     logic padding, source_expired;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [127:0] burst_data[8];
+    logic wait_for_write;
+    // Two 40-bit block RAM ports cover the low 80 bits. Use three
+    // MLABs for the rest. The two slices share addresses and enables.
+    (* ramstyle = "M20K, no_rw_check" *) logic [79:0] burst_low[8];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [47:0] burst_high[8];
     logic [127:0] write_data;
 
     wire [9:0] last_source_row = fb_size[19:10];
@@ -57,34 +60,50 @@ module fes_dreamcast_frame_export (
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
     wire packed16 = !fb_depth[1] && fb_size[9:0] == 10'd319;
-    wire bgr888 = fb_depth == 2'd2 && fb_size[9:0] == 10'd479;
+    // Ready 2 Rumble Boxing alternates 960-byte lines of a 320x478 image.
+    // Keep FV24's fixed destination pitch and publish the native width.
+    wire narrow = fb_depth == 2'd2 && fb_size == {10'd241, 10'd238, 10'd239};
+    wire bgr888 = (fb_depth == 2'd2 && fb_size[9:0] == 10'd479) || narrow;
     wire bgrx8888 = fb_depth == 2'd3 && fb_size[9:0] == 10'd639;
     wire [9:0] woven_modulus = packed16 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
-    wire woven = field_mode && fb_size[29:20] == woven_modulus;
-    wire [7:0] native_beats = packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
+    wire woven = field_mode && (narrow || fb_size[29:20] == woven_modulus);
+    wire [7:0] native_beats = narrow ? 8'd60 : packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
     // Conservative bound at 240 source rows even for short fields.
     wire [23:0] linear_limit = packed16 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
     wire [23:0] field_limit = packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
-    wire [23:0] woven_limit = linear_limit + (packed16 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
+    // The full-width woven modes may start one line later. For narrow
+    // BGR888 the last active byte is at base + 238 * 1920 + 960 - 1.
+    wire [23:0] woven_limit = narrow ? 24'h790340 :
+                              packed16 ? 24'h76a500 : bgr888 ? 24'h71f780 : 24'h6d4a00;
     wire supported = fb_enable && (packed16 || bgr888 || bgrx8888) &&
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
                      fb_address[3:0] == 0 &&
                      fb_address <= (woven ? woven_limit : field_mode ? field_limit : linear_limit);
-    assign scanout_latch = !reset && !hold && state == IDLE && frame_start && supported;
-    assign window_idle = state == HELD;
-    assign capture_busy = state != IDLE;
+    assign scanout_latch = !reset && !hold && state == IDLE && !wait_for_write && frame_start && supported;
+    assign window_idle = state == HELD && !wait_for_write;
+    assign capture_busy = state != IDLE || wait_for_write;
     assign capture_drop = !reset && frame_start && !scanout_latch;
 
     wire [27:0] slot_base = CAPTURE_BASE + {9'd0, slot, 17'd0};
     wire [7:0] row_remaining = row_beats - column;
     wire [3:0] source_space = 4'd8 - {1'b0, source_cursor[6:4]};
-    wire [8:0] destination_space = 9'd256 - {1'b0, destination_cursor[7:0]};
+    // A group holds at most eight beats. Only the last eight positions
+    // in the destination page can shorten it.
+    wire [3:0] destination_space = &destination_cursor[7:3] ? 4'd8 - {1'b0, destination_cursor[2:0]} : 4'd8;
     wire [3:0] source_count = row_remaining < {4'd0, source_space} ? row_remaining[3:0] : source_space;
-    wire [3:0] group_count = destination_space < {5'd0, source_count} ? destination_space[3:0] : source_count;
+    wire [3:0] group_count = destination_space < source_count ? destination_space : source_count;
+    // At a row boundary the last accepted group completes row_beats.
+    // The source skips one more row for a woven field. The destination
+    // pitch is fixed per format. Only the 60-beat row has bit 2 set.
+    // Narrow FV24 skips 90 beats to keep the 150-beat full-width pitch.
+    wire narrow_row = row_beats[2];
+    wire [6:0] row_padding = narrow_row ? 7'd90 : {1'b0, row_beats[7:2]};
+    wire end_row = {4'd0, burst_length} == row_remaining;
+    wire [7:0] source_step = (end_row && double_stride ? row_beats : 8'd0) + {4'd0, burst_length};
+    wire [6:0] destination_step = (end_row ? row_padding : 7'd0) + {3'd0, burst_length};
     wire data_last = {1'b0, beat} + 4'd1 == burst_length;
     wire writing_pixels = operation == PIXELS;
-    wire final_group = row + 9'd1 == output_rows &&
-                       {4'd0, burst_length} == row_remaining;
+    wire final_group = row + 9'd1 == output_rows && end_row;
     wire field_ended = frame_start && (state == READ || state == PREPARE ||
                       ((state == WRITE || state == ACK || state == LOAD) &&
                        (operation == INVALIDATE || (writing_pixels && !final_group))));
@@ -93,6 +112,13 @@ module fes_dreamcast_frame_export (
     wire write_last = write_accepted && (!writing_pixels || data_last);
     wire response_expected = state == ACK || write_last;
 
+    // After the host accepts an entire pixel burst the buffer is free.
+    // Read the next group in this row while awaiting its write response.
+    // Only the confirmed response can release the next group to Avalon.
+    wire prepare_early = write_last && writing_pixels && !write_response_valid &&
+                         !source_stale && !hold && !padding &&
+                         {4'd0, burst_length} < row_remaining;
+
     assign memory_read = !reset && !hold && state == READ;
     assign memory_address = source_cursor;
     assign memory_beats_after_first = {4'd0, burst_length} - 8'd1;
@@ -100,32 +126,33 @@ module fes_dreamcast_frame_export (
     assign avm_burstcount = writing_pixels ? {4'd0, burst_length} : 8'd1;
     assign avm_byteenable = operation == COMMIT ? 16'h000f : 16'hffff;
 
+    // FV56 carries both 16-bit modes. Discard the unused high bit of
+    // RGB555 and replicate green's MSB into the extra green bit.
+    wire native_pixel = writing_pixels && !padding && !expand555;
+    wire rgb555_pixel = writing_pixels && !padding && expand555;
+    wire [127:0] capture_pixels;
+    for (genvar lane = 0; lane < 8; lane++) begin : convert_pixel
+        wire [15:0] pixel = write_data[lane*16+:16];
+        assign capture_pixels[lane*16+:16] =
+            ({16{native_pixel}} & pixel) | ({16{rgb555_pixel}} & {pixel[14:5], pixel[9], pixel[4:0]});
+    end
+
     always_comb begin
         avm_address = slot_base + COMMIT_BEAT;
-        avm_writedata = 0;
+        avm_writedata = capture_pixels;
         case (operation)
             INITIALIZE: avm_address = slot_base + COMMIT_BEAT + {26'd0, init_beat};
             PIXELS: begin
                 avm_address = slot_base + {11'd0, destination_cursor};
-                avm_writedata = padding ? 128'd0 : write_data;
             end
             SIGNATURE: begin
                 avm_address = slot_base + SIGNATURE_BEAT;
                 avm_writedata[31:0] = format_magic;
             end
-            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, 16'd640};
+            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, narrow_row ? 16'd320 : 16'd640};
             COMMIT: avm_writedata[31:0] = sequence_number;
             default: begin end
         endcase
-    end
-
-    // FV56 carries both 16-bit modes. Discard the unused high bit of
-    // RGB555 and replicate green's MSB into the extra green bit.
-    wire [127:0] capture_pixels;
-    for (genvar lane = 0; lane < 8; lane++) begin : convert_pixel
-        wire [15:0] pixel = memory_pixels[lane*16+:16];
-        assign capture_pixels[lane*16+:16] = expand555 ?
-            {pixel[14:5], pixel[9], pixel[4:0]} : pixel;
     end
 
     // The Bank B video reader returns a burst without backpressure. Buffer
@@ -133,16 +160,21 @@ module fes_dreamcast_frame_export (
     wire buffer_read = state == LOAD || (writing_pixels && write_accepted && !data_last);
     wire [2:0] buffer_address = state == LOAD ? 3'd0 : beat + 3'd1;
     always_ff @(posedge clk) begin
-        if (memory_read && memory_ready && !memory_fault)
-            burst_data[beat] <= capture_pixels;
-        if (buffer_read)
-            write_data <= burst_data[buffer_address];
+        if (memory_read && memory_ready && !memory_fault) begin
+            burst_low[beat] <= memory_pixels[79:0];
+            burst_high[beat] <= memory_pixels[127:80];
+        end
+        if (buffer_read) begin
+            write_data[79:0] <= burst_low[buffer_address];
+            write_data[127:80] <= burst_high[buffer_address];
+        end
     end
 
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= HELD;
             operation <= INITIALIZE;
+            wait_for_write <= 0;
             slot <= 0;
             init_beat <= 0;
             sequence_number <= 1;
@@ -152,7 +184,7 @@ module fes_dreamcast_frame_export (
             capture_fault <= 0;
             if (field_ended) source_expired <= 1;
             case (state)
-                HELD: if (!hold) begin
+                HELD: if (!hold && !wait_for_write) begin
                     operation <= INITIALIZE;
                     slot <= 0;
                     init_beat <= 0;
@@ -166,9 +198,7 @@ module fes_dreamcast_frame_export (
                     source_rows <= last_source_row[8:0] + 9'd1;
                     output_rows <= field_mode ? 9'd240 : 9'd480;
                     row_beats <= native_beats;
-                    source_stride <= woven ? {native_beats, 1'b0} : {1'b0, native_beats};
-                    destination_stride <= packed16 ? 8'd100 : bgr888 ? 8'd150 : 8'd200;
-                    source_row <= fb_address[22:4];
+                    double_stride <= woven;
                     source_cursor <= fb_address[22:4];
                     destination_cursor <= 0;
                     row <= 0;
@@ -192,7 +222,8 @@ module fes_dreamcast_frame_export (
                         state <= source_stale ? IDLE : LOAD;
                     end else beat <= beat + 3'd1;
                 end
-                LOAD: state <= WRITE;
+                LOAD: if (!wait_for_write || write_response_valid)
+                    state <= wait_for_write && source_stale ? IDLE : WRITE;
                 WRITE: if (write_accepted) begin
                     if (write_last) state <= ACK;
                     else beat <= beat + 3'd1;
@@ -202,6 +233,21 @@ module fes_dreamcast_frame_export (
 
             if (hold && state != WRITE && state != ACK)
                 state <= HELD;
+
+            if (prepare_early) begin
+                column <= column + {4'd0, burst_length};
+                source_cursor <= source_cursor + {11'd0, source_step};
+                destination_cursor <= destination_cursor + {10'd0, destination_step};
+                wait_for_write <= 1;
+                state <= PREPARE;
+            end
+            if (wait_for_write && write_response_valid) begin
+                wait_for_write <= 0;
+                if (write_response_error) begin
+                    capture_fault <= 1;
+                    state <= hold || state == HELD ? HELD : IDLE;
+                end
+            end
 
             // The slot sequence is cleared before reuse and committed only
             // after every pixel and metadata burst has completed successfully.
@@ -232,23 +278,21 @@ module fes_dreamcast_frame_export (
                         PIXELS: if (source_stale) begin
                             state <= IDLE;
                         end else begin
-                            if ({4'd0, burst_length} == row_remaining) begin
+                            if (end_row) begin
                                 if (row + 9'd1 == output_rows) begin
                                     operation <= SIGNATURE;
                                     state <= WRITE;
                                 end else begin
                                     row <= row + 9'd1;
                                     column <= 0;
-                                    source_row <= source_row + {10'd0, source_stride};
-                                    source_cursor <= source_row + {10'd0, source_stride};
-                                    destination_cursor <= destination_cursor +
-                                                          {9'd0, destination_stride - column};
+                                    source_cursor <= source_cursor + {11'd0, source_step};
+                                    destination_cursor <= destination_cursor + {10'd0, destination_step};
                                     state <= PREPARE;
                                 end
                             end else begin
                                 column <= column + {4'd0, burst_length};
-                                source_cursor <= source_cursor + {15'd0, burst_length};
-                                destination_cursor <= destination_cursor + {13'd0, burst_length};
+                                source_cursor <= source_cursor + {11'd0, source_step};
+                                destination_cursor <= destination_cursor + {10'd0, destination_step};
                                 state <= PREPARE;
                             end
                         end
@@ -271,4 +315,14 @@ module fes_dreamcast_frame_export (
             end
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write |-> operation == PIXELS && !avm_write && !window_idle &&
+                          !scanout_latch && !(state inside {WRITE, ACK}));
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write && !write_response_valid |=> wait_for_write);
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write && write_response_valid && write_response_error
+        |=> capture_fault && !wait_for_write && !avm_write);
+`endif
 endmodule

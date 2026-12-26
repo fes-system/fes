@@ -119,7 +119,7 @@ drive, saved before Eject and at Stop. It uses the same namespace,
 publication and field order as the ST record. Its magic is `FES386F1`, its
 layout ID is the 22 bytes `fes.pc386-floppy.image`, and its payload is the
 whole image, 163,840..2,949,120 bytes in one of the formats the
-[PC floppy](computer-io.md#pc-floppy) admits; the total is payload + 170
+[PC floppy](computer-io.md#pc-floppy) admits, an ADF among them; the total is payload + 170
 bytes. A machine that declares `fes.media.pc-floppy` expects this layout,
 whatever its core ID; any other saved layout in the namespace is refused.
 

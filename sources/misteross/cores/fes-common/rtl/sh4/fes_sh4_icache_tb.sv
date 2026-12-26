@@ -1,7 +1,8 @@
 // Exercise cache lookup and cancellation independently of the CPU pipeline.
 module fes_sh4_icache_tb(input logic clk, output logic done);
     logic reset = 1, flush = 0, lookup = 0, consume = 0;
-    logic invalidate = 0;
+    logic invalidate = 0, branch_lookup = 0, sequential_pc = 0;
+    logic [12:1] branch_target = 0;
     logic read_ready = 0, response_valid = 0;
     logic instruction_valid, read_valid, read_line, response_last = 1;
     logic cacheable = 1;
@@ -18,7 +19,8 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
         .clk, .reset, .flush, .refill_flush(flush), .invalidate, .invalidate_index(8'hf0),
-        .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume,
+        .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume, .sequential_pc,
+        .branch_lookup, .branch_redirect(!sequential_pc && consume && cacheable), .branch_target,
         .read_valid, .read_line, .read_addr, .read_ready, .response_valid, .response_last, .response_data
     );
 
@@ -123,6 +125,77 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
             else $fatal(1, "Newer invalidation lost to pending refill validity");
         next_lookup(2);
         check_hit(16'hcafe);
+
+        // A tag probe for a not-taken branch must leave both the
+        // old successor and the next sequential word available.
+        sequential_pc = 1;
+        branch_lookup = 1;
+        branch_target = 12'hf02;
+        @(negedge clk);
+        assert (instruction_valid && instruction == 16'hcafe && !read_valid);
+        next_lookup(4);
+        assert (instruction_valid && instruction == 16'h0301 && !read_valid);
+        branch_lookup = 0;
+        next_lookup(6);
+        assert (instruction_valid && instruction == 16'hcafe && !read_valid);
+        next_lookup(8);
+        assert (instruction_valid && instruction == 16'h0302 && !read_valid);
+        sequential_pc = 0;
+        next_lookup(2);
+        check_hit(16'hcafe);
+
+        // A held branch target may read both arrays without advancing
+        // the presented instruction, requesting memory or taking a tag.
+        branch_lookup = 1;
+        branch_target = 12'h603;
+        repeat (3) begin
+            @(negedge clk);
+            assert (instruction_valid && instruction == 16'hcafe && !read_valid)
+                else $fatal(1, "Unaccepted branch changed the current opcode");
+        end
+        // Use the accepted target, independent of the speculative one.
+        branch_target = 12'hf02;
+        consume = 1;
+        @(negedge clk);
+        assert (!instruction_valid && !read_valid);
+        lookup_pc = 32'h1e04;
+        consume = 0;
+        branch_lookup = 0;
+        @(negedge clk);
+        assert (instruction_valid && instruction == 16'h0601 && !read_valid)
+            else $fatal(1, "Target lookup missed the second word");
+
+        // A late cancellation of an early lookup cannot publish its hit.
+        branch_lookup = 1;
+        branch_target = 12'hf01;
+        consume = 1;
+        @(negedge clk);
+        consume = 0;
+        lookup_pc = 32'h1e02;
+        branch_lookup = 0;
+        flush = 1;
+        invalidate = 1;
+        @(negedge clk);
+        assert (!instruction_valid && !read_valid);
+        invalidate = 0;
+        flush = 0;
+        fill_line(32'h1e00, 32'hc001_0700);
+        assert (instruction_valid && instruction == 16'hc001)
+            else $fatal(1, "Canceled branch survived invalidation");
+
+        // The last refill beat still owns the tag write. Retry normally.
+        branch_target = 12'h001;
+        branch_lookup = 1;
+        consume = 1;
+        @(negedge clk);
+        consume = 0;
+        lookup_pc = 2;
+        branch_lookup = 0;
+        @(negedge clk);
+        assert (!instruction_valid && !read_valid);
+        @(negedge clk);
+        assert (instruction_valid && instruction == 16'hcafe && !read_valid)
+            else $fatal(1, "Branch after pending tag update lost its target");
 
         // A flush wins over the hit even though CHECK samples its candidate.
         next_lookup(0);

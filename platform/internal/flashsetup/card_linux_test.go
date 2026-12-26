@@ -109,3 +109,18 @@ func TestBlink(t *testing.T) {
 		t.Fatal(seen)
 	}
 }
+
+func TestStartedFPGAFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "status")
+	if StartedFPGAFirst(path) {
+		t.Error("without a status")
+	}
+	for status, want := range map[string]bool{"disabled\x00": true, "okay\x00": false, "": false} {
+		if err := os.WriteFile(path, []byte(status), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if StartedFPGAFirst(path) != want {
+			t.Errorf("%q: want %v", status, want)
+		}
+	}
+}

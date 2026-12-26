@@ -22,6 +22,11 @@ namespace {
 
 constexpr std::uint64_t kMaxCdImageBytes = 900ull << 20;
 
+// How far READ CD reads ahead of a sequential reader: four more commands of the
+// same size, up to four seconds of disc at single speed.
+constexpr std::uint32_t kReadAheadCommands = 4;
+constexpr std::uint32_t kReadAheadMaxSectors = 300;
+
 inline std::uint16_t ReadLe16(const std::uint8_t* p)
 {
 	return static_cast<std::uint16_t>(p[0] | (std::uint16_t(p[1]) << 8));
@@ -211,8 +216,64 @@ AtapiCdDisc::AtapiCdDisc(std::vector<BackingFile> files, std::vector<AtapiCdTrac
 {
 }
 
+AtapiCdReadAhead::AtapiCdReadAhead(std::function<void(std::uint32_t lba)> read)
+	: read_(std::move(read)), thread_(&AtapiCdReadAhead::ReadLoop, this)
+{
+}
+
+AtapiCdReadAhead::~AtapiCdReadAhead()
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		stop_ = true;
+	}
+	cv_.notify_all();
+	thread_.join();
+}
+
+void AtapiCdReadAhead::Want(std::uint32_t begin, std::uint32_t end)
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (next_ < begin || next_ > end) next_ = begin;
+		end_ = end;
+	}
+	cv_.notify_all();
+}
+
+std::uint64_t AtapiCdReadAhead::TakeSlowest(std::uint32_t* lba)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	const std::uint64_t us = slowest_us_;
+	*lba = slowest_lba_;
+	slowest_us_ = 0;
+	return us;
+}
+
+void AtapiCdReadAhead::ReadLoop()
+{
+	std::unique_lock<std::mutex> lock(mutex_);
+	for (;;) {
+		cv_.wait(lock, [this]() { return stop_ || next_ < end_; });
+		if (stop_) return;
+		const std::uint32_t lba = next_++;
+		lock.unlock();
+		const auto start = std::chrono::steady_clock::now();
+		read_(lba);
+		const auto us = static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - start).count());
+		lock.lock();
+		if (us > slowest_us_) {
+			slowest_us_ = us;
+			slowest_lba_ = lba;
+		}
+	}
+}
+
 AtapiCdDisc::~AtapiCdDisc()
 {
+	read_ahead_.reset(); // Its thread reads files_.
 	for (const BackingFile& f : files_) {
 		if (f.fd >= 0) close(f.fd);
 	}
@@ -503,7 +564,7 @@ bool AtapiCdDisc::OpenCue(const std::string& cue_path, std::unique_ptr<AtapiCdDi
 				tr.control = 0x14;
 				tr.sector_size = 2048;
 				tr.user_offset = 0;
-			} else if (mode == "MODE2/2352") {
+			} else if (mode == "MODE2/2352" || mode == "CDI/2352") {  // CD-i: raw Mode 2
 				tr.control = 0x14;
 				tr.sector_size = 2352;
 				tr.user_offset = 24;
@@ -730,11 +791,27 @@ bool AtapiCdDisc::ReadRaw2352(std::uint32_t lba, std::uint8_t* out2352) const
 	return ReadUser2048(lba, out2352 + 16);
 }
 
+void AtapiCdDisc::ReadAhead(std::uint32_t begin, std::uint32_t end)
+{
+	end = std::min(end, total_sectors_);
+	if (begin >= end) return;
+	if (std::none_of(files_.begin(), files_.end(),
+		[](const BackingFile& f) { return f.fd >= 0; })) return;
+	if (!read_ahead_) {
+		read_ahead_.reset(new AtapiCdReadAhead([this](std::uint32_t lba) {
+			std::uint8_t raw[generated::FesPc386AtapiCdRawSectorBytes];
+			(void)ReadRaw2352(lba, raw); // A failure is reported by the command's own read.
+		}));
+	}
+	read_ahead_->Want(begin, end);
+}
+
 AtapiCdDevice::AtapiCdDevice() = default;
 
 void AtapiCdDevice::InsertDisc(std::unique_ptr<AtapiCdDisc> disc)
 {
 	disc_ = std::move(disc);
+	read_cd_next_lba_ = 0;
 	tray_open_ = false;
 	current_lba_ = 0;
 	audio_start_lba_ = 0;
@@ -1167,6 +1244,12 @@ AtapiCdCommandResult AtapiCdDevice::HandleReadCd(const std::uint8_t cdb[12], std
 		else if (error_field == 2) out.insert(out.end(), 296, 0);
 	}
 	current_lba_ = lba + count - 1;
+	const std::uint32_t next = lba + count;
+	if (lba == read_cd_next_lba_) {
+		disc_->ReadAhead(next, next + std::min(kReadAheadMaxSectors,
+			std::min(count, kReadAheadMaxSectors) * kReadAheadCommands));
+	}
+	read_cd_next_lba_ = next;
 	return GoodDataIn(std::move(out));
 }
 

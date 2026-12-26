@@ -146,6 +146,23 @@ module fes_holly_ta_float_tb;
         strip_ready = 0;
     endtask
 
+    task automatic group_length();
+        init_list(0);
+        // Select six triangles, then start a new list with Group_En clear.
+        packet('{32'h848c000a, 32'hc2800000, 32'h9491a476, 32'h4006a800, 0, 0, 0, 0});
+        packet('{default:0});
+        for (int pass = 0; pass < 2; pass++) begin
+            // A TA reset, unlike a new list, restores the one-triangle limit.
+            init_list(pass == 0);
+            packet('{32'h8400000a, 32'hc2800000, 32'h9491a476, 32'h4006a800, 0, 0, 0, 0});
+            for (int j = 0; j < (pass == 0 ? 8 : 3); j++) begin
+                packet('{32'he0000000, X, Y, Z, U, V, 0, 0});
+                assert (strip_valid == (j == (pass == 0 ? 7 : 2)))
+                    else $fatal(1,"group length pass %0d vertex %0d", pass, j);
+            end
+        end
+    endtask
+
     task automatic reuse_face();
         init_list(1);
         // Flat intensity with offset has a second header. An intervening
@@ -210,10 +227,29 @@ module fes_holly_ta_float_tb;
         assert (fault && !strip_valid);
         init_list(1);
         expect_fault = 0;
+        // StrideSel is invalid on twiddled direct-color textures.
+        packet('{32'h808c000a, ISP, 32'h208000f8, 32'h0a000020, 0, 0, 0, 0});
+        expect_fault = 1;
+        packet('{32'he0000000, X, Y, Z, 0, 0, '1, 0});
+        assert (fault && !strip_valid);
+        init_list(1);
+        expect_fault = 0;
         // With a mip chain the two trilinear passes still require LOD blending.
         for (int mode = 2; mode <= 3; mode++) begin
             init_list(1);
             packet('{32'h828e0028, ISP, 32'h941001ed | (mode << 13), 32'h88036000, Z, Z, Z, Z});
+            expect_fault = 1;
+            packet('{32'he0000000, X, Y, Z, 0, 0, Z, 0});
+            assert (fault && !strip_valid);
+            init_list(1);
+            expect_fault = 0;
+        end
+        // SRCALPHA/DSTALPHA can only reuse ONE/DSTALPHA if texture
+        // alpha is ignored. Reject real texture alpha on both lists.
+        for (int list = 0; list <= 2; list += 2) begin
+            init_list(1);
+            packet('{list == 0 ? 32'h808c000a : 32'h828c000a, ISP,
+                     list == 0 ? 32'h94800440 : 32'h9801a476, TCW, 0, 0, 0, 0});
             expect_fault = 1;
             packet('{32'he0000000, X, Y, Z, 0, 0, Z, 0});
             assert (fault && !strip_valid);
@@ -229,8 +265,15 @@ module fes_holly_ta_float_tb;
         assert (fault && !strip_valid);
         init_list(1);
         expect_fault = 0;
+        // Ready 2 Rumble Boxing. Keep the polygon for autosorted tiles.
+        init_list(1);
+        packet('{32'h828c000a,32'h06800000,32'h949024ed,32'h04059e40,0,0,0,0});
+        for (int j = 0; j < 3; j++)
+            packet('{j == 2 ? 32'hf0000000 : 32'he0000000, X,Y,Z,U,V,32'hfe686868,0});
+        assert (strip_valid && strip_size == 3 && textured && isp[31:29] == 0);
         short_strips();
         reuse_face();
+        group_length();
         $display("Holly split float TA UV32/UV16, face colour reuse and reset PASS");
         $finish;
     end

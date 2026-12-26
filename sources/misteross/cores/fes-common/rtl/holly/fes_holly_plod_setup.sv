@@ -61,22 +61,21 @@ module fes_holly_plod_setup (
     wire signed [11:0] scan_uv_q10 = 12'((19'(scan_uv)+19'sd8)>>>4);
     wire scan_uv_ok=scan_uv<18'sd32752 && scan_uv>=-18'sd32768;
     wire [31:0] scan_q = q[vertex];
-    wire [5:0] etop=top({10'b0,edge_bits}), qtop=top({6'b0,q_bits});
+    wire [5:0] etop=top({10'b0,edge_bits[27:17],17'b0}), qtop=top({6'b0,q_bits[31:14],14'b0});
     function automatic logic [5:0] area_top(input logic [46:0] value);
         logic [5:0] result;
         result=0;
         for(int i=1;i<47;i++) if(value[i]) result=6'(i);
         return result;
     endfunction
-    wire [5:0] atop=area_top(area);
+    wire [5:0] atop=area_top({area[46:9],9'b100000000});
     wire [4:0] e0=etop>16?5'(etop-16):0;
     wire [4:0] q0=qtop>13?5'(qtop-13):0;
     // The leading bit is always placed at 16 for the existing RCP state.
-    // Wide XY uses Q18.8 instead of Q12.14, so area and edges both
-    // change units by 64. The area launch threshold uses those units.
+    // Wide XY uses Q20.6 instead of Q12.14, so area and edges both
+    // change units by 256. The area launch threshold uses those units.
     wire signed [5:0] a0=$signed(atop)-6'sd16;
-    wire [16:0] area_right=17'(area>>a0[4:0]);
-    wire [16:0] area_left=17'(area)<<5'(-a0);
+    wire [16:0] area_head=17'({area,16'b0} >> atop);
     // Spend one additional edge on each use of the shared shifter.
     // 39 bits keep negative sign and the original positive half rounding.
     // DOT max is three signed 18x18 products, below 2^36.
@@ -89,10 +88,13 @@ module fes_holly_plod_setup (
                              state==SCALE_ROUND ? 6'(sd) : sp;
     // Append a guard bit before arithmetic shift. Adding that guard bit
     // after the shift is identical to adding a positive half before it.
-    wire signed [38:0] round_guard = $signed({round_in,1'b0})>>>round_shift;
-    logic signed [37:0] rounded;
+    // Every consumer uses at most the low 18 bits. For publication
+    // the common component exponent leaves a magnitude at most 2048,
+    // including the final round, before clamping to 12 bits.
+    wire signed [18:0] round_guard = 19'($signed({round_in,1'b0})>>>round_shift);
+    logic signed [17:0] rounded;
     always_ff @(posedge clk) if(state==EDGE || round_q || state==SCALE_ROUND || state==PUB_ROUND) begin
-        rounded<=$signed(round_guard[38:1])+$signed({37'd0,round_guard[0]});
+        rounded<=$signed(round_guard[18:1])+$signed({17'd0,round_guard[0]});
 `ifdef VERILATOR
         if(!reset&&!clear) assert(round_shift<=25);
 `endif
@@ -114,7 +116,7 @@ module fes_holly_plod_setup (
         q_pending |-> state==EDGE && 15'(rounded)==expected_q);
 `endif
     wire signed [11:0] coefficient = rounded>2047 ? 12'sd2047 : rounded< -2048 ? -12'sd2048 : 12'(rounded);
-    wire [5:0] late_top=top(late_bits);
+    wire [5:0] late_top=top({late_bits[37:11],11'b0});
     wire [5:0] sp=late_top>10?late_top-6'd10:0;
     wire signed [8:0] exponent_calc=9'(sp)-9'sd32-9'(sa)+
          $signed({4'b0,sd})+$signed({4'b0,se})+$signed({4'b0,sq});
@@ -195,10 +197,8 @@ module fes_holly_plod_setup (
                 late_bits <= late_bits | late_abs;
         end
     end
-    wire [18:0] rtrial={remainder,1'b0};
-    wire qbit=rtrial>=19'(mant_area);
-    // The first eight steps consume two exact restoring quotient bits;
-    // the ninth uses the original one-bit expression for the odd tail.
+    // The odd last step consumes just the first of each quotient
+    // pair. Its final remainder is dead until the next division.
     wire [19:0] rtrial_pair={remainder,2'b00};
     wire pair_hi=rtrial_pair >= {2'b0,mant_area,1'b0};
     wire pair_lo=pair_hi ? rtrial_pair>=20'(thrice_area) : rtrial_pair>=20'(mant_area);
@@ -241,7 +241,7 @@ module fes_holly_plod_setup (
             IDLE:if(start) begin
                 valid<=0;
                 extended_area<=wide_domain || wide_xy || (|area[46:28]);
-                if(!area[46] && area >= (wide_xy ? 47'd1024 : 47'd65536)) begin
+                if(!area[46] && area >= (wide_xy ? 47'd256 : 47'd65536)) begin
                     edge_bits<=0; q_bits<=0; allow<=1;
                     vertex<=0; scan_y<=0; state<=SCAN;
                 end
@@ -261,7 +261,7 @@ module fes_holly_plod_setup (
                 end else vertex<=vertex+1'b1;
             end
             NORMALIZE:begin
-                se<=e0;sq<=q0;sa<=a0;mant_area<=a0[5] ? area_left : area_right;
+                se<=e0;sq<=q0;sa<=a0;mant_area<=area_head;
                 state<=allow ? EDGE : IDLE;
             end
             EDGE:state<=EDGE_STORE;
@@ -295,8 +295,7 @@ module fes_holly_plod_setup (
             end
             RCP:begin
                 if(recip_iteration==8)begin
-                    remainder<=18'(qbit?rtrial-19'(mant_area):rtrial);
-                    recip<={recip[16:0],qbit};
+                    recip<={recip[16:0],pair_hi};
                     component<=0;state<=SCALE_READ;
                 end else begin
                     remainder<=18'(rtrial_pair-pair_subtract);

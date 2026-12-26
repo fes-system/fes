@@ -47,13 +47,7 @@ type fesData3SelectionFile struct {
 var de25CoreTitles = map[string]string{
 	protocol.DreamcastCore: "Dreamcast",
 	"fes.zx81":           "ZX81",
-	"fes.zx80":           "ZX80",
-	"fes.ts1000":         "Timex Sinclair 1000",
-	"fes.ts1500":         "Timex Sinclair 1500",
 	"fes.spectrum":       "ZX Spectrum",
-	"fes.spectrum128":    "ZX Spectrum 128",
-	"fes.spectrum-plus3": "ZX Spectrum +3",
-	"fes.pentagon":       "Pentagon 128",
 	"fes.atari-st":       "Atari ST",
 	"fes.c64":            "Commodore 64",
 	"fes.pcxt-dos":       "PC/XT",
@@ -240,58 +234,15 @@ var fesData3SystemScans = []fesData3SystemScan{
 	},
 	{
 		system: "zx81",
-		dirs:   []string{FESData3GamesRoot + "/zx81"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "zx80",
-		dirs:   []string{FESData3GamesRoot + "/zx80"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "ts1000",
-		dirs:   []string{FESData3GamesRoot + "/ts1000"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "ts1500",
-		dirs:   []string{FESData3GamesRoot + "/ts1500"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+		dirs:   []string{FESData3GamesRoot + "/zx81", FESData3GamesRoot + "/zx80", FESData3GamesRoot + "/ts1000", FESData3GamesRoot + "/ts1500"},
+		rules: []fesData3MediaRule{
+			{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".o", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape},
+		},
 	},
 	{
 		system: "spectrum",
-		dirs:   []string{FESData3GamesRoot + "/spectrum"},
-		rules: []fesData3MediaRule{
-			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
-		},
-	},
-	{
-		system: "spectrum128",
-		dirs:   []string{FESData3GamesRoot + "/spectrum128"},
-		rules: []fesData3MediaRule{
-			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
-		},
-	},
-	{
-		system: "spectrum-plus3",
-		dirs:   []string{FESData3GamesRoot + "/spectrum-plus3"},
-		rules: []fesData3MediaRule{
-			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
-			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
-			{ext: ".dsk", format: packagestore.SpectrumDiskFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumDiskBytes, slot: fesMediaSlotTape},
-		},
-	},
-	{
-		system: "pentagon",
-		dirs:   []string{FESData3GamesRoot + "/pentagon"},
+		dirs:   []string{FESData3GamesRoot + "/spectrum", FESData3GamesRoot + "/spectrum128", FESData3GamesRoot + "/spectrum-plus3", FESData3GamesRoot + "/pentagon"},
 		rules: []fesData3MediaRule{
 			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
 			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},

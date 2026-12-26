@@ -12,7 +12,8 @@ import (
 )
 
 // A root Home room retired for missing its time budget (rooms.ErrBudget) is
-// reopened as a fresh instance after a backoff. On the kit this happens when
+// reopened as a fresh instance after a backoff. The open first-run setup
+// step takes Home's place until setup ends, so it gets the same policy. On the kit this happens when
 // the Lua thread waits for a CPU during the boot burst; the checks themselves
 // are unchanged, the launcher only gives Home another go once the burst has
 // passed. A budget failure in the initial installed-Home trial is retained as
@@ -78,13 +79,20 @@ func (a *App) rootHomeLocked() bool {
 	return id == strings.TrimSpace(a.homeRoom) || builtinHomeRoom(id)
 }
 
+// recoverableRootLocked reports that the open room is one the launcher
+// reopens by itself after a budget failure: the root Home, or the open
+// first-run setup step at the root.
+func (a *App) recoverableRootLocked() bool {
+	return a.rootHomeLocked() || (a.setupRoomOpenLocked() && !a.roomDuringPlay && len(a.roomStack) == 0)
+}
+
 // failedRootHomeLocked reports that the root Home room has failed.
 func (a *App) failedRootHomeLocked() bool {
 	return a.rootHomeLocked() && a.room.Err() != nil
 }
 
 // homeRetryPendingLocked is the 1-based automatic reopen waiting for the open
-// failed root Home, or 0.
+// failed root Home or setup step, or 0.
 func (a *App) homeRetryPendingLocked() int {
 	r := &a.homeRecovery
 	if r.due.IsZero() || r.failed == nil || r.failed != a.room {
@@ -94,9 +102,10 @@ func (a *App) homeRetryPendingLocked() int {
 }
 
 // noteHomeHealthyLocked runs after a successful step. A root Home instance
-// that has stayed up for homeHealthyReset returns the automatic reopens.
+// (or setup step) that has stayed up for homeHealthyReset returns the
+// automatic reopens.
 func (a *App) noteHomeHealthyLocked(now time.Time) {
-	if !a.rootHomeLocked() {
+	if !a.recoverableRootLocked() {
 		return
 	}
 	r := &a.homeRecovery
@@ -111,11 +120,11 @@ func (a *App) noteHomeHealthyLocked(now time.Time) {
 }
 
 // recoverHomeLocked runs on each tick while the open room has failed. It
-// schedules and performs the automatic reopen of a root Home that failed on
-// its time budget.
+// schedules and performs the automatic reopen of a root Home or setup step
+// that failed on its time budget.
 func (a *App) recoverHomeLocked(now time.Time) {
 	r := &a.homeRecovery
-	if !a.failedRootHomeLocked() {
+	if !a.recoverableRootLocked() || a.room.Err() == nil {
 		r.due = time.Time{}
 		return
 	}
@@ -131,7 +140,7 @@ func (a *App) recoverHomeLocked(now time.Time) {
 			// A script error fails the same way every time.
 			return
 		case r.reopens >= homeAutoReopenMax:
-			fmt.Fprintf(os.Stderr, "tenfoot: home room %s failed again; %d automatic reopens used, staying failed: %v\n", inst.ID(), homeAutoReopenMax, err)
+			fmt.Fprintf(os.Stderr, "tenfoot: room %s failed again; %d automatic reopens used, staying failed: %v\n", inst.ID(), homeAutoReopenMax, err)
 			return
 		}
 		r.due = now.Add(homeReopenBackoff[r.reopens])
@@ -145,8 +154,18 @@ func (a *App) recoverHomeLocked(now time.Time) {
 	if a.settingsOpen {
 		return
 	}
+	// A setup step reopens only once no session holds the screen; a core
+	// being stopped still is one.
+	setup := a.setupRoomOpenLocked()
+	if setup && a.setupSessionBusyLocked() {
+		return
+	}
 	r.due = time.Time{}
 	a.noteHomeReopenLocked(inst)
+	if setup {
+		a.reopenSetupStepLocked()
+		return
+	}
 	a.reopenHomeLocked()
 }
 
@@ -154,7 +173,7 @@ func (a *App) noteHomeReopenLocked(inst *rooms.Instance) {
 	r := &a.homeRecovery
 	r.reopens++
 	err := inst.Err()
-	fmt.Fprintf(os.Stderr, "tenfoot: reopening home room %s (automatic reopen %d of %d) after budget failure: %v\n", inst.ID(), r.reopens, homeAutoReopenMax, err)
+	fmt.Fprintf(os.Stderr, "tenfoot: reopening room %s (automatic reopen %d of %d) after budget failure: %v\n", inst.ID(), r.reopens, homeAutoReopenMax, err)
 	a.postUIEventLocked("ui.home_room_reopen", map[string]string{
 		"room":    inst.ID(),
 		"attempt": strconv.Itoa(r.reopens),
@@ -184,4 +203,28 @@ func (a *App) reopenHomeLocked() {
 	}
 	a.closeRoomLocked()
 	a.status = "Home could not open."
+}
+
+// reopenSetupStepLocked replaces the failed open setup step with a fresh
+// instance of the same pack revision. Like reopenHomeLocked it is not an
+// update: no trial, rollback or move to another step. When the pack changed
+// under the failed room, the step opens the usual way.
+func (a *App) reopenSetupStepLocked() {
+	inst := a.room
+	pack, ok := a.roomsIndex.Find(inst.ID())
+	if !ok || !pack.Valid() || pack.Revision != inst.Revision() {
+		a.openSetupStepLocked(a.setup.step)
+		return
+	}
+	fresh, err := a.newRoomInstanceLocked(pack, "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tenfoot: setup room %s reopen failed: %v\n", pack.ID, err)
+		return
+	}
+	a.closeFirmwareCardLocked()
+	a.closeRoomOverlaysLocked()
+	inst.Discard()
+	a.roomWaitAck = false
+	a.roomFrame = rooms.Frame{}
+	a.loadRoomLocked(fresh)
 }

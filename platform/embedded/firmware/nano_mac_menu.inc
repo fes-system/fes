@@ -285,10 +285,19 @@ static int menu_acquire(void *p,const struct fes_nano_mac_binding *b)
         if(!standard_mac_enroll())return -1;
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
         menu_mac.generation++;menu_mac.menu_generation=mac_window.generation;menu_mac.phase=MENU_MAPPING;
-        if(!menu_pr_shell_set_ste1(2U,(uint16_t)(2U+menu_mac.generation),0))return -1;
+        if(!menu_pr_shell_set_ste1(2U,(uint16_t)(2U+menu_mac.generation),0)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=set_ste1 gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
         menu_mac.phase=MENU_PHY;
-        if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards) ||
-           fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation))return -1;
+        if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=phy_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
+        if(fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=channel_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
         menu_mac.phase=MENU_READY;
         NOTICE("FES_NANO_MENU_MAC_ACQUIRE menu=%llu grant=%llu vmid=%u cursor=%u frame=%u\n",
             (unsigned long long)menu_mac.menu_generation,(unsigned long long)menu_mac.generation,
@@ -306,10 +315,19 @@ static int menu_acquire(void *p,const struct fes_nano_mac_binding *b)
         struct mac_transaction t=menu_view(1);
         if(!mac_window_frame(&t,&seq) || seq<mac_window.displayed)return -1;
         menu_mac.generation++;menu_mac.menu_generation=mac_window.generation;menu_mac.phase=MENU_MAPPING;
-        if(!menu_pr_shell_set_ste1(2U,(uint16_t)(2U+menu_mac.generation),0))return -1;
+        if(!menu_pr_shell_set_ste1(2U,(uint16_t)(2U+menu_mac.generation),0)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=set_ste1 gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
         menu_mac.phase=MENU_PHY;
-        if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards) ||
-           fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation))return -1;
+        if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=phy_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
+        if(fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation)){
+            NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=channel_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+            return -1;
+        }
         menu_mac.phase=MENU_READY;
         NOTICE("FES_NANO_MENU_MAC_ACQUIRE menu=%llu grant=%llu vmid=%u cursor=%u frame=%u\n",
             (unsigned long long)menu_mac.menu_generation,(unsigned long long)menu_mac.generation,
@@ -325,10 +343,19 @@ static int menu_acquire(void *p,const struct fes_nano_mac_binding *b)
         if(!mac_window_frame(&t,&seq) || seq<mac_window.displayed)return -1;
     }
     menu_mac.generation++;menu_mac.menu_generation=mac_window.generation;menu_mac.phase=MENU_MAPPING;
-    if(!menu_open_domain())return -1;
+    if(!menu_open_domain()){
+        NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=open_domain gen=%llu\n",(unsigned long long)menu_mac.generation);
+        return -1;
+    }
     menu_mac.phase=MENU_PHY;
-    if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards) ||
-       fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation))return -1;
+    if(fes_nano_mac_phy_prepare(&menu_mac.phy,&phy_guards)){
+        NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=phy_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+        return -1;
+    }
+    if(fes_nano_mac_channel_prepare(&menu_mac.channel,&channel_guards,menu_mac.generation)){
+        NOTICE("FES_NANO_MENU_MAC_ACQUIRE_FAIL step=channel_prepare gen=%llu\n",(unsigned long long)menu_mac.generation);
+        return -1;
+    }
     menu_mac.phase=MENU_READY;
     NOTICE("FES_NANO_MENU_MAC_ACQUIRE menu=%llu grant=%llu vmid=%u cursor=%u frame=%u\n",
         (unsigned long long)menu_mac.menu_generation,(unsigned long long)menu_mac.generation,

@@ -1072,7 +1072,7 @@ Survey of open OPL2 RTL:
 
 **Decision: import opl2_fpga.** It is the smallest, its licence is
 weak copyleft and compatible with misteross (which already carries
-GPL-3.0-or-later RTL such as fx68k), and its OPL3 parent is the upgrade path
+GPL-3.0-or-later RTL), and its OPL3 parent is the upgrade path
 when OPL3 and the Sound Blaster Pro arrive. JTOPL is the fallback if the
 import fails verification or timing. Writing an OPL2 from scratch means
 re-deriving the log-sine and exponent tables and the envelope generator's

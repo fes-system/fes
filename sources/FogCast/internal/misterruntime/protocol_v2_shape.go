@@ -414,8 +414,99 @@ func validateCompositionShape(value json.RawMessage) error {
 	return requireRawKinds(tuple, map[string]rawKind{"composition_id": rawString, "package_id": rawString, "expansion_id": rawString, "shell_sha256": rawString, "payload_sha256": rawString, "payload_size": rawUnsigned})
 }
 
+func validateMediaShape(raw json.RawMessage) error {
+	media, err := exactRawObject(raw, []string{"slots"}, nil)
+	if err != nil {
+		return err
+	}
+	return eachRaw(media["slots"], func(item json.RawMessage) error {
+		fields, err := exactRawObject(item,
+			[]string{"id", "kind", "transport", "target_index", "required", "hot_swap", "writable", "min_bytes", "max_bytes"},
+			[]string{"extensions", "format", "icon"})
+		if err != nil {
+			return err
+		}
+		kinds := map[string]rawKind{
+			"id": rawString, "kind": rawString, "transport": rawString, "target_index": rawUnsigned,
+			"required": rawBoolean, "hot_swap": rawBoolean, "writable": rawBoolean, "min_bytes": rawUnsigned, "max_bytes": rawUnsigned,
+		}
+		if _, ok := fields["extensions"]; ok {
+			kinds["extensions"] = rawArray
+		}
+		for _, opt := range []string{"format", "icon"} {
+			if _, ok := fields[opt]; ok {
+				kinds[opt] = rawString
+			}
+		}
+		if err := requireRawKinds(fields, kinds); err != nil {
+			return err
+		}
+		if exts, ok := fields["extensions"]; ok {
+			return eachRaw(exts, func(v json.RawMessage) error {
+				return requireRawKind(v, rawString)
+			})
+		}
+		return nil
+	})
+}
+
+func validateFirmwareShape(raw json.RawMessage) error {
+	fw, err := exactRawObject(raw, []string{"slots"}, nil)
+	if err != nil {
+		return err
+	}
+	return eachRaw(fw["slots"], func(item json.RawMessage) error {
+		fields, err := exactRawObject(item,
+			[]string{"id", "required", "delivery", "files"},
+			[]string{"when_extensions", "region_keyed"})
+		if err != nil {
+			return err
+		}
+		kinds := map[string]rawKind{"id": rawString, "required": rawBoolean, "delivery": rawString, "files": rawArray}
+		if _, ok := fields["when_extensions"]; ok {
+			kinds["when_extensions"] = rawArray
+		}
+		if _, ok := fields["region_keyed"]; ok {
+			kinds["region_keyed"] = rawBoolean
+		}
+		if err := requireRawKinds(fields, kinds); err != nil {
+			return err
+		}
+		if exts, ok := fields["when_extensions"]; ok {
+			if err := eachRaw(exts, func(v json.RawMessage) error {
+				return requireRawKind(v, rawString)
+			}); err != nil {
+				return err
+			}
+		}
+		return eachRaw(fields["files"], func(fitem json.RawMessage) error {
+			ff, err := exactRawObject(fitem, []string{"role", "target_index", "sizes"}, []string{"candidates"})
+			if err != nil {
+				return err
+			}
+			fk := map[string]rawKind{"role": rawString, "target_index": rawUnsigned, "sizes": rawArray}
+			if _, ok := ff["candidates"]; ok {
+				fk["candidates"] = rawArray
+			}
+			if err := requireRawKinds(ff, fk); err != nil {
+				return err
+			}
+			if cands, ok := ff["candidates"]; ok {
+				if err := eachRaw(cands, func(v json.RawMessage) error {
+					return requireRawKind(v, rawString)
+				}); err != nil {
+					return err
+				}
+			}
+			return eachRaw(ff["sizes"], func(v json.RawMessage) error {
+				return requireRawKind(v, rawUnsigned)
+			})
+		})
+	})
+}
+
 func validateDescriptorShape(raw json.RawMessage) error {
-	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source"})
+	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source", "media", "firmware"})
 	if err != nil {
 		return err
 	}
@@ -446,6 +537,21 @@ func validateDescriptorShape(raw json.RawMessage) error {
 	var format uint64
 	if err := json.Unmarshal(descriptor["format"], &format); err != nil {
 		return errInvalidRuntimeResponse
+	}
+	media, hasMedia := descriptor["media"]
+	firmware, hasFirmware := descriptor["firmware"]
+	if format != 6 && (hasMedia || hasFirmware) {
+		return errInvalidRuntimeResponse
+	}
+	if hasMedia {
+		if err := validateMediaShape(media); err != nil {
+			return err
+		}
+	}
+	if hasFirmware {
+		if err := validateFirmwareShape(firmware); err != nil {
+			return err
+		}
 	}
 	static, hasStatic := descriptor["static_expansion"]
 	if (format == 5) != hasStatic {

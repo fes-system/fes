@@ -315,20 +315,25 @@ void upload_disk(Board& board, const std::vector<uint8_t>& disk) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    require(argc == 3, "usage: firmware disk");
+    require(argc == 4, "usage: firmware disk model");
+    const unsigned model = static_cast<unsigned>(std::stoul(argv[3]));
+    const bool ntsc = model % 4 == 1 || model % 4 == 2;
     const std::vector<uint8_t> firmware = read_file(argv[1]);
     const std::vector<uint8_t> disk = read_file(argv[2]);
     require(firmware.size() == kFirmwareBytes, "no diagnostic firmware");
     require(disk.size() == kDiskBytes, "no diagnostic D64");
+    require(model < 6, "no such model");
 
     Board board;
     auto& core = board.root;
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     require(board.ok(1, 4, 0, "tag") == 4, "ABI tag");
-    require(board.ok(1, 6, 0, "minor") == 0, "ABI minor");
+    require(board.ok(1, 6, 0, "minor") == 1, "ABI minor");
     // video, keyboard, gamepad, audio (bits 0-3), the C64 disk (bit 6),
-    // the HPS DDR window on standalone pal (bit 12), and the session display (bit 13).
+    // the HPS DDR window (bit 12) and the session display (bit 13), then
+    // persistence and the machine model (bits 17 and 26).
     require(board.ok(1, 7, 0, "capabilities") == 0x304f, "capability word");
+    require(board.ok(1, 16, 0, "high capabilities") == 0x0402, "high capability word");
     board.refused(0x14, 1u, 3u, kErrorState, "menu control while quiesced");
     require(board.ok(1, 8, 0, "build") == 0x1100, "build identity");
 
@@ -389,6 +394,20 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < disk.size(); ++i)
         require(board.sdram.byte(i) == disk[i], "disk SDRAM byte " + std::to_string(i) + " differs");
 
+    // The setting commits while the machine is held; an unknown model is
+    // refused and leaves the PAL C64.
+    require(board.ok(27, 1, 0, "layout") == 5, "settings layout is not fes.machine.model");
+    const auto choose = [&](unsigned value) {
+        board.ok(24, 0, 1, "settings begin");
+        for (unsigned word = 0; word < 4; ++word) board.ok(26, word, word == 0 ? value : 0, "settings word");
+    };
+    choose(6);
+    board.refused(24, 0, 2, kErrorArgument, "an unknown model");
+    require(core.fes_de25_c64_standard__DOT__core__DOT__model == 0, "the model does not start as the PAL C64");
+    choose(model);
+    board.ok(24, 0, 2, "settings commit");
+    require(core.fes_de25_c64_standard__DOT__core__DOT__model == model, "the setting did not choose the model");
+
     for (int launch = 1; launch <= 2; ++launch) {
         // The diagnostic waits for port 2 fire and the A key (row 0 bit 4).
         board.ok(4, 0, 1, "pad 0");
@@ -417,7 +436,10 @@ int main(int argc, char** argv) {
         require(board.ok(kInfo, 2, 0, "state") == 2, label + ": hold dropped the firmware");
         require(board.ok(5, 5, 0, "disk state") == 3, label + ": hold dropped the disk");
     }
-    // Verify at least 1 committed FVI1 (384x272 INDEX8) raw capture frame in HPS DDR.
+    // At least one committed FVI1 (INDEX8) raw capture frame in HPS DDR, with
+    // the region's height and palette.
+    const uint32_t height = ntsc ? 247u : 272u;
+    const uint32_t blue = ntsc ? 0x00212E78u : 0x002E2C9Bu, light_blue = ntsc ? 0x005665B3u : 0x00706DEBu;
     board.ok(2, 0, 1, "capture release");
     board.run_clocks(16);
     board.ok(0x13, 0, 1, "MENU_CONFIGURE");
@@ -436,14 +458,14 @@ int main(int argc, char** argv) {
         const uint32_t fmt_magic = board.capture_word(0, kCaptureSlotBytes - 20u);
         const uint32_t pal6 = board.capture_word(0, 0x1FF800u + 6u * 4u);
         const uint32_t pal14 = board.capture_word(0, 0x1FF800u + 14u * 4u);
-        if (seq >= 1 && dims == ((272u << 16) | 384u) && fmt_seq == seq && fmt_magic == kFvi1Magic &&
-            pal6 == 0x002E2C9Bu && pal14 == 0x00706DEBu) {
+        if (seq >= 1 && dims == ((height << 16) | 384u) && fmt_seq == seq && fmt_magic == kFvi1Magic &&
+            pal6 == blue && pal14 == light_blue) {
             captured_fvi1 = true;
         }
     }
-    require(captured_fvi1, "raw capture did not commit a valid 384x272 FVI1 frame to HPS DDR");
+    require(captured_fvi1, "raw capture did not commit the model's FVI1 frame to HPS DDR");
     require(board.window_read(0x24) == 0, "window reported fault during capture");
     require(board.read(kFault) == 0, "transport fault");
-    std::cout << "de25 c64 standard: two diagnostic launches and holds passed\n";
+    std::cout << "de25 c64 standard: two diagnostic launches and holds passed (model " << model << ")\n";
     return 0;
 }

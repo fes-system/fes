@@ -258,7 +258,7 @@ func manifestHasCompanion(manifest []byte) (bool, error) {
 	if err := toml.Unmarshal(manifest, &fields); err != nil {
 		return false, err
 	}
-	if fields.Format != 2 && fields.Format != 3 && fields.Format != 4 && fields.Format != 5 {
+	if fields.Format != 2 && fields.Format != 3 && fields.Format != 4 && fields.Format != 5 && fields.Format != 6 {
 		return false, errors.New("unsupported core package format")
 	}
 	return fields.Format == 3 || fields.Format == 4 || fields.Format == 5, nil

@@ -45,6 +45,8 @@ module fes_holly_texture_tb;
     logic unused_dividing;
     logic [4:0] unused_trace_bin;
     fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (
+        .discard_parity(2'b00), .single_word_grant(texture_write),
+        .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
@@ -237,39 +239,44 @@ module fes_holly_texture_tb;
         verify_batched_taps = 0;
     endtask
 
-    task automatic check_video_pitch(input bit selected);
-        // Every vertex samples row four of a 512 by 8 YUV422 texture.
-        // Check the cache line at every read and the decoded grey pixel.
+    task automatic check_linear_pitch(input bit selected, input bit rgb565);
+        // Sample row four. Virtua Tennis uses 640-pixel RGB565 rows
+        // inside a nominal 1024-wide texture. Video uses 320 in 512.
+        logic [28:0] natural_pitch, pitch;
+        logic [15:0] expected_pixel;
+        natural_pitch = rgb565 ? 1024 : 512;
+        pitch = rgb565 ? 640 : 320;
+        expected_pixel = rgb565 ? 16'hf800 : 16'h8410;
         list_init = 1;
         texture_invalidate = 1;
         check_texture_row = 1;
         uniform_texel = 1;
-        format_texel = 16'h8080;
+        format_texel = rgb565 ? 16'hf800 : 16'h8080;
         @(negedge clk);
         list_init = 0;
         texture_invalidate = 0;
-        packet('{32'h808c000a, 32'hc8800000, 32'h208000f0,
-                 selected ? 32'h1e000020 : 32'h1c000020, 0, 0, 0, 0});
+        packet('{32'h808c000a, 32'hc8800000, rgb565 ? 32'h208000f8 : 32'h208000f0,
+                 (rgb565 ? 32'h0c000020 : 32'h1c000020) | (selected ? 32'h02000000 : 0), 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{default:0});
-        reg_write('h39, 10);
-        expected_row = 29'h04000100 + (selected ? 320 : 512) * 8;
+        reg_write('h39, rgb565 ? 20 : 10);
+        expected_row = 29'h04000100 + (selected ? pitch : natural_pitch) * 8;
         start = 1;
         @(negedge clk);
         start = 0;
         reg_write('h39, 0);
         wait (frame_done);
         @(negedge clk);
-        assert (pixels[1][1] == 16'h8410)
-            else $fatal(1, "YUV422 pitch selection %b produced %h", selected, pixels[1][1]);
-        expected_row = 29'h04000100 + 512 * 8;
+        assert (pixels[1][1] == expected_pixel)
+            else $fatal(1, "Linear pitch selection %b produced %h", selected, pixels[1][1]);
+        expected_row = 29'h04000100 + natural_pitch * 8;
         texture_invalidate = 1;
         @(negedge clk);
         texture_invalidate = 0;
         render_frame();
-        assert (pixels[1][1] == 16'h8410)
+        assert (pixels[1][1] == expected_pixel)
             else $fatal(1, "Zero pitch did not restore natural width");
         check_texture_row = 0;
         uniform_texel = 0;
@@ -558,6 +565,48 @@ module fes_holly_texture_tb;
         render_frame();
         assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
             else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
+    endtask
+
+    task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel,
+                                     input bit populate_secondary = 1);
+        // Seed the primary accumulator with alpha 128. Equal depth lets
+        // every following pass operate on the same pixels, in list order.
+        uniform_texel = 1;
+        format_test = 0;
+        linear_layout = 0;
+        format_texel = 16'h8f00;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c0002,32'hc0800000,32'h20900000,0,0,0,0,0});
+        packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h8040ff00,0});
+        for (int i = populate_secondary ? 0 : 2; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
+            logic [31:0] control, tint;
+            control = tsp;
+            tint = 32'hff470000;
+            if (tsp[31:24] == 8'h96) begin
+                // The two alpha-136 contributions saturate. The final
+                // black texture must not replace the accumulated red.
+                if (i == 0) control = 32'h2180c440;
+                if (i == 1) control = 32'h2580e440;
+                if (i == 1) tint = 32'hff640000;
+                if (i == 2) tint = 32'hff000000;
+            end
+            packet('{32'h828c000a,32'hc8800000,control,32'h10000020,0,0,0,0});
+            packet('{32'he0000000,0,0,32'h3f800000,0,0,tint,0});
+            packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,tint,0});
+            packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,tint,0});
+        end
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        for (int x = 0; x < 4; ++x)
+            assert (pixels[1][x] == expected_pixel && pixels[31][31] == 0)
+                else $fatal(1,"accumulator TSP %h x=%0d got %h expected %h",tsp,x,pixels[1][x],expected_pixel);
     endtask
 
     task automatic check_sprite_layers();
@@ -880,8 +929,10 @@ module fes_holly_texture_tb;
         // Natural 8-texel linear pitch places odd and even rows in
         // different halves of the line. Rows 1 and 2 cross a line boundary.
         check_batched_taps(1, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
-        check_video_pitch(1);
-        check_video_pitch(0);
+        check_linear_pitch(1, 0);
+        check_linear_pitch(0, 0);
+        check_linear_pitch(1, 1);
+        check_linear_pitch(0, 1);
         check_split_intensity_and_additive();
         check_mirrored_uv_range();
         check_visibility(0);
@@ -924,6 +975,13 @@ module fes_holly_texture_tb;
         check_sprite_layers();
         check_vertex_fog();
         checking_layers = 0;
+        check_accumulators(32'h38880040, 16'h63e0);
+        check_accumulators(32'h98880040, 16'h63e0);
+        check_accumulators(32'h6c9800c0, 16'h67e0);
+        check_accumulators(32'h9680e440, 16'ha800);
+        // Read the same quad after a tile clear, before any secondary
+        // writes. Only the green primary contribution should remain.
+        check_accumulators(32'h9680e440, 16'h47e0, 0);
         check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
         check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR

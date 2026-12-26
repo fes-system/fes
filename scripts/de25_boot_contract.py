@@ -250,6 +250,96 @@ def parse_uboot_mmroot(data):
     return value
 
 
+# Firmware of FES's flash contents (Quartus 26.3.0), as the chip reports it. New
+# contents from another Quartus version need the new number here and in
+# image/de25-nano/start-script-test/ask-firmware.S.
+FES_FLASH_FIRMWARE = 0x1A0300
+
+# image/de25-nano/start-script-test/ask-firmware.S, assembled: "go" leaves the
+# version of the chip's running firmware in the last word pair, 0 for no answer.
+# U-Boot has no command of its own for this question.
+ASK_FIRMWARE = (
+    0xA9BF53F3, 0x52800073, 0x528003E0, 0x72B84000, 0xD2800001, 0xD2800002,
+    0xD4000003, 0xB4000160, 0x71000673, 0x54000160, 0xD53BE000, 0xD53BE034,
+    0x8B400A94, 0xD5033FDF, 0xD53BE020, 0xEB14001F, 0x54FFFFA3, 0x17FFFFF1,
+    0x100000C0, 0xB9000001, 0xA8C153F3, 0x52800000, 0xD65F03C0, 0xD503201F,
+    0x00000000, 0x00000000,
+)
+ASK_FIRMWARE_ADDRESS = 0x82000000
+ASK_FIRMWARE_ANSWER = ASK_FIRMWARE_ADDRESS + 4 * len(ASK_FIRMWARE) - 8
+
+
+def _write_ask_firmware() -> str:
+    pairs = zip(ASK_FIRMWARE[::2], ASK_FIRMWARE[1::2], strict=True)
+    return "".join(
+        f"                mw.q {ASK_FIRMWARE_ADDRESS + 8 * index:x} {high:08x}{low:08x};\n"
+        for index, (low, high) in enumerate(pairs)
+    )
+
+
+# A board with the factory flash starts the FPGA before the processor. Then
+# loading the splash or a core can't work and could hang, so the script leaves
+# out the splash and switches off Linux's FPGA manager; Linux, SSH and the flash
+# setup still run. The board itself answers, since a card can move to another:
+# - The FPGA is not configured (system manager's FPGA_CONFIG, bits 0 and 1): the
+#   processor started first. So it is at every power-on with FES's flash.
+# - It is configured: either the FPGA started first, or this is a restart with a
+#   core still loaded. The chip runs the firmware that it read from the flash at
+#   power-on, so its version tells them apart, also between the flash change and
+#   switching the power off.
+# - No answer in three tries: only the splash is left out. A finished board keeps
+#   its cores, and on a factory board Linux runs with the manager on, too.
+_OURS = f"{FES_FLASH_FIRMWARE:x}"
+START_ORDER_CHECK = (
+    f'        setenv fes_fpga_firmware {_OURS};\n'
+    '        setenv fes_fpga_ready 0;\n'
+    '        setexpr.l fes_fpga_ready *0x10d120dc "&" 3;\n'
+    '        if test ${fes_fpga_ready} = 3; then\n'
+    '                setenv fes_fpga_firmware 0;\n'
+    + _write_ask_firmware() +
+    '                dcache flush;\n'
+    '                icache flush;\n'
+    f'                go {ASK_FIRMWARE_ADDRESS:x};\n'
+    f'                setexpr.l fes_fpga_firmware *0x{ASK_FIRMWARE_ANSWER:x} "&" ffffff;\n'
+    '                echo "FPGA configured before U-Boot, firmware ${fes_fpga_firmware}";\n'
+    '        fi;\n'
+)
+_SPLASH = (
+    '        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
+    '                fpga load 0 ${kernel_addr_r} ${filesize};\n'
+    '        fi;\n'
+)
+SPLASH_UNLESS_FPGA_FIRST = (
+    f'        if test ${{fes_fpga_firmware}} = {_OURS}; then\n'
+    + "".join("        " + line for line in _SPLASH.splitlines(keepends=True)) +
+    '        fi;\n'
+)
+NO_MANAGER_IF_FPGA_FIRST = (
+    f'        if test ${{fes_fpga_firmware}} != {_OURS} -a ${{fes_fpga_firmware}} != 0; then\n'
+    '                fdt addr ${fdt_addr_r};\n'
+    '                fdt resize 1000;\n'
+    '                fdt set /firmware/svc/fpga-mgr status disabled;\n'
+    '        fi;\n'
+)
+
+
+def _without_start_order(script):
+    """Take out the start order's parts, which are only known word for word."""
+    parts = (START_ORDER_CHECK, SPLASH_UNLESS_FPGA_FIRST, NO_MANAGER_IF_FPGA_FIRST)
+    if "fes_fpga" not in script:
+        return script
+    places = [script.find(part) for part in parts]
+    if any(script.count(part) != 1 for part in parts) or places != sorted(places):
+        raise ValueError("boot script start order parts differ")
+    if not script[:places[2]].endswith("fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n"):
+        raise ValueError("boot script changes the device tree before loading it")
+    for part, plain in zip(parts, ("", _SPLASH, ""), strict=True):
+        script = script.replace(part, plain)
+    if "fes_fpga" in script:
+        raise ValueError("boot script start order parts differ")
+    return script
+
+
 def inspect_boot_script(script, mmroot, *, allow_boot_splash=False):
     """Resolve direct boot commands and report the effective bridge/root handoff."""
     environment = {"mmcroot": mmroot}
@@ -272,7 +362,7 @@ def inspect_boot_script(script, mmroot, *, allow_boot_splash=False):
 
         return pattern.sub(substitute, value)
 
-    parsed = split_uboot_commands(script)
+    parsed = split_uboot_commands(_without_start_order(script) if allow_boot_splash else script)
     commands = []
     inside_target_block = False
     waiting_for_then = False

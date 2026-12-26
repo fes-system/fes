@@ -20,6 +20,7 @@ var De10NanoProgrammingProfilePairs = []ProgrammingProfilePair{
 	{Profile: "fes-gp-v1", ABI: "fes.simple-computer", Major: 1},
 	{Profile: "fes-gp-v1", ABI: "fes.application", Major: 1},
 	{Profile: "fes-gp-v1", ABI: "fes.computer", Major: 1},
+	{Profile: "fes-gp-v1", ABI: "fes.core", Major: 2},
 	{Profile: "mister-megadrive-v1", ABI: "fes.application", Major: 1},
 	{Profile: "mister-sms-v1", ABI: "fes.application", Major: 1},
 	{Profile: "mister-gameboy-v1", ABI: "fes.application", Major: 1},

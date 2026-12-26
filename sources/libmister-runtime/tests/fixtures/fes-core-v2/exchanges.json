@@ -1,0 +1,1278 @@
+{
+  "build_id": "0123456789abcdef0011223344556677",
+  "scenarios": [
+    {
+      "name": "cartridge-plus-removable",
+      "capabilities": "0x3f101",
+      "exchanges": [
+        {
+          "name": "id-0",
+          "opcode": 1,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            16777216,
+            2164260864
+          ],
+          "gpi": 4118824262,
+          "error": 0,
+          "data": 17734
+        },
+        {
+          "name": "id-1",
+          "opcode": 1,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2164326400,
+            16842752
+          ],
+          "gpi": 4110430547,
+          "error": 0,
+          "data": 12627
+        },
+        {
+          "name": "id-2",
+          "opcode": 1,
+          "index": 2,
+          "argument": 0,
+          "gpo": [
+            16908288,
+            2164391936
+          ],
+          "gpi": 4118806529,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "id-3",
+          "opcode": 1,
+          "index": 3,
+          "argument": 0,
+          "gpo": [
+            2164457472,
+            16973824
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-4",
+          "opcode": 1,
+          "index": 4,
+          "argument": 0,
+          "gpo": [
+            17039360,
+            2164523008
+          ],
+          "gpi": 4118806534,
+          "error": 0,
+          "data": 6
+        },
+        {
+          "name": "id-5",
+          "opcode": 1,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            2164588544,
+            17104896
+          ],
+          "gpi": 4110417922,
+          "error": 0,
+          "data": 2
+        },
+        {
+          "name": "id-6",
+          "opcode": 1,
+          "index": 6,
+          "argument": 0,
+          "gpo": [
+            17170432,
+            2164654080
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-7",
+          "opcode": 1,
+          "index": 7,
+          "argument": 0,
+          "gpo": [
+            2164719616,
+            17235968
+          ],
+          "gpi": 4110417924,
+          "error": 0,
+          "data": 4
+        },
+        {
+          "name": "id-8",
+          "opcode": 1,
+          "index": 8,
+          "argument": 0,
+          "gpo": [
+            17301504,
+            2164785152
+          ],
+          "gpi": 4118815489,
+          "error": 0,
+          "data": 8961
+        },
+        {
+          "name": "id-9",
+          "opcode": 1,
+          "index": 9,
+          "argument": 0,
+          "gpo": [
+            2164850688,
+            17367040
+          ],
+          "gpi": 4110444357,
+          "error": 0,
+          "data": 26437
+        },
+        {
+          "name": "id-10",
+          "opcode": 1,
+          "index": 10,
+          "argument": 0,
+          "gpo": [
+            17432576,
+            2164916224
+          ],
+          "gpi": 4118850441,
+          "error": 0,
+          "data": 43913
+        },
+        {
+          "name": "id-11",
+          "opcode": 1,
+          "index": 11,
+          "argument": 0,
+          "gpo": [
+            2164981760,
+            17498112
+          ],
+          "gpi": 4110479309,
+          "error": 0,
+          "data": 61389
+        },
+        {
+          "name": "id-12",
+          "opcode": 1,
+          "index": 12,
+          "argument": 0,
+          "gpo": [
+            17563648,
+            2165047296
+          ],
+          "gpi": 4118810880,
+          "error": 0,
+          "data": 4352
+        },
+        {
+          "name": "id-13",
+          "opcode": 1,
+          "index": 13,
+          "argument": 0,
+          "gpo": [
+            2165112832,
+            17629184
+          ],
+          "gpi": 4110431010,
+          "error": 0,
+          "data": 13090
+        },
+        {
+          "name": "id-14",
+          "opcode": 1,
+          "index": 14,
+          "argument": 0,
+          "gpo": [
+            17694720,
+            2165178368
+          ],
+          "gpi": 4118828356,
+          "error": 0,
+          "data": 21828
+        },
+        {
+          "name": "id-15",
+          "opcode": 1,
+          "index": 15,
+          "argument": 0,
+          "gpo": [
+            2165243904,
+            17760256
+          ],
+          "gpi": 4110448486,
+          "error": 0,
+          "data": 30566
+        },
+        {
+          "name": "id-16",
+          "opcode": 1,
+          "index": 16,
+          "argument": 0,
+          "gpo": [
+            17825792,
+            2165309440
+          ],
+          "gpi": 4118868225,
+          "error": 0,
+          "data": 61697
+        },
+        {
+          "name": "id-17",
+          "opcode": 1,
+          "index": 17,
+          "argument": 0,
+          "gpo": [
+            2165374976,
+            17891328
+          ],
+          "gpi": 4110417923,
+          "error": 0,
+          "data": 3
+        },
+        {
+          "name": "id-18",
+          "opcode": 1,
+          "index": 18,
+          "argument": 0,
+          "gpo": [
+            17956864,
+            2165440512
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-19",
+          "opcode": 1,
+          "index": 19,
+          "argument": 0,
+          "gpo": [
+            2165506048,
+            18022400
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-oob",
+          "opcode": 1,
+          "index": 20,
+          "argument": 0,
+          "gpo": [
+            18087936,
+            2165571584
+          ],
+          "gpi": 4123000834,
+          "error": 2,
+          "data": 2
+        },
+        {
+          "name": "video-0",
+          "opcode": 3,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            2197815296,
+            50331648
+          ],
+          "gpi": 4110418240,
+          "error": 0,
+          "data": 320
+        },
+        {
+          "name": "video-1",
+          "opcode": 3,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            50397184,
+            2197880832
+          ],
+          "gpi": 4118806768,
+          "error": 0,
+          "data": 240
+        },
+        {
+          "name": "video-2",
+          "opcode": 3,
+          "index": 2,
+          "argument": 0,
+          "gpo": [
+            2197946368,
+            50462720
+          ],
+          "gpi": 4110417924,
+          "error": 0,
+          "data": 4
+        },
+        {
+          "name": "video-3",
+          "opcode": 3,
+          "index": 3,
+          "argument": 0,
+          "gpo": [
+            50528256,
+            2198011904
+          ],
+          "gpi": 4118806531,
+          "error": 0,
+          "data": 3
+        },
+        {
+          "name": "video-4",
+          "opcode": 3,
+          "index": 4,
+          "argument": 0,
+          "gpo": [
+            2198077440,
+            50593792
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "video-5",
+          "opcode": 3,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            50659328,
+            2198142976
+          ],
+          "gpi": 4118866528,
+          "error": 0,
+          "data": 60000
+        },
+        {
+          "name": "video-6",
+          "opcode": 3,
+          "index": 6,
+          "argument": 0,
+          "gpo": [
+            2198208512,
+            50724864
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "video-7",
+          "opcode": 3,
+          "index": 7,
+          "argument": 0,
+          "gpo": [
+            50790400,
+            2198274048
+          ],
+          "gpi": 4118806529,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "gamepad-p0",
+          "opcode": 4,
+          "index": 0,
+          "argument": 400,
+          "gpo": [
+            2214592912,
+            67109264
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "gamepad-p3",
+          "opcode": 4,
+          "index": 3,
+          "argument": 32769,
+          "gpo": [
+            67338241,
+            2214821889
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "gamepad-oob",
+          "opcode": 4,
+          "index": 4,
+          "argument": 0,
+          "gpo": [
+            2214854656,
+            67371008
+          ],
+          "gpi": 4114612226,
+          "error": 2,
+          "data": 2
+        },
+        {
+          "name": "keypad-p0",
+          "opcode": 6,
+          "index": 0,
+          "argument": 66,
+          "gpo": [
+            100663362,
+            2248147010
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "kbd-row0-bad",
+          "opcode": 7,
+          "index": 0,
+          "argument": 1,
+          "gpo": [
+            2264924161,
+            117440513
+          ],
+          "gpi": 4114612227,
+          "error": 3,
+          "data": 3
+        },
+        {
+          "name": "kbd-row1",
+          "opcode": 7,
+          "index": 1,
+          "argument": 16,
+          "gpo": [
+            117506064,
+            2264989712
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "kbd-event-press",
+          "opcode": 8,
+          "index": 4,
+          "argument": 1,
+          "gpo": [
+            2281963521,
+            134479873
+          ],
+          "gpi": 4110450688,
+          "error": 0,
+          "data": 32768
+        },
+        {
+          "name": "kbd-status-mode",
+          "opcode": 9,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            151060480,
+            2298544128
+          ],
+          "gpi": 4118806531,
+          "error": 0,
+          "data": 3
+        },
+        {
+          "name": "pointer-rel",
+          "opcode": 10,
+          "index": 17,
+          "argument": 65026,
+          "gpo": [
+            2316434946,
+            168951298
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-info-state",
+          "opcode": 32,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            537198592,
+            2684682240
+          ],
+          "gpi": 4118806529,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "u0-info-flags",
+          "opcode": 32,
+          "index": 6,
+          "argument": 0,
+          "gpo": [
+            2684747776,
+            537264128
+          ],
+          "gpi": 4110417921,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "u0-begin-0",
+          "opcode": 33,
+          "index": 0,
+          "argument": 6,
+          "gpo": [
+            553648134,
+            2701131782
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-begin-1",
+          "opcode": 33,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2701197312,
+            553713664
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-begin-2",
+          "opcode": 33,
+          "index": 2,
+          "argument": 49135,
+          "gpo": [
+            553828335,
+            2701311983
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-begin-3",
+          "opcode": 33,
+          "index": 3,
+          "argument": 22950,
+          "gpo": [
+            2701351334,
+            553867686
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-chunk-0",
+          "opcode": 34,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            570425344,
+            2717908992
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-chunk-1",
+          "opcode": 34,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2717974528,
+            570490880
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-chunk-2",
+          "opcode": 34,
+          "index": 2,
+          "argument": 6,
+          "gpo": [
+            570556422,
+            2718040070
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-data-0",
+          "opcode": 35,
+          "index": 0,
+          "argument": 16707,
+          "gpo": [
+            2734702915,
+            587219267
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-data-1",
+          "opcode": 35,
+          "index": 1,
+          "argument": 21586,
+          "gpo": [
+            587289682,
+            2734773330
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-data-2",
+          "opcode": 35,
+          "index": 2,
+          "argument": 12849,
+          "gpo": [
+            2734830129,
+            587346481
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-commit",
+          "opcode": 36,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            603979776,
+            2751463424
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-ready",
+          "opcode": 32,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            2684682240,
+            537198592
+          ],
+          "gpi": 4110417923,
+          "error": 0,
+          "data": 3
+        },
+        {
+          "name": "exec-release",
+          "opcode": 2,
+          "index": 0,
+          "argument": 1,
+          "gpo": [
+            33554433,
+            2181038081
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-eject-running-reject",
+          "opcode": 37,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            2768240640,
+            620756992
+          ],
+          "gpi": 4114612228,
+          "error": 4,
+          "data": 4
+        },
+        {
+          "name": "u1-info-flags",
+          "opcode": 32,
+          "index": 14,
+          "argument": 0,
+          "gpo": [
+            537788416,
+            2685272064
+          ],
+          "gpi": 4118806534,
+          "error": 0,
+          "data": 6
+        },
+        {
+          "name": "u1-begin-0",
+          "opcode": 33,
+          "index": 4,
+          "argument": 5,
+          "gpo": [
+            2701393925,
+            553910277
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-begin-1",
+          "opcode": 33,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            553975808,
+            2701459456
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-begin-2",
+          "opcode": 33,
+          "index": 6,
+          "argument": 26882,
+          "gpo": [
+            2701551874,
+            554068226
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-begin-3",
+          "opcode": 33,
+          "index": 7,
+          "argument": 61921,
+          "gpo": [
+            554168801,
+            2701652449
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-chunk-0",
+          "opcode": 34,
+          "index": 4,
+          "argument": 0,
+          "gpo": [
+            2718171136,
+            570687488
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-chunk-1",
+          "opcode": 34,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            570753024,
+            2718236672
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-chunk-2",
+          "opcode": 34,
+          "index": 6,
+          "argument": 5,
+          "gpo": [
+            2718302213,
+            570818565
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-data-0",
+          "opcode": 35,
+          "index": 0,
+          "argument": 18756,
+          "gpo": [
+            587221316,
+            2734704964
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-data-1",
+          "opcode": 35,
+          "index": 1,
+          "argument": 19283,
+          "gpo": [
+            2734771027,
+            587287379
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-data-2",
+          "opcode": 35,
+          "index": 2,
+          "argument": 65,
+          "gpo": [
+            587333697,
+            2734817345
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-commit",
+          "opcode": 36,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2751528960,
+            604045312
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-ready",
+          "opcode": 32,
+          "index": 13,
+          "argument": 0,
+          "gpo": [
+            537722880,
+            2685206528
+          ],
+          "gpi": 4118806531,
+          "error": 0,
+          "data": 3
+        },
+        {
+          "name": "u1-eject",
+          "opcode": 37,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2768306176,
+            620822528
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u1-empty",
+          "opcode": 32,
+          "index": 13,
+          "argument": 0,
+          "gpo": [
+            537722880,
+            2685206528
+          ],
+          "gpi": 4118806529,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "exec-hold",
+          "opcode": 2,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            2181038080,
+            33554432
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-eject-held",
+          "opcode": 37,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            620756992,
+            2768240640
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "u0-empty",
+          "opcode": 32,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            2684682240,
+            537198592
+          ],
+          "gpi": 4110417921,
+          "error": 0,
+          "data": 1
+        }
+      ]
+    },
+    {
+      "name": "menu-minimal",
+      "capabilities": "0x307",
+      "exchanges": [
+        {
+          "name": "id-0",
+          "opcode": 1,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            16777216,
+            2164260864
+          ],
+          "gpi": 4118824262,
+          "error": 0,
+          "data": 17734
+        },
+        {
+          "name": "id-1",
+          "opcode": 1,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2164326400,
+            16842752
+          ],
+          "gpi": 4110430547,
+          "error": 0,
+          "data": 12627
+        },
+        {
+          "name": "id-2",
+          "opcode": 1,
+          "index": 2,
+          "argument": 0,
+          "gpo": [
+            16908288,
+            2164391936
+          ],
+          "gpi": 4118806529,
+          "error": 0,
+          "data": 1
+        },
+        {
+          "name": "id-3",
+          "opcode": 1,
+          "index": 3,
+          "argument": 0,
+          "gpo": [
+            2164457472,
+            16973824
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-4",
+          "opcode": 1,
+          "index": 4,
+          "argument": 0,
+          "gpo": [
+            17039360,
+            2164523008
+          ],
+          "gpi": 4118806534,
+          "error": 0,
+          "data": 6
+        },
+        {
+          "name": "id-5",
+          "opcode": 1,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            2164588544,
+            17104896
+          ],
+          "gpi": 4110417922,
+          "error": 0,
+          "data": 2
+        },
+        {
+          "name": "id-6",
+          "opcode": 1,
+          "index": 6,
+          "argument": 0,
+          "gpo": [
+            17170432,
+            2164654080
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-7",
+          "opcode": 1,
+          "index": 7,
+          "argument": 0,
+          "gpo": [
+            2164719616,
+            17235968
+          ],
+          "gpi": 4110417924,
+          "error": 0,
+          "data": 4
+        },
+        {
+          "name": "id-8",
+          "opcode": 1,
+          "index": 8,
+          "argument": 0,
+          "gpo": [
+            17301504,
+            2164785152
+          ],
+          "gpi": 4118815489,
+          "error": 0,
+          "data": 8961
+        },
+        {
+          "name": "id-9",
+          "opcode": 1,
+          "index": 9,
+          "argument": 0,
+          "gpo": [
+            2164850688,
+            17367040
+          ],
+          "gpi": 4110444357,
+          "error": 0,
+          "data": 26437
+        },
+        {
+          "name": "id-10",
+          "opcode": 1,
+          "index": 10,
+          "argument": 0,
+          "gpo": [
+            17432576,
+            2164916224
+          ],
+          "gpi": 4118850441,
+          "error": 0,
+          "data": 43913
+        },
+        {
+          "name": "id-11",
+          "opcode": 1,
+          "index": 11,
+          "argument": 0,
+          "gpo": [
+            2164981760,
+            17498112
+          ],
+          "gpi": 4110479309,
+          "error": 0,
+          "data": 61389
+        },
+        {
+          "name": "id-12",
+          "opcode": 1,
+          "index": 12,
+          "argument": 0,
+          "gpo": [
+            17563648,
+            2165047296
+          ],
+          "gpi": 4118810880,
+          "error": 0,
+          "data": 4352
+        },
+        {
+          "name": "id-13",
+          "opcode": 1,
+          "index": 13,
+          "argument": 0,
+          "gpo": [
+            2165112832,
+            17629184
+          ],
+          "gpi": 4110431010,
+          "error": 0,
+          "data": 13090
+        },
+        {
+          "name": "id-14",
+          "opcode": 1,
+          "index": 14,
+          "argument": 0,
+          "gpo": [
+            17694720,
+            2165178368
+          ],
+          "gpi": 4118828356,
+          "error": 0,
+          "data": 21828
+        },
+        {
+          "name": "id-15",
+          "opcode": 1,
+          "index": 15,
+          "argument": 0,
+          "gpo": [
+            2165243904,
+            17760256
+          ],
+          "gpi": 4110448486,
+          "error": 0,
+          "data": 30566
+        },
+        {
+          "name": "id-16",
+          "opcode": 1,
+          "index": 16,
+          "argument": 0,
+          "gpo": [
+            17825792,
+            2165309440
+          ],
+          "gpi": 4118807303,
+          "error": 0,
+          "data": 775
+        },
+        {
+          "name": "id-17",
+          "opcode": 1,
+          "index": 17,
+          "argument": 0,
+          "gpo": [
+            2165374976,
+            17891328
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-18",
+          "opcode": 1,
+          "index": 18,
+          "argument": 0,
+          "gpo": [
+            17956864,
+            2165440512
+          ],
+          "gpi": 4118806528,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "id-19",
+          "opcode": 1,
+          "index": 19,
+          "argument": 0,
+          "gpo": [
+            2165506048,
+            18022400
+          ],
+          "gpi": 4110417920,
+          "error": 0,
+          "data": 0
+        },
+        {
+          "name": "video-w",
+          "opcode": 3,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            50331648,
+            2197815296
+          ],
+          "gpi": 4118807808,
+          "error": 0,
+          "data": 1280
+        },
+        {
+          "name": "video-h",
+          "opcode": 3,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2197880832,
+            50397184
+          ],
+          "gpi": 4110418640,
+          "error": 0,
+          "data": 720
+        },
+        {
+          "name": "gamepad-absent",
+          "opcode": 4,
+          "index": 0,
+          "argument": 0,
+          "gpo": [
+            67108864,
+            2214592512
+          ],
+          "gpi": 4123000833,
+          "error": 1,
+          "data": 1
+        },
+        {
+          "name": "keyboard-absent",
+          "opcode": 7,
+          "index": 1,
+          "argument": 0,
+          "gpo": [
+            2264989696,
+            117506048
+          ],
+          "gpi": 4114612225,
+          "error": 1,
+          "data": 1
+        },
+        {
+          "name": "media-absent",
+          "opcode": 32,
+          "index": 5,
+          "argument": 0,
+          "gpo": [
+            537198592,
+            2684682240
+          ],
+          "gpi": 4123000833,
+          "error": 1,
+          "data": 1
+        }
+      ]
+    }
+  ]
+}

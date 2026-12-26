@@ -1674,7 +1674,12 @@ controller snapshots route digital buttons to the Dreamcast Maple driver on
 port zero and respect the existing session-display focus gate. A data transfer advances
 the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
-and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
+and absolute frame addresses, with INDEX 01 for GDI tracks. Format 0
+returns a four-byte header and 96 raw symbols, capped by the requested
+length. The Linux worker synthesizes position Q in bit 6 from the same head,
+using BCD track and time fields and the complemented Q CRC. P and R-W
+are zero because GDI supplies no recorded subchannels. A paused read
+leaves the playback position and queued samples intact. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
 4 pauses it and CD PLAY mode 7 resumes it. Headless profiles advance at
 75 sectors per second on the drive clock, retaining fractional sectors.

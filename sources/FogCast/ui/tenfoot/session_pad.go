@@ -58,11 +58,61 @@ func (a *App) suppressHeldSessionPadLocked() {
 	for key := range a.playPadHeld {
 		a.playPadSuppressed[key] = true
 	}
+	a.playPadSetupSince = [localControllerPorts]time.Time{}
+}
+
+// trackSetupHoldLocked times Select held alone on one pad while the machine
+// has the pad. Another button on that pad makes Select part of a combination,
+// which stays the machine's until Select comes up again.
+func (a *App) trackSetupHoldLocked(e remoteinput.Event, down bool, now time.Time) {
+	if e.Kind != remoteinput.KindButton || int(e.Player) >= len(a.playPadSetupSince) {
+		return
+	}
+	since := &a.playPadSetupSince[e.Player]
+	if e.Code != remoteinput.ButtonSelect {
+		if down {
+			*since = time.Time{}
+		}
+		return
+	}
+	if down && !since.IsZero() {
+		return
+	}
+	*since = time.Time{}
+	if !down || a.roomDuringPlay || a.sessionDisplayUncertain || !a.liveControlsOfferedLocked() || a.sessionKeypadLocked() {
+		return
+	}
+	for key, held := range a.playPadHeld {
+		if key.player == e.Player && key.code != e.Code && held.Kind == remoteinput.KindButton {
+			return
+		}
+	}
+	*since = now
+}
+
+// tickSetupHoldLocked opens the running machine's controls for a pad whose
+// Select has been held alone long enough. Taking the display releases what the
+// machine still sees held, and the later release of Select closes nothing.
+func (a *App) tickSetupHoldLocked(now time.Time) {
+	for player, since := range a.playPadSetupSince {
+		if since.IsZero() || now.Sub(since) < sessionSetupHold {
+			continue
+		}
+		a.playPadSetupSince[player] = time.Time{}
+		if a.roomDuringPlay || a.sessionDisplayBusy || a.sessionDisplayUncertain || a.stopPhase == "stopping" || a.retryStopLock ||
+			a.playHIDFailClosedLocked() || a.playPadSuppressed[padKey{uint8(player), remoteinput.ButtonSelect}] {
+			continue
+		}
+		a.openPlayingHardwareRoomLocked()
+	}
 }
 
 // sessionPadLocked reuses the existing kit-local input source for a library
-// session. Select opens controls on release, leaving Select+Start first
-// priority while both are held. Navigation never reaches the machine.
+// session. Select is the machine's button; held alone it opens the controls
+// (tickSetupHoldLocked), and Select+Start keeps its priority as the Stop
+// chord. While the launcher has the display Select changes over on release:
+// back to play, or into the controls again after a lost answer. Navigation
+// never reaches the machine.
 func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remoteinput.Event) {
 	if (!a.needsSessionDisplayLocked() && !(a.kitHost && a.localFeed != nil)) || a.session.State != "active" {
 		return false, nil
@@ -77,6 +127,7 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 	} else {
 		delete(a.playPadHeld, key)
 	}
+	a.trackSetupHoldLocked(e, down, now)
 	// A failed Stop retains the display binding. B may return that plane
 	// while the retry-Stop lock continues to block other controller input.
 	if a.sessionDisplayUncertain && !a.sessionDisplayBusy && a.stopPhase != "stopping" && !a.playHIDFailClosedLocked() &&
@@ -140,17 +191,19 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 				}
 				return true, []remoteinput.Event{e}
 			}
-			if !down && !a.playPadSuppressed[key] && !a.sessionDisplayBusy && a.stopPhase != "stopping" {
-				if a.roomDuringPlay {
-					a.resumeRoomSessionLocked()
-				} else {
-					a.openPlayingHardwareRoomLocked()
+			if a.roomDuringPlay || a.sessionDisplayUncertain {
+				if !down && !a.playPadSuppressed[key] && !a.sessionDisplayBusy {
+					if a.roomDuringPlay {
+						a.resumeRoomSessionLocked()
+					} else {
+						a.openPlayingHardwareRoomLocked()
+					}
 				}
+				if !down {
+					delete(a.playPadSuppressed, key)
+				}
+				return true, nil
 			}
-			if !down {
-				delete(a.playPadSuppressed, key)
-			}
-			return true, nil
 		}
 	}
 	if a.playPadSuppressed[key] {
@@ -176,7 +229,11 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 }
 
 func (a *App) tickSessionPadLocked(now time.Time) {
-	if a.session.State != "active" || a.playPadChordFired || a.playPadChordSince.IsZero() || now.Sub(a.playPadChordSince) < sessionStopChordHold {
+	if a.session.State != "active" {
+		return
+	}
+	a.tickSetupHoldLocked(now)
+	if a.playPadChordFired || a.playPadChordSince.IsZero() || now.Sub(a.playPadChordSince) < sessionStopChordHold {
 		return
 	}
 	a.playPadChordFired = true

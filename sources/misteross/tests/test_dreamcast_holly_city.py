@@ -108,9 +108,16 @@ class HollyCityTest(unittest.TestCase):
         for variant in holly_city.BURST_SOURCE_VARIANTS:
             selected = sources | variant
             self.assertIs(holly_city.soul_combat_sources(selected), variant)
-            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True), record)
+            current = variant is holly_city.BURST_CPU_HDMI_SOURCES
+            sampler = holly_city.BURST_SAMPLER_SHA256 if current else holly_city.PREVIOUS_BURST_SAMPLER_SHA256
+            wrapper = holly_city.BURST_SYSTEM_SHA256 if current else holly_city.PREVIOUS_BURST_SYSTEM_SHA256
+            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True),
+                             record | {"holly_city_sampler_sha256": sampler})
             board = holly_city.board_source_hashes(selected, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selected)
+            self.assertEqual(board[holly_city.SYSTEM_RTL], wrapper)
+            self.assertEqual(board[holly_city.SAMPLER_RTL], sampler)
+            self.assertEqual(fitted["dreamcast/" + holly_city.SAMPLER_RTL], sampler)
             for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
                          "fes_holly_frame.sv", "fes_holly_opaque.sv", "fes_holly_tile.sv"):
                 path = holly_city.HOLLY + name
@@ -128,6 +135,134 @@ class HollyCityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.record_fields(tampered, preserve_ta_reset=True)
 
+    def test_secondary_blend_sources_must_travel_together(self):
+        sources = self.burst_sources()
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        before = holly_city.BURST_YUV_CPU_HDMI_SOURCES
+        tennis = holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
+        blends = holly_city.BURST_BLENDS_CPU_HDMI_SOURCES
+        self.assertNotEqual(before[ta], tennis[ta])
+        self.assertEqual(tennis, before | {ta: tennis[ta]})
+        direct = holly_city.BURST_DIRECT_PITCH_CPU_HDMI_SOURCES
+        self.assertNotEqual(blends[ta], direct[ta])
+        self.assertEqual(direct, blends | {ta: direct[ta]})
+        ranged = holly_city.BURST_DIRECT_RANGE_CPU_HDMI_SOURCES
+        self.assertEqual(direct[ta], ranged[ta])
+        strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
+        self.assertNotEqual(ranged[ta], strips[ta])
+        self.assertEqual(strips, ranged | {ta: strips[ta]})
+        self.assertIsNone(holly_city.soul_combat_sources(sources | {ta: ranged[ta]}))
+        changed = {path for path in tennis if tennis[path] != blends[path]}
+        self.assertEqual(changed, {holly_city.HOLLY + f"fes_holly_{component}.sv"
+                                   for component in ("frame", "opaque", "region", "ta", "tile")})
+        for previous in (before, tennis, blends, direct):
+            self.assertIs(holly_city.soul_combat_sources(sources | previous), previous)
+            for path in changed:
+                if previous[path] == sources[path]:
+                    continue
+                with self.subTest(path=path, digest=previous[path]):
+                    mixed = sources | {path: previous[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.record_fields(mixed, preserve_ta_reset=True)
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
+
+    def test_tile_sort_requires_matching_ta_and_region(self):
+        sources = self.burst_sources()
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        region = holly_city.HOLLY + "fes_holly_region.sv"
+        strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
+        sorted_tiles = holly_city.BURST_TILE_SORT_CPU_HDMI_SOURCES
+        self.assertEqual(sorted_tiles, strips | {ta: sources[ta], region: sorted_tiles[region]})
+        self.assertIs(holly_city.soul_combat_sources(sources | sorted_tiles), sorted_tiles)
+        for path in (ta, region):
+            with self.subTest(path=path):
+                self.assertNotEqual(sorted_tiles[path], strips[path])
+                mixed = sources | sorted_tiles | {path: strips[path]}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.burst_sampler(mixed)
+        self.assertNotEqual(sources[region], sorted_tiles[region])
+        self.assertIsNone(holly_city.soul_combat_sources(sources | {region: sorted_tiles[region]}))
+
+    def test_projected_range_sources_select_all_three_stages_together(self):
+        paths = {holly_city.HOLLY + f"fes_holly_{stage}.sv"
+                 for stage in ("frame", "region", "triangle")}
+        sources = self.burst_sources()
+        for prior, projected in (
+            (holly_city.BURST_BLENDS_CPU_HDMI_SOURCES,
+             holly_city.BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES),
+            (holly_city.BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
+             holly_city.BURST_DIRECT_RANGE_CPU_HDMI_SOURCES),
+        ):
+            self.assertEqual({key for key in prior if prior[key] != projected[key]}, paths)
+            self.assertIs(holly_city.soul_combat_sources(sources | projected), projected)
+            for path in paths:
+                with self.subTest(path=path):
+                    mixed = sources | projected | {path: prior[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    self.assertIsNone(holly_city.soul_combat_sources(
+                        sources | {path: projected[path]}))
+
+    def test_vote_pipe_matches_renderer_generation(self):
+        sources = self.burst_sources()
+        pipe = holly_city.HOLLY + "narrow_vote_pipe.sv"
+        current = sources[pipe]
+        for index, prior in enumerate(holly_city.PREVIOUS_BURST_SOURCE_VARIANTS):
+            with self.subTest(profile=index):
+                self.assertNotEqual(prior[pipe], current)
+                before = sources | prior
+                self.assertIs(holly_city.soul_combat_sources(before), prior)
+                for mixed in (before | {pipe: current}, sources | {pipe: prior[pipe]}):
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
+
+    def test_buffered_renderer_requires_interleaved_texture_writes(self):
+        sources = self.burst_sources()
+        writer = holly_city.HOLLY + "fes_holly_framebuffer.sv"
+        self.assertEqual(holly_city.BURST_RTL[writer], sources[writer])
+        # F29 without texture writes, then the merged writer before the VRAM wrap fix.
+        for prior in ("18da945450ef55d0e843f9b6906f8d029b6def552b3ebe7fed5b9c68ddd49106",
+                      "0b66fbf28dbd7631b4eb4044e9e0aef9cb7147d4adf7aee2f1af86b1f32731ee"):
+            with self.subTest(digest=prior):
+                self.assertNotEqual(prior, sources[writer])
+                mixed = sources | {writer: prior}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.burst_sampler(mixed)
+
+    def test_buffered_exporter_requires_both_short_fields_and_packed_storage(self):
+        sources = self.burst_sources()
+        path = holly_city.BOARD + "fes_dreamcast_frame_export.sv"
+        self.assertIs(holly_city.soul_combat_sources(sources), holly_city.BURST_CPU_HDMI_SOURCES)
+        # Each parent on its own lacks part of the combined implementation.
+        for digest in ("6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
+                       "b6c256305e75d3ca8b76b49676dc2f780961660e8b7c47ed397e8b0d7aead30f"):
+            with self.subTest(digest=digest):
+                mixed = sources | {path: digest}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
+
+    def test_buffered_machine_rejects_cross_generation_inputs(self):
+        sources = self.burst_sources()
+        previous = sources | holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
+        for path in holly_city.BURST_TENNIS_CPU_HDMI_SOURCES:
+            if sources[path] == previous[path]:
+                continue
+            for selection, other in ((sources, previous), (previous, sources)):
+                with self.subTest(path=path, current=selection is sources):
+                    mixed = selection | {path: other[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.record_fields(mixed, preserve_ta_reset=True)
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
+
     def test_burst_clamp_sources_must_match_as_a_set(self):
         sources = self.burst_sources()
         prior = holly_city.BURST_PRIOR_CPU_HDMI_SOURCES
@@ -135,7 +270,8 @@ class HollyCityTest(unittest.TestCase):
         previous = sources | prior
         self.assertIs(holly_city.soul_combat_sources(previous), prior)
         self.assertEqual(holly_city.record_fields(previous, preserve_ta_reset=True),
-                         holly_city.record_fields(sources, preserve_ta_reset=True))
+                         holly_city.record_fields(sources, preserve_ta_reset=True) |
+                         {"holly_city_sampler_sha256": holly_city.PREVIOUS_BURST_SAMPLER_SHA256})
         for selection in (sources, previous):
             board = holly_city.board_source_hashes(selection, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selection)
@@ -162,7 +298,7 @@ class HollyCityTest(unittest.TestCase):
             wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
             self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
             self.assertEqual(sha256(wrapper.encode()).hexdigest(),
-                             "55b259cc4c45f9c152974ceff009afa45907920147174065bd12419b19f3d572")
+                             "b8e44c8500bcce64ea4dc9de949fb273cbd5daab7deacc97c86c1f067d4155f3")
             for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 

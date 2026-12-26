@@ -96,7 +96,7 @@ func (r TapeRequest) Validate() error {
 		return nil
 	}
 	if r.Format == AtapiCdFormat {
-		if r.Size < MinAtapiCdBytes || r.Size > MaxAtapiCdBytes || r.Size%int64(cg.FesComputerAtapiCdSectorBytes) != 0 {
+		if r.Size < MinAtapiCdBytes || r.Size > MaxAtapiCdBytes {
 			return ErrState
 		}
 		return nil

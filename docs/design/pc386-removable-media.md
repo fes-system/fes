@@ -398,7 +398,8 @@ FogCast gets a `cd` role:
 - **`.iso`**: one MODE1/2048 data track.
 - **`.cue` plus its `.bin` files**:
   - multiple files allowed;
-  - track types `MODE1/2048`, `MODE1/2352`, `MODE2/2352` and `AUDIO`;
+  - track types `MODE1/2048`, `MODE1/2352`, `MODE2/2352`, `CDI/2352` (a CD-i
+    disc, read as `MODE2/2352`) and `AUDIO`;
   - `PREGAP` and `INDEX 00/01` honoured;
   - FogCast parses the sheet on import into a canonical track table (number, type, start LBA, file, byte offset, sector size) and stores it beside the files.
 - **Size:** up to 900 MB in all, the 80-minute ceiling plus raw overhead. This raises the 32 MiB ordinary limit for this role only, under `core-media-evolution.md`'s storage rules.

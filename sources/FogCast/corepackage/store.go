@@ -346,6 +346,8 @@ func (inspection Inspection) Clone() Inspection {
 		source := *descriptor.Source
 		descriptor.Source = &source
 	}
+	descriptor.Media = cloneMediaDeclaration(descriptor.Media)
+	descriptor.Firmware = cloneFirmwareDeclaration(descriptor.Firmware)
 	inspection.Descriptor = descriptor
 	return inspection
 }

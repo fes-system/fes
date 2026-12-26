@@ -24,6 +24,8 @@ module fes_holly_guard_band_tb;
     wire unused = &{1'b0, frame_begin, texture_address, perspective_dividing, itp, list_done, parameter_progress};
     logic [4:0] unused_trace_bin;
     fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (
+        .discard_parity(2'b00), .single_word_grant(texture_write),
+        .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
@@ -41,7 +43,8 @@ module fes_holly_guard_band_tb;
             y = int'(frame_y);
             // The projected red triangle starts at y=x+16.25. Its depth
             // falls below the flat blue quad at x-y+16.25=48.5.
-            expected = y <= x+16 && x-y <= 32 ? 16'hf800 : 16'h001f;
+            expected = y > x+24 ? 16'h07e0 :
+                       y <= x+16 && x-y <= 32 ? 16'hf800 : 16'h001f;
             assert (x < 64 && y < 32 && !seen[y][x]);
             assert (frame_color == expected)
                 else $fatal(1, "Guard-band pixel (%0d,%0d) got %h expected %h", x, y, frame_color, expected);
@@ -78,13 +81,19 @@ module fes_holly_guard_band_tb;
         packet('{32'he0000000,32'h42800000,0,32'h3efff2c2,0,0,32'hff0000ff,0});
         packet('{32'he0000000,0,32'h42000000,32'h3efff2c2,0,0,32'hff0000ff,0});
         packet('{32'hf0000000,32'h42800000,32'h42000000,32'h3efff2c2,0,0,32'hff0000ff,0});
+        // The Power Stone floor has vertices beyond 131072. The green
+        // triangle covers y > x+24.25. Independent saturation loses the
+        // offset even though the edge crosses the visible tile.
+        packet('{32'he0000000,32'hc8927c00,32'hc89278f8,32'h3f400000,0,0,32'hff00ff00,0});
+        packet('{32'he0000000,32'h48927c00,32'h48927f08,32'h3f400000,0,0,32'hff00ff00,0});
+        packet('{32'hf0000000,32'hc8927c00,32'h48927c00,32'h3f400000,0,0,32'hff00ff00,0});
         packet('{default:0});
         start = 1;
         @(negedge clk);
         start = 0;
         wait (frame_done);
         @(negedge clk);
-        assert (pixels == 2048 && primitive_count == 3);
+        assert (pixels == 2048 && primitive_count == 4);
         $display("Wide projected triangle coverage and depth across two tiles PASS");
         $finish;
     end

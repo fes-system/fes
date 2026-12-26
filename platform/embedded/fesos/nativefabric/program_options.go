@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
@@ -35,6 +36,9 @@ func validMachineOptions(s coreoptions.Schema) bool {
 	case cg.FesComputerInterfacePcxtMachineID:
 		words, valid = computer.PcxtMachineDefaults(), computer.ValidPcxtMachine
 		end = int(cg.FesComputerPcxtReserved0Index)
+	case cg.FesComputerInterfaceMachineModelID:
+		words, valid = computer.MachineModelDefaults(), computer.ValidMachineModel
+		end = int(cg.FesComputerMachineModelReserved0Index)
 	default:
 		return false
 	}
@@ -185,7 +189,8 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 	}
 	// Do not mask an invalid machine record with an otherwise valid pick.
 	if (layout == cg.FesComputerInterfacePc386MachineID && !computer.ValidPc386Machine(words)) ||
-		(layout == cg.FesComputerInterfacePcxtMachineID && !computer.ValidPcxtMachine(words)) {
+		(layout == cg.FesComputerInterfacePcxtMachineID && !computer.ValidPcxtMachine(words)) ||
+		(layout == cg.FesComputerInterfaceMachineModelID && !computer.ValidMachineModel(words)) {
 		return words
 	}
 	for _, o := range s.target.Schema.Options {
@@ -201,6 +206,74 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 		words[o.Word] = choice.Value
 	}
 	return words
+}
+
+// mediaModel starts the machine that can load a title's medium. Stop puts the
+// player's own model back.
+func (s *launchSettings) mediaModel(program *selectedProgram, medium string, words []uint16) []uint16 {
+	index := int(cg.FesComputerMachineModelModelIndex)
+	model := words[index]
+	if medium == "" {
+		return words
+	}
+	switch program.identity.CoreID {
+	case "fes.zx81":
+		model = zx81MediaModel(medium, model)
+	case "fes.spectrum":
+		model = spectrumMediaModel(program, medium, model)
+	}
+	if model == words[index] {
+		return words
+	}
+	words = slices.Clone(words)
+	if s.originals == nil {
+		s.originals = make(map[int]uint16)
+	}
+	if _, kept := s.originals[index]; !kept {
+		s.originals[index] = words[index]
+	}
+	words[index] = model
+	return words
+}
+
+// zx81MediaModel: a ZX80 program (a .o file, or anything in the zx80 folder)
+// needs the ZX80, and a .p file any other model.
+func zx81MediaModel(tape string, model uint16) uint16 {
+	const zx80 = 1
+	if strings.EqualFold(path.Ext(tape), ".o") || path.Dir(tape) == FESData3GamesRoot+"/zx80" {
+		return zx80
+	} else if model == zx80 {
+		return 0
+	}
+	return model
+}
+
+// spectrumMediaModel: the spectrum128, spectrum-plus3 and pentagon folders name
+// their machine. Elsewhere a .dsk needs the +3, and a snapshot at least the
+// machine it was taken on.
+func spectrumMediaModel(program *selectedProgram, medium string, model uint16) uint16 {
+	const spectrum128, plus3, pentagon = 1, 2, 3
+	switch strings.TrimPrefix(path.Dir(medium), FESData3GamesRoot+"/") {
+	case "spectrum128":
+		return spectrum128
+	case "spectrum-plus3":
+		return plus3
+	case "pentagon":
+		return pentagon
+	}
+	switch program.media0Format {
+	case packagestore.SpectrumDiskFormat:
+		return plus3
+	case packagestore.SpectrumSnapshotFormat:
+		if machine, _, err := computer.ConvertSpectrumSNA(program.tape); err == nil {
+			if machine == computer.SpectrumMachinePlus3 {
+				return plus3
+			} else if machine == computer.SpectrumMachine128K && model == 0 {
+				return spectrum128
+			}
+		}
+	}
+	return model
 }
 
 func (s *launchSettings) removeOverrides(words []uint16) {

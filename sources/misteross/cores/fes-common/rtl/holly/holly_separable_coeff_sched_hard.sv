@@ -56,9 +56,15 @@ module holly_separable_coeff_sched_hard #(
     wire viewport_product = (pc<16) && pc[1:0]==0;
     wire viewport_negative = result_value[31];
     wire [30:0] viewport_abs = result_value[30:0];
-    wire bad_viewport = viewport_product &&
-        (viewport_abs > (viewport_negative ? 31'h3f800000 : 31'h40000000));
-    wire bypass_cancellation = viewport_product && !viewport_negative && viewport_abs>=31'h3f000000;
+    // The viewport accepts values from -1 to +2 inclusive. Compare
+    // exponents directly and test the fraction only at either limit.
+    wire [7:0] vp_exp = viewport_abs[30:23];
+    wire vp_fraction = |viewport_abs[22:0];
+    wire bad_viewport = viewport_product && (vp_exp[7] ?
+        (viewport_negative || (|vp_exp[6:0]) || vp_fraction) :
+        (viewport_negative && (&vp_exp[6:0]) && vp_fraction));
+    wire bypass_cancellation = viewport_product && !viewport_negative &&
+        (vp_exp[7] || (&vp_exp[6:1]));
     wire load_xy=ENABLE_EXACT_VQ && exact_vq_q && word_idx<4;
     wire vp_in_ready,vp_valid,vp_declined;
     wire [31:0] vp_word;
@@ -78,7 +84,7 @@ module holly_separable_coeff_sched_hard #(
     wire [3:0] write_idx = (state==LOAD || state==LOAD_VIEWPORT) ? word_idx : micro.dst;
     wire [31:0] write_data = state==LOAD ? source : state==LOAD_VIEWPORT ? vp_word : result_value;
     wire [31:0] operand = constant_selected ? constant_q : rd_q;
-    wire bad_extent = (pc==16 || pc==17) && (result_value[31] || result_value[30:0]==0);
+    wire bad_extent = (pc==16 || pc==17) && (viewport_negative || (!(|vp_exp) && !vp_fraction));
     logic [31:0] rd_literal;
     always_comb begin
         case (read_idx)

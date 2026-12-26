@@ -64,6 +64,11 @@ func AdmitZx80TapeMediaName(name string) bool {
 	return admitTapeExt(name, ".o", ".O")
 }
 
+// AdmitZx81FamilyTapeName accepts a tape for any model of the ZX81 family.
+func AdmitZx81FamilyTapeName(name string) bool {
+	return AdmitTapeMediaName(name) || AdmitZx80TapeMediaName(name)
+}
+
 func admitTapeExt(name, lower, upper string) bool {
 	if name == "" || strings.ContainsAny(name, `/\`) || name != filepath.Base(name) {
 		return false

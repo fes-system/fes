@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       rebuild:
-        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81)
+        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81 de25-nano/mister.nes)
         required: false
         default: ''
 permissions:
@@ -138,7 +138,7 @@ jobs:
             '{main:$main,producers_sha:$producers,families:$families[0],run_url:$url}' > "$receipt"
           rebuild=()
           for cell in $REBUILD; do
-            [[ "$cell" =~ ^de(10|25)-nano/fes\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
+            [[ "$cell" =~ ^de(10|25)-nano/(fes|mister)\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
             rebuild+=(--rebuild "$cell")
           done
           python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt" "${rebuild[@]}"

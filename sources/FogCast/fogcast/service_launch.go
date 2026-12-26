@@ -96,6 +96,8 @@ func (s *Service) DevelopmentSessionState(ctx context.Context) (bool, string, er
 // play profile. Unknown or empty ABIs stay on the Diagnostic development path.
 func RecognizedPlayABI(id string, major, minor int64) bool {
 	switch id {
+	case "fes.core":
+		return protocol.CoreV2ABI(id, major, minor)
 	case "fes.computer":
 		return protocol.ComputerMediaABI(id, major, minor)
 	case "fes.simple-computer", "fes.simple-game", "fes.application":
@@ -246,6 +248,11 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	}
 	if err != nil {
 		return protocol.CachedLaunchResponse{}, err
+	}
+	if !directDisc {
+		if err := s.prepareFamilyTitle(ctx, entry, &snap); err != nil {
+			return protocol.CachedLaunchResponse{}, err
+		}
 	}
 	if err := s.meshEnsureBeforeExecute(ctx, snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err

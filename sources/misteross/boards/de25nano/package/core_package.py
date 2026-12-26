@@ -19,6 +19,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts import core_package as format6_slots
 from scripts.rfc3986_validator import validate_rfc3986
 
 
@@ -27,6 +28,10 @@ MAX_PAYLOAD_SIZE = 33_554_432
 MAX_ARCHIVE_SIZE = 33 * 1024 * 1024
 MAX_ARCHIVE_SIZE_V3 = 65 * 1024 * 1024
 MAX_ROM_MAP_SIZE = 33_554_432
+# The bound of fes.fabric.firmware-upload (FesFirmwareUploadMaxBytes), and that
+# of a ROM patched into the bitstream: the 256 blocks a ROM map can name.
+MAX_UPLOAD_ROM_SIZE = 1024 * 1024
+MAX_PATCHED_ROM_SIZE = 256 * 1024
 FIRMWARE_UPLOAD = "fes.fabric.firmware-upload"
 UPLOAD_ENCODING = "gp-firmware-upload-v1"
 PACKAGE_DOMAIN = b"FES-CORE-PACKAGE-2\n"
@@ -69,7 +74,7 @@ def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = No
         raise TypeError("persona must be bytes")
     if format_version is None:
         format_version = 5 if persona is not None else 2 if rom_map is None else 3
-    if (type(format_version) is not int or format_version not in (2, 3, 4, 5) or
+    if (type(format_version) is not int or format_version not in (2, 3, 4, 5, 6) or
         (format_version in (3, 4)) != (rom_map is not None) or
         (format_version == 5) != (persona is not None)):
         raise PackageError("identity members do not match format")
@@ -145,16 +150,21 @@ def _repository(value: object) -> str:
 
 def _validate_fields(fields: object, payload: bytes | None) -> dict:
     format_version = fields.get("format") if isinstance(fields, dict) else None
-    if type(format_version) is not int or format_version not in (2, 3, 4, 5):
-        raise PackageError("format must be the TOML integer 2, 3, 4 or 5")
+    if type(format_version) is not int or format_version not in (2, 3, 4, 5, 6):
+        raise PackageError("format must be the TOML integer 2, 3, 4, 5 or 6")
     root = _exact_dict(
         fields,
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else
          {"static_expansion"} if format_version == 5 else set()),
-        {"source"},
+        {"source", "media", "firmware"} if format_version == 6 else {"source"},
         "manifest",
     )
+    if format_version == 6:
+        if "media" in root:
+            format6_slots.validate_media(root["media"], PackageError)
+        if "firmware" in root:
+            format6_slots.validate_firmware(root["firmware"], PackageError)
 
     core = _exact_dict(root["core"], {"id", "name", "description", "version"}, {"system"}, "core")
     _identifier(core["id"], "core.id")
@@ -173,8 +183,8 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     devices = {"de10_nano": "5CSEBA6U23I7", "de25_nano": "A5EB013BB23BE4SCS"}
     if devices.get(target["platform"]) != target["device"]:
         raise PackageError("target must match a supported board and its exact device")
-    if target["platform"] == "de25_nano" and format_version not in (2, 3, 5):
-        raise PackageError("DE25 packages require format 2, 3 or 5; Cyclone V ROM maps are unsupported")
+    if target["platform"] == "de25_nano" and format_version not in (2, 3, 5, 6):
+        raise PackageError("DE25 packages require format 2, 3, 5 or 6; Cyclone V ROM maps are unsupported")
     if format_version == 5:
         if target["platform"] != "de25_nano" or target["programming_profile"] != "de25-linux-static-computer-v1":
             raise PackageError("format 5 requires the exact DE25 static profile")
@@ -213,7 +223,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         _identifier(rom["id"], "rom.id")
         if rom["role"] not in ("firmware", "cartridge"):
             raise PackageError("rom.role must be firmware or cartridge")
-        source_size = _integer(rom["source_size"], "rom.source_size", 1024, 262144)
+        source_size = _integer(rom["source_size"], "rom.source_size", 1024, MAX_UPLOAD_ROM_SIZE)
         if source_size % 1024:
             raise PackageError("rom.source_size must be divisible by 1024")
         if rom["file"] != "rom-map.json":
@@ -263,6 +273,8 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         if identifier in seen:
             raise PackageError(f"duplicate interface id: {identifier}")
         seen.add(identifier)
+    if format_version == 3 and target["platform"] != "de25_nano" and root["rom"]["source_size"] > MAX_PATCHED_ROM_SIZE:
+        raise PackageError("a ROM over 256 KiB requires fes.fabric.firmware-upload 1.0")
     if target["platform"] == "de25_nano" and format_version == 3:
         # The one DE25 ROM delivery: the user's firmware sent at launch.
         if root["rom"]["role"] != "firmware" or root["rom"]["size"] > 1024:
@@ -490,6 +502,8 @@ def encode_manifest(fields: dict) -> bytes:
         for key in ("license", "repository", "revision", "upstream_repository", "upstream_revision", "notice"):
             if key in root["source"]:
                 lines.append(f"{key} = {_toml_string(root['source'][key])}")
+    if root["format"] == 6:
+        lines.extend(format6_slots.encode_format6_tables(root, _toml_string))
     encoded = ("\n".join(lines) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_SIZE:
         raise PackageError(f"encoded manifest exceeds {MAX_MANIFEST_SIZE} bytes")

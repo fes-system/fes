@@ -24,6 +24,8 @@ module fes_holly_sprite_tb;
     wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
     logic [4:0] unused_trace_bin;
     fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (
+        .discard_parity(2'b00), .single_word_grant(texture_write),
+        .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
@@ -184,7 +186,7 @@ module fes_holly_sprite_tb;
         assert (scene_ram[6] == 32'h00123456 && scene_ram[19+6] == 32'hff123456);
         assert (scene_ram[34] == 32'hea800000 && scene_ram[34+8] == 32'hff123456);
 
-        // ONE/ZERO must replace even when the supplied alpha is zero.
+        // ONE/ZERO now preserves the supplied alpha for destination reads.
         // The following translucent sprite must retain its own alpha.
         textured_phase = 1;
         configure_scene(2);
@@ -197,7 +199,7 @@ module fes_holly_sprite_tb;
         @(negedge clk);
         assert (strips == 12 && itp == 200);
         for (int v = 0; v < 4; v++) begin
-            assert (scene_ram[6+4*v] == 32'hff123456);
+            assert (scene_ram[6+4*v] == 32'h00123456);
             assert (scene_ram[19+8+7*v] == 32'h80442211);
         end
         $display("TA flat replacement, packed strip depth and translucent sprite alpha PASS");

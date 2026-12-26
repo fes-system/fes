@@ -1,4 +1,4 @@
-"""DE25 Spectrum, Atari ST, C64 and PC/XT derivation guards and standard-shell simulations."""
+"""DE25 Atari ST, C64 and PC/XT derivation guards and standard-shell simulations."""
 from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
@@ -27,7 +27,6 @@ def suite(name, directory):
     return result.Derivations
 
 
-SpectrumDerivations = suite("de25_spectrum_build_tests", "spectrum")
 AtariSTDerivations = suite("de25_atari_st_build_tests", "atari-st")
 C64Derivations = suite("de25_c64_build_tests", "c64")
 PCXTDerivations = suite("de25_pcxt_build_tests", "pcxt")
@@ -187,10 +186,6 @@ class MachineSimulationTests(unittest.TestCase):
             f"{directory}/sim.py exited {res.returncode} after {res.elapsed:.2f}s\n"
             f"stdout tail:\n{res.stdout[-4000:]}\nstderr tail:\n{res.stderr[-4000:]}",
         )
-
-    @unittest.skipUnless(TOOLS, "requires Verilator and C++")
-    def test_spectrum_models_on_the_standard_shell(self):
-        self.simulate("spectrum", 1800)
 
     @unittest.skipUnless(TOOLS, "requires Verilator and C++")
     def test_atari_st_on_the_standard_shell(self):

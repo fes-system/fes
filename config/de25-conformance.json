@@ -161,54 +161,166 @@
           "expect": {
             "ocr": "FES SAVED"
           }
-        }
-      ],
-      "not_applicable": {
-        "fes.audio.pcm-s16-stereo-48k": "The base ZX81 has no sound hardware: its audio stream carries silence (kit run of #2365 recorded peak RMS 28 through a tape load). Sound comes with the Zon X expansion, which is outside the baseline cell."
-      }
-    },
-    "fes.ts1000": {
-      "same_as": "fes.zx81"
-    },
-    "fes.ts1500": {
-      "same_as": "fes.zx81",
-      "fixtures": {
-        "zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"
-      }
-    },
-    "fes.zx80": {
-      "steps": [
+        },
         {
-          "name": "keyboard_reaches_core",
-          "covers": [
-            "fes.keyboard.hid"
+          "name": "stop_zx81",
+          "cli": [
+            "stop"
           ],
-          "settle": 2,
+          "settle": 5
+        },
+        {
+          "name": "model_ts1000_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ts1000",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1000_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1000_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1000_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
           "keys": [
-            "1"
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
           ],
           "expect": {
-            "idle_max": 0.0001,
-            "change": 0.0003
+            "ocr": "FES TAPE OK"
           }
         },
         {
-          "keys": [
-            "shift+0"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "session_game",
+          "name": "stop_ts1000",
           "cli": [
-            "status"
+            "stop"
           ],
+          "settle": 5
+        },
+        {
+          "name": "model_ts1500_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
           "bind": {
-            "game": "game_id"
+            "revision": "revision"
           }
         },
         {
-          "name": "tape_imported",
+          "name": "model_ts1500",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1500_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1500_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1500_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE OK"
+          }
+        },
+        {
+          "name": "stop_ts1500",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_zx80_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_zx80",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "zx80_tape_imported",
           "cli": [
             "core-media-install",
             "fixture:zx80-fes-tape-ok.o"
@@ -218,14 +330,14 @@
           }
         },
         {
-          "name": "tape_selection_read",
+          "name": "zx80_tape_selection_read",
           "api": "/api/v1/library/core-entries/{game}",
           "bind": {
             "expected_media_id": "media_id"
           }
         },
         {
-          "name": "tape_selected",
+          "name": "zx80_tape_selected",
           "covers": [
             "fes.media.zx81-tape"
           ],
@@ -239,14 +351,7 @@
           ]
         },
         {
-          "name": "stop",
-          "cli": [
-            "stop"
-          ],
-          "settle": 5
-        },
-        {
-          "name": "tape_mounts",
+          "name": "zx80_tape_mounts",
           "covers": [
             "fes.media.zx81-tape"
           ],
@@ -260,9 +365,10 @@
           }
         },
         {
-          "name": "tape_loads",
+          "name": "zx80_tape_loads",
           "covers": [
-            "fes.media.zx81-tape"
+            "fes.media.zx81-tape",
+            "fes.machine.model"
           ],
           "settle": 30,
           "keys": [
@@ -274,43 +380,34 @@
           }
         },
         {
-          "name": "stop_keeps_tape",
+          "name": "stop_zx80",
           "cli": [
             "stop"
           ],
           "settle": 5
         },
         {
-          "name": "relaunched_tape_mounts",
-          "covers": [
-            "fes.media.zx81-tape"
-          ],
-          "cli": [
-            "launch",
-            "{game}"
-          ],
-          "settle": 20,
-          "expect": {
-            "units": true
+          "name": "model_zx81_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
           }
         },
         {
-          "name": "relaunched_tape_loads",
-          "covers": [
-            "fes.media.zx81-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "w",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE OK"
+          "name": "model_zx81",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
           }
         }
       ],
       "not_applicable": {
-        "fes.audio.pcm-s16-stereo-48k": "The ZX80 has no sound hardware: its audio stream carries silence, as on the ZX81."
+        "fes.audio.pcm-s16-stereo-48k": "The base ZX81 has no sound hardware: its audio stream carries silence (kit run of #2365 recorded peak RMS 28 through a tape load). Sound comes with the Zon X expansion, which is outside the baseline cell."
       }
     },
     "fes.spectrum": {
@@ -445,13 +542,55 @@
           "expect": {
             "ocr": "FES SNAPSHOT OK"
           }
-        }
-      ]
-    },
-    "fes.spectrum128": {
-      "steps": [
+        },
         {
-          "name": "tape_mounts",
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop_48k",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_128k_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_128k",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "128k_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "128k_tape_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -461,7 +600,7 @@
           ]
         },
         {
-          "name": "tape_loader_runs",
+          "name": "128k_tape_loader_runs",
           "covers": [
             "fes.audio.pcm-s16-stereo-48k",
             "fes.keyboard.hid",
@@ -487,7 +626,146 @@
           "settle": 2
         },
         {
-          "name": "tape_pulses_mounts",
+          "name": "128k_snapshot_128_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-128.z80"
+          ],
+          "expect": {
+            "ocr": "FES PAGED SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "stop_128k",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_plus3_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_plus3",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "plus3_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "plus3_disk_mounts",
+          "covers": [
+            "fes.media.spectrum-disk",
+            "fes.media.spectrum-disk-plus3"
+          ],
+          "media": [
+            "change-disk",
+            "plus3-fes-blank.dsk"
+          ]
+        },
+        {
+          "name": "plus3_menu_reaches_basic",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "down",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "plus3_disk_catalog",
+          "covers": [
+            "fes.media.spectrum-disk"
+          ],
+          "settle": 8,
+          "keys": [
+            "text:cat",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FREE"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "plus3_beep_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:beep 2,9",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "t",
+            "ctrl+z",
+            "ctrl+p",
+            "enter"
+          ],
+          "settle": 3
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "plus3_tape_pulses_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -497,7 +775,7 @@
           ]
         },
         {
-          "name": "tape_pulses_loads",
+          "name": "plus3_tape_pulses_loads",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -519,19 +797,88 @@
           "settle": 2
         },
         {
-          "name": "tape_blocks_mounts",
+          "name": "snapshot_plus3_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128",
+            "fes.media.spectrum-snapshot-plus3"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-plus3.z80"
+          ],
+          "expect": {
+            "ocr": "FES PLUS SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "stop_plus3",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pentagon_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pentagon",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "pentagon_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "pentagon_menu_reaches_basic",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "down",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "pentagon_tape_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
           "media": [
             "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
+            "spectrum-fes-tape-ok.tap"
           ]
         },
         {
-          "name": "tape_blocks_loads",
+          "name": "pentagon_tape_loads",
           "covers": [
-            "fes.media.spectrum-tape"
+            "fes.media.spectrum-tape",
+            "fes.audio.pcm-s16-stereo-48k"
           ],
           "settle": 30,
           "keys": [
@@ -541,38 +888,87 @@
             "enter"
           ],
           "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
+            "ocr": "FES TAPE OK",
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 500
+            }
           }
         },
         {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
+          "keys": [
+            "enter"
           ],
-          "settle": 5,
+          "settle": 2
+        },
+        {
           "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
+            "eject-cassette"
+          ]
+        },
+        {
+          "name": "pentagon_disk_mounts",
+          "covers": [
+            "fes.media.spectrum-disk",
+            "fes.media.spectrum-disk-trdos"
+          ],
+          "media": [
+            "change-disk",
+            "trdos-fes-blank.trd"
+          ]
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "keys": [
+            "text:randomize usr 15616",
+            "enter"
+          ],
+          "settle": 4
+        },
+        {
+          "name": "pentagon_disk_lists",
+          "covers": [
+            "fes.media.spectrum-disk-trdos"
+          ],
+          "settle": 8,
+          "keys": [
+            "k",
+            "enter"
           ],
           "expect": {
-            "ocr": "FES SNAPSHOT OK"
+            "ocr": "FES TEST"
           }
         },
         {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
+          "name": "stop_pentagon",
+          "cli": [
+            "stop"
           ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
+          "settle": 5
+        },
+        {
+          "name": "model_48k_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_48k",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
           }
         }
       ]
@@ -822,6 +1218,642 @@
           "expect": {
             "ocr": "FES AGAIN"
           }
+        },
+        {
+          "name": "stop_pal",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_early_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_early_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "early_ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "early_ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "early_ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "early_ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "early_ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_early_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pal_n_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pal_n",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "pal_n_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "pal_n_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "pal_n_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "pal_n_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,45",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "pal_n_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_pal_n",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_c64c_pal_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_c64c_pal",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 4,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "c64c_pal_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "c64c_pal_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "c64c_pal_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "c64c_pal_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,29",
+            "enter",
+            "text:poke54272,69",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "c64c_pal_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_c64c_pal",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_c64c_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_c64c_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 5,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "c64c_ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "c64c_ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "c64c_ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "c64c_ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "c64c_ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_c64c_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pal_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pal",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
+          }
         }
       ]
     },
@@ -986,405 +2018,6 @@
           ],
           "expect": {
             "shelf_kept": "{game}"
-          }
-        }
-      ]
-    },
-    "fes.spectrum-plus3": {
-      "steps": [
-        {
-          "name": "tape_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-ok.tap"
-          ]
-        },
-        {
-          "media": [
-            "eject-cassette"
-          ]
-        },
-        {
-          "name": "disk_mounts",
-          "covers": [
-            "fes.media.spectrum-disk",
-            "fes.media.spectrum-disk-plus3"
-          ],
-          "media": [
-            "change-disk",
-            "plus3-fes-blank.dsk"
-          ]
-        },
-        {
-          "name": "menu_reaches_basic",
-          "covers": [
-            "fes.keyboard.hid"
-          ],
-          "settle": 3,
-          "keys": [
-            "down",
-            "enter"
-          ],
-          "expect": {
-            "change": 0.0003
-          }
-        },
-        {
-          "name": "disk_catalog",
-          "covers": [
-            "fes.media.spectrum-disk"
-          ],
-          "settle": 8,
-          "keys": [
-            "text:cat",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FREE"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "beep_tone",
-          "covers": [
-            "fes.audio.pcm-s16-stereo-48k"
-          ],
-          "settle": 3,
-          "keys": [
-            "text:beep 2,9",
-            "enter"
-          ],
-          "expect": {
-            "audio": {
-              "tone_hz": 440.0,
-              "tolerance": 0.03,
-              "min_rms": 500
-            }
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "t",
-            "ctrl+z",
-            "ctrl+p",
-            "enter"
-          ],
-          "settle": 3
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_pulses_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-pulses.pzx"
-          ]
-        },
-        {
-          "name": "tape_pulses_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE PULSES OK"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_blocks_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
-          ]
-        },
-        {
-          "name": "tape_blocks_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
-          }
-        },
-        {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
-          ],
-          "expect": {
-            "ocr": "FES SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_plus3_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128",
-            "fes.media.spectrum-snapshot-plus3"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-plus3.z80"
-          ],
-          "expect": {
-            "ocr": "FES PLUS SNAPSHOT OK"
-          }
-        }
-      ]
-    },
-    "fes.pentagon": {
-      "steps": [
-        {
-          "name": "menu_reaches_basic",
-          "covers": [
-            "fes.keyboard.hid"
-          ],
-          "settle": 3,
-          "keys": [
-            "down",
-            "enter"
-          ],
-          "expect": {
-            "change": 0.0003
-          }
-        },
-        {
-          "name": "tape_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-ok.tap"
-          ]
-        },
-        {
-          "name": "tape_loads",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.audio.pcm-s16-stereo-48k"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE OK",
-            "audio": {
-              "tone_hz": 440.0,
-              "tolerance": 0.03,
-              "min_rms": 500
-            }
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_pulses_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-pulses.pzx"
-          ]
-        },
-        {
-          "name": "tape_pulses_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE PULSES OK"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_blocks_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
-          ]
-        },
-        {
-          "name": "tape_blocks_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
-          }
-        },
-        {
-          "media": [
-            "eject-cassette"
-          ]
-        },
-        {
-          "name": "disk_mounts",
-          "covers": [
-            "fes.media.spectrum-disk",
-            "fes.media.spectrum-disk-trdos"
-          ],
-          "media": [
-            "change-disk",
-            "trdos-fes-blank.trd"
-          ]
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "keys": [
-            "text:randomize usr 15616",
-            "enter"
-          ],
-          "settle": 4
-        },
-        {
-          "name": "disk_lists",
-          "covers": [
-            "fes.media.spectrum-disk-trdos"
-          ],
-          "settle": 8,
-          "keys": [
-            "k",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TEST"
-          }
-        },
-        {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
-          ],
-          "expect": {
-            "ocr": "FES SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
           }
         }
       ]
@@ -1932,6 +2565,682 @@
           "settle": 20,
           "expect": {
             "ocr": "FES GBA OK"
+          }
+        }
+      ]
+    },
+    "mister.neogeo": {
+      "no_media_video": "a Neo Geo with no BIOS and no cartridge shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Metal%20Slug",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 15,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.psx": {
+      "no_media_video": "a PlayStation port with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Point%20Blank",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 40,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.megadrive": {
+      "no_media_video": "a Mega Drive with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "data_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:megadrive-fes-data.md"
+          ],
+          "bind": {
+            "data": "media_id"
+          }
+        },
+        {
+          "name": "data_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive data {stamp}",
+            "{package_id}",
+            "blob",
+            "{data}=megadrive-fes-data.md"
+          ],
+          "bind": {
+            "data_game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "data_right",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{data_game}"
+          ],
+          "settle": 25,
+          "expect": {
+            "ocr": "SEGA NTSC PASS"
+          }
+        },
+        {
+          "name": "pal_data_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:megadrive-fes-data-pal.md"
+          ],
+          "bind": {
+            "pal_data": "media_id"
+          }
+        },
+        {
+          "name": "pal_data_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive PAL data {stamp}",
+            "{package_id}",
+            "blob",
+            "{pal_data}=megadrive-fes-data-pal.md"
+          ],
+          "bind": {
+            "pal_data_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_data",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "pal_data_right",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{pal_data_game}"
+          ],
+          "settle": 25,
+          "expect": {
+            "ocr": "SEGA PAL PASS"
+          }
+        },
+        {
+          "name": "game_imported",
+          "cli": [
+            "core-media-install",
+            "game:sonic.md"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive game {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=sonic.md"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop_pal_data",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 15,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.svi328": {
+      "no_media_video": "the SVI-328 port with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_imported",
+          "cli": [
+            "core-media-install",
+            "game:super-cross-force.bin"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES SVI game {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=super-cross-force.bin"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 12
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "keys": [
+            "1"
+          ],
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.pacman": {
+      "no_media_video": "the Pac-Man board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Puck%20Man",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.pengo": {
+      "no_media_video": "the Pengo board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Pengo",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.timepilot": {
+      "no_media_video": "the Time Pilot board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Time%20Pilot",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.arkanoid": {
+      "no_media_video": "the Arkanoid board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Arkanoid",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
           }
         }
       ]

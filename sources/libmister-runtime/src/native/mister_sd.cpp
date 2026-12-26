@@ -76,6 +76,7 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
 	if (slot != 0) return;
+	read_bytes_ += data->size();
 	// Past the image is erased battery RAM.
 	std::fill(data->begin(), data->end(), 0xff);
 	const std::uint64_t offset = std::uint64_t(lba) * block;

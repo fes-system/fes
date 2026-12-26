@@ -1,15 +1,24 @@
 # FES ZX81
 
-The standard core is a `fes.computer` 1.0 package (`fes.zx81`
-1.7.0) with 1 KiB internal RAM, original ROM, HID keyboard rows mapped to the
-40-key matrix, one `.p` tape unit with BASIC SAVE, fixed 720p60 HDMI, the session-display
-plane for kit launcher frames, and a registered Z80-like expansion bus. The
-same shell also builds experimental package-only models `fes.zx80` (PAL, 4 KiB
-ROM, 1 KiB internal RAM, no NMI), `fes.ts1000` (NTSC, 8 KiB ROM, 2 KiB internal
-RAM) and `fes.ts1500` (NTSC, 8 KiB ROM, 16 KiB internal RAM). They are not in
-the factory image. `fes.zx81` stays the PAL ZX81 with an 8 KiB `machine-rom`
-and 1 KiB internal RAM. This slice still has no colour, YM2149, turbo, joystick
-or SDRAM. The standard OSS package carries the vacant bus; carts are
+The standard core is one `fes.computer` 1.1 package (`fes.zx81` 2.0.0 on the
+DE10-Nano, 2.1.0 on the DE25-Nano) that runs as four machines. The Model and
+Memory settings choose which, before the machine starts:
+
+| Model | Video | ROM | RAM as sold |
+| --- | --- | --- | --- |
+| Sinclair ZX81 (default) | PAL | 8 KiB | 1 KiB |
+| Sinclair ZX80 | PAL, no NMI | 4 KiB | 1 KiB |
+| Timex Sinclair 1000 | NTSC | 8 KiB | 2 KiB |
+| Timex Sinclair 1500 | NTSC | 8 KiB | 16 KiB |
+
+Memory is 16K for every model unless it is set to As sold. The settings are the
+package's `fes.machine.model` 1.0 record, saved per title; the names are in
+[`options.json`](../sources/misteross/cores/fes-zx81/fes/options.json).
+The package has HID keyboard rows mapped to the 40-key matrix, one tape unit for
+`.p` programs and ZX80 `.o` programs, BASIC SAVE on every model but the ZX80,
+fixed 720p60 HDMI, the session-display plane for kit launcher frames, and a
+registered Z80-like expansion bus. This slice still has no colour, YM2149, turbo,
+joystick or SDRAM. The standard OSS package carries the vacant bus; carts are
 independent bus consumers.
 
 The native image selects this package. The
@@ -18,7 +27,9 @@ accepts an older simple-computer shell. It does not accept these computer-ABI
 bytes. Physical operator input and expansion/audio acceptance remain separate.
 The host library path is `core-install` / `core-entry` /
 `POST /api/v1/session/launch` with the returned `game_id`, as for other
-described FPGA cores. Select the 8192-byte `machine-rom` binary explicitly;
+described FPGA cores. Select a `machine-rom` explicitly:
+an 8 KiB ZX81 or Timex ROM, a 4 KiB ZX80 ROM, or one 12 KiB file with both in
+that order. FogCast builds the 12288-byte image the package takes, and
 the target links it through the package's sealed ROM map at download time. See
 [described FPGA core packages](core-packages.md) and the selected FogCast
 [core package library](../sources/FogCast/docs/core-package-library.md).
@@ -28,13 +39,13 @@ the target links it through the package's sealed ROM map at download time. See
 | Item | Value |
 | --- | --- |
 | Core ID | `fes.zx81` |
-| ABI | `fes.computer` 1.0 |
+| ABI | `fes.computer` 1.1 |
 | Profile | `fes-gp-v1` |
-| Interfaces | `fes.keyboard.hid`, `fes.gamepad.ports`, `fes.media.zx81-tape`, `fes.media.zx81-tape-write`, `fes.video.fixed-720p60`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display` (required). The registered Quartus package declares no expansion interface until archive DeanoC/fes#1875; only the advisory nextpnr package declares `fes.expansion.zx81-bus` (optional) |
-| Persistence | none (library launches are volatile) |
+| Interfaces | `fes.keyboard.hid`, `fes.gamepad.ports`, `fes.media.zx81-tape`, `fes.media.zx81-tape-write`, `fes.persistence.words`, `fes.machine.model`, `fes.video.fixed-720p60`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display` (required). The registered Quartus package declares no expansion interface until archive DeanoC/fes#1875; only the advisory nextpnr package declares `fes.expansion.zx81-bus` (optional) |
+| Persistence | the `fes.machine.model` record: Model and Memory, saved per title |
 | Input | HID keyboard rows mapped to the 40-key matrix |
 | Stop | ordinary session Stop; Select+Start held for one second on the kit |
-| Live controls | Home or Select opens the launcher plane; Escape/B or Return to play closes it and restores ZX81 video |
+| Live controls | Home, or Select held for a second, opens the launcher plane; Escape/B or Return to play closes it and restores ZX81 video |
 | Tape | launch insert into unit 0, or mid-session tape insert/eject; empty `LOAD ""` reports `0/0`. BASIC SAVE on the ZX81 ROM stores a `.p` through `fes.media.zx81-tape-write` |
 
 Live tape arm/eject uses `fes.media.zx81-tape` unit 0 without a
@@ -73,7 +84,7 @@ It is the registered producer for all four models. Until archive DeanoC/fes#1875
 the 16K RAM and Zon X carts into the shell, the registered packages have no
 expansion socket and those carts are unavailable.
 `make build-fes-zx81` is the advisory Yosys/nextpnr-mistral producer
-(`config/advisory-pnr-recipes.toml`) for the 1.7.0 socketed format-3 package. The package seals `rom-map.json` alongside
+(`config/advisory-pnr-recipes.toml`) for the 2.0.0 socketed format-3 package. The package seals `rom-map.json` alongside
 the blank ROM RBF. The host sends the selected binary and optional expansion;
 the target Go linker composes the expansion and patches ROM INIT before loading.
 Python and Mistral remain producer/oracle tools, not kit dependencies. OSS uses the first-party NMOS Z80 (`fes_z80_nmos`), a 52.224 MHz system clock, registered M10K and
@@ -228,8 +239,8 @@ ordinary programs, strings and slicing, numeric arrays, `FOR`/`GOSUB`, `RND`,
 - No syntax check on entry: errors are reported when the line runs.
 - No printer: `LPRINT`, `LLIST` and `COPY` do nothing.
 - `LOAD`/`SAVE` ignore the name and work only through the core's tape unit.
-- `fes.zx80` has its own open ROM: `make zx80-openrom` builds a 4096-byte
-  `zx80-rom` (see [its README](../sources/misteross/cores/fes-zx81/openrom-zx80/README.md)).
+- The ZX80 model has its own open ROM: `make zx80-openrom` builds the 4096-byte
+  file (see [its README](../sources/misteross/cores/fes-zx81/openrom-zx80/README.md)).
 
 Best-effort differences:
 

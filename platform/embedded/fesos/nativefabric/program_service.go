@@ -118,6 +118,8 @@ type programService struct {
 	rearm          bool
 	backendClaimed            bool
 	capabilities              uint32
+	coreV2Active              bool
+	coreV2Capabilities        uint64
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -135,12 +137,15 @@ type programService struct {
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
+	watchdogKick   func() error
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
-	audioMu        sync.Mutex
-	audioTap       *audiotap.Tap
-	audioPCM1      audiotap.PCM1Source
+	audioMu           sync.Mutex
+	audioTap          *audiotap.Tap
+	audioPCM1         audiotap.PCM1Source
+	audioDriverMu     sync.Mutex
+	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 
@@ -174,7 +179,7 @@ type programService struct {
 	pendingFlushMu       sync.Mutex
 	pendingCoreCaptures  []pendingCoreCapture
 	pendingMediaCaptures []pendingMediaCapture
-	mediaUnits           [4]programMediaUnitState
+	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
 	devPersistent     bool
@@ -480,8 +485,8 @@ func (s *ProgramService) Capabilities(session ProgramSession) uint32 {
 }
 
 // GamepadCapable reports whether controller button inputs should route to the
-// active session (either via fes.gamepad.ports on fes.computer or via
-// fes.gamepad 1.0 on fes.mister-shell).
+// active session (via fes.gamepad.ports on fes.computer, fes.input.gamepad on
+// fes.core 2.0, or fes.gamepad 1.0 on fes.mister-shell).
 func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if s == nil || s.state == nil || session.Generation() == 0 {
 		return false
@@ -491,6 +496,9 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	defer p.viewMu.Unlock()
 	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
 		return false
+	}
+	if p.coreV2Active {
+		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
 	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
 }
@@ -511,6 +519,8 @@ func (p *programService) publish(view ProgramServiceStatus) {
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -612,12 +622,15 @@ func (p *programService) fail(err error) error {
 	p.activeMediaPaths = [2]string{}
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
+	p.clearMisterShellAudio()
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
 			if c := p.computer.Computer(); c != nil {
 				_ = c.Hold(holdCtx)
+			} else if v2 := p.computer.CoreV2(); v2 != nil {
+				_ = v2.Hold(holdCtx)
 			} else if m := p.computer.MisterShell(); m != nil {
 				_ = m.Quiesce(holdCtx)
 			}
@@ -651,11 +664,13 @@ func (p *programService) fail(err error) error {
 	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
-	p.mediaUnits = [4]programMediaUnitState{}
+	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
 	p.capabilities = 0
+	p.coreV2Active = false
+	p.coreV2Capabilities = 0
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -897,10 +912,19 @@ func (s *ProgramService) launchWithRetainer(
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
 		p.capabilities = c.Capabilities()
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
+	} else if v2 := p.computer.CoreV2(); v2 != nil {
+		p.capabilities = 0
+		p.coreV2Active = true
+		p.coreV2Capabilities = v2.Capabilities()
 	} else {
 		p.capabilities = 0
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
 	}
-	p.misterShellActive = p.computer.MisterShell() != nil
+	ms := p.computer.MisterShell()
+	p.misterShellActive = ms != nil
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -911,6 +935,7 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
+	p.setMisterShellAudio(ms)
 	return ProgramSession{p, view.Generation}, nil
 }
 
@@ -918,7 +943,32 @@ func (p *programService) configure(ctx context.Context) error {
 	return p.configureTransfer(ctx, p.transfer)
 }
 
+// SetWatchdogKick registers an optional hardware watchdog reload hook called
+// before long EL3 FPGA configuration and MAC acquire transitions.
+func (s *ProgramService) SetWatchdogKick(kick func() error) {
+	if s == nil || s.state == nil {
+		return
+	}
+	p := s.state
+	p.viewMu.Lock()
+	p.watchdogKick = kick
+	p.viewMu.Unlock()
+}
+
+func (p *programService) kickWatchdog() {
+	if p == nil {
+		return
+	}
+	p.viewMu.Lock()
+	kick := p.watchdogKick
+	p.viewMu.Unlock()
+	if kick != nil {
+		_ = kick()
+	}
+}
+
 func (p *programService) configureTransfer(ctx context.Context, transfer *ConfigurationTransfer) error {
+	p.kickWatchdog()
 	clock := newConfigurationClock(p.limits.Now, "native program service")
 	busyDelay := time.Millisecond
 	for {
@@ -926,6 +976,7 @@ func (p *programService) configureTransfer(ctx context.Context, transfer *Config
 		if err := clock.check(ctx, transfer, phase, false); err != nil {
 			return transfer.reject(err)
 		}
+		p.kickWatchdog()
 		done, busy, err := transfer.Advance()
 		if late := clock.check(ctx, transfer, phase, true); late != nil {
 			return transfer.reject(late)
@@ -1026,6 +1077,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
+				return ComputerObservation{}, p.fail(qErr)
+			}
+		} else if v2 := p.computer.CoreV2(); v2 != nil {
+			if qErr := v2.Hold(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
 		} else if c := p.computer.Computer(); c != nil {
@@ -1140,6 +1195,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 
+	p.clearMisterShellAudio()
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
@@ -1163,7 +1219,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
-	p.mediaUnits = [4]programMediaUnitState{}
+	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.devMode = false
@@ -1316,7 +1372,17 @@ func (s *ProgramService) Activity(ctx context.Context, session ProgramSession) (
 	return activity, err
 }
 func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, run bool) error {
-	return s.control(ctx, session, func(c *computer.Computer) error {
+	return s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			if run {
+				return v2.Run(ctx)
+			}
+			return v2.Hold(ctx)
+		}
+		c := p.computer.Computer()
+		if c == nil {
+			return computer.ErrArgument
+		}
 		if run {
 			return c.Run(ctx)
 		}
@@ -1368,6 +1434,9 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 				return nil
 			}
 			return m.SetButtons(ctx, mask)
+		}
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			return v2.GamepadButtons(ctx, port, mask)
 		}
 		return p.computer.Computer().ControllerButtons(ctx, port, mask)
 	}, nil)

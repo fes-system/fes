@@ -288,11 +288,12 @@ def artifact_names(directory):
 
 
 def verify_receipt(output, *, producer_root=None):
+    source = ROOT if producer_root is None else producer_root
     record = json.loads((output / 'factory.json').read_text())
     inputs = json.loads((output / INPUTS).read_text())
     if (record.get('format') != 1 or record.get('classification') != 'managed-factory-candidate' or
             record.get('board') != 'de25-nano' or record.get('architecture') != 'aarch64' or
-            record.get('recipe_sha256') != recipe_key(ROOT if producer_root is None else producer_root) or
+            record.get('recipe_sha256') != recipe_key(source) or
             record.get('builder_image') != base.sdk_lock()['builder_image'] or
             record.get('normal_runtime_admission') != 'closed' or
             type(record.get('image_passes')) is not int or record['image_passes'] != 1 or
@@ -306,10 +307,10 @@ def verify_receipt(output, *, producer_root=None):
         path = output / name
         if path.is_symlink() or not path.is_file() or image.digest(path) != expected:
             raise ValueError('factory artifact differs: ' + name)
-    base.owner.selected_kernel(output / 'kernel')
+    base.owner.selected_kernel(output / 'kernel', source)
     import managed_boot
     managed_boot.verify_report(output, output, PROFILE,
-                              producer_root=ROOT if producer_root is None else producer_root,
+                              producer_root=source,
                               revision=record['fes_revision'])
     return record
 

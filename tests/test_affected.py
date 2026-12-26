@@ -196,6 +196,12 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
             self.assertEqual(result['cores'], [], path)
 
+    def test_kit_test_steps_and_games_run_only_parent_checks(self):
+        for path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
@@ -769,6 +775,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'spectrum', 'c64', 'pc386'},
+            'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},
             'scripts/sim_fes_pcxt.py': {'pcxt'},
@@ -807,8 +815,8 @@ class AffectedTests(unittest.TestCase):
             'scripts/atari_st_slot.py': {'atari-st'},
             'scripts/build_atari_st_slot_card.py': {'atari-st'},
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
-            'cores/fes-common/rtl/fx68k/fx68k.sv': {'atari-st'},
-            'cores/fes-common/rtl/fx68k/microrom.mem': {'atari-st'},
+            'cores/fes-common/rtl/m68000/m68000.sv': {'m68000', 'atari-st'},
+            'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -970,7 +978,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                                  {'parent', 'fpga'})
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
-        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
+        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81', 'de25-combined'})
 
     def test_pc286_package_and_shared_at_dependencies(self):
         for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
@@ -1069,7 +1077,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock'):
+            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'zx81':
                 sources.append(root / 'scripts/sim_fes_zx81_session.py')
@@ -1381,19 +1389,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertTrue(fesos_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
-        """Every captured input of the receipt must reach a check of it.
+        """Every input of the DE25 combined client proof must reach a run of it.
 
-        `boards/de25nano/link-proof/build_test.py` hashes a set of sources into
-        `tests/fixtures/de25-combined-proof.json` and asserts the receipt still
-        matches them. That test runs in the fpga lane, so a captured file whose
-        change does not select that lane can go stale on main and surface as an
-        unrelated pull request's regression -- DeanoC/fes#1842, caused by #1804
-        changing five captured runtime headers.
-
-        The capture set comes from `scripts/test_policy.py`, the declaration the
-        proof and its test read, so adding a captured file that `affected.plan`
-        does not route to the fpga lane fails this test rather than going
-        unnoticed.
+        #1804 changed five captured runtime headers without selecting the lane
+        that checked them, and the failure surfaced on an unrelated pull request
+        (DeanoC/fes#1842).
         """
         root = Path(__file__).resolve().parents[1]
         captured = de25_combined_proof_paths(root)
@@ -1403,18 +1403,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(path=relative):
                 self.assertTrue(path.is_file(), f'{relative} is captured but missing')
                 result = plan([relative])
-                if relative.startswith(MODULE_ROOTS['runtime'] + '/'):
-                    # Runtime inputs run the proof itself; the nightly checks
-                    # the receipt against them.
-                    self.assertIn('de25-combined', result['cores'],
-                                  f'{relative} is compiled by the DE25 combined proof '
-                                  'but does not run it')
-                    self.assertFalse(result['lanes']['fpga'])
-                else:
-                    self.assertTrue(result['lanes']['fpga'],
-                                    f'{relative} is hashed into the DE25 combined proof '
-                                    'receipt but does not select the fpga lane that '
-                                    'checks it')
+                self.assertIn('de25-combined', result['cores'],
+                              f'{relative} is compiled by the DE25 combined proof but does not run it')
+                # A runtime input needs no producer suite.
+                self.assertEqual(result['lanes']['fpga'],
+                                 not relative.startswith(MODULE_ROOTS['runtime'] + '/'))
 
     def test_runtime_sources_outside_the_de25_capture_do_not_select_fpga(self):
         """The capture predicate must not widen the runtime module wholesale."""
@@ -1446,6 +1439,10 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-common/sim/m68070/m68070_bench.h'), ['m68070'])
+        self.assertEqual(self.cores('scripts/fes_68070_oracle.py'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_output.v'), ['application'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_capture_fifo.v'), ['application'])
@@ -1478,7 +1475,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / 'sources/misteross'
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
                    'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
-                   'clock': ['scripts/sim_fes_clock.py']}
+                   'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
+                   'm68000': ['cores/fes-common/sim/m68000/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

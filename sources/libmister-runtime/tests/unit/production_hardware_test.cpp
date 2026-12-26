@@ -43,6 +43,8 @@ void TestKnownDe10PreservesDriverLoadPolicy()
 		// rather than inheriting the base Hardware stub (unsupported_interface).
 		const auto midi_res = hardware->PreparePc386Midi(nullptr, mister::Pc386MidiConfig{});
 		assert(midi_res.code == mister::ErrorCode::invalid_request && midi_res.phase == "admission");
+		std::vector<mister::ConsoleLine> lines;
+		assert(hardware->ServiceConsole(&lines).ok() && lines.empty());
 		assert(!mister::RequiresProductionShutdown(*hardware));
 		assert(mister::ShutdownProductionHardware(*hardware).ok());
 		assert(log.records.size() == (load_fails ? 1u : 0u));

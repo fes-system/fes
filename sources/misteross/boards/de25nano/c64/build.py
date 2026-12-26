@@ -16,10 +16,11 @@ DIRECTORY = "c64"
 CORE_ID = "fes.c64"
 COMPONENT = "fes_de25_c64_standard"
 SDC = BOARD + "c64/c64-clocks.sdc"
-MODELS = {"pal": None}
+# One core runs every model; the fes.machine.model setting chooses.
+MODELS = {"c64": None}
 # The exact image the upload endpoint takes: BASIC, KERNAL, character and
 # 1541 ROMs in c64_rom's order.
-FIRMWARE_BYTES = {"pal": 36864}
+FIRMWARE_BYTES = {"c64": 36864}
 WINDOW = True
 # Synthesis choices in unchanged DE10 sources that the signoff lint refuses.
 # The SID keeps state through a warm reset (the oscillators' phase, as reSID
@@ -38,12 +39,13 @@ PARENT_SHA256 = "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca
 MACHINE_FILES = ("c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
                  "c64_vic_collisions.sv", "c64_vic_fetch.sv", "c64_vic_sprite_fetch.sv",
                  "c64_sid.v", "c64_sid_envelope.sv", "c64_sid_oscillator.sv", "c64_sid_wave_tables.sv",
-                 "c64_sid_svf.sv", "c64_cia.v", "c64_drive1541.sv", "c64_via.v", "c64_gcr_read.v",
-                 "c64_keyboard.v",
-                 "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh", "c64_sid_svf_tables.vh")
+                 "c64_sid_svf.sv", "c64_sid_8580_audio.sv", "c64_sid_output_filter.sv", "c64_cia.v",
+                 "c64_drive1541.sv", "c64_via.v", "c64_gcr_read.v", "c64_keyboard.v",
+                 "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh",
+                 "c64_sid_8580_tables.vh", "c64_sid_svf_tables.vh")
 CPU_FILES = ("cpu6502.v", "cpu6502_alu.v")
 SHARED_FILES = ("fes_c64_core.v", "fes_c64_firmware_rom.v", "fes_media_sdram.v")
-WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v", "fes_de25_pcm_capture.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v", "fes_de25_pcm_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
 
 
@@ -51,8 +53,8 @@ SOURCES = (
     {BOARD + "c64/" + name for name in COMMON_FILES} |
     {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
     {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_vic.v", "c64_ram.v",
-                                             "c64_color_ram.v", "c64_d64_medium.sv")} |
-    {BOARD + "ramtest/sdram.v"} |
+                                             "c64_color_ram.v", "c64_d64_medium.sv", "c64_sid_8580_lookup.sv")} |
+    {BOARD + "ramtest/sdram.v", COMMON + "rtl/fes_machine_model.sv"} |
     {CPU + name for name in CPU_FILES} |
     {BOARD + "c64/" + name
      for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl",
@@ -100,6 +102,9 @@ def component_files(sources):
         files[target], derived[target] = derive.retarget_ram(name, sources[CORE + name])
     files["c64_d64_medium_de25.sv"], derived["c64_d64_medium_de25.sv"] = derive.retarget_medium(
         sources[CORE + "c64_d64_medium.sv"])
+    files["c64_sid_8580_lookup_de25.sv"], derived["c64_sid_8580_lookup_de25.sv"] = derive.retarget_sid_lookup(
+        sources[CORE + "c64_sid_8580_lookup.sv"])
+    files["fes_machine_model.sv"] = sources[COMMON + "rtl/fes_machine_model.sv"]
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
     files["c64_vic_de25.v"], derived["c64_vic_de25.v"] = derive.retarget_vic(sources[CORE + "c64_vic.v"])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(

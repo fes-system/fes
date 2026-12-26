@@ -141,14 +141,12 @@ class Pcp5PolicyTests(unittest.TestCase):
     def test_policy_selects_a_table_per_core(self):
         self.assertTrue(self.selected('fes.pc386'))
         self.assertTrue(self.selected('fes.pcp5'))
-        self.assertTrue(self.selected('fes.spectrum'))
         self.assertTrue(self.selected('fes.atari-st'))
         self.assertTrue(self.selected('fes.pcxt-dos'))
         with self.assertRaisesRegex(mf.BuildError, 'another core'):
             self.selected('fes.zx81')
         self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
         self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
-        self.assertEqual(mf.table_path('fes.spectrum'), 'boards/de25nano/spectrum/signoff_bases.py')
         self.assertIn('fes.atari-st', mf.TABLES)
         self.assertIn('fes.pcxt-dos', mf.TABLES)
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
@@ -197,11 +195,11 @@ class Pcp5ProducerTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn('sources/misteross/' + name, spec.SOURCES)
         clock = spec.model_clock('pcp5')
-        self.assertEqual(clock['hz'], 61437908)
-        self.assertEqual(clock['c0'], 51)
-        self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_bringup.ip')
+        self.assertEqual(clock['hz'], 65277778)
+        self.assertEqual(clock['c0'], 48)
+        self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_c48.ip')
         self.assertIn(clock['pll_ip'], spec.SOURCES)
-        self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 61437908)
+        self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 65277778)
         # The package clock is above the bring-up RTL's and needs the high-clock RTL.
         self.assertEqual(spec.MODELS, {'pcp5': 'PCP5_HIGH_CLOCK'})
         self.assertIs(spec.clocks.MODEL_CLOCKS['pcp5'], spec.clocks.PRIVATE_PROFILES[spec.PROFILE])
@@ -217,7 +215,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         # The model's PLL pins, as the audio reference reads them.
         params = {'core_id': 'fes.pcp5', 'model': 'pcp5'}
         self.assertEqual(audio_reference.machine_pll(params),
-                         ('boards/de25nano/pcp5/machine_pll_bringup.ip', spec.clocks.C51HC['pll_ip_sha256']))
+                         ('boards/de25nano/pcp5/machine_pll_c48.ip', spec.clocks.C48['pll_ip_sha256']))
 
     def test_spec_offers_the_hooks_the_shared_producer_calls(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -239,8 +237,12 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.ASSIGNMENTS, (('AUTO_CLOCK_ENABLE_RECOGNITION', 'OFF', 'system|cpu_q16'),))
         parameters = spec.record_parameters(ROOT, 'pcp5')
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
-        self.assertEqual(parameters['clock_profile'], 'c51hc')
-        self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C51HC['pll_ip_sha256'])
+        self.assertEqual(parameters['clock_profile'], 'c48')
+        self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C48['pll_ip_sha256'])
+        self.assertEqual(parameters['firmware_profile'], 'fes-at')
+        self.assertEqual(json.loads(parameters['firmware']),
+                         json.loads(spec.pc.firmware_parameters(ROOT, fes_bios=True)['firmware']))
+        self.assertTrue(spec.pc.fes_bios_sources() <= spec.SOURCES)
         self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
         self.assertTrue(parameters['x87_present'])
         self.assertTrue(parameters['presenter_removed'])

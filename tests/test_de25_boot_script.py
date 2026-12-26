@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -41,6 +43,43 @@ class BootScriptTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "target condition differs"):
             contract.inspect_boot_script(text, "/dev/mmcblk0p2", allow_boot_splash=False)
+
+    def test_start_order_is_only_accepted_word_for_word(self):
+        text = boot_script.BOOT_SCRIPT_TEXT
+        manager = contract.NO_MANAGER_IF_FPGA_FIRST
+        tree = "        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n"
+        for name, changed in {
+            "another register": text.replace("0x10d120dc", "0x10d120d8"),
+            "another word of the program": text.replace("d4000003", "d4000002"),
+            "no question": text.replace(contract.START_ORDER_CHECK, ""),
+            "splash for every start": text.replace("${fes_fpga_firmware} = 1a0300", "${fes_fpga_firmware} != 0"),
+            "manager always on": text.replace(manager, ""),
+            "changed again later": text.replace(tree, tree + "        setenv fes_fpga_firmware 1a0300;\n"),
+            "tree changed before it is loaded": text.replace(manager, "").replace(tree, manager + tree),
+            "twice": text.replace(manager, manager * 2),
+        }.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.assertNotEqual(changed, text)
+                contract.inspect_boot_script(changed, "/dev/mmcblk0p2", allow_boot_splash=True)
+        # Cards from before still pass the check of their text.
+        before = text.replace(contract.START_ORDER_CHECK, "").replace(manager, "").replace(
+            contract.SPLASH_UNLESS_FPGA_FIRST, contract._SPLASH)
+        self.assertTrue(contract.inspect_boot_script(
+            before, "/dev/mmcblk0p2", allow_boot_splash=True)["boot_splash"]["enabled"])
+
+    def test_question_for_the_firmware(self):
+        words = contract.ASK_FIRMWARE
+        # One call, INTEL_SIP_SMC_FIRMWARE_VERSION, and an empty answer after the program.
+        self.assertEqual(words.count(0xD4000003), 1)
+        self.assertEqual(words[2:4], (0x528003E0, 0x72B84000))
+        self.assertEqual(words[-2:], (0, 0))
+        self.assertIn(f"*0x{contract.ASK_FIRMWARE_ANSWER:x} ", contract.START_ORDER_CHECK)
+        # The script writes it in order.
+        written = re.findall(r"mw\.q ([0-9a-f]+) ([0-9a-f]{16});", contract.START_ORDER_CHECK)
+        self.assertEqual([int(address, 16) for address, _ in written],
+                         [contract.ASK_FIRMWARE_ADDRESS + 8 * index for index in range(len(words) // 2)])
+        data = b"".join(int(value, 16).to_bytes(8, "little") for _, value in written)
+        self.assertEqual(struct.unpack(f"<{len(words)}I", data), words)
 
     def test_cli_build_and_verify_refuse_existing_and_modified_files(self):
         with tempfile.TemporaryDirectory() as temporary:

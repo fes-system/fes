@@ -79,17 +79,24 @@
 +}
 +
 +
-@@ -552,0 +623,5 @@
+@@ -552,0 +623,12 @@
 +
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
++		/*
++		 * The SDM takes four blocks at once. The firmware sends the
++		 * next one only when this loop asks, so let no ordinary
++		 * thread delay it. The loop sleeps between two calls.
++		 */
++		sched_set_fifo_low(current);
 +		svc_thread_cmd_data_claim_bounded(ctrl, p_data, cb_data);
++		sched_set_normal(current, 0);
 +		return;
 +	}
-@@ -1855 +1930,2 @@
+@@ -1855 +1937,2 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
 +	bool guarded = IS_ENABLED(CONFIG_FES_DE25_SDM_CONTAINMENT);
-@@ -1876,0 +1953,7 @@
+@@ -1876,0 +1960,7 @@
 +	if (guarded) {
 +		spin_lock_irqsave(&controller->de25_admission_lock, admission_flags);
 +		if (controller->de25_block_started) {
@@ -97,13 +104,13 @@
 +			return ERR_PTR(-EIO);
 +		}
 +	}
-@@ -1878,0 +1962,2 @@
+@@ -1878,0 +1969,2 @@
 +		if (guarded)
 +			spin_unlock_irqrestore(&controller->de25_admission_lock, admission_flags);
-@@ -1886,0 +1972,2 @@
+@@ -1886,0 +1979,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&controller->de25_admission_lock, admission_flags);
-@@ -3138 +3225,11 @@
+@@ -3138 +3232,11 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
 +	bool guarded = IS_ENABLED(CONFIG_FES_DE25_SDM_CONTAINMENT);
@@ -116,10 +123,10 @@
 +			return;
 +		}
 +	}
-@@ -3144,0 +3242,2 @@
+@@ -3144,0 +3249,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&chan->ctrl->de25_admission_lock, admission_flags);
-@@ -3291,0 +3391,39 @@
+@@ -3291,0 +3398,39 @@
 +/* Containment never takes sdm_lock, joins a worker or releases DMA storage. */
 +int stratix10_svc_block_dma(struct stratix10_svc_chan *chan)
 +{
@@ -159,7 +166,7 @@
 +}
 +EXPORT_SYMBOL_GPL(stratix10_svc_block_dma);
 +
-@@ -3319,0 +3458,28 @@
+@@ -3319,0 +3465,28 @@
 +
 +/* The DE25 profile uses the DMA API's IOVA allocator and coherent CPU mapping.
 + * Keep paddr as the vendor driver's raw IOVA lookup key: submit adds the
@@ -188,7 +195,7 @@
 +	pmem->size = size;
 +	return 0;
 +}
-@@ -3350 +3516,10 @@
+@@ -3350 +3523,10 @@
 -	if (chan->ctrl->is_smmu_enabled == true) {
 +	if (chan->ctrl->use_dma_mem) {
 +		ret = svc_alloc_coherent_memory(chan->ctrl, pmem, size);
@@ -200,29 +207,29 @@
 +		va = pmem->vaddr;
 +		s = pmem->size;
 +	} else if (chan->ctrl->is_smmu_enabled == true) {
-@@ -3420 +3595,4 @@
+@@ -3420 +3602,4 @@
 -			if (chan->ctrl->is_smmu_enabled) {
 +			if (chan->ctrl->use_dma_mem) {
 +				dma_free_coherent(chan->ctrl->dev, pmem->size,
 +						  pmem->vaddr, pmem->dma_addr);
 +			} else if (chan->ctrl->is_smmu_enabled) {
-@@ -3431,0 +3610,2 @@
+@@ -3431,0 +3617,2 @@
 +			if (chan->ctrl->use_dma_mem)
 +				devm_kfree(chan->ctrl->dev, pmem);
-@@ -3436 +3616 @@
+@@ -3436 +3623 @@
 -	list_del(&svc_data_mem);
 +	dev_warn(chan->ctrl->dev, "free of unknown service buffer %p\n", kaddr);
-@@ -3499,0 +3680 @@
+@@ -3499,0 +3687 @@
 +	spin_lock_init(&controller->de25_admission_lock);
-@@ -3503,0 +3685 @@
+@@ -3503,0 +3692 @@
 +	controller->use_dma_mem = false;
-@@ -3518,0 +3701,5 @@
+@@ -3518,0 +3708,5 @@
 +			} else if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
 +				ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(29));
 +				if (ret)
 +					goto err_destroy_pool;
 +				controller->use_dma_mem = true;
-@@ -3537,6 +3724,8 @@
+@@ -3537,6 +3731,8 @@
 -			order = __ffs(controller->domain->pgsize_bitmap);
 -			init_iova_domain(&controller->carveout.domain, 1UL << order,
 -				 IOMMU_STARTING_ADDR);
@@ -237,10 +244,10 @@
 +				controller->carveout.shift = iova_shift(&controller->carveout.domain);
 +				controller->carveout.limit = IOMMU_LIMIT_ADDR - PAGE_SIZE;
 +			}
-@@ -3666 +3855 @@
+@@ -3666 +3862 @@
 -	if (ctrl->domain) {
 +	if (ctrl->domain && !ctrl->use_dma_mem) {
-@@ -3695,0 +3885 @@
+@@ -3695,0 +3892 @@
 +		.suppress_bind_attrs = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM),
 --- a/drivers/fpga/of-fpga-region.c
 +++ b/drivers/fpga/of-fpga-region.c
@@ -250,15 +257,27 @@
 +++ b/drivers/fpga/stratix10-soc.c
 @@ -7,0 +8 @@
 +#include <linux/jiffies.h>
-@@ -51,0 +53,3 @@
+@@ -19,0 +21,9 @@
++#if IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)
++/*
++ * One buffer holds a whole core, and the firmware takes it in one secure call.
++ * In pieces, each copied and submitted just before it is needed, a busy CPU can
++ * leave the SDM without data in the middle of a core.
++ */
++#define NUM_SVC_BUFS	2
++#define SVC_BUF_SIZE	SZ_8M
++#else
+@@ -21,0 +32 @@
++#endif
+@@ -51,0 +63,3 @@
 +	bool config_uncertain;
 +	bool config_active;
 +	unsigned long write_deadline;
-@@ -139 +143,2 @@
+@@ -139 +153,2 @@
 -			if (priv->is_smmu_enabled == true)
 +			if (priv->is_smmu_enabled &&
 +			    !IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM))
-@@ -207,0 +213,16 @@
+@@ -207,0 +223,16 @@
 +/* A block result is diagnostic; it never replaces the programming error. */
 +static void s10_contain_failed_request(struct s10_priv *priv)
 +{
@@ -275,33 +294,33 @@
 +#endif
 +}
 +
-@@ -220,0 +242,6 @@
+@@ -220,0 +252,6 @@
 +
 +	/* A stopped worker is not a fence for an uncertain SDM transfer.
 +	 * Keep its buffers and reject even a fresh userspace loader instance.
 +	 */
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM) && priv->config_uncertain)
 +		return -EIO;
-@@ -237,0 +265,5 @@
+@@ -237,0 +275,5 @@
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
 +		priv->config_uncertain = true;
 +		priv->config_active = true;
 +		priv->status = 0;
 +	}
-@@ -253,0 +286,5 @@
+@@ -253,0 +296,5 @@
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM) &&
 +	    test_and_clear_bit(SVC_STATUS_ERROR, &priv->status)) {
 +		ret = -EFAULT;
 +		goto init_error;
 +	}
-@@ -258,0 +296,3 @@
+@@ -258,0 +306,3 @@
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM))
 +		priv->write_deadline = jiffies + msecs_to_jiffies(30000);
 +
-@@ -266,0 +307,2 @@
+@@ -266,0 +317,2 @@
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM))
 +		s10_contain_failed_request(priv);
-@@ -302,2 +344,7 @@
+@@ -302,2 +354,7 @@
 -	if (priv->is_smmu_enabled == true)
 -		priv->svc_bufs[i].dma_addr = dma_map_single(dev, svc_buf, SVC_BUF_SIZE, DMA_TO_DEVICE);
 +	if (priv->is_smmu_enabled) {
@@ -311,14 +330,14 @@
 +			priv->svc_bufs[i].dma_addr = dma_map_single(dev, svc_buf,
 +							 SVC_BUF_SIZE, DMA_TO_DEVICE);
 +	}
-@@ -328,0 +376,6 @@
+@@ -328,0 +386,6 @@
 +	unsigned long deadline = priv->write_deadline;
 +	unsigned long remaining, now;
 +	bool bounded = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM);
 +
 +	if (bounded && !priv->config_active)
 +		return -EIO;
-@@ -334,0 +388,7 @@
+@@ -334,0 +398,7 @@
 +		/* Bound total transfer time, including full queues and callbacks.
 +		 * This is not an SDM abort or proof that its DMA has drained.
 +		 */
@@ -326,7 +345,7 @@
 +			ret = -ETIMEDOUT;
 +			break;
 +		}
-@@ -339,5 +399,12 @@
+@@ -339,5 +409,12 @@
 -			if (sent < 0)
 -				continue;
 -
@@ -344,7 +363,7 @@
 +				count -= sent;
 +				buf += sent;
 +			}
-@@ -354,0 +422,9 @@
+@@ -354,0 +432,9 @@
 +		remaining = S10_BUFFER_TIMEOUT;
 +		if (bounded) {
 +			now = jiffies;
@@ -354,7 +373,7 @@
 +			}
 +			remaining = min(remaining, deadline - now);
 +		}
-@@ -356,2 +432,7 @@
+@@ -356,2 +442,7 @@
 -				&priv->status_return_completion,
 -				S10_BUFFER_TIMEOUT);
 +				&priv->status_return_completion, remaining);
@@ -364,26 +383,26 @@
 +			ret = -EFAULT;
 +			break;
 +		}
-@@ -379 +460,3 @@
+@@ -379 +470,3 @@
 -	if (ret < 0)
 +	if (ret < 0) {
 +		if (bounded)
 +			s10_contain_failed_request(priv);
-@@ -380,0 +464 @@
+@@ -380,0 +474 @@
 +	}
-@@ -390 +474,4 @@
+@@ -390 +484,4 @@
 -	unsigned long timeout;
 +	unsigned long timeout, deadline, now;
 +	bool bounded = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM);
 +	bool completed = false;
 +	bool containment_requested = false;
-@@ -391,0 +479,3 @@
+@@ -391,0 +489,3 @@
 +
 +	if (bounded && !priv->config_active)
 +		return -EIO;
-@@ -396,0 +487 @@
+@@ -396,0 +497 @@
 +	deadline = jiffies + timeout;
-@@ -398,0 +490,8 @@
+@@ -398,0 +500,8 @@
 +		if (bounded) {
 +			now = jiffies;
 +			if (time_after_eq(now, deadline)) {
@@ -392,7 +411,7 @@
 +			}
 +			timeout = deadline - now;
 +		}
-@@ -405,0 +505,8 @@
+@@ -405,0 +515,8 @@
 +		if (bounded) {
 +			now = jiffies;
 +			if (time_after_eq(now, deadline)) {
@@ -401,11 +420,11 @@
 +			}
 +			timeout = deadline - now;
 +		}
-@@ -415 +522,2 @@
+@@ -415 +532,2 @@
 -		timeout = ret;
 +		if (!bounded)
 +			timeout = ret;
-@@ -418,2 +526,11 @@
+@@ -418,2 +536,11 @@
 -		if (test_and_clear_bit(SVC_STATUS_COMPLETED, &priv->status))
 -			break;
 +		if (bounded && test_and_clear_bit(SVC_STATUS_ERROR, &priv->status)) {
@@ -419,12 +438,12 @@
 +				completed = true;
 +			break;
 +		}
-@@ -427,0 +545,4 @@
+@@ -427,0 +555,4 @@
 +	if (bounded && ret < 0) {
 +		s10_contain_failed_request(priv);
 +		containment_requested = true;
 +	}
-@@ -429 +550,15 @@
+@@ -429 +560,15 @@
 -
 +	if (bounded) {
 +		priv->config_active = false;
@@ -441,7 +460,7 @@
 +
 +	if (bounded && ret < 0 && !containment_requested)
 +		s10_contain_failed_request(priv);
-@@ -552,0 +688 @@
+@@ -552,0 +698 @@
 +		.suppress_bind_attrs = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM),
 --- a/drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c
 +++ b/drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c

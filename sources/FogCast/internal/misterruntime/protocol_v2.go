@@ -264,8 +264,17 @@ func (client *Client) LoadROMLinkedCore(ctx context.Context, path, packageID, ro
 	return client.LoadROMLinkedCoreWithInitialMedia(ctx, path, packageID, root, expansionPath, payloadPath, composition, programmedPath, identity, nil)
 }
 
+// LoadROMLinkedMachineCore launches a linked-ROM package bound to gameID's
+// per-game machine record.
+func (client *Client) LoadROMLinkedMachineCore(ctx context.Context, path, packageID, root, gameID, programmedPath string, identity corepackage.ROMLinkIdentity) (Protocol2Response, error) {
+	if !protocol.ValidMediaGameID(gameID) {
+		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, programmedPath, "", identity, nil, nil, nil)
+}
+
 func (client *Client) LoadROMLinkedCoreWithInitialMedia(ctx context.Context, path, packageID, root, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
-	return client.loadROMCore(ctx, path, packageID, root, "", expansionPath, payloadPath, composition, programmedPath, "", identity, initial)
+	return client.loadROMCore(ctx, path, packageID, root, "", expansionPath, payloadPath, composition, programmedPath, "", identity, initial, nil, nil)
 }
 
 // LoadFirmwareCore launches a package whose firmware the runtime uploads over
@@ -276,7 +285,18 @@ func (client *Client) LoadFirmwareCore(ctx context.Context, path, packageID, roo
 	if !validRuntimePath(firmwarePath) || identity.Role != protocol.FirmwareRole || (gameID != "" && !protocol.ValidMediaGameID(gameID)) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, initial)
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, initial, nil, nil)
+}
+
+// LoadFirmwareDisksCore is LoadFirmwareCore for a library game with a hard
+// disk, floppies or both. A runtime that does not know them refuses the
+// request before programming.
+func (client *Client) LoadFirmwareDisksCore(ctx context.Context, path, packageID, root, firmwarePath string, identity corepackage.ROMLinkIdentity, gameID string, disk *ataDiskRequest, floppies []floppyRequest) (Protocol2Response, error) {
+	if !validRuntimePath(root) || !validRuntimePath(firmwarePath) || identity.Role != protocol.FirmwareRole || !protocol.ValidMediaGameID(gameID) ||
+		(disk == nil && len(floppies) == 0) || (disk != nil && !disk.valid()) || !validFloppyRequests(floppies) {
+		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, nil, disk, floppies)
 }
 
 // firmwareUploadSupported reports a runtime that uploads a ROM source itself.
@@ -305,14 +325,14 @@ func romDeliverySupported(capabilities Protocol2Capabilities, descriptor corepac
 
 // loadROMCore sends one single-ROM load: a linked bitstream at programmedPath,
 // or a ROM source at firmwarePath, never both.
-func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, gameID, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath, firmwarePath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
+func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, gameID, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath, firmwarePath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest, disk *ataDiskRequest, floppies []floppyRequest) (Protocol2Response, error) {
 	if !validInitialMediaRequest(initial) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	if !validRuntimePath(path) || (firmwarePath == "") == (programmedPath == "") || (firmwarePath == "" && !validRuntimePath(programmedPath)) || !protocol2Hex64.MatchString(packageID) || !protocol2Identifier.MatchString(identity.ROMID) || !identity.ValidFor(corepackage.Descriptor{Format: 3, ROM: &corepackage.ROM{ID: identity.ROMID, Role: identity.Role, SHA256: identity.MapSHA256, SourceSize: identity.SourceSize}}) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	if (root != "" && !validRuntimePath(root)) || (gameID != "" && (root == "" || firmwarePath == "" || !protocol.ValidMediaGameID(gameID))) {
+	if (root != "" && !validRuntimePath(root)) || (gameID != "" && (root == "" || composition != nil || !protocol.ValidMediaGameID(gameID))) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	if composition != nil && (root != "" || !validRuntimePath(expansionPath) || !validRuntimePath(payloadPath) || !validComposition(*composition, packageID)) {
@@ -349,7 +369,9 @@ func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, ga
 		ProgrammedPath string                 `json:"programmed_path,omitempty"`
 		FirmwarePath   string                 `json:"firmware_path,omitempty"`
 		ROMLink        protocol2ROMLink       `json:"rom_link"`
-	}{InitialMedia: initial, Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, GameID: gameID, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition, ProgrammedPath: programmedPath, FirmwarePath: firmwarePath, ROMLink: protocol2ROMLinkFromIdentity(identity)})
+		ATADisk        *ataDiskRequest        `json:"ata_disk,omitempty"`
+		Floppies       []floppyRequest        `json:"floppies,omitempty"`
+	}{InitialMedia: initial, ATADisk: disk, Floppies: floppies, Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, GameID: gameID, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition, ProgrammedPath: programmedPath, FirmwarePath: firmwarePath, ROMLink: protocol2ROMLinkFromIdentity(identity)})
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}

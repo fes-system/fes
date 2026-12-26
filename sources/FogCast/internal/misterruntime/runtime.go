@@ -117,12 +117,20 @@ type protocol2CoreControl interface {
 	LoadCore(context.Context, string, string) (Protocol2Response, error)
 }
 
+type protocol2ROMLinkMachineControl interface {
+	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
+}
+
 type protocol2ROMLinkControl interface {
 	LoadROMLinkedCore(context.Context, string, string, string, string, string, *expansion.Composition, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
 }
 
 type protocol2FirmwareControl interface {
 	LoadFirmwareCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, *InitialMediaRequest, string) (Protocol2Response, error)
+}
+
+type protocol2FirmwareDisksControl interface {
+	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest) (Protocol2Response, error)
 }
 
 type protocol2ROMLinksControl interface {

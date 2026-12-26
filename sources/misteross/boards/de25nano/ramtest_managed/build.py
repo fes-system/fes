@@ -170,6 +170,8 @@ def sdram_constraints(model=None):
 # ISSI IS42/45VM16320G Rev. 0A, Table 11, the fitted -6 grade (parts.toml's
 # de25-board): at CAS latency {timing['cas']}, access time tAC <= {timing['access_ps'] / 1000:.3f} ns and
 # data-out hold tOH >= {timing['hold_ps'] / 1000:.3f} ns, against the DRAM_CLK edge that launches the word.
+# The fixed PHY inverts the machine clock in the fabric onto DRAM_CLK.
+create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {{DRAM_CLK}}]
 set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {timing['hold_ps'] / 1000:.3f} $sdram_data
 # The capture clock (PLL output {CLOCKS.CAPTURE_OUTPUT}, {timing['capture_ps']} ps after the machine clock) samples the
@@ -205,7 +207,9 @@ def sweep_constraints(model, timing):
 """)
     return f"""# The {model} model's SDRAM read path (ramtest_managed/build.py). It
 {how}# DRAM_CLK leaves through the sweep PHY's DDIO output (ramtest-clocks.sdc).
+set dram_clk_ddio [get_pins -compatibility_mode {{*dram_clk_ddio|clk}}]
 if {{[get_collection_size $dram_clk_ddio] != 1}} {{error "DE25 RAM Tester DRAM_CLK DDIO changed"}}
+create_generated_clock -name DRAM_CLK -source $dram_clk_ddio -invert [get_ports {{DRAM_CLK}}]
 # The DQ pins carry the chip's real read window (ISSI IS42/45VM16320G Rev. 0A,
 # Table 11, -6 grade): at CAS latency {timing['cas']}, tAC <= {timing['access_ps'] / 1000:.3f} ns and tOH >= {timing['hold_ps'] / 1000:.3f} ns.
 set_input_delay -clock DRAM_CLK -max {timing['access_ps'] / 1000:.3f} $sdram_data

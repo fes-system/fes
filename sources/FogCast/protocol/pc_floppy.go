@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,9 +12,11 @@ import (
 )
 
 // fes.media.pc-floppy 1.0: pc386's drive A: (unit 1, 3.5" 1.44M) and B:
-// (unit 2, 5.25" 1.2M). A raw image's exact size names its format; no size
-// fits both drives. A writable disk's saved image is keyed by core, game,
-// base digest and PcFloppyRecordUnit, whichever drive holds it.
+// (unit 2, 5.25" 1.2M). A raw image's exact size names its format; no PC size
+// fits both drives. A machine that also declares fes.media.pc-floppy-adf 1.0
+// reads Amiga disks in both drives and no PC disk. A writable disk's saved
+// image is keyed by core, game, base digest and PcFloppyRecordUnit, whichever
+// drive holds it.
 const (
 	// FloppyRole is the library media role of a raw PC floppy image.
 	FloppyRole         = "floppy"
@@ -21,6 +25,11 @@ const (
 	PcFloppyMinBytes   = int64(generated.FesComputerPcFloppyMinBytes)
 	PcFloppyMaxBytes   = int64(generated.FesComputerPcFloppyMaxBytes)
 	PcFloppyRecordUnit = uint8(1)
+	// PcFloppyAdfInterfaceID names the drives' disks as ADF images. It has no
+	// capability bit: the package declares it.
+	PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf"
+	// AdfBytes is an Amiga double-density disk: 80 cylinders, 2 heads, 11 sectors.
+	AdfBytes = int64(901120)
 	// FloppyImageHeader carries one launch disk: unit, digest and, for a
 	// write-protected disk, "wp", as "1:<sha256>" or "2:<sha256>:wp".
 	FloppyImageHeader = "X-FogCast-Floppy-Image"
@@ -29,23 +38,25 @@ const (
 )
 
 // PcFloppyFormat is one admitted image size, its geometry and the drives that
-// read it. scripts/consistency.py checks this table against the runtime's.
+// read it: A: and B: of a PC, or both drives of an Amiga (Adf).
+// scripts/consistency.py checks this table against the runtime's.
 type PcFloppyFormat struct {
 	Bytes                     int64
 	Cylinders, Heads, Sectors int
-	DriveA, DriveB            bool
+	DriveA, DriveB, Adf       bool
 }
 
 var pcFloppyFormats = []PcFloppyFormat{
-	{163840, 40, 1, 8, false, true},
-	{184320, 40, 1, 9, false, true},
-	{327680, 40, 2, 8, false, true},
-	{368640, 40, 2, 9, false, true},
-	{737280, 80, 2, 9, true, false},
-	{1228800, 80, 2, 15, false, true},
-	{1474560, 80, 2, 18, true, false},
-	{1720320, 80, 2, 21, true, false},
-	{2949120, 80, 2, 36, false, false},
+	{163840, 40, 1, 8, false, true, false},
+	{184320, 40, 1, 9, false, true, false},
+	{327680, 40, 2, 8, false, true, false},
+	{368640, 40, 2, 9, false, true, false},
+	{737280, 80, 2, 9, true, false, false},
+	{901120, 80, 2, 11, false, false, true},
+	{1228800, 80, 2, 15, false, true, false},
+	{1474560, 80, 2, 18, true, false, false},
+	{1720320, 80, 2, 21, true, false, false},
+	{2949120, 80, 2, 36, false, false, false},
 }
 
 func PcFloppyInterface() RuntimeContract {
@@ -58,6 +69,12 @@ func DeclaresPcFloppy(descriptor corepackage.Descriptor) bool {
 		declaresRequired(descriptor, PcFloppyInterface())
 }
 
+// DeclaresPcFloppyAdf reports drives that hold Amiga disks.
+func DeclaresPcFloppyAdf(descriptor corepackage.Descriptor) bool {
+	return DeclaresPcFloppy(descriptor) &&
+		declaresRequired(descriptor, RuntimeContract{ID: PcFloppyAdfInterfaceID, Major: 1})
+}
+
 // PcFloppyFormatFor returns the format of an image of size bytes.
 func PcFloppyFormatFor(size int64) (PcFloppyFormat, bool) {
 	for _, f := range pcFloppyFormats {
@@ -68,10 +85,38 @@ func PcFloppyFormatFor(size int64) (PcFloppyFormat, bool) {
 	return PcFloppyFormat{}, false
 }
 
-// AdmitPcFloppySize reports an image size some drive reads.
+// AdmitPcFloppySize reports an image size some machine's drive reads.
 func AdmitPcFloppySize(size int64) bool {
+	return PcFloppyUnitTakes(PcFloppyUnitA, size) || PcFloppyUnitTakes(PcFloppyUnitB, size)
+}
+
+// PcFloppyUnitTakes reports a size that some machine reads in this drive.
+// PcFloppyDriveReads answers for one machine.
+func PcFloppyUnitTakes(unit uint8, size int64) bool {
+	return PcFloppyDriveReads(unit, size, false) || PcFloppyDriveReads(unit, size, true)
+}
+
+// PcFloppyDriveReads reports a size this machine's drive reads. adf is
+// whether the machine's drives hold Amiga disks.
+func PcFloppyDriveReads(unit uint8, size int64, adf bool) bool {
 	f, ok := PcFloppyFormatFor(size)
-	return ok && (f.DriveA || f.DriveB)
+	if !ok || !PcFloppyUnit(unit) || adf {
+		return ok && PcFloppyUnit(unit) && f.Adf
+	}
+	return unit == PcFloppyUnitA && f.DriveA || unit == PcFloppyUnitB && f.DriveB
+}
+
+// PcFloppyLimits are the image sizes a machine's drives report.
+func PcFloppyLimits(adf bool) (minimum, maximum int64) {
+	if adf {
+		return AdfBytes, AdfBytes
+	}
+	return PcFloppyMinBytes, PcFloppyMaxBytes
+}
+
+// PcFloppyUnitAdf reports a live drive that holds Amiga disks.
+func PcFloppyUnitAdf(u MediaUnitStatus) bool {
+	return u.Interface == PcFloppyInterface() && int64(u.MinBytes) == AdfBytes && int64(u.MaxBytes) == AdfBytes
 }
 
 // AdmitStagedDiskImageSize reports a size the disk-image store holds: a hard
@@ -81,7 +126,7 @@ func AdmitStagedDiskImageSize(size int64) bool {
 	return AdmitHardDiskImportSize(size) || AdmitPcFloppySize(size) || AdmitAtapiCdSize(size)
 }
 
-// PcFloppyDrive is the one drive that reads an image of size bytes.
+// PcFloppyDrive is the one PC drive that reads an image of size bytes.
 func PcFloppyDrive(size int64) (uint8, bool) {
 	f, ok := PcFloppyFormatFor(size)
 	switch {
@@ -93,20 +138,28 @@ func PcFloppyDrive(size int64) (uint8, bool) {
 	return 0, false
 }
 
-// AdmitPcFloppyName accepts a raw PC floppy image's file name.
-func AdmitPcFloppyName(name string) bool {
-	if name == "" || strings.ContainsAny(name, `/\`) {
-		return false
+// PcFloppyExtensions are the image names a machine's drives take.
+func PcFloppyExtensions(adf bool) []string {
+	if adf {
+		return []string{".adf"}
 	}
-	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".img") || strings.HasSuffix(lower, ".ima") || strings.HasSuffix(lower, ".vfd")
+	return []string{".img", ".ima", ".vfd"}
+}
+
+// AdmitPcFloppyName accepts a floppy image's file name for one machine.
+func AdmitPcFloppyName(name string, adf bool) bool {
+	return name != "" && !strings.ContainsAny(name, `/\`) &&
+		slices.Contains(PcFloppyExtensions(adf), strings.ToLower(filepath.Ext(name)))
 }
 
 // PcFloppyUnit reports unit 1 or 2.
 func PcFloppyUnit(unit uint8) bool { return unit == PcFloppyUnitA || unit == PcFloppyUnitB }
 
-// PcFloppyDriveName is "A:" or "B:".
-func PcFloppyDriveName(unit uint8) string {
+// PcFloppyDriveName is "A:" or "B:", or "DF0:" or "DF1:" on an Amiga.
+func PcFloppyDriveName(unit uint8, adf bool) string {
+	if adf {
+		return "DF" + strconv.Itoa(int(unit-PcFloppyUnitA)) + ":"
+	}
 	if unit == PcFloppyUnitB {
 		return "B:"
 	}
@@ -115,10 +168,13 @@ func PcFloppyDriveName(unit uint8) string {
 
 // PcFloppySizeError refuses an image the chosen drive cannot read, naming
 // the drive it needs.
-func PcFloppySizeError(unit uint8, size int64) *APIError {
+func PcFloppySizeError(unit uint8, size int64, adf bool) *APIError {
+	if adf {
+		return &APIError{Code: CodeBadRequest, Message: "an Amiga floppy image must be an ADF of 901120 bytes exactly", Phase: "admission"}
+	}
 	message := "a PC floppy image must be 160K, 180K, 320K, 360K, 720K, 1.2M, 1.44M or 1.68M exactly"
 	if drive, ok := PcFloppyDrive(size); ok && drive != unit {
-		message = fmt.Sprintf("drive %s cannot read this disk; put it in %s", PcFloppyDriveName(unit), PcFloppyDriveName(drive))
+		message = fmt.Sprintf("drive %s cannot read this disk; put it in %s", PcFloppyDriveName(unit, false), PcFloppyDriveName(drive, false))
 	} else if f, known := PcFloppyFormatFor(size); known && !f.DriveA && !f.DriveB {
 		message = "neither drive reads a 2.88M disk"
 	}
@@ -135,8 +191,7 @@ type StagedFloppy struct {
 }
 
 func (f StagedFloppy) Valid() bool {
-	drive, ok := PcFloppyDrive(f.Size)
-	return ValidateDigest(f.SHA256) == nil && ok && drive == f.Unit
+	return ValidateDigest(f.SHA256) == nil && PcFloppyUnitTakes(f.Unit, f.Size)
 }
 
 func (f StagedFloppy) header() string {

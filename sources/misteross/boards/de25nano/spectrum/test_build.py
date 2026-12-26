@@ -21,18 +21,18 @@ derive = load("derive")
 
 
 class Derivations(unittest.TestCase):
-    def test_machine_gains_only_the_firmware_port(self):
+    def test_machine_gains_only_the_firmware_port_and_registered_resets(self):
         source = (SPECTRUM / "spectrum_machine.sv").read_bytes()
         result, record = derive.retarget_machine(source)
         self.assertNotIn(b"spectrum_rom", result)
         self.assertNotIn(b"ROM_FILE", result)
-        self.assertEqual(result.count(b"fes_spectrum_firmware_rom rom ("), 1)
+        self.assertEqual(result.count(b"fes_spectrum_firmware_rom #(.KIB(FIRMWARE_KIB)) rom ("), 1)
         self.assertEqual(result.count(b"firmware_write_enable"), 2)
         self.assertEqual(record["source_sha256"], derive.sha(source))
         # Every other line of the DE10 machine is compiled as it is.
         kept = set(source.splitlines())
         added = [line for line in result.splitlines() if line not in kept]
-        self.assertEqual(len(added), 10)
+        self.assertEqual(len(added), 27)
 
     def test_a_changed_machine_is_refused(self):
         source = (SPECTRUM / "spectrum_machine.sv").read_bytes()
@@ -63,7 +63,7 @@ class Derivations(unittest.TestCase):
         derived_expected = {"spectrum_machine_de25.sv", "spectrum_ram_de25.v", "spectrum_tape_de25.v",
                             "fes_de25_computer_transport.v"}
         files, derived, _ = build.board.component_files(
-            build, build.board.capture(build, model="48"), model="48")
+            build, build.board.capture(build, model="spectrum"), model="spectrum")
         tcl = files["fes_de25_spectrum_standard_hw.tcl"].decode()
         named = set()
         for group in __import__("re").findall(r"foreach file \{([^}]*)\}", tcl):

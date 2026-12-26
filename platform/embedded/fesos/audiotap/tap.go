@@ -15,25 +15,29 @@ import (
 )
 
 const (
-	// PCM1WindowOffset is the HPS window byte offset of the pc386/pcp5 PCM1 ring.
+	// PCM1WindowOffset is the HPS window byte offset of the shared PCM1/PCM2 ring.
 	PCM1WindowOffset uint64 = 0x01005000
 	// PCM1ViewBytes covers the 64-slot ring plus its 4 KiB head page.
 	PCM1ViewBytes uint64 = pcm1HeadOffset + 4096
 
-	pcm1Slots      uint32 = 64
-	pcm1SlotBytes  uint32 = 1024
-	pcm1Samples    uint32 = 256
-	pcm1HeadOffset uint64 = uint64(pcm1Slots * pcm1SlotBytes)
-	pcm1Magic      uint32 = 0x314d4350 // "PCM1"
+	pcm1Slots       uint32 = 64
+	pcm1SlotBytes   uint32 = 1024
+	pcm1Samples     uint32 = 256
+	pcm2Frames      uint32 = 128
+	pcmPayloadBytes uint32 = 512 // 256 mono s16le samples or 128 stereo s16le frames
+	pcm1HeadOffset  uint64 = uint64(pcm1Slots * pcm1SlotBytes)
+	pcm1Magic       uint32 = 0x314d4350 // "PCM1"
+	pcm2Magic       uint32 = 0x324d4350 // "PCM2"
 
-	ringChunks     = 50
-	chunkFrames    = 960 // 20 ms at 48 kHz
-	liveHoldNS     = uint64(80 * time.Millisecond)
-	fifoFlushNS    = uint64(20 * time.Millisecond)
-	silenceCadence = 20 * time.Millisecond
+	ringMaxFrames     uint32 = 48000 // 1 second at 48 kHz
+	chunkFrames              = 960   // 20 ms at 48 kHz
+	fifoScratchFrames        = 2048  // full hardware FIFO snapshot per poll
+	liveHoldNS               = uint64(80 * time.Millisecond)
+	fifoFlushNS              = uint64(20 * time.Millisecond)
+	silenceCadence           = 20 * time.Millisecond
 )
 
-// PCM1Source exposes the HPS-window slice backing the PCM1 ring along with a
+// PCM1Source exposes the HPS-window slice backing the PCM1/PCM2 ring along with a
 // memory barrier invoked between sequence/magic/CRC checks.
 type PCM1Source interface {
 	Slice() []byte
@@ -46,35 +50,39 @@ type Config struct {
 	CoreMetaFunc func() (coreID, packageID string, generation uint64)
 }
 
-// Tap captures 48 kHz stereo s16le audio chunks into a bounded 50-chunk ring
+// Tap captures 48 kHz stereo s16le audio chunks into a frame-bounded (1 s) ring
 // without stalling callers. Priority is:
-//  1. Active pc386/pcp5 PCM1 ring in the HPS window ("pcm1")
-//  2. DE25 PR-shell 0x4143 generic audio capture FIFO ("fpga_fifo")
+//  1. Active HPS-window capture ring ("pcm2" stereo or legacy "pcm1" mono upmixed to stereo)
+//  2. DE25 PR-shell or MiSTer shell 1.10+ 0x4143 stereo audio capture FIFO ("fpga_fifo")
 //  3. Timed 20 ms silence fallback ("silence")
 type Tap struct {
 	cfg Config
 
-	mu        sync.Mutex
-	ring      [ringChunks]protocol.CapturedAudio
-	nextSeq   uint32
-	newestSeq uint32
-	notify    chan struct{}
-	running   bool
-	stopCh    chan struct{}
-	doneCh    chan struct{}
+	mu          sync.Mutex
+	ring        []protocol.CapturedAudio
+	ringFrames  uint32
+	nextSeq     uint32
+	lostSamples bool
+	notify      chan struct{}
+	running     bool
+	stopCh      chan struct{}
+	doneCh      chan struct{}
 
-	// pcm1Mu guarantees ClearPCM1Source does not return while Run reads the slice.
-	pcm1Mu   sync.Mutex
-	pcm1     PCM1Source
-	pcm1Last uint32
+	// pcm1Mu guarantees ClearPCM1Source does not return while run reads the slice.
+	// Lock ordering: pcm1Mu -> mu.
+	pcm1Mu       sync.Mutex
+	pcm1         PCM1Source
+	pcm1Last     uint32
+	pcmLastMagic uint32
 
 	fifoAttached     bool
+	fifoGap          bool
 	fifoAccum        []int16
 	fifoAccumStartNS uint64
 	lastLiveNS       uint64
 }
 
-// New constructs an idle Tap. Call Start (or EnsureStarted) to begin capturing.
+// New constructs an idle Tap. Call Start (or CaptureAudio) to begin capturing.
 func New(cfg Config) *Tap {
 	return &Tap{
 		cfg:     cfg,
@@ -102,6 +110,12 @@ func (t *Tap) Start() {
 	if t.nextSeq == 0 {
 		t.nextSeq = 1
 	}
+	clear(t.ring)
+	t.ring = t.ring[:0]
+	t.ringFrames = 0
+	// Numbers continue across restarts, with a gap, so a reader's
+	// after_seq from the previous run cannot match a new block.
+	t.lostSamples = t.nextSeq != 1
 	stopCh := t.stopCh
 	doneCh := t.doneCh
 	t.mu.Unlock()
@@ -127,15 +141,21 @@ func (t *Tap) Stop() {
 	t.mu.Unlock()
 	<-doneCh
 
+	t.pcm1Mu.Lock()
+	t.pcm1Last = 0
+	t.pcmLastMagic = 0
+	t.pcm1Mu.Unlock()
+
 	t.mu.Lock()
 	t.fifoAttached = false
+	t.fifoGap = false
 	t.fifoAccum = nil
 	t.fifoAccumStartNS = 0
 	t.lastLiveNS = 0
 	t.mu.Unlock()
 }
 
-// SetPCM1Source attaches a PCM1 ring source backed by an active HPS window.
+// SetPCM1Source attaches a PCM1/PCM2 ring source backed by an active HPS window.
 func (t *Tap) SetPCM1Source(src PCM1Source) {
 	if t == nil {
 		return
@@ -143,10 +163,11 @@ func (t *Tap) SetPCM1Source(src PCM1Source) {
 	t.pcm1Mu.Lock()
 	t.pcm1 = src
 	t.pcm1Last = 0
+	t.pcmLastMagic = 0
 	t.pcm1Mu.Unlock()
 }
 
-// ClearPCM1Source synchronously detaches any attached PCM1 source so the
+// ClearPCM1Source synchronously detaches any attached PCM1/PCM2 source so the
 // underlying HPS window can be safely quiesced and released immediately after.
 func (t *Tap) ClearPCM1Source() {
 	if t == nil {
@@ -155,11 +176,19 @@ func (t *Tap) ClearPCM1Source() {
 	t.pcm1Mu.Lock()
 	t.pcm1 = nil
 	t.pcm1Last = 0
+	t.pcmLastMagic = 0
 	t.pcm1Mu.Unlock()
 }
 
+func (t *Tap) markLostSamples() {
+	t.mu.Lock()
+	t.lostSamples = true
+	t.mu.Unlock()
+}
+
 // CaptureAudio returns the next chunk after afterSeq (or the newest chunk when
-// afterSeq == 0), waiting up to 100 ms for a new chunk.
+// afterSeq == 0), coalescing contiguous same-source blocks and waiting up to
+// 100 ms for a new chunk.
 func (t *Tap) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError) {
 	if t == nil {
 		return protocol.CapturedAudio{}, &protocol.APIError{
@@ -177,11 +206,10 @@ func (t *Tap) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.Captu
 
 	for {
 		t.mu.Lock()
-		newest := t.newestSeq
 		running := t.running
 		waitCh := t.notify
-		if newest != 0 && (afterSeq == 0 || newest != afterSeq) {
-			chunk := t.selectChunkLocked(afterSeq, newest)
+		if len(t.ring) > 0 && (afterSeq == 0 || t.ring[len(t.ring)-1].Meta.Sequence != afterSeq) {
+			chunk := t.selectChunkLocked(afterSeq)
 			t.mu.Unlock()
 			if len(chunk.Data) == 0 || chunk.Meta.Frames == 0 {
 				return protocol.CapturedAudio{}, &protocol.APIError{
@@ -204,14 +232,14 @@ func (t *Tap) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.Captu
 		case <-waitCh:
 		case <-timer.C:
 			t.mu.Lock()
-			newest = t.newestSeq
-			if newest != 0 && (afterSeq == 0 || newest != afterSeq) {
-				chunk := t.selectChunkLocked(afterSeq, newest)
+			if len(t.ring) > 0 && (afterSeq == 0 || t.ring[len(t.ring)-1].Meta.Sequence != afterSeq) {
+				chunk := t.selectChunkLocked(afterSeq)
 				t.mu.Unlock()
 				return chunk, nil
 			}
+			empty := len(t.ring) == 0
 			t.mu.Unlock()
-			if newest == 0 {
+			if empty {
 				return protocol.CapturedAudio{}, &protocol.APIError{
 					Code:    protocol.CodeUnavailable,
 					Message: "audio tap produced no chunk",
@@ -233,25 +261,50 @@ func (t *Tap) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.Captu
 	}
 }
 
-func (t *Tap) selectChunkLocked(afterSeq, newest uint32) protocol.CapturedAudio {
-	want := newest
+func (t *Tap) selectChunkLocked(afterSeq uint32) protocol.CapturedAudio {
+	idx := len(t.ring) - 1
 	if afterSeq != 0 {
-		want = afterSeq + 1
-		if newest > afterSeq+ringChunks {
-			want = newest - ringChunks + 1
-			if want == 0 {
-				want = 1
+		// Serial comparison survives sequence wrap. An after_seq the tap has
+		// not reached is from before a restart: resume at the oldest entry.
+		found := -1
+		for i, entry := range t.ring {
+			if int32(entry.Meta.Sequence-afterSeq) > 0 {
+				found = i
+				break
 			}
 		}
-		if want > newest {
-			want = newest
+		if found < 0 {
+			idx = 0
+		} else {
+			idx = found
 		}
 	}
-	slot := t.ring[want%ringChunks]
-	if slot.Meta.Sequence != want {
-		return t.ring[newest%ringChunks]
+	out := t.ring[idx]
+	end := idx + 1
+	totalBytes := len(out.Data)
+	lastSeq := out.Meta.Sequence
+	totalFrames := out.Meta.Frames
+	for end < len(t.ring) {
+		next := t.ring[end]
+		if next.Meta.Sequence != lastSeq+1 || next.Meta.Source != out.Meta.Source {
+			break
+		}
+		lastSeq = next.Meta.Sequence
+		totalFrames += next.Meta.Frames
+		totalBytes += len(next.Data)
+		end++
 	}
-	return slot
+	if end > idx+1 {
+		combined := make([]byte, 0, totalBytes)
+		for i := idx; i < end; i++ {
+			combined = append(combined, t.ring[i].Data...)
+		}
+		out.Data = combined
+		out.Meta.Frames = totalFrames
+		out.Meta.ByteCount = uint32(len(combined))
+		out.Meta.Sequence = lastSeq
+	}
+	return out
 }
 
 func (t *Tap) publish(source string, frames uint32, pcm []byte, monoNS uint64) {
@@ -264,58 +317,88 @@ func (t *Tap) publish(source string, frames uint32, pcm []byte, monoNS uint64) {
 		coreID, pkgID, gen = t.cfg.CoreMetaFunc()
 	}
 	t.mu.Lock()
+	if t.lostSamples {
+		t.nextSeq++
+		if t.nextSeq == 0 {
+			t.nextSeq = 1
+		}
+		t.lostSamples = false
+	}
 	seq := t.nextSeq
 	t.nextSeq++
 	if t.nextSeq == 0 {
 		t.nextSeq = 1
 	}
-	t.ring[seq%ringChunks] = protocol.CapturedAudio{
+	t.ring = append(t.ring, protocol.CapturedAudio{
 		Meta: protocol.AudioChunkMetadata{
-			Source:       source,
-			SampleRate:   protocol.AudioSampleRate,
-			Channels:     protocol.AudioChannels,
-			SampleFormat: protocol.AudioSampleFormat,
-			Frames:       frames,
-			ByteCount:    uint32(len(pcm)),
-			Sequence:     seq,
-			MonotonicNS:  monoNS,
-			CoreID:       coreID,
-			PackageID:    pkgID,
-			Generation:   gen,
+			Source:        source,
+			SampleRate:    protocol.AudioSampleRate,
+			Channels:      protocol.AudioChannels,
+			SampleFormat:  protocol.AudioSampleFormat,
+			Frames:        frames,
+			ByteCount:     uint32(len(pcm)),
+			FirstSequence: seq,
+			Sequence:      seq,
+			MonotonicNS:   monoNS,
+			CoreID:        coreID,
+			PackageID:     pkgID,
+			Generation:    gen,
 		},
 		Data: pcm,
+	})
+	t.ringFrames += frames
+	drop := 0
+	for drop < len(t.ring) && t.ringFrames > ringMaxFrames {
+		t.ringFrames -= t.ring[drop].Meta.Frames
+		t.ring[drop] = protocol.CapturedAudio{}
+		drop++
 	}
-	t.newestSeq = seq
+	if drop > 0 {
+		rem := copy(t.ring, t.ring[drop:])
+		clear(t.ring[rem:])
+		t.ring = t.ring[:rem]
+	}
 	close(t.notify)
 	t.notify = make(chan struct{})
 	t.mu.Unlock()
 }
 
-func (t *Tap) readPCM1() (frames uint32, pcm []byte, monoNS uint64, ok bool) {
+func nextPCMSeq(s uint32) uint32 {
+	if s == 0xffffffff {
+		return 1
+	}
+	return s + 1
+}
+
+func (t *Tap) readPCM() (source string, frames uint32, pcm []byte, monoNS uint64, ok bool) {
 	t.pcm1Mu.Lock()
 	defer t.pcm1Mu.Unlock()
 	if t.pcm1 == nil {
-		return 0, nil, 0, false
+		return "", 0, nil, 0, false
 	}
 	buf := t.pcm1.Slice()
 	if uint64(len(buf)) < PCM1ViewBytes {
-		return 0, nil, 0, false
+		return "", 0, nil, 0, false
 	}
 	head := buf[pcm1HeadOffset:]
 	newest := binary.LittleEndian.Uint32(head[0:4])
-	if newest == 0 || binary.LittleEndian.Uint32(head[4:8]) != pcm1Magic {
-		return 0, nil, 0, false
+	magic := binary.LittleEndian.Uint32(head[4:8])
+	if newest == 0 || (magic != pcm1Magic && magic != pcm2Magic) {
+		return "", 0, nil, 0, false
+	}
+	if magic != t.pcmLastMagic {
+		if t.pcmLastMagic != 0 {
+			t.markLostSamples()
+		}
+		t.pcm1Last = 0
 	}
 	if t.pcm1Last == newest {
-		return 0, nil, 0, false
+		return "", 0, nil, 0, false
 	}
-	seq := newest
+	expectedNext := newest
+	candidate := newest
+	steps := uint32(1)
 	if t.pcm1Last != 0 {
-		if t.pcm1Last == 0xffffffff {
-			seq = 1
-		} else {
-			seq = t.pcm1Last + 1
-		}
 		var dist uint32
 		if newest >= t.pcm1Last {
 			dist = newest - t.pcm1Last
@@ -323,70 +406,107 @@ func (t *Tap) readPCM1() (frames uint32, pcm []byte, monoNS uint64, ok bool) {
 			dist = (0xffffffff - t.pcm1Last) + newest
 		}
 		if dist > pcm1Slots {
-			t.pcm1Last = newest
-			seq = newest
+			t.markLostSamples()
+		} else {
+			expectedNext = nextPCMSeq(t.pcm1Last)
+			candidate = expectedNext
+			steps = dist
 		}
 	}
-	slotOff := uint64(((seq - 1) % pcm1Slots) * pcm1SlotBytes)
-	slot := buf[slotOff : slotOff+uint64(pcm1SlotBytes)]
-	if binary.LittleEndian.Uint32(slot[0:4]) != seq {
-		return 0, nil, 0, false
+	for step := uint32(0); step < steps; step++ {
+		slotOff := uint64(((candidate - 1) % pcm1Slots) * pcm1SlotBytes)
+		slot := buf[slotOff : slotOff+uint64(pcm1SlotBytes)]
+		if binary.LittleEndian.Uint32(slot[0:4]) != candidate {
+			candidate = nextPCMSeq(candidate)
+			continue
+		}
+		t.pcm1.Barrier()
+		if binary.LittleEndian.Uint32(slot[4:8]) != magic ||
+			binary.LittleEndian.Uint32(slot[20:24]) != protocol.AudioSampleRate {
+			candidate = nextPCMSeq(candidate)
+			continue
+		}
+		if magic == pcm2Magic && binary.LittleEndian.Uint32(slot[28:32]) != protocol.AudioChannels {
+			candidate = nextPCMSeq(candidate)
+			continue
+		}
+		wantCRC := binary.LittleEndian.Uint32(slot[24:28])
+		payload := make([]byte, pcmPayloadBytes)
+		copy(payload, slot[64:64+pcmPayloadBytes])
+		t.pcm1.Barrier()
+		if binary.LittleEndian.Uint32(slot[0:4]) != candidate || crc32.ChecksumIEEE(payload) != wantCRC {
+			candidate = nextPCMSeq(candidate)
+			continue
+		}
+		if candidate != expectedNext {
+			t.markLostSamples()
+		}
+		t.pcm1Last = candidate
+		t.pcmLastMagic = magic
+		now := monoclock.NowNS()
+		t.lastLiveNS = now
+		if magic == pcm2Magic {
+			return "pcm2", pcm2Frames, payload, now, true
+		}
+		stereo := make([]byte, pcm1Samples*protocol.AudioBytesPerFrame)
+		for i := uint32(0); i < pcm1Samples; i++ {
+			lo, hi := payload[i*2], payload[i*2+1]
+			dst := i * 4
+			stereo[dst+0] = lo
+			stereo[dst+1] = hi
+			stereo[dst+2] = lo
+			stereo[dst+3] = hi
+		}
+		return "pcm1", pcm1Samples, stereo, now, true
 	}
-	t.pcm1.Barrier()
-	if binary.LittleEndian.Uint32(slot[4:8]) != pcm1Magic ||
-		binary.LittleEndian.Uint32(slot[20:24]) != protocol.AudioSampleRate {
-		return 0, nil, 0, false
-	}
-	wantCRC := binary.LittleEndian.Uint32(slot[24:28])
-	mono := make([]byte, pcm1Samples*2)
-	copy(mono, slot[64:64+pcm1Samples*2])
-	t.pcm1.Barrier()
-	if binary.LittleEndian.Uint32(slot[0:4]) != seq || crc32.ChecksumIEEE(mono) != wantCRC {
-		return 0, nil, 0, false
-	}
-	stereo := make([]byte, pcm1Samples*protocol.AudioBytesPerFrame)
-	for i := uint32(0); i < pcm1Samples; i++ {
-		lo, hi := mono[i*2], mono[i*2+1]
-		dst := i * 4
-		stereo[dst+0] = lo
-		stereo[dst+1] = hi
-		stereo[dst+2] = lo
-		stereo[dst+3] = hi
-	}
-	t.pcm1Last = seq
-	now := monoclock.NowNS()
-	t.lastLiveNS = now
-	return pcm1Samples, stereo, now, true
+	return "", 0, nil, 0, false
 }
 
 func (t *Tap) readCaptureFIFO(scratch []int16) (frames uint32, pcm []byte, monoNS uint64, ok bool) {
 	if t.cfg.FIFOReader == nil {
 		return 0, nil, 0, false
 	}
-	clearFirst := !t.fifoAttached
-	got, status := t.cfg.FIFOReader(scratch, clearFirst)
-	if status == prshell.AudioCaptureBusy {
-		return 0, nil, 0, false
+	if t.fifoGap && len(t.fifoAccum) == 0 {
+		// Everything from before the loss is published, so the next block carries the gap.
+		t.markLostSamples()
+		t.fifoGap = false
 	}
-	if status != prshell.AudioCaptureOK {
-		t.fifoAttached = false
-		t.fifoAccum = t.fifoAccum[:0]
-		t.fifoAccumStartNS = 0
-		return 0, nil, 0, false
-	}
-	t.fifoAttached = true
 	now := monoclock.NowNS()
-	if got > 0 {
-		t.lastLiveNS = now
-		if len(t.fifoAccum) == 0 {
-			t.fifoAccumStartNS = now
+	if !t.fifoGap {
+		clearFirst := !t.fifoAttached
+		got, status := t.cfg.FIFOReader(scratch, clearFirst)
+		if status == prshell.AudioCaptureBusy {
+			return 0, nil, 0, false
 		}
-		t.fifoAccum = append(t.fifoAccum, scratch[:got*protocol.AudioChannels]...)
-	} else if len(t.fifoAccum) > 0 {
-		t.lastLiveNS = now
+		if status != prshell.AudioCaptureOK && status != prshell.AudioCaptureOverflowed {
+			// Reattaching clears the FIFO, so any samples before detach are lost.
+			if t.fifoAttached {
+				t.markLostSamples()
+			}
+			t.fifoAttached = false
+			t.fifoAccum = t.fifoAccum[:0]
+			t.fifoAccumStartNS = 0
+			return 0, nil, 0, false
+		}
+		// Attaching empties the FIFO. Wait for its samples: a silence block first
+		// would name the whole stream's source.
+		if !t.fifoAttached {
+			t.lastLiveNS = now
+		}
+		t.fifoAttached = true
+		t.fifoGap = status == prshell.AudioCaptureOverflowed
+		if got > 0 {
+			t.lastLiveNS = now
+			if len(t.fifoAccum) == 0 {
+				t.fifoAccumStartNS = now
+			}
+			t.fifoAccum = append(t.fifoAccum, scratch[:got*protocol.AudioChannels]...)
+		} else if len(t.fifoAccum) > 0 {
+			t.lastLiveNS = now
+		}
 	}
 	accumFrames := len(t.fifoAccum) / protocol.AudioChannels
-	flushPartial := accumFrames > 0 && t.fifoAccumStartNS != 0 && now-t.fifoAccumStartNS >= fifoFlushNS
+	flushPartial := accumFrames > 0 && (t.fifoGap || (t.fifoAccumStartNS != 0 && now-t.fifoAccumStartNS >= fifoFlushNS))
 	if accumFrames >= chunkFrames || flushPartial {
 		takeFrames := accumFrames
 		if takeFrames > chunkFrames {
@@ -412,7 +532,7 @@ func (t *Tap) readCaptureFIFO(scratch []int16) (frames uint32, pcm []byte, monoN
 
 func (t *Tap) run(stopCh <-chan struct{}, doneCh chan<- struct{}) {
 	defer close(doneCh)
-	scratch := make([]int16, chunkFrames*protocol.AudioChannels)
+	scratch := make([]int16, fifoScratchFrames*protocol.AudioChannels)
 	nextSilence := time.Now()
 	for {
 		select {
@@ -420,10 +540,14 @@ func (t *Tap) run(stopCh <-chan struct{}, doneCh chan<- struct{}) {
 			return
 		default:
 		}
-		if frames, pcm, ts, ok := t.readPCM1(); ok {
+		if source, frames, pcm, ts, ok := t.readPCM(); ok {
+			if len(t.fifoAccum) > 0 || t.fifoGap {
+				t.markLostSamples()
+			}
+			t.fifoGap = false
 			t.fifoAccum = t.fifoAccum[:0]
 			t.fifoAccumStartNS = 0
-			t.publish("pcm1", frames, pcm, ts)
+			t.publish(source, frames, pcm, ts)
 			continue
 		}
 		if frames, pcm, ts, ok := t.readCaptureFIFO(scratch); ok {

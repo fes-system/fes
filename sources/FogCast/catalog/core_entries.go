@@ -552,7 +552,22 @@ func (s *Store) RemoveCoreEntry(ctx context.Context, gameID string) error {
 // SelectCoreEntry replaces an entry's package only when both its core identity
 // and expected current package still match.
 func (s *Store) SelectCoreEntry(ctx context.Context, gameID, coreID, expectedID, packageID string) (CoreEntry, error) {
+	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, coreID, packageID, false, nil)
+}
+
+// MoveCoreEntry moves an entry to a package of the family core that replaced its own,
+// with the ROM the new package takes when the title had chosen one. The game
+// identity and everything keyed by it stay. An entry with an expansion stays
+// where it is: an expansion fits one package only.
+func (s *Store) MoveCoreEntry(ctx context.Context, gameID, coreID, expectedID, newCoreID, packageID string, rom *CoreEntryROM) (CoreEntry, error) {
+	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, newCoreID, packageID, true, rom)
+}
+
+func (s *Store) selectCoreEntry(ctx context.Context, gameID, coreID, expectedID, newCoreID, packageID string, move bool, rom *CoreEntryROM) (CoreEntry, error) {
 	if err := validateCoreEntryIDs(gameID, coreID, expectedID, packageID); err != nil {
+		return CoreEntry{}, err
+	}
+	if err := validateCoreEntryIDs(gameID, newCoreID, expectedID, packageID); err != nil {
 		return CoreEntry{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -573,7 +588,12 @@ func (s *Store) SelectCoreEntry(ctx context.Context, gameID, coreID, expectedID,
 	if entry.PackageID != expectedID {
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE core_entries SET package_id = ? WHERE game_id = ? AND core_id = ? AND package_id = ?`, packageID, gameID, coreID, expectedID)
+	if move {
+		if err := moveCoreEntryChoices(ctx, tx, gameID, packageID, rom); err != nil {
+			return CoreEntry{}, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE core_entries SET core_id = ?, package_id = ? WHERE game_id = ? AND core_id = ? AND package_id = ?`, newCoreID, packageID, gameID, coreID, expectedID)
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("update core entry selection: %w", err)
 	}
@@ -587,8 +607,28 @@ func (s *Store) SelectCoreEntry(ctx context.Context, gameID, coreID, expectedID,
 	if err := tx.Commit(); err != nil {
 		return CoreEntry{}, fmt.Errorf("commit core entry selection: %w", err)
 	}
-	entry.PackageID = packageID
+	entry.CoreID, entry.PackageID = newCoreID, packageID
 	return entry, nil
+}
+
+func moveCoreEntryChoices(ctx context.Context, tx *sql.Tx, gameID, packageID string, rom *CoreEntryROM) error {
+	var fitted int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM core_entry_expansions WHERE game_id = ?)`, gameID).Scan(&fitted); err != nil {
+		return fmt.Errorf("read moved entry expansion: %w", err)
+	}
+	if fitted != 0 {
+		return ErrCoreEntryConflict
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id = ?`, gameID); err != nil {
+		return fmt.Errorf("clear moved entry ROM: %w", err)
+	}
+	if rom == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?)`, gameID, packageID, rom.ROMID, rom.MediaID, rom.SourceSize); err != nil {
+		return fmt.Errorf("carry moved entry ROM: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) CoreEntry(ctx context.Context, gameID string) (CoreEntry, error) {

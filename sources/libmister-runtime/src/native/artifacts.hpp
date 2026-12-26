@@ -35,6 +35,10 @@ private:
 
 class Clock;
 
+// Maximum overhead reserved ahead of a MiSTer port's 32 MiB game stream for
+// its FESBOOT1 envelope and user-supplied boot ROMs (#724).
+constexpr std::uint32_t kMisterBootOverheadBytes = 4u << 20;
+
 // Private unlinked file: a stable, bounded-memory snapshot for mailbox upload.
 class ComputerMediaSnapshot {
 public:

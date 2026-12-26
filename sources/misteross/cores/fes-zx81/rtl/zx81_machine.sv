@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ZX81-family machine extracted from MiSTer-devel/ZX81_MiSTer ZX81.sv
-// (Release 20260603). No model define is the Sinclair ZX81: PAL, 8 KiB ROM,
-// 1 KiB internal RAM when the expansion socket is on, and NMI. ZX81_MODEL_ZX80,
-// ZX81_MODEL_TS1000 and ZX81_MODEL_TS1500 select the other shells. The socket
-// stays on for every model. Keyboard rows and tape come from the FES GP mailbox.
+// (Release 20260603). One machine is all four models. `model` picks the
+// Sinclair ZX81 (PAL, 8 KiB ROM, 1 KiB RAM, NMI), ZX80 (PAL, 4 KiB ROM, 1 KiB,
+// no NMI), TS1000 (NTSC, 2 KiB) or TS1500 (NTSC, 16 KiB); the codes are in
+// zx81_model.vh. `ram_16k` fits 16 KiB to any of them. Both may change only
+// while reset is high. Keyboard rows and tape come from the FES GP mailbox.
 `include "zx81_model.vh"
 
 module zx81_machine #(
@@ -15,6 +16,8 @@ module zx81_machine #(
 ) (
     input  wire        clk_sys,
     input  wire        reset,
+    input  wire [1:0]  model,
+    input  wire        ram_16k,
     input  wire [39:0] keyboard,
     // Same one-clock read latency as the internal ROM. The enclosing owner
     // must keep reset asserted until its external image is complete/verified.
@@ -66,18 +69,12 @@ module zx81_machine #(
     input  wire        bus_ram_present
 );
     localparam [1:0] MEM_SIZE_16K = 2'd1;
-`ifdef ZX81_MODEL_ZX80
-    localparam ZX81 = 1'b0;
-`else
-    localparam ZX81 = 1'b1;
-`endif
-`ifdef ZX81_MODEL_TS1000
-    localparam HZ50 = 1'b0;
-`elsif ZX81_MODEL_TS1500
-    localparam HZ50 = 1'b0;
-`else
-    localparam HZ50 = 1'b1;
-`endif
+    wire zx80 = model == `ZX81_MODEL_ID_ZX80;
+    wire hz50 = model == `ZX81_MODEL_ID_ZX81 || zx80;
+    // Stock RAM mirrors through $4000-$7FFF as on the real machine. 1K titles
+    // keep their display and code inside that mirror.
+    wire [13:0] ram_mask = ram_16k || model == `ZX81_MODEL_ID_TS1500 ? 14'h3fff :
+                           model == `ZX81_MODEL_ID_TS1000 ? 14'h07ff : 14'h03ff;
 
     wire [15:0] addr;
     logic [7:0] cpu_din;
@@ -159,7 +156,7 @@ module zx81_machine #(
         (!addr[14] ? keyboard[34:30] : 5'b11111) &
         (!addr[15] ? keyboard[39:35] : 5'b11111);
 
-    wire [7:0] io_dout = ~kbd_n ? {1'b0, HZ50, 1'b0, key_data} : 8'hFF;
+    wire [7:0] io_dout = ~kbd_n ? {1'b0, hz50, 1'b0, key_data} : 8'hFF;
 
     logic [7:0] mem_out;
     // SAVE skips the leader. The runtime body is:
@@ -179,11 +176,7 @@ module zx81_machine #(
         if (bus_dsel)
             mem_out = bus_rdata;
         else if (tapeloader)
-`ifdef ZX81_MODEL_ZX80
-            mem_out = tape_loader_patch[addr - 13'h0207];
-`else
-            mem_out = tape_loader_patch[addr - 13'h0347];
-`endif
+            mem_out = tape_loader_patch[addr - (zx80 ? 13'h0207 : 13'h0347)];
         else if (save_patch_ret)
             mem_out = 8'hc9;
         else if (save_patch_delay)
@@ -197,42 +190,28 @@ module zx81_machine #(
 
     wire low16k_e = ~addr[15] | ~MEM_SIZE_16K[1];
     wire ram_e = addr[14];
-`ifdef ZX81_MODEL_ZX80
-    // Raw image at $4000. The ZX81 .p loader adds eight bytes; ZX80 does not.
+    // The ZX80 loads a raw image at $4000 and the ZX81 a .p at $4009.
     // tapewrite_we is registered with tape_addr's increment, so writes use
     // the previous byte address.
-    wire [15:0] ram_a = tapeloader ? {2'b01, tape_addr - 14'd1} : {2'b01, addr[13:0]};
-`else
-    wire [15:0] ram_a = tapeloader ? {2'b01, tape_addr + 4'd8} : {2'b01, addr[13:0]};
-`endif
+    wire [15:0] ram_a = {2'b01, tapeloader ? tape_addr + (zx80 ? 14'h3fff : 14'd8) : addr[13:0]};
 
     wire [7:0] ram_out;
     assign ram_address = ram_a[13:0];
     assign ram_write_data = tapeloader ? tape_in_byte_r : cpu_dout;
     assign ram_write_enable = (~nWR & ~nMREQ & ram_e) | tapewrite_we;
-`ifdef ZX81_MODEL_TS1500
-    localparam integer INTERNAL_RAM_WORDS = 16384;
-    localparam integer INTERNAL_RAM_WIDTH = 14;
-`elsif ZX81_MODEL_TS1000
-    localparam integer INTERNAL_RAM_WORDS = 2048;
-    localparam integer INTERNAL_RAM_WIDTH = 11;
-`else
-    localparam integer INTERNAL_RAM_WORDS = 1024;
-    localparam integer INTERNAL_RAM_WIDTH = 10;
-`endif
     generate if (EXTERNAL_RAM) begin : expansion_ram
         wire [7:0] internal_data;
         wire [7:0] internal_peek;
         /* verilator lint_off UNUSEDSIGNAL */
         wire unused_external = ^{external_ram_data, external_peek_data};
         /* verilator lint_on UNUSEDSIGNAL */
-        zx81_dpram #(.ADDRWIDTH(INTERNAL_RAM_WIDTH), .NUMWORDS(INTERNAL_RAM_WORDS)) internal_ram (
+        zx81_dpram #(.ADDRWIDTH(14), .NUMWORDS(16384)) internal_ram (
             .clock(clk_sys),
-            .address_a(ram_address[INTERNAL_RAM_WIDTH-1:0]),
+            .address_a(ram_address & ram_mask),
             .data_a(ram_write_data),
             .wren_a(ram_write_enable && !bus_ram_present),
             .q_a(internal_data),
-            .address_b(peek_addr[INTERNAL_RAM_WIDTH-1:0]),
+            .address_b(peek_addr[13:0] & ram_mask),
             .data_b(8'h00),
             .wren_b(1'b0),
             .q_b(internal_peek)
@@ -242,11 +221,11 @@ module zx81_machine #(
     end else begin : builtin_ram
     zx81_dpram #(.ADDRWIDTH(14), .NUMWORDS(16384)) ram_block (
         .clock(clk_sys),
-        .address_a(ram_address),
+        .address_a(ram_address & ram_mask),
         .data_a(ram_write_data),
         .wren_a(ram_write_enable),
         .q_a(ram_out),
-        .address_b(peek_addr[13:0]),
+        .address_b(peek_addr[13:0] & ram_mask),
         .data_b(8'h00),
         .wren_b(1'b0),
         .q_b(peek_data)
@@ -255,22 +234,18 @@ module zx81_machine #(
 
     wire [12:0] rom_a = nRFSH ? addr[12:0] :
         {addr[12:9] + (addr[13] & ram_data_latch[7] & addr[8]), ram_data_latch[5:0], row_counter};
-    wire rom_e = ~addr[14] & ~addr[13] & (~addr[12] | ZX81) & low16k_e & ~bus_romcs;
+    wire rom_e = ~addr[14] & ~addr[13] & (~addr[12] | ~zx80) & low16k_e & ~bus_romcs;
     wire [7:0] rom_out, builtin_rom_out;
-`ifdef ZX81_MODEL_ZX80
-    assign rom_address = {1'b0,rom_a[11:0]};
-`else
-    assign rom_address = rom_a;
-`endif
+    assign rom_address = {rom_a[12] & ~zx80, rom_a[11:0]};
+    // The internal image holds both ROMs: the 8 KiB ZX81/Timex ROM, then the
+    // ZX80's 4 KiB ROM at 8192. An external ROM owner sees rom_address and
+    // supplies the selected model's own image.
+    wire [13:0] image_address = {zx80, rom_address};
     assign rom_out = EXTERNAL_ROM ? external_rom_data : builtin_rom_out;
 `ifdef FES_ZX81_ROM_LINK
     zx81_rom_link rom (
         .clk(clk_sys),
-`ifdef ZX81_MODEL_ZX80
-        .address({1'b0, rom_a[11:0]}),
-`else
-        .address(rom_a),
-`endif
+        .address(image_address),
         .data(builtin_rom_out)
     );
 `else
@@ -278,11 +253,7 @@ module zx81_machine #(
     // (scripts/zx81_rom.py); empty leaves the ROM blank.
     zx81_dpram #(.ADDRWIDTH(14), .NUMWORDS(16384), .MEM_INIT_FILE(FIRMWARE_INIT)) rom (
         .clock(clk_sys),
-`ifdef ZX81_MODEL_ZX80
-        .address_a({2'b00, rom_a[11:0]}),
-`else
-        .address_a({1'b0, rom_a[12], rom_a[11:0]}),
-`endif
+        .address_a(image_address),
         .data_a(8'h00),
         .wren_a(1'b0),
         .q_a(builtin_rom_out),
@@ -354,75 +325,71 @@ module zx81_machine #(
             tape_loader_patch[2] <= 8'h30;
             tape_loader_patch[3] <= 8'hfd;
             tape_loader_patch[4] <= 8'hc3;
-`ifdef ZX81_MODEL_ZX80
-            tape_loader_patch[5] <= 8'h03;
-`else
-            tape_loader_patch[5] <= 8'h07;
-`endif
+            tape_loader_patch[5] <= zx80 ? 8'h03 : 8'h07;
             tape_loader_patch[6] <= 8'h02;
         end else begin
-`ifdef ZX81_MODEL_ZX80
-            // ZX80 cassette entry is $0207 and returns with JP $0203.
-            // The image is stored at tape_addr with no +8 .p header.
-            // save_fast stays clear: $0207 is the ZX81 SAVE completion fetch.
-            if (~nM1 && addr == 16'h0207 && !tapeloader) begin
-                tape_loader_patch[1] <= (tape_ready && tape_size != 0) ? 8'h00 : 8'h37;
-                tape_loader_patch[5] <= 8'h03;
-                tape_addr <= 14'h0;
-                tapeloader <= 1;
-            end
-            if (tapeloader && ~nM1 && (addr >= 16'h024d || addr < 16'h0207))
-                tapeloader <= 0;
-`else
-            if (nM1) begin
-                save_seen_byte <= 0;
-                save_seen_done <= 0;
-            end
-            // Arm on M1 of EX DE,HL, after NAME accepts the string and before
-            // the leader's LD DE is fetched. $02F7 is an operand of CALL NAME,
-            // so it is not an M1 address.
-            if (~nM1 && addr == 16'h02fb && !tapeloader)
-                save_fast <= 1;
-            // M1 of LD HL,$4009. $0314 is the immediate 09, not the opcode.
-            if (~nM1 && save_fast && addr == 16'h0313) begin
-                save_program <= 1;
-                save_ready_r <= 0;
-                save_overflow <= 0;
-                save_len <= 0;
-            end
-            // M1 of the patched RET: LD E,(HL) has committed the emitted byte.
-            if (~nM1 && save_program && addr == 16'h031f && !save_seen_byte) begin
-                save_seen_byte <= 1;
-                if (save_len < 15'd16384) begin
-                    save_we <= 1;
-                    save_waddr <= save_len[13:0];
-                    save_wdata <= debug_de[7:0];
-                    save_len <= save_len + 15'd1;
-                end else
-                    save_overflow <= 1;
-            end
-            if (~nM1 && save_program && addr == 16'h0207 && !save_seen_done) begin
-                save_seen_done <= 1;
-                save_program <= 0;
-                save_fast <= 0;
-                if (save_len != 0 && !save_overflow) begin
-                    save_ready_r <= 1;
-                    save_changed_r <= 1;
+            if (zx80) begin
+                // ZX80 cassette entry is $0207 and returns with JP $0203.
+                // The image is stored at tape_addr with no +8 .p header.
+                // save_fast stays clear: $0207 is the ZX81 SAVE completion fetch.
+                if (~nM1 && addr == 16'h0207 && !tapeloader) begin
+                    tape_loader_patch[1] <= (tape_ready && tape_size != 0) ? 8'h00 : 8'h37;
+                    tape_loader_patch[5] <= 8'h03;
+                    tape_addr <= 14'h0;
+                    tapeloader <= 1;
                 end
+                if (tapeloader && ~nM1 && (addr >= 16'h024d || addr < 16'h0207))
+                    tapeloader <= 0;
+            end else begin
+                if (nM1) begin
+                    save_seen_byte <= 0;
+                    save_seen_done <= 0;
+                end
+                // Arm on M1 of EX DE,HL, after NAME accepts the string and before
+                // the leader's LD DE is fetched. $02F7 is an operand of CALL NAME,
+                // so it is not an M1 address.
+                if (~nM1 && addr == 16'h02fb && !tapeloader)
+                    save_fast <= 1;
+                // M1 of LD HL,$4009. $0314 is the immediate 09, not the opcode.
+                if (~nM1 && save_fast && addr == 16'h0313) begin
+                    save_program <= 1;
+                    save_ready_r <= 0;
+                    save_overflow <= 0;
+                    save_len <= 0;
+                end
+                // M1 of the patched RET: LD E,(HL) has committed the emitted byte.
+                if (~nM1 && save_program && addr == 16'h031f && !save_seen_byte) begin
+                    save_seen_byte <= 1;
+                    if (save_len < 15'd16384) begin
+                        save_we <= 1;
+                        save_waddr <= save_len[13:0];
+                        save_wdata <= debug_de[7:0];
+                        save_len <= save_len + 15'd1;
+                    end else
+                        save_overflow <= 1;
+                end
+                if (~nM1 && save_program && addr == 16'h0207 && !save_seen_done) begin
+                    save_seen_done <= 1;
+                    save_program <= 0;
+                    save_fast <= 0;
+                    if (save_len != 0 && !save_overflow) begin
+                        save_ready_r <= 1;
+                        save_changed_r <= 1;
+                    end
+                end
+                // Always intercept LOAD at $0347. A committed mailbox blob is
+                // copied into RAM; with no blob, SCF immediately so BASIC
+                // returns 0/0 instead of the original cassette waiter (black
+                // screen until BREAK).
+                if (~nM1 && addr == 16'h0347 && !tapeloader) begin
+                    tape_loader_patch[1] <= (tape_ready && tape_size != 0) ? 8'h00 : 8'h37;
+                    tape_loader_patch[5] <= 8'h07;
+                    tape_addr <= 14'h0;
+                    tapeloader <= 1;
+                end
+                if (tapeloader && ~nM1 && (addr >= 16'h03c3 || addr < 16'h0347))
+                    tapeloader <= 0;
             end
-            // Always intercept LOAD at $0347. A committed mailbox blob is
-            // copied into RAM; with no blob, SCF immediately so BASIC
-            // returns 0/0 instead of the original cassette waiter (black
-            // screen until BREAK).
-            if (~nM1 && addr == 16'h0347 && !tapeloader) begin
-                tape_loader_patch[1] <= (tape_ready && tape_size != 0) ? 8'h00 : 8'h37;
-                tape_loader_patch[5] <= 8'h07;
-                tape_addr <= 14'h0;
-                tapeloader <= 1;
-            end
-            if (tapeloader && ~nM1 && (addr >= 16'h03c3 || addr < 16'h0347))
-                tapeloader <= 0;
-`endif
             if (tapeloader & ce_cpu_p) begin
                 if (tape_ready && {1'b0, tape_addr} < tape_size) begin
                     tape_addr <= tape_addr + 1'h1;
@@ -558,12 +525,10 @@ module zx81_machine #(
             end
             if (~nM1 & ~nIORQ)
                 {hsync, sync_counter} <= 0;
-`ifdef ZX81_MODEL_ZX80
-            NMIlatch <= 0;
-`else
-            if (~nIORQ & ~nWR & (addr[0] ^ addr[1]))
+            if (zx80)
+                NMIlatch <= 0;
+            else if (~nIORQ & ~nWR & (addr[0] ^ addr[1]))
                 NMIlatch <= addr[1];
-`endif
         end
     end
 
