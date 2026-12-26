@@ -1971,6 +1971,10 @@ KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
 # An arcade port that lists this has each game's picture turned as its MRA's
 # rotation tag says, whatever rotation the core reports.
 ROTATION_INTERFACE = ("fes.arcade.rotation", 1, 0)
+# A port that lists this takes a pad with its sticks: the runtime sends hps_io
+# the left and right stick, and the port's jn line may name L2, R2, L3, R3 and
+# the right stick's directions. Any other core gets the left stick as its D-pad.
+ANALOG_INTERFACE = ("fes.gamepad.analog", 1, 0)
 # hps_io's keyboard outputs, connected to something.
 KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
 
@@ -2006,7 +2010,8 @@ def port_interfaces(metadata=None):
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
             *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
-            *(item for item in (KEYBOARD_INTERFACE, ROTATION_INTERFACE) if _declared(metadata, item)))
+            *(item for item in (KEYBOARD_INTERFACE, ROTATION_INTERFACE, ANALOG_INTERFACE)
+              if _declared(metadata, item)))
 
 
 def _machine(spec=None, port_source=None, root=None):

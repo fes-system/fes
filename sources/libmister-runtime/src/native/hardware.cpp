@@ -1413,6 +1413,7 @@ Capabilities NativeHardware::capabilities() const
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({kGamepadAnalogInterfaceID,1,0});
    shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
@@ -1834,6 +1835,17 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
 	return driver->SetController(
 		port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+// A snapshot with sticks reaches only a MiSTer port that declares
+// fes.gamepad.analog: its driver refuses it for any other core.
+Error NativeHardware::SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes)
+{
+	if (session_display_focused_ && (buttons != 0 || axes != ControllerAxes{}))
+		return {}; // UI focus never sends the pad to the running machine.
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetAnalogController(port, buttons, axes, Deadline(clock_, timeouts_.core_io_ms));
+	return {ErrorCode::unsupported_interface, "analog controller ports are inactive", "input"};
 }
 
 // ReleaseControllers lets go of every controller port. A core without

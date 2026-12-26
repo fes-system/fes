@@ -33,14 +33,20 @@ const (
 	// the input stream open.
 	InputFlagReceiptRefused uint16 = 8
 	InputTapHoldMS          int32  = 60
-	InputCodeButtonC           uint16 = 108
-	InputCodeButtonX           uint16 = 109
-	InputCodeButtonY           uint16 = 110
-	InputCodeButtonL           uint16 = 111
-	InputCodeButtonR           uint16 = 112
-	inputMagic                        = "MSTR"
-	inputHeaderSize                   = 16
-	inputPayloadSize                  = 32
+	InputCodeButtonC        uint16 = 108
+	InputCodeButtonX        uint16 = 109
+	InputCodeButtonY        uint16 = 110
+	InputCodeButtonL        uint16 = 111
+	InputCodeButtonR        uint16 = 112
+	// A pad with sticks (fes.gamepad.analog) also has its triggers and stick
+	// clicks. Only a core that declares the interface takes these codes.
+	InputCodeButtonL2 uint16 = 113
+	InputCodeButtonR2 uint16 = 114
+	InputCodeButtonL3 uint16 = 115
+	InputCodeButtonR3 uint16 = 116
+	inputMagic               = "MSTR"
+	inputHeaderSize          = 16
+	inputPayloadSize         = 32
 )
 
 type InputHeader struct {

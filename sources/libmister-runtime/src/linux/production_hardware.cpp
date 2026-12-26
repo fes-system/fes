@@ -427,6 +427,10 @@ public:
 	{
 		return hardware_->SetController(port, buttons, keypad);
 	}
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes) override
+	{
+		return hardware_->SetAnalogController(port, buttons, axes);
+	}
 	Error SetComputerKeyboard(std::uint64_t matrix) override
 	{
 		return hardware_->SetComputerKeyboard(matrix);

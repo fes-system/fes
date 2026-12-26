@@ -23,8 +23,12 @@ type Mapper struct {
 	axes                   map[uint16]Range
 	suppressed             map[uint16]bool
 	// The left stick and a D-pad hat share left-x/left-y but keep separate
-	// state, so stick jitter cannot cancel a held hat.
-	stick, hat [2]int32
+	// state, so stick jitter cannot cancel a held hat. The right stick's two
+	// axes follow; no hat feeds them.
+	stick, hat [4]int32
+	// travel is each stick axis before its dead zone, for a core that takes
+	// the stick as a stick and wants the small movements too.
+	travel [4]int32
 	// held is each axis button that is down, by its axis and its place in
 	// layout.axisButtons.
 	held map[uint16][]bool
@@ -42,8 +46,8 @@ type layout struct {
 	guide uint16
 }
 
-// axisBinding feeds left-x (0) or left-y (1). A hat source owns its axis
-// while held.
+// axisBinding feeds left-x (0), left-y (1), right-x (2) or right-y (3). A hat
+// source owns its axis while held.
 type axisBinding struct {
 	axis        int
 	hat, invert bool
@@ -65,10 +69,12 @@ func fallbackLayout() layout {
 	return layout{
 		buttons: map[uint16]string{
 			304: "a", 305: "b", 306: "c", 307: "x", 308: "y", 310: "l", 311: "r", 314: "select", 315: "start",
+			312: "l2", 313: "r2", 317: "l3", 318: "r3",
 			544: "dpad-up", 545: "dpad-down", 546: "dpad-left", 547: "dpad-right",
 			288: "x", 289: "a", 290: "b", 291: "y", 292: "l", 293: "r", 296: "select", 297: "start",
 		},
-		axes:  map[uint16]axisBinding{0: {axis: 0}, 1: {axis: 1}, 16: {axis: 0, hat: true}, 17: {axis: 1, hat: true}},
+		axes: map[uint16]axisBinding{0: {axis: 0}, 1: {axis: 1}, 3: {axis: 2}, 4: {axis: 3},
+			16: {axis: 0, hat: true}, 17: {axis: 1, hat: true}},
 		guide: btnMode,
 	}
 }
@@ -106,7 +112,7 @@ func NewLearnedMapper(d Device, mapping string) (*Mapper, error) {
 		}
 		target, source, ok := strings.Cut(field, ":")
 		_, known := sdlButtons[target]
-		if target == "leftx" || target == "lefty" {
+		if target == "leftx" || target == "lefty" || target == "rightx" || target == "righty" {
 			known = true
 		}
 		if !ok || !known {
@@ -236,7 +242,7 @@ func (m *Mapper) mapAxis(code uint16, value int32) (remoteinput.Event, bool) {
 		return remoteinput.Event{}, false
 	}
 	axis := binding.axis
-	name := [2]string{"left-x", "left-y"}[axis]
+	name := [4]string{"left-x", "left-y", "right-x", "right-y"}[axis]
 	r, ok := m.axes[code]
 	if !ok || r.Max <= r.Min {
 		return remoteinput.Event{}, false
@@ -264,6 +270,9 @@ func (m *Mapper) mapAxis(code uint16, value int32) (remoteinput.Event, bool) {
 	if binding.invert {
 		normalized = -normalized
 	}
+	if !binding.hat {
+		m.travel[axis] = int32(normalized)
+	}
 	if normalized > -8000 && normalized < 8000 {
 		normalized = 0
 	}
@@ -282,6 +291,18 @@ func (m *Mapper) mapAxis(code uint16, value int32) (remoteinput.Event, bool) {
 	}
 	e, err := remoteinput.NormalizeAxis(name, int32(normalized))
 	return e, err == nil
+}
+
+// Sticks is where the pad's sticks and its D-pad hat are now: left X, left Y,
+// right X and right Y from -32768 to 32767 with no dead zone taken out, and
+// the hat across and down. An axis event merges the hat into the left stick
+// and drops small movements; a core that takes the stick as a stick needs
+// the two apart and the stick whole.
+func (m *Mapper) Sticks() (stick [4]int32, hat [2]int32) {
+	if m == nil {
+		return
+	}
+	return m.travel, [2]int32{m.hat[0], m.hat[1]}
 }
 
 func mapKeyboard(typ, code uint16, value int32) (remoteinput.Event, bool) {

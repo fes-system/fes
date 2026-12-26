@@ -30,6 +30,28 @@ func (a *App) sessionKeypadLocked() bool {
 	return ports && keypad
 }
 
+// sessionTakesSticksLocked is a running machine that takes a pad with its
+// sticks (fes.gamepad.analog): the left stick is its stick and not its D-pad,
+// and the triggers, stick clicks and second stick reach it.
+func (a *App) sessionTakesSticksLocked() bool {
+	p := a.session.CorePackage
+	if p == nil {
+		return false
+	}
+	for _, i := range p.ActiveInterfaces {
+		if i.IsGamepadAnalog() {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) sessionTakesSticks() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessionTakesSticksLocked()
+}
+
 // sessionMenuOwnsPadInputLocked reports that launcher controls currently own
 // the display and should receive Select instead of a keypad machine.
 func (a *App) sessionMenuOwnsPadInputLocked() bool {
@@ -116,6 +138,10 @@ func (a *App) tickSetupHoldLocked(now time.Time) {
 func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remoteinput.Event) {
 	if (!a.needsSessionDisplayLocked() && !(a.kitHost && a.localFeed != nil)) || a.session.State != "active" {
 		return false, nil
+	}
+	if remoteinput.SticksOnly(e) && !a.sessionTakesSticksLocked() {
+		// Nothing reads it: not this machine and no menu.
+		return true, nil
 	}
 	if a.playPadHeld == nil {
 		a.playPadHeld = make(map[padKey]remoteinput.Event)
@@ -209,6 +235,11 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 	if a.playPadSuppressed[key] {
 		if !down {
 			delete(a.playPadSuppressed, key)
+			if e.Kind == remoteinput.KindAxis {
+				// A stick the machine heard pushed must hear it rest, or it
+				// stays pushed until the stick moves again.
+				return true, []remoteinput.Event{e}
+			}
 		}
 		return true, nil
 	}

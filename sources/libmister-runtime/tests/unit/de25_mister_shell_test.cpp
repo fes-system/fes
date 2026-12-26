@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
 #include "native/mister_arcade.hpp"
 #include "native/mister_n64.hpp"
@@ -190,6 +191,8 @@ public:
 			if (command == 0x02 && count == 2) joystick_high = word;
 			if (command == 0x03 && count == 1) second = word;
 			if (command == 0x03 && count == 2) second_high = word;
+			if ((command == 0x1a || command == 0x3d) && count == 1) sticks.push_back({command, word, 0xffff});
+			if ((command == 0x1a || command == 0x3d) && count == 2) sticks.back()[2] = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
@@ -261,6 +264,8 @@ public:
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
+	// UIO_ASTICK and UIO_ASTICK_2 as sent: the command, the port and the word.
+	std::vector<std::array<std::uint16_t, 3>> sticks;
 	std::vector<std::uint16_t> status_words;
 	std::array<std::uint16_t, 8> status{};
 	bool dropped = false, video_ready = true;
@@ -390,6 +395,94 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
 	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
+}
+
+void TestTheN64StickIsStretchedOntoItsOctagon()
+{
+	auto stick = [](int x, int y) {
+		std::int8_t out_x = 99, out_y = 99;
+		mister::native::MisterN64Stick(std::int16_t(x), std::int16_t(y), &out_x, &out_y);
+		return std::pair<int, int>(out_x, out_y);
+	};
+	assert(stick(0, 0) == std::make_pair(0, 0));
+	// 85 steps along an axis, and in proportion below full tilt.
+	assert(stick(32767, 0) == std::make_pair(85, 0) && stick(0, -32767) == std::make_pair(0, -85));
+	assert(stick(-32767, 0) == std::make_pair(-85, 0) && stick(8192, 0) == std::make_pair(21, 0));
+	// 69 on each axis along a diagonal, from a round stick and from a square one.
+	assert(stick(23170, 23170) == std::make_pair(69, 69) && stick(32767, 32767) == std::make_pair(69, 69));
+	assert(stick(-23170, 23170) == std::make_pair(-69, 69) && stick(32767, -32767) == std::make_pair(69, -69));
+	// Between the two the edge is a straight line: from (85, 0) to (69, 69).
+	const auto between = stick(30274, 12540);
+	assert(between.first == 78 && between.second == 32);
+}
+
+void TestAPadWithSticksReachesACoreThatDeclaresThem()
+{
+	// The N64 port's own line: Z on either trigger or Select, the C buttons on
+	// the second stick, C Down and C Left on B and Y as well.
+	const std::string n64 = "N64;;J1,A,B,Start,L,R,Z,C Up,C Right,C Down,C Left,Softreset;"
+		"jn,A,X,Start,L,R,L2/R2/Select,RS Up,RS Right,RS Down/B,RS Left/Y;V,v1;";
+	auto joystick = [&](std::uint32_t pad) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(n64)) if (pad & entry.first) bits |= entry.second;
+		return bits;
+	};
+	assert(joystick(kMisterShellPadA) == 1u << 4 && joystick(kMisterShellPadX) == 1u << 5);
+	assert(joystick(kMisterShellPadStart) == 1u << 6 && joystick(kMisterShellPadL) == 1u << 7);
+	assert(joystick(kMisterShellPadL2) == 1u << 9 && joystick(kMisterShellPadSelect) == 1u << 9);
+	assert(joystick(kMisterShellPadRightStickUp) == 1u << 10 && joystick(kMisterShellPadRightStickRight) == 1u << 11);
+	assert(joystick(kMisterShellPadRightStickDown) == 1u << 12 && joystick(kMisterShellPadB) == 1u << 12);
+	assert(joystick(kMisterShellPadRightStickLeft) == 1u << 13 && joystick(kMisterShellPadY) == 1u << 13);
+	assert(joystick(kMisterShellPadR2) == 1u << 9 && joystick(kMisterShellPadL3 | kMisterShellPadR3) == 0);
+
+	FakeShell fake;
+	fake.config = n64;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	// A core that does not declare the sticks takes no snapshot with them.
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.SetAnalogController(0, 0, {}, 100).code == ErrorCode::unsupported_interface);
+	assert(driver.SetController(0, kMisterShellPadA, 0, 100).ok() && fake.sticks.empty());
+	CoreInterface analog;
+	analog.id = kGamepadAnalogInterfaceID;
+	analog.major = 1;
+	descriptor.interfaces.push_back(analog);
+	assert(driver.Identify(context, 100).error.ok());
+	// Full right on the left stick, the right stick pushed up, A and L2 held.
+	assert(driver.SetAnalogController(0, kMisterShellPadA | kMisterShellPadL2, {32767, 0, 0, -32767}, 100).ok());
+	assert(fake.joystick == (1u << 4 | 1u << 9 | 1u << 10) && fake.joystick_high == 0);
+	using Sent = std::vector<std::array<std::uint16_t, 3>>;
+	assert((fake.sticks == Sent{{0x1a, 0, 0x0055}, {0x3d, 0, 0x8100}}));
+	// A stick that has not moved is not sent again.
+	assert(driver.SetAnalogController(0, 0, {32767, 0, 0, -32767}, 100).ok());
+	assert(fake.joystick == 1u << 10 && fake.sticks.size() == 2);
+	// Down and right on a round stick is the octagon's corner; under half way
+	// the right stick presses nothing.
+	assert(driver.SetAnalogController(0, 0, {23170, 23170, 16000, 16382}, 100).ok());
+	assert(fake.joystick == 0);
+	assert((fake.sticks == Sent{{0x1a, 0, 0x0055}, {0x3d, 0, 0x8100}, {0x1a, 0, 0x4545}, {0x3d, 0, 0x3f3e}}));
+	assert(driver.SetAnalogController(1, 0, {0, 0, 16384, 16384}, 100).ok());
+	assert(fake.second == (1u << 11 | 1u << 12) && fake.sticks.size() == 6);
+	assert(driver.SetAnalogController(2, 0, {}, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetAnalogController(0, 0, {-32768, 0, 0, 0}, 100).code == ErrorCode::invalid_request);
+	// A snapshot without sticks, as Stop sends, puts them at rest.
+	fake.sticks.clear();
+	assert(driver.NeutralizeButtons(context, 100).error.ok());
+	assert((fake.sticks == Sent{{0x1a, 0, 0}, {0x3d, 0, 0}, {0x3d, 1, 0}}));
+	assert(fake.joystick == 0 && fake.second == 0);
+
+	// Another core's sticks go through as they are, 127 at full tilt.
+	FakeShell plain;
+	plain.config = "PLAIN;;J1,A,B;V,v1;";
+	De25MisterShellSpi plain_shell(plain, clock);
+	De25MisterShellCoreDriver plain_driver(plain_shell);
+	assert(plain_driver.Identify(context, 100).error.ok());
+	assert(plain_driver.SetAnalogController(0, 0, {32767, -32767, -16384, 8192}, 100).ok());
+	assert((plain.sticks == Sent{{0x1a, 0, 0x817f}, {0x3d, 0, 0x1fc1}}));
 }
 
 KeyboardHidRows Keys(std::initializer_list<unsigned> usages)
@@ -2214,6 +2307,8 @@ int main()
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
+	TestTheN64StickIsStretchedOntoItsOctagon();
+	TestAPadWithSticksReachesACoreThatDeclaresThem();
 	TestAKeyIsItsPs2Bytes();
 	TestKeysReachTheCoreAsPs2Events();
 	TestAnotherImageIsRefusedBeforeAnyWrite();

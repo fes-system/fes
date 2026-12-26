@@ -19,6 +19,7 @@ version = 1
 "fes.expansion.coleco-bus" = 2
 "fes.expansion.spectrum-bus" = 1
 "fes.expansion.zx81-bus" = 2
+"fes.gamepad.analog" = 1
 "fes.joystick.keyboard-matrix" = 1
 "fes.media.pc-floppy-adf" = 1
 "fes.media.spectrum-disk-plus3" = 1

@@ -212,6 +212,7 @@ public:
 	Error SetComputerKeyboard(std::uint64_t matrix) override;
 	Error SetController(std::uint8_t port, std::uint16_t buttons,
 		std::uint16_t keypad) override;
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes) override;
 	Error LoadComputerMedia(const std::string& path) override;
 	Error LoadComputerMediaLive(const std::string& path) override;
 	Error ClearComputerMedia() override;

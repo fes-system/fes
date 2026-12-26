@@ -353,6 +353,10 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 // An arcade core that leaves its picture's turn to the game's MRA declares
 // kArcadeRotationInterfaceID, required.
 constexpr const char* kArcadeRotationInterfaceID = "fes.arcade.rotation";
+// A core that reads hps_io's analog sticks, or names a pad's L2, R2, L3, R3 or
+// right stick in its jn line, declares kGamepadAnalogInterfaceID, required:
+// its pads then arrive as snapshots with sticks.
+constexpr const char* kGamepadAnalogInterfaceID = "fes.gamepad.analog";
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -385,7 +389,9 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 	const std::size_t capture = (descriptor.abi.minor >= 3 && declares(kDe25RawCaptureInterfaceID, 1, 0, false)) ? 1 : 0;
 	const std::size_t keyboard = declares(FesComputerInterfaceKeyboardHidID, 1, 0) ? 1 : 0;
 	const std::size_t turn = declares(kArcadeRotationInterfaceID, 1, 0) ? 1 : 0;
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn)
+	const std::size_t sticks = declares(kGamepadAnalogInterfaceID, 1, 0) ? 1 : 0;
+	if (descriptor.interfaces.size() !=
+		sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn + sticks)
 		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (const auto& expected : shell)
 		if (!declares(expected.id, expected.major, expected.minor))

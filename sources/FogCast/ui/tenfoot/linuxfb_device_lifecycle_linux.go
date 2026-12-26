@@ -355,12 +355,16 @@ func releasePortLocked(app *App, in *nativeInput) []remoteinput.Event {
 		// The port was this pad's alone, so everything held on it comes up.
 		player := uint8(in.player)
 		for _, event := range in.padHeld {
-			event.Action = remoteinput.ActionRelease
+			// A held stick goes back to rest; a held button comes up.
+			if event.Kind != remoteinput.KindAxis {
+				event.Action = remoteinput.ActionRelease
+			}
 			event.Value = 0
 			padEvents = append(padEvents, event)
 		}
 		in.padHeld = nil
 		in.padSent = nil
+		in.stickSent = [4]int32{}
 		app.forgetPadLocked(player, time.Now())
 		// After its releases, the pad gives its port back. mister-agent
 		// drops that player's claim and leaves the other pad alone.

@@ -1277,13 +1277,15 @@ public:
 	}
 
 	Error SetController(const std::string& package_id, std::uint64_t generation,
-		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)
+		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes* axes)
 	{
 		using namespace native::generated;
 		if (!ValidPackageId(package_id) || generation == 0 ||
 			port >= FesApplicationControllerPortCount ||
-			(buttons & ~kControllerButtonMask) != 0 ||
-			(keypad & ~FesApplicationControllerKeypadMask) != 0)
+			(buttons & ~(axes ? kControllerAnalogButtonMask : kControllerButtonMask)) != 0 ||
+			(keypad & ~FesApplicationControllerKeypadMask) != 0 || (axes && keypad != 0) ||
+			(axes && std::any_of(axes->begin(), axes->end(),
+				[](std::int16_t axis) { return axis < -kControllerAxisMaximum; })))
 			return Invalid("invalid controller snapshot");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
@@ -1295,7 +1297,8 @@ public:
 				return Invalid("controller package or generation changed");
 			busy_ = true;
 		}
-		const Error error = hardware_.SetController(port, buttons, keypad);
+		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
+			hardware_.SetController(port, buttons, keypad);
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -3499,7 +3502,12 @@ Error Runtime::InspectPartsCore(const std::string& directory, const std::string&
 Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)
 {
-	return impl_->SetController(package_id, generation, port, buttons, keypad);
+	return impl_->SetController(package_id, generation, port, buttons, keypad, nullptr);
+}
+Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
+	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes& axes)
+{
+	return impl_->SetController(package_id, generation, port, buttons, keypad, &axes);
 }
 
 Error Runtime::SetComputerKeyboard(const std::string& instance, const std::string& package_id, std::uint64_t generation,

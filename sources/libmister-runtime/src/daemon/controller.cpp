@@ -209,8 +209,11 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 			request.keyboard_matrix);
 		break;
 	case Operation::set_controller:
-		result = runtime_.SetController(request.package_id, request.expected_generation,
-			request.controller_port, request.controller_buttons, request.controller_keypad);
+		result = request.controller_analog ?
+			runtime_.SetController(request.package_id, request.expected_generation, request.controller_port,
+				request.controller_buttons, request.controller_keypad, request.controller_axes) :
+			runtime_.SetController(request.package_id, request.expected_generation,
+				request.controller_port, request.controller_buttons, request.controller_keypad);
 		break;
 	case Operation::load_media:
 		result = runtime_.LoadComputerMedia(request.media_path,

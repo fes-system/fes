@@ -149,6 +149,22 @@ void TestControllerSnapshotRequest()
 		"\"port\":0,\"buttons\":0}",
 		"\"port\":0,\"buttons\":0,\"keypad\":0,\"extra\":1}"})
 		ExpectError(prefix + fields, ErrorCode::invalid_request);
+	// axes makes it a snapshot with sticks: four values, and buttons up to bit 15.
+	assert(!request.controller_analog);
+	Request analog;
+	assert(Parse(prefix + "\"port\":1,\"buttons\":65535,\"keypad\":0,\"axes\":[32767,-32767,0,-1]}", &analog).ok());
+	assert(analog.operation == Operation::set_controller && analog.controller_analog);
+	assert(analog.controller_port == 1 && analog.controller_buttons == 65535 && analog.controller_keypad == 0);
+	assert((analog.controller_axes == mister::ControllerAxes{32767, -32767, 0, -1}));
+	for (const auto& fields : {"\"port\":0,\"buttons\":65536,\"keypad\":0,\"axes\":[0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":1,\"axes\":[0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,32768]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[-32768,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,\"1\"]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":7}"})
+		ExpectError(prefix + fields, ErrorCode::invalid_request);
 }
 
 

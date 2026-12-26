@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -246,6 +247,21 @@ Error MisterN64Prepare(std::vector<std::uint8_t>* rom, MisterN64Game* game)
 		}
 	}
 	return {};
+}
+
+void MisterN64Stick(std::int16_t x, std::int16_t y, std::int8_t* out_x, std::int8_t* out_y)
+{
+	constexpr double along = 85, diagonal = 69, full = 32767;
+	*out_x = *out_y = 0;
+	const double across = std::abs(double(x)), down = std::abs(double(y)), length = std::hypot(across, down);
+	if (length == 0) return;
+	// The octagon's edge in this direction: the line from (85, 0) to (69, 69),
+	// mirrored into every octant.
+	const double major = std::max(across, down) / length, minor = std::min(across, down) / length;
+	const double edge = along / (major + (along - diagonal) / diagonal * minor);
+	const double scale = std::min(length / full, 1.0) * edge / length;
+	*out_x = std::int8_t(std::lround(x * scale));
+	*out_y = std::int8_t(std::lround(y * scale));
 }
 
 std::size_t MisterN64SaveBytes(const MisterN64Game& game)
