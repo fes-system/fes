@@ -550,6 +550,17 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
+`model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
+`model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
+encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
+mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
+region descriptors with optional mirror offsets). At scan time `scanner.go`
+recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
+table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
+(with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
 console's byte order and joins it with the user's own console boot ROMs from
