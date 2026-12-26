@@ -224,6 +224,15 @@ FIT `/u-boot.itb` SHA-256
   ([scripts/powerboat/verify_fesos_2b.py](../scripts/powerboat/verify_fesos_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`
   and live `FES/BOOT.CFG` after boot.
+- **ADR 0004 Contract 5 OS-conformance checks:**
+  `scripts/powerboat/verify_fesos_2b.py` checks all 8 OS-contract surfaces
+  ([forward plan contract 5](plans/forward-plan.md#contract-5-the-os-contract))
+  and records `score.contract5` in `verdict.json`: `load_bitstream`,
+  `map_granted_memory`, `scan_out_frame` (`GET /v1/display/frame`),
+  `read_input` (`GET/POST /v1/development/input*`), `mount_data`
+  (`GET /v1/storage/data-partition`), `select_boot_slot`, `kick_watchdog`
+  (advancing `/v1/diagnostics` kick count across core load/stop), and
+  `bring_up_network`.
 
 OS images for both paths follow update channels
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)):
