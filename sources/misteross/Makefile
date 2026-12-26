@@ -1243,6 +1243,27 @@ sim-fes-core-mailbox:
 		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-menu" \
 		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
 	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
+	@mkdir -p build/sim/fes-core-mailbox-primitives build/sim/fes-core-mailbox-primitives-aux
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 -GENABLE_HPS_DDR=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GENABLE_BLOCK=1\'b1 -GENABLE_PERSIST=1\'b1 -GENABLE_WALL_CLOCK=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GKEYBOARD_MODE=16\'d3 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-primitives" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_primitives_tb.cpp"
+	@build/sim/fes-core-mailbox-primitives/Vfes_core_mailbox direct-kbd 3
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 -GENABLE_HPS_DDR=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GENABLE_BLOCK=1\'b1 -GENABLE_PERSIST=1\'b1 -GENABLE_WALL_CLOCK=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GKEYBOARD_MODE=16\'d2 -GAUX_KEYBOARD_EVENTS=1\'b1 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-primitives-aux" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_primitives_tb.cpp"
+	@build/sim/fes-core-mailbox-primitives-aux/Vfes_core_mailbox aux-kbd 2
 
 sim-fes-de25-core-pilot:
 	$(require_local_sim)

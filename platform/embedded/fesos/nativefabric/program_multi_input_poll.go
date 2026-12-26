@@ -202,17 +202,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 			boundNew = true
 		}
-		caps := b.service.Capabilities(b.session)
 		p.nativeControllers = b.service.GamepadCapable(b.session)
 		p.misterShell = b.service.IsMisterShell(b.session)
 		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
-		p.nativeMouse = caps&cg.FesComputerCapabilityMouseRelative != 0
-		p.multiMedia = b.c64Disks != nil || caps&(cg.FesComputerCapabilityMediaC64Disk|
-			cg.FesComputerCapabilityMediaAtariStFloppy|
-			cg.FesComputerCapabilityMediaSpectrumDisk|
-			cg.FesComputerCapabilityMediaPcxtFloppy|
-			cg.FesComputerCapabilityMediaPcFloppy|
-			cg.FesComputerCapabilityMediaAtaDisk) != 0
+		p.nativeMouse = b.service.PointerCapable(b.session)
+		p.multiMedia = b.c64Disks != nil || b.service.HasMultiMedia(b.session)
 		p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildCorePackageStatus(b.service, v))
 		if boundNew || boundaryChanged {
 			if err := p.neutralizeControllerPorts(ctx); err != nil {

@@ -115,6 +115,10 @@ func (c *Computer) ReadSessionDisplayInfo(ctx context.Context) (info SessionDisp
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return SessionDisplayInfo{}, ErrArgument
 	}
+	return c.readSessionDisplayInfoForced(ctx)
+}
+
+func (c *Computer) readSessionDisplayInfoForced(ctx context.Context) (info SessionDisplayInfo, err error) {
 	o, err := c.begin(ctx, "session-display-info")
 	if err != nil {
 		return SessionDisplayInfo{}, err
@@ -133,6 +137,10 @@ func (c *Computer) ConfigureSessionDisplay(ctx context.Context) (err error) {
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return ErrArgument
 	}
+	return c.configureSessionDisplayForced(ctx)
+}
+
+func (c *Computer) configureSessionDisplayForced(ctx context.Context) (err error) {
 	o, err := c.begin(ctx, "session-display-configure")
 	if err != nil {
 		return err
@@ -155,6 +163,10 @@ func (c *Computer) EnableSessionDisplay(ctx context.Context) (err error) {
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return ErrArgument
 	}
+	return c.enableSessionDisplayForced(ctx)
+}
+
+func (c *Computer) enableSessionDisplayForced(ctx context.Context) (err error) {
 	o, err := c.begin(ctx, "session-display-enable")
 	if err != nil {
 		return err
@@ -169,6 +181,13 @@ func (c *Computer) EnableSessionDisplay(ctx context.Context) (err error) {
 func (c *Computer) SubmitSessionDisplay(ctx context.Context, slot uint8, sequence uint32) (err error) {
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 ||
 		uint16(slot) >= sessionDisplayMenuSlotCount || sequence == 0 {
+		return ErrArgument
+	}
+	return c.submitSessionDisplayForced(ctx, slot, sequence)
+}
+
+func (c *Computer) submitSessionDisplayForced(ctx context.Context, slot uint8, sequence uint32) (err error) {
+	if uint16(slot) >= sessionDisplayMenuSlotCount || sequence == 0 {
 		return ErrArgument
 	}
 	o, err := c.begin(ctx, "session-display-submit")
@@ -190,6 +209,10 @@ func (c *Computer) QuiesceSessionDisplay(ctx context.Context) (info SessionDispl
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return SessionDisplayInfo{}, ErrArgument
 	}
+	return c.quiesceSessionDisplayForced(ctx)
+}
+
+func (c *Computer) quiesceSessionDisplayForced(ctx context.Context) (info SessionDisplayInfo, err error) {
 	o, err := c.begin(ctx, "session-display-quiesce")
 	if err != nil {
 		return SessionDisplayInfo{}, err
@@ -238,6 +261,10 @@ func (c *Computer) SetSessionDisplayPresenterSuppressed(ctx context.Context, sup
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return ErrArgument
 	}
+	return c.setSessionDisplayPresenterSuppressedForced(ctx, suppressed)
+}
+
+func (c *Computer) setSessionDisplayPresenterSuppressedForced(ctx context.Context, suppressed bool) (err error) {
 	o, err := c.begin(ctx, "session-display-presenter-suppressed")
 	if err != nil {
 		return err
@@ -260,6 +287,10 @@ func (c *Computer) SetSessionDisplayScanoutCrop(ctx context.Context, crop960 boo
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return ErrArgument
 	}
+	return c.setSessionDisplayScanoutCropForced(ctx, crop960)
+}
+
+func (c *Computer) setSessionDisplayScanoutCropForced(ctx context.Context, crop960 bool) error {
 	o, err := c.begin(ctx, "session-display-scanout-crop")
 	if err != nil {
 		return err

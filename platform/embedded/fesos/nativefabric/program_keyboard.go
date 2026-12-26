@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 )
@@ -51,7 +50,7 @@ func (b *ProgramBackend) bindKeyboard(ctx context.Context, generation uint64) (P
 	if b.keyboard != nil && !b.keyboard.closed && b.keyboard.session == b.session {
 		return ProgramKeyboard{}, ErrProgramBusy
 	}
-	useEvents := b.service.Capabilities(b.session)&cg.FesComputerCapabilityKeyboardEvents != 0
+	useEvents := b.service.KeyboardUsesEvents(b.session)
 	var initErr error
 	if useEvents {
 		initErr = b.service.KeyboardEvents(ctx, b.session, [9]uint16{})
