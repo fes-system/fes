@@ -151,16 +151,17 @@ says how one is made.
 | `mister.timepilot` | Time Pilot | v2 |
 | `mister.ladybug` | Lady Bug | v2 |
 | `mister.arkanoid` | Arkanoid | v2 |
-| `mister.gameboy` | Game Boy and Game Boy Color | held-back |
-| `mister.psx` | PlayStation | held-back |
+| `mister.gameboy` | Game Boy and Game Boy Color | v2 |
+| `mister.psx` | PlayStation | v2 |
+| `mister.svi328` | Spectravideo SVI-328 | v2 |
+| `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | held-back |
-| `mister.svi328` | Spectravideo SVI-328 | held-back |
-| `mister.pacman` | Pac-Man arcade | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
-The scope is what the pin asks for, not proof of a release. On 26 December the
-nightly catalog had every v2 port except the Game Boy Advance and none of the
-held-back ones. The stable catalog had only the NES.
+The scope is what the pin asks for, not proof of a release. On the morning of
+26 December the nightly catalog had nine ports: every v2 port above except the
+Game Boy Advance and the four that became v2 later that day (Game Boy,
+PlayStation, SVI-328 and Pac-Man). The stable catalog had only the NES.
 
 ## Catalogs
 
