@@ -100,14 +100,16 @@ def main():
         command.extend((flag, output / f'{name}.rom'))
     if args.ntsc:
         command.append('--ntsc')
-    # Type ?6*7 and RETURN, then Shift+RUN/STOP. Hold and release each
-    # chord for two keyboard scans. The firmware must do the LOAD and RUN.
+    # Type ?6*7 and RETURN, then Shift+RUN/STOP. Release Shift first
+    # to catch a spurious slash or a LOAD aborted by the original STOP.
+    release_delay = {0x38: HZ // 40, 0x29: HZ // 2}
     keys = [(0xe1, 0x38), (0x23,), (0x30,), (0x24,), (0x28,), (0xe1, 0x29)]
     for index, chord in enumerate(keys):
         for state in (1, 0):
             cycle = HZ // 5 + (2 * index + 1 - state) * (HZ // 25)
             for key in chord:
-                command.extend(('--key-event', str(cycle), str(key), str(state)))
+                event = cycle if state else cycle + release_delay.get(key, 0)
+                command.extend(('--key-event', str(event), str(key), str(state)))
     subprocess.run(command, check=True)
     check((output / 'boot-ram.bin').read_bytes(), args.ntsc)
     print(f'PASS FES Open C64 {model.upper()} keyboard, BASIC, 1541 LOAD and SYS')

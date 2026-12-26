@@ -125,8 +125,14 @@ make -C sources/misteross sim-fes-c64-openrom
 make -C sources/misteross sim-fes-c64-openrom-ntsc
 ```
 
+With the optional Python package `py65`, the unit command also changes
+eleven keyboard chords at every possible column sample during key-down
+and release, with interrupts both enabled and masked. It checks the
+SCNKEY jump-table entry, stack balance and resulting PETSCII bytes.
+
 [The machine test](../../scripts/sim_c64_openrom.py) cold boots the FES
 RTL, types `?6*7` and Shift+RUN/STOP via HID and uses a synthetic D64.
+It releases Shift before the other key in each chord.
 It checks the screen, region flag, every loaded byte, a SYS store from
 the final sector and the BASIC result. The directory and three linked
 sectors span the four disk speed zones. The test never injects a PRG.

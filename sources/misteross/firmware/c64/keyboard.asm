@@ -1,21 +1,42 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; PA drives one column at a time. PB senses active-low switches. First
-; identify all modifiers, then translate the selected key, so either shift
-; works regardless of where its switch sits relative to the ordinary key.
+; PA drives one column at a time. PB senses active-low switches. A host
+; chord can arrive between columns. Read the matrix in both directions
+; so the two samples of every column bracket one common point in time.
 scnkey:
+        ; $ff9f is callable with interrupts enabled. The mask counts
+        ; bytes on the stack, so an IRQ must not reuse it mid-scan.
+        php
+        sei
         lda #0
+        sta cia1
         sta modifiers
         lda #64
         sta key
+        lda cia1+1
+        cmp #$ff
+        beq scanned              ; all columns selected, no keys down
+        lda #$7f
+        sta column_mask
+snapshot:
+        lda column_mask
+        sta cia1
+        lda cia1+1
+        pha
+        sec
+        ror column_mask
+        bcs snapshot
+
         lda #$fe
         sta column_mask
         ldx #0
 next_column:
         lda column_mask
         sta cia1
-        ldy #8
-        lda cia1+1
+        pla
+        cmp cia1+1
+        bne unstable
         sta switches
+        ldy #8
 next_switch:
         lsr switches
         bcs released
@@ -36,9 +57,30 @@ released:
         sec
         rol column_mask
         bcs next_column
+scanned:
         lda #0
         sta cia1
+        plp
         jmp (keyboard_vec)
+
+; Drop a torn scan without repeating or releasing the previous key.
+; The current column has been popped already. Leave PA ready for the
+; joystick and let the next jiffy retry even if input keeps changing.
+unstable:
+        sec
+        rol column_mask
+        bcc deferred
+        pla
+        jmp unstable
+deferred:
+        lda last_key
+        sta key
+        lda prev_mod
+        sta modifiers
+        lda #0
+        sta cia1
+        plp
+        rts
 
 translate:
         lda modifiers
@@ -73,13 +115,12 @@ table_found:
         sta key_table
         lda tables+1,y
         sta key_table+1
-        lda modifiers
         ldx key
         cpx #64
         beq record_key
+        ; Releasing Shift before the ordinary key is not a second press.
+        ; In particular, a quote must not be followed by a stray 2.
         cpx last_key
-        bne new_key
-        cmp prev_mod
         bne new_key
         bit repeat_mode
         bmi repeat

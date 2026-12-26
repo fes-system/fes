@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fast build and ABI checks. Exercise the actual machines with sim-fes-c64-openrom."""
+from importlib.util import find_spec
 from pathlib import Path
 import struct
 import sys
@@ -84,6 +85,59 @@ class OpenC64Tests(unittest.TestCase):
             start = 2048 + i*8
             self.assertNotEqual(upper, chars[start:start+8])
             self.assertEqual(upper, chars[start+512:start+520])
+
+    @unittest.skipUnless(find_spec('py65'), 'install py65 to exercise SCNKEY at every sample')
+    def test_key_chords_across_matrix_reads(self):
+        from py65.devices.mpu6502 import MPU
+
+        class Matrix(bytearray):
+            def __getitem__(self, address):
+                if address != 0xdc01:
+                    return super().__getitem__(address)
+                chord = self.before if self.sample < self.edge else self.after
+                self.sample += 1
+                rows = 0xff
+                for index in chord:
+                    if not self[0xdc00] & (1 << (index // 8)):
+                        rows &= ~(1 << (index % 8))
+                return rows
+
+        def scan(memory, before, after, edge, interrupts):
+            memory.before, memory.after = before, after
+            memory.sample, memory.edge = 0, edge
+            cpu = MPU(memory=memory, pc=0xff9f)
+            if interrupts:
+                cpu.p &= ~cpu.INTERRUPT
+            else:
+                cpu.p |= cpu.INTERRUPT
+            cpu.stPushWord(0xc000 - 1)
+            for _ in range(5000):
+                if cpu.pc == 0xc000:
+                    break
+                cpu.step()
+            self.assertEqual((cpu.pc, cpu.sp, memory[0xdc00]), (0xc000, 255, 0))
+            self.assertEqual(bool(cpu.p & cpu.INTERRUPT), not interrupts)
+
+        base = Matrix(65536)
+        base[0xe000:] = self.parts['kernal']
+        struct.pack_into('<H', base, 0x028f, self.cpu['translate'])
+        base[0x0289], base[0xc5] = 10, 64
+        # Both shifts, STOP, quotes, CTRL and logo colours, A, cursor keys,
+        # insert and a shifted digit. One idle check and two passes of 8.
+        chords = [((15, 55), 63), ((52, 55), 63), ((15, 63), 131), ((15, 59), 34),
+                  ((58, 56), 144), ((61, 56), 129), ((10,), 65), ((15, 2), 157),
+                  ((15, 7), 145), ((15, 0), 148), ((15, 8), 35)]
+        for chord, code in chords:
+            for edge in range(18):
+                for release in (False, True):
+                    for interrupts in (False, True):
+                        with self.subTest(keys=chord, edge=edge, release=release, irq=interrupts):
+                            memory = Matrix(base)
+                            scan(memory, (), chord, 0 if release else edge, interrupts)
+                            scan(memory, chord, (), edge if release else 17, interrupts)
+                            scan(memory, (), (), 0, interrupts)
+                            self.assertEqual(memory[0x0277:0x0277+memory[0xc6]], bytes([code]))
+                            self.assertEqual((memory[0xc5], memory[0x028d]), (64, 0))
 
     def test_synthetic_media_visits_every_zone_and_reaches_the_last_routine(self):
         d64 = sim.disk()

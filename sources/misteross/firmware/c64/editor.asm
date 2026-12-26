@@ -493,6 +493,10 @@ shortcut_char:
         tax
         jmp shortcut_char
 queue_run:
+        ; The same RUN/STOP press must not cancel the LOAD when Shift
+        ; comes up first. A new press during the transfer can stop it.
+        bit stop_row
+        bpl queue_run
         ldx #3
 run_key:
         lda run_command,x

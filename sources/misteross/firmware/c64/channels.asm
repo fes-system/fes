@@ -250,9 +250,6 @@ load_next:
         bvs load_done
         bit stop_row
         bmi read_byte
-        lda modifiers
-        and #1                  ; Shift+RUN/STOP may still be held
-        bne read_byte
         jsr finish_load
         lda #0
         sta key_count
