@@ -24,11 +24,18 @@ type connLease struct {
 	released     bool
 }
 
+type poolSlot struct {
+	acquiredAt int64
+	closingAt  int64
+	aborted    bool
+}
+
 type pinnedTCPPool struct {
 	inner        *xnet.TCPPool
 	nanotime     func() int64
 	mu           sync.Mutex
 	leases       map[*tcp.Conn]*connLease
+	acquired     map[*tcp.Conn]*poolSlot
 	rtoInstalled map[*tcp.Conn]struct{}
 }
 
@@ -37,17 +44,28 @@ func newPinnedTCPPool(inner *xnet.TCPPool, nanotime func() int64) *pinnedTCPPool
 		inner:        inner,
 		nanotime:     nanotime,
 		leases:       make(map[*tcp.Conn]*connLease),
+		acquired:     make(map[*tcp.Conn]*poolSlot),
 		rtoInstalled: make(map[*tcp.Conn]struct{}),
 	}
 }
 
+func (p *pinnedTCPPool) now() int64 {
+	if p.nanotime != nil {
+		return p.nanotime()
+	}
+	return time.Now().UnixNano()
+}
+
 func (p *pinnedTCPPool) GetTCP() (*tcp.Conn, any, tcp.Value) {
 	conn, userData, iss := p.inner.GetTCP()
-	if conn != nil && p.nanotime != nil {
+	if conn != nil {
 		p.mu.Lock()
-		if _, ok := p.rtoInstalled[conn]; !ok {
-			conn.InternalHandler().SetLossRecovery(new(tcp.RTO), p.nanotime)
-			p.rtoInstalled[conn] = struct{}{}
+		p.acquired[conn] = &poolSlot{acquiredAt: p.now()}
+		if p.nanotime != nil {
+			if _, ok := p.rtoInstalled[conn]; !ok {
+				conn.InternalHandler().SetLossRecovery(new(tcp.RTO), p.nanotime)
+				p.rtoInstalled[conn] = struct{}{}
+			}
 		}
 		p.mu.Unlock()
 	}
@@ -67,6 +85,9 @@ func (p *pinnedTCPPool) PutTCP(conn *tcp.Conn) {
 	lease := p.leases[conn]
 	p.mu.Unlock()
 	if lease == nil {
+		p.mu.Lock()
+		delete(p.acquired, conn)
+		p.mu.Unlock()
 		p.inner.PutTCP(conn)
 		return
 	}
@@ -90,8 +111,58 @@ func (p *pinnedTCPPool) release(lease *connLease) {
 	if p.leases[lease.conn] == lease {
 		delete(p.leases, lease.conn)
 	}
+	delete(p.acquired, lease.conn)
 	p.mu.Unlock()
 	p.inner.PutTCP(lease.conn)
+}
+
+func (l *connLease) isClosedAndIdle() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.wrapperDone && l.activeOps == 0 && !l.poolReturned && !l.released
+}
+
+// checkTimeouts aborts abandoned pre-established handshakes and stuck closing
+// listener slots after their respective timeouts. Active or TX-draining
+// accepted wrappers are never aborted. Callers must hold lnetoEngine.mu so
+// conn.Abort is serialized with ingress and egress.
+func (p *pinnedTCPPool) checkTimeouts(now int64, estbTimeout, closingTimeout time.Duration) bool {
+	var toAbort []*tcp.Conn
+	p.mu.Lock()
+	for conn, slot := range p.acquired {
+		if slot.aborted {
+			continue
+		}
+		lease := p.leases[conn]
+		st := conn.State()
+		if lease == nil {
+			if st.IsPreestablished() && time.Duration(now-slot.acquiredAt) > estbTimeout {
+				slot.aborted = true
+				toAbort = append(toAbort, conn)
+			} else if (st.IsClosed() || st.IsClosing()) && time.Duration(now-slot.acquiredAt) > closingTimeout {
+				slot.aborted = true
+				toAbort = append(toAbort, conn)
+			}
+			continue
+		}
+		if !lease.isClosedAndIdle() {
+			continue
+		}
+		if slot.closingAt == 0 {
+			slot.closingAt = now
+		} else if time.Duration(now-slot.closingAt) > closingTimeout {
+			slot.aborted = true
+			toAbort = append(toAbort, conn)
+		}
+	}
+	p.mu.Unlock()
+	for _, conn := range toAbort {
+		conn.Abort()
+	}
+	return len(toAbort) > 0
 }
 
 func (l *connLease) beginOp() bool {

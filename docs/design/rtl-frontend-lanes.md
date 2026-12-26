@@ -6,8 +6,7 @@ plan for archive DeanoC/fes#1581 is history; landed slices keep their
 validation records under `docs/validation/`.
 
 Path convention: `M/` means `sources/misteross/`. Recipe rows live in
-`config/core-recipes.toml` and, for the in-tree Spectrum family,
-`sources/misteross/cores/fes-spectrum/fes/core.toml`. The loader is
+`config/core-recipes.toml` and, for a family, its `fes/core.toml`. The loader is
 `scripts/recipes.py`.
 
 ## Current lanes

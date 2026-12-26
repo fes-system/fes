@@ -35,7 +35,7 @@ func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, le
 	cfg := gnet.DefaultLnetoStackConfig()
 	cfg.Hostname = "fes-native"
 	cfg.MaxActiveTCPPorts = 16
-	cfg.MaxListenerConns = 8
+	cfg.MaxListenerConns = 24
 	runCtx, stop := context.WithCancelCause(ctx)
 	iface := &Interface{config: c, device: nic, ctx: runCtx, stop: stop, current: current, receiverDone: make(chan struct{})}
 	iface.leaseState.init(lease, leaseAcquiredAt, hasLease)

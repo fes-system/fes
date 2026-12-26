@@ -23,6 +23,7 @@ type firmwareDisksControl struct {
 	game     string
 	disk     *ataDiskRequest
 	floppies []floppyRequest
+	cd       *cdImageRequest
 	uploads  int
 }
 
@@ -36,17 +37,17 @@ func (c *firmwareDisksControl) LoadFirmwareCore(context.Context, string, string,
 	return Protocol2Response{}, nil
 }
 
-func (c *firmwareDisksControl) LoadFirmwareDisksCore(_ context.Context, _, _, _, firmwarePath string, _ corepackage.ROMLinkIdentity, gameID string, disk *ataDiskRequest, floppies []floppyRequest) (Protocol2Response, error) {
+func (c *firmwareDisksControl) LoadFirmwareDisksCore(_ context.Context, _, _, _, firmwarePath string, _ corepackage.ROMLinkIdentity, gameID string, disk *ataDiskRequest, floppies []floppyRequest, cd *cdImageRequest) (Protocol2Response, error) {
 	c.uploads++
 	c.firmware, _ = os.ReadFile(firmwarePath)
-	c.game, c.disk, c.floppies = gameID, disk, floppies
+	c.game, c.disk, c.floppies, c.cd = gameID, disk, floppies, cd
 	refusal := c.refusal
 	return Protocol2Response{Protocol: 2, OK: false, State: "idle", Execution: "none", Version: "test", Error: &refusal}, nil
 }
 
 // amigaROMInput is the shared 256 KiB mailbox-upload fixture with an Amiga's
 // disk interfaces.
-func amigaROMInput(t *testing.T) corepackage.ROMInput {
+func amigaROMInput(t *testing.T, disks ...string) corepackage.ROMInput {
 	t.Helper()
 	read := func(name string) []byte {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "corepackage", "testdata", "core-bundle-v3", name))
@@ -61,8 +62,7 @@ func amigaROMInput(t *testing.T) corepackage.ROMInput {
 		t.Fatal("fixture manifest layout changed")
 	}
 	interfaces := ""
-	for _, id := range []string{"fes.video.fixed-720p60", "fes.keyboard.hid", "fes.memory.hps-ddr", "fes.media.ata-disk",
-		"fes.media.pc-floppy", "fes.media.pc-floppy-adf"} {
+	for _, id := range append([]string{"fes.video.fixed-720p60", "fes.keyboard.hid", "fes.memory.hps-ddr"}, disks...) {
 		interfaces += fmt.Sprintf("[[interfaces]]\nid = %q\nmajor = 1\nminor = 0\nrequired = true\n\n", id)
 	}
 	text = text[:start] + interfaces + text[end:]
@@ -95,16 +95,20 @@ func TestFirmwareTargetLaunchesWithStagedDisks(t *testing.T) {
 		refusal: Protocol2Error{Code: "io_failed", Message: "scripted refusal", Phase: "input"}}}
 	images := t.TempDir()
 	r := NewRuntime(control, "", time.Millisecond, time.Second, WithCorePackageRoot(t.TempDir()), WithDiskImageRoot(images))
-	input := amigaROMInput(t)
-	transport, err := corepackage.PrepareROMInput(ctx, input)
-	if err != nil {
-		t.Fatal(err)
+	prepare := func(disks ...string) (corepackage.ROMInput, corepackage.ROMTransport, string) {
+		input := amigaROMInput(t, disks...)
+		transport, err := corepackage.PrepareROMInput(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged, err := corepackage.StageROMInputBytes(ctx, t.TempDir(), transport.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { staged.Cleanup() })
+		return input, transport, staged.PackageID
 	}
-	staged, err := corepackage.StageROMInputBytes(ctx, t.TempDir(), transport.Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer staged.Cleanup()
+	input, transport, packageID := prepare("fes.media.ata-disk", "fes.media.pc-floppy", "fes.media.pc-floppy-adf")
 	stage := func(image []byte) string {
 		sha := fmt.Sprintf("%x", sha256.Sum256(image))
 		if _, err := r.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); err != nil {
@@ -121,7 +125,7 @@ func TestFirmwareTargetLaunchesWithStagedDisks(t *testing.T) {
 		{GameID: "workbench", Disk: disk},
 	} {
 		control.uploads = 0
-		_, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, transport.Size(), transport.Reader(), staged.PackageID, binding)
+		_, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, transport.Size(), transport.Reader(), packageID, binding)
 		if control.uploads != 1 || control.loads != 0 || control.game != "workbench" || !bytes.Equal(control.firmware, input.ROM) {
 			t.Fatalf("%+v: uploads=%d other loads=%d: %+v", binding, control.uploads, control.loads, apiErr)
 		}
@@ -135,8 +139,24 @@ func TestFirmwareTargetLaunchesWithStagedDisks(t *testing.T) {
 	}
 	// A game alone binds nothing.
 	control.uploads = 0
-	if _, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, transport.Size(), transport.Reader(), staged.PackageID,
+	if _, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, transport.Size(), transport.Reader(), packageID,
 		protocol.LibraryMachineBinding{GameID: "workbench"}); apiErr == nil || control.uploads != 0 {
 		t.Fatalf("a game without disks: uploads=%d %+v", control.uploads, apiErr)
+	}
+	// A CD32 has a CD drive and no hard disk.
+	disc := stage(bytes.Repeat([]byte{0xcd}, 4096))
+	launchCD := func(interfaces ...string) *protocol.APIError {
+		control.uploads, control.cd = 0, nil
+		_, transport, packageID := prepare(interfaces...)
+		_, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, transport.Size(), transport.Reader(), packageID,
+			protocol.LibraryMachineBinding{GameID: "lemmings", CD: &protocol.StagedCD{SHA256: disc, Size: 4096}})
+		return apiErr
+	}
+	if apiErr := launchCD("fes.media.atapi-cd"); control.uploads != 1 || control.loads != 0 || control.game != "lemmings" || control.disk != nil ||
+		control.cd == nil || *control.cd != (cdImageRequest{Path: filepath.Join(images, disc+".img"), Size: 4096, BaseMediaID: disc}) {
+		t.Fatalf("CD launch: uploads=%d cd=%+v: %+v", control.uploads, control.cd, apiErr)
+	}
+	if apiErr := launchCD("fes.media.ata-disk"); apiErr == nil || control.uploads != 0 {
+		t.Fatalf("a CD for a package without a drive: uploads=%d %+v", control.uploads, apiErr)
 	}
 }

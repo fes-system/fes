@@ -130,7 +130,7 @@ type protocol2FirmwareControl interface {
 }
 
 type protocol2FirmwareDisksControl interface {
-	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest) (Protocol2Response, error)
+	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest, *cdImageRequest) (Protocol2Response, error)
 }
 
 type protocol2ROMLinksControl interface {
