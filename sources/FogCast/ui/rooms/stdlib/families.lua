@@ -211,11 +211,6 @@ function M.state(f)
 end
 
 local LIBRARY_LIMIT = 2000
--- A query may return 2,000 rows. Process a bounded number of rows or
--- editions per frame so one answer cannot exhaust the room callback budget.
--- A 256-row reduction exceeds 12ms of CPU on the Cortex-A9. Keep each
--- update below that soft budget without changing the callback deadline.
-local FAMILY_BATCH = 64
 -- Family reads are sent at most SEND_BATCH per callback: a kit with a
 -- hundred families would otherwise send them all from one load.
 local SEND_BATCH = 8
@@ -556,9 +551,6 @@ local function publish_library(gen)
       counts[req.family.id] = req.count
       more[req.family.id] = req.more
     end
-    -- The published summaries are small; release the converted page so a
-    -- settled Home does not retain thousands of Lua rows.
-    req.data = nil
   end
   overfull = oversized
   if failed and not retry_enabled then
@@ -585,20 +577,12 @@ local function query_family(req, gen)
     for _, v in ipairs(req.family.variants) do ids[#ids + 1] = v.id end
     req.ids = ids
   end
-  req.cancel = library.query({ platform = "fpga", core_ids = req.ids, limit = LIBRARY_LIMIT, home_family = true }, function(games, err, transient, more)
+  req.cancel = library.query({ platform = "fpga", core_ids = req.ids, limit = LIBRARY_LIMIT, home_family = true, count_only = true }, function(count, err, transient, more)
     if gen ~= library_generation then return end
     req.cancel = nil
     req.err = err
     req.overfull = err and more or nil
-    if err then
-      req.answered = true
-    else
-      req.answered = false
-      req.data, req.index = games or {}, 1
-      req.pending, req.count = req.data, 0
-      work_left = true
-      req.more = more or nil
-    end
+    req.answered, req.count, req.more = true, count, more or nil
     plan_retry(req, err, transient)
     publish_library(gen)
   end)
@@ -635,26 +619,6 @@ local function scan_family(family, gen)
   query_cartridges(req, gen)
 end
 
--- Count one family's titles across updates. Machine admission comes from
--- hardware.computers, so neither machine rows nor their editions establish
--- readiness here. Reload discards any unfinished answer.
-local function process_family(req)
-  for work = 1, FAMILY_BATCH do
-    local g = req.pending[req.index]
-    if not g then
-      req.pending = nil
-      req.answered = true
-      publish_library(library_generation)
-      return
-    end
-    local family = systems.family_by_core[g.core_id or ""]
-    if g.core_entry_kind == "title" and family and family.id == req.family.id then
-      req.count = req.count + 1
-    end
-    req.index = req.index + 1
-  end
-end
-
 local function start_reload(stagger)
   for _, req in ipairs(requests) do
     if req.cancel then req.cancel() end
@@ -689,12 +653,6 @@ end
 -- a closed or suspended room. A reload discards the previous schedule.
 function M.update()
   if work_left then
-    for _, req in ipairs(requests) do
-      if req.pending then
-        process_family(req)
-        return
-      end
-    end
     local sent = 0
     for _, req in ipairs(requests) do
       if req.queued then
