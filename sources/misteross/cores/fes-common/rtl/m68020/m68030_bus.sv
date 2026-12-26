@@ -92,18 +92,19 @@ module m68030_bus
     logic        dropped;               // the cache was cleared since the cycle began
 
     // The data cache. -----------------------------------------------------------------
-    logic [7:0]  cells [4][64];
-    logic [26:0] tag [16];
+    // It is read without a clock, so it needs the small memories of the logic blocks.
+    (* ramstyle = "MLAB" *) logic [26:0] tag [16];
     logic [63:0] valid;
     logic [1:0]  cw;                    // a write that has just begun: its first and its second entry
 
+    logic [29:0] after;                 // the long word after this one; follows a by one clk
+    always_ff @(posedge clk) after <= a[31:2] + 30'd1;
     logic [29:0] ix;                    // the long word that is looked up
     logic [2:0]  ix_fc;
     logic [31:0] line;
     always_comb begin
-        ix = a[31:2] + {29'd0, cw[1]}; ix_fc = pin_fc;
+        ix = cw[1] ? after : a[31:2]; ix_fc = pin_fc;
         if (cw == 0 && look) begin ix = look_addr[31:2]; ix_fc = look_fc; end
-        for (int i = 0; i < 4; i++) line[8 * i +: 8] = cells[i][ix[5:0]];
     end
     wire match   = tag[ix[5:2]] == {ix_fc, ix[29:6]};
     wire present = match && valid[ix[5:0]];
@@ -235,10 +236,14 @@ module m68030_bus
         end
     end
     always_ff @(posedge clk)
-        if (clk_en_p) begin
-            for (int i = 0; i < 4; i++) if (put[i]) cells[i][put_ix] <= put_data[8 * i +: 8];
-            if (put_new && !tail) tag[ix[5:2]] <= {ix_fc, ix[29:6]};
+        if (clk_en_p && put_new && !tail) tag[ix[5:2]] <= {ix_fc, ix[29:6]};
+    generate
+        for (genvar i = 0; i < 4; i++) begin : g_byte
+            (* ramstyle = "MLAB" *) logic [7:0] cells [64];
+            always_ff @(posedge clk) if (clk_en_p && put[i]) cells[put_ix] <= put_data[8 * i +: 8];
+            assign line[8 * i +: 8] = cells[ix[5:0]];
         end
+    endgenerate
     always_ff @(posedge clk)
         if (rst) valid <= '0;
         else if (clk_en_p) begin
@@ -291,7 +296,7 @@ module m68030_bus
             if (clk_en_p) begin
                 if (clocks != '1) clocks <= clocks + 3'd1;
                 granted <= !br_n && (granted || state == B_IDLE) && !hold_lock;
-                cw <= {cw[0] && crosses, 1'b0};
+                cw[1] <= cw[0] && crosses; cw[0] <= 1'b0;
                 if (d_clear || d_clear_entry) dropped <= 1'b1;
                 case (state)
                     B_ADDR: if (!hit_q) state <= sterm_n ? B_WAIT : B_SYNC;
@@ -315,7 +320,7 @@ module m68030_bus
                         else if (more) begin                  // the bytes before the operand, or after it
                             filler <= 1'b1; a[1:0] <= port == 2'b01 ? {!a[1], 1'b0} : a[1:0] + 2'd1;
                         end else begin
-                            a <= {a[31:2] + 30'd1, 2'b00}; filler <= 1'b0; no_fill <= 1'b0; fmask <= '0;
+                            a <= {after, 2'b00}; filler <= 1'b0; no_fill <= 1'b0; fmask <= '0;
                         end
                     end else if (fault && is_we) begin
                         wr_fault <= 1'b1; f_addr <= a; f_data <= w; f_fc <= pin_fc; f_left <= left;
@@ -324,11 +329,11 @@ module m68030_bus
                 if (tail_beat) begin beat <= beat + 2'd1; state <= sterm_n ? B_NEXT : B_SYNC; end
                 if (tail_last) begin
                     tail <= 1'b0; state <= B_IDLE; beat <= '0; fault <= 1'b0;
-                    if (rest != 0) begin state <= B_ADDR; a <= {a[31:2] + 30'd1, 2'b00}; left <= rest; end
+                    if (rest != 0) begin state <= B_ADDR; a <= {after, 2'b00}; left <= rest; end
                 end
                 if (open && (req ? avail : if_req && !hold_lock)) begin
                     state <= B_ADDR; is_if <= !req; is_we <= req && we; is_iack <= req && iack; is_lock <= req && lock;
-                    fault <= 1'b0; clocks <= 3'd1; cw <= {1'b0, req && we && d_enable && fc != 3'd7};
+                    fault <= 1'b0; clocks <= 3'd1; cw[0] <= req && we && d_enable && fc != 3'd7;
                     {filler, no_fill, dropped} <= '0; fmask <= '0; asked <= !req && if_burst;
                     a <= req ? addr : if_addr; left <= req ? nbytes : 3'd4; w <= wdata; acc <= part;
                     pin_fc <= req ? fc : if_fc; rw <= !(req && we);

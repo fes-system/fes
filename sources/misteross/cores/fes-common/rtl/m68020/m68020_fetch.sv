@@ -72,6 +72,16 @@ module m68020_fetch #(parameter bit LINES = 1'b0) (
     assign addr = {fa, 2'b00};
     assign fc   = {sup, 2'b10};
 
+    // Everything goes into the cache through one port, or it would not fit a memory block.
+    wire        first  = state == F_BUS && done && !err && !(LINES && inhibit);
+    wire        put    = (first || (LINES && fill)) && enable && !freeze && !(LINES && dropped);
+    wire [5:0]  put_ix = {bus_a[7:4], first ? bus_a[3:2] : fill_index};
+    always_ff @(posedge clk)
+        if (ce && !rst && put) begin
+            line[put_ix] <= data;
+            if (first) tag[tx(put_ix)] <= {bus_sup, bus_a[31:8]};
+        end
+
     logic        push, push_err;
     logic [31:0] word;
     always_comb begin
@@ -110,12 +120,7 @@ module m68020_fetch #(parameter bit LINES = 1'b0) (
             endcase
             if (LINES && state == F_BUS && done && (err || (enable && !freeze && !inhibit && tag[tx(bus_a[7:2])] != {bus_sup, bus_a[31:8]})))
                 valid[{bus_a[7:4], 2'b00} +: 4] <= '0;
-            if (state == F_BUS && done && !err && enable && !freeze && !(LINES && (inhibit || dropped))) begin
-                line[bus_a[7:2]] <= data; tag[tx(bus_a[7:2])] <= {bus_sup, bus_a[31:8]}; valid[bus_a[7:2]] <= 1'b1;
-            end
-            if (LINES && fill && enable && !freeze && !dropped) begin
-                line[{bus_a[7:4], fill_index}] <= data; valid[{bus_a[7:4], fill_index}] <= 1'b1;
-            end
+            if (put) valid[put_ix] <= 1'b1;
             if (LINES && (clear || clear_entry)) dropped <= 1'b1;
             if (clear) valid <= '0;
             else if (clear_entry) valid[entry] <= 1'b0;
