@@ -9,10 +9,8 @@ The live tree is [fes-system/fes](https://github.com/fes-system/fes).
 **DE25-Nano** is the primary board; bare-metal FesOS is the intended primary
 DE25 OS and DE25 Linux is the backup
 ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
-remains supported. Native core families are moving to
-`fes-system/fes-<family>` ([ADR 0013](adr/0013-native-cores-in-family-repositories.md));
-MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
-([ADR 0011](adr/0011-mister-ports-as-forks.md)).
+is the lite option and stays supported. [What FES is today](what-fes-is-today.md)
+lists every core and port and their state.
 
 ## What each part does
 
@@ -25,11 +23,12 @@ MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
 | mister-packages | Development/build machine | Shared board/register/system definitions and C++/Go generation | [README](../sources/mister-packages/README.md), [definitions](../sources/mister-packages/packages) |
 | FesOS / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
 | Native core families | Family repositories, assembled into misteross | One family's RTL, simulations, producers, locks and recipes | [Native core repositories](native-core-repos.md) |
+| Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the fes pin, core pins, catalog spec and the nightly that takes over from this repository's | [Its README](https://github.com/fes-system/fes-distribution#readme), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
 | MiSTer ports | `fes-system/<Core>_MiSTer` forks | Port metadata, licence scan and Quartus Pro builds against the DE25 MiSTer shell | [MiSTer ports](mister-ports.md) |
 
 FogCast contains several logical areas that agents can work on separately:
 
-- Host/browser API: `cmd/fogcast-api` and `internal/hostapi`.
+- Host API: `cmd/fogcast-api` and `internal/hostapi`.
 - Library and application services: `catalog`, `fogcast` and related packages.
 - Tenfoot client: `cmd/fogcast-tenfoot` and its component guide.
 - Target agent: `cmd/mister-agent`, `internal/agent` and `internal/httpapi`.
@@ -46,7 +45,7 @@ an area. Trace the relevant call path and choose a bounded scope first.
 
 ```mermaid
 flowchart LR
-  UI[Browser or tenfoot UI] --> Host[FogCast host]
+  UI[Tenfoot UI] --> Host[FogCast host]
   Host -->|network requests and content| Agent[FogCast target agent]
   Agent -->|local socket| Runtime[mister-runtime]
   Runtime -->|program core and deliver media/input| FPGA[FPGA core]
@@ -100,8 +99,8 @@ The Spectrum lives in its own family repository,
 | `Makefile` | User-facing parent commands | For parent command changes |
 | `profiles/` | Active native integration build settings | Integrator-owned |
 | `config/core-recipes.toml` | In-tree native package producers, plus the `families` list | With recipe or family-registry changes |
-| `config/cores.toml` | MiSTer port pins and native family pins ([ADR 0011](adr/0011-mister-ports-as-forks.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md)) | Reviewed pin PRs |
-| `config/core-library.toml`, `config/catalog-v2/` | First-party library standing and catalog spec rows | With catalog changes |
+| `config/cores.toml` | Core pins, until fes-distribution's copy is the only one ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)) | Reviewed pin PRs |
+| `config/core-library.toml`, `config/catalog-v2/` | First-party library standing, and the catalog spec until fes-distribution's copy is the only one | With catalog changes |
 | `config/core-ownership.toml` | Paths a core owns for rebuild and nightly rules | With ownership changes |
 | `config/core-interfaces.toml` | Majors of core interfaces with no `mister-packages` contract | When a producer declares a new one |
 | `scripts/inputs.py` | Committed module selection and generated runtime assembly inputs | Parent implementation |
@@ -137,20 +136,17 @@ recorded cache volume before removing it.
 
 ## In-tree native cores
 
-These directories currently live under `sources/misteross/cores/`:
+`sources/misteross/cores/` has one directory per native family that has not
+moved to its own repository. The Spectrum has moved
+([how a family moves](native-core-repos.md)).
 
-`fes-apple2`, `fes-atari-st`, `fes-c64`, `fes-coleco`, `fes-common`,
-`fes-menu`, `fes-pc286`, `fes-pc386`, `fes-pcp5`, `fes-pcxt`, `fes-pong`,
-`fes-ramtest`, `fes-riscv`, `fes-sg1000`, `fes-sms`, `fes-spectrum`,
-`fes-splash`, `fes-zx81`.
-
-`fes-common` holds shared CPU and board RTL. Spectrum is the ADR 0013 pilot:
-its recipes already come from the family file. Other families remain in-tree
-until their repositories are created and pinned.
+`fes-common` is not a core. It holds the CPUs and other parts that several
+cores share, and it depends on nothing else in fes. A new general-purpose CPU
+starts there.
 
 DE25 board directories under `sources/misteross/boards/de25nano/` include
-`hdmi_pr_shell`, `mister_shell`, `zx81`, `spectrum`, `c64`, `atari-st`,
-`pcxt`, `pc386`, `pcp5`, `ramtest` and the shared scanout/HPS/machine trees.
+`hdmi_pr_shell`, `mister_shell`, `zx81`, `c64`, `atari-st`, `pcxt`, `pc386`,
+`pcp5`, `ramtest`, `cdi`, `dreamcast` and the shared scanout/HPS/machine trees.
 
 ## Terms used in the guides
 

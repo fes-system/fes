@@ -632,6 +632,20 @@ payload limits separately so raw streams and game payloads past 32 MiB stay
 refused. This path has host software coverage only and adds no hardware
 acceptance claim.
 
+For `fes.core` 2.0 (`de25-core-v2`), `FesGpCoreDriver` also implements the full
+primitive set: `KEYBOARD_MODE` discovery (preferring HID rows when both mode
+bits are set, routing `ServiceKeyboard` with `fes.core` event/status opcodes on
+event-queue-only cores), `SetGamepadAnalog`, `SendPointerRelative` and
+`SendPointerAbsolute`, writable removable `MediaSnapshot` capture/save/resume
+(including odd-byte tails), `Block` storage (`ReadBlockInfo`, `BlockControl`,
+`CommitBlock`, `ReadBlockDirty`, plus `block` slot discovery during `Identify`),
+and `Persist` state words (`PersistCapable`, `persist_layout`, `CaptureData` /
+`RestoreData` / `ResumeData`). `GAMEPAD_ANALOG`, `KEYPAD_STATE`, event-queue
+keyboards, `POINTER_ABSOLUTE`, writable removable snapshots, `Block` ops 48..51,
+and `Persist` ops 56..59 have host unit and Verilator coverage only; sealed DE25
+hardware HIL currently covers the `fes.core-pilot` subset (see
+`docs/support-matrix.md`).
+
 A DE25 firmware-upload package is format 3 without a linker: `load_rom_core`
 and `load_rom_library_core` take `firmware_path`, the ROM source file, in place
 of `programmed_path`, with the same closed `rom_link`. Its programmed digest
