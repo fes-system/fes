@@ -44,6 +44,9 @@ func TestModel3ContractAndHeaders(t *testing.T) {
 	if !protocol.IsDirectMediaPlatform(protocol.Model3Platform) {
 		t.Fatal("expected IsDirectMediaPlatform(model3)=true")
 	}
+	if !(&Service{}).PlatformLaunchable(protocol.Model3Platform) {
+		t.Fatal("expected PlatformLaunchable(model3)=true")
+	}
 	if !directMediaFile(catalog.Game{System: protocol.Model3Platform, RelativePath: "vf3.zip"}) {
 		t.Fatal("expected vf3.zip admitted")
 	}

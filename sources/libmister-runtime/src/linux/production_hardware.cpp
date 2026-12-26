@@ -416,6 +416,8 @@ public:
 	{ return hardware_->QueueDreamcastFrame(result); }
 	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
 	{ return hardware_->PrepareDreamcast(package, files); }
+	Error PrepareModel3(AdmittedCorePackage* package, const Model3LaunchFiles& files) override
+	{ return hardware_->PrepareModel3(package, files); }
 
 	Error RecheckProgrammedBitstream(AdmittedCorePackage* package) override
 	{ return hardware_->RecheckProgrammedBitstream(package); }

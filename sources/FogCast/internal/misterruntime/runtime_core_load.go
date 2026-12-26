@@ -374,7 +374,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if midiErr != nil {
 		return CoreActivation{}, false, midiErr
 	}
-	if machine != nil && !gd {
+	if machine != nil && !gd && !m3 {
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
 		_, uploads := r.control.(protocol2FirmwareDisksControl)
