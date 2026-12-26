@@ -329,6 +329,29 @@ func TestDiskImageStoreWritesTheChunkList(t *testing.T) {
 	}
 }
 
+func TestLargeStagedDiskReachesTheRuntimeRequest(t *testing.T) {
+	root := t.TempDir()
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(root))
+	sha := strings.Repeat("a", 64)
+	const size = 19914 * 16 * 63 * 512
+	image, err := os.Create(r.diskImagePath(sha))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(image.Truncate(size), image.Close()); err != nil {
+		t.Fatal(err)
+	}
+	machine := &protocol.LibraryMachineBinding{GameID: "game", Disk: &protocol.StagedDisk{SHA256: sha,
+		Geometry: protocol.DiskGeometry{Cylinders: 19914, Heads: 16, SectorsPerTrack: 63}}}
+	disk, apiErr := r.resolveStagedDisk(machine, protocol.AtaDiskLargeMaxBytes)
+	if apiErr != nil || disk.Size != size || !disk.valid() {
+		t.Fatalf("disk %+v %v", disk, apiErr)
+	}
+	if _, apiErr := r.resolveStagedDisk(machine, protocol.AtaDiskPagedMaxBytes); apiErr == nil {
+		t.Fatal("a core without the large interface took the image")
+	}
+}
+
 func TestDiskImagesMakeRoomByAge(t *testing.T) {
 	images := []stagedImage{{size: 10}, {size: 20}, {size: 40}}
 	for _, tc := range []struct {

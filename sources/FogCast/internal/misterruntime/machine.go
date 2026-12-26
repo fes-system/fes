@@ -23,7 +23,7 @@ type ataDiskRequest struct {
 
 func (d ataDiskRequest) valid() bool {
 	geometry := protocol.DiskGeometry{Cylinders: d.Cylinders, Heads: d.Heads, SectorsPerTrack: d.SectorsPerTrack, Translation: d.Translation}
-	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskPagedMaxBytes)
+	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskLargeMaxBytes)
 }
 
 // floppyRequest is one of load_library_core's floppies: a staged disk for
