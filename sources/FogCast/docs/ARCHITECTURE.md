@@ -462,6 +462,10 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
   `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
   safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
+  SMB2/SMB3 NAS shares mount at `/smb0` (`SMB0:` desktop icon and
+  `Windows -> Files: SMB0:`, redirecting to `Prefs -> SMB/NAS` when unmounted)
+  via the `smb` shell command and optional `FES/SMB.JSON` persistence, with
+  `Copy` from `/smb0/` pre-filling scanned `/fesdata3/games/<system>/` paths.
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
