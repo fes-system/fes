@@ -261,11 +261,9 @@ back only the DE25 ZX81-family cells.
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see
 [the CPU contract](cores/fes-common/rtl/z80/README.md) for interfaces and the
-Cyclone V timing diagnostic. SG-1000, ZX81 and the Spectrum models select the
+Cyclone V timing diagnostic. Coleco, SMS, SG-1000, ZX81 and the Spectrum models select the
 NMOS variant; the Spectrum ULA stretches its clock enables for contention.
-Coleco and SMS still instantiate TV80/T80. [Core alignment](../../docs/core-alignment.md)
-schedules the move onto `fes_z80_nmos` one machine at a time. That swap has
-not landed for those two packages.
+Each machine needs its own timing and kit acceptance.
 
 ### OSS experiments
 

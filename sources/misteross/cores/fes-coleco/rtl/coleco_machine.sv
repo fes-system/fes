@@ -79,8 +79,8 @@ module coleco_machine (
     assign bus_request = {machine_reset, nRFSH, nM1, nWR, nRD, nIORQ,
                           nMREQ, cpu_dout, cpu_addr};
 
-    wire ce_cpu_p;
-    wire ce_cpu_n;
+    wire ce_cpu_raw_p, ce_cpu_raw_n;
+    reg ce_cpu_p, ce_cpu_n;
     wire ce_raster;
 
     tms9918_raster_ce #(
@@ -126,7 +126,7 @@ module coleco_machine (
     assign audio_sample = sn_sample;
 `endif
 
-    // TV80 holds an OUT bus cycle across more than one negative CPU enable.
+    // The Z80 holds an OUT bus cycle across more than one negative CPU enable.
     // The VDP consumes a byte per strobe, so acknowledge a held write once.
     // Reads retain the existing sampling window for the CPU data input.
     always @(posedge clk_sys) begin
@@ -211,29 +211,35 @@ module coleco_machine (
     end
 
     fes_z80_ce cpu_timing (
-        .clk(clk_sys), .positive(ce_cpu_p), .negative(ce_cpu_n)
+        .clk(clk_sys), .positive(ce_cpu_raw_p), .negative(ce_cpu_raw_n)
     );
+    // Capture both enables on the system rising edge before distributing
+    // them. This shifts the entire CPU bus cadence by one system clock and
+    // keeps the engine/VDP enable paths within a full system-clock period.
+    always @(posedge clk_sys) begin
+        if (machine_reset) begin
+            ce_cpu_p <= 1'b0;
+            ce_cpu_n <= 1'b0;
+        end else begin
+            ce_cpu_p <= ce_cpu_raw_p;
+            ce_cpu_n <= ce_cpu_raw_n;
+        end
+    end
 
-    T80pa cpu (
-        .RESET_n(~machine_reset),
-        .CLK(clk_sys),
-        .CEN_p(ce_cpu_p),
-        .CEN_n(ce_cpu_n),
-        .WAIT_n(~bus_wait),
-        .INT_n(~bus_int),
-        .NMI_n(vdp_irq_n),
-        .BUSRQ_n(1'b1),
-        .M1_n(nM1),
-        .MREQ_n(nMREQ),
-        .IORQ_n(nIORQ),
-        .RD_n(nRD),
-        .WR_n(nWR),
-        .RFSH_n(nRFSH),
-        .HALT_n(nHALT),
-        .BUSAK_n(),
-        .A(cpu_addr),
-        .DO(cpu_dout),
-        .DI(cpu_din)
+    fes_z80_nmos cpu (
+        .reset(machine_reset), .clk(clk_sys),
+        .ce_p(ce_cpu_p), .ce_n(ce_cpu_n),
+        .wait_n(~bus_wait), .int_n(~bus_int),
+        .nmi_n(vdp_irq_n), .busrq_n(1'b1),
+        .m1_n(nM1), .mreq_n(nMREQ), .iorq_n(nIORQ),
+        .rd_n(nRD), .wr_n(nWR), .rfsh_n(nRFSH),
+        .halt_n(nHALT), .busak_n(),
+        .a(cpu_addr), .dout(cpu_dout), .din(cpu_din),
+        .illegal(), .retired(), .retire_pc(),
+        .debug_pc(), .debug_sp(), .debug_af(), .debug_bc(),
+        .debug_de(), .debug_hl(), .debug_ix(), .debug_iy(),
+        .debug_ir(), .debug_iff(),
+        .cycle_present(), .cycle_kind(), .cycle_t()
     );
 
     coleco_vdp vdp (

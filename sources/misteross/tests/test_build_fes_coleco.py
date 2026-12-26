@@ -300,7 +300,7 @@ class BuildFesColecoTests(unittest.TestCase):
         self.assertIn("--sprites", result.stdout)
         self.assertIn("sprites-16k.rom", result.stdout)
 
-    def test_oss_commands_use_verilog_tv80_and_coleco_memory_shapes(self) -> None:
+    def test_oss_commands_use_native_z80_and_coleco_memory_shapes(self) -> None:
         yosys, nextpnr = build_commands(
             ROOT,
             ROOT / OSS_OUTPUT,
@@ -308,12 +308,12 @@ class BuildFesColecoTests(unittest.TestCase):
             {"yosys": Path("/tmp/yosys"), "nextpnr-mistral": Path("/tmp/nextpnr-mistral")},
         )
         program = yosys[2]
-        self.assertIn("tv80_core.v", program)
-        self.assertIn("t80pa.v", program)
+        self.assertIn("fes_z80_nmos.sv", program)
+        self.assertNotIn("t80pa.v", program)
         self.assertIn("coleco_vdp.sv", program)
         self.assertIn("cores/fes-coleco/rtl/coleco_reset_rom.hex", PINNED_INPUTS)
         self.assertIn("-DFES_COLECO_OSS=1", program)
-        self.assertIn("-DTV80_REFRESH=1", program)
+        self.assertNotIn("-DTV80_REFRESH=1", program)
         self.assertIn("synth_intel_alm -nolutram -nodsp -top top", program)
         self.assertNotIn("T80pa.vhd", program)
         self.assertIn("cores/fes-coleco/rtl/top.v", program)
@@ -480,7 +480,7 @@ class BuildFesColecoTests(unittest.TestCase):
         self.assertIn('VERILOG_MACRO "QUARTUS=1"', qsf)
         self.assertIn('VERILOG_MACRO "FES_COLECO_BUILD_ID=', qsf)
         self.assertIn("cores/fes-coleco/rtl/coleco_machine.sv", qsf)
-        self.assertIn("cores/fes-common/rtl/tv80/tv80_core.v", qsf)
+        self.assertIn("cores/fes-common/rtl/z80/fes_z80_nmos.sv", qsf)
         self.assertIn("cores/fes-common/rtl/coleco_vdp.sv", qsf)
         self.assertNotIn("VHDL_FILE", qsf)
         self.assertIn("cores/fes-coleco/rtl/coleco_reset_rom.hex", QUARTUS_PINNED_INPUTS)
@@ -615,7 +615,7 @@ class BuildFesColecoTests(unittest.TestCase):
             self.assertIn("fes.application", text)
             self.assertIn("build-fes-coleco-quartus", text)
             self.assertIn("build-fes-coleco", text)
-            self.assertIn("TV80_REFRESH", text)
+            self.assertIn("fes_z80_nmos", text)
             self.assertIn("M10K", text)
             self.assertIn("MISTRAL_IO", text)
             self.assertIn("52.60.0", text)

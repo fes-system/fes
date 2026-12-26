@@ -414,7 +414,7 @@
         "fes-coleco"
       ],
       "paths": [
-        "sources/misteross/cores/fes-common/rtl/tv80"
+        "sources/misteross/cores/fes-common/rtl/z80"
       ],
       "recipe": true,
       "optional": false,
@@ -432,7 +432,7 @@
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
       "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-coleco-quartus` is the Quartus 17.0.2 oracle, not the installed package.",
-      "features": "Media: format-4 ROM map, exact 8 KiB `coleco-bios` plus 16 KiB `coleco-cart`. The recipe producer strips `fes.media.blob` and `fes.media.blob-stream`. No live media unit. Guide Change media relaunches the same title with another exact-size `.col`/`.rom`/`.bin` (`POST /api/v1/session/cartridge`); the saved cartridge binding is unchanged. Input: `fes.gamepad.ports` and `fes.keypad.ports`. HDMI: native-pixel shell, mandatory Direct or Scanlines part, then the session display plane, fixed 720p60. CPU: TV80, not `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "features": "Media: format-4 ROM map, exact 8 KiB `coleco-bios` plus 16 KiB `coleco-cart`. The recipe producer strips `fes.media.blob` and `fes.media.blob-stream`. No live media unit. Guide Change media relaunches the same title with another exact-size `.col`/`.rom`/`.bin` (`POST /api/v1/session/cartridge`); the saved cartridge binding is unchanged. Input: `fes.gamepad.ports` and `fes.keypad.ports`. HDMI: native-pixel shell, mandatory Direct or Scanlines part, then the session display plane, fixed 720p60. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. policy: Deano 2026-10-29. ColecoVision still uses the old media handling. Updating it is low priority and is folded into the wider Coleco work (for example Adam support). The `example.coleco-arcade` room names five cabinets and lists only those with matching titles; its empty-library status says `no Coleco arcade titles in this library yet` only when none match. Older `build_fes_coleco.py` and `build_fes_coleco_oss.py` still declare blob and blob-stream; they are not the recipe producer. Deano 2026-10-29: the tier is Aging. Work toward Current is in progress and still needs work (media handling and the wider Coleco work).",
       "evidence": [
         "config/core-recipes.toml",
@@ -509,7 +509,7 @@
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
       "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-sms-quartus` is the Quartus 17.0.2 oracle, not the installed package. Do not use `fes.mastersystem`.",
-      "features": "Media: format-3 exact 32 KiB `cartridge-rom`. No mapper. Input: `fes.keyboard`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: TV80. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "features": "Media: format-3 exact 32 KiB `cartridge-rom`. No mapper. Input: `fes.keyboard`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Outside the first-party catalog and bootstrap image. Named kit audio notes do not accept a later bitstream.",
       "evidence": [
         "config/core-recipes.toml",
@@ -1482,7 +1482,7 @@
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco, SMS and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), SG-1000 and the Spectrum. No product core selects `fes_z80_fast`. Coleco and SMS still instantiate TV80.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), Coleco, SMS, SG-1000 and the Spectrum. No product core selects `fes_z80_fast`.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -1574,7 +1574,7 @@
       "router": "No place-and-route producer. Apple II and C64 authenticate their own locks.",
       "quartus": "No Quartus flow for this CPU.",
       "features": "Not a system package. Verilog NMOS 6502 used by Apple II, C64 and the development 1541.",
-      "notes": "Imported Arlet `verilog-6502` with the local rename and SO-pin changes in its README. No toolchain lock of its own.",
+      "notes": "First-party FES RTL with an optional SO input for the 1541. Each machine needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/cpu6502/README.md",
         "docs/core-alignment.md"
@@ -1669,53 +1669,6 @@
       "notes": "Shared RTL under `cores/fes-common/rtl/m68020`, checked by `make -C sources/misteross sim-fes-m68020`. No toolchain lock of its own. Used by the Amiga 1200 and CD32 in fes-system/fes-amiga. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/m68020/README.md",
-        "docs/core-alignment.md"
-      ],
-      "oss_note": "No bitstream and no toolchain lock of its own.",
-      "tier_role": "shared",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": null,
-        "last_rtl_sha": null,
-        "last_rtl_subject": null,
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "none",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": null
-    },
-    {
-      "id": "tv80",
-      "label": "TV80",
-      "tier": "shared",
-      "covers": [],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/tv80"
-      ],
-      "recipe": false,
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": null,
-      "board": "none",
-      "router": "No place-and-route producer. Coleco and SMS authenticate their own locks.",
-      "quartus": "No separate Quartus flow. Coleco and SMS oracles build those machines, not this CPU alone.",
-      "features": "Not a system package. Historical Z80 still instantiated by Coleco and SMS. Not `fes_z80_nmos`.",
-      "notes": "Core alignment lists TV80/T80 as the remaining divergence from the first-party NMOS Z80. No toolchain lock of its own.",
-      "evidence": [
-        "sources/misteross/cores/fes-common/rtl/z80/README.md",
-        "sources/misteross/cores/fes-common/rtl/tv80/tv80_core.v",
         "docs/core-alignment.md"
       ],
       "oss_note": "No bitstream and no toolchain lock of its own.",

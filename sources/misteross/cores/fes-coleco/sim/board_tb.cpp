@@ -62,7 +62,7 @@ struct Board {
     }
 
     void sys_tick() {
-        if (interactive && root.top__DOT__machine__DOT__cpu__DOT__RESET_n) {
+        if (interactive && !root.top__DOT__machine__DOT__cpu__DOT__reset) {
             if (!root.top__DOT__machine__DOT__nIORQ && !root.top__DOT__machine__DOT__nWR) {
                 const unsigned group = root.top__DOT__machine__DOT__cpu_addr & 0xe0;
                 if (group == 0x80) joystick = false;
@@ -223,7 +223,7 @@ struct Board {
                 "test did not exercise execution release during cartridge copy");
         for (size_t i = 0; i < cartridge.size() + 32 &&
                            !root.top__DOT__machine__DOT__media_loaded; ++i) {
-            require(!root.top__DOT__machine__DOT__cpu__DOT__RESET_n &&
+            require(root.top__DOT__machine__DOT__cpu__DOT__reset &&
                         root.top__DOT__machine__DOT__vdp__DOT__reset,
                     "CPU/VDP escaped reset before cartridge copy completed");
             sys_tick();
@@ -511,7 +511,7 @@ int main(int argc, char **argv) {
     board.row(toggle, 0, 0x11);
     board.exchange(toggle, 2, 0, 1, response(!toggle, true, 4), "release without media");
     for (unsigned i = 0; i < 32; ++i) {
-        require(!board.root.top__DOT__machine__DOT__cpu__DOT__RESET_n &&
+        require(board.root.top__DOT__machine__DOT__cpu__DOT__reset &&
                     board.root.top__DOT__machine__DOT__vdp__DOT__reset,
                 "CPU/VDP escaped reset without committed media");
         board.sys_tick();
