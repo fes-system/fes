@@ -29,6 +29,7 @@ import urllib.request
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
 import cores
+import recipes
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -313,8 +314,14 @@ def check_live_rows(live, staged, drop=()):
 
 
 def qualified_cells(store):
-    """Map (platform, core_id) to the verified archive of each cell's current object."""
+    """Map (platform, core_id) to the verified archive of each cell's current object.
+
+    The store keeps the cell of a core whose recipe was deleted. It is no longer
+    built or tested, so it is left out here. While the live channel still lists
+    the core, `check_live_rows` asks for `--drop`.
+    """
     state = nq.read(store / "state.json")
+    supported = {board: recipes.load_recipes(board=board) for board in PLATFORMS}
     cells = {}
     for name, cell in sorted(state["cells"].items()):
         if "object" not in cell:
@@ -322,6 +329,8 @@ def qualified_cells(store):
         board, core = name.split("/", 1)
         if board not in PLATFORMS:
             raise ValueError("unknown board in qualification store: " + board)
+        if core not in supported[board] and "native" not in cell:
+            continue
         identity = nq.hex_digest(cell["object"])
         root = store / "objects" / identity
         if not root.is_dir() or nq.tree_identity(root) != identity:
@@ -361,7 +370,6 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     then has not been qualified yet, so its row waits for the next build.
     """
     import core_ownership
-    import recipes
     if cache_root is None:
         cache_root = recipes.TOOLCHAIN_CACHE_ROOT
     registered = recipes.load_recipes(board=cores.BOARD, cores_path=registry)
