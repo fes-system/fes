@@ -95,8 +95,6 @@ def is_fesos_trigger(path: str, repo_root: Path | None = None) -> bool:
     if path.startswith("platform/embedded/"):
         return True
     root = repo_root if repo_root is not None else ROOT
-    if not path.startswith(("sources/FogCast/", "scripts/ci_tamago.sh", "scripts/fesos_ci.py")):
-        return False
     mod = _load_affected_module(root)
     if mod is None or not hasattr(mod, "fesos_input"):
         return False
@@ -390,9 +388,14 @@ def admit_to_history(
     payload_path: Path,
     evidence_path: Path,
     history_dir: Path,
+    *,
+    repo: Path | None = None,
 ) -> dict:
     """Admit a verified `de25-nano.fesos` image into nightly catalog history."""
-    scripts_dir = ROOT / "scripts"
+    repo_root = repo if repo is not None else ROOT
+    scripts_dir = repo_root / "scripts"
+    if not (scripts_dir / "nightly_catalog.py").is_file():
+        scripts_dir = ROOT / "scripts"
     added = False
     if str(scripts_dir) not in sys.path:
         sys.path.insert(0, str(scripts_dir))
@@ -614,7 +617,7 @@ def run_qualification(
 
         admitted = None
         if not no_admit:
-            admitted = admit_to_history(descriptor_path, artifact_path, evidence_path, history)
+            admitted = admit_to_history(descriptor_path, artifact_path, evidence_path, history, repo=repo)
 
         if not keep_artifact:
             cleanup_build_artifacts(build_dir)

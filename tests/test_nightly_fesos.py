@@ -103,6 +103,39 @@ class NightlyFesosTests(unittest.TestCase):
         self.assertFalse(nf.is_fesos_trigger("sources/misteross/cores/fes-nes/rtl/nes.sv", ROOT))
         # Go package imported by fogcast-embedded-host / FesOS
         self.assertTrue(nf.is_fesos_trigger("sources/FogCast/corecatalog/osimage.go", ROOT))
+        # Expansion module dependency from affected.fesos_input()
+        self.assertTrue(nf.is_fesos_trigger("sources/misteross/expansion/expansion.go", ROOT))
+
+    def test_admit_to_history_uses_configured_repo_when_installed_standalone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            history = root / "history"
+            data = b"fit-standalone"
+            sha = hashlib.sha256(data).hexdigest()
+            payload = root / "UPLOAD.BIN"
+            payload.write_bytes(data)
+            desc = root / "desc.json"
+            desc.write_text(json.dumps({
+                "format": "fes.os-image",
+                "format_version": "1.0",
+                "platform": "de25-nano.fesos",
+                "board": "de25-nano",
+                "os": "fesos",
+                "version": "0.2.0-nightly-11111111",
+                "fes_revision": "1" * 40,
+                "payload": {"kind": "dualboot-fit", "url": "", "sha256": sha, "size": len(data)},
+                "requires": {"dualboot_abi": "fes-dualboot-v1"},
+            }))
+            ev = root / "ev.json"
+            ev.write_text(json.dumps({
+                "result": "PASS",
+                "platform": "de25-nano.fesos",
+                "image_sha256": sha,
+            }))
+            with mock.patch.object(nf, "ROOT", Path("/no/such/install-root")):
+                res = nf.admit_to_history(desc, payload, ev, history, repo=ROOT)
+            self.assertTrue(res["added"])
+            self.assertEqual(res["platform"], "de25-nano.fesos")
 
     def test_ensure_owner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
