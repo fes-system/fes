@@ -764,6 +764,12 @@ struct DreamcastLaunchFiles {
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
+struct Model3LaunchFiles {
+    std::string image_path;
+    std::string data_root;
+    std::string game_id;
+};
+
 enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };
 
 struct HdmiPrShellRequest {
@@ -974,6 +980,8 @@ public:
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
+    virtual Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "Model 3 loader unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
 	{ return {ErrorCode::unsupported_interface, "initial computer media unavailable", "admission"}; }
 	virtual Error RefreshInitialComputerMedia(AdmittedCorePackage*)
@@ -1248,6 +1256,8 @@ public:
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
+    Error LoadModel3Core(const std::string& directory, const std::string& package_id,
+        const Model3LaunchFiles&);
 	Error LoadCore(const std::string& directory,
 		const std::string& expected_package_id, const InitialComputerMedia* initial_media = nullptr);
 	// The game ID keys a fes.computer package's per-game record.

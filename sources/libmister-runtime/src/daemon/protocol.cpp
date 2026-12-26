@@ -68,6 +68,33 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseModel3Load(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"image_path", "data_root", "game_id"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+	const std::string *data_root = nullptr, *game_id = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "image_path", &image, &error) ||
+		(Find(root, "data_root") && !StringMember(root, "data_root", &data_root, &error)) ||
+		(Find(root, "game_id") && !StringMember(root, "game_id", &game_id, &error)))
+		return error;
+	if (!Path(*path) || !PackageID(*id) || !Path(*image))
+		return Invalid("invalid Model 3 launch request");
+	if (data_root && !data_root->empty() && !Path(*data_root))
+		return Invalid("invalid Model 3 data_root");
+	if (game_id && !game_id->empty() && !native::ValidLibraryGameID(*game_id))
+		return Invalid("invalid Model 3 game_id");
+	parsed->operation = Operation::load_model3_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->model3 = {*image, data_root ? *data_root : "", game_id ? *game_id : ""};
+	return {};
+}
+
 Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -904,6 +931,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		operation == "load_initialized_composed_core")
 		return detail::ParseInitializedCoreRequest(root, operation, parsed);
 	if (operation == "load_dreamcast_core") return ParseDreamcastLoad(root, parsed);
+	if (operation == "load_model3_core") return ParseModel3Load(root, parsed);
 	if (operation == "inspect_core" || operation == "load_core")
 		return detail::ParseInspectOrLoadCoreRequest(root, operation, parsed);
 	if (operation == "load_library_core" || operation == "inspect_core_data" ||

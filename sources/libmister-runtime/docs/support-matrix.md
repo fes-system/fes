@@ -359,3 +359,17 @@ before cart release and the core advances its saved calendar by elapsed
 seconds after a reload. Other RTC cartridge types remain outside this
 profile. The layout and size are checked against the cartridge and bound to
 the library game and ROM digest.
+
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0)
+
+DE25 standard-computer packages declaring required
+`fes.fabric.de25-model3-loader` 1.0 alongside `fes.memory.hps-ddr` 1.0 and
+`fes.fabric.de25-hps-window` 1.0 are served by `De25Model3Loader` over a
+dedicated `LinuxMmio` instance mapped to `m3_hps_loader_bridge`
+(`0x20010440`). Protocol 2 `load_model3_core` validates `FESM3R1` stream
+headers, clears and populates Bank B while `guest_hold` is asserted, starts the
+guest after `FesGpCoreDriver::Start` releases `exec_hold`, maps live
+controller/analog inputs (`InputModeVF3` and `InputModeBass`) while preserving
+header DSW bits, and saves/restores 93C46 EEPROM (64x16) and 128 KiB Backup RAM
+on clean stop. Host unit coverage is in `de25_model3_test`; hardware
+acceptance awaits exact-head DE25-Nano HIL through FogCast.

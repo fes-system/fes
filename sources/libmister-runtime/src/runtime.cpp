@@ -842,7 +842,8 @@ public:
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const DreamcastLaunchFiles* dreamcast = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr)
+		const Pc386MidiConfig* midi = nullptr,
+		const Model3LaunchFiles* model3 = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -905,6 +906,17 @@ public:
 			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
 				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
 				Error{ErrorCode::unsupported_interface, "select Dreamcast firmware and optional disc", "admission"};
+			if (!prepared.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					busy_ = false;
+				}
+				condition_.notify_all();
+				return prepared;
+			}
+		}
+		if (model3) {
+			const Error prepared = hardware_.PrepareModel3(package.get(), *model3);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3340,6 +3352,15 @@ Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string
 		return Invalid("Dreamcast media must use absolute paths");
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
 		"", nullptr, "", nullptr, &files);
+}
+Error Runtime::LoadModel3Core(const std::string& directory, const std::string& id,
+	const Model3LaunchFiles& files)
+{
+	if (!ValidAbsolutePath(files.image_path) ||
+		(!files.data_root.empty() && !ValidAbsolutePath(files.data_root)))
+		return Invalid("Model 3 media must use absolute paths");
+	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
+		"", nullptr, "", nullptr, nullptr, nullptr, nullptr, &files);
 }
 Error Runtime::LoadCore(const std::string& directory,
 	const std::string& expected_package_id, const InitialComputerMedia* initial_media)

@@ -167,6 +167,14 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+	mister::Error PrepareModel3(mister::AdmittedCorePackage*, const mister::Model3LaunchFiles& files) override {
+		++model3_prepare_calls;
+		model3_launch_files = files;
+		return model3_prepare_result;
+	}
+	int model3_prepare_calls = 0;
+	mister::Model3LaunchFiles model3_launch_files;
+	mister::Error model3_prepare_result;
     std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
     mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
         if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};

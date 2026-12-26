@@ -123,6 +123,13 @@ defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
 return (`0x02500000`–`0x0257FFFF`). It supplies matching Verilog, C++ and Go
 constants shared between the RTL bridge and the runtime transport.
 
+[`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
+defines the HPS LWH2F cursor bridge (`0x10440`), `M3L1` control/input/EEPROM
+registers, Bank B Backup RAM layout, and `FESM3R1` stream constants for Sega
+Model 3 Step 1.0 DE25-Nano cores. It supplies matching C++ and Go constants; a
+package declares it as a required manifest interface alongside
+`fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains
 only declared constants; it does not expand identity/interface metadata into

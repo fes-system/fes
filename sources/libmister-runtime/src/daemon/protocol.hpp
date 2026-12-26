@@ -22,6 +22,7 @@ enum class Operation {
 	inspect_core,
 	load_core,
 	load_dreamcast_core,
+	load_model3_core,
 	dreamcast_framebuffer,
 	capture_frame,
 	capture_audio,
@@ -117,6 +118,7 @@ struct Request {
 	// bitstream; exactly one of the two paths is set on a ROM load.
 	std::string firmware_path;
 	DreamcastLaunchFiles dreamcast;
+	Model3LaunchFiles model3;
 	std::string programmed_sha256;
 	CoreROMLink rom_link;
 	CoreROMLinks rom_links;
