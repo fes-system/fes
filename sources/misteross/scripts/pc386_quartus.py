@@ -37,7 +37,7 @@ validate_build_evidence requires every timing analysis to pass on every clock
 at the slow and fast corners. quartus.lock authenticates quartus_sh by digest
 and its version line; the toolchain lock's Yosys elaborates the machine. The
 toolchain lock's whole slot is authenticated, whose nextpnr is linked against
-a GPU runtime: HIP or CUDA selects that slot. Nothing routes on a GPU here.
+a GPU runtime: OFF, HIP or CUDA selects that slot. Nothing routes on a GPU here.
 
 check_lockstep_report is the lockstep gate (#1581 S5): a report of
 scripts/test_fes_i386_lockstep.py --netlist must have passed the default suite
@@ -282,6 +282,9 @@ def quartus_lock(root: Path) -> QuartusLock:
 
 def gpu_choice(gpu_router: str) -> tuple[str, str, str]:
     """The backend, architectures and nextpnr configuration of the slot gpu_router selects."""
+    if gpu_router == "OFF":
+        architectures, configuration = yosys_netlist.gpu_choice("OFF")
+        return "off", architectures, configuration
     backend = board.gpu_backend_for_router(gpu_router)
     if gpu_router == "HIP":
         return backend, board.FES_GPU_ARCHITECTURES, board.FES_TOOLCHAIN_CONFIGURATION

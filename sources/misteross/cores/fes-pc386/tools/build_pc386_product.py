@@ -156,8 +156,8 @@ def authenticate_product_tools(root: Path, *, cache_root: Path | None = None,
     if gpu_router is None and cache_root is None:
         raise board.BuildError("select --gpu-router when using a local pc386 toolchain")
     routers = ((gpu_router,) if gpu_router is not None else
-               tuple(router for router, compiler in (("HIP", "hipcc"), ("CUDA", "nvcc"))
-                     if shutil.which(compiler) is not None))
+               (*tuple(router for router, compiler in (("HIP", "hipcc"), ("CUDA", "nvcc"))
+                       if shutil.which(compiler) is not None), "OFF"))
     for router in routers:
         if gpu_router is None:
             slot = _slot_directory(Path(root), Path(cache_root), router)
@@ -171,7 +171,7 @@ def authenticate_product_tools(root: Path, *, cache_root: Path | None = None,
         return ProductTools({"yosys": tools["yosys"],
                              "quartus": board.AuthenticatedTool(tools["quartus_sh"],
                                                                 tools["identities"]["quartus_sh"])}, router)
-    raise board.BuildError("no installed pc386 HIP or CUDA toolchain slot")
+    raise board.BuildError("no installed pc386 HIP, CUDA or OFF toolchain slot")
 
 
 def selection_identities():
@@ -445,7 +445,7 @@ def main() -> int:
     parser.add_argument("--package-output", type=Path)
     parser.add_argument("--identity-version", type=int, default=2)
     parser.add_argument("--seed", type=int, default=1, help="Quartus fitter seed; a timing miss fails")
-    parser.add_argument("--gpu-router", choices=("HIP", "CUDA"),
+    parser.add_argument("--gpu-router", choices=("OFF", "HIP", "CUDA"),
                         help="select an authenticated toolchain slot; no GPU routing is used")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--lockstep-report", type=Path,

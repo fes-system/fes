@@ -128,8 +128,8 @@ python3 scripts/sim_fes_pc386.py --suite vga              # presenter, capture a
 python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl    # WfW 3.11 from the DOS prompt to Program Manager on the RTL; 1-2 hours, periodic (skips without the drive)
 python3 scripts/synth_fes_pc386.py --cache-root /abs/out/cache/misteross-toolchains  # machine-only synthesis
 python3 scripts/sim_fes_pc386.py --suite system         # M5: FreeDOS to the prompt on pc386_system, about an hour
-make toolchain-fes-pc386 CACHE_ROOT=/abs/out/cache/misteross-toolchains GPU_ROUTER=HIP  # once per lock
-python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep --cache-root /abs/out/cache/misteross-toolchains --gpu-router HIP  # firmware, fresh full lockstep, then the Quartus 17.0.2 seal (--seed)
+make toolchain-fes-pc386 CACHE_ROOT=/abs/out/cache/misteross-toolchains GPU_ROUTER=HIP  # or CUDA, or OFF on CPU-only hosts (once per lock)
+python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep --cache-root /abs/out/cache/misteross-toolchains  # firmware, fresh full lockstep, then the Quartus 17.0.2 seal (--seed; optional --gpu-router HIP|CUDA|OFF)
 ```
 
 The boot suite runs the locked BIOS and VGA BIOS on `pc386_machine`, boots the
@@ -561,12 +561,15 @@ builds of pc386 are parked with archive DeanoC/fes#1235.
   clock, or the build publishes nothing. The build summary records the fit's
   ALMs, registers, RAM and DSP blocks.
 - The build authenticates every tool install the core's `toolchain.lock`
-  resolves to, and that lock's nextpnr links a GPU runtime. For CUDA, pass
-  `GPU_ROUTER=CUDA` to `make toolchain-fes-pc386` and `--gpu-router CUDA` to
-  the producer. When no slot is requested, the producer selects an available
-  authenticated HIP or CUDA slot. Nothing routes on a GPU. The
-  execution record names the selected slot; the design-v2 record keeps the
-  same BUILD_ID when only that toolchain choice changes.
+  resolves to (`HIP`, `CUDA`, or CPU-only `OFF`; nextpnr links a GPU runtime
+  only for the `HIP` and `CUDA` slots). To provision and select a specific
+  slot, pass `GPU_ROUTER=HIP|CUDA|OFF` to `make toolchain-fes-pc386` and
+  `--gpu-router HIP|CUDA|OFF` to the producer (use `OFF` on CPU-only hosts
+  without a GPU compiler). When `--gpu-router` is omitted, the producer
+  selects the first available authenticated slot in `HIP`, `CUDA`, `OFF`
+  order. Nothing routes on a GPU. The execution record names the selected
+  slot; the design-v2 record keeps the same BUILD_ID when only that
+  toolchain choice changes.
 - The seal needs a lockstep report of this tree's CPU
   (`--lockstep-report`, or `--with-lockstep` to run one): `scripts/test_fes_i386_lockstep.py
   --netlist`, the default suite over every in-scope file of a full corpus
