@@ -4,11 +4,13 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import build_c64_openrom as rom
-import sim_c64_openrom as sim
-from c64_gcr import offset
+# Keep scripts/test_*.py off the discovery path for other suites.
+with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
+    import build_c64_openrom as rom
+    import sim_c64_openrom as sim
+    from c64_gcr import offset
 
 
 class OpenC64Tests(unittest.TestCase):

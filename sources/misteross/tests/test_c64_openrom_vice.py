@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import build_c64_openrom as rom
-import sim_c64_openrom as sim
-from c64_gcr import offset
+# Keep scripts/test_*.py off the discovery path for other suites.
+with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
+    import build_c64_openrom as rom
+    import sim_c64_openrom as sim
+    from c64_gcr import offset
 
 
 @unittest.skipUnless(os.environ.get('FES_C64_X64SC'), 'set FES_C64_X64SC for true-drive tests')
@@ -32,11 +34,14 @@ class OpenC64SystemTests(unittest.TestCase):
         args = [os.environ['FES_C64_X64SC'], '-console', '-default']
         if os.environ.get('FES_C64_VICE_DATA'):
             args.extend(('-directory', os.environ['FES_C64_VICE_DATA']))
+        # Keep each paste in the normal empty-buffer path. A nonzero
+        # delay makes VICE append RETURN at a random cycle even while
+        # the emulated CPU is moving a key with interrupts disabled.
         args.extend(('-kernal', self.root / 'kernal.rom', '-basic', self.root / 'basic.rom',
                      '-chargen', self.root / 'chargen.rom', '-dos1541', self.root / 'drive.rom',
                      '-dos1541II', self.root / 'drive.rom', '-drive8type', '1541',
                      '-drive8truedrive', '+virtualdev8', '+sound', '-warp',
-                     '-8', 'disk.d64', '-limitcycles', str(cycles), '-keybuf-delay', '1',
+                     '-8', 'disk.d64', '-limitcycles', str(cycles), '-keybuf-delay', '0',
                      '-keybuf', '\\n'.join((*commands, 'sys49152', '')).lower(),
                      '-initbreak', '0xc000', '-moncommands', 'monitor'))
         result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE,
