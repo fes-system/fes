@@ -6900,13 +6900,18 @@ tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, d
        32-voice cap, ch 10 drum bank 128, GM/GS/XG SysEx resets)
 ```
 
-No SoundFont binary is bundled in the repository or OS image. When `[midi]`
-`soundfont` is empty, `mister-runtime` auto-discovers
+No SoundFont binary is committed to the repository or OS rootfs image. When
+`[midi]` `soundfont` is empty and MIDI is enabled, FogCast stages the
+bundled/catalog free `TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main,
+`kind = "soundfont"` under ADR 0014) for `fes.pc386` before launch (a catalog
+SoundFont overrides a bundled copy). If the host has no bundled/catalog
+SoundFont, `mister-runtime` falls back to auto-discovering
 `/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
 `*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,
 it logs the error and falls back silently to a no-audio sink. An explicitly
-configured `soundfont_path` fails closed during `PreparePc386Midi` admission
-before quiescing or reprogramming any running core. Hardware validation status:
+configured `[midi].soundfont` overrides bundled/catalog objects and fails closed
+during `PreparePc386Midi` admission before quiescing or reprogramming any
+running core. Hardware validation status:
 unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).

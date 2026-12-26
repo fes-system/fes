@@ -124,8 +124,9 @@ What is still pending:
   run a reader, and publishing the first entries needs Deano's OK.
 - Kit software still stages the bundled set
   ([bundled firmware](bundled-firmware.md)): Amstrad Spectrum 48K, 128K
-  and +3 ROMs, EmuTOS 1.4, and the PC/XT FreeDOS boot disk. Those
-  objects stay until kits on every channel read the catalog's.
+  and +3 ROMs, EmuTOS 1.4, the PC/XT FreeDOS boot disk, and the free
+  `TimGM6mb.sf2` General MIDI SoundFont for `fes.pc386`. Those objects
+  stay until kits on every channel read the catalog's.
 - User-supplied in v1, and not bundled: ZX81, ZX80, TS1000 and TS1500
   ROMs, the 48 KiB Pentagon image, and the C64 36 KiB image.
 - FesOS has no catalog firmware store and keeps its bundled files
