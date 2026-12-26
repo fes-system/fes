@@ -17,3 +17,4 @@ CI (`scripts/check_diff.py`) rejects newly added/modified binary media, archives
 
 - **PC cores benchmark scoreboard (`#153`, 2026-12-21):** [summary.md](2026-12-21-pc-cores-benchmark-scoreboard/summary.md) · [scoreboard.json](2026-12-21-pc-cores-benchmark-scoreboard/scoreboard.json) · [ARCHIVE.md](2026-12-21-pc-cores-benchmark-scoreboard/ARCHIVE.md)
 - **x87 `FMUL`/`FADD` latency, overlap & narrow-24 sweep (`#152`, 2026-12-22):** [summary.md](2026-12-22-x87-latency-overlap-sweep/summary.md) · [results.json](2026-12-22-x87-latency-overlap-sweep/results.json) · [ARCHIVE.md](2026-12-22-x87-latency-overlap-sweep/ARCHIVE.md)
+- **N64 port, thirty games on DE25-Nano kits (2026-12-26):** [2026-12-26-n64-games.md](2026-12-26-n64-games.md)
