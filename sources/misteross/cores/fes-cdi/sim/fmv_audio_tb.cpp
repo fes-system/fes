@@ -318,7 +318,7 @@ int main(int argc, char **argv) {
             if (c == s.dry_at) { n.a_set |= 0x0100; n.dry_at = -1; ++dry; dry_after_end += s.end_done; }
             if (s.level > 0 && lvl == 0) n.dry_at = c + 26 * (HZ / 1000);
             if (s.end_seen && !s.end_done && lvl == 0) { n.a_set |= 0x8000; n.end_done = true; ++ends; }
-            if (lvl <= (4096 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * HZ / 1000; ++units; }
+            if (lvl <= (8192 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * HZ / 1000; ++units; }
         }
         if (s.held && s.held_byte.kind == PAYLOAD) {
             n.any_payload = true; lvl += HZ; ++payload;

@@ -45,8 +45,13 @@
 //     read error (244).
 //   - The buffer's level, in bytes, drains at the bit rate once playing.
 //   - AISR bit 11, a unit wanted, at most every ATIM (h204) ms (1 ms for 0),
-//     while running with no more than 1792 bytes buffered (4096, the
-//     buffer, less 2304: a unit). Bit 15 once, running, when the end code
+//     while running with no more than 5888 bytes buffered (8192, the
+//     buffer, less 2304: a unit), so with room for a whole unit. Asking
+//     only below 1792 (a stream's own 4096-byte buffer, less a unit) held
+//     units back while the first ones waited for their stamp, and those of
+//     the other streams with them: Mad Dog McCree's main menu interleaves
+//     five, has seven units due in that time and stops with the CD driver's
+//     read error (244). Bit 15 once, running, when the end code
 //     has come since the start and the level is 0.
 //   - AISR bit 8, the decoder dry: once each time the level runs down to 0
 //     and no payload comes for a frame's time after it (26 ms: 1152 samples
@@ -100,7 +105,7 @@ module cdi_fmv_audio #(
     end
     localparam longint HZL = longint'(HZ);
     localparam int LW = 48;                          // the level, bytes x HZ
-    localparam logic [LW-1:0] UNIT_ROOM = LW'(longint'(4096 - 2304) * HZL);
+    localparam logic [LW-1:0] UNIT_ROOM = LW'(longint'(8192 - 2304) * HZL);
 
     // ---- The stream.
     logic        dm_valid, dm_pts_valid, end_code;
