@@ -15,6 +15,29 @@ D=$Q/builds/$PR-${H:0:8}
 L=$D/logs
 W=$D/wt
 R=${HILQ_FES_REPO:-/home/deano/fes}
+
+owner_ok() {
+  [ -f "$D/OWNER" ] && grep -q '^owner: hilq / FES /' "$D/OWNER"
+}
+
+ensure_owner() {
+  if [ -d "$D" ]; then
+    owner_ok || {
+      echo "unowned FesOS build directory $D (missing/foreign OWNER)" >&2
+      exit 1
+    }
+  else
+    mkdir -p "$D"
+    cat > "$D/OWNER" <<EOF
+owner: hilq / FES / de25-fesos build
+purpose: exact-head DE25 FesOS UPLOAD.BIN build for PR $PR ($H)
+created: $(date +%F)
+when: queue evidence retention permits cleanup
+EOF
+  fi
+}
+
+ensure_owner
 mkdir -p "$L" "$D/tmp"
 export TMPDIR=$D/tmp
 export PYTHONUNBUFFERED=1 GIT_TERMINAL_PROMPT=0
@@ -22,6 +45,7 @@ export PYTHONUNBUFFERED=1 GIT_TERMINAL_PROMPT=0
 st() { echo "$(date '+%F %T %Z') $*" | tee -a "$L/build.log"; }
 cleanup_wt() {
   if [ -d "$W" ]; then
+    owner_ok || { echo "refusing cleanup of unowned build directory $D" >&2; exit 1; }
     chmod -R u+w "$W/out" 2>/dev/null || true
     git -C "$R" worktree remove --force "$W" 2>/dev/null || rm -rf "$W"
   fi

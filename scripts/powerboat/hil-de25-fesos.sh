@@ -56,8 +56,8 @@ ARTIFACT=$BUILD/UPLOAD.BIN
 [ -s "$ARTIFACT" ] || notstarted "missing UPLOAD.BIN at $ARTIFACT"
 
 META=$BUILD/fesos-build.json
-if [ -f "$META" ]; then
-  META_ERR=$(python3 - "$ARTIFACT" "$META" "$HEAD" <<'PY'
+[ -f "$META" ] || notstarted "missing fesos-build.json at $META"
+META_ERR=$(python3 - "$ARTIFACT" "$META" "$HEAD" <<'PY'
 import hashlib, json, sys
 art, meta_path, head = sys.argv[1:4]
 try:
@@ -74,8 +74,7 @@ if not want or got != want:
     print(f"UPLOAD.BIN sha256 mismatch ({got} != {want})")
     raise SystemExit(1)
 PY
-  ) || notstarted "$META_ERR"
-fi
+) || notstarted "$META_ERR"
 
 BY_ID_DIR=${DE25_SERIAL_BY_ID_DIR:-/dev/serial/by-id}
 UART_DEV=$BY_ID_DIR/usb-TERASIC_DE25-Nano_${SERIAL}-if02-port0

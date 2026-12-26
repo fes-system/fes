@@ -211,7 +211,10 @@ def classify(pr):
         return "exempt", "pc386/i386 docs or tests only"
     d25 = de25_kit_target(files, labels) == "D25"
     d25_seal = de25_producer(files, labels) is not None
+    fesos_in_files = any(fesos_path(f) for f in files if not IGNORED.search(f) and not DOCS_ONLY.search(f))
     if pc386_pr(pr["title"], files):
+        if fesos_in_files:
+            return ("mixed-fesos", "mixed PR touches bare-metal FesOS (platform/embedded/) and pc386; requires per-cell HIL evidence (set overrides.json to run a specific cell)")
         rel = [f for f in files if not IGNORED.search(f) and not DOCS_ONLY.search(f)]
         combined = any(software_path(f) or abi_path(f) for f in rel) or bool(ABI_TITLE.search(pr["title"]))
         return ("core+sw" if combined else "core", "DE10 pc386 FreeDOS prompt and verified restore" + ("; also DE25 HIL" if d25 else ""))
@@ -220,11 +223,15 @@ def classify(pr):
     core = any(CORE_PATH.search(f) for f in rel)
     software = any(software_path(f) for f in rel)
     fesos = any(fesos_path(f) for f in rel)
+    other_software = any(software_path(f) and not fesos_path(f) for f in rel)
+    other_hil = core or d25_seal or other_software or any(abi_path(f) for f in rel) or bool(ABI_TITLE.search(pr["title"]))
+    if fesos and other_hil:
+        return ("mixed-fesos", "mixed PR touches bare-metal FesOS (platform/embedded/) plus other kit-facing paths; requires per-cell HIL evidence (set overrides.json to run a specific cell)")
+    if fesos: return "de25-fesos", "DE25 bare-metal FesOS change: build UPLOAD.BIN and run Contract 5 HIL on a serial DE25 kit"
     if (core and software) or any(abi_path(f) for f in rel) or ABI_TITLE.search(pr["title"]):
         return ("core+sw", "core/software or ABI/capability change: needs sealed core plus PR host/kit software")
     if core: return ("core", "DE25 Quartus core change" if d25 else "FPGA core change: needs sealed Quartus package")
     if d25_seal: return "de25-core", "DE25 package/image change: Quartus Pro exact-head run on a DE25 kit"
-    if fesos: return "de25-fesos", "DE25 bare-metal FesOS change: build UPLOAD.BIN and run Contract 5 HIL on a serial DE25 kit"
     if software: return "kit-sw", ""
     return "exempt", "no kit-facing paths"
 def board_state(e):
@@ -237,6 +244,7 @@ def board_state(e):
         return f"HIL hold: {reason}{suffix}"
     if k == "draft": return f"draft (not HIL-ready: {e.get('why','draft PR')})"
     if k == "exempt": return f"HIL exempt: {e['why']}"
+    if k == "mixed-fesos": return f"HIL hold: {e['why']}"
     if e.get("pc386_cells"):
         cells = e["pc386_cells"]
         details = ", ".join(f"{name}: {cell.get('run', 'none')}" for name, cell in cells.items())
@@ -270,7 +278,7 @@ def hold_reason(e):
     return str(value) if isinstance(value, str) else "manual hold"
 
 def dispatchable(e):
-    return e.get("run") == "queued" and e.get("kind") != "exempt" and not entry_held(e)
+    return e.get("run") == "queued" and e.get("kind") not in ("exempt", "mixed-fesos") and not entry_held(e)
 
 def dispatch_queue(entries):
     return [(n, e) for n, e in entries.items() if dispatchable(e)]
@@ -451,7 +459,7 @@ def needs_sw_build(e, bd, note):
             and core.read_text().startswith("DONE") and not (bd / "ks/status.txt").exists())
 def needs_seal(e, bd):
     """Auto-seal: core+sw waiting for its sealed core, or a core PR with no package yet (owner, 2026-11-02)."""
-    if entry_held(e) or e.get("kind") == "exempt" or (bd / "core-build.result").exists() or (bd / "seal.result").exists(): return False
+    if entry_held(e) or e.get("kind") in ("exempt", "mixed-fesos") or (bd / "core-build.result").exists() or (bd / "seal.result").exists(): return False
     if e["kind"] == "core+sw": return e["build"] == "waiting for sealed core"
     if e["kind"] == "core": return e["build"] == "none" and e["run"] == "none" and not (bd / "build.result").exists()
     if e["kind"] == "de25-core": return e["build"] == "none" and e["run"] == "none" and not (bd / "core-build.result").exists()
@@ -711,7 +719,7 @@ def main():
         kind, why = classify(p); o = ov.get(n, {})
         files = [f["path"] for f in p.get("files") or []]
         labels = [l.get("name", "") for l in p.get("labels") or []]
-        is_pc386 = kind not in ("draft", "exempt") and pc386_pr(p["title"], files)
+        is_pc386 = kind not in ("draft", "exempt", "mixed-fesos") and pc386_pr(p["title"], files)
         if not is_pc386: kind = o.get("kind", kind)
         why = o.get("why", why)
         e = st.get(n)
@@ -729,10 +737,10 @@ def main():
             e = new_head_entry(head, e)
         if is_pc386:
             pc386_cells_init(e, de25_kit_target(files, labels) == "D25")
-        if previous_kind is not None and previous_kind != kind and (kind in ("core+sw", "de25-fesos") or previous_kind == "de25-fesos") and e.get("run") != "running" and e.get("build") != "building":
+        if previous_kind is not None and previous_kind != kind and (kind in ("core+sw", "de25-fesos", "mixed-fesos") or previous_kind in ("de25-fesos", "mixed-fesos")) and e.get("run") != "running" and e.get("build") != "building":
             e.update(build="none", run="none")
         e.update(kind=kind, why=why, title=p["title"][:70], prefer=o.get("prefer"), needs_video=o.get("needs_video"), needs_serial=o.get("needs_serial"), prio=o.get("priority", 9),
-                 seal_producer=o.get("seal_producer") or (None if kind == "de25-fesos" else (de25_producer(files, labels) or seal_producer(files))),
+                 seal_producer=o.get("seal_producer") or (None if kind in ("de25-fesos", "mixed-fesos") else (de25_producer(files, labels) or seal_producer(files))),
                  kit_target=de25_kit_target(files, labels))
         if is_pc386:
             pc386_advance(e)

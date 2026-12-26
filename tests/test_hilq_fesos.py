@@ -69,12 +69,6 @@ class HilqFesosTests(unittest.TestCase):
 
         kind, _ = self.hilq.classify(self._pr([
             "platform/embedded/fesos/ext4/expand.go",
-            "sources/FogCast/internal/api/routes.go",
-        ]))
-        self.assertEqual(kind, "de25-fesos")
-
-        kind, _ = self.hilq.classify(self._pr([
-            "platform/embedded/fesos/ext4/expand.go",
             "docs/fesos-guide.md",
             "scripts/check.py",
         ]))
@@ -86,11 +80,20 @@ class HilqFesosTests(unittest.TestCase):
         ]))
         self.assertEqual(kind, "exempt")
 
-        kind, _ = self.hilq.classify(self._pr([
-            "platform/embedded/fesos/ext4/expand.go",
-            "image/de25-nano/config.toml",
-        ]))
-        self.assertEqual(kind, "de25-core")
+        for mixed_paths in (
+            ["platform/embedded/fesos/ext4/expand.go", "image/de25-nano/config.toml"],
+            ["platform/embedded/fesos/ext4/expand.go", "sources/FogCast/internal/api/routes.go"],
+            ["platform/embedded/fesos/ext4/expand.go", "sources/misteross/cores/fes-nes/rtl/nes.sv"],
+            ["platform/embedded/fesos/ext4/expand.go", "sources/misteross/cores/fes-pc386/rtl/cpu.v"],
+        ):
+            with self.subTest(mixed_paths=mixed_paths):
+                kind, why = self.hilq.classify(self._pr(mixed_paths))
+                self.assertEqual(kind, "mixed-fesos")
+                entry = {"kind": kind, "why": why, "head": HEAD, "build": "ready", "run": "queued"}
+                self.assertFalse(self.hilq.should_queue_hil(entry))
+                self.assertFalse(self.hilq.dispatchable(entry))
+                self.assertFalse(self.hilq.needs_seal(entry, self.home / "no-build"))
+                self.assertTrue(self.hilq.board_state(entry).startswith("HIL hold:"))
 
         kind, _ = self.hilq.classify(self._pr(["image/de25-nano/config.toml"]))
         self.assertEqual(kind, "de25-core")
@@ -226,6 +229,12 @@ class HilqFesosTests(unittest.TestCase):
         proc, verdict = invoke("r-bad-dir", 0, env_extra={"DE25_RUN_DIR": str(self.home / "other")})
         self.assertEqual((proc.returncode, verdict), (3, "NOTSTARTED"))
 
+        # Missing fesos-build.json -> NOTSTARTED rc=3 (cannot assert exact-head HIL without metadata)
+        meta.unlink()
+        proc, verdict = invoke("r-no-meta", 0)
+        self.assertEqual((proc.returncode, verdict), (3, "NOTSTARTED"))
+        self.assertIn("missing fesos-build.json", (self.home / "r-no-meta/logs/driver.log").read_text())
+
         # Head mismatch in fesos-build.json -> NOTSTARTED rc=3
         meta.write_text(json.dumps({"head": "b" * 40, "sha256": art_sha}))
         proc, verdict = invoke("r-bad-head", 0)
@@ -242,6 +251,53 @@ class HilqFesosTests(unittest.TestCase):
             with self.subTest(stub_rc=stub_rc):
                 proc, verdict = invoke(f"r-rc-{stub_rc}", stub_rc)
                 self.assertEqual((proc.returncode, verdict), (expect_rc, expect_verdict))
+
+    def test_build_de25_fesos_enforces_owner_before_populating_or_cleaning(self) -> None:
+        hilq_home = self.home / "hilq-owner"
+        build_dir = hilq_home / f"builds/1335-{HEAD[:8]}"
+        build_dir.mkdir(parents=True)
+        wt = build_dir / "wt"
+        wt.mkdir()
+        sentinel = wt / "keep.txt"
+        sentinel.write_text("keep")
+
+        env = dict(
+            os.environ,
+            HILQ_HOME=str(hilq_home),
+            HILQ_FES_REPO=str(self.home / "no-repo"),
+            FESOS_TOOLS_ROOT=str(self.home / "no-tools"),
+        )
+        # Missing OWNER -> refuse without touching build_dir or wt
+        proc = subprocess.run(
+            ["bash", str(SCRIPTS / "build-de25-fesos.sh"), "1335", HEAD],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("unowned FesOS build directory", proc.stderr)
+        self.assertTrue(sentinel.exists())
+        self.assertFalse((build_dir / "logs").exists())
+
+        # Foreign OWNER -> refuse without touching build_dir or wt
+        (build_dir / "OWNER").write_text("owner: someone-else\n")
+        proc = subprocess.run(
+            ["bash", str(SCRIPTS / "build-de25-fesos.sh"), "1335", HEAD],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("unowned FesOS build directory", proc.stderr)
+        self.assertTrue(sentinel.exists())
+
+        # Fresh build dir -> writes OWNER starting with "owner: hilq / FES /" before populating logs/tmp
+        hilq_fresh = self.home / "hilq-fresh"
+        fresh_dir = hilq_fresh / f"builds/1335-{HEAD[:8]}"
+        proc = subprocess.run(
+            ["bash", str(SCRIPTS / "build-de25-fesos.sh"), "1335", HEAD],
+            env=dict(env, HILQ_HOME=str(hilq_fresh)), capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0)
+        owner_text = (fresh_dir / "OWNER").read_text()
+        self.assertTrue(owner_text.startswith("owner: hilq / FES /"))
+        self.assertTrue((fresh_dir / "build.result").read_text().startswith("FAIL "))
 
 
 if __name__ == "__main__":

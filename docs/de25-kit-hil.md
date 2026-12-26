@@ -93,6 +93,9 @@ PRs as `de25-fesos`, builds `UPLOAD.BIN` with
 (staging durable inputs from `FESOS_INPUTS_DIR`, default
 `/home/deano/hil-assets/fesos-inputs`), and runs Contract 5 verification via
 [scripts/powerboat/hil-de25-fesos.sh](../scripts/powerboat/hil-de25-fesos.sh).
+Mixed PRs that change `platform/embedded/` alongside other kit-facing
+subsystems are classified `mixed-fesos` and held on the board until per-cell
+dispositions or overrides are recorded, so FesOS HIL is never silently skipped.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.
