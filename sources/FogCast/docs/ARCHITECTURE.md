@@ -2156,7 +2156,9 @@ running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine; while a disk set runs,
 Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`. LB/RB step the model. Y opens the view's menu: About (the
+`hardware.setup`, also when its installed core is one the kit cannot start
+from the package alone but the host can (`families.host_starts`, the rule
+Home's readiness uses). LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
