@@ -155,6 +155,7 @@ module m680x0
             else if (level == 3'd7 && level_q != 3'd7) nmi <= 1'b1;
         end
     wire int_due = level > r.im || nmi;
+    wire [2:0] int_level = nmi ? 3'd7 : level;                  // level 7 stays pending if the pins change again
 
     logic [1:0] rst_pins;
     logic       cpu_rst;
@@ -1003,7 +1004,7 @@ module m680x0
                 n.g0 = 1'b0; n.late = 1'b0;
                 if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, XP_PC); end
                 else if (int_due) begin
-                    exc(8'd0, 4'd0, XP_PC); n.lvl = level; nmi_ack = level == 3'd7; n.intr = 1'b1;
+                    exc(8'd0, 4'd0, XP_PC); n.lvl = int_level; nmi_ack = int_level == 3'd7; n.intr = 1'b1;
                     rd(AB_INT, 3'd1, 3'd7, S_INT); biack = 1'b1;
                 end else if (qn != 0) begin
                     n.ir = q0; n.d = dec; ipc_we = 1'b1; tk = 2'd1; n.st = S_START; load = 1'b1;
@@ -1244,7 +1245,7 @@ module m680x0
             AB_EA:   baddr = ea;
             AB_RQ:   baddr = rqa;
             AB_FA:   baddr = fa;
-            AB_INT:  baddr = {28'hFFF_FFFF, level, 1'b1};
+            AB_INT:  baddr = {28'hFFF_FFFF, int_level, 1'b1};
             default: baddr = agu;
         endcase
     always_comb begin                                            // exception frames
