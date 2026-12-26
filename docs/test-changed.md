@@ -39,7 +39,7 @@ Make parallelism; values from 1 through 32 are accepted.
 
 `AGENTS.md` changes are documentation and select no executable lane. Renames select both old and new
 owners. Shared Coleco VDP and RAM changes select Coleco, SG-1000 and SMS.
-Shared NMOS Z80 changes also select ZX81, Spectrum and the standalone Z80 suite.
+Shared NMOS Z80 changes also select ZX81 and the standalone Z80 suite.
 The shared 6502 selects Apple II and C64. The `fes.computer` mailbox and the Apple II socket generator and
 card producer select Apple II; the shared I2S audio units also select it.
 The Coleco directory conservatively selects those same consumers because its
