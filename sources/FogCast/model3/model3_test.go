@@ -1,0 +1,159 @@
+package model3
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestHeaderRoundTripAndValidation(t *testing.T) {
+	want := Header{
+		Version:   Version,
+		InputMode: InputModeBass,
+		InitSysP1: BassInitSysP1,
+		InitSysB1: DefaultSysB1,
+		InitAdcLo: DefaultAdcLo,
+		InitAdcHi: DefaultAdcHi,
+		Regions: []Region{
+			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},
+			{BankBOffset: BankBSoundSamplesOffset, ByteLen: BankBSoundSamplesSize, MirrorOffset: BankBSoundSamplesMirror},
+			{BankBOffset: BankBBankedCromOffset, ByteLen: BankBBankedCromSize, MirrorOffset: BankBBankedCromMirror},
+		},
+	}
+	raw, err := EncodeHeader(want)
+	if err != nil {
+		t.Fatalf("EncodeHeader: %v", err)
+	}
+	if len(raw) != HeaderSize {
+		t.Fatalf("header len = %d, want %d", len(raw), HeaderSize)
+	}
+	got, err := ParseHeader(raw)
+	if err != nil {
+		t.Fatalf("ParseHeader: %v", err)
+	}
+	if got.InputMode != want.InputMode || got.InitSysP1 != want.InitSysP1 || len(got.Regions) != len(want.Regions) {
+		t.Fatalf("round-trip mismatch: got %+v, want %+v", got, want)
+	}
+	// Reject bad magic
+	bad := append([]byte(nil), raw...)
+	bad[0] = 'X'
+	if _, err := ParseHeader(bad); err == nil {
+		t.Fatal("expected error for bad magic")
+	}
+	// Reject overlapping mirror
+	ov := want
+	ov.Regions = []Region{
+		{BankBOffset: 0x01000000, ByteLen: 0x00200000},
+		{BankBOffset: 0x02000000, ByteLen: 0x00200000, MirrorOffset: 0x01100000},
+	}
+	if _, err := EncodeHeader(ov); err == nil {
+		t.Fatal("expected error for overlapping mirror region")
+	}
+	// Reject unaligned offset
+	ua := want
+	ua.Regions = []Region{{BankBOffset: 0x01000002, ByteLen: 0x100}}
+	if _, err := EncodeHeader(ua); err == nil {
+		t.Fatal("expected error for unaligned Bank B offset")
+	}
+	// Reject non-zero padding
+	pad := append([]byte(nil), raw...)
+	pad[HeaderSize-1] = 1
+	if _, err := ParseHeader(pad); err == nil {
+		t.Fatal("expected error for non-zero header padding")
+	}
+}
+
+func TestLookupSet(t *testing.T) {
+	for _, name := range []string{"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur"} {
+		if LookupSet(name) == nil {
+			t.Errorf("LookupSet(%q) = nil", name)
+		}
+	}
+	if LookupSet("scud.zip") != nil {
+		t.Error("expected scud.zip (Step 1.5) to be unsupported in Step 1.0 table")
+	}
+}
+
+func TestMissingROMError(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	_ = zw.Close()
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LookupSet("vf3").BuildFromZIPs(context.Background(), []*zip.Reader{zr}); err == nil {
+		t.Fatal("expected missing ROM error for empty zip")
+	}
+}
+
+func TestRealROMReferenceSHA256(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	cases := []struct {
+		set      string
+		zipName  string
+		wantSHA  [5]string // fixed, vrom, sound_prg, sound_samples, banked
+		wantMode uint32
+		wantP1   uint32
+	}{
+		{
+			set: "vf3", zipName: "vf3.zip",
+			wantMode: InputModeVF3, wantP1: VF3InitSysP1,
+			wantSHA: [5]string{
+				"b4aa835254d22c790bf5f65f98c1aa1c2401a3e5132bc9664e34d44aee220945",
+				"f6218b9d51574ab2466ebb7ef1c24ea5dd55bb063060b8b8e77e5558329b9abe",
+				"33b02da29908f4b348c3442ecd2118ffafba8bb6ebcae862ffe708f58ab15a0a",
+				"a4943e77ef73c19d41a3d2ac705d65efdd94ab4d76d9b6dab0435657cf767ddc",
+				"06dcd14e5c95b11e5d516916e3923b439b695fed93318f94d149d5ebd088b5f9",
+			},
+		},
+		{
+			set: "bassdx", zipName: "bassdx.zip",
+			wantMode: InputModeBass, wantP1: BassInitSysP1,
+			wantSHA: [5]string{
+				"d04e85a0557f4b80dbcce7925816333a3c2e4c7e8f9bbb5cc89c520c63a46dbc",
+				"5de96858a877df2e7bb06e121ab7042fb715420efdd80777761819e8c2945916",
+				"3ec93ff489ba26ebbde777749b4386cc680ad984cad087be1fae5fee46fb6588",
+				"5e558b05080745eaea2060fa5a8655b914e6cdb200c2bbe36ea85cc5ae3c40fd",
+				"9cf4b343949703e9c1ad25e00f5cd8476e99316fad6bed77277844d6f52bd9de",
+			},
+		},
+	}
+	for _, tc := range cases {
+		p := filepath.Join(romDir, tc.zipName)
+		if _, err := os.Stat(p); err != nil {
+			t.Skipf("real ROM %s not present locally: %v", p, err)
+		}
+		zr, err := zip.OpenReader(p)
+		if err != nil {
+			t.Fatalf("open %s: %v", p, err)
+		}
+		built, err := LookupSet(tc.set).BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+		_ = zr.Close()
+		if err != nil {
+			t.Fatalf("%s BuildFromZIPs: %v", tc.set, err)
+		}
+		hdr, err := ParseHeader(built.Header)
+		if err != nil {
+			t.Fatalf("%s ParseHeader: %v", tc.set, err)
+		}
+		if hdr.InputMode != tc.wantMode || hdr.InitSysP1 != tc.wantP1 {
+			t.Fatalf("%s header mode/p1 = (%d, 0x%08x), want (%d, 0x%08x)", tc.set, hdr.InputMode, hdr.InitSysP1, tc.wantMode, tc.wantP1)
+		}
+		if len(built.Sections) != 5 {
+			t.Fatalf("%s sections = %d, want 5", tc.set, len(built.Sections))
+		}
+		for i, want := range tc.wantSHA {
+			sum := sha256.Sum256(built.Sections[i])
+			got := hex.EncodeToString(sum[:])
+			if got != want {
+				t.Errorf("%s section[%d] sha256 = %s, want %s", tc.set, i, got, want)
+			}
+		}
+	}
+}
