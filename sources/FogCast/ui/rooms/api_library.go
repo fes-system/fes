@@ -157,16 +157,28 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 		return 1
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
+	countOnly := q.HomeFamily && optBool(opts, "count_only")
 	queryEpoch := r.gameEpoch
 	cancelled := new(atomic.Bool)
 	L.Push(L.NewFunction(func(*lua.LState) int { cancelled.Store(true); cancel(); return 0 }))
 	go func() {
 		defer cancel()
 		games, more, err := r.opts.Services.QueryGames(ctx, q, max)
-		if games == nil && err == nil {
+		// Family tiles only need the number of top-level titles. Leave the
+		// rows and their editions on this worker, out of Lua and the cache.
+		var titleCount *int
+		if countOnly {
+			count := 0
+			for i := range games {
+				if games[i].CoreEntryKind == "title" && slices.Contains(q.CoreIDs, games[i].CoreID) {
+					count++
+				}
+			}
+			titleCount, games = &count, nil
+		} else if games == nil && err == nil {
 			games = []hostclient.Game{}
 		}
-		r.deliver(asyncResult{cb: cb, games: games, err: err, libraryQuery: true, homeFamily: q.HomeFamily,
+		r.deliver(asyncResult{cb: cb, games: games, titleCount: titleCount, err: err, libraryQuery: true, homeFamily: q.HomeFamily,
 			cancelled: cancelled, queryEpoch: queryEpoch, transient: transientLibraryError(err), more: more})
 	}()
 	return 1

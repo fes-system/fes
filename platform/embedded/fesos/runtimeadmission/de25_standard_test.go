@@ -292,6 +292,24 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.fabric.de25-save-memory adds no capability either and needs the CD drive.
+	cd := pcp5
+	cd.Interfaces = append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Required: true})
+	_, cdCaps, _ := DE25StandardCoreDescriptorCapabilities(cd)
+	saves := cd
+	saves.Interfaces = append(slices.Clone(cd.Interfaces), corepackage.Interface{ID: protocol.SaveMemoryInterfaceID, Major: 1, Required: true})
+	if err := CheckDE25StandardComputerContract(saves); err != nil {
+		t.Fatalf("save memory: %v", err)
+	}
+	if _, got, ok := DE25StandardCoreDescriptorCapabilities(saves); !ok || got != cdCaps {
+		t.Fatalf("save memory capabilities %#x, want %#x", got, cdCaps)
+	}
+	noCD := pcp5
+	noCD.Interfaces = append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.SaveMemoryInterfaceID, Major: 1, Required: true})
+	if got := ErrorCode(CheckDE25StandardComputerContract(noCD)); got != "unsupported_interface" {
+		t.Fatalf("save memory without a CD drive got %s want unsupported_interface", got)
+	}
+
 	// fes.media.pc-floppy requires fes.fabric.de25-hps-window and ABI minor >= 1.
 	pcxt, _ := FindDE25StandardCore("fes.pcxt-dos")
 	noWinFloppy := standardDescriptorFor(t, pcxt, int64(pcxt.FirmwareBytes[0]))

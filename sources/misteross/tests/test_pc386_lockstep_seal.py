@@ -83,6 +83,13 @@ with (root/'events').open('a') as f: f.write('seal\\n')
         self.assertEqual(json.loads((self.root / 'suite-args.json').read_text()), ['--netlist', '--download'])
         self.assertTrue((self.root / 'seal-args.json').exists())
 
+    def test_off_router_propagates_to_suite_and_seal(self):
+        self.assertEqual(self.run_build(cache_root=Path('/cache'), gpu_router='OFF', seed=4), 0)
+        self.assertEqual(json.loads((self.root / 'suite-args.json').read_text()),
+                         ['--netlist', '--cache-root', '/cache', '--gpu-router', 'OFF'])
+        seal = json.loads((self.root / 'seal-args.json').read_text())
+        self.assertEqual(seal[seal.index('--gpu-router') + 1], 'OFF')
+
     def test_each_run_forwards_its_own_fresh_report(self):
         self.assertEqual(self.run_build(download=True, gpu_router='CUDA'), 0)
         self.assertEqual(json.loads((self.root/'firmware-args.json').read_text()), ['--rom', '--download'])

@@ -95,10 +95,10 @@ Error ParseLibraryFloppies(const json::Value& root, const json::Value& floppies,
 Error ParseLibraryCdImage(const json::Value& cd, Request* parsed)
 {
 	Error error;
-	const char* keys[] = {"path", "size", "base_media_id"};
-	if (cd.type != json::Type::object || !HasOnly(cd, keys, 3, &error))
+	const char* keys[] = {"path", "size", "base_media_id", "data_root"};
+	if (cd.type != json::Type::object || !HasOnly(cd, keys, 4, &error))
 		return Invalid("invalid launch CD image");
-	const std::string *path = nullptr, *base = nullptr;
+	const std::string *path = nullptr, *base = nullptr, *media_root = nullptr;
 	if (!StringMember(cd, "path", &path, &error) ||
 		!StringMember(cd, "base_media_id", &base, &error))
 		return error;
@@ -107,6 +107,11 @@ Error ParseLibraryCdImage(const json::Value& cd, Request* parsed)
 		!BoundedInteger(size, native::generated::FesComputerAtapiCdMinBytes,
 			native::generated::FesComputerAtapiCdMaxBytes))
 		return Invalid("invalid launch CD image path, digest or size");
+	if (Find(cd, "data_root")) {
+		if (!StringMember(cd, "data_root", &media_root, &error)) return error;
+		if (!Path(*media_root)) return Invalid("invalid launch CD save root");
+		parsed->cd_image.data_root = *media_root;
+	}
 	parsed->cd_image.path = *path;
 	parsed->cd_image.base_media_id = *base;
 	parsed->cd_image.size = static_cast<std::uint64_t>(size->integer_value);

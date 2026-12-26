@@ -59,6 +59,9 @@ committed snapshots; local module tests can exercise uncommitted work.
 
 ## 2. Choose what to build
 
+To run a new or changed core on a kit you need none of the image or media rows
+below. Load its package over the network: [Run a core on a kit](run-a-core.md).
+
 | Your task | Command | Outputs |
 | --- | --- | --- |
 | Check Linux/Go/container prerequisites | `make doctor` | Prerequisite and selected-revision report |
@@ -205,6 +208,9 @@ launcher has its
 own [component build guide](../sources/FogCast/docs/native-tenfoot-launcher/README.md).
 
 ## 4. Build bootable media
+
+Only a new kit, or a kit whose card no longer boots, needs a card.
+[Running a core](run-a-core.md) does not.
 
 On the default DE10 profile, `linux.img` is an ARMv7 root filesystem, not a
 flashable SD-card image. After a successful cold `make build` and `make verify`,

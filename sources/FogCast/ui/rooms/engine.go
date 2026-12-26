@@ -320,6 +320,7 @@ type asyncResult struct {
 	more           bool
 	games          []hostclient.Game
 	homeFamily     bool
+	titleCount     *int
 	cancelled      *atomic.Bool
 	gameTable      *lua.LTable
 	gameIndex      int
