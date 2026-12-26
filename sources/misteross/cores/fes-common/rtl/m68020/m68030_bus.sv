@@ -92,8 +92,6 @@ module m68030_bus
     logic        dropped;               // the cache was cleared since the cycle began
 
     // The data cache. -----------------------------------------------------------------
-    // It is read without a clock, so it needs the small memories of the logic blocks.
-    (* ramstyle = "MLAB" *) logic [26:0] tag [16];
     logic [63:0] valid;
     logic [1:0]  cw;                    // a write that has just begun: its first and its second entry
 
@@ -106,7 +104,8 @@ module m68030_bus
         ix = cw[1] ? after : a[31:2]; ix_fc = pin_fc;
         if (cw == 0 && look) begin ix = look_addr[31:2]; ix_fc = look_fc; end
     end
-    wire match   = tag[ix[5:2]] == {ix_fc, ix[29:6]};
+    logic [26:0] tag;
+    wire match   = tag == {ix_fc, ix[29:6]};
     wire present = match && valid[ix[5:0]];
     wire empty   = valid[{ix[5:2], 2'b00} +: 4] == 0;
     assign look_hit = look && cw == 0 && !tail && d_enable && look_fc != 3'd7 && present &&
@@ -235,15 +234,10 @@ module m68030_bus
             put = '1; put_new = 1'b1; put_data = din_q; put_ix = {a[7:4], beat_ix};
         end
     end
-    always_ff @(posedge clk)
-        if (clk_en_p && put_new && !tail) tag[ix[5:2]] <= {ix_fc, ix[29:6]};
-    generate
-        for (genvar i = 0; i < 4; i++) begin : g_byte
-            (* ramstyle = "MLAB" *) logic [7:0] cells [64];
-            always_ff @(posedge clk) if (clk_en_p && put[i]) cells[put_ix] <= put_data[8 * i +: 8];
-            assign line[8 * i +: 8] = cells[ix[5:0]];
-        end
-    endgenerate
+    m68030_ram #(.WORDS(64), .LANES(4), .WIDTH(8)) cells
+        (.clk, .we(clk_en_p ? put : 4'd0), .wa(put_ix), .ra(ix[5:0]), .d(put_data), .q(line));
+    m68030_ram #(.WORDS(16), .LANES(1), .WIDTH(27)) tags
+        (.clk, .we(clk_en_p && put_new && !tail), .wa(ix[5:2]), .ra(ix[5:2]), .d({ix_fc, ix[29:6]}), .q(tag));
     always_ff @(posedge clk)
         if (rst) valid <= '0;
         else if (clk_en_p) begin

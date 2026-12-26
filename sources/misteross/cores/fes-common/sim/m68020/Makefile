@@ -25,7 +25,7 @@ SEEDS ?= 16
 CLOCKS ?= 2000000
 FAULTS ?= 1
 SRCS := $(addprefix $(RTL)/, m68020_pkg.sv m68020_decode.sv m68020_alu.sv m68020_muldiv.sv m68020_bus.sv \
-	m68030_bus.sv m68020_fetch.sv m680x0.sv)
+	m68030_bus.sv m68030_ram.sv m68020_fetch.sv m680x0.sv)
 WARNINGS := -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY
 SIM := $(BUILD)/sim/Vm68020
 SIM030 := $(BUILD)/sim030/Vm68ec030
@@ -110,7 +110,7 @@ fresh: $(SIM)
 lockstep:
 	@test -f "$(OLD)/m68020.sv" || { echo "make lockstep OLD=<an older rtl/m68020>"; exit 1; }
 	@mkdir -p $(BUILD)/old
-	@for f in "$(OLD)"/*.sv; do sed 's/m68020/ref68k/g; s/m680x0/ref680x0/g; s/m68030_bus/ref68030_bus/g' "$$f" \
+	@for f in "$(OLD)"/*.sv; do sed 's/m68020/ref68k/g; s/m680x0/ref680x0/g; s/m68030_\(bus\|ram\)/ref68030_\1/g' "$$f" \
 		> $(BUILD)/old/$$(basename $$f | sed 's/m68020/ref68k/; s/m68/ref68/'); done
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal \
 		-Wno-lint -Wno-style -Wno-MULTIDRIVEN --top-module lockstep +define+OLD=$(if $(wildcard $(OLD)/m680x0.sv),old.cpu,old) -CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2" \
