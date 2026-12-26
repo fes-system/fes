@@ -142,7 +142,7 @@ struct Mmu {
         uint32_t flags = 1 | rnd(2) << 3 | rnd(2) << 4 | (rnd(4) == 0 ? 0x40 : 0) | (!pin && rnd(6) == 0 ? 4 : 0);
         if (last && rnd(4) == 0) {                            // indirect
             bool w = rnd(2);
-            uint32_t to = TABLES + top; top += 16; if (top > TABLE_SIZE) die("no room for tables");
+            uint32_t to = TABLES + top + 4 * rnd(3); top += 16; if (top > TABLE_SIZE) die("no room for tables");
             put(at, (wide ? rnd(1u << 30) << 2 : to) | (w ? 3 : 2)); if (wide) put(at + 4, to | rnd(4));
             at = to; wide = w;
         }

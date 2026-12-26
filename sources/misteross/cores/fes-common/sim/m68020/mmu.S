@@ -231,13 +231,13 @@ back:
     move.l  #0x00000002,LTAB+16         | page 2: indirect to a short one
     move.l  #ind,LTAB+20
     move.l  #0x00000003,LTAB+24         | page 3: to a long one
-    move.l  #ind+8,LTAB+28
+    move.l  #ind+12,LTAB+28             | which need not be at a multiple of eight
     move.l  #0x00000002,LTAB+32         | page 4: to one that is not a page
     move.l  #ind+4,LTAB+36
     move.l  #X+0x8001,ind
     move.l  #X+0x8002,ind+4
-    move.l  #1,ind+8
-    move.l  #X+0x9000,ind+12
+    move.l  #1,ind+12
+    move.l  #X+0x9000,ind+16
     pflusha
     lea     PAGES+0x40000,%a0
     want    6,(%a0)
@@ -245,7 +245,7 @@ back:
     want    8,0x2000(%a0)
     want    9,0x3000(%a0)
     want    X+0x8009,ind
-    want    9,ind+8
+    want    9,ind+12
     want    2,LTAB+16
     faults  0
     tst.l   0x4000(%a0)
@@ -258,7 +258,7 @@ back:
     lea     0x3000(%a0),%a1
     ptestr  #5,(%a1),#7,%a2
     status  0x0003
-    cmp.l   #ind+8,%a2
+    cmp.l   #ind+12,%a2
     bne     fail
     move.l  #0x7FFF0001,LROOT+15*8      | early termination, with a base that is no multiple of its size
     move.l  #X+0x2000,LROOT+15*8+4

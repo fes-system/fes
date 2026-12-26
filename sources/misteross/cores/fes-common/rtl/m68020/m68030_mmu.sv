@@ -148,7 +148,7 @@ module m68030_mmu
         for (int i = 0; i < 4; i++)
             got[24 - 8 * i +: 8] = i < int'(at) ? acc[24 - 8 * i +: 8] : port == 2'b00 ? din[24 - 8 * i +: 8] :
                                    port == 2'b01 ? din[24 - 8 * (i % 2) +: 8] : din[31:24];
-    assign w_a   = state == T_MARK ? {da, 2'b11} : {da[31:3], da[2] | second, at};
+    assign w_a   = state == T_MARK ? {da, 2'b11} : {da, at};
     assign w_siz = state == T_MARK ? 2'd1 : 2'd0 - at;
     assign w_rw  = state != T_MARK;
     assign w_d   = mark;
@@ -219,6 +219,8 @@ module m68030_mmu
                             second <= 1'b0; cyc <= C_ADDR; state <= T_READ;
                         end
                     T_READ: if (c_end && c_all) begin
+                        // The second long word is at the next address. Then back to the first, with the flags.
+                        if (second || (long && !c_fault)) da <= da + (second ? '1 : 30'd1);
                         if (c_fault) begin {s_b, s_i} <= '1; state <= T_LOAD; end
                         else if (long && !second) begin hi <= got; second <= 1'b1; cyc <= C_ADDR; end
                         else state <= T_EVAL;
