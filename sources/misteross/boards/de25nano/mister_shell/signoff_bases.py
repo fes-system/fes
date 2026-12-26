@@ -16,6 +16,10 @@ TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
+    'boards/de25nano/mister_shell/fes_mister_window.v':
+        'db13b061241969c6741e79392aea6bdfc47b6379b2e0521c67a0dd25e1ffb0b5',
+    'cores/fes-common/rtl/fes_hps_ddr_guard.v':
+        '583572b89a4b4a645981e57e7af3c7ae7e29fe7386814452a1dab150523d8ebf',
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
@@ -203,6 +207,21 @@ MENU_REPLY_PIPELINE = advisory(
 MENU_REPLY_PIPELINE['match'][1] = '-1'
 MENU_REPLY_PIPELINE['match'][3] = '16'
 
+
+def window_storage(name, array, bits, percent, blocks, qualifier):
+    """Only these mapped fragments of the two small shell queues, when fitted as M20Ks."""
+    ram = 'window|' + array + '_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
+    return {'rule': 'FLP-10000', 'name': 'window-' + name, 'count': blocks, 'minimum': 0, 'sdc': (),
+            'match': {0: r'M20K_X\d+_Y\d+_N\d+', 1: str(bits), 2: re.escape(percent), 3: E + re.escape(ram)},
+            'qualifier': qualifier}
+
+
+# The fitter can use logic or block RAM. Linked GBA mapped both queues to M20Ks.
+WINDOW_DATA = ('The two-entry fes_hps_ddr_guard at window port 0 holds 128 bits per command. '
+               'Three 80-bit fragments and one 16-bit fragment hold those 256 bits. '
+               'FLP-10000 reports unused capacity in those blocks.')
+
+
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
@@ -346,5 +365,10 @@ BASES = (
         r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
         'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
+    window_storage('command-wide', 'port0|command_writedata', 80, '0.4', 3, WINDOW_DATA),
+    window_storage('command-tail', 'port0|command_writedata', 16, '0.1', 1, WINDOW_DATA),
+    window_storage('tag-beats', 'tag_beats', 128, '0.6', 1,
+                   'fes_mister_window stores an eight-bit beat count for each of the 16 outstanding reads. '
+                   'FLP-10000 reports unused capacity when the fitter puts the 128 bits in a block RAM.'),
     MENU_REPLY_PIPELINE,
 )
