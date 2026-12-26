@@ -93,7 +93,9 @@ module m68030_bus
 
     // The data cache. -----------------------------------------------------------------
     logic [63:0] valid;
-    logic [1:0]  cw;                    // a write that has just begun: its first and its second entry
+    logic        cw_2;
+    wire  [1:0]  cw = {cw_2, clocks == 3'd1 && is_we && d_enable && pin_fc != 3'd7};
+                                        // a write that has just begun: its first and its second entry
 
     logic [29:0] after;                 // the long word after this one; follows a by one clk
     always_ff @(posedge clk) after <= a[31:2] + 30'd1;
@@ -234,9 +236,9 @@ module m68030_bus
             put = '1; put_new = 1'b1; put_data = din_q; put_ix = {a[7:4], beat_ix};
         end
     end
-    m68030_ram #(.WORDS(64), .LANES(4), .WIDTH(8)) cells
-        (.clk, .we(clk_en_p ? put : 4'd0), .wa(put_ix), .ra(ix[5:0]), .d(put_data), .q(line));
-    m68030_ram #(.WORDS(16), .LANES(1), .WIDTH(27)) tags
+    m68030_ram #(.WORDS(64), .WIDTH(8)) cells [3:0]
+        (.clk, .we({4{clk_en_p}} & put), .wa(put_ix), .ra(ix[5:0]), .d(put_data), .q(line));
+    m68030_ram #(.WORDS(16), .WIDTH(27)) tags
         (.clk, .we(clk_en_p && put_new && !tail), .wa(ix[5:2]), .ra(ix[5:2]), .d({ix_fc, ix[29:6]}), .q(tag));
     always_ff @(posedge clk)
         if (rst) valid <= '0;
@@ -256,7 +258,7 @@ module m68030_bus
             a <= '0; pin_fc <= '0; f_addr <= '0; f_data <= '0; f_fc <= '0; f_left <= '0;
             {as_n, ds_n, rw, rmc_n, cbreq_n} <= '1; d_oe <= 1'b0;
             {hit_q, ciin_q, cback_q, filler, no_fill, asked, tail, tail_fill, dropped} <= '0;
-            fbuf <= '0; fmask <= '0; beat <= '0; rest <= '0; cw <= '0;
+            fbuf <= '0; fmask <= '0; beat <= '0; rest <= '0; cw_2 <= 1'b0;
         end else begin
             if (wr_fault_clear && clk_en_p) wr_fault <= 1'b0;
             if (clk_en_n) begin
@@ -290,7 +292,7 @@ module m68030_bus
             if (clk_en_p) begin
                 if (clocks != '1) clocks <= clocks + 3'd1;
                 granted <= !br_n && (granted || state == B_IDLE) && !hold_lock;
-                cw[1] <= cw[0] && crosses; cw[0] <= 1'b0;
+                cw_2 <= cw[0] && crosses;
                 if (d_clear || d_clear_entry) dropped <= 1'b1;
                 case (state)
                     B_ADDR: if (!hit_q) state <= sterm_n ? B_WAIT : B_SYNC;
@@ -327,7 +329,7 @@ module m68030_bus
                 end
                 if (open && (req ? avail : if_req && !hold_lock)) begin
                     state <= B_ADDR; is_if <= !req; is_we <= req && we; is_iack <= req && iack; is_lock <= req && lock;
-                    fault <= 1'b0; clocks <= 3'd1; cw[0] <= req && we && d_enable && fc != 3'd7;
+                    fault <= 1'b0; clocks <= 3'd1;
                     {filler, no_fill, dropped} <= '0; fmask <= '0; asked <= !req && if_burst;
                     a <= req ? addr : if_addr; left <= req ? nbytes : 3'd4; w <= wdata; acc <= part;
                     pin_fc <= req ? fc : if_fc; rw <= !(req && we);

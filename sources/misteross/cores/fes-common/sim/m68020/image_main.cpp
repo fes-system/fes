@@ -144,13 +144,14 @@ int main(int argc, char** argv) {
                 if (!more) fail("a burst that nobody offered");
                 taken = false; beat++; beat_wait = waits ? rnd(3) : 0; d.sterm_n = d.cback_n = d.ciin_n = 1;
             } else if (p && beat_wait > 0) beat_wait--;
-            if (!active && d.sterm_n && beat_wait == 0) {
+            if (!active && d.sterm_n && d.berr_n && beat_wait == 0) {
                 uint32_t at = (a0 & (SIZE - 1) & ~15u) | ((a0 + 4 * beat) & 12), v = 0;
                 for (int i = 0; i < 4; i++) v = v << 8 | mem[at + i];
                 d.data_in = v; d.sterm_n = 0;
                 bad = !steady && rnd(12) == 0; d.ciin_n = steady || rnd(12) != 0;
                 more = beat < 3 && (steady || rnd(8) != 0); d.cback_n = !more;
-                if (bad || !d.ciin_n) more = false;
+                if (bad || !d.ciin_n) { more = false; d.data_in = rnd(65536) * 65537u; }     // must not get into a cache
+                if (bad && rnd(2)) { bad = false; d.sterm_n = d.cback_n = 1; d.berr_n = 0; }                 // BERR alone
                 if (beat < 3 && d.cbreq_n) fail("CBREQ ended before the last long word");
                 if (beat == 3 && !d.cbreq_n && p) fail("CBREQ asks for a fifth long word");
             }
