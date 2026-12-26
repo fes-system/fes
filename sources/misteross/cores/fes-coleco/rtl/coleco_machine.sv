@@ -79,8 +79,8 @@ module coleco_machine (
     assign bus_request = {machine_reset, nRFSH, nM1, nWR, nRD, nIORQ,
                           nMREQ, cpu_dout, cpu_addr};
 
-    wire ce_cpu_p;
-    wire ce_cpu_n;
+    wire ce_cpu_raw_p, ce_cpu_raw_n;
+    reg ce_cpu_p, ce_cpu_n;
     wire ce_raster;
 
     tms9918_raster_ce #(
@@ -211,8 +211,20 @@ module coleco_machine (
     end
 
     fes_z80_ce cpu_timing (
-        .clk(clk_sys), .positive(ce_cpu_p), .negative(ce_cpu_n)
+        .clk(clk_sys), .positive(ce_cpu_raw_p), .negative(ce_cpu_raw_n)
     );
+    // Capture both enables on the system rising edge before distributing
+    // them. This shifts the entire CPU bus cadence by one system clock and
+    // keeps the engine/VDP enable paths within a full system-clock period.
+    always @(posedge clk_sys) begin
+        if (machine_reset) begin
+            ce_cpu_p <= 1'b0;
+            ce_cpu_n <= 1'b0;
+        end else begin
+            ce_cpu_p <= ce_cpu_raw_p;
+            ce_cpu_n <= ce_cpu_raw_n;
+        end
+    end
 
     fes_z80_nmos cpu (
         .reset(machine_reset), .clk(clk_sys),
