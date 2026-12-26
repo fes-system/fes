@@ -1241,6 +1241,15 @@ Short fields are padded
 with black to 240 rows. The PVR's latched field address and source stride
 determine which lines are copied.
 
+Charge 'N Blast alternates two page-aligned RGB565 framebuffers. Its
+640-pixel fields have 239 source rows, a 2560-byte stride and a 1280-byte
+offset between fields. From the first framebuffer write until render
+completion, both fields on that page can be incomplete. The exporter
+defers a request for the affected page and retries it only while the same
+field is selected. If the writer reaches the source during a copy, the
+exporter drains the pending transfer and leaves that slot unpublished.
+The other page remains available throughout.
+
 The writer publishes completed slots only. It clears the old sequence before
 reuse, uses one buffer for the outbound burst, and waits for each response.
 It publishes the new sequence after

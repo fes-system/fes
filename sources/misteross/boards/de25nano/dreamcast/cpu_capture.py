@@ -222,9 +222,11 @@ CAPTURE_PORTS = """,
 # Observe writes before the memory adapter can combine or retire them.
 # A field request still expires its predecessor even when held for rendering.
 CAPTURE_HISTORY = """
-    wire skip_repeat, defer_capture;
+    wire skip_repeat, defer_capture, retry_capture, expire_capture;
     assign capture_running = running;
-    assign capture_suppress = skip_repeat || defer_capture;
+    // A disabled field request expires an open source without opening another.
+    assign capture_suppress = skip_repeat || defer_capture || expire_capture;
+    assign capture_retry = retry_capture || expire_capture;
     fes_dreamcast_field_history field_history (
         .clk(clk), .reset(reset || !running || !memory_ready),
         .interrupted(capture_interrupted || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
@@ -237,7 +239,7 @@ CAPTURE_HISTORY = """
         .writer(framebuffer_write), .linear(core_pvr_mem_address[24]),
         .address(core_pvr_mem_address[22:2]),
         .field_start(capture_start), .vblank(pvr_vblank),
-        .defer_capture(defer_capture), .retry_capture(capture_retry), .skip_repeat(skip_repeat)
+        .defer_capture, .retry_capture, .skip_repeat, .expire_capture
     );
 """
 

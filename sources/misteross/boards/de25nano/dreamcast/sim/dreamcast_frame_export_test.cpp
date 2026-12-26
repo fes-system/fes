@@ -308,9 +308,98 @@ void TestFields(bool odd)
     request(target);
     check(target, 5);
 }
+
+// Charge 'N Blast alternates two 640x480 RGB565 pages. Either field can
+// select the page being drawn. Only the completed page may reach the host.
+void TestWovenPage(bool odd)
+{
+    Bus bus;
+    auto& d = bus.dut;
+    bus.Reset();
+    const unsigned target = odd ? 0x600000 : 0x200000;
+    const unsigned other = target ^ 0x400000;
+    const unsigned offset = odd ? 0x500 : 0;
+    d.scaler = 0x401;
+    d.field_number = odd;
+    const auto request = [&](unsigned page) {
+        bus.before_frame = bus.slots;
+        bus.Start(1, 239, true, page + offset, true);
+        assert(d.fb_size == 0x1413b93f);
+    };
+    const auto writeRow = [&](unsigned page) {
+        d.address = (page + 352 * 2) >> 2;
+        d.writing = d.writer = d.linear = 1;
+        bus.Tick();
+        d.writing = d.writer = 0;
+    };
+    const auto finish = [&] {
+        d.frame_done = 1;
+        bus.Tick();
+        d.frame_done = 0;
+        bus.Tick();
+    };
+
+    // The writer is between tile columns. Do not copy a partial page or
+    // block the opposite bank even though its low address bits match.
+    d.start_render = 1;
+    bus.Tick();
+    d.start_render = 0;
+    writeRow(target);
+    request(target);
+    bus.Idle();
+    assert(bus.starts == 0 && bus.reads == 0 && bus.before_frame == bus.slots);
+    request(other);
+    bus.Idle();
+    bus.Check(0, 1, 1, 239, true, other + offset);
+    finish();
+    request(target);
+    bus.Idle();
+    bus.Check(1, 2, 1, 239, true, target + offset);
+
+    // A render can begin after acquisition. Even if the guest has since
+    // switched FB_R_SOF, the original source must stay coherent.
+    request(target);
+    for (unsigned n = 0; !bus.read_count && n < 1000; ++n) bus.Tick();
+    assert(bus.read_count);
+    d.fb_address = other + offset;
+    d.start_render = 1;
+    bus.Tick();
+    d.start_render = 0;
+    writeRow(target);
+    finish();
+    bus.Idle();
+    assert(bus.slots[2 * kWordsPerSlot + kCommitWord] == 0 && !bus.faults);
+    request(target);
+    writeRow(other);
+    bus.Idle();
+    bus.Check(2, 3, 1, 239, true, target + offset);
+    finish();
+
+    // The source is still selected when rendering ends. Retry once in
+    // this field, then refuse the same retry if SOF or vblank changed.
+    writeRow(target);
+    request(target);
+    assert(!d.capture_busy);
+    finish();
+    bus.Idle();
+    bus.Check(0, 4, 1, 239, true, target + offset);
+    for (bool blank : {false, true}) {
+        writeRow(target);
+        request(target);
+        if (blank) d.vblank = 1;
+        else d.fb_address = target + (offset ^ 0x500);
+        finish();
+        d.vblank = 0;
+        bus.Tick();
+        assert(!d.capture_busy && bus.before_frame == bus.slots);
+    }
+}
 }
 int main()
 {
+    TestWovenPage(false);
+    TestWovenPage(true);
+    std::puts("PASS woven RGB565 page conflicts before and during capture");
     TestFields(false);
     TestFields(true);
     std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");

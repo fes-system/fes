@@ -89,7 +89,7 @@ module fes_dreamcast_field_history (
     input logic writing, writer, linear,
     input logic [22:2] address,
     input logic field_start, vblank,
-    output logic defer_capture, retry_capture, skip_repeat
+    output logic defer_capture, retry_capture, skip_repeat, expire_capture
 );
     // One page contains this entire tightly packed image, including a
     // potential last row. Other layouts keep the normal field cadence.
@@ -116,31 +116,60 @@ module fes_dreamcast_field_history (
     // Never open a host slot on the field that is being produced.
     // FRAME_DONE is asserted after the last framebuffer write response.
     // Save one request until then. A new field always expires this one.
-    logic rendering, waiting, held_field;
+    logic rendering, waiting, held_field, held_woven, held_offset;
     logic [2:0] held_page;
     logic [1:0] held_height;
-    wire same_field = field_number == held_field && page_id == held_page &&
-                      fb_size[11:10] == held_height;
     wire active_target = rendering && (saw_row ? last_row == page_id :
                                                rendered_odd == field_number);
-    assign defer_capture = !reset_history && active_target;
-    assign retry_capture = !reset_history && waiting && !rendering &&
+    // Both 239-line RGB565 fields share one 640-pixel-wide framebuffer.
+    // After the first row write, even the opposite parity can be incomplete.
+    // Track physical pages independently of changes to the scanout registers.
+    wire woven = fb_enable && fb_depth == 1 && fb_size == {10'd321,10'd238,10'd319} &&
+                 !fb_address[23] && fb_address[19:0] inside {20'h0,20'h500};
+    wire [7:0] row_write = writer && linear ? touched : 0;
+    logic [7:0] drawing, reading;
+    wire page_busy = woven && |(this_page & (drawing | row_write));
+    always_ff @(posedge clk) begin
+        if (reset || interrupted || frame_done)
+            drawing <= 0;
+        else
+            drawing <= (start_render ? 8'd0 : drawing) | row_write;
+
+        if (reset || interrupted)
+            reading <= 0;
+        else if (scanout_latch)
+            reading <= woven ? this_page : 0;
+        else if (field_start || expire_capture)
+            reading <= 0;
+    end
+    // A real field boundary already expires an unfinished read. An earlier
+    // collision must also drain the outstanding burst without committing it.
+    assign expire_capture = !field_start && |(reading & row_write);
+    assign defer_capture = page_busy || (!reset_history && active_target);
+    // Keep at most one deferred request. For woven video the page number
+    // alone cannot distinguish the two source addresses within the page.
+    wire same_field = field_number == held_field && page_id == held_page &&
+                      (held_woven ? woven && fb_address[10] == held_offset :
+                                    !reset_history && fb_size[11:10] == held_height);
+    wire still_busy = held_woven ? page_busy : rendering;
+    assign retry_capture = !reset && !interrupted && waiting && !still_busy &&
                            !field_start && !vblank && same_field && !start_render;
     always_ff @(posedge clk) begin
-        if (reset_history) begin
+        if (reset_history)
             rendering <= 0;
+        else if (start_render || frame_done)
+            rendering <= start_render;
+        if (reset || interrupted || vblank || start_render)
             waiting <= 0;
-        end else begin
-            if (start_render || frame_done)
-                rendering <= start_render;
-            if (field_start) begin
-                waiting <= active_target && !start_render;
-                held_page <= page_id;
-                held_height <= fb_size[11:10];
-                held_field <= field_number;
-            end else if (!rendering || start_render || !same_field || vblank)
-                waiting <= 0;
-        end
+        else if (field_start) begin
+            waiting <= defer_capture;
+            held_page <= page_id;
+            held_height <= fb_size[11:10];
+            held_field <= field_number;
+            held_woven <= woven;
+            held_offset <= fb_address[10];
+        end else if (!still_busy || !same_field)
+            waiting <= 0;
     end
 
     // Only the same pair seen in alternation qualifies. A switched
