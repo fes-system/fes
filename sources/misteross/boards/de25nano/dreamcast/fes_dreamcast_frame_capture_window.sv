@@ -130,7 +130,8 @@ module fes_dreamcast_field_history (
     logic [7:0] drawing, reading;
     wire page_busy = woven && |(this_page & (drawing | row_write));
     always_ff @(posedge clk) begin
-        if (reset || interrupted || frame_done)
+        // A dropped host copy cannot cancel Holly's pending writes.
+        if (reset || frame_done)
             drawing <= 0;
         else
             drawing <= (start_render ? 8'd0 : drawing) | row_write;

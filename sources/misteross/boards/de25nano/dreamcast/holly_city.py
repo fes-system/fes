@@ -511,7 +511,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
     BOARD + "fes_dreamcast_frame_export.sv": "6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
-    BOARD + "fes_dreamcast_frame_capture_window.sv": "56ceac5921c5aec8daf2992d6d91386be78799fe2c04b935e8e144d010a80f17",
+    BOARD + "fes_dreamcast_frame_capture_window.sv": "31c37a2a532711321c83ff19e3b185e9c4bf4aacdc02d45833a5d70210075c46",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
     BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",
@@ -556,7 +556,7 @@ BURST_RTL = {
 BURST_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
     **BURST_RTL,
-    BOARD + "cpu_capture.py": "0f3a303b2ec74402822b1a6d29bfbdc73dd692f3cfae28688f42ab6cce5db5cb",
+    BOARD + "cpu_capture.py": "e74b6ec4bdc1301bff81d763bcb5e364528a98c16c4b47c5cc132efbd46fa189",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
     BOARD + "build.py": "12367ac073defe5babebde15cbd11fd3a6729c6b8bb88bafa1148cb3c0eb7fa4",
 }

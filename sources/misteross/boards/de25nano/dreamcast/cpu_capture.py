@@ -228,8 +228,9 @@ CAPTURE_HISTORY = """
     assign capture_suppress = skip_repeat || defer_capture || expire_capture;
     assign capture_retry = retry_capture || expire_capture;
     fes_dreamcast_field_history field_history (
-        .clk(clk), .reset(reset || !running || !memory_ready),
-        .interrupted(capture_interrupted || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .clk(clk),
+        .reset(reset || !running || !memory_ready || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .interrupted(capture_interrupted),
         .fb_address(pvr_fb_read_address), .fb_size(pvr_fb_read_size[29:0]),
         .fb_depth(pvr_fb_read_control[3:2]), .fb_enable(pvr_fb_read_control[0]),
         .field_number(pvr_field_number), .scanout_latch(scanout_latch),

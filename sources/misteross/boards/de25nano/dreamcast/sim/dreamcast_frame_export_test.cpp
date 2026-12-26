@@ -383,6 +383,19 @@ void TestWovenPage(bool odd)
     finish();
     bus.Idle();
     bus.Check(0, 4, 1, 239, true, target + offset);
+    // Expiring a slow copy of the other page must not forget a render
+    // in progress. There may be no intervening row write before retry.
+    request(other);
+    writeRow(target);
+    assert(d.capture_busy);
+    request(target);
+    bus.Idle();
+    request(target);
+    assert(!d.capture_busy);
+    finish();
+    bus.Idle();
+    bus.Check(1, 5, 1, 239, true, target + offset);
+
     for (bool blank : {false, true}) {
         writeRow(target);
         request(target);

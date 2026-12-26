@@ -298,7 +298,7 @@ class HollyCityTest(unittest.TestCase):
             wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
             self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
             self.assertEqual(sha256(wrapper.encode()).hexdigest(),
-                             "4e164261941594fd638d292ca86e5e7b06416d37bee0f4918e06676aed81f425")
+                             "e16edf4f501f4ef5904db368817a99da944535a441b97b75cd071c84dc0b2ccf")
             for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 
