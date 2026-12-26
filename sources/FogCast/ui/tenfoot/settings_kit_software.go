@@ -53,13 +53,13 @@ func (a *App) installKitSoftwareLocked() {
 	}
 	if !a.kitSoftwareHaveView || a.kitSoftwareView.State != "available" {
 		a.refreshKitSoftwareLocked(true)
-		a.settingsStatus = "Checking kit software..."
+		a.settingsStatus = "Checking FES software..."
 		a.status = a.settingsStatus
 		return
 	}
 	svc := a.kitSoftware
 	a.kitSoftwareBusy = true
-	a.settingsStatus = "Downloading kit software " + a.kitSoftwareView.Version + "..."
+	a.settingsStatus = "Downloading FES software " + a.kitSoftwareView.Version + "..."
 	a.status = a.settingsStatus
 	ctx := a.ctx
 	if ctx == nil {
@@ -71,9 +71,9 @@ func (a *App) installKitSoftwareLocked() {
 		defer a.mu.Unlock()
 		a.kitSoftwareBusy = false
 		if err != nil {
-			a.settingsStatus = "Kit software: " + err.Error()
+			a.settingsStatus = "FES software: " + err.Error()
 		} else {
-			a.settingsStatus = "Kit software queued; the kit switches when idle"
+			a.settingsStatus = "FES software queued; your FES switches when idle"
 		}
 		a.status = a.settingsStatus
 		a.refreshSettingsUpdatesLocked(false)

@@ -212,9 +212,9 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 			return "—"
 		}
 		if n := len(a.settingsDraftTargets); n != 1 {
-			return fmt.Sprintf("%d kits", n)
+			return fmt.Sprintf("%d FES machines", n)
 		}
-		return "1 kit"
+		return "1 FES machine"
 	case settingsSectionUpdates:
 		return a.settingsUpdatesSectionSummaryLocked()
 	case settingsSectionStorage:
@@ -235,7 +235,7 @@ func (a *App) settingsHostRowsLocked() bool {
 }
 
 func (a *App) settingsFolderRowsLocked() []SettingsRow {
-	rows := []SettingsRow{{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · kit or host"}}
+	rows := []SettingsRow{{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer"}}
 	if !a.settingsHostRowsLocked() {
 		return rows
 	}
@@ -294,7 +294,7 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		SettingsRow{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked(), Description: settingsRowDescription("theme")},
 		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
 		SettingsRow{ID: "menu-sounds", Label: "Menu sounds", Value: menuSounds, Description: settingsRowDescription("menu-sounds")},
-		SettingsRow{ID: "surround", Label: "TV surround · kit HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
+		SettingsRow{ID: "surround", Label: "TV surround · HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
 		SettingsRow{ID: "pc-midi-synth", Label: "PC MIDI synth", Value: pcMidi, Description: settingsRowDescription("pc-midi-synth")},
 	)
 	if a.settingsHostRowsLocked() {
@@ -397,7 +397,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 				value = fallback + " (default)"
 			}
 		}
-		rows = append(rows, SettingsRow{ID: "kit-name", Label: "Kit name", Value: value})
+		rows = append(rows, SettingsRow{ID: "kit-name", Label: "FES name", Value: value})
 		if a.dev.supported {
 			value := "Off"
 			if a.dev.state.Enabled {
@@ -410,7 +410,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 		}
 	}
 	if a.kitID != "" {
-		rows = append(rows, SettingsRow{ID: "kit-id", Label: "Kit ID", Value: a.kitID})
+		rows = append(rows, SettingsRow{ID: "kit-id", Label: "FES ID", Value: a.kitID})
 	}
 	reset := "Erases settings, not your files"
 	if a.settingsConfirm == "factory-reset" {
@@ -484,7 +484,7 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
 	if a.kitSoftware != nil {
-		rows = append(rows, SettingsRow{ID: "kit-software", Label: "Kit software", Value: a.settingsKitSoftwareValueLocked()})
+		rows = append(rows, SettingsRow{ID: "kit-software", Label: "FES software", Value: a.settingsKitSoftwareValueLocked()})
 	}
 	if a.osImage != nil {
 		rows = append(rows, SettingsRow{ID: "os-image", Label: "System image", Value: a.settingsOSImageValueLocked()})

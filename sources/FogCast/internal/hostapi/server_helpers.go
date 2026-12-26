@@ -147,7 +147,7 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 	case protocol.CodeKitQuiet:
 		return "streams are paused for a performance test"
 	case protocol.CodeKitStarting:
-		return "streams wait until the kit's software has started"
+		return "streams wait until the FES software has started"
 	case protocol.CodeUnavailable:
 		return "configured software emulator core is unavailable"
 	case protocol.CodeUnsupportedSystem:
@@ -183,7 +183,7 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 	case protocol.CodeKitLeaseDenied:
 		return "kit lease is foreign; HID is fail-closed"
 	case protocol.CodeKitLeaseBusy:
-		return "Another session owns the kit; release it from that session before retrying."
+		return "Another session is using this FES; release it from that session before retrying."
 	case protocol.CodeVersionMismatch:
 		return "target API version is missing or unsupported; expected v1"
 	case protocol.CodeMiSTerUnavailable:

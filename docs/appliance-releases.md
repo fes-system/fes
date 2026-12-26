@@ -240,10 +240,11 @@ download, the image and every file on the card's boot volume. Raspberry Pi
 Imager and balenaEtcher write `.img.gz` files directly.
 
 It refuses an image that belongs to one card: an agent or launcher
-configuration, a target ID, SSH host keys, a FesOS identity or boot seed, a
-stored Ethernet address, a data partition, or a credential anywhere in the raw
-image, including deleted files. It reads the packed file back and compares it
-with the checked image. It uploads nothing.
+configuration, a target ID, developer mode settings, SSH host keys or
+authorized keys, a FesOS identity, token, boot seed or static network
+configuration, a stored Ethernet address, a data partition, or a credential
+anywhere in the raw image, including deleted files. It reads the packed file
+back and compares it with the checked image. It uploads nothing.
 
 The appliance layout `de10-nano-appliance-1g-v1` expands FAT partition 1 to 1 GiB
 and places the unchanged A2 boot partition immediately after it. FAT starts at

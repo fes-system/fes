@@ -57,7 +57,7 @@ func TestRemoveCoreEntryAPI(t *testing.T) {
 			if tc.name == "busy" && !strings.Contains(w.Body.String(), "Stop the active session") {
 				t.Fatalf("busy response is not actionable: %s", w.Body.String())
 			}
-			if tc.name == "offline" && !strings.Contains(w.Body.String(), "Connect the kits and retry") {
+			if tc.name == "offline" && !strings.Contains(w.Body.String(), "Connect them and retry") {
 				t.Fatalf("offline response is not actionable: %s", w.Body.String())
 			}
 		})

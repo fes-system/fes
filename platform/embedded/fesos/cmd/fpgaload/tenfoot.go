@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+	"github.com/fes-system/fes/platform/embedded/fesos/smbclient"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
@@ -113,6 +115,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var sshProv *sshd.Provisioning
 	var devMode storagepolicy.DevModeSettings
 	var wiredCfg *network.WiredConfig
+	var initialSMBCfg smbclient.ShareConfig
+	var initialSMBPresent bool
 	if err == nil && programVolume != nil {
 		var sshErr error
 		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
@@ -131,6 +135,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		} else if cfgSrc != "default" {
 			fmt.Printf("FES_NATIVE_NETWORK_CFG_LOADED src=%s mode=%s\n", cfgSrc, loadedCfg.Mode)
 			wiredCfg = &loadedCfg
+		}
+		var smbCfgErr error
+		initialSMBCfg, initialSMBPresent, smbCfgErr = smbclient.LoadConfig(programVolume)
+		if smbCfgErr != nil {
+			fmt.Printf("FES_NATIVE_SMB_WARN err=%q\n", smbCfgErr)
 		}
 	}
 	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
@@ -549,6 +558,17 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if programWritableVol != nil {
 		devCtrl = newProgramDevModeController(programWritableVol, programService, lease, devMode)
 	}
+	var smbMgr *smbclient.Manager
+	if iface != nil {
+		smbMgr = smbclient.NewManager(smbclient.Config{
+			DialTCP: iface.DialTCP,
+			Resolve: func(rCtx context.Context, host string) ([]netip.Addr, error) {
+				return iface.ResolveA(rCtx, host, network.DNSConfig{})
+			},
+			BeginBulkTransfer: programService.BeginBulkTransfer,
+		})
+		defer func() { _ = smbMgr.Close() }()
+	}
 	shellDeps := programShellDeps{
 		iface:          iface,
 		service:        programService,
@@ -564,6 +584,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,
 		devMode:        devCtrl,
+		smbClient:      smbMgr,
 	}
 	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
 	if devCtrl != nil {
@@ -673,10 +694,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	app.SetKitDefaultName(func() string {
 		if iface != nil {
 			if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
-				return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+				return fmt.Sprintf("FES %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
 			}
 		}
-		return "FES Kit"
+		return "FES"
 	})
 	uiHomeRoom = startup.Preferences.NativeHomeRoom()
 	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
@@ -873,6 +894,17 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		srv.SetMaintenance(buildProgramContentMaintenance(shellDeps, localVFS))
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHomeRoom, len(startup.Entries))
+	if smbMgr != nil && initialSMBPresent && initialSMBCfg.AutoMount {
+		go func(cfg smbclient.ShareConfig) {
+			mCtx, mCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer mCancel()
+			if st, mErr := smbMgr.Mount(mCtx, cfg); mErr != nil {
+				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=false share=%q err=%q\n", cfg.Share, mErr)
+			} else {
+				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=true share=%q ro=%t\n", st.Share, st.ReadOnly)
+			}
+		}(initialSMBCfg)
+	}
 	stopPrefsCheckpoint := func() {}
 	if store != nil && store.Shared() && startup.Preferences != nil {
 		prefsCtx, prefsCancel := context.WithCancel(context.Background())

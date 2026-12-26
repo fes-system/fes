@@ -137,8 +137,9 @@ In development, with no registered recipe and in no published catalog:
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
   one ARM program reads the buttons and pen state. The other receives the
-  sample through the simulated FIFO and draws it on both screens. Both CPUs
-  run in software. There is no board build yet.
+  sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
+  [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
+  with both instruction profiles under simulation. There is no DS board build yet.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their

@@ -234,6 +234,7 @@ to J8G ([DE25 kit HIL](de25-kit-hil.md)).
 | You want to… | Read |
 | --- | --- |
 | Architecture and OS-contract gate | [DE25 embedded OS](design/de25-embedded-os.md) |
+| Contract 5 OS-conformance verification (`score.contract5`) | [de25-dualboot.md](de25-dualboot.md) (`scripts/powerboat/verify_fesos_2b.py`) |
 | Dual-boot selector and `BOOT.CFG` | [de25-dualboot.md](de25-dualboot.md) |
 | Stage and assemble the SD launcher | [launcher.md](../platform/embedded/nano/launcher.md) |
 | HDMI+PR personas and CPU-HDMI | [DE25 PR-shell personas](de25-pr-shell-personas.md) |

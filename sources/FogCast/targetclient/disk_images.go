@@ -18,7 +18,7 @@ const (
 // answers: its mux has no such route.
 func diskImagesUnsupported() error {
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
-		Message: "the kit's software predates hard-disk images; install a newer kit bundle"}
+		Message: "the FES software predates hard-disk images; update the FES software"}
 }
 
 // DiskImage reports whether the kit holds a staged hard-disk image.

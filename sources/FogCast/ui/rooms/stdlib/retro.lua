@@ -312,6 +312,8 @@ function M.wrap(g, str, width, face, max_lines)
         lines[#lines + 1] = M.fit(g, cur, width, face)
         cur = ""
       end
+      -- One line too many already shows that the text is cut.
+      if max_lines and #lines > max_lines then break end
     end
   end
   if cur ~= "" then
