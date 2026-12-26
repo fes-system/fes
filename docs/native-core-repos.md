@@ -113,9 +113,13 @@ commit without them gives back the same `sources/misteross` tree.
 Families share parts through fes, never through each other's repositories
 (Deano, 2026-12-25).
 
-- A part with one user stays in that family. When a second family needs it, it
-  moves to `cores/fes-common/rtl/<part>`, with its tests in
-  `cores/fes-common/sim/<part>`, and the first family deletes its copy.
+- A new general-purpose CPU or other standard chip, one that shipped in several
+  machines, starts in `cores/fes-common/rtl/<part>`, with its tests in
+  `cores/fes-common/sim/<part>`. It does not wait for a second user (Deano,
+  2026-12-26).
+- A part made for one machine, such as a custom chip, stays in that family. If a
+  second family needs it, it moves to those two folders and the first family
+  deletes its copy.
 - A shared chip keeps the pins and the behaviour of the real part. Clock
   enables, address decoding and board timing go in a small wrapper in each
   core. A part is not forked for one machine.
