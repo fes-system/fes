@@ -119,6 +119,8 @@ random 0x3111 --sync --burst --ports --inhibit --seed 21
 random 0x3313 --sync --burst --waits --irq --dma --ports --slow-enable --inhibit --seed 31
 random 0x2101 --sync --waits --irq --dma --seed 26
 random 0x3111 --sync --burst --waits --irq --seed 10
+random 0x3111 --sync --waits --ports --retry --seed 12
+mmu 0 --retry --sync --waits --ports --seed 5
 mmu 0 --seed 1
 mmu 0 --steady --seed 2
 mmu 0 --sync --burst --ports --waits --dma --slow-enable --seed 3

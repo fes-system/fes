@@ -18,7 +18,7 @@
 // words, some of them with a bus error; --steady does both every time and without errors, and tells the program so with
 // a 1 at FFFFA4. A write to FFFFA0 sets the CDIS pin. --inhibit keeps some of the memory out of the caches.
 // For the 68030: --mmu HANDLER runs the program behind random translation tables, with paging.S as the
-// bus error handler. It needs --cacr. mmu_model.h explains it.
+// bus error handler. It needs --cacr. mmu_model.h explains it. --retry ends some cycles with BERR and HALT.
 // Along the way the bench checks the bus protocol.
 #include CPU_HEADER
 #include "verilated.h"
@@ -36,6 +36,7 @@ static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE =
 static std::vector<uint8_t> mem(2 * SIZE);                // the second half holds translation tables
 
 int main(int argc, char** argv) {
+    bool retry = false; int halted = 0;                       // HALT goes on this long after such a cycle
     bool steady = false, sync = false, burst = false, inhibit = false;
     uint32_t cacr = 0, ac[2] = {};
     bool ports = false, waits = false, irq = false, slow = false, dma = false;
@@ -57,6 +58,7 @@ int main(int argc, char** argv) {
         else if (a == "--cacr") cacr = strtoul(argv[++i], nullptr, 0);
         else if (a == "--ac") { ac[0] = strtoul(argv[++i], nullptr, 0); ac[1] = strtoul(argv[++i], nullptr, 0); }
         else if (a == "--faults") faults = argv[++i];
+        else if (a == "--retry") retry = true;
         else if (a == "--mmu") paging = argv[++i];
         else if (a == "--slow-enable") slow = true;
         else if (a == "--seed") seed = strtoull(argv[++i], nullptr, 0);
@@ -174,6 +176,7 @@ int main(int argc, char** argv) {
         if (d.as_n && !prev_as) {                             // it ended: do the write
             if (active) fail("the cycle ended without an answer");
             d.dsack_n = 3; d.avec_n = d.berr_n = 1;
+            if (!d.halt_in_n) halted = 1 + rnd(4);
 #ifdef M68030
             if (synced && more) fail("a burst ended early");
             if (steady && synced && !waits && !fixed_wait && low != beat + 1) fail("a synchronous cycle of the wrong length");
@@ -208,6 +211,7 @@ int main(int argc, char** argv) {
         if (active && prev_as && !d.as_n) synced = sync && port == 0 && d.fc != 7 && (steady || rnd(4) != 0);
         with_sterm = synced;
 #endif
+        if (halted && p && --halted == 0) d.halt_in_n = 1;
         prev_as = d.as_n;
         if (active && !d.as_n && (d.rw || !d.ds_n || with_sterm)) {
             if (wait > 0) { if (p) wait--; }
@@ -222,6 +226,7 @@ int main(int argc, char** argv) {
                     late = 0;
                     d.avec_n = 0; d.ipl_n = 7;
                 } else if (d.fc == 7 || (!walk && (a >> 16) == 0xE0)) { d.berr_n = 0; synced = false; }
+                else if (retry && rnd(16) == 0) { d.berr_n = d.halt_in_n = 0; synced = false; }
                 else if (!faults.empty() && a < 0xA00000 &&
                          (d.fc <= 2 ? rnd(40) == 0 : leaving && d.fc == 5 && d.rw && !in_buffer(a) && rnd(400) == 0)) {
                     leaving = false; where[faulted++ % 8] = a;

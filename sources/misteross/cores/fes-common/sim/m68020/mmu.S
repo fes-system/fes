@@ -112,6 +112,8 @@ c2: pmove   %crp,8(%a0)
     want    0x7FFF0000,8(%a0)
     want    0x11223340,12(%a0)
     faults  1
+    ptestr  #1,(%a0),#7                 | but there is nothing to search
+    status  0x0400
     move.l  #0x00C86000,(%a0)           | without E nothing is checked
     pmove   (%a0),%tc
     faults  0
@@ -275,10 +277,10 @@ back:
     faults  0
     tst.l   0x402000
     faults  1
+    tst.l   0x441000                    | the first use of this descriptor
+    faults  1
     want    2,0x442000
     faults  0
-    tst.l   0x441000
-    faults  1
     lea     0x441000,%a1
     ptestr  #5,(%a1),#7
     status  0x4401,0xEC47
