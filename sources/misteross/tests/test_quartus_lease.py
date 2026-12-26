@@ -3446,6 +3446,133 @@ class JobsTests(unittest.TestCase):
                              self.jobs.OTHER_HOST_EXIT)
         self.assertEqual(dispatch.call_count, 1)
 
+    def _run_three_host_yield_fallback(self, *, probes, allow_burst=False,
+                                        needs_toolchain=None, needs_vendor=None,
+                                        extra_patches=()):
+        seen_allow_yield = []
+
+        def fake_script(*, host, allow_yield=False, **kwargs):
+            seen_allow_yield.append((host, allow_yield))
+            return "script", f"/fake/{host}"
+
+        def process(code):
+            child = mock.Mock()
+            child.poll.return_value = code
+            child.returncode = code
+            return child
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(
+                self.jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")))
+            stack.enter_context(mock.patch.object(
+                self.jobs, "probe", side_effect=lambda host, _ed, timeout=60: dict(probes[host])))
+            stack.enter_context(mock.patch.object(self.jobs, "resolve_pushed", return_value="a" * 40))
+            stack.enter_context(mock.patch.object(
+                self.jobs.subprocess, "check_output", return_value="https://example.invalid/repo"))
+            stack.enter_context(mock.patch.object(self.jobs, "remote_script", side_effect=fake_script))
+            stack.enter_context(mock.patch.object(self.jobs, "local_host", return_value="none"))
+            notified = stack.enter_context(mock.patch.object(self.jobs, "notify"))
+            dispatch = stack.enter_context(mock.patch.object(
+                self.jobs, "_dispatch",
+                side_effect=[process(self.jobs.OTHER_HOST_EXIT),
+                             process(self.jobs.OTHER_HOST_EXIT),
+                             process(0)]))
+            for ctx in extra_patches:
+                stack.enter_context(ctx)
+            code = self.jobs.remote("lite", "auto", "HEAD", "", ["true"],
+                                    allow_burst=allow_burst, needs_toolchain=needs_toolchain,
+                                    needs_vendor=needs_vendor)
+        return code, seen_allow_yield, dispatch, notified
+
+    def test_remote_yield_falls_back_to_stay_when_remaining_local_host_is_offline(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                 "available_kib": 40 * gib},
+            "fes-hetzner": {"host": "fes-hetzner", "error": "ssh: connect failed"},
+        }
+        code, seen_allow_yield, dispatch, notified = self._run_three_host_yield_fallback(probes=probes)
+        self.assertEqual(code, 0)
+        self.assertEqual(dispatch.call_count, 3)
+        self.assertEqual(seen_allow_yield, [
+            ("powerboat", True),
+            ("chip-30x0-ai-dev", True),
+            ("powerboat", False),
+        ])
+        self.assertNotIn(255, [call.args[0]["exit"] for call in notified.call_args_list])
+
+    def test_remote_yield_falls_back_to_stay_when_remaining_local_host_is_ineligible(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                 "available_kib": 40 * gib},
+            "fes-hetzner": {"host": "fes-hetzner", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+        }
+        with self.subTest("missing_toolchain"):
+            code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                probes=probes,
+                needs_toolchain="pc386",
+                extra_patches=(mock.patch.object(
+                    self.jobs, "host_has_pc386_toolchain",
+                    side_effect=lambda host, *a, **k: (host != "fes-hetzner", "missing")),),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(dispatch.call_count, 3)
+            self.assertEqual(seen_allow_yield, [
+                ("powerboat", True),
+                ("chip-30x0-ai-dev", True),
+                ("powerboat", False),
+            ])
+        with self.subTest("missing_vendor"):
+            code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                probes=probes,
+                needs_vendor="de25",
+                extra_patches=(mock.patch.object(
+                    self.jobs, "burst_has_de25_vendor",
+                    side_effect=lambda host, timeout=30: (host != "fes-hetzner", "archive is unavailable locally")),),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(dispatch.call_count, 3)
+            self.assertEqual(seen_allow_yield, [
+                ("powerboat", True),
+                ("chip-30x0-ai-dev", True),
+                ("powerboat", False),
+            ])
+
+    def test_remote_yield_with_allow_burst_does_not_wake_burst_when_remaining_local_is_offline(self):
+        gib = 1024 ** 2
+        for case, hetzner in (
+            ("offline", {"host": "fes-hetzner", "error": "ssh: connect failed"}),
+            ("busy", {"host": "fes-hetzner", "home": "/fake", "free": 0, "available_kib": 40 * gib}),
+        ):
+            probes = {
+                "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+                "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                     "available_kib": 40 * gib},
+                "fes-hetzner": hetzner,
+                "fes-gcp-burst": {"host": "fes-gcp-burst", "home": "/fake", "free": 1,
+                                  "available_kib": 54 * gib},
+            }
+            with self.subTest(case), \
+                    mock.patch.object(self.jobs, "_wake_burst_host", return_value=True) as woke:
+                code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                    probes=probes,
+                    allow_burst=True,
+                    extra_patches=(
+                        mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)),
+                    ),
+                )
+                woke.assert_not_called()
+                self.assertEqual(code, 0)
+                self.assertEqual(dispatch.call_count, 3)
+                self.assertEqual(seen_allow_yield, [
+                    ("powerboat", True),
+                    ("chip-30x0-ai-dev", True),
+                    ("powerboat", False),
+                ])
+
     def test_a_live_dispatch_claim_counts_as_a_used_slot_and_reserved_memory(self):
         claims = Path(self.jobs.DISPATCH_CLAIMS)
         claims.mkdir()

@@ -2887,7 +2887,8 @@ def url_has_credentials(url: str) -> bool:
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
                  commit: str, *, allow_burst: bool = False, needs_vendor: str | None = None,
-                 needs_toolchain: str | None = None, exclude: frozenset[str] = frozenset()):
+                 needs_toolchain: str | None = None, exclude: frozenset[str] = frozenset(),
+                 notify_on_error: bool = True, wait_if_not_ready: bool = True):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
     host = asked
@@ -2988,12 +2989,15 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
                   file=sys.stderr, flush=True)
-            notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
-                    "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "remote-failed",
-                    "exit": 255, "error": "; ".join(p["error"] for p in probes)})
+            if notify_on_error:
+                notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
+                        "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "remote-failed",
+                        "exit": 255, "error": "; ".join(p["error"] for p in probes)})
             return 255
         if ready:
             break
+        if not wait_if_not_ready:
+            return OTHER_HOST_EXIT
         if time.monotonic() >= deadline:
             print(f"quartus_jobs: time cap reached waiting for a build host; "
                   "nothing was started", file=sys.stderr, flush=True)
@@ -3077,6 +3081,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
            cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = False,
            needs_vendor: str | None = None, needs_toolchain: str | None = None,
            fetch: Path | None = None, _excluded: frozenset[str] = frozenset(),
+           _yield_excluded: frozenset[str] = frozenset(),
            _allow_yield: bool = True) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
@@ -3102,8 +3107,11 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     choosing = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
         requirement = resolve_vendor_need(needs_vendor, command)
-        selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst,
-                                needs_vendor=requirement, needs_toolchain=needs_toolchain, exclude=_excluded)
+        selected = _select_host(edition, asked, deadline, label, command, commit,
+                                allow_burst=False if _yield_excluded else allow_burst,
+                                needs_vendor=requirement, needs_toolchain=needs_toolchain,
+                                exclude=_excluded, notify_on_error=not _yield_excluded,
+                                wait_if_not_ready=not _yield_excluded)
     except Cancelled as cancelled:
         notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
                 "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "cancelled",
@@ -3113,6 +3121,20 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
         for sig, handler in choosing.items():
             signal.signal(sig, handler)
     if isinstance(selected, int):
+        if _yield_excluded and selected in (255, 75, 2, OTHER_HOST_EXIT):
+            remaining_minutes = (deadline - time.monotonic()) / 60
+            if remaining_minutes > 0:
+                print("quartus_jobs: no eligible local host remains after yield; "
+                      "staying on the next pick.", file=sys.stderr, flush=True)
+                refused = _excluded - _yield_excluded
+                return remote(edition, "auto", revision, label, command, remaining_minutes,
+                              allow_burst=allow_burst, needs_vendor=needs_vendor,
+                              needs_toolchain=needs_toolchain, fetch=fetch,
+                              _excluded=frozenset(refused), _allow_yield=False)
+            notify({"host": None, "edition": edition, "label": label, "command": command,
+                    "commit": commit, "finished_utc": datetime.now(timezone.utc).isoformat(),
+                    "status": "capped", "exit": 124})
+            return 124
         return selected
     host, probes = selected
     chosen = next(p for p in probes if p["host"] == host)
@@ -3145,7 +3167,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
             return remote(edition, retry_host, revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
                           needs_toolchain=needs_toolchain, fetch=fetch, _excluded=_excluded,
-                          _allow_yield=_allow_yield)
+                          _yield_excluded=_yield_excluded, _allow_yield=_allow_yield)
     # Named-host jobs stay on that host. Auto jobs may yield when the
     # checked-out run understands --allow-yield.
     want_yield = bool(_allow_yield and asked == "auto")
@@ -3218,14 +3240,21 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     if (code == 75 and asked == "auto" and resolve_toolchain_need(needs_toolchain)
             and remote_capability_refusal(host, run_dir)):
         excluded = _excluded | {host}
-        retry_hosts = (set(HOSTS) if allow_burst else set(LOCAL_HOSTS)) - excluded
+        retry_hosts = (set(HOSTS) if (allow_burst and not _yield_excluded) else set(LOCAL_HOSTS)) - excluded
         if remaining_minutes > 0 and retry_hosts:
             return remote(edition, "auto", revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
                           needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(excluded),
-                          _allow_yield=_allow_yield)
-    if code == OTHER_HOST_EXIT and asked == "auto" and not cancelled:
+                          _yield_excluded=_yield_excluded, _allow_yield=_allow_yield)
+        if remaining_minutes > 0 and _yield_excluded:
+            refused = excluded - _yield_excluded
+            return remote(edition, "auto", revision, label, command, remaining_minutes,
+                          allow_burst=allow_burst, needs_vendor=needs_vendor,
+                          needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(refused),
+                          _allow_yield=False)
+    if code == OTHER_HOST_EXIT and asked == "auto" and not cancelled and _allow_yield:
         excluded = _excluded | {host}
+        yield_excluded = _yield_excluded | {host}
         local_left = set(LOCAL_HOSTS) - excluded
         print(f"quartus_jobs: {host} yielded; another local host is ready. Re-picking.",
               file=sys.stderr, flush=True)
@@ -3233,13 +3262,14 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
             return remote(edition, "auto", revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
                           needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(excluded),
-                          _allow_yield=_allow_yield)
+                          _yield_excluded=frozenset(yield_excluded), _allow_yield=_allow_yield)
         if remaining_minutes > 0:
-            # Every local host yielded once: stay on the next pick so two
-            # hosts cannot bounce the job between them.
+            # Every eligible local host yielded once: stay on the next pick so
+            # two hosts cannot bounce the job between them.
+            refused = excluded - yield_excluded
             return remote(edition, "auto", revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
-                          needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(),
+                          needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(refused),
                           _allow_yield=False)
     return code
 
