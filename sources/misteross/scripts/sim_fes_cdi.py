@@ -9,6 +9,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.verilator_waivers import lint_config  # noqa: E402
+
 RTL = ROOT / 'cores/fes-cdi/rtl'
 SIM = ROOT / 'cores/fes-cdi/sim'
 M68070 = ROOT / 'cores/fes-common/rtl/m68070'
@@ -71,9 +74,7 @@ FMV = tuple(RTL / f for f in ('cdi_490.sv', 'cdi_fmv_memory.sv', 'cdi_fmv_board.
 
 
 def core_build(verilator, output, player=False):
-    sys.path.insert(0, str(ROOT))
     import scripts.sim_fes_sdram as sdram
-    from scripts.verilator_waivers import lint_config
     parts, boards = sdram.load_parts()
     capture = ((2 * 3 - 1) * CORE_CLK_PS // 2 + CORE_READ_SAMPLE_PS) % CORE_CLK_PS   # as fes_sdram_de25 has it
     spec = sdram.case('cdi-core', 'de25-board', 'de25-board', CORE_CLK_PS, de25_phy=1,
@@ -115,7 +116,7 @@ def main(argv=None):
         top, rtl, bench = BENCHES[case]
         print('CD-i ' + case + ' bench:', flush=True)
         subprocess.run([
-            args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall',
+            args.verilator, *lint_config(args.verilator), '--cc', '--exe', '--build', '-j', '2', '-Wall',
             '--top-module', top, '--Mdir', str(output),
             *(f'-G{k}={v}' for k, v in PARAMS.get(case, {}).items()), *INCLUDES.get(case, ()),
             *(str(path) for path in rtl), str(SIM / bench), *(str(path) for path in LINKED.get(case, ())),
