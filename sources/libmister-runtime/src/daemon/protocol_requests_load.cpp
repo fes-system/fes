@@ -195,8 +195,8 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 	if (machine) {
 		const auto* settings = Find(root, "machine");
 		const char* const keys[] = {"preset", "frequency", "code_profile", "turbo",
-			"sb_base", "sb_irq", "sb_dma"};
-		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 7, &error))
+			"sb_base", "sb_irq", "sb_dma", "gameport"};
+		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 8, &error))
 			return Invalid("invalid pc386 machine settings");
 		std::uint16_t* destinations[] = {&parsed->settings.machine.preset,
 			&parsed->settings.machine.frequency, &parsed->settings.machine.code_profile,
@@ -207,6 +207,12 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 			if (!BoundedInteger(value, 0, 0xffff))
 				return Invalid("invalid pc386 machine settings");
 			*destinations[i] = static_cast<std::uint16_t>(value->integer_value);
+		}
+		const auto* gameport = Find(*settings, "gameport");
+		if (gameport != nullptr) {
+			if (!BoundedInteger(gameport, 0, 0xffff))
+				return Invalid("invalid pc386 machine settings");
+			parsed->settings.machine.gameport = static_cast<std::uint16_t>(gameport->integer_value);
 		}
 		parsed->settings.pc386 = true;
 	} else if (pcxt_machine) {

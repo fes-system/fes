@@ -1,8 +1,7 @@
 # Core status
 
 This is the current described-core matrix. It is taken from
-`config/core-recipes.toml`, the Spectrum family file
-`sources/misteross/cores/fes-spectrum/fes/core.toml`,
+`config/core-recipes.toml`,
 `profiles/native-integration-dev.toml`, and the misteross producers that emit
 format-2 manifests, except ZX81, SMS, SG-1000, Apple II, C64, Spectrum and
 Atari ST format-3 manifests, and Coleco format-4 manifests with sealed ROM
@@ -56,7 +55,7 @@ out.
 
 The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes, including the DE25 `fes.spectrum` Quartus Pro recipe, are read from `sources/misteross/cores/fes-spectrum/fes/core.toml`. Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
 SMS and SG-1000 retain development recipes but are outside the first-party
 catalog. Spectrum and Atari ST have sealed packages for independent installation.
 `config/cores.toml` currently pins the MiSTer ports `mister.template`,
@@ -679,10 +678,9 @@ now sit beside them:
   GBA for DE25-Nano. The porter procedure is [MiSTer ports](mister-ports.md).
   Runtime and FogCast also launch PSX discs on the DE25 MiSTer shell.
 - **Native family repositories.** [ADR 0013](adr/0013-native-cores-in-family-repositories.md)
-  moves each family to `fes-system/fes-<family>`. Spectrum already reads
-  recipes, simulations and its HDMI+PR persona from
-  `sources/misteross/cores/fes-spectrum/fes/core.toml`. No family repository
-  is pinned in `config/cores.toml` yet. See
+  moves each family to `fes-system/fes-<family>`. The Spectrum's recipes,
+  simulations and HDMI+PR persona now live in
+  [fes-spectrum](https://github.com/fes-system/fes-spectrum). See
   [native core repositories](native-core-repos.md).
 
 DE25 HDMI+PR personas currently include idle/MENU, ZX81, 486SX/`fes.pc386`,
