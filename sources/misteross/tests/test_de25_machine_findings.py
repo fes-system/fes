@@ -979,6 +979,41 @@ class MachineFindingsTests(unittest.TestCase):
             with self.subTest(basis), self.assertRaisesRegex(mf.BuildError, basis + ' constraint not in the compiled SDC'):
                 mf.review(report({'CDC-50001': (CDC, base)}), sdc_text().replace(line + '\n', ''), TABLE.BASES)
 
+    def test_cdi_admits_the_window_base_and_not_the_fault_record(self):
+        table = mf.bases('fes.cdi')
+        sdc = (ROOT / 'boards/de25nano/cdi/cdi-clocks.sdc').read_text()
+        self.assertEqual(table.WINDOW_BASE, TABLE.WINDOW_BASE)
+        w = S.replace('system|', '') + 'window_control|'
+        # The rows of 27f86ab3b's fit, verbatim.
+        base = [[w + f'base_lo[{i}]', w + f'base_machine[{i}]', TABLE.SYS, MACHINE, 'Asynchronous transfer', '']
+                for i in (16, 22)]
+        underflow = [S.replace('system|', '') + 'display|memory|frame_underflow_pix',
+                     S.replace('system|', '') + 'display|memory|frame_underflow_cap',
+                     PIXEL, TABLE.SYS, 'Asynchronous transfer', '']
+
+        def groups(rows):
+            [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
+            return {group['name']: group['rows'] for group in entry['groups']}
+
+        self.assertEqual(groups([underflow])['window-base'], 0)
+        self.assertEqual(groups([underflow] + base)['window-base'], 2)
+        unreviewed = {
+            'the fault record': [w + 'fault_launch[0]', w + 'machine_fault[0]', MACHINE, TABLE.SYS],
+            'the base in reverse': [w + 'base_lo[16]', w + 'base_machine[16]', MACHINE, TABLE.SYS],
+            'the base from the pixel clock': [w + 'base_lo[16]', w + 'base_machine[16]', PIXEL, MACHINE],
+            'the base into another sink': [w + 'base_lo[3]', S.replace('system|', '') + 'arbiter|w_address[3]',
+                                           TABLE.SYS, MACHINE],
+            'a copy outside the SDC bundle': [w + 'base_lo[16]~_Duplicate', w + 'base_machine[16]',
+                                              TABLE.SYS, MACHINE],
+        }
+        for label, row in unreviewed.items():
+            with self.subTest(label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                groups(base + [row + ['Asynchronous transfer', '']])
+        for line in table.WINDOW_BASE_SDC:
+            with self.subTest(line), self.assertRaisesRegex(
+                    mf.BuildError, 'window-base constraint not in the compiled SDC'):
+                mf.review(report({'CDC-50001': (CDC, base)}), sdc.replace(line + '\n', ''), table.BASES)
+
     def test_every_crossing_basis_admits_only_registers_its_sdc_collects(self):
         # A row a crossing basis admits must be a launch and a capture of one SDC entry the basis quotes,
         # so nothing the SDC leaves unbounded is approved. The entries come from pc386-clocks.sdc itself

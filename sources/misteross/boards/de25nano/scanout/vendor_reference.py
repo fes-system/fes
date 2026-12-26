@@ -123,7 +123,7 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
                                                'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5',
-                                               'fes.ramtest', 'fes.core-pilot') or
+                                               'fes.ramtest', 'fes.core-pilot', 'fes.cdi') or
                              # Every MiSTer port shares the DE25 MiSTer shell's board (ADR 0011).
                              re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None or
                              # So does every native family's computer; fes doesn't list those it doesn't hold.

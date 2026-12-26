@@ -3244,6 +3244,60 @@
           }
         }
       ]
+    },
+    "fes.cdi": {
+      "note": "The disc is the operator's copy (local:, FES_DE25_LOCAL_MEDIA); no disc goes in the repository. It goes in live, as the runtime puts a disc in without the tray, and the player starts it by itself.",
+      "steps": [
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "disc_imported",
+          "cli": [
+            "core-cd-install",
+            "local:cdi-disc.cue"
+          ],
+          "bind": {
+            "disc": "media_id"
+          }
+        },
+        {
+          "name": "disc_starts",
+          "covers": [
+            "fes.media.atapi-cd"
+          ],
+          "cli": [
+            "insert-cd",
+            "{game}",
+            "{disc}"
+          ],
+          "settle": 30,
+          "expect": {
+            "units": true,
+            "change": 0.0001
+          }
+        },
+        {
+          "name": "disc_plays_sound",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.0001,
+            "audio": {
+              "min_rms": 300
+            }
+          }
+        }
+      ]
     }
   }
 }
