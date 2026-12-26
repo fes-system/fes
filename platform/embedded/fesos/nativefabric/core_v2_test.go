@@ -42,6 +42,7 @@ type fakeCoreV2Endpoint struct {
 	media0Committed bool
 
 	mediaState     [cg.FesCoreMediaUnitCount]uint16
+	unit0Writable  bool
 	mediaTotal     [cg.FesCoreMediaUnitCount]uint32
 	mediaWantCRC   [cg.FesCoreMediaUnitCount]uint32
 	mediaChunkOff  [cg.FesCoreMediaUnitCount]uint32
@@ -65,6 +66,11 @@ type fakeCoreV2Endpoint struct {
 	persistWords []uint16
 	persistTag   uint16
 	overlayState uint16
+	snapBytes    [cg.FesCoreMediaUnitCount][]byte
+	snapFlags    [cg.FesCoreMediaUnitCount]uint16
+	snapOff      uint32
+	snapLen      uint32
+	snapUnit     uint32
 }
 
 func (f *fakeCoreV2Endpoint) Read32(offset uint32) (uint32, error) {
@@ -215,7 +221,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 				}
 				resp = f.mediaState[unit]
 			case cg.FesCoreMediaInfoFlagsField:
-				if unit == 0 {
+				if unit == 0 && !f.unit0Writable {
 					resp = uint16(cg.FesCoreMediaFlagRomLoadOnlyMask)
 				} else {
 					resp = uint16(cg.FesCoreMediaFlagHotSwapMask | cg.FesCoreMediaFlagWritableMask)
@@ -277,9 +283,49 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			f.mediaData[idx] = nil
 		}
 	case cg.FesCoreOpcodeMediaSnapshotInfo:
-		resp = 0
+		u := idx / cg.FesCoreMediaSnapshotInfoStride
+		fnum := idx % cg.FesCoreMediaSnapshotInfoStride
+		if u < cg.FesCoreMediaUnitCount && len(f.snapBytes[u]) > 0 {
+			sz := uint32(len(f.snapBytes[u]))
+			vals := [8]uint16{f.snapFlags[u], 1, 1, 0, uint16(sz), uint16(sz >> 16), uint16(cg.FesCoreMediaChunkMaxBytes), 1}
+			resp = vals[fnum]
+		} else {
+			resp = 0
+		}
 	case cg.FesCoreOpcodeMediaSnapshotControl:
-		resp = 0
+		if idx < cg.FesCoreMediaUnitCount {
+			switch uint32(arg) {
+			case cg.FesCoreMediaSnapshotFreeze:
+				f.snapFlags[idx] |= uint16(cg.FesComputerMediaSnapshotFrozenMask)
+			case cg.FesCoreMediaSnapshotResume:
+				f.snapFlags[idx] &^= uint16(cg.FesComputerMediaSnapshotFrozenMask)
+			case cg.FesCoreMediaSnapshotSaved:
+				f.snapFlags[idx] &^= uint16(cg.FesComputerMediaSnapshotDirtyMask)
+			}
+		}
+	case cg.FesCoreOpcodeMediaSnapshotChunk:
+		u := idx / cg.FesCoreMediaHeaderStride
+		w := idx % cg.FesCoreMediaHeaderStride
+		if u < cg.FesCoreMediaUnitCount {
+			if w == 0 {
+				f.snapOff = uint32(arg)
+			} else if w == 1 {
+				f.snapOff |= uint32(arg) << 16
+			} else if w == 2 {
+				f.snapLen = uint32(arg)
+				f.snapUnit = u
+			}
+		}
+	case cg.FesCoreOpcodeMediaSnapshotData:
+		u := f.snapUnit
+		off := int(f.snapOff) + int(idx)*2
+		if u < cg.FesCoreMediaUnitCount && off < len(f.snapBytes[u]) {
+			if int(f.snapLen)-int(idx)*2 == 1 {
+				resp = uint16(f.snapBytes[u][off])
+			} else if off+1 < len(f.snapBytes[u]) {
+				resp = uint16(f.snapBytes[u][off]) | uint16(f.snapBytes[u][off+1])<<8
+			}
+		}
 	case cg.FesCoreOpcodeBlitControl, cg.FesCoreOpcodeHostAudio:
 		resp = 0
 	}
@@ -376,7 +422,8 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	loader.boot.cpu = cpu
 	r.f.s.state.loader = loader
 
-	sharedStore, _ := newLibraryTestStore(t, r, make(fstest.MapFS))
+	mapFS := make(fstest.MapFS)
+	sharedStore, _ := newLibraryTestStore(t, r, mapFS)
 	r.f.s.state.store = sharedStore
 
 	nic, controller := newProgramNetwork(t)
@@ -765,8 +812,14 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 			{ID: cg.FesCoreInterfaceInputGamepadID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfaceInputKeyboardID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfaceInputPointerID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceStorageRemovableID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfacePersistStateID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfaceRtcWallClockID, Major: 1, Minor: 0, Required: true},
+		},
+		Media: &corepackage.MediaDeclaration{
+			Slots: []corepackage.MediaSlotDescriptor{
+				{ID: "disk0", Kind: "disk", Transport: "removable", TargetIndex: 0, HotSwap: true, Writable: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".dsk"}},
+			},
 		},
 		Build: corepackage.Build{
 			ID:           buildHex,
@@ -786,8 +839,9 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 		gpi:          cg.FesCoreSignature,
 		kbdMode:      3,
 		persistWords: []uint16{0x1111, 0x2222},
-		persistTag:   0x7777,
-		overlayState: 8,
+		persistTag:    0x7777,
+		overlayState:  8,
+		unit0Writable: true,
 	}
 	cpu := &coreV2CPU{
 		reloadCPU: r.f.cpu,
@@ -798,7 +852,8 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 	r.f.s.state.loader = loader
 	r.f.s.state.wallClockNow = func() time.Time { return time.Date(2026, time.December, 26, 6, 15, 0, 0, time.UTC) }
 
-	sharedStore, _ := newLibraryTestStore(t, r, make(fstest.MapFS))
+	mapFS := make(fstest.MapFS)
+	sharedStore, _ := newLibraryTestStore(t, r, mapFS)
 	r.f.s.state.store = sharedStore
 	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
 	if err != nil {
@@ -840,23 +895,62 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 	if ep.analog[0] != uint16(int16(40)*256) || ep.analog[1] != uint16(wantY) {
 		t.Fatalf("unexpected analog axes: %#x %#x", ep.analog[0], ep.analog[1])
 	}
-	// Mutate persist words and return: should capture and save to store.
+	// Mutate persist words and mark writable removable unit 0 dirty, then return.
+	baseDisk := bytes.Repeat([]byte{0x42, 0x41, 0x53, 0x45}, 256)
+	dirtyDisk := bytes.Repeat([]byte{0x53, 0x41, 0x56, 0x45}, 256)
+	if err := r.f.s.SwapMedia(ctx, sess, 0, "", baseDisk); err != nil {
+		t.Fatalf("SwapMedia(baseDisk): %v", err)
+	}
+	ep.snapBytes[0] = dirtyDisk
+	ep.snapFlags[0] = uint16(cg.FesComputerMediaSnapshotReadyMask | cg.FesComputerMediaSnapshotDirtyMask)
 	ep.persistWords[0], ep.persistWords[1] = 0xabcd, 0xef01
 	if _, err := r.f.s.Return(ctx, sess); err != nil {
 		t.Fatalf("Return(prim HID): %v", err)
 	}
-	// Relaunch with mode 2 (event queue): should restore saved persist words and route key events.
+	// Relaunch a rebuilt package (different PackageID, same CoreID & layout) with mode 2 and baseDisk:
+	// both persisted state words and saved removable media must restore automatically.
+	desc2 := desc
+	desc2.Core.Version = "1.0.1"
+	const buildHex2 = "1234567890abcdef1234567890abcdef"
+	buildBytes2, _ := hex.DecodeString(buildHex2)
+	copy(ep.build[:], buildBytes2)
+	desc2.Build.ID = buildHex2
+	payload2 := bytes.Repeat([]byte{0x44, 0xbb}, 256)
+	desc2.Payload = corepackage.Payload{File: "core.rbf", Size: int64(len(payload2)), SHA256: fmtSum256(payload2)}
+	fcoreBytes2, _, err := corepackage.BuildFormat6Archive(desc2, payload2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive2, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes2)), bytes.NewReader(fcoreBytes2))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ep.persistWords[0], ep.persistWords[1] = 0, 0
 	ep.kbdMode = 2
+	ep.snapBytes[0] = nil
+	ep.snapFlags[0] = 0
+	ep.mediaData[0] = nil
+	ep.mediaCommitted[0] = false
 	r.f.s.state.viewMu.Lock()
 	gen = r.f.s.state.view.Generation
 	r.f.s.state.viewMu.Unlock()
-	sess2, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{Archive: archive}, LibraryLaunchOptions{Persistent: true})
+	sess2, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{Archive: archive2, Tape: baseDisk}, LibraryLaunchOptions{Persistent: true})
 	if err != nil {
-		t.Fatalf("LaunchUploadedWithOptions(prim events): %v", err)
+		t.Fatalf("LaunchUploadedWithOptions(prim events rebuilt pkg): %v", err)
 	}
 	if ep.persistWords[0] != 0xabcd || ep.persistWords[1] != 0xef01 {
-		t.Fatalf("expected persisted words restored on relaunch, got %x", ep.persistWords)
+		t.Fatalf("expected persisted words restored across PackageID rebuild, got %x", ep.persistWords)
+	}
+	if !bytes.Equal(ep.mediaData[0], dirtyDisk) {
+		t.Fatalf("expected saved removable media restored on relaunch instead of baseDisk (len=%d prefix=%q)", len(ep.mediaData[0]), string(ep.mediaData[0][:min(4, len(ep.mediaData[0]))]))
+	}
+	// Also verify SwapMedia restores saved media instead of baseDisk when reinserted.
+	ep.mediaData[0] = nil
+	if err := r.f.s.SwapMedia(ctx, sess2, 0, "", baseDisk); err != nil {
+		t.Fatalf("SwapMedia(reinsert baseDisk): %v", err)
+	}
+	if !bytes.Equal(ep.mediaData[0], dirtyDisk) {
+		t.Fatalf("expected SwapMedia to restore saved removable media instead of baseDisk")
 	}
 	if !r.f.s.KeyboardUsesEvents(sess2) {
 		t.Fatal("expected KeyboardUsesEvents true for mode 2")

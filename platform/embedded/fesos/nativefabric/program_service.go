@@ -1174,7 +1174,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 					}
 					if dirty && len(data) > 0 {
 						capturedMedia[u] = data
-						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+						capturedMediaKeys[u] = p.coreV2MediaSaveKey(view.Identity.CoreID, u, p.mediaUnits[u].baseSHA256)
 					}
 				}
 			}
