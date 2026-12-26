@@ -156,7 +156,7 @@ func ValidPc386MachineWords(w []uint16) bool {
 	if preset >= cg.FesComputerPc386PresetCount ||
 		uint32(w[cg.FesComputerPc386CodeProfileIndex]) > cg.FesComputerPc386CodeProfileQueue16 ||
 		uint32(w[cg.FesComputerPc386TurboIndex]) > cg.FesComputerPc386TurboMax ||
-		w[cg.FesComputerPc386ReservedIndex] != 0 ||
+		uint32(w[cg.FesComputerPc386GameportIndex]) > cg.FesComputerPc386GameportMax ||
 		uint32(w[cg.FesComputerPc386SbDmaIndex]) != cg.FesComputerPc386SbDma {
 		return false
 	}
@@ -178,10 +178,14 @@ func Pc386MachineDefaults() []uint16 {
 	return words
 }
 
-// SettingsFromPc386Words extracts MachineSettings from words 0..6.
+// SettingsFromPc386Words extracts MachineSettings from words 0..7.
 func SettingsFromPc386Words(w []uint16) protocol.MachineSettings {
 	if len(w) < 7 {
 		return protocol.DefaultMachineSettings()
+	}
+	var gameport uint16
+	if len(w) >= 8 {
+		gameport = w[cg.FesComputerPc386GameportIndex]
 	}
 	return protocol.MachineSettings{
 		Preset:      w[cg.FesComputerPc386PresetIndex],
@@ -191,10 +195,11 @@ func SettingsFromPc386Words(w []uint16) protocol.MachineSettings {
 		SBBase:      w[cg.FesComputerPc386SbBaseIndex],
 		SBIRQ:       w[cg.FesComputerPc386SbIrqIndex],
 		SBDMA:       w[cg.FesComputerPc386SbDmaIndex],
+		Gameport:    gameport,
 	}
 }
 
-// ApplyPc386SettingsWords merges updated settings words into existing words (preserving CMOS words 7..71).
+// ApplyPc386SettingsWords merges updated settings words into existing words (preserving CMOS words 8..71).
 func ApplyPc386SettingsWords(existing []uint16, s protocol.MachineSettings) ([]uint16, error) {
 	if !s.Valid() {
 		return nil, fmt.Errorf("%w: invalid pc386 machine settings", ErrCorruptData)
@@ -210,6 +215,7 @@ func ApplyPc386SettingsWords(existing []uint16, s protocol.MachineSettings) ([]u
 	out[cg.FesComputerPc386SbBaseIndex] = s.SBBase
 	out[cg.FesComputerPc386SbIrqIndex] = s.SBIRQ
 	out[cg.FesComputerPc386SbDmaIndex] = s.SBDMA
+	out[cg.FesComputerPc386GameportIndex] = s.Gameport
 	if !ValidPc386MachineWords(out) {
 		return nil, fmt.Errorf("%w: invalid pc386 machine record", ErrCorruptData)
 	}

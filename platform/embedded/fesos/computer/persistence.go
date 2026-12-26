@@ -81,7 +81,7 @@ func ValidPc386Machine(w []uint16) bool {
 	if preset >= g.FesComputerPc386PresetCount ||
 		uint32(w[g.FesComputerPc386CodeProfileIndex]) > g.FesComputerPc386CodeProfileQueue16 ||
 		uint32(w[g.FesComputerPc386TurboIndex]) > g.FesComputerPc386TurboMax ||
-		w[g.FesComputerPc386ReservedIndex] != 0 ||
+		uint32(w[g.FesComputerPc386GameportIndex]) > g.FesComputerPc386GameportMax ||
 		uint32(w[g.FesComputerPc386SbDmaIndex]) != g.FesComputerPc386SbDma {
 		return false
 	}

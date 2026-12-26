@@ -4,6 +4,8 @@ package rooms
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -106,4 +108,16 @@ func parseRunDelay(b []byte) (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Duration(v), true
+}
+
+// Sample the pinned thread while it is still stalled. Once Lua returns,
+// wchan would describe the reader itself. Never wait for procfs on the UI.
+func (g *cpuGuard) watchWait() *time.Timer {
+	tid := unix.Gettid()
+	return time.AfterFunc(time.Until(g.next), func() {
+		b, err := os.ReadFile("/proc/self/task/" + strconv.Itoa(tid) + "/wchan")
+		if w := strings.TrimSpace(string(b)); err == nil && w != "" && w != "0" {
+			g.wait.Store(&w)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1186,6 +1187,44 @@ func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 0 {
 		t.Fatalf("Start with no games = %+v", acts)
+	}
+}
+
+// A core the kit cannot start from its package alone, but the host can, is
+// set up here like any computer with no library entry. The kit's own reason is
+// shown only while nothing else can start it.
+func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
+	tape := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery"}
+	rom := localcores.Core{CoreID: "fes.atari-st", PackageID: coreZXID, Name: "Atari ST", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware"}
+	for _, tc := range []struct {
+		name    string
+		core    localcores.Core
+		builtIn []string
+		hostErr error
+		setUp   bool
+		want    string
+	}{
+		{"writable tape", tape, nil, nil, true, "Set up the "},
+		{"writable tape, host down", tape, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
+		{"firmware the host has", rom, []string{"fes.atari-st"}, nil, true, "Set up the "},
+		{"firmware nobody has", rom, nil, nil, false, "Needs firmware"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{builtIn: tc.builtIn, hardwareErr: tc.hostErr}
+			r := loadCoreScreen(t, svc, "", tc.core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{tc.core}}})
+			f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.want) })
+			if tc.setUp && frameHas(f, tc.core.Block) {
+				t.Fatalf("still blocked:\n%s", frameText(f))
+			}
+			r.Activate("start")
+			acts := r.TakeActions()
+			if tc.setUp && (len(acts) != 1 || acts[0].Kind != ActionHardwareSetup || acts[0].CoreID != tc.core.CoreID) {
+				t.Fatalf("Set up = %+v", acts)
+			}
+			if !tc.setUp && len(acts) != 0 {
+				t.Fatalf("a blocked core acted: %+v", acts)
+			}
+		})
 	}
 }
 

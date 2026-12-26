@@ -19,16 +19,15 @@ to the spec, using the same path on each supported board.
 options_file = "../../sources/misteross/cores/fes-pcxt/fes/options.json"
 ```
 
-Nightly omits core options by default, even for rows with an explicit
-`options_file`. Older readers reject the whole index on unknown fields.
-After rolling out catalog readers that understand `options`, add
-`--core-options` to the `python3 scripts/nightly_catalog.py stage` command.
-With the flag set, nightly also finds this file under each in-tree family's
-owned core directory when the distribution omits `options_file`. An explicit
-path takes precedence. Direct `fes-catalog-publish publish` runs always honour
-`options_file`, so use a compatible channel for those feeds.
+Nightly also finds this file under each in-tree family's owned core directory
+when the distribution omits `options_file`. An explicit path takes precedence.
 
-The publisher embeds the declaration in the signed entry as `options`.
+The publisher writes the declarations to `core-options.json`, a file beside
+`index.json` with its own signature by the same key. Kits reject a whole index
+on one unknown field, so the index itself never carries them: a kit too old to
+know the file reads the index and shows no settings. Each declaration names the
+exact package it belongs to.
+
 The file must be regular UTF-8 JSON within 64 KiB, and the complete offline
 record set must fit the existing 64 KiB limit. The `layout` names a required
 1.x interface of the sealed package. Each option has its own settings word.

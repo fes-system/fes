@@ -1,7 +1,7 @@
 # DE25 standard Atari ST
 
 This lane brings the FES Atari 520ST to the DE25-Nano behind the same shell
-as the [standard ZX Spectrum](../spectrum/README.md): the managed board
+as the [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md): the managed board
 recipe's atomic computer transport and allocated display, launch-time firmware
 upload, the board SDRAM and a 52.222222 MHz machine clock. It has a simulated
 component and a Quartus project on the shared builder. Its producer is

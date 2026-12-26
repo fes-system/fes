@@ -8,6 +8,12 @@
 // OR Port 0 Select/Start to B3/B4, supporting both two 2-button sticks and one
 // 4-button stick. Any write to 200h-207h triggers idle (zero) axis one-shots
 // without retriggering active ones (NE558 behavior).
+//
+// Mode (fes.pc386.machine word 7):
+//   0 (auto): disconnected (open-circuit FFh) until non-zero controller_buttons
+//             activity latches auto_connected for the rest of the run
+//   1 (on)  : always connected
+//   2 (off) : always disconnected (open-circuit FFh), ignores gamepad input
 module pc386_gameport #(
     parameter integer US_N = 1,
     parameter integer US_D = 100
@@ -16,6 +22,7 @@ module pc386_gameport #(
     input  wire        reset,
     input  wire        access,
     input  wire        write,
+    input  wire [1:0]  mode,
     input  wire [15:0] controller_buttons,
     output wire [7:0]  rdata
 );
@@ -33,6 +40,8 @@ module pc386_gameport #(
     endfunction
 
     reg [10:0] timer_x1, timer_y1, timer_x2, timer_y2;
+    reg auto_connected;
+    wire connected = (mode == 2'd1) || (mode == 2'd0 && auto_connected);
     wire trigger = access && write;
 
     always @(posedge clk) begin
@@ -41,18 +50,29 @@ module pc386_gameport #(
             timer_y1 <= 11'd0;
             timer_x2 <= 11'd0;
             timer_y2 <= 11'd0;
+            auto_connected <= 1'b0;
         end else begin
-            if (trigger && timer_x1 == 11'd0) timer_x1 <= axis_us(controller_buttons[2], controller_buttons[3]);
-            else if (us_tick && timer_x1 != 11'd0) timer_x1 <= timer_x1 - 11'd1;
+            if (mode != 2'd0) auto_connected <= 1'b0;
+            else if (|controller_buttons) auto_connected <= 1'b1;
 
-            if (trigger && timer_y1 == 11'd0) timer_y1 <= axis_us(controller_buttons[0], controller_buttons[1]);
-            else if (us_tick && timer_y1 != 11'd0) timer_y1 <= timer_y1 - 11'd1;
+            if (!connected) begin
+                timer_x1 <= 11'd0;
+                timer_y1 <= 11'd0;
+                timer_x2 <= 11'd0;
+                timer_y2 <= 11'd0;
+            end else begin
+                if (trigger && timer_x1 == 11'd0) timer_x1 <= axis_us(controller_buttons[2], controller_buttons[3]);
+                else if (us_tick && timer_x1 != 11'd0) timer_x1 <= timer_x1 - 11'd1;
 
-            if (trigger && timer_x2 == 11'd0) timer_x2 <= axis_us(controller_buttons[10], controller_buttons[11]);
-            else if (us_tick && timer_x2 != 11'd0) timer_x2 <= timer_x2 - 11'd1;
+                if (trigger && timer_y1 == 11'd0) timer_y1 <= axis_us(controller_buttons[0], controller_buttons[1]);
+                else if (us_tick && timer_y1 != 11'd0) timer_y1 <= timer_y1 - 11'd1;
 
-            if (trigger && timer_y2 == 11'd0) timer_y2 <= axis_us(controller_buttons[8], controller_buttons[9]);
-            else if (us_tick && timer_y2 != 11'd0) timer_y2 <= timer_y2 - 11'd1;
+                if (trigger && timer_x2 == 11'd0) timer_x2 <= axis_us(controller_buttons[10], controller_buttons[11]);
+                else if (us_tick && timer_x2 != 11'd0) timer_x2 <= timer_x2 - 11'd1;
+
+                if (trigger && timer_y2 == 11'd0) timer_y2 <= axis_us(controller_buttons[8], controller_buttons[9]);
+                else if (us_tick && timer_y2 != 11'd0) timer_y2 <= timer_y2 - 11'd1;
+            end
         end
     end
 
@@ -61,13 +81,11 @@ module pc386_gameport #(
     wire btn3 = controller_buttons[12] | controller_buttons[6];
     wire btn4 = controller_buttons[13] | controller_buttons[7];
 
-    assign rdata = {
+    assign rdata = connected ? {
         ~btn4, ~btn3, ~btn2, ~btn1,
         timer_y2 != 11'd0,
         timer_x2 != 11'd0,
         timer_y1 != 11'd0,
         timer_x1 != 11'd0
-    };
-
-    wire unused = ^controller_buttons[15:14];
+    } : 8'hff;
 endmodule

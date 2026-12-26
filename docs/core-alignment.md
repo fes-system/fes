@@ -80,7 +80,8 @@ of the current tree.
    select `fes_z80_nmos`. A sibling already on the first-party
    CPU does not qualify the others. There is no newer first-party 6502, so
    `cpu6502` stays. The first-party 68000 is `m68000`; Atari ST uses it
-   and new cores do too. Do not add a third Z80 or 68000.
+   and new cores do too. The first-party 68EC020 is `m68020`. Do not add a
+   third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.

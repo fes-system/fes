@@ -243,8 +243,9 @@ is skipped; the rest of the pass continues. Before a delete, the run tree is
 made owner-writable, including a mode `0555` `result/package-out/<hash>/`
 directory. `package/` itself is left untouched by a slim.
 
-Callers that need build intermediates must pull them promptly after
-`result.json` appears, before host-side cleanup runs. Configure retention in
+No prune touches a run in the first two hours after its `result.json` was
+written, whatever the limits. Callers that need build intermediates must pull
+them within that time. Configure retention in
 the existing `~/.config/fes/quartus-pool.toml` or `/etc/fes/quartus-pool.toml`:
 
 ```toml

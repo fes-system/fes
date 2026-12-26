@@ -398,7 +398,7 @@ def native_options(root):
     return paths
 
 
-def nightly_spec(spec_path, cells, extra_rows=(), *, core_options=False):
+def nightly_spec(spec_path, cells, extra_rows=()):
     """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
@@ -406,7 +406,7 @@ def nightly_spec(spec_path, cells, extra_rows=(), *, core_options=False):
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
-    options = native_options(ROOT) if core_options else {}
+    options = native_options(ROOT)
     official = spec.get("cores", [])
     for row in official:
         for field in ("icon", "options_file"):
@@ -425,12 +425,7 @@ def nightly_spec(spec_path, cells, extra_rows=(), *, core_options=False):
         if cell is None:
             continue
         used.add((platform, row["core_id"]))
-        published = dict(row, archive=cell["archive"])
-        # Older kits reject the whole signed index on unknown fields. Gate
-        # explicit files and auto-discovery alike until readers roll out.
-        if not core_options:
-            published.pop("options_file", None)
-        rows.append(published)
+        rows.append(dict(row, archive=cell["archive"]))
     if not rows:
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
@@ -444,7 +439,7 @@ def publisher(args, publisher_bin):
 
 
 def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, *, live=LIVE,
-          history=HISTORY, drop=(), core_options=False):
+          history=HISTORY, drop=()):
     output = Path(output).absolute().parent.resolve() / Path(output).name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -454,7 +449,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     live_index = read_live(live, root_pubkey, publisher_bin)
     check_drops(live_index, drop)
     cells = {(p, c): cell for (p, c), cell in qualified_cells(store).items() if f"cores/{p}/{c}" not in drop}
-    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), core_options=core_options)
+    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
     keep_live(live_index, live, history)
     drop_kept(history, drop)
     spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
@@ -567,8 +562,6 @@ def main():
     s.add_argument("--root-pubkey", required=True, help="pinned official public key (hex or file)")
     s.add_argument("--output", type=Path, required=True)
     s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
-    s.add_argument("--core-options", action="store_true",
-                   help="publish core options after kits have catalog readers that understand them")
     s.add_argument("--live", default=LIVE, metavar="URL", help="the live channel to start from")
     s.add_argument("--drop", action="append", default=[], metavar="ROW",
                    help="leave out this live row on purpose, such as cores/de25_nano/mister.snes")
@@ -608,7 +601,7 @@ def main():
         publisher_bin = str(Path(args.publisher).resolve()) if args.publisher else None
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
                        root_pubkey, args.output, publisher_bin, live=args.live.rstrip("/"),
-                       history=args.history.resolve(), drop=args.drop, core_options=args.core_options)
+                       history=args.history.resolve(), drop=args.drop)
     else:
         result = upload(args.feed, args.host, args.origin_root, args.drop)
     json.dump(result, sys.stdout, indent=2)

@@ -13,7 +13,8 @@ do not run a full host/image/core campaign for every ready PR.
   or OS change does not require rebuilding or qualifying every playable core.
 - Host changes use a private host. Kit agent/runtime/UI changes use
   `make kit-software` and the existing install/test/restore procedure on the
-  running image. Core changes prepare and test the affected package.
+  running image. Core changes prepare and test the affected package, with no
+  image build and no SD card ([Run a core on a kit](../run-a-core.md)).
 - Docs, tests and CI tooling need no kit deployment. Image/boot changes
   still need a boot test; use `scripts/hil_plan.py` to identify deployed
   consumers rather than treating a build-tool edit as deployed software.

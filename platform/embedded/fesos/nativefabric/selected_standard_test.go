@@ -266,6 +266,7 @@ type standardMockPort struct {
 	gpo     uint32
 	gpi     uint32
 	held    bool
+	onHold  func()
 	fetches uint32
 
 	// Firmware upload state
@@ -430,6 +431,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		resp = p.idWord(index)
 	case cg.FesComputerOpcodeExecution:
 		p.held = arg == uint16(cg.FesComputerExecutionHoldReset)
+		if p.held && p.onHold != nil {
+			p.onHold()
+		}
 		if !p.held {
 			p.fetches++
 		}
@@ -1035,11 +1039,16 @@ func (f *fakeWindowIO) Write32(offset uint32, value uint32) {
 type fakeWindowMem struct {
 	mu  sync.Mutex
 	buf []byte
+	// onSlice runs before the host gets the memory.
+	onSlice func(offset, length uint64)
 }
 
 func (m *fakeWindowMem) Slice(offset, length uint64) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.onSlice != nil {
+		m.onSlice(offset, length)
+	}
 	return m.buf[offset : offset+length], nil
 }
 
@@ -2177,5 +2186,197 @@ func TestDE25AtapiCdLifecycleAndGuestLock(t *testing.T) {
 	}
 	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
 		t.Fatal("expected HPS window released after stop")
+	}
+}
+
+// saveMemoryCore answers fes.fabric.de25-save-memory from the core's side.
+type saveMemoryCore struct {
+	win      []byte
+	memory   []byte
+	sequence uint32
+	restored uint32
+}
+
+func (c *saveMemoryCore) put(offset, value uint32) {
+	beat := c.win[cg.FesDe25SaveMemoryWindowOffset+offset:]
+	clear(beat[8:16])
+	binary.LittleEndian.PutUint64(beat, uint64(value)<<32|uint64(cg.FesDe25SaveMemoryMagic))
+}
+
+func (c *saveMemoryCore) get(offset uint32) uint32 {
+	beat := binary.LittleEndian.Uint64(c.win[cg.FesDe25SaveMemoryWindowOffset+offset:])
+	if uint32(beat) != cg.FesDe25SaveMemoryMagic {
+		return 0
+	}
+	return uint32(beat >> 32)
+}
+
+// poll runs whenever the host looks at a control record.
+func (c *saveMemoryCore) poll(offset uint64) {
+	switch uint32(offset) - cg.FesDe25SaveMemoryWindowOffset {
+	case cg.FesDe25SaveMemoryOfferOffset:
+		c.put(cg.FesDe25SaveMemoryOfferOffset, uint32(len(c.memory)))
+	case cg.FesDe25SaveMemoryReadyOffset:
+		if c.restored = c.get(cg.FesDe25SaveMemoryRestoreOffset); c.restored == 0 {
+			return
+		}
+		if c.restored == cg.FesDe25SaveMemoryRestoreImage {
+			copy(c.memory, c.win[cg.FesDe25SaveMemoryWindowOffset+cg.FesDe25SaveMemoryRestoreImageOffset:])
+		}
+		c.put(cg.FesDe25SaveMemoryReadyOffset, c.restored)
+	}
+}
+
+func (c *saveMemoryCore) write(at int, value byte) {
+	c.memory[at] = value
+	c.sequence++
+	offset := cg.FesDe25SaveMemoryEvenImageOffset
+	if c.sequence&1 != 0 {
+		offset = cg.FesDe25SaveMemoryOddImageOffset
+	}
+	copy(c.win[cg.FesDe25SaveMemoryWindowOffset+offset:], c.memory)
+	c.put(cg.FesDe25SaveMemoryHeadOffset, c.sequence)
+}
+
+// A machine with a CD drive and save memory, as the Amiga CD32: each library
+// game and disc keeps its own image.
+func TestDE25SaveMemoryPerGameAndDisc(t *testing.T) {
+	ctx := context.Background()
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+	store, _ := newLibraryTestStore(t, r, r.f.files.files)
+	r.f.s.state.store = store
+
+	spec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	spec.Interfaces = append(slices.Clone(spec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true},
+		runtimeadmission.DE25StandardInterface{ID: protocol.SaveMemoryInterfaceID, Major: 1, Minor: 0, Required: true})
+	req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	pkg := files[req.Path]
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	port := newStandardMockPort(r.f.cpu.computerCPU, minor, caps|cg.FesComputerCapabilityMediaAtapiCd, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	port.dataTag = uint16(cg.FesComputerPc386MachineTag)
+	port.dataMajor = computer.Pc386MachineLayout.Major
+	port.dataMinor = computer.Pc386MachineLayout.Minor
+	r.f.cpu.port = port
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: port}
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	core := &saveMemoryCore{win: winMem.buf}
+	winMem.onSlice = func(offset, length uint64) {
+		if length == 16 {
+			core.poll(offset)
+		}
+	}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := r.f.s.SetHPSWindowOpener(func(_ context.Context, gen uint64, _ uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.f.s.AttachPreferences(&ProgramPreferences{}); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+	disc := func(fill byte) string {
+		image := bytes.Repeat([]byte{fill}, 4*int(protocol.AtapiCdSectorBytes))
+		sha := sha256HexBytes(image)
+		if _, err := target.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	one, two := disc(1), disc(2)
+	launch := func(game, sha string) *protocol.APIError {
+		core.memory, core.sequence, core.restored = bytes.Repeat([]byte{0xff}, 1024), 0, 0
+		_, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(pkg)), bytes.NewReader(pkg), req.PackageID,
+			protocol.LibraryMachineBinding{GameID: game, CD: &protocol.StagedCD{SHA256: sha, Size: 4 * int64(protocol.AtapiCdSectorBytes)}})
+		return apiErr
+	}
+	record := func(game, sha string) protocol.MediaRecord {
+		rec, err := store.InspectMediaRecord(ctx, protocol.MediaRecordIdentity{CoreID: "fes.pc386", GameID: game, BaseMediaID: sha})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	run := func(game, sha string, restored uint32, play func()) {
+		t.Helper()
+		if apiErr := launch(game, sha); apiErr != nil {
+			t.Fatalf("launch %s: %+v", game, apiErr)
+		}
+		if core.restored != restored {
+			t.Fatalf("%s: restore %d, want %d", game, core.restored, restored)
+		}
+		if play != nil {
+			play()
+		}
+		if _, apiErr := target.Stop(ctx); apiErr != nil {
+			t.Fatalf("stop %s: %+v", game, apiErr)
+		}
+	}
+
+	blank, image := cg.FesDe25SaveMemoryRestoreBlank, cg.FesDe25SaveMemoryRestoreImage
+	run("oscar", one, blank, nil)
+	if rec := record("oscar", one); rec.State != protocol.MediaRecordAbsent {
+		t.Fatalf("a game that never saved has a record: %+v", rec)
+	}
+	run("oscar", one, blank, func() { core.write(3, 0x41) })
+	run("oscar", one, image, func() {
+		if core.memory[3] != 0x41 || core.memory[4] != 0xff {
+			t.Fatalf("restored % x", core.memory[:8])
+		}
+		core.write(4, 0x42)
+		core.write(5, 0x43)
+	})
+	kept := record("oscar", one).Revision
+	run("oscar", one, image, func() {
+		if !bytes.Equal(core.memory[3:6], []byte{0x41, 0x42, 0x43}) {
+			t.Fatalf("restored % x", core.memory[:8])
+		}
+	})
+	if got := record("oscar", one).Revision; got != kept {
+		t.Fatalf("an unchanged image was stored again: %s, was %s", got, kept)
+	}
+	run("oscar", two, blank, nil)
+	run("diggers", one, blank, nil)
+	// A save that ends just before the machine is held counts too.
+	run("diggers", one, blank, func() {
+		port.onHold = func() { port.onHold = nil; core.write(9, 0x55) }
+	})
+	run("diggers", one, image, func() {
+		if core.memory[9] != 0x55 {
+			t.Fatalf("restored % x", core.memory[:16])
+		}
+	})
+	// A record of another size stops the launch and stays.
+	id := protocol.MediaRecordIdentity{CoreID: "fes.pc386", GameID: "other", BaseMediaID: one}
+	revision, err := store.SaveMediaRecord(ctx, id, packagestore.LayoutSaveMemory, protocol.MediaRecordAbsent, make([]byte, 2048))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apiErr := launch("other", one); apiErr == nil || record("other", one).Revision != revision {
+		t.Fatalf("a record of another size: %+v", apiErr)
 	}
 }

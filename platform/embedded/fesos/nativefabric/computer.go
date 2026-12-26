@@ -393,6 +393,9 @@ func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
 	if s == nil {
 		return nil
 	}
+	if s.coreV2 != nil && s.coreV2.Capabilities()&cg.FesCoreCapabilityVideoOverlay != 0 {
+		return s.coreV2
+	}
 	if s.control != nil {
 		return s.control
 	}

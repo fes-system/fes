@@ -448,7 +448,7 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 	disk := &ataDiskRequest{Path: image("c"), Size: 64 << 20, BaseMediaID: strings.Repeat("c", 64), DataRoot: MediaDataRoot,
 		Cylinders: 130, Heads: 16, SectorsPerTrack: 63}
 	adf := floppyRequest{Unit: 1, Path: image("d"), Size: 901120, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)}
-	cd := &cdImageRequest{Path: image("e"), Size: 416937360, BaseMediaID: strings.Repeat("e", 64)}
+	cd := &cdImageRequest{Path: image("e"), Size: 416937360, BaseMediaID: strings.Repeat("e", 64), DataRoot: MediaDataRoot}
 	loadCD := func(client *Client, game string, cd *cdImageRequest) error {
 		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, nil, nil, cd)
 		return err
@@ -500,10 +500,39 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 		"no game":             load(offline, "", disk),
 		"part of a sector":    load(offline, "workbench", &odd),
 		"a CD without a size": loadCD(offline, "lemmings", &cdImageRequest{Path: cd.Path, BaseMediaID: cd.BaseMediaID}),
+		"a CD's other data":   loadCD(offline, "lemmings", &cdImageRequest{Path: cd.Path, Size: cd.Size, BaseMediaID: cd.BaseMediaID, DataRoot: "/tmp"}),
 		"two disks in a DF0":  load(offline, "workbench", nil, adf, adf),
 	} {
 		if err != errInvalidRuntimeRequest {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// An uploaded source may reach the upload endpoint's 1 MiB, past a linker's
+// 256 KiB (the CD-i 490's 640 KiB image): the client's own identity check,
+// which holds no sealed interfaces, must not refuse it before the request.
+func TestFirmwareUploadClientSendsASourcePastTheLinkerBound(t *testing.T) {
+	small, link := de25SpectrumResponse(t, true)
+	link.SourceSize = 655360
+	line := strings.ReplaceAll(small, `"source_size":16384`, `"source_size":655360`)
+	if line == small {
+		t.Fatal("fixture edit did not apply")
+	}
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil || active.ActivePackage == nil || *active.ActivePackage.ROMLink != link {
+		t.Fatalf("640 KiB firmware status refused: %v", err)
+	}
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	response, err := NewClient(fixture.path).LoadFirmwareCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", "/tmp/firmware.rom", link, nil, "")
+	if err != nil || response.ActivePackage == nil || *response.ActivePackage.ROMLink != link {
+		t.Fatalf("640 KiB firmware launch refused: %+v %v", response, err)
+	}
+	fixture.wait(t)
+	// No upload passes 1 MiB.
+	link.SourceSize = corepackage.MaxUploadROMSize + 1024
+	over := newSequenceSocketFixture(t, []string{line + "\n"})
+	if _, err := NewClient(over.path).LoadFirmwareCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "", "/tmp/firmware.rom", link, nil, ""); err == nil {
+		t.Fatal("an upload over 1 MiB was sent")
 	}
 }

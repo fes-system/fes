@@ -11,7 +11,9 @@ module st_system #(
     // phase by default; -1 bypasses timing and 0..3 permit clock diagnostics.
     parameter integer MFP_IACK_PHASE = 1,
     parameter RAW_MFP_IACK = 1,
-    parameter EARLY_RAM_WRITE_COMPLETION = 0
+    parameter EARLY_RAM_WRITE_COMPLETION = 0,
+    // 1 puts the 68000's step table in two block RAMs instead of LUTs.
+    parameter integer CPU_STEP_RAM = 0
 ) (
     input wire clk_sys, reset, cold_reset,
     output wire rom_req,
@@ -97,7 +99,7 @@ module st_system #(
     // is empty. A plugged part owns the response and may insert wait states.
     wire empty_cartridge = !exp_present && exp_addr >= 23'h7d0000 && exp_addr < 23'h7e0000;
     assign exp_req = bus_req && !io_selected;
-    st_machine #(.CPU_CLOCK_HZ(CPU_CLOCK_HZ), .EARLY_RAM_WRITE_COMPLETION(EARLY_RAM_WRITE_COMPLETION), .TIMED_MFP_IACK(MFP_IACK_PHASE >= 0)) machine (
+    st_machine #(.CPU_CLOCK_HZ(CPU_CLOCK_HZ), .EARLY_RAM_WRITE_COMPLETION(EARLY_RAM_WRITE_COMPLETION), .TIMED_MFP_IACK(MFP_IACK_PHASE >= 0), .CPU_STEP_RAM(CPU_STEP_RAM)) machine (
         .clk_sys(clk_sys), .reset(reset),
         .rom_req(rom_req), .rom_addr(rom_addr), .rom_rdata(rom_rdata), .rom_ready(rom_ready),
         .ram_req(ram_req), .ram_addr(ram_addr), .ram_wdata(ram_wdata),

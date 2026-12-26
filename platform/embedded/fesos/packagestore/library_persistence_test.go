@@ -155,6 +155,7 @@ func TestCanonicalMediaDataGoldenVectors(t *testing.T) {
 		"../../../../sources/mister-packages/testdata/media-data-v1/atari-st.json",
 		"../../../../sources/mister-packages/testdata/media-data-v1/atari-st-geometry.json",
 		"../../../../sources/mister-packages/testdata/media-data-v1/pcxt-floppy.json",
+		"../../../../sources/mister-packages/testdata/media-data-v1/save-memory.json",
 	}
 	for _, rel := range repoVectors {
 		rawJSON, err := os.ReadFile(filepath.FromSlash(rel))
@@ -275,7 +276,7 @@ func TestCanonicalCoreDataAndGameSettingsCAS(t *testing.T) {
 		t.Fatalf("ReadGameCoreData pc386 = %+v err=%v", pc386Rec, err)
 	}
 	updWords, err := ApplyPc386SettingsWords(pc386Rec.Words, protocol.MachineSettings{
-		Preset: 1, Frequency: 40, CodeProfile: 1, Turbo: 1, SBBase: 544, SBIRQ: 5, SBDMA: 1,
+		Preset: 1, Frequency: 40, CodeProfile: 1, Turbo: 1, SBBase: 544, SBIRQ: 5, SBDMA: 1, Gameport: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +286,7 @@ func TestCanonicalCoreDataAndGameSettingsCAS(t *testing.T) {
 		t.Fatalf("WriteGameCoreData pc386 = %+v err=%v", pc386Saved, err)
 	}
 	got386, err := store.ReadGameCoreData(ctx, "fes.pc386", "doom", pc386MachineLayout)
-	if err != nil || got386.Revision != pc386Saved.Revision || SettingsFromPc386Words(got386.Words).SBBase != 544 {
+	if err != nil || got386.Revision != pc386Saved.Revision || SettingsFromPc386Words(got386.Words).SBBase != 544 || SettingsFromPc386Words(got386.Words).Gameport != 2 {
 		t.Fatalf("ReadGameCoreData saved = %+v err=%v", got386, err)
 	}
 

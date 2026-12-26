@@ -24,7 +24,7 @@ struct MediaDataIdentity {
     std::uint8_t unit = 0;
 };
 constexpr std::size_t kMegaDriveBackupBytes = 128 * 512;
-enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, mister_save, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
+enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, mister_save, save_memory, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
 struct MediaDiskRecord {
     MediaDataIdentity identity;
     std::vector<unsigned char> bytes;

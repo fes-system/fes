@@ -134,7 +134,7 @@ public:
 		}
 		if (op == FesComputerOpcodeDiskInfo || op == FesComputerOpcodeDiskControl ||
 			op == FesComputerOpcodeDiskCommit || op == FesComputerOpcodeDiskDirty) {
-			if (!(capabilities_ & FesComputerCapabilityMediaAtaDisk)) return {opcode_error, 0};
+			if (!(capabilities_ & (FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityMediaAtapiCd))) return {opcode_error, 0};
 			// fes.media.pc-floppy's drives A: and B: on units 1 and 2.
 			const unsigned unit = op == FesComputerOpcodeDiskControl ? index : index >> 3;
 			if ((capabilities_ & FesComputerCapabilityMediaPcFloppy) && op != FesComputerOpcodeDiskDirty &&
@@ -628,7 +628,7 @@ private:
 	unsigned firmware_header_[3] = {0, 0, 0};
 	static bool MachineValid(const std::vector<std::uint16_t>& w)
 	{
-		if (w[0] > 7 || w[2] > 1 || w[3] > 1 || w[7] != 0 || w[6] != 1) return false;
+		if (w[0] > 7 || w[2] > 1 || w[3] > 1 || w[7] > 2 || w[6] != 1) return false;
 		if (w[1] != 0 && (w[0] == 0 || w[1] < 10 || w[1] > 1000)) return false;
 		return (w[4] == 0x220 || w[4] == 0x240) && (w[5] == 2 || w[5] == 3 || w[5] == 5 || w[5] == 7);
 	}

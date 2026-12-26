@@ -55,6 +55,8 @@ features. The exact fixture details are intentionally documented in
 
 Target deployment, reboot, wipe, and rebuild are authorized for that exact
 designated kit. Do not assume the same authorization for another device.
+They are for OS and boot changes. Running a core needs none of them: load its
+package over the network ([Run a core on a kit](../../docs/run-a-core.md)).
 
 ## Working practices
 

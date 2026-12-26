@@ -549,8 +549,16 @@ constants:
     value: 5
   - name: FesComputerPc386SbDmaIndex
     value: 6
-  - name: FesComputerPc386ReservedIndex
+  - name: FesComputerPc386GameportIndex
     value: 7
+  - name: FesComputerPc386GameportAuto
+    value: 0
+  - name: FesComputerPc386GameportOn
+    value: 1
+  - name: FesComputerPc386GameportOff
+    value: 2
+  - name: FesComputerPc386GameportMax
+    value: 2
   - name: FesComputerPc386CmosStartIndex
     value: 8
   - name: FesComputerPc386CmosWordCount

@@ -52,6 +52,16 @@ func DeclaresAtapiCd(descriptor corepackage.Descriptor) bool {
 		declaresRequired(descriptor, AtapiCdInterface())
 }
 
+// SaveMemoryInterfaceID is a core's save memory, kept per game and disc
+// (sources/mister-packages/docs/computer-io.md). A manifest declares it; it has no capability bit.
+const SaveMemoryInterfaceID = "fes.fabric.de25-save-memory"
+
+// DeclaresSaveMemory reports a CD core whose save memory outlives its launch.
+func DeclaresSaveMemory(descriptor corepackage.Descriptor) bool {
+	return DeclaresAtapiCd(descriptor) &&
+		declaresRequired(descriptor, RuntimeContract{ID: SaveMemoryInterfaceID, Major: 1})
+}
+
 // AdmitAtapiCdSize reports a byte size within the ATAPI CD bounds (2048 B to 900 MiB).
 func AdmitAtapiCdSize(size int64) bool {
 	return size >= AtapiCdMinBytes && size <= AtapiCdMaxBytes

@@ -16,6 +16,14 @@ bios = "/mnt/emuhd/BIOS"
 # mister    FogCast [firmware.mister] entries, likewise
 # needs     BIOS files that must be there when a folder is named above
 
+# One cartridge for each of the core's two modes. Both start a moving intro with
+# sound by themselves.
+[cores."mister.gameboy"]
+files = [
+  { from = "Game Boy/Legend of Zelda, The - Link's Awakening (U) (V1.2) [!].gb", to = "zelda.gb" },
+  { from = "Game Boy Color/Legend of Zelda, The - Link's Awakening DX (U) (V1.2) [C][!].gbc", to = "zelda-dx.gbc" },
+]
+
 [cores."mister.neogeo"]
 system = "neogeo"
 files = [{ from = "Neo Geo/neo-geo-mvs-romset/mslug.zip", to = "mslug.zip" }]

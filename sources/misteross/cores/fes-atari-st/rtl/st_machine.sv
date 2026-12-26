@@ -9,7 +9,8 @@ module st_machine #(
     parameter integer BUS_TIMEOUT_HALVES = 128,
     parameter TIMED_MFP_IACK = 0,
     // Enable only with a backend that retains an accepted CPU write.
-    parameter EARLY_RAM_WRITE_COMPLETION = 0
+    parameter EARLY_RAM_WRITE_COMPLETION = 0,
+    parameter integer CPU_STEP_RAM = 0
 ) (
     input  wire clk_sys,
     input  wire reset,
@@ -67,7 +68,7 @@ module st_machine #(
     wire vpa_n;
     wire peripheral_reset_n, halted_n;
     wire ram_completion;
-    st_cpu #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ), .CPU_CLOCK_HZ(CPU_CLOCK_HZ)) cpu (
+    st_cpu #(.SYSTEM_CLOCK_HZ(SYSTEM_CLOCK_HZ), .CPU_CLOCK_HZ(CPU_CLOCK_HZ), .CPU_STEP_RAM(CPU_STEP_RAM)) cpu (
         .clk(clk_sys), .reset(reset), .addr(cpu_addr), .wdata(cpu_wdata),
         .rdata(ram_completion ? ram_rdata : cpu_rdata),
         .as_n(cpu_as_n), .uds_n(cpu_uds_n), .lds_n(cpu_lds_n),

@@ -72,8 +72,10 @@ PRs against standalone `https://github.com/DeanoC/misteross`. That URL in
 ## Disposable hardware
 
 The designated MiSTer Pi is disposable local hobby-development hardware.
-SSH, `root`/`1`, changing host keys, rebooting, reflashing, and rebuilding are
-normal. Keep private target addresses and credentials out of tracked files.
+SSH, `root`/`1`, changing host keys and rebooting are normal. Running a core
+needs no reflash and no image build: load its package over the network
+([Run a core on a kit](../../docs/run-a-core.md)). Keep private target addresses
+and credentials out of tracked files.
 
 ## Working practices
 

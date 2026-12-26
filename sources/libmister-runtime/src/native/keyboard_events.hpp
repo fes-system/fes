@@ -82,7 +82,9 @@ public:
 	bool pending() const { return desired_ != reported_ || !unsettled_.empty(); }
 	// Sends the difference until the core refuses an event, then reads the
 	// counts if events are still queued.
-	Error Service(const Exchange& exchange)
+	Error Service(const Exchange& exchange,
+		std::uint8_t event_opcode = generated::FesComputerOpcodeKeyboardEvent,
+		std::uint8_t status_opcode = generated::FesComputerOpcodeKeyboardStatus)
 	{
 		using namespace generated;
 		KeyboardEvent event{};
@@ -90,7 +92,7 @@ public:
 		// taken up again by the next.
 		for (unsigned sent = 0; sent < kMaxQueued && NextKeyboardEvent(desired_, reported_, &event); ++sent) {
 			std::uint16_t status = 0;
-			Error error = exchange(FesComputerOpcodeKeyboardEvent, event.code,
+			Error error = exchange(event_opcode, event.code,
 				event.press ? FesComputerKeyboardEventPress : FesComputerKeyboardEventRelease, &status);
 			if (!error.ok()) return error;
 			const bool accepted = (status & FesComputerKeyboardStatusAcceptedMask) != 0;
@@ -107,7 +109,7 @@ public:
 		}
 		if (unsettled_.empty()) return {};
 		std::uint16_t status = 0;
-		Error error = exchange(FesComputerOpcodeKeyboardStatus, 0, 0, &status);
+		Error error = exchange(status_opcode, 0, 0, &status);
 		return error.ok() ? Counts(status) : error;
 	}
 

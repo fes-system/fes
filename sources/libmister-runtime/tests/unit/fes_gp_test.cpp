@@ -4108,6 +4108,269 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 	assert(!driver.Identify(ctx, 1000).error.ok());
 }
 
+struct FakeFesCorePrimitivesMmio final : mister::native::Mmio {
+	std::uint64_t caps = 0;
+	std::string build_id = "0123456789abcdef0011223344556677";
+	bool toggle = false;
+	std::uint32_t gpi = mister::native::generated::FesCoreSignature;
+	bool exec_held = true;
+	std::uint16_t kbd_mode = 3;
+	std::uint16_t analog[16]{};
+	std::uint16_t keypad[4]{};
+	std::uint16_t kbd_rows[9]{};
+	std::uint32_t kbd_events = 0;
+	std::uint8_t last_kbd_usage = 0;
+	std::uint16_t last_kbd_press = 0;
+	std::uint16_t ptr_rel_count = 0;
+	std::uint8_t last_ptr_rel_idx = 0;
+	std::uint16_t ptr_abs_x[2]{};
+	std::uint16_t ptr_abs_y[2]{};
+	std::uint8_t last_ptr_abs_btn = 0;
+	std::uint32_t ptr_abs_commits = 0;
+	std::vector<unsigned char> snap_bytes;
+	std::uint16_t snap_flags = 0x0003;  // ready | dirty
+	std::uint16_t snap_epoch = 7;
+	std::uint32_t snap_offset = 0, snap_len = 0;
+	std::uint16_t snap_saved = 0, snap_resumed = 0;
+	std::uint16_t block_state = 1;  // empty
+	std::uint16_t block_commit_words[8]{};
+	std::uint16_t block_dirty_word0 = 0x0005;  // chunks 0 and 2
+	std::uint16_t block_control_last = 0;
+	std::vector<std::uint16_t> persist_words = {0x1111, 0x2222, 0x3333};
+	std::uint16_t persist_tag = 0x5432;
+	std::uint16_t overlay_quiesced = 1;
+	std::uint16_t wall_clock[4]{};
+
+	mister::Error Read32(std::uint32_t, std::uint32_t* value) override { *value = gpi; return {}; }
+	mister::Error Write32(std::uint32_t, std::uint32_t word) override {
+		using namespace mister::native::generated;
+		const bool next = (word & FesCoreRequestMask) != 0;
+		if (next == toggle) return {};
+		toggle = next;
+		const std::uint32_t op = (word >> 24) & 0x7fu;
+		const std::uint32_t idx = (word >> 16) & 0xffu;
+		const std::uint16_t arg = static_cast<std::uint16_t>(word & 0xffffu);
+		std::uint16_t resp = 0;
+		bool err = false;
+		if (op == FesCoreOpcodeIdentity) {
+			if (idx == 0) resp = FesCoreIdentityMagic0;
+			else if (idx == 1) resp = FesCoreIdentityMagic1;
+			else if (idx == 2) resp = FesCoreTransportMajor;
+			else if (idx == 3) resp = FesCoreTransportMinor;
+			else if (idx == 4) resp = FesCoreAbiTag;
+			else if (idx == 5) resp = FesCoreAbiMajor;
+			else if (idx == 6) resp = FesCoreAbiMinor;
+			else if (idx == 7) resp = 4;
+			else if (idx >= 8 && idx < 16) {
+				const std::size_t off = (idx - 8) * 4;
+				const auto hex = [&](char c) -> std::uint16_t { return c <= '9' ? c - '0' : c - 'a' + 10; };
+				resp = static_cast<std::uint16_t>(((hex(build_id[off]) << 4) | hex(build_id[off + 1])) |
+					(((hex(build_id[off + 2]) << 4) | hex(build_id[off + 3])) << 8));
+			} else if (idx >= 16 && idx < 20) {
+				resp = static_cast<std::uint16_t>((caps >> ((idx - 16) * 16)) & 0xffffu);
+			} else { err = true; resp = FesCoreErrorInvalidIndex; }
+		} else if (op == FesCoreOpcodeExecution && idx == 0) {
+			exec_held = (arg == 0);
+		} else if (op == FesCoreOpcodeVideoInfo && idx < 8) {
+			const std::uint16_t v[8] = {640, 480, 4, 3, 0, 60000, 0, 1};
+			resp = v[idx];
+		} else if (op == FesCoreOpcodeGamepadButtons && idx < 4) {
+			resp = 0;
+		} else if (op == FesCoreOpcodeGamepadAnalog && idx < 16) {
+			analog[idx] = arg;
+		} else if (op == FesCoreOpcodeKeypadState && idx < 4) {
+			keypad[idx] = arg;
+		} else if (op == FesCoreOpcodeKeyboardHid && idx < 9) {
+			kbd_rows[idx] = arg;
+		} else if (op == FesCoreOpcodeKeyboardEvent) {
+			++kbd_events;
+			last_kbd_usage = static_cast<std::uint8_t>(idx);
+			last_kbd_press = arg;
+			resp = FesCoreKeyboardStatusAcceptedMask;
+		} else if (op == FesCoreOpcodeKeyboardStatus) {
+			if (idx == FesCoreKeyboardStatusModeIndex) resp = kbd_mode;
+			else if (idx == FesCoreKeyboardStatusQueueIndex) resp = 0;
+			else { err = true; resp = FesCoreErrorInvalidIndex; }
+		} else if (op == FesCoreOpcodePointerRelative) {
+			++ptr_rel_count;
+			last_ptr_rel_idx = static_cast<std::uint8_t>(idx);
+		} else if (op == FesCoreOpcodePointerAbsolute && idx < 8) {
+			const std::uint32_t port = idx / 4u, field = idx % 4u;
+			if (field == 0) ptr_abs_x[port] = arg;
+			else if (field == 1) ptr_abs_y[port] = arg;
+			else if (field == 2) { last_ptr_abs_btn = static_cast<std::uint8_t>(arg); ++ptr_abs_commits; }
+			else { err = true; resp = FesCoreErrorInvalidIndex; }
+		} else if (op == FesCoreOpcodeOverlayControl && idx == 0 && arg == FesCoreOverlayControlQuiesce) {
+			overlay_quiesced = 1;
+		} else if (op == FesCoreOpcodeOverlayInfo && idx == FesCoreOverlayInfoStateIndex) {
+			resp = overlay_quiesced ? FesCoreOverlayStateQuiesced : FesCoreOverlayStateEnabled;
+		} else if (op == FesCoreOpcodeMediaInfo && idx < 64) {
+			const std::uint32_t unit = idx / 8u, f = idx % 8u;
+			if (unit == 1) {
+				const std::uint16_t vals[8] = {4, 0, 1024, 0, 512, FesCoreMediaStateEmpty,
+					static_cast<std::uint16_t>(FesCoreMediaFlagHotSwapMask | FesCoreMediaFlagWritableMask), snap_epoch};
+				resp = vals[f];
+			} else resp = 0;
+		} else if (op == FesCoreOpcodeMediaSnapshotControl && idx == 1) {
+			if (arg == FesCoreMediaSnapshotFreeze) snap_flags |= FesComputerMediaSnapshotFrozenMask;
+			else if (arg == FesCoreMediaSnapshotResume) { snap_flags &= ~FesComputerMediaSnapshotFrozenMask; ++snap_resumed; }
+			else if (arg == FesCoreMediaSnapshotSaved) { snap_flags &= ~FesComputerMediaSnapshotDirtyMask; ++snap_saved; }
+		} else if (op == FesCoreOpcodeMediaSnapshotInfo && idx < 16 && idx / 8u == 1) {
+			const std::uint32_t sz = static_cast<std::uint32_t>(snap_bytes.size());
+			const std::uint16_t vals[8] = {snap_flags, 0x0001, 1, 0, static_cast<std::uint16_t>(sz),
+				static_cast<std::uint16_t>(sz >> 16), FesCoreMediaChunkMaxBytes, snap_epoch};
+			resp = vals[idx % 8u];
+		} else if (op == FesCoreOpcodeMediaSnapshotChunk && idx < 8 && idx / 4u == 1) {
+			const std::uint32_t w = idx % 4u;
+			if (w == 0) snap_offset = arg;
+			else if (w == 1) snap_offset |= std::uint32_t(arg) << 16;
+			else if (w == 2) snap_len = arg;
+		} else if (op == FesCoreOpcodeMediaSnapshotData) {
+			const std::uint32_t off = snap_offset + idx * 2u;
+			const std::uint32_t rem = snap_len > idx * 2u ? snap_len - idx * 2u : 0;
+			if (rem == 1) resp = snap_bytes[off];
+			else resp = static_cast<std::uint16_t>(snap_bytes[off] | (snap_bytes[off + 1] << 8));
+		} else if (op == FesCoreOpcodeBlockInfo && idx < 64 && idx / 8u == 0) {
+			const std::uint16_t vals[8] = {2048, 0, 0, 1, 128, block_state, 0, 1};
+			resp = vals[idx % 8u];
+		} else if (op == FesCoreOpcodeBlockCommit && idx < 8) {
+			block_commit_words[idx] = arg;
+		} else if (op == FesCoreOpcodeBlockControl && idx == 0) {
+			block_control_last = arg;
+			if (arg == FesCoreBlockControlCommit) block_state = FesCoreMediaStateReady;
+		} else if (op == FesCoreOpcodeBlockDirty && idx < FesCoreBlockDirtyWordCount) {
+			resp = idx == 0 ? block_dirty_word0 : 0;
+		} else if (op == FesCoreOpcodePersistInfo && idx < 4) {
+			const std::uint16_t vals[4] = {static_cast<std::uint16_t>(persist_words.size()), persist_tag, 1, 0};
+			resp = vals[idx];
+		} else if (op == FesCoreOpcodePersistControl && idx == 0) {
+			resp = 0;
+		} else if (op == FesCoreOpcodePersistRead && idx < persist_words.size()) {
+			resp = persist_words[idx];
+		} else if (op == FesCoreOpcodePersistWrite && idx < persist_words.size()) {
+			persist_words[idx] = arg;
+		} else if (op == FesCoreOpcodeWallClock && idx < FesCoreWallClockWordCount) {
+			wall_clock[idx] = arg;
+		} else {
+			err = true;
+			resp = FesCoreErrorInvalidOpcode;
+		}
+		gpi = FesCoreSignature | (toggle ? FesCoreAckMask : 0u) | (err ? FesCoreErrorMask : 0u) | resp;
+		return {};
+	}
+};
+
+void TestFesCorePrimitives()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	FakeFesCorePrimitivesMmio mmio;
+	mmio.caps = FesCoreCapabilityVideoScanout | FesCoreCapabilityVideoOverlay |
+		FesCoreCapabilityVideoBlitter | FesCoreCapabilityMemoryHpsDdr |
+		FesCoreCapabilityAudioPcmS16Stereo48k | FesCoreCapabilityAudioHostPcm |
+		FesCoreCapabilityInputGamepad | FesCoreCapabilityInputKeypad |
+		FesCoreCapabilityInputKeyboard | FesCoreCapabilityInputPointer |
+		FesCoreCapabilityStorageRemovable | FesCoreCapabilityStorageBlock |
+		FesCoreCapabilityPersistState | FesCoreCapabilityRtcWallClock;
+	mmio.snap_bytes.resize(515);
+	for (std::size_t i = 0; i < mmio.snap_bytes.size(); ++i)
+		mmio.snap_bytes[i] = static_cast<unsigned char>((i * 7u + 3u) & 0xffu);
+	TickClock clock;
+	FesGp gp(mmio, clock);
+	FesGpCoreDriver driver(gp);
+	CoreDescriptor desc;
+	desc.format = 6;
+	desc.core.id = "fes.primitives";
+	desc.build.id = mmio.build_id;
+	desc.abi = {FesCoreABIID, FesCoreABIMajor, FesCoreABIMinor};
+	desc.interfaces = {
+		{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+		{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+		{FesCoreInterfaceVideoBlitterID, 1, 0, true},
+		{FesCoreInterfaceMemoryHpsDdrID, 1, 0, true},
+		{FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+		{FesCoreInterfaceAudioHostPcmID, 1, 0, true},
+		{FesCoreInterfaceInputGamepadID, 1, 0, true},
+		{FesCoreInterfaceInputKeypadID, 1, 0, true},
+		{FesCoreInterfaceInputKeyboardID, 1, 0, true},
+		{FesCoreInterfaceInputPointerID, 1, 0, true},
+		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		{FesCoreInterfaceStorageBlockID, 1, 0, true},
+		{FesCoreInterfacePersistStateID, 1, 0, true},
+		{FesCoreInterfaceRtcWallClockID, 1, 0, true},
+	};
+	desc.has_media = true;
+	mister::CoreMediaSlot blk, rem;
+	blk.id = "hdd"; blk.kind = "disk"; blk.transport = "block"; blk.target_index = 0;
+	rem.id = "fdd"; rem.kind = "disk"; rem.transport = "removable"; rem.target_index = 1; rem.hot_swap = true; rem.writable = true;
+	desc.media.slots = {blk, rem};
+	CoreDriverContext ctx;
+	ctx.descriptor = &desc;
+	ctx.expected_core = desc.core.id;
+
+	// Mode 3 advertises both -> prefers HID rows.
+	mmio.kbd_mode = 3;
+	driver.BeginSession();
+	assert(driver.Identify(ctx, 2000).error.ok());
+	assert(driver.OverlayCapable() && driver.BlitterCapable() && driver.HostAudioCapable());
+	assert(driver.BlockCapable() && driver.PersistCapable() && driver.KeyboardMode() == 3);
+	assert(driver.persist_layout().word_count == 3 && driver.persist_layout().tag == 0x5432);
+	mister::KeyboardHidRows rows{};
+	rows[0] = 0x0010u;  // usage 4 ('a')
+	assert(driver.SetKeyboardHid(rows, 2000).ok());
+	assert(mmio.kbd_rows[0] == 0x0010u && mmio.kbd_events == 0);
+
+	// Gamepad analog + keypad + pointer relative (port 1) + pointer absolute (port 1).
+	assert(driver.SetGamepadAnalog(2, 3, -1234, 2000).ok());
+	assert(mmio.analog[11] == static_cast<std::uint16_t>(-1234));
+	assert(driver.SetController(1, 0x0010u, 0x0a55u, 2000).ok());
+	assert(mmio.keypad[1] == 0x0a55u);
+	assert(driver.SendPointerRelative(1, 200, -10, 0x03u, 2000).ok());
+	assert(mmio.ptr_rel_count == 2 && mmio.last_ptr_rel_idx == ((1u << FesCorePointerPortShift) | 0x03u));
+	assert(driver.SendPointerAbsolute(1, 1024, 512, 0x05u, 2000).ok());
+	assert(mmio.ptr_abs_x[1] == 1024 && mmio.ptr_abs_y[1] == 512 && mmio.last_ptr_abs_btn == 5 && mmio.ptr_abs_commits == 1);
+
+	// Writable removable media snapshot (odd length 515 bytes).
+	assert(driver.MediaWriteCapable(1));
+	assert(!driver.MediaWriteCapable(0));
+	std::vector<unsigned char> captured;
+	assert(driver.CaptureMedia(1, clock, 100000, &captured).ok());
+	assert(captured == mmio.snap_bytes);
+	assert(driver.MarkMediaSaved(1, 100000).ok() && mmio.snap_saved == 1);
+	assert(driver.ResumeMedia(1, 100000).ok() && mmio.snap_resumed == 1);
+
+	// Block storage: commit, control, dirty bitmap.
+	assert(driver.CommitBlock(0, 4096, 16, 16, 16, 0x12345678u, 0, 100000).ok());
+	assert(mmio.block_state == FesCoreMediaStateReady && mmio.block_control_last == FesCoreBlockControlCommit);
+	std::vector<std::uint32_t> dirty;
+	assert(driver.ReadBlockDirty(0, 100000, &dirty).ok());
+	assert(dirty.size() == 2 && dirty[0] == 0 && dirty[1] == 2);
+
+	// Persist state: restore while held, release, capture, resume.
+	assert(driver.RestoreData(ctx, {0xaaaa, 0xbbbb, 0xcccc}, 100000).ok());
+	assert(mmio.persist_words[0] == 0xaaaa && mmio.persist_words[2] == 0xcccc);
+	assert(driver.Start(ctx, 100000).error.ok());
+	std::vector<std::uint16_t> snap_words;
+	assert(driver.CaptureData(ctx, 100000, &snap_words).ok());
+	assert(snap_words.size() == 3 && snap_words[1] == 0xbbbb);
+	assert(driver.ResumeData(ctx, 100000).ok());
+
+	// Mode 2 (event-queue only): uses FesCoreOpcodeKeyboardEvent + ServiceKeyboard.
+	mmio.kbd_mode = 2;
+	mmio.block_state = FesCoreMediaStateEmpty;
+	driver.BeginSession();
+	assert(driver.Identify(ctx, 100000).error.ok());
+	assert(driver.Start(ctx, 100000).error.ok());
+	assert(driver.SetKeyboardHid(rows, 100000).ok());
+	bool pending = true;
+	assert(driver.ServiceKeyboard(100000, &pending).ok());
+	assert(!pending && mmio.kbd_events == 1 && mmio.last_kbd_usage == 4 && mmio.last_kbd_press == 1);
+
+	// Quiesce with overlay issues OverlayControl(Quiesce) and holds execution.
+	assert(driver.Quiesce(ctx, 100000).error.ok());
+	assert(mmio.exec_held && mmio.overlay_quiesced == 1);
+}
+
 int main()
 {
     TestRetainedZx81SaveGuardDoesNotRequireEmptyMedia();
@@ -4167,6 +4430,7 @@ int main()
 	TestComputerMediaFailuresEjectOnceAndStayReleased();
 	TestComputerEjectSeparatesBusyRejectionFromPostEjectReadFailure();
 	TestFesCoreV2IdentifyAndCartridgePlusDisk();
+	TestFesCorePrimitives();
 	puts("fes_gp_test: all groups passed");
 	return 0;
 }
