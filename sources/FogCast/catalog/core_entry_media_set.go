@@ -68,7 +68,7 @@ func (s *Store) SetCoreEntryMediaSet(ctx context.Context, gameID, expectedPackag
 		return CoreEntry{}, fmt.Errorf("%w: a disk made on a shelf cannot hold a set", ErrInvalidCoreMedia)
 	}
 	for _, m := range more {
-		if _, err := verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
+		if _, err := s.verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
 			return CoreEntry{}, err
 		}
 	}

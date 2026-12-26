@@ -34,7 +34,7 @@ func diskReadFixture(t *testing.T, root string) {
 		"min.img":       protocol.AtaDiskMinBytes,
 		"extended.img":  storage.MaxFileBytes + protocol.AtaDiskSectorBytes,
 		"max.img":       protocol.AtaDiskMaxBytes,
-		"over.img":      protocol.AtaDiskPagedMaxBytes + protocol.AtaDiskSectorBytes,
+		"over.img":      protocol.AtaDiskLargeMaxBytes + protocol.AtaDiskSectorBytes,
 		"too-small.img": protocol.AtaDiskMinBytes - protocol.AtaDiskSectorBytes,
 		"unaligned.img": protocol.AtaDiskMinBytes + 1,
 	} {
@@ -230,7 +230,7 @@ func TestHardDiskDriveReadUsesScopedBudget(t *testing.T) {
 		want        time.Duration
 	}{
 		{"ordinary", "", 0, 30 * time.Second},
-		{"hard-disk", "&purpose=hard-disk", 0, fogcast.HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes)},
+		{"hard-disk", "&purpose=hard-disk", 0, fogcast.HardDiskImportBudget(protocol.AtaDiskLargeMaxBytes)},
 		{"hard-disk-parent-deadline", "&purpose=hard-disk", 2 * time.Second, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -297,9 +297,9 @@ func TestHardDiskDriveWriteDeadlineIsScopedAndCleared(t *testing.T) {
 		want        time.Duration
 	}{
 		{name: "ordinary"},
-		{name: "hard-disk", query: "&purpose=hard-disk", want: fogcast.HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes)},
+		{name: "hard-disk", query: "&purpose=hard-disk", want: fogcast.HardDiskImportBudget(protocol.AtaDiskLargeMaxBytes)},
 		{name: "shorter-parent", query: "&purpose=hard-disk", parentLimit: 2 * time.Second, want: 2 * time.Second},
-		{name: "disconnected", query: "&purpose=hard-disk", failWrite: true, want: fogcast.HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes)},
+		{name: "disconnected", query: "&purpose=hard-disk", failWrite: true, want: fogcast.HardDiskImportBudget(protocol.AtaDiskLargeMaxBytes)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/storage/drives/"+drive.ID+"/file?path=disk.img"+tc.query, nil)

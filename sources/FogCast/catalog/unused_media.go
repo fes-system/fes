@@ -20,6 +20,7 @@ const mediaUnused = mediaUnreferenced + `
 // MediaStorage is the library's stored media and the catalog file's size.
 // Media bytes are logical content sizes. CatalogBytes is the database's page
 // total; FreeBytes of it are free pages that later imports reuse first.
+// Media files (images over 2 GiB) count only in MediaBytes and UnusedBytes.
 type MediaStorage struct {
 	MediaObjects  int64 `json:"media_objects"`
 	MediaBytes    int64 `json:"media_bytes"`
@@ -31,6 +32,7 @@ type MediaStorage struct {
 
 // UnusedMediaCleanup reports what RemoveUnusedMedia deleted. The database
 // keeps the freed pages for later imports; it does not shrink the file.
+// Media files are deleted and do free their disk space.
 type UnusedMediaCleanup struct {
 	DeletedObjects int64        `json:"deleted_objects"`
 	DeletedBytes   int64        `json:"deleted_bytes"`
@@ -109,5 +111,5 @@ func (s *Store) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, erro
 	if err := tx.Commit(); err != nil {
 		return UnusedMediaCleanup{}, fmt.Errorf("commit unused media cleanup: %w", err)
 	}
-	return result, nil
+	return result, s.removeOrphanMediaFiles(ctx)
 }

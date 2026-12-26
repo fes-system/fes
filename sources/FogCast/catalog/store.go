@@ -48,6 +48,11 @@ type Store struct {
 	scanLeaseDirectoryErr  error
 	scanLeaseDirectoryOnce sync.Once
 	memoryScanLease        chan struct{}
+	// mediaDirectory holds media too large for the database; see media_files.go.
+	// An in-memory catalog has none.
+	mediaDirectory string
+	// databaseMediaLimit is the package constant unless a test sets it.
+	databaseMediaLimit int64
 	// clock is time.Now unless a test sets it.
 	clock func() time.Time
 }
@@ -134,7 +139,7 @@ func OpenContext(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	store := &Store{db: db, memoryScanLease: make(chan struct{}, 1)}
+	store := &Store{db: db, databaseMediaLimit: databaseMediaLimit, memoryScanLease: make(chan struct{}, 1)}
 	store.memoryScanLease <- struct{}{}
 	if path != ":memory:" {
 		absolute, err := filepath.Abs(path)
@@ -143,6 +148,7 @@ func OpenContext(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("resolve catalog scan lease path: %w", err)
 		}
 		store.scanLeaseDirectory = absolute + ".scan-locks"
+		store.mediaDirectory = absolute + ".media"
 	}
 	return store, nil
 }

@@ -167,7 +167,7 @@ func TestInferDiskGeometryPaged2GiB(t *testing.T) {
 	if got, err := InferDiskGeometryFor(mbr(), AtaDiskLargeMaxBytes, AtaDiskLargeMaxBytes); err != nil || got.Cylinders != 65535 {
 		t.Fatalf("largest disk geometry %+v %v", got, err)
 	}
-	if AdmitAtaDiskSizeFor(AtaDiskLargeMaxBytes+512, AtaDiskLargeMaxBytes) || AdmitHardDiskImportSize(large) || !AdmitStagedDiskImageSize(large) {
+	if AdmitAtaDiskSizeFor(AtaDiskLargeMaxBytes+512, AtaDiskLargeMaxBytes) || !AdmitHardDiskImportSize(large) || AdmitHardDiskImportSize(AtaDiskLargeMaxBytes+512) || !AdmitStagedDiskImageSize(large) {
 		t.Fatal("large disk size bounds")
 	}
 	if _, err := InferDiskGeometryFor(mbr(), AtaDiskPagedMaxBytes+512, AtaDiskPagedMaxBytes); err == nil {

@@ -415,17 +415,17 @@ func (m *Manager) OpenWithLimit(ctx context.Context, id, path string, limit int6
 	return m.openWithLimit(ctx, id, path, limit)
 }
 
-// OpenHardDisk opens a raw ATA disk image (up to 2 GiB for DE25 paged ATA)
+// OpenHardDisk opens a raw ATA disk image (protocol.AdmitHardDiskImportSize)
 // without widening the ordinary or expansion-archive read limits. The returned
 // file remains read-only.
 func (m *Manager) OpenHardDisk(ctx context.Context, id, path string) (io.ReadCloser, int64, error) {
-	file, size, err := m.openWithLimit(ctx, id, path, protocol.AtaDiskPagedMaxBytes)
+	file, size, err := m.openWithLimit(ctx, id, path, protocol.AtaDiskLargeMaxBytes)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !protocol.AdmitHardDiskImportSize(size) {
 		file.Close()
-		return nil, 0, errors.New("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+		return nil, 0, errors.New(protocol.HardDiskImportSizeMessage)
 	}
 	return file, size, nil
 }
