@@ -28,12 +28,21 @@
 //     the start (bits 31-20 set, layer bits 2). A disc's films differ: Mad
 //     Dog II's logo has 224 kbit/s and its next films 192, and a level
 //     drained at 224 ran dry in them, which the title takes for their end.
-//   - Playing starts once the driver's clock reaches the first time stamp
-//     since the start: the clock is h98's last write x32, counted on at
-//     22.5 kHz, and the stamp is put on it as the video does
-//     (cdi_fmv_ctrl's clock_of: the driver's clock given with a pack, plus
-//     a quarter of the stamp's distance from that pack's SCR, rounded
-//     toward zero); the two are compared in 20 bits.
+//   - Playing starts at the first time stamp since the start. With a film
+//     that is once the driver's clock reaches it: the clock is h98's last
+//     write x32, counted on at 22.5 kHz, and the stamp is put on it as the
+//     video does (cdi_fmv_ctrl's clock_of: the driver's clock given with a
+//     pack, plus a quarter of the stamp's distance from that pack's SCR,
+//     rounded toward zero); the two are compared in 20 bits. Only an h98
+//     written since the audio was last set running counts: one from before
+//     is an earlier film's.
+//   - Without one (sound alone: madriv then keeps time by AVR and nothing
+//     writes h98) it is the stamp's distance from the SCR of its own pack
+//     after that pack came, counted as AVR counts. In a film h98 comes a few
+//     milliseconds after the first sound data, long before that. Mad Dog
+//     McCree's menus are sound alone; held for a film's clock they never
+//     played, the title's sector buffers filled and the CD driver gave its
+//     read error (244).
 //   - The buffer's level, in bytes, drains at the bit rate once playing.
 //   - AISR bit 11, a unit wanted, at most every ATIM (h204) ms (1 ms for 0),
 //     while running with no more than 1792 bytes buffered (4096, the
@@ -97,12 +106,14 @@ module cdi_fmv_audio #(
     logic        dm_valid, dm_pts_valid, end_code;
     logic [7:0]  dm_data;
     logic [32:0] dm_pts;
+    logic        pack;
+    logic [32:0] scr;
     /* verilator lint_off PINCONNECTEMPTY */
     cdi_fmv_demux demux (
         .clk, .reset, .stream_id(8'hC0),
         .in_valid, .in_ready, .in_data,
         .out_valid(dm_valid), .out_ready(1'b1), .out_data(dm_data), .out_pts_valid(dm_pts_valid), .out_pts(dm_pts),
-        .pack(), .scr(), .ended(), .end_code
+        .pack, .scr, .ended(), .end_code
     );
     /* verilator lint_on PINCONNECTEMPTY */
     assign drained = !dm_valid;
@@ -123,7 +134,7 @@ module cdi_fmv_audio #(
     // ---- The driver's clock (h98), on at 22.5 kHz, and the first stamp on it.
     logic [19:0] ca_now;
     logic [31:0] ca_rem;
-    logic        ca_known;
+    logic        ca_known;                   // h98 written since the audio was set running
     logic        first_known;
     logic [32:0] first_pts;
     logic [19:0] first_clock;
@@ -139,6 +150,12 @@ module cdi_fmv_audio #(
         first_clock = c[19:0];
     end
     wire [19:0] to_start = ca_now - first_clock;   // (its sign: the stamp reached)
+    // Without a film: the pack the stamp came in, and the time since, in 45 kHz.
+    logic [32:0] own_scr;
+    logic [31:0] own_time;
+    wire [32:0] own_left = first_pts - own_scr - {own_time, 1'b0};
+    wire own_reached = own_left == '0 || own_left[32];
+    wire film_clock = mapped && ca_known;
     /* verilator lint_on UNUSEDSIGNAL */
 
     // ---- The state.
@@ -162,7 +179,7 @@ module cdi_fmv_audio #(
         else ca_rem <= ca_rem + 32'd22500;
         // AVR.
         if (running && fed) begin
-            if (avr_rem + 32'd45000 >= 32'(HZ)) begin avr_rem <= avr_rem + 32'd45000 - 32'(HZ); a_avr <= a_avr + 32'd1; end
+            if (avr_rem + 32'd45000 >= 32'(HZ)) begin avr_rem <= avr_rem + 32'd45000 - 32'(HZ); a_avr <= a_avr + 32'd1; own_time <= own_time + 32'd1; end
             else avr_rem <= avr_rem + 32'd45000;
         end
         // The level, drained once playing; then the status, on what is left.
@@ -170,7 +187,7 @@ module cdi_fmv_audio #(
         if (running && started) lvl = lvl > LW'(drain) ? lvl - LW'(drain) : '0;
         if (unit_wait != 32'd0) unit_wait <= unit_wait - 32'd1;
         if (running) begin
-            if (!started && first_known && mapped && ca_known && !to_start[19]) started <= 1'b1;
+            if (!started && first_known && (film_clock ? !to_start[19] : own_reached)) started <= 1'b1;
             if (dry_wait != 32'd0) dry_wait <= dry_wait - 32'd1;
             if (dry_wait == 32'd1) a_set[8] <= 1'b1;
             if (level != '0 && lvl == '0) dry_wait <= 32'(DRY);
@@ -180,7 +197,8 @@ module cdi_fmv_audio #(
                 unit_wait <= 32'(atim == 16'd0 ? 16'd1 : atim) * 32'(HZ / 1000) - 32'd1;
             end
         end
-        // The stream's payload.
+        // The stream's packs, until the first stamp is known; its payload.
+        if (pack && !first_known) begin own_scr <= scr; own_time <= '0; end
         if (dm_valid) begin
             any_payload <= 1'b1; dry_wait <= '0;
             lvl = lvl + LW'(HZL);
@@ -193,7 +211,10 @@ module cdi_fmv_audio #(
         if (take && running && (any_payload || dm_valid)) fed <= 1'b1;
         level <= lvl;
         // h200: run, or stop and start again.
-        if (is_acmd && a_value == 16'h0002) running <= 1'b1;
+        if (is_acmd && a_value == 16'h0002) begin
+            running <= 1'b1;
+            if (!running) ca_known <= 1'b0;
+        end
         if (is_acmd && a_value == 16'h0001) begin
             running <= 1'b0; fed <= 1'b0; level <= '0; started <= 1'b0; first_known <= 1'b0;
             end_seen <= 1'b0; end_done <= 1'b0; dry_wait <= '0; hdr <= '0; drain <= '0;
@@ -201,7 +222,7 @@ module cdi_fmv_audio #(
         if (reset) begin
             a_set <= '0; a_avr <= '0; avr_rem <= '0; atim <= '0; ca_now <= '0; ca_rem <= '0; ca_known <= 1'b0;
             running <= 1'b0; fed <= 1'b0; any_payload <= 1'b0; started <= 1'b0; end_seen <= 1'b0; end_done <= 1'b0;
-            level <= '0; unit_wait <= '0; dry_wait <= '0; first_known <= 1'b0; first_pts <= '0; hdr <= '0; drain <= '0;
+            level <= '0; unit_wait <= '0; dry_wait <= '0; first_known <= 1'b0; first_pts <= '0; own_scr <= '0; own_time <= '0; hdr <= '0; drain <= '0;
         end
     end
 
