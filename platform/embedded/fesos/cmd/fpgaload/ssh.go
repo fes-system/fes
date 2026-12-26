@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -25,6 +26,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
@@ -1450,7 +1452,94 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 	}, vfs
 }
 
-func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ bool) {
+func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *contentpage.Maintenance {
+	m := &contentpage.Maintenance{
+		Screenshot: func(ctx context.Context) ([]byte, error) {
+			if deps.runtime == nil {
+				return nil, errors.New("screenshot capture unavailable")
+			}
+			img, _, err := deps.runtime.captureFrame(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, img); err != nil {
+				return nil, err
+			}
+			return buf.Bytes(), nil
+		},
+		Dmesg: func(n int) string {
+			ring := serial.ConsoleLog()
+			if ring == nil {
+				return ""
+			}
+			snap := ring.Snapshot(0, serial.ConsoleLogRingSize)
+			if len(snap.Data) == 0 {
+				return ""
+			}
+			lines := bytes.Split(snap.Data, []byte{'\n'})
+			if len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
+				lines = lines[:len(lines)-1]
+			}
+			if n > 0 && len(lines) > n {
+				lines = lines[len(lines)-n:]
+			}
+			var out bytes.Buffer
+			for _, ln := range lines {
+				out.Write(bytes.TrimSuffix(ln, []byte{'\r'}))
+				out.WriteByte('\n')
+			}
+			return out.String()
+		},
+	}
+	if vfs != nil {
+		m.Backup = func(ctx context.Context) ([]byte, string, error) {
+			now, ok := de25nano.WallTime()
+			if !ok {
+				now = time.Time{}
+			}
+			res, err := shell.BuildBackupArchive(ctx, vfs, now)
+			if err != nil {
+				return nil, "", err
+			}
+			name := "fes-backup.zip"
+			if !now.IsZero() {
+				name = fmt.Sprintf("fes-backup-%s.zip", now.UTC().Format("20060102-150405"))
+			}
+			return res.ZipBytes, name, nil
+		}
+		if vfs.Writable() {
+			m.Restore = func(ctx context.Context, zipBytes []byte, dryRun bool) (contentpage.RestoreSummary, error) {
+				syncFn := func(sCtx context.Context) error {
+					return runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
+						return vfs.Flush()
+					})
+				}
+				res, err := shell.RestoreBackupArchive(ctx, vfs, zipBytes, dryRun, syncFn)
+				if err != nil {
+					return contentpage.RestoreSummary{}, err
+				}
+				files := make([]contentpage.RestoreFileSummary, len(res.Files))
+				for i, f := range res.Files {
+					files[i] = contentpage.RestoreFileSummary{
+						Path:   f.Path,
+						Size:   f.Size,
+						SHA256: f.SHA256,
+					}
+				}
+				return contentpage.RestoreSummary{
+					DryRun:     res.DryRun,
+					Created:    res.Created,
+					TotalBytes: res.TotalBytes,
+					Files:      files,
+				}, nil
+			}
+		}
+	}
+	return m
+}
+
+func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ bool) shell.FS {
 	cfg, vfs := buildProgramShellConfig(
 		deps,
 		"local",
@@ -1482,6 +1571,7 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 		app.SetDesktopServices(buildDesktopServices(cfg, vfs))
 	}
 	fmt.Printf("FES_NATIVE_LOCAL_SHELL_READY trigger=ctrl-] writable=%t\n", vfs != nil && vfs.Writable())
+	return vfs
 }
 
 func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopServices {
