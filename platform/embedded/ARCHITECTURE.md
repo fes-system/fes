@@ -228,6 +228,13 @@ sequenceDiagram
   BE-->>UI: Ready (MENU restored)
 ```
 
+Standard DE25 mailbox cores upload firmware while held. The transfer gets
+one control interval per 16 KiB of ROM, rounded up. Each acknowledgement
+still has its own single-interval and poll limits. The enclosing launch
+deadline covers all phases. The fetch observation records ROM bytes, limit
+and elapsed time separately so the remaining controls share their original
+interval even with a multi-bank ROM.
+
 ### In-play keyboard and display ownership
 
 On DE25 with paired MENU and multi-input, F12 or a one-second hold of
