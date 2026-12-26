@@ -51,29 +51,30 @@ module m68020
         S_TM1, S_TM2, S_MD, S_MD2, S_MML, S_MMS, S_MME, S_MPR, S_MPW, S_RTS, S_RTR, S_LINK, S_UNLK,
         S_CK1, S_CK2, S_CAS1, S_C2A, S_C2B, S_C2C, S_C2D, S_C2W, S_TAS1, S_BF0, S_BF1, S_BF2, S_BF4,
         S_BF5, S_BF6, S_MVS, S_STOP, S_RSTI, S_BKPT,
-        S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3,
-        S_J1, S_J0, S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT
+        S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3, S_RTV, S_RTC, S_RTF, S_RTG, S_RTH,
+        S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT
     } state_t;
 
     // The datapath's selects. -------------------------------------------------------
     typedef enum logic [3:0] {                          // address adder, first operand
-        X_0, X_DA, X_DB, X_EA, X_M, X_M2, X_PC, X_VBR, X_CAAR, X_XPC, X_BFO, X_J0, X_J1
+        X_0, X_DA, X_DB, X_EA, X_M, X_M2, X_PC, X_VBR, X_CAAR, X_BFO
     } xsel_t;
     typedef enum logic [2:0] {Y_0, Y_W, Y_L, Y_B, Y_EXT, Y_BFO} ysel_t; // words of the program, bit field offset
     typedef enum logic [1:0] {Z_K, Z_XV, Z_XI} zsel_t;                  // constant, index
-    typedef enum logic [2:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT} absel_t;   // bus address
+    typedef enum logic [2:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT, AB_FA} absel_t;   // bus address
     typedef enum logic [3:0] {                          // write data
         W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ
     } wsel_t;
     typedef enum logic [2:0] {R_AGU, R_RES, R_M, R_M2, R_LO, R_HI, R_HILO, R_SR} rsel_t;    // register write
     typedef enum logic [1:0] {PW_M2, PW_LO, PW_HI} psel_t;              // second register write
     typedef enum logic [2:0] {EA_KEEP, EA_AB, EA_AGU, EA_DA, EA_M} easel_t;
-    typedef enum logic [2:0] {M_KEEP, M_BUS, M_DA, M_M2, M_IML, M_IMW, M_BF} msel_t;
+    typedef enum logic [3:0] {M_KEEP, M_BUS, M_DA, M_M2, M_IML, M_IMW, M_BF, M_FD, M_RQ} msel_t;
     typedef enum logic [2:0] {M2_KEEP, M2_M, M2_BUS, M2_DB, M2_AGU, M2_RES, M2_BF, M2_SHIFT} m2sel_t;
-    typedef enum logic [1:0] {XI_KEEP, XI_0, XI_XV, XI_AGU} xisel_t;
+    typedef enum logic [2:0] {XI_KEEP, XI_0, XI_XV, XI_AGU, XI_M} xisel_t;
     typedef enum logic [1:0] {J_BR, J_M, J_EA, J_PC} jsel_t;            // where to go on
     typedef enum logic [1:0] {XP_KEEP, XP_IPC, XP_PC, XP_JMP} xpsel_t;              // PC in a frame
-    typedef enum logic [2:0] {FA_KEEP, FA_JMP, FA_BUS, FA_WR, FA_QPC} fasel_t;              // fault address
+    typedef enum logic [2:0] {FA_KEEP, FA_JMP, FA_BUS, FA_WR, FA_QPC, FA_AGU} fasel_t;      // fault address
+    typedef enum logic [1:0] {FD_KEEP, FD_WR, FD_PART, FD_M} fdsel_t;   // write data, or what the instruction had
 
     typedef struct {
         state_t      st, ret;           // ret: where a bus cycle goes on
@@ -97,7 +98,6 @@ module m68020
         logic [9:0]  cnt;
         logic        mmv;               // m holds a word for register mmr
         logic [3:0]  mmr;
-        logic [3:0]  index;             // MOVEM's index register
         logic [5:0]  bfw;
         logic        pw;                // a second register write, done in S_FIN
         psel_t       pws;
@@ -108,9 +108,15 @@ module m68020
         logic [15:0] srs, ssw;
         logic        intr, g0, trace, trace_flow, flow;
         logic [2:0]  lvl;
-        // Address registers changed so far, to undo them after a bus error.
-        logic [1:0]  je;
-        logic [3:0]  jr0, jr1;
+        // Where the instruction goes on after a bus error, until it is in the frame.
+        logic        c_on;              // it does; otherwise RTE starts at the PC
+        state_t      c_st;
+        logic [2:0]  c_cnt;
+        logic        c_trace;
+        logic        c_wait, c_we;      // with a bus cycle that had to wait: address in m, data in bfo
+        logic [4:0]  c_rq;              // its size and function code
+        logic        part;              // the read that waits has some of its bytes already, in fd
+        logic        late;              // a write from before the bus error may still fail
     } reg_t;
     reg_t r, n;
     logic [31:0] ipc;                   // address of the instruction
@@ -119,8 +125,8 @@ module m68020
     logic [31:0] vbr, caar;
     logic [31:0] bfo;                   // bit field: offset, bytes
     logic [39:0] bf;
-    logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data
-    logic [31:0] jd0, jd1;
+    logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data or part of a read
+    localparam logic [3:0] VERSION = 4'h1;                      // of the long frame's inner state
     localparam dec_t IDLE = '{cls: C_NOP, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0,
         bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, cea: 1'b0};
 
@@ -149,6 +155,9 @@ module m68020
             cpu_rst <= &rst_pins;
         end
 
+    // Frames are written even if a write from before has failed; it is reported afterwards.
+    assign in_exc = r.st inside {[S_INT:S_X5]} || (r.st inside {S_RDI, S_WRI} && r.ret inside {[S_INT:S_X5]});
+
     // Prefetch, bus, decoder. -------------------------------------------------------
     logic        flush, cclear, centry;
     logic [31:0] flush_pc, pcq, pcn;
@@ -158,23 +167,24 @@ module m68020
     logic        if_req, if_avail, if_done, if_err;
     logic [31:0] if_addr, rdata;
     logic       fetching;
-    m68020_fetch fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(n.s), .take(tk), .q0, .q1, .qe, .qn,
+    m68020_fetch fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(r.st == S_RTC ? r.srs[13] : n.s), .take(tk), .q0, .q1, .qe, .qn,
         .pc(pcq), .pc_next(pcn), .busy(fetching), .enable(r.cacr[0] && cdis_n), .freeze(r.cacr[1]), .clear(cclear), .clear_entry(centry),
         .entry(caar[7:2]), .req(if_req), .addr(if_addr), .fc(if_fc), .avail(if_avail), .done(if_done),
         .err(if_err), .data(rdata));
 
-    logic        breq, bwe, block, biack, avail, bdone, berr, bextra, writing, autovec, wr_fault, wr_clear;
-    logic [31:0] baddr, bdata, now_addr, f_addr, f_data;
+    logic        in_exc, breq, bwe, block, biack, avail, bdone, berr, bextra, writing, autovec, wr_fault, wr_clear;
+    logic [31:0] baddr, bdata, now_addr, now_part, f_addr, f_data;
     logic [2:0]  bn, bfc, now_left, f_fc, f_left;
     m68020_bus bus (.clk, .rst(cpu_rst), .clk_en_p, .clk_en_n, .req(breq), .we(bwe), .lock(block), .iack(biack),
-        .addr(baddr), .nbytes(bn), .wdata(bdata), .fc(bfc), .avail, .done(bdone), .err(berr), .extra(bextra),
-        .rdata, .autovec, .writing, .now_addr, .now_left, .wr_fault, .wr_fault_clear(wr_clear), .f_addr, .f_data, .f_fc, .f_left,
+        .addr(baddr), .nbytes(bn), .wdata(bdata), .fc(bfc), .avail, .keep_going(in_exc), .done(bdone), .err(berr), .extra(bextra),
+        .rdata, .autovec, .writing, .now_addr, .now_left, .now_part,
+        .part((r.st == S_RTH && !r.c_wait) || (r.st == S_RDI && r.part) ? fd : '0), .wr_fault, .wr_fault_clear(wr_clear), .f_addr, .f_data, .f_fc, .f_left,
         .if_req, .if_addr, .if_fc, .if_avail, .if_done, .if_err,
         .a(addr), .pin_fc(fc), .siz, .as_n, .ds_n, .rw, .rmc_n, .d_out(data_out), .d_oe(data_oe), .bus_oe,
         .d_in(data_in), .dsack_n, .berr_n, .halt_n(halt_in_n), .br_n, .avec_n, .bg_n);
 
     dec_t dec;
-    m68020_decode decode (.ir(r.st == S_BKPT ? m[15:0] : q0), .d(dec));
+    m68020_decode decode (.ir(r.st == S_BKPT || r.st == S_RTC ? m[15:0] : q0), .d(dec));
 
     // Registers. ----------------------------------------------------------------------
     // 0-7 D0-D7, 8-14 A0-A6, 15 USP, 16 ISP, 17 MSP.
@@ -237,7 +247,7 @@ module m68020
             end
             C_CAS2: begin
                 pb = r.st == S_C2C ? {2'b00, ext[18:16]} : {2'b00, ext[2:0]};
-                px = phys(first || r.st == S_C2D ? ext[31:28] : ext[15:12]);
+                px = phys(first || r.st == S_EXEC || r.st == S_C2D ? ext[31:28] : ext[15:12]);
                 pa = r.st == S_C2D ? {2'b00, ext[24:22]} : {2'b00, ext[8:6]};
             end
             C_MOVEM: begin pb = phys(mm_reg); if (r.st == S_MML) pa = phys(r.mmr); end
@@ -252,7 +262,7 @@ module m68020
             end
             default: ;
         endcase
-        if (r.st == S_X1 || r.st == S_J0) pb = phys(4'd15);
+        if (r.st inside {S_X1, S_X2, S_RTC, S_RTF, S_RTG, S_RTH}) pb = phys(4'd15);
     end
 
     // ALU operands. ---------------------------------------------------------------------
@@ -340,6 +350,7 @@ module m68020
     endfunction
     wire [2:0] fc_data = {r.s, 2'b01}, fc_prog = {r.s, 2'b10};
     wire [2:0] fc_ea   = r.eapc ? fc_prog : fc_data;
+    wire [2:0] rqleft  = {r.ssw[5:4] == 0, r.ssw[5:4]};         // bytes that a faulted cycle left
 
     // Index register of the extension word in q0.
     wire [31:0] xval = (q0[11] ? dx : sx16(dx[15:0])) << q0[10:9];
@@ -358,6 +369,7 @@ module m68020
         endcase
         if (qn < {1'b0, mvd_words}) mvd_ok = 1'b0;
     end
+    wire         mvd_bad = (mvd_words != 0 && qe[0]) || (mvd_words == 2'd2 && qe[1]);   // its words are a bus error
 
     // Bit fields. The field is worked on at the top of a long word. The ALU does the long shifts.
     wire [2:0]  bf_op   = r.ir[10:8];
@@ -416,7 +428,8 @@ module m68020
     jsel_t       js;
     xpsel_t      xps;
     fasel_t      fas;
-    logic        ext_we, bf0, bf2, bf4, sv, sv_da, vbr_we, caar_we, ipc_we, fd_we;
+    fdsel_t      fds;
+    logic        ext_we, ext_m, bf0, bfo_m, bfo_rq, bf2, bf4, vbr_we, caar_we, ipc_we, ipc_m;
 
     // Constants for the address adder.
     function automatic logic signed [10:0] inc(input size_t s, input logic [2:0] g);
@@ -425,21 +438,15 @@ module m68020
     function automatic void sum(input xsel_t x, input ysel_t y, input logic signed [10:0] c);
         xs = x; ys = y; zs = Z_K; k = c;
     endfunction
-    // Register write; save remembers an old value in case of a bus error, and w_an does both.
+    // Register write.
     function automatic void w_reg(input logic [3:0] g, input rsel_t v);
         rfwe = 1'b1; rfwa = phys(g); rs = v;
     endfunction
     function automatic void w_part(input logic [3:0] g, input rsel_t v, input size_t s, input logic a);
         w_reg(g, v); rsz = s; rold = a;
     endfunction
-    function automatic void save(input logic [3:0] g, input logic a);
-        sv = 1'b1; sv_da = a;
-        if (r.je[0]) begin n.je[1] = 1'b1; n.jr1 = g; end
-        else begin n.je[0] = 1'b1; n.jr0 = g; end
-    endfunction
-    function automatic void w_an(input logic [2:0] g, input logic a);       // from the address adder
+    function automatic void w_an(input logic [2:0] g);                      // from the address adder
         w_reg({1'b1, g}, R_AGU);
-        save({1'b1, g}, a);
     endfunction
     function automatic void rd(input absel_t a, input logic [2:0] cnt, input logic [2:0] f, input state_t ret);
         go = 1'b1; bwe = 1'b0; as = a; bn = cnt; bfc = f; go_ret = ret;
@@ -454,7 +461,17 @@ module m68020
     // Bus and address errors.
     function automatic void fault(input logic [7:0] v, input logic [15:0] w, input fasel_t a, input xpsel_t pc);
         exc(v, 4'hB, pc);
-        n.ssw = w; fas = a; n.g0 = 1'b1; n.trace = 1'b0; n.lock = 1'b0; flt = 1'b1;
+        n.ssw = w; fas = a; n.g0 = 1'b1; n.trace = 1'b0; n.lock = 1'b0; {n.c_on, n.c_wait} = '0; n.late = writing || wr_fault; flt = 1'b1;
+    endfunction
+    // And the instruction goes on in state st once a handler has dealt with it.
+    function automatic void resume(input state_t st);
+        n.c_on = 1'b1; n.c_st = st; n.c_cnt = r.cnt[2:0]; n.c_trace = r.trace;
+    endfunction
+    // A write failed that an earlier step had handed over.
+    function automatic void late_write(input xpsel_t pc);
+        wr_clear = 1'b1; fds = FD_WR;
+        fault(8'd2, {8'h01, 1'b0, 1'b0, f_left[1:0], 1'b0, f_fc}, FA_WR, pc);
+        n.late = 1'b0;
     endfunction
     function automatic void jump(input jsel_t j);
         n.flow = 1'b1; js = j; jmp = 1'b1;
@@ -501,8 +518,8 @@ module m68020
         tk = 2'd0; cclear = 1'b0; centry = 1'b0;
         md_start = 1'b0; ex = 1'b0; stall = 1'b0; starved = 1'b0; srv = '0; load = 1'b0; dl = '0;
         xs = X_DB; ys = Y_0; zs = Z_K; k = '0; as = AB_AGU; ws = W_RES; es = EA_KEEP; mss = M_KEEP; m2s = M2_KEEP;
-        xis = XI_KEEP; js = J_BR; xps = XP_KEEP; fas = FA_KEEP;
-        {ext_we, bf0, bf2, bf4, sv, sv_da, vbr_we, caar_we, ipc_we, fd_we} = '0;
+        xis = XI_KEEP; js = J_BR; xps = XP_KEEP; fas = FA_KEEP; fds = FD_KEEP;
+        {ext_we, ext_m, bf0, bfo_m, bfo_rq, bf2, bf4, vbr_we, caar_we, ipc_we, ipc_m} = '0;
 
         case (r.st)
         S_START, S_EA0:
@@ -521,7 +538,7 @@ module m68020
                     3'd2, 3'd3: begin
                         cost(9'd4, 9'd2, 9'd2);
                         sum(X_DA, Y_0, inc(d.size, ry)); ea_final(AB_DA);
-                        if (r.ir[3]) w_an(ry, 1'b1);
+                        if (r.ir[3]) w_an(ry);
                     end
                     3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4); n.st = S_EA1; end
                     3'd6: n.st = S_EAX;
@@ -549,13 +566,13 @@ module m68020
         S_EA1:                                                    // -(An), (d16,An), (d16,PC)
             if (r.ir[5:3] == 3'd4) begin
                 sum(X_DA, Y_0, -inc(d.size, ry));
-                ea_final(AB_AGU); w_an(ry, 1'b1);
+                ea_final(AB_AGU); w_an(ry);
             end else if (qn != 0) begin
                 tk = 2'd1; sum(r.eapc ? X_PC : X_DA, Y_W, '0); ea_final(AB_AGU);
             end else starved = 1'b1;
         S_EAX:                                                    // extension word with an index
             if (qn != 0) begin
-                tk = 2'd1; n.index = q0[15:12];
+                tk = 2'd1;
                 xs = r.eapc ? X_PC : X_DA;
                 if (!q0[8]) begin
                     if (r.e2) dl = 9'sd2; else cost(9'd7, 9'd4, 9'd6);
@@ -587,26 +604,31 @@ module m68020
         S_EXEC: ex = 1'b1;
 
         // Bus cycles that had to wait, and the end of a read.
-        S_RDI: begin stall = 1'b1; rd(AB_RQ, r.rqn, r.rqfc, r.ret); biack = r.ret == S_INT; end
+        S_RDI: begin stall = 1'b1; rd(AB_RQ, r.rqn, r.rqfc, r.ret); biack = r.ret == S_INT; if (avail) n.part = 1'b0; end
         S_WRI: begin stall = r.budget <= 1; wr(AB_RQ, r.rqn, W_RQ, r.rqfc, r.ret); end
         S_RDW: begin
             stall = bextra || d.cls == C_MOVEM;
             as = AB_EA;
             // MOVE from memory works out a simple destination during the read.
-            if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok &&
+            if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok && !mvd_bad &&
                 !(bdone && berr)) begin
                 n.e2_done = 1'b1; as = mvd_sel(); es = EA_AB; tk = mvd_words;
-                if (mvd_inc || mvd_dec) w_an(rx, 1'b0);
+                if (mvd_inc || mvd_dec) w_an(rx);
             end
             if (bdone) begin
                 mss = M_BUS; n.st = r.ret;
                 if (berr) begin
                     if (d.cls == C_BKPT && r.ret == S_BKPT) exc(8'd4, 4'd0, XP_IPC);
                     else if (r.ret == S_INT) begin n.vec = 8'd24; n.st = S_X0; end          // spurious
-                    else fault(8'd2, {8'h01, r.lock, 1'b1, now_left[1:0], 1'b0, r.rqfc}, FA_BUS, XP_IPC);
+                    else begin
+                        fault(8'd2, {8'h01, r.lock, 1'b1, now_left[1:0], 1'b0, r.rqfc}, FA_BUS, XP_IPC);
+                        fds = FD_PART;
+                        // A locked instruction runs again as a whole, and so does RTE.
+                        if (!(r.ret inside {[S_RTE0:S_RTH]})) resume(r.lock ? S_EXEC : r.ret);
+                    end
                 end else if (r.ret == S_TM1 && d.op == A_CMP) begin
                     // CMPM reads its second operand without a pause.
-                    m2s = M2_BUS; sum(X_DB, Y_0, inc(d.size, rx)); w_an(rx, 1'b0); rd(AB_DB, nb(d.size), fc_data, S_TM2);
+                    m2s = M2_BUS; sum(X_DB, Y_0, inc(d.size, rx)); w_an(rx); rd(AB_DB, nb(d.size), fc_data, S_TM2);
                 end else if (n.e2_done && r.ret == S_EXEC) begin
                     n.ccr = nccr; wr(as, nb(d.size), W_RES, fc_data, S_FIN);
                 end
@@ -617,11 +639,11 @@ module m68020
             if (r.ir[8:6] == 3'd6) begin n.e2 = 1'b1; m2s = M2_M; n.eapc = 1'b0; n.st = S_EAX; end
             else if (mvd_ok) begin
                 tk = mvd_words; wr(mvd_sel(), nb(d.size), W_RES, fc_data, S_FIN);
-                if (mvd_dec) w_an(rx, 1'b0);
+                if (mvd_dec) w_an(rx);
             end else starved = 1'b1;
 
         S_TM1: begin                                              // second address of a memory pair
-            sum(X_DB, Y_0, -inc(d.op == A_PACK || d.op == A_UNPK ? res_size : d.size, rx)); w_an(rx, 1'b0);
+            sum(X_DB, Y_0, -inc(d.op == A_PACK || d.op == A_UNPK ? res_size : d.size, rx)); w_an(rx);
             if (d.op == A_PACK || d.op == A_UNPK) wr(AB_AGU, nb(res_size), W_RES, fc_data, S_FIN);
             else begin m2s = M2_M; es = EA_AGU; rd(AB_AGU, nb(d.size), fc_data, S_TM2); end
         end
@@ -660,11 +682,7 @@ module m68020
 
         S_MML: begin                                              // MOVEM to registers
             stall = 1'b1;
-            // A bus error starts the instruction again, so the old address and index are kept.
-            if (r.mmv) begin
-                w_reg(r.mmr, R_M); rsx = 1'b1; rsz = d.size;
-                if (r.mmr == {1'b1, ry} || (r.ir[5:3] == 3'd6 || r.ir[5:0] == 6'h3B) && r.mmr == r.index) save(r.mmr, 1'b1);
-            end
+            if (r.mmv) begin w_reg(r.mmr, R_M); rsx = 1'b1; rsz = d.size; end
             n.mmv = 1'b0;
             sum(X_EA, Y_0, inc(d.size, 3'd0));
             if (r.mask == 0) n.st = S_MME;
@@ -789,7 +807,7 @@ module m68020
 
         // RTE. ------------------------------------------------------------------------------
         S_RTE0: rd(AB_DB, 3'd2, fc_data, S_RTE1);
-        S_RTE1: begin m2s = M2_M; k = 11'sd6; rd(AB_AGU, 3'd2, fc_data, S_RTE2); end
+        S_RTE1: begin m2s = M2_M; n.srs = m[15:0]; k = 11'sd6; rd(AB_AGU, 3'd2, fc_data, S_RTE2); end
         S_RTE2: begin
             n.fmt = m[15:12];
             case (m[15:12])
@@ -803,38 +821,78 @@ module m68020
             k = r.fmt == 4'h0 ? 11'sd8 : r.fmt == 4'h2 ? 11'sd12 : r.fmt == 4'h9 ? 11'sd20 : r.fmt == 4'hA ? 11'sd32 : 11'sd92;
             w_reg(4'd15, R_AGU); set_sr(m2[15:0]); n.st = S_FIN; jump(J_M);
         end
-        S_RTB0: begin                                             // write again what a bus error stopped
-            n.ssw = m[15:0];
-            if (m[8] && !m[6]) begin k = 11'sd16; rd(AB_AGU, 3'd4, fc_data, S_RTB1); end
+        S_RTB0: begin
+            n.ssw = m[15:0]; {n.c_we, n.c_wait, n.c_on} = '0;
+            if (r.fmt == 4'hB) begin k = 11'sd54; rd(AB_AGU, 3'd2, fc_data, S_RTV); end
+            else if (m[8] && !m[6]) begin k = 11'sd16; rd(AB_AGU, 3'd4, fc_data, S_RTB1); end   // a write runs again
             else begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
         end
+        S_RTV: begin                                              // the frame's version, and what kind it is
+            {n.c_we, n.c_wait, n.c_on} = m[2:0];
+            if (m[15:12] != VERSION) begin n.trace = 1'b0; exc(8'd14, 4'd0, XP_IPC); end
+            else if (r.ssw[8] && !r.ssw[6]) begin k = 11'sd16; rd(AB_AGU, 3'd4, fc_data, S_RTB1); end
+            else n.st = S_RTB3;
+        end
         S_RTB1: begin es = EA_M; k = 11'sd24; rd(AB_AGU, 3'd4, fc_data, S_RTB2); end
-        S_RTB2: wr(AB_EA, {r.ssw[5:4] == 0, r.ssw[5:4]}, W_RES, r.ssw[2:0], S_RTB3);
-        S_RTB3: begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
+        S_RTB2: wr(AB_EA, rqleft, W_RES, r.ssw[2:0], S_RTB3);
+        S_RTB3: begin
+            n.cnt = '0; k = r.c_on ? 11'sd52 : 11'sd2;
+            rd(AB_AGU, 3'd4, fc_data, r.c_on ? S_RTC : S_RTE3);
+        end
+
+        // The instruction in the frame goes on. Its state comes back a long word at a time; frame holds
+        // the other side of this. Until S_RTH a bus error starts RTE again.
+        S_RTC: begin
+            n.cnt = r.cnt + 10'd1;
+            case (r.cnt[3:0])
+                4'd0: begin
+                    n.c_st = state_t'(m[31:25]);
+                    {n.c_cnt, n.eapc, n.e2, n.e2_done, n.c_trace, n.trace_flow, n.mmv} = m[24:16];
+                    k = 11'sd20;
+                end
+                4'd1: begin {n.fx, n.ir} = m; n.d = dec; k = 11'sd56; end
+                4'd2: begin jump(J_M); k = 11'sd64; end
+                4'd3: begin 
+                    {n.mask, n.flow, n.mmr, n.bfw} = m[31:5];
+                    if (r.c_wait) begin n.ssw = {8'h01, 1'b0, !r.c_we, m[4:3], 1'b0, m[2:0]}; end
+                    k = 11'sd40; end
+                4'd4: begin xis = XI_M; bfo_m = 1'b1; k = 11'sd28; end
+                4'd5: begin ext_m = 1'b1; k = 11'sd60; end
+                4'd6: begin bf2 = 1'b1; k = 11'sd32; end
+                4'd7: begin m2s = M2_M; k = r.c_wait ? 11'sd72 : 11'sd24; end
+                4'd8: begin fds = FD_M; k = 11'sd48; end
+                default: begin es = EA_M; k = r.c_wait ? 11'sd68 : 11'sd16; end
+            endcase
+            rd(AB_AGU, 3'd4, fc_data, r.cnt[3:0] == 4'd9 ? S_RTF : S_RTC);
+        end
+        // A read goes on with the bytes that it lacked: from their address, or, if the handler has
+        // cleared DF, from the data input buffer of the frame, where they stand at the right.
+        S_RTF: begin
+            if (r.ssw[8]) xs = X_M; else k = 11'sd48 - {8'd0, rqleft};
+            fas = FA_AGU; n.st = S_RTG;
+        end
+        S_RTG: begin n.cnt = 10'd7; k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTH); end
+        S_RTH: begin
+            ipc_m = 1'b1; mss = M_FD; n.cnt = {7'd0, r.c_cnt}; n.trace = r.c_trace;
+            k = 11'sd92; w_reg(4'd15, R_AGU); set_sr(r.srs);
+            if (r.c_wait && !r.ssw[6]) wr(AB_FA, rqleft, W_FR, r.ssw[2:0], r.c_st);    // fd is in frame 7
+            else if (!r.ssw[6]) n.st = r.c_st;                         // it lacked a word of the program
+            else if (r.ssw[7]) n.st = r.ssw[8] ? r.c_st : S_FIN;  // locked: again, or the handler did it all
+            else begin rd(AB_FA, rqleft, r.ssw[8] ? r.ssw[2:0] : fc_data, r.c_st); n.part = !avail && !r.c_wait; end
+        end
 
         // Exceptions. ---------------------------------------------------------------------------
-        S_J1: begin                                               // undo changed registers
-            xs = X_J1;
-            if (r.je[1]) w_reg(r.jr1, R_AGU);
-            n.je[1] = 1'b0; n.st = S_J0;
-        end
-        S_J0: begin
-            xs = X_J0;
-            if (r.je[0]) w_reg(r.jr0, R_AGU);
-            n.je[0] = 1'b0; n.st = S_X0;
-        end
         S_INT: begin n.vec = autovec ? {5'd3, r.lvl} : m[7:0]; n.st = S_X0; end
         S_X0: begin
             n.srs = sr; {n.t1, n.t0} = 2'b00; n.s = 1'b1; n.st = S_X1;
-            sum(X_XPC, Y_0, 11'sd4); xis = XI_AGU;                // stage B address of the long frame
             if (r.intr) n.im = r.lvl;
         end
         S_X1: begin
             k = r.fmt == 4'hB ? -11'sd92 : r.fmt == 4'h2 ? -11'sd12 : -11'sd8;
-            es = EA_AGU; w_reg(4'd15, R_AGU); n.cnt = '0; n.st = S_X2;
+            w_reg(4'd15, R_AGU); n.cnt = '0; n.st = S_X2;
         end
         S_X2: begin                                               // the data is in frame, below
-            n.cnt = r.cnt + 10'd1; xs = X_EA;
+            n.cnt = r.cnt + 10'd1;
             case (r.cnt[5:0])
                 6'd0: begin k = 11'sd6; wr(AB_AGU, 3'd2, W_FR, fc_data, S_X2); end
                 6'd1: begin k = 11'sd2; wr(AB_AGU, 3'd4, W_FR, fc_data, S_X2); end
@@ -860,18 +918,16 @@ module m68020
             if (r.pw) w_part(r.pwr, r.pws == PW_LO ? R_LO : r.pws == PW_HI ? R_HI : R_M2, d.cls == C_MOVEP ? d.size : SZ_L, 1'b0);
             n.pw = 1'b0;
             if (wr_fault) begin
-                wr_clear = 1'b1; fd_we = 1'b1;
-                fault(8'd2, {8'h01, 1'b0, 1'b0, f_left[1:0], 1'b0, f_fc}, FA_WR, XP_PC);
-                n.je = 2'b00;
+                late_write(XP_PC);
             end else if (r.budget <= 1) begin
-                n.g0 = 1'b0;
+                n.g0 = 1'b0; n.late = 1'b0;
                 if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, XP_PC); end
                 else if (int_due) begin
                     exc(8'd0, 4'd0, XP_PC); n.lvl = level; nmi_ack = level == 3'd7; n.intr = 1'b1;
                     rd(AB_INT, 3'd1, 3'd7, S_INT); biack = 1'b1;
                 end else if (qn != 0) begin
                     n.ir = q0; n.d = dec; ipc_we = 1'b1; tk = 2'd1; n.st = S_START; load = 1'b1;
-                    n.trace = r.t1; n.trace_flow = r.t0; n.flow = 1'b0; n.je = 2'b00;
+                    n.trace = r.t1; n.trace_flow = r.t0; n.flow = 1'b0;
                     {n.eapc, n.e2, n.e2_done, n.mmv} = '0; n.cnt = '0;
                 end
             end
@@ -902,12 +958,12 @@ module m68020
                     if (r.ir[8:6] == 3'd0) w_part({1'b0, rx}, R_RES, d.size, 1'b0);
                     else if (r.ir[8:7] == 2'd1) begin
                         wr(mvd_sel(), nb(d.size), W_RES, fc_data, S_FIN);
-                        if (mvd_inc) w_an(rx, 1'b0);
+                        if (mvd_inc) w_an(rx);
                     end else n.st = S_MVD;
                 end
             end
             C_TWOMEM: begin
-                sum(X_DA, Y_0, d.op == A_CMP ? inc(d.size, ry) : -inc(d.size, ry)); w_an(ry, 1'b1);
+                sum(X_DA, Y_0, d.op == A_CMP ? inc(d.size, ry) : -inc(d.size, ry)); w_an(ry);
                 rd(d.op == A_CMP ? AB_DA : AB_AGU, nb(d.size), fc_data, S_TM1);
             end
             C_MUL, C_DIV:
@@ -957,7 +1013,7 @@ module m68020
                 wr(AB_AGU, 3'd4, ry == 3'd7 ? W_AGU : W_DA, fc_data, S_LINK);
                 w_reg({1'b1, ry}, R_AGU);
             end
-            C_UNLK: begin sum(X_DA, Y_0, 11'sd4); rd(AB_DA, 3'd4, fc_data, S_UNLK); w_an(3'd7, 1'b0); end
+            C_UNLK: begin sum(X_DA, Y_0, 11'sd4); rd(AB_DA, 3'd4, fc_data, S_UNLK); w_an(3'd7); end
             C_EXG: begin
                 xs = X_DA; w_reg({r.ir[7:6] == 2'd1 && r.ir[3], rx}, R_AGU);
                 n.pw = 1'b1; n.pwr = {r.ir[3], ry}; n.pws = PW_M2; m2s = M2_DB;
@@ -1022,11 +1078,15 @@ module m68020
 
         // Waiting for a word costs extra if it has to come over the bus.
         if (starved && fetching) stall = 1'b1;
-        // A word that never came: the instruction cannot go on.
+        // A word that never came. The step does nothing, and runs again when the word is there.
         if ((tk != 0 && qe[0]) || (tk == 2'd2 && qe[1])) begin
-            if (r.st != S_FIN) rfwe = 1'b0;     // there it is the last instruction's
-            jmp = 1'b0; tk = 2'd0;
+            tk = 2'd0; jmp = 1'b0;
+            if (r.st != S_FIN) begin                              // there the last instruction ends as usual
+                n = r; rfwe = 1'b0; go = 1'b0; ext_we = 1'b0;
+                es = EA_KEEP; mss = M_KEEP; m2s = M2_KEEP; xis = XI_KEEP;
+            end
             fault(8'd2, 16'h5000 | {13'd0, r.s, 2'b10}, FA_QPC, r.st == S_FIN ? XP_PC : XP_IPC);
+            if (r.st != S_FIN) begin fds = FD_M; resume(r.st); end
         end
         left = base + dl;
         n.budget = load ? {2'b00, dec.t} : stall ? r.budget + dl : left;
@@ -1038,11 +1098,20 @@ module m68020
             n.rqn = bn; n.rqfc = bfc; n.ret = go_ret;
             if (!flt) n.st = avail && breq ? (bwe ? go_ret : S_RDW) : bwe ? S_WRI : S_RDI;
         end
-        if (flt) n.st = r.g0 ? S_HALT : S_J1;
+        // The bus takes nothing more after a write that failed. The cycle that waits goes into the frame.
+        if ((r.st == S_RDI || r.st == S_WRI) && wr_fault && !in_exc) begin
+            n = r; go = 1'b0; breq = 1'b0;
+            late_write(XP_IPC);
+            if (!(r.ret inside {[S_RTE0:S_RTH]})) begin
+                resume(r.ret); {n.c_wait, n.c_we, n.c_rq} = {1'b1, r.st == S_WRI, r.rqn[1:0], r.rqfc};
+                mss = M_RQ; bfo_rq = 1'b1;
+            end
+        end
+        if (flt) n.st = r.g0 && !(r.st == S_FIN && r.late) ? S_HALT : S_X0;
     end
 
     // The datapath. -----------------------------------------------------------------------------
-    logic [31:0] agu, ax, ay, az, jbase, qpc, frame, rv, xd;
+    logic [31:0] agu, ax, ay, az, jbase, qpc, frame, rv;
     always_comb begin
         case (xs)
             X_DA:    ax = da;
@@ -1053,10 +1122,7 @@ module m68020
             X_PC:    ax = pcq;
             X_VBR:   ax = vbr;
             X_CAAR:  ax = caar;
-            X_XPC:   ax = xpc;
             X_BFO:   ax = bfo;
-            X_J0:    ax = jd0;
-            X_J1:    ax = jd1;
             default: ax = '0;
         endcase
         case (ys)
@@ -1082,6 +1148,7 @@ module m68020
             AB_DX:   baddr = dx;
             AB_EA:   baddr = ea;
             AB_RQ:   baddr = rqa;
+            AB_FA:   baddr = fa;
             AB_INT:  baddr = {28'hFFF_FFFF, level, 1'b1};
             default: baddr = agu;
         endcase
@@ -1092,8 +1159,19 @@ module m68020
             6'd2:    frame = {16'd0, r.srs};
             6'd3:    frame = r.fmt == 4'h2 ? ipc : {16'd0, r.ssw};
             6'd5:    frame = fa;
+            6'd6:    frame = {r.fx, r.ir};
             6'd7:    frame = fd;
-            6'd10:   frame = xi;
+            6'd8:    frame = ext;
+            6'd9:    frame = m2;
+            6'd10:   frame = r.ssw[8] ? pcq : fa;                 // stage B: the word that never came
+            6'd11:   frame = r.c_st == S_BF2 ? bfo : xi;
+            6'd13:   frame = ea;
+            6'd14:   frame = {r.c_st, r.c_cnt, r.eapc, r.e2, r.e2_done, r.c_trace, r.trace_flow, r.mmv, VERSION, 9'd0, r.c_we, r.c_wait, r.c_on};
+            6'd15:   frame = pcq;
+            6'd16:   frame = bf[39:8];
+            6'd17:   frame = {r.mask, r.flow, r.mmr, r.bfw, r.c_rq};
+            6'd18:   frame = m;
+            6'd19:   frame = bfo;
             default: frame = '0;
         endcase
         case (ws)
@@ -1133,14 +1211,14 @@ module m68020
         endcase
         flush_pc = jbase + (js == J_BR ? br_d : '0);
         qpc = qe[0] ? pcq : pcq + 32'd2;
-        xd = sv_da ? da : db;
     end
 
     always_ff @(posedge clk)
         if (cpu_rst) begin
-            {ipc, ea, m, m2, ext, xi, rqa, rqd, vbr, caar, bfo, bf, xpc, fa, fd, jd0, jd1} <= '0;
+            {ipc, ea, m, m2, ext, xi, rqa, rqd, vbr, caar, bfo, bf, xpc, fa, fd} <= '0;
         end else if (ce) begin
             if (ipc_we) ipc <= pcq;
+            else if (ipc_m) ipc <= m;
             case (es)
                 EA_AB:  ea <= baddr;
                 EA_AGU: ea <= agu;
@@ -1155,6 +1233,8 @@ module m68020
                 M_IML:  m <= {q0, q1};
                 M_IMW:  m <= {16'd0, q0};
                 M_BF:   m <= bf_new;
+                M_FD:   m <= fd;
+                M_RQ:   m <= rqa;
                 default: ;
             endcase
             case (m2s)
@@ -1168,16 +1248,20 @@ module m68020
                 default: ;
             endcase
             if (ext_we) ext <= d.pre == P_LONG ? {q0, q1} : sx16(q0);
+            else if (ext_m) ext <= m;
             case (xis)
                 XI_0:   xi <= '0;
                 XI_XV:  xi <= xval;
                 XI_AGU: xi <= agu;
+                XI_M:   xi <= m;
                 default: ;
             endcase
             if (go) begin rqa <= baddr; if (bwe) rqd <= bdata; end
             if (vbr_we) vbr <= db;
             if (caar_we) caar <= db;
             if (bf0) bfo <= bfo_in;
+            else if (bfo_m) bfo <= m;
+            else if (bfo_rq) bfo <= rqd;
             if (bf2) bf <= bf_get;
             else if (bf4) bf <= bf_put;
             case (xps)
@@ -1191,22 +1275,26 @@ module m68020
                 FA_BUS: fa <= now_addr;
                 FA_WR:  fa <= f_addr;
                 FA_QPC: fa <= qpc;
+                FA_AGU: fa <= agu;
                 default: ;
             endcase
-            if (fd_we) fd <= f_data;
-            if (sv && r.je[0]) jd1 <= xd;
-            if (sv && !r.je[0]) jd0 <= xd;
+            case (fds)
+                FD_WR:   fd <= f_data;
+                FD_PART: fd <= now_part;
+                FD_M:    fd <= m;
+                default: ;
+            endcase
         end
 
     always_ff @(posedge clk)
         if (cpu_rst) begin
             r.st <= S_RES0; r.ret <= S_FIN; r.d <= IDLE; r.s <= 1'b1; r.im <= 3'd7; r.g0 <= 1'b1;
             r.ir <= '0; r.fx <= '0; r.budget <= '0; r.ccr <= '0; r.cacr <= '0;
-            r.sfc <= '0; r.dfc <= '0; r.mask <= '0; r.cnt <= '0; r.mmr <= '0; r.index <= '0; r.bfw <= '0;
+            r.sfc <= '0; r.dfc <= '0; r.mask <= '0; r.cnt <= '0; r.mmr <= '0; r.bfw <= '0;
             r.pwr <= '0; r.pws <= PW_M2; r.vec <= '0; r.fmt <= '0; r.srs <= '0; r.ssw <= '0;
-            r.lvl <= '0; r.jr0 <= '0; r.jr1 <= '0; r.eapc <= '0; r.e2 <= '0;
+            r.lvl <= '0; r.c_on <= '0; r.c_st <= S_FIN; r.c_cnt <= '0; r.c_trace <= '0; r.c_wait <= '0; r.c_we <= '0; r.c_rq <= '0; r.late <= '0; r.part <= '0; r.eapc <= '0; r.e2 <= '0;
             r.e2_done <= '0; r.lock <= '0; r.t1 <= '0; r.t0 <= '0; r.ms <= '0; r.mmv <= '0; r.pw <= '0;
-            r.intr <= '0; r.trace <= '0; r.trace_flow <= '0; r.flow <= '0; r.rqn <= '0; r.rqfc <= '0; r.je <= '0;
+            r.intr <= '0; r.trace <= '0; r.trace_flow <= '0; r.flow <= '0; r.rqn <= '0; r.rqfc <= '0;
         end else if (ce) r <= n;
 
     assign reset_out = r.st == S_RSTI;
