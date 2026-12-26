@@ -35,6 +35,8 @@ class MenuDisplay;
 class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
+class De25Model3Loader;
+struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
 
@@ -139,6 +141,7 @@ public:
 	// offers none, the interface stays refused as on a DE10 without the boot
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
+	void SetModel3Loader(De25Model3Loader* loader) { model3_loader_ = loader; }
 	void SetPrShellDriver(CoreDriver* driver) { pr_shell_driver_ = driver; }
 	Error AttachPersistentShellDriver(CoreDriver* driver,
 		const CoreDescriptor& descriptor, std::uint64_t generation,
@@ -203,6 +206,7 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
 	Error QueueDreamcastFrame(std::future<DreamcastFrame>*) override;
 	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
+	Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
 	HardwareResult LoadCore(std::unique_ptr<AdmittedCorePackage>,
@@ -249,6 +253,10 @@ private:
  MenuMemory* menu_window_;
  DiskWindow* disk_window_;
  De25HpsWindow* hps_window_ = nullptr;
+ De25Model3Loader* model3_loader_ = nullptr;
+ std::string model3_save_dir_;
+ std::unique_ptr<Model3Persistence> model3_pending_save_;
+ std::string model3_pending_save_dir_;
  bool HpsDdrAvailable() const;
  Error ReleaseHpsWindow(const char* operation, const std::string& system, const std::string& core,
   bool machine_quiesced = false, std::uint64_t deadline = 0);

@@ -569,6 +569,29 @@ region descriptors with optional mirror offsets). At scan time `scanner.go`
 recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
 table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
 (with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
+`fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
+`hostclient/session_client.go` with a 5-minute launch timeout) requires a
+DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.0`
+(`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
+store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
+`X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
+verifies the staged file digest (`internal/misterruntime/model3.go`,
+`runtime_core_load.go`) and dispatches protocol-2 `load_model3_core` to
+`mister-runtime`. `ProductionHardware::PrepareModel3` forwards to
+`NativeHardware::PrepareModel3`, which opens the `FESM3R1\0` image and
+validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game_id>/`.
+After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
+captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
+persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
+calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
+live `EncodeModel3Input` updates for VF3 and Bass controls, and executes
+`StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM write)
+on stop or replacement. Current hardware status: DE25-Nano kit HIL verified
+native FogCast launch, `source=raw` video progression, live 48 kHz stereo PCM2
+audio, live controller input, and EEPROM/Backup-RAM persistence for `vf3` and
+`bassdx` on `de25-j8g` (`TRWU8J8G`); the other Step 1.0 sets have host unit
+coverage only.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the

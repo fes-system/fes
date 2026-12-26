@@ -135,6 +135,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_dreamcast_core:
 		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
 		break;
+	case Operation::load_model3_core:
+		result = runtime_.LoadModel3Core(request.package_path, request.package_id, request.model3);
+		break;
 	case Operation::load_core:
 		result = runtime_.LoadCore(request.package_path, request.package_id,
 			request.has_initial_media ? &request.initial_media : nullptr);

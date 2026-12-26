@@ -551,6 +551,7 @@ func (d StagedDisk) Valid() bool {
 type LibraryMachineBinding struct {
 	GameID         string
 	DreamcastImage string
+	Model3Image    string
 	Disk           *StagedDisk
 	Floppies       []StagedFloppy
 	CD             *StagedCD
@@ -561,6 +562,10 @@ type LibraryMachineBinding struct {
 func (b LibraryMachineBinding) Valid() bool {
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
+			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
+	if b.Model3Image != "" {
+		return ValidMediaGameID(b.GameID) && ValidateDigest(b.Model3Image) == nil &&
 			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
 	}
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
@@ -582,6 +587,9 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
 	if b.DreamcastImage != "" {
 		h.Set(DreamcastImageHeader, b.DreamcastImage)
+	}
+	if b.Model3Image != "" {
+		h.Set(Model3ImageHeader, b.Model3Image)
 	}
 	if b.Disk != nil {
 		h.Set(DiskImageHeader, b.Disk.SHA256)
@@ -611,16 +619,27 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 // the kit to fill from its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	gd := h.Values(DreamcastImageHeader)
+	m3 := h.Values(Model3ImageHeader)
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
 	if len(gd) > 0 {
-		if len(gd) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
+		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
 			return nil, false
 		}
 		b := &LibraryMachineBinding{GameID: games[0], DreamcastImage: gd[0]}
+		if !b.Valid() {
+			return nil, false
+		}
+		return b, true
+	}
+	if len(m3) > 0 {
+		if len(m3) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || m3[0] == "" {
+			return nil, false
+		}
+		b := &LibraryMachineBinding{GameID: games[0], Model3Image: m3[0]}
 		if !b.Valid() {
 			return nil, false
 		}

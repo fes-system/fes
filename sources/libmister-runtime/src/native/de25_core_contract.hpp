@@ -134,7 +134,9 @@ constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
 constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large";
 // The machine's save memory, kept per library game and disc over the window.
 constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
-constexpr std::array<De25MachineInterface, 31> kDe25MachineInterfaces = {{
+// Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
+constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
+constexpr std::array<De25MachineInterface, 32> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -184,6 +186,9 @@ constexpr std::array<De25MachineInterface, 31> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	// A record is bound to the disc in the drive at launch.
 	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
+	// Sega Model 3 Step 1.0 loader bridge and control registers.
+	{{kDe25Model3LoaderInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
 // runtime-negotiated capture interfaces a DE25 machine may add.
@@ -227,6 +232,15 @@ inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
 	if (!DeclaresDe25AtaPaged(descriptor)) return generated::FesComputerAtaDiskMaxBytes;
 	return De25Declares(descriptor, kDe25AtaPagedLargeInterfaceID) ?
 		kAtaDiskLargeMaxBytes : generated::FesDe25AtaPagedMaxBytes;
+}
+// Whether a package uses the DE25 Model 3 host loader bridge.
+inline bool DeclaresDe25Model3Loader(const CoreDescriptor& descriptor)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25Model3LoaderInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0)
+			return true;
+	return false;
 }
 // Each declared interface at its registered version, with the interfaces it
 // needs; an unknown optional interface is ignored, as on DE10. Sets the

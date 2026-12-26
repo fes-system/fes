@@ -27,7 +27,10 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
+#include "native/de25_model3_loader.hpp"
+#include "native/generated/fes_de25_model3_loader.hpp"
 #include "native/generated/fes_de25_hps_window.hpp"
+#include "native/generated/fes_display_plane.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/menu_admission.hpp"
 #include "native/menu_display.hpp"
@@ -9188,6 +9191,286 @@ void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 	assert(!hw.menu_display().available && !hw.menu_display().session);
 }
 
+void TestModel3PersistenceRetryAndReloadRefresh()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+
+	struct LocalModel3Bridge final : Mmio {
+		std::uint32_t cursor = 0;
+		std::uint32_t status = FesDe25Model3LoaderStatusMemoryReady;
+		std::uint32_t bridge_status = FesDe25Model3LoaderBridgeStatusMemoryReady;
+		std::uint32_t clear_status = 0;
+		std::uint32_t eep_ctrl = 0;
+		std::uint32_t eep_wdata = 0;
+		std::array<std::uint16_t, FesDe25Model3LoaderEepromWords> eeprom{};
+		std::vector<std::uint8_t> backup_ram = std::vector<std::uint8_t>(FesDe25Model3LoaderBackupRamBytes, 0);
+		std::map<std::uint32_t, std::uint32_t> bank_b;
+
+		mister::Error Read32(std::uint32_t offset, std::uint32_t* value) override
+		{
+			switch (offset) {
+			case FesDe25Model3LoaderBridgeIdOffset: *value = FesDe25Model3LoaderBridgeId; return {};
+			case FesDe25Model3LoaderAddrOffset: *value = cursor; return {};
+			case FesDe25Model3LoaderBridgeStatusOffset: *value = bridge_status; return {};
+			case FesDe25Model3LoaderDataOffset:
+			case FesDe25Model3LoaderDataNoincOffset:
+				if (cursor & FesDe25Model3LoaderRegPageBit) {
+					const std::uint32_t r = cursor & 0xFFu;
+					if (r == FesDe25Model3LoaderIdOffset) *value = FesDe25Model3LoaderId;
+					else if (r == FesDe25Model3LoaderStatusOffset) *value = status;
+					else if (r == FesDe25Model3LoaderClearStatusOffset) *value = clear_status;
+					else if (r == FesDe25Model3LoaderEepDataOffset) *value = eeprom[eep_ctrl & 0x3Fu];
+					else *value = 0;
+				} else if (cursor >= FesDe25Model3LoaderBackupRamOffset &&
+					cursor + 4 <= FesDe25Model3LoaderBackupRamOffset + FesDe25Model3LoaderBackupRamBytes) {
+					const std::size_t off = cursor - FesDe25Model3LoaderBackupRamOffset;
+					*value = static_cast<std::uint32_t>(backup_ram[off]) |
+						(static_cast<std::uint32_t>(backup_ram[off + 1]) << 8) |
+						(static_cast<std::uint32_t>(backup_ram[off + 2]) << 16) |
+						(static_cast<std::uint32_t>(backup_ram[off + 3]) << 24);
+					if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+				} else {
+					auto it = bank_b.find(cursor);
+					*value = (it == bank_b.end()) ? 0u : it->second;
+					if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+				}
+				return {};
+			default: return {mister::ErrorCode::io_failed, "unexpected read"};
+			}
+		}
+
+		mister::Error Write32(std::uint32_t offset, std::uint32_t value) override
+		{
+			switch (offset) {
+			case FesDe25Model3LoaderAddrOffset: cursor = value & 0x1FFFFFFCu; return {};
+			case FesDe25Model3LoaderDataOffset:
+			case FesDe25Model3LoaderDataNoincOffset:
+				if (cursor & FesDe25Model3LoaderRegPageBit) {
+					const std::uint32_t r = cursor & 0xFFu;
+					if (r == FesDe25Model3LoaderCmdOffset) {
+						if (value == FesDe25Model3LoaderCmdClr) {
+							std::fill(backup_ram.begin(), backup_ram.end(), std::uint8_t{0});
+							eeprom.fill(0);
+							clear_status = FesDe25Model3LoaderClearStatusDone;
+						} else if (value == FesDe25Model3LoaderCmdRun) {
+							status |= FesDe25Model3LoaderStatusRunning;
+							bridge_status |= FesDe25Model3LoaderBridgeStatusRunning;
+						} else if (value == FesDe25Model3LoaderCmdStop) {
+							status &= ~FesDe25Model3LoaderStatusRunning;
+							bridge_status &= ~FesDe25Model3LoaderBridgeStatusRunning;
+						}
+					} else if (r == FesDe25Model3LoaderEepDataOffset) {
+						eep_wdata = value & 0xFFFFu;
+					} else if (r == FesDe25Model3LoaderEepCtrlOffset) {
+						eep_ctrl = value;
+						if (value & 0x80000000u) eeprom[value & 0x3Fu] = static_cast<std::uint16_t>(eep_wdata);
+					}
+				} else if (cursor >= FesDe25Model3LoaderBackupRamOffset &&
+					cursor + 4 <= FesDe25Model3LoaderBackupRamOffset + FesDe25Model3LoaderBackupRamBytes) {
+					const std::size_t off = cursor - FesDe25Model3LoaderBackupRamOffset;
+					backup_ram[off] = static_cast<std::uint8_t>(value & 0xFFu);
+					backup_ram[off + 1] = static_cast<std::uint8_t>((value >> 8) & 0xFFu);
+					backup_ram[off + 2] = static_cast<std::uint8_t>((value >> 16) & 0xFFu);
+					backup_ram[off + 3] = static_cast<std::uint8_t>((value >> 24) & 0xFFu);
+					if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+				} else {
+					bank_b[cursor] = value;
+					if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+				}
+				return {};
+			default: return {mister::ErrorCode::io_failed, "unexpected write"};
+			}
+		}
+	};
+
+	TempDirectory package;
+	const std::string rbf = ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+	const auto rbf_hash = mister::native::Sha256Hex([&] {
+		mister::native::Sha256 h; h.Update(rbf.data(), rbf.size()); return h.Final();
+	}());
+	std::string manifest =
+		"format = 2\n\n[core]\nid = \"fes.model3\"\nname = \"Model 3\"\n"
+		"description = \"Synthetic Model 3 test fixture; never deploy.\"\nversion = \"0.1.0\"\n\n"
+		"[target]\nplatform = \"de25_nano\"\ndevice = \"A5EB013BB23BE4SCS\"\n"
+		"programming_profile = \"de25-linux-computer-v1\"\n\n"
+		"[payload]\nfile = \"core.rbf\"\nsize = " + std::to_string(rbf.size()) + "\nsha256 = \"" + rbf_hash + "\"\n\n"
+		"[abi]\nid = \"fes.computer\"\nmajor = 1\nminor = 0\n\n";
+	for (const char* id : {"fes.video.fixed-720p60", "fes.keyboard.hid", "fes.gamepad.ports",
+		"fes.audio.pcm-s16-stereo-48k", "fes.video.session-display", "fes.fabric.video.display-plane",
+		"fes.memory.hps-ddr", "fes.fabric.de25-hps-window", "fes.fabric.de25-model3-loader"})
+		manifest += "[[interfaces]]\nid = \"" + std::string(id) + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	manifest += "[[interfaces]]\nid = \"fes.fabric.de25-scanout\"\nmajor = 1\nminor = 3\nrequired = true\n";
+	manifest += "[[interfaces]]\nid = \"fes.capture.de25-native\"\nmajor = 1\nminor = 0\nrequired = false\n";
+	manifest += "\n[build]\nid = \"0123456789abcdeffedcba9876543210\"\nrepository = \"https://github.com/fes-system/fes-model3\"\n"
+		"revision = \"a17e1f472e650d38057e29b4a4ec6232dbe7d8bd\"\nrecipe_sha256 = \"" + std::string(64, 'a') + "\"\n"
+		"toolchain = \"Quartus\"\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", rbf);
+	OpenedCorePackage opened;
+	const auto open_err = OpenCorePackage(package.path, "", &opened);
+	if (!open_err.ok()) fprintf(stderr, "model3 open_err: %s\n", open_err.message.c_str());
+	assert(open_err.ok());
+
+	TempDirectory stream_dir;
+	std::vector<std::uint8_t> stream(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+	std::memcpy(stream.data(), "FESM3R1\0", 8);
+	const auto put32 = [&](std::size_t off, std::uint32_t v) {
+		stream[off] = v & 0xFFu; stream[off + 1] = (v >> 8) & 0xFFu;
+		stream[off + 2] = (v >> 16) & 0xFFu; stream[off + 3] = (v >> 24) & 0xFFu;
+	};
+	put32(8, FesDe25Model3LoaderStreamVersion);
+	put32(12, FesDe25Model3LoaderInputModeVf3);
+	put32(16, 0xFFFFFFFFu); put32(20, 0x000000FFu); put32(24, 0x80808080u); put32(28, 0x80808080u);
+	put32(32, 1u); put32(64, 0x06200000u); put32(68, 16u);
+	const std::string stream_path = stream_dir.File("vf3.fesm3", std::string(stream.begin(), stream.end()));
+
+	TempDirectory data_parent;
+	const std::string data_root = data_parent.path + "/core-data";
+	assert(mkdir(data_root.c_str(), 0700) == 0);
+
+	std::vector<std::string> events;
+	RecordingOpener opener(events);
+	RecordingFpga fpga(events);
+	fpga.boot_hps_ddr_layout = false;
+	FixedClock clock(100);
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityVideoSessionDisplay;
+	mister_test::AtomicComputerBridge bridge(caps, opened.descriptor.build.id, {0, 0});
+	bridge.display = [](unsigned op, unsigned index, unsigned) -> std::pair<unsigned, std::uint16_t> {
+		if (op == FesApplicationOpcodeMenuInfo && index == FesApplicationMenuInfoStateIndex)
+			return {0, static_cast<std::uint16_t>(FesApplicationMenuStateConfigured | FesApplicationMenuStateQuiesced)};
+		return {0, 0};
+	};
+	De25ComputerMmio registers(bridge);
+	FesGp gp(registers, clock, FesGpTransport::de25_computer);
+	FesGpCoreDriver driver(gp);
+	struct FakeMenuDisplay final : MenuDisplay {
+		mister::Error ReadInfo(std::uint64_t, mister::MenuDisplayInfo* out) override
+		{
+			if (out) {
+				*out = {};
+				out->configured = true;
+				out->enabled = false;
+				out->quiesced = true;
+				out->pixel_format = FesDisplayPlanePixelFormatPremultipliedRgba;
+			}
+			return {};
+		}
+		mister::Error Configure(std::uint64_t) override { return {}; }
+		mister::Error Enable(std::uint64_t) override { return {}; }
+		mister::Error Submit(std::uint8_t, std::uint32_t, std::uint64_t) override { return {}; }
+		mister::Error Quiesce(std::uint64_t, const mister::CoreDescriptor*, mister::MenuDisplayInfo* out) override
+		{ if (out) { *out = {}; out->quiesced = true; } return {}; }
+		mister::Error RunBlit(std::uint32_t, std::uint32_t, std::uint8_t, std::uint64_t) override { return {}; }
+		mister::Error ReadBlit(std::uint64_t, MenuBlitState* out) override { if (out) *out = {}; return {}; }
+	} display;
+	struct FakeMenuMemory final : MenuMemory {
+		mister::Error BindSession(const mister::CoreDescriptor&, std::uint64_t) override { return {}; }
+		mister::Error Activate(bool, bool) override { return {}; }
+		mister::Error Revoke() override { return {}; }
+		mister::Error StopExposure(std::uint64_t) override { return {}; }
+		mister::Error Share(int*) const override { return {mister::ErrorCode::unsupported_interface, "unused"}; }
+		mister::Error Clean(std::uint8_t, const std::vector<mister::MenuRect>&) const override { return {}; }
+		mister::Error CleanBlit(std::uint32_t, std::uint32_t, const std::vector<mister::MenuSpan>&) const override { return {}; }
+	} memory;
+	RecordingVideo idle_video(events);
+	LedgerLog log(events);
+	UnitDe25CoreVideo video;
+	RecordingInput input(events, clock);
+	TempDirectory splash;
+	const auto idle = splash.File("idle.rbf", "idle");
+	const InputDeviceIdentity identity = {"test", 0, 0, 0, 0};
+
+	WindowOwner owner(events, opened.descriptor.build.id);
+	De25HpsWindow window(owner);
+	LocalModel3Bridge m3_bridge;
+	De25Model3Loader m3_loader(m3_bridge, clock);
+
+	NativeHardware hardware(opener, fpga, idle_video, video, input, identity, clock, log,
+		idle, {30000, 10000, 10000, 10000}, &driver, {"/tmp"},
+		SplashIdle(), &display, &memory, nullptr, NativePlatform::de25_nano);
+	hardware.SetHpsWindow(&window);
+	hardware.SetModel3Loader(&m3_loader);
+
+	const mister::Model3LaunchFiles files{stream_path, data_root, "vf3"};
+
+	// 1. Initial launch of vf3.
+	std::unique_ptr<mister::AdmittedCorePackage> a1;
+	const auto adm1 = hardware.AdmitCorePackage(package.path, opened.package_id, &a1);
+	if (!adm1.ok()) fprintf(stderr, "model3 adm1: %s\n", adm1.message.c_str());
+	assert(adm1.ok());
+	assert(hardware.PrepareModel3(a1.get(), files).ok());
+	auto r1 = hardware.LoadCore(std::move(a1), 1);
+	if (!r1.error.ok()) fprintf(stderr, "model3 load1: %s\n", r1.error.message.c_str());
+	assert(r1.error.ok());
+	assert(m3_loader.active());
+
+	// Mutate running guest's EEPROM word 0 and Backup RAM byte 0.
+	m3_bridge.eeprom[0] = 0x2222u;
+	m3_bridge.backup_ram[0] = 0x77u;
+
+	// 2. Reload the SAME game while running (PrepareModel3 runs before QuiesceForReplacement).
+	std::unique_ptr<mister::AdmittedCorePackage> a2;
+	assert(hardware.AdmitCorePackage(package.path, opened.package_id, &a2).ok());
+	assert(hardware.PrepareModel3(a2.get(), files).ok());
+	auto r2 = hardware.LoadCore(std::move(a2), 2);
+	if (!r2.error.ok()) fprintf(stderr, "model3 load2: %s\n", r2.error.message.c_str());
+	assert(r2.error.ok());
+	assert(m3_bridge.eeprom[0] == 0x2222u);
+	assert(m3_bridge.backup_ram[0] == 0x77u);
+
+	// 3. Block persistence directory so SavePersistenceFiles fails on replacement,
+	//    then confirm subsequent replacements retry the retained save instead of losing it.
+	m3_bridge.eeprom[1] = 0x3333u;
+	m3_bridge.backup_ram[1] = 0x88u;
+	const std::string save_dir = data_root + "/fes.model3/vf3";
+	const std::string moved = data_root + "/fes.model3-moved";
+	assert(rename((data_root + "/fes.model3").c_str(), moved.c_str()) == 0);
+	const int block_fd = open((data_root + "/fes.model3").c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert(block_fd >= 0);
+	close(block_fd);
+
+	std::unique_ptr<mister::AdmittedCorePackage> a3;
+	assert(hardware.AdmitCorePackage(package.path, opened.package_id, &a3).ok());
+	assert(hardware.PrepareModel3(a3.get(), {stream_path, "", ""}).ok());
+	auto fail1 = hardware.LoadCore(std::move(a3), 3);
+	assert(fail1.error.code == mister::ErrorCode::save_failed);
+	assert(!m3_loader.active());
+
+	// Second replacement while still blocked must keep failing (pending save retained).
+	std::unique_ptr<mister::AdmittedCorePackage> a4;
+	assert(hardware.AdmitCorePackage(package.path, opened.package_id, &a4).ok());
+	assert(hardware.PrepareModel3(a4.get(), {stream_path, "", ""}).ok());
+	auto fail2 = hardware.LoadCore(std::move(a4), 4);
+	assert(fail2.error.code == mister::ErrorCode::save_failed);
+
+	// Unblock persistence directory and confirm pending save flushes and reloads cleanly.
+	assert(unlink((data_root + "/fes.model3").c_str()) == 0);
+	assert(rename(moved.c_str(), (data_root + "/fes.model3").c_str()) == 0);
+	std::unique_ptr<mister::AdmittedCorePackage> a5;
+	assert(hardware.AdmitCorePackage(package.path, opened.package_id, &a5).ok());
+	assert(hardware.PrepareModel3(a5.get(), files).ok());
+	auto ok3 = hardware.LoadCore(std::move(a5), 5);
+	if (!ok3.error.ok()) fprintf(stderr, "model3 retry load: %s\n", ok3.error.message.c_str());
+	assert(ok3.error.ok());
+	assert(m3_bridge.eeprom[0] == 0x2222u && m3_bridge.eeprom[1] == 0x3333u);
+	assert(m3_bridge.backup_ram[0] == 0x77u && m3_bridge.backup_ram[1] == 0x88u);
+
+	Model3Persistence disk;
+	assert(De25Model3Loader::LoadPersistenceFiles(save_dir, &disk).ok());
+	assert(disk.has_eeprom && disk.eeprom[0] == 0x2222u && disk.eeprom[1] == 0x3333u);
+	assert(disk.has_backup_ram && disk.backup_ram[0] == 0x77u && disk.backup_ram[1] == 0x88u);
+
+	assert(unlink((save_dir + "/backup_ram.bin").c_str()) == 0);
+	assert(unlink((save_dir + "/eeprom.bin").c_str()) == 0);
+	assert(rmdir(save_dir.c_str()) == 0);
+	assert(rmdir((data_root + "/fes.model3").c_str()) == 0);
+	assert(rmdir(data_root.c_str()) == 0);
+}
+
 int main(int argc,char** argv)
 {
  if(argc==2&&std::strcmp(argv[1],"--dreamcast-input")==0) {
@@ -9331,6 +9614,7 @@ int main(int argc,char** argv)
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();
 	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();
+	TestModel3PersistenceRetryAndReloadRefresh();
 	puts("native_hardware_test: passed");
 	return 0;
 }
