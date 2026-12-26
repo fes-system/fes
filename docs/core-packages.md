@@ -116,8 +116,10 @@ cartridge with `0xff` before import. Apple II requires an exact 16 KiB
 `apple2-firmware` image covering `$C000–$FFFF`; its slot cards and floppy
 media are separate inputs (see the
 [core README](../sources/misteross/cores/fes-apple2/README.md)).
-Both DE10 Commodore 64 models use the same 36 KiB `c64-firmware` layout with
-8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541 ROM in that order. The disk interface is `fes.media.c64-disk` 1.0, an exact
+All C64 and C64C models on DE10 and DE25 use one 36 KiB `c64-firmware`
+image with 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541
+ROM in that order. [FES Open C64](../sources/misteross/firmware/c64/README.md)
+builds that input from free sources. The disk interface is `fes.media.c64-disk` 1.0, an exact
 174,848-byte `.d64` on media unit 0, read only. Its two cartridge sockets are
 the optional `fes.expansion.c64-bus` 1.0.
 `fes.spectrum` is the 48K, the 128K/+2, the +2A/+3 and the Pentagon 128 in one

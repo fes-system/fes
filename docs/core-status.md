@@ -60,7 +60,10 @@ SMS and SG-1000 retain development recipes but are outside the first-party
 catalog. Spectrum and Atari ST have sealed packages for independent installation.
 The MiSTer ports and their release scopes are listed in
 [What FES is today](what-fes-is-today.md#mister-ports).
-C64 remains registered and package-only. Its shared-pin retirement
+C64 remains registered and package-only. The separately built
+[FES Open C64 firmware](../sources/misteross/firmware/c64/README.md)
+uses the existing 36 KiB ROM input. Earlier package and game tests used
+different firmware and do not qualify this replacement. The shared-pin retirement
 is complete on the recorded CUDA seal, package `1d599353eaef5502…` (build
 `6f865fddebe62184…`). The current 0.5.0 native-drive core is sealed as HIP
 package `668a640d25bfdf7b…` and has exact-artifact game acceptance on Kit B

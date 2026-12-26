@@ -62,9 +62,11 @@ source, and they go on the release page beside the bundle as EmuTOS's
 tarball does. The object
 carries the GPL v2 text from `kernel.zip` (`DOC/KERNEL/COPYING`).
 
-Not bundled, and user-supplied in v1: the ZX81, ZX80, TS1000 and TS1500 ROMs,
-the whole 48 KiB Pentagon ROM (its TR-DOS half has no permission), and the
-C64's 36 KiB image. Nothing is preinstalled on sold hardware.
+Kit software omits the ZX81, ZX80, TS1000, TS1500 and C64 ROMs.
+[Catalog staging](#catalog-only-objects) builds free replacements. Until a
+channel lists them, users select a file themselves. The whole 48 KiB Pentagon
+ROM remains user-supplied (its TR-DOS half has no permission).
+Nothing is preinstalled on sold hardware.
 
 The Amstrad permission asks that the copyright messages stay unaltered, that
 no one charges for the ROMs, and that this sentence is shown:
@@ -113,7 +115,7 @@ subdirectory.
 
 ### Catalog-only objects
 
-FES's own clean-room ROMs reach kits only through the catalog (ADR 0014),
+FES's own open ROMs reach kits only through the catalog (ADR 0014),
 never kit software. `--catalog` stages them instead of the bundled set:
 
 ```sh
@@ -128,6 +130,24 @@ text beside the image; `origins` and `sources` are the commit's assembler
 files, font and build scripts on GitHub, each with its SHA-256. The commit
 must be pushed, and the tree must match it, or nothing is staged. Publish the
 directories with `[[firmware]] dir = "..."` in the catalog spec.
+
+### FES Open C64
+
+`--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
+as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
+`c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
+can load programs from read-only 35-track D64 media through the native 1541.
+A user can select original firmware for titles with ROM-specific loaders.
+
+The object includes the GPL v3 and MIT texts and notices for the FES code,
+the FES font and assembler, and the port of
+[Microsoft 6502 BASIC](https://github.com/microsoft/BASIC-M6502/tree/7460af2c03ae19c0e60ff327489229d2005b9357).
+The source list pins every assembly file, font input, build script, licence
+and build instructions at the staged commit. Distribute the corresponding
+sources with the binary or keep them available at those locations.
+No Commodore ROM image is used. Staging does not publish an index.
+[ADR 0014](adr/0014-firmware-from-the-catalog.md) requires reader support
+and Deano's approval before listing the first firmware entries.
 
 ### Starter games
 

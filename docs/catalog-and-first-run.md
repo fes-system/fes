@@ -115,7 +115,10 @@ What is wired up:
   `PUT /api/v1/library/firmware/catalog/{id}`.
 - A catalog object wins over a bundled one for the same core and ROM.
 - [`scripts/bundled_firmware.py --catalog`](../scripts/bundled_firmware.py)
-  stages FES's own clean-room ZX81-family ROMs for catalog publish only.
+  stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
+  [FES Open C64](../sources/misteross/firmware/c64/README.md) image.
+  On a channel carrying that image, a C64 title with no saved firmware
+  selection uses it by default.
 
 What is still pending:
 
@@ -126,8 +129,9 @@ What is still pending:
   ([bundled firmware](bundled-firmware.md)): Amstrad Spectrum 48K, 128K
   and +3 ROMs, EmuTOS 1.4, and the PC/XT FreeDOS boot disk. Those
   objects stay until kits on every channel read the catalog's.
-- User-supplied in v1, and not bundled: ZX81, ZX80, TS1000 and TS1500
-  ROMs, the 48 KiB Pentagon image, and the C64 36 KiB image.
+- The ZX81, ZX80, TS1000, TS1500 and C64 still need a user selection
+  until their catalog defaults are published. The 48 KiB Pentagon image
+  remains user-supplied.
 - FesOS has no catalog firmware store and keeps its bundled files
   until it does.
 
