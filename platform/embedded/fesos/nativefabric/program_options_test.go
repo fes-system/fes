@@ -202,3 +202,52 @@ func TestMachineModelOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestPc386AutoGameport(t *testing.T) {
+	pkg := strings.Repeat("a", 64)
+	record := machineOptionRecord(t, "fes-pc386", "fes.pc386", pkg)
+	target := coreoptions.Target{CoreID: "fes.pc386", GameID: "tyrian", Schema: *record.Core.Options}
+
+	// auto (0) with no gamepad stays 0.
+	var s launchSettings
+	stock := computer.Pc386MachineDefaults()
+	if got := s.autoGameport(false, stock); got[7] != 0 || len(s.originals) != 0 {
+		t.Fatalf("auto+unplugged: word7=%d originals=%v", got[7], s.originals)
+	}
+
+	// auto (0) with gamepad transiently overrides to on (1) and Stop restores 0.
+	got := s.autoGameport(true, stock)
+	if got[7] != 1 || stock[7] != 0 {
+		t.Fatalf("auto+plugged: got=%d stock=%d", got[7], stock[7])
+	}
+	s.removeOverrides(got)
+	if got[7] != 0 {
+		t.Fatalf("Stop kept override: word7=%d", got[7])
+	}
+
+	// Explicit off (2) with gamepad stays 2.
+	var offProfiles coreoptions.Profiles
+	pinOption(t, &offProfiles, target, coreoptions.Game, "gameport", "off")
+	offSettings := launchSettings{target: target, profiles: offProfiles}
+	offWords := offSettings.autoGameport(true, offSettings.machineWords(target.Schema.Layout, stock))
+	if offWords[7] != 2 {
+		t.Fatalf("off+plugged: word7=%d want 2", offWords[7])
+	}
+	offSettings.removeOverrides(offWords)
+	if offWords[7] != 0 {
+		t.Fatalf("Stop failed to restore original word7=%d", offWords[7])
+	}
+
+	// Explicit on (1) with no gamepad stays 1.
+	var onProfiles coreoptions.Profiles
+	pinOption(t, &onProfiles, target, coreoptions.Game, "gameport", "on")
+	onSettings := launchSettings{target: target, profiles: onProfiles}
+	onWords := onSettings.autoGameport(false, onSettings.machineWords(target.Schema.Layout, stock))
+	if onWords[7] != 1 {
+		t.Fatalf("on+unplugged: word7=%d want 1", onWords[7])
+	}
+	onSettings.removeOverrides(onWords)
+	if onWords[7] != 0 {
+		t.Fatalf("Stop failed to restore original word7=%d", onWords[7])
+	}
+}
