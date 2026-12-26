@@ -171,7 +171,7 @@ local function model_state(core_id)
     if kit_row.needs == "unavailable" then return "missing" end
     return "blocked", kit_row.block ~= "" and kit_row.block or nil
   end
-  if kit_error then return "blocked", "Can't check this kit" end
+  if kit_error then return "blocked", "Can't check this FES" end
   return "missing"
 end
 
@@ -260,11 +260,11 @@ end
 local STATE_WORDS = {
   ready = "Ready",
   firmware = "Needs firmware",
-  missing = "Not on this kit",
+  missing = "Not on this FES",
   checking = "Checking…",
 }
 
--- One line per state, naming its models ("Not on this kit: ZX80, TS1000"),
+-- One line per state, naming its models ("Not on this FES: ZX80, TS1000"),
 -- so Details fits the hero.
 function M.details(f)
   local lines, order, models = {}, {}, {}
@@ -295,8 +295,8 @@ local function blocked_copy(reason)
   if reason == "Needs a video part" then
     return "Display setup incomplete", "Check the video setup in Details."
   end
-  if reason == "Can't check this kit" then
-    return "Can't check this kit", "Wait for the kit to answer, or check Settings."
+  if reason == "Can't check this FES" then
+    return "Can't check this FES", "Wait for it to answer, or check Settings."
   end
   if reason == "Too many systems to check" then
     return "Too many systems to check", "The library returned too many entries to check here."
@@ -313,7 +313,7 @@ function M.tile(f)
   if state == "checking" then return "Checking", "Checking…" end
   if state == "ready" then return "Ready", M.games(f) or "" end
   if state == "firmware" then return "Unavailable", "Add your ROM files" end
-  if state == "missing" then return "Unavailable", "Not on this kit" end
+  if state == "missing" then return "Unavailable", "Not on this FES" end
   local line = blocked_copy(reason)
   return "Unavailable", line
 end
@@ -324,7 +324,7 @@ function M.publish(f)
   local availability, headline, explain, needs = "unavailable", "", "", ""
   if state == "checking" then
     availability = "checking"
-    headline = "Checking what's on this kit…"
+    headline = "Checking what's on this FES…"
   elseif state == "ready" then
     availability = "ready"
     headline = M.games(f) or "Ready to open"
@@ -338,8 +338,8 @@ function M.publish(f)
     explain = "Open it to see which ROM files to add and where they go."
     needs = "firmware"
   elseif state == "missing" then
-    headline = "Not installed on this kit"
-    explain = "This kit's software doesn't include it."
+    headline = "Not installed on this FES"
+    explain = "The FES software here doesn't include it."
   else
     headline, explain = blocked_copy(reason)
   end

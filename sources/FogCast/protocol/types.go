@@ -83,7 +83,7 @@ func DreamcastMemoryNotice(state State) string {
 	case StateIdle:
 		return "Dreamcast memory fault. Launch again to restart from the beginning."
 	case StateFailed:
-		return "Dreamcast memory fault. MENU recovery failed. Restart the kit."
+		return "Dreamcast memory fault. MENU recovery failed. Restart your FES."
 	}
 	return ""
 }

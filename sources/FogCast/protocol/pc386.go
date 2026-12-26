@@ -642,7 +642,7 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 const (
 	StagedDiskCorruptMessage    = "the staged hard-disk image was corrupt and has been removed; launch again to stage it again"
 	StagedFloppyCorruptMessage  = "the staged floppy image was corrupt and has been removed; launch again to stage it again"
-	DiskImageStorageFullMessage = "the kit's SD card has no room for this hard-disk image"
+	DiskImageStorageFullMessage = "the FES SD card has no room for this hard-disk image"
 )
 
 func HardDiskRequestErrorFor(maxBytes int64) *APIError {

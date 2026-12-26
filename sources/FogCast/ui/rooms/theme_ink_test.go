@@ -198,15 +198,15 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 
 			t.Run("setup-update", func(t *testing.T) {
 				st := SetupStatus{Network: "connected", Channel: "stable", Storage: "full", StorageText: "The data partition fills the card.",
-					KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.", OSImage: "current", OSImageText: "System image 3 is up to date.",
-					Cores: "current", CoresText: "Everything installed is up to date.", Next: "kit-software", NextLabel: "Update kit software"}
+					KitSoftware: "available", KitSoftwareText: "FES software 9 is ready to install.", OSImage: "current", OSImageText: "System image 3 is up to date.",
+					Cores: "current", CoresText: "Everything installed is up to date.", Next: "kit-software", NextLabel: "Update FES software"}
 				r := newRoom(t, examplePack(t, "example.setup-update"), Options{Width: 1280, Height: 720, Theme: th,
 					Setup: Setup{Step: 3, Steps: 6, ID: "update"}, SetupStatus: func() SetupStatus { return st }})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR FES") })
 				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("update step text that does not read: %v", bad)
 				}
