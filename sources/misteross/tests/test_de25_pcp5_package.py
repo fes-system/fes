@@ -195,11 +195,11 @@ class Pcp5ProducerTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn('sources/misteross/' + name, spec.SOURCES)
         clock = spec.model_clock('pcp5')
-        self.assertEqual(clock['hz'], 65277778)
-        self.assertEqual(clock['c0'], 48)
-        self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_c48.ip')
+        self.assertEqual(clock['hz'], 69629630)
+        self.assertEqual(clock['c0'], 45)
+        self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_c45.ip')
         self.assertIn(clock['pll_ip'], spec.SOURCES)
-        self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 65277778)
+        self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 69629630)
         # The package clock is above the bring-up RTL's and needs the high-clock RTL.
         self.assertEqual(spec.MODELS, {'pcp5': 'PCP5_HIGH_CLOCK'})
         self.assertIs(spec.clocks.MODEL_CLOCKS['pcp5'], spec.clocks.PRIVATE_PROFILES[spec.PROFILE])
@@ -215,7 +215,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         # The model's PLL pins, as the audio reference reads them.
         params = {'core_id': 'fes.pcp5', 'model': 'pcp5'}
         self.assertEqual(audio_reference.machine_pll(params),
-                         ('boards/de25nano/pcp5/machine_pll_c48.ip', spec.clocks.C48['pll_ip_sha256']))
+                         ('boards/de25nano/pcp5/machine_pll_c45.ip', spec.clocks.C45['pll_ip_sha256']))
 
     def test_spec_offers_the_hooks_the_shared_producer_calls(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -237,8 +237,8 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.ASSIGNMENTS, (('AUTO_CLOCK_ENABLE_RECOGNITION', 'OFF', 'system|cpu_q16'),))
         parameters = spec.record_parameters(ROOT, 'pcp5')
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
-        self.assertEqual(parameters['clock_profile'], 'c48')
-        self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C48['pll_ip_sha256'])
+        self.assertEqual(parameters['clock_profile'], 'c45')
+        self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C45['pll_ip_sha256'])
         self.assertEqual(parameters['firmware_profile'], 'fes-at')
         self.assertEqual(json.loads(parameters['firmware']),
                          json.loads(spec.pc.firmware_parameters(ROOT, fes_bios=True)['firmware']))

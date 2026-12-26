@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -779,6 +780,126 @@ void TestReadCdReadsAheadOnlyWhenSequential()
 	assert(!file.has_disc());
 }
 
+// One command may ask for the whole disc: the answer comes in pieces, equal to
+// what single-sector reads give, and never sits in memory as a whole.
+void TestLongReadsComeInPieces()
+{
+	constexpr std::uint32_t kData = 200, kAudio = 2400, kTotal = kData + kAudio;
+	const auto make_disc = [&]() {
+		std::vector<std::vector<std::uint8_t>> files(2);
+		files[0] = MakeTestIso(kData);
+		files[1].resize(std::size_t(kAudio) * 2352u);
+		for (std::size_t i = 0; i < files[1].size(); ++i) {
+			files[1][i] = static_cast<std::uint8_t>(i * 7u + i / 2352u);
+		}
+		std::vector<AtapiCdTrack> tracks(2);
+		tracks[0].end_lba = kData;
+		tracks[1].number = 2;
+		tracks[1].control = 0x10;
+		tracks[1].sector_size = 2352;
+		tracks[1].start_lba = tracks[1].pregap_lba = kData;
+		tracks[1].end_lba = kTotal;
+		tracks[1].file_index = 1;
+		tracks[1].is_audio = true;
+		return AtapiCdDisc::FromMemoryFiles(std::move(files), std::move(tracks), kTotal);
+	};
+	std::vector<std::uint8_t> region(AtapiCdWindowService::kRequiredRegionBytes, 0);
+	AtapiCdWindowService svc;
+	svc.device().InsertDisc(make_disc());
+	svc.Init(region.data(), region.size());
+	AtapiCdDevice single;
+	single.InsertDisc(make_disc());
+	const std::uint8_t tur[12] = {};
+	(void)single.ExecutePacket(tur);
+	(void)svc.device().ExecutePacket(tur);
+
+	std::uint32_t seq = 0;
+	const auto post = [&](const std::uint8_t cdb[12]) {
+		++seq;
+		std::uint64_t lo = 0, hi = 0;
+		for (int i = 0; i < 8; ++i) lo |= std::uint64_t(cdb[i]) << (i * 8);
+		for (int i = 0; i < 4; ++i) hi |= std::uint64_t(cdb[8 + i]) << (i * 8);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 8, lo);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset + 16, hi);
+		WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset, std::uint64_t(seq) << 32);
+		WriteLe64(region.data(), FesPc386AtapiCdRequestOffset, std::uint64_t(seq));
+		svc.Poll(region.data(), region.size());
+	};
+	const auto produced = [&]() {
+		const std::uint64_t w = ReadLe64(region.data(), FesPc386AtapiCdProducedOffset);
+		assert(static_cast<std::uint32_t>(w >> 32) == seq);
+		return static_cast<std::uint32_t>(w);
+	};
+	const std::uint8_t* const ring = region.data() +
+		(FesPc386AtapiCdRingOffset - FesPc386AtapiCdControlOffset);
+	// Takes the whole answer, and calls act once that much of it has arrived.
+	const auto drain = [&](std::uint32_t total, std::uint32_t at, std::function<void()> act) {
+		std::vector<std::uint8_t> got;
+		while (got.size() < total) {
+			const std::uint32_t prod = produced();
+			assert(prod > got.size() && prod - got.size() <= FesPc386AtapiCdRingBytes);
+			while (got.size() < prod) got.push_back(ring[got.size() % FesPc386AtapiCdRingBytes]);
+			WriteLe64(region.data(), FesPc386AtapiCdConsumedOffset,
+				std::uint64_t(got.size()) | (std::uint64_t(seq) << 32));
+			if (act && got.size() >= at) {
+				act();
+				act = nullptr;
+			}
+			svc.Poll(region.data(), region.size());
+		}
+		assert(!svc.command_active());
+		assert(static_cast<std::uint32_t>(ReadLe64(region.data(), FesPc386AtapiCdFinalOffset)) == seq);
+		return got;
+	};
+	const auto final_status = [&]() {
+		return static_cast<std::uint8_t>(ReadLe64(region.data(), FesPc386AtapiCdFinalOffset) >> 32);
+	};
+
+	// READ CD to the end of the disc, with the user data of each kind of sector.
+	constexpr std::uint32_t kBytes = kData * 2048u + kAudio * 2352u;
+	const std::uint8_t all[12] = {0xbe, 0, 0, 0, 0, 0, 0,
+		static_cast<std::uint8_t>(kTotal >> 8), static_cast<std::uint8_t>(kTotal & 0xffu), 0x10, 0, 0};
+	post(all);
+	assert(ReadLe64(region.data(), FesPc386AtapiCdResponseOffset + 8) == kBytes);
+	assert(produced() == AtapiCdDevice::kReadChunkSectors * 2048u); // Not a full ring at once.
+	const auto got = drain(kBytes, 0, nullptr);
+	assert(final_status() == FesPc386AtapiCdStatusGood);
+	std::vector<std::uint8_t> want;
+	for (std::uint32_t lba = 0; lba < kTotal; ++lba) {
+		const std::uint8_t one[12] = {0xbe, 0, 0, 0, static_cast<std::uint8_t>(lba >> 8),
+			static_cast<std::uint8_t>(lba), 0, 0, 1, 0x10, 0, 0};
+		const auto r = single.ExecutePacket(one);
+		assert(r.total_bytes == r.data_in.size() && r.stream.remaining == 0);
+		want.insert(want.end(), r.data_in.begin(), r.data_in.end());
+	}
+	assert(got == want);
+
+	// The next command ends a long read.
+	post(all);
+	const std::uint8_t two[12] = {0xbe, 0, 0, 0, 0, 5, 0, 0, 2, 0x10, 0, 0};
+	post(two);
+	assert(drain(4096, 0, nullptr) ==
+		std::vector<std::uint8_t>(want.begin() + 5 * 2048, want.begin() + 7 * 2048));
+
+	// READ(10) that runs into the audio track, and a disc that is taken out or changed
+	// during a read: the promised length still arrives, then the command fails.
+	const std::uint8_t into_audio[12] = {0x28, 0, 0, 0, 0, 100, 0, 0, 150, 0, 0, 0};
+	post(into_audio);
+	(void)drain(150u * 2048u, 0, nullptr);
+	assert(final_status() == FesPc386AtapiCdStatusCheck && svc.device().asc() == 0x64);
+	for (const bool change : {false, true}) {
+		post(all);
+		const auto cut = drain(kBytes, 1u << 20, [&]() {
+			svc.device().EjectDisc();
+			if (change) svc.device().InsertDisc(make_disc());
+		});
+		assert(std::equal(cut.begin(), cut.begin() + (1u << 20), want.begin()) && cut.back() == 0);
+		assert(final_status() == FesPc386AtapiCdStatusCheck && svc.device().asc() == 0x3a);
+		if (!change) svc.device().InsertDisc(make_disc());
+		(void)svc.device().ExecutePacket(tur);
+	}
+}
+
 } // namespace
 
 int main()
@@ -788,6 +909,7 @@ int main()
 	TestCueCdiTrack();
 	TestCommandsAndState();
 	TestWindowServiceRingWrapAndDataOut();
+	TestLongReadsComeInPieces();
 	TestFesCdContainerAndCddaWindowService();
 	TestCddaStartupAckBeforeStopRace();
 	TestReadAheadOnSlowStorage();

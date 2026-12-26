@@ -348,8 +348,9 @@ static void check_store_forwarding() {
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
         // A conversion that raises nothing unmasked is announced on the clock its operand
-        // returns, its page being promised, and committed on the next.
-        check(store_cycle==value_cycle+1 && store_busy,"x87 conversion did not store its forwarded operand");
+        // returns, its page being promised, and committed on the next. With the
+        // invalid operation unmasked it first waits a clock for the range check.
+        check(store_cycle==value_cycle+1+serial && store_busy,"x87 conversion did not store its forwarded operand");
     }
 }
 

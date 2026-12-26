@@ -279,7 +279,9 @@ Every cell's current qualified object is the official `nightly` channel
 identity, and publishes the rows of
 [`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
-no official row (and not MENU) is reported as `unlisted` and left out. Spec
+no official row (and not MENU) is reported as `unlisted` and left out. So is
+the cell of a core whose recipe was deleted: while the live index still lists
+that core, `stage` asks for `--drop`. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
 An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.

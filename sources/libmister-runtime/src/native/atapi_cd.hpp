@@ -132,6 +132,16 @@ private:
 	std::unique_ptr<AtapiCdReadAhead> read_ahead_;
 };
 
+// The sectors of a read that are still to come after the bytes in data_in.
+struct AtapiCdReadStream {
+	std::uint32_t next_lba = 0;
+	std::uint32_t remaining = 0;
+	std::uint32_t ahead = 0; // Sectors to read ahead past the command's end.
+	std::uint8_t flags = 0; // Byte 9 of READ CD.
+	bool user_only = false; // READ(10) and READ(12): 2048 bytes a sector.
+	std::uint8_t media_gen = 0; // The disc that the read began on.
+};
+
 struct AtapiCdCommandResult {
 	std::uint8_t direction = 0; // FesPc386AtapiCdDirNone / DirIn / DirOut
 	std::uint8_t status = 0; // FesPc386AtapiCdStatusGood / StatusCheck
@@ -140,7 +150,10 @@ struct AtapiCdCommandResult {
 	std::uint8_t ascq = 0;
 	std::uint8_t error_flags = 0; // Low nibble of ATAPI Error register (bit 2 = ABRT)
 	std::uint32_t total_bytes = 0;
+	// A read holds its first kReadChunkSectors sectors here and the rest in stream:
+	// one command may ask for the whole disc, which does not fit in the kit's memory.
 	std::vector<std::uint8_t> data_in;
+	AtapiCdReadStream stream;
 	bool expects_data_out = false;
 };
 
@@ -160,6 +173,9 @@ public:
 		kAudioNoStatus = 0x15,
 	};
 
+	// Sectors that a read takes from the disc at a time: one second at single speed.
+	static constexpr std::uint32_t kReadChunkSectors = 75;
+
 	AtapiCdDevice();
 
 	void InsertDisc(std::unique_ptr<AtapiCdDisc> disc);
@@ -169,6 +185,10 @@ public:
 	static void FillIdentifyPacket(std::uint16_t words[256]);
 
 	AtapiCdCommandResult ExecutePacket(const std::uint8_t cdb[12]);
+	// Replaces *out with the stream's next sectors. False leaves the sense data set
+	// and a CHECK CONDITION in *err.
+	bool ReadNext(AtapiCdReadStream* stream, std::vector<std::uint8_t>* out,
+		AtapiCdCommandResult* err);
 	AtapiCdCommandResult FinishDataOut(const std::uint8_t cdb[12], const std::uint8_t* data,
 		std::size_t size);
 
@@ -204,6 +224,8 @@ private:
 	AtapiCdCommandResult HandleReadSubChannel(const std::uint8_t cdb[12]);
 	AtapiCdCommandResult HandleReadHeader(const std::uint8_t cdb[12]);
 	AtapiCdCommandResult HandleModeSense(const std::uint8_t cdb[12], bool ten_byte);
+	AtapiCdCommandResult HandleReadUser(std::uint32_t lba, std::uint32_t blocks);
+	AtapiCdCommandResult StartRead(AtapiCdReadStream stream, std::uint64_t total_bytes);
 	AtapiCdCommandResult HandleReadCd(const std::uint8_t cdb[12], std::uint32_t lba,
 		std::uint32_t count);
 	AtapiCdCommandResult HandlePlayAudio(std::uint32_t lba, std::uint32_t len);
@@ -281,6 +303,7 @@ private:
 	AtapiCdCommandResult active_result_;
 	std::uint32_t produced_ = 0;
 	std::uint32_t ring_pos_ = 0;
+	std::uint32_t chunk_pos_ = 0; // Bytes of active_result_.data_in already in the ring.
 	std::vector<std::uint8_t> data_out_buf_;
 
 	CddaState cdda_state_ = CddaState::kIdle;

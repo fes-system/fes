@@ -114,6 +114,19 @@ class NightlySpecTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(), {("de10_nano", "fes.sms"): {"archive": "/x"}})
 
+    def test_a_core_whose_recipe_was_deleted_is_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / "state.json").write_text(json.dumps({"cells": {
+                "de10-nano/fes.deleted": {"object": "a" * 64}, "de25-nano/fes.deleted": {"object": "b" * 64}}}))
+            self.assertEqual(nightly_catalog.qualified_cells(store), {})
+            # A pinned family has no recipe in this tree either; its cell is still checked.
+            for cell in ("de10-nano/fes.zx81", "de25-nano/fes.family"):
+                (store / "state.json").write_text(json.dumps({"cells": {
+                    cell: {"object": "a" * 64, "native": {"repo": "r"}}}}))
+                with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, "missing or corrupt"):
+                    nightly_catalog.qualified_cells(store)
+
     def test_de10_pc386_needs_a_kit_pass_and_restore_to_stage(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
