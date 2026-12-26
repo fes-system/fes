@@ -396,7 +396,8 @@ def c64_basic_ready(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tup
     cells = _cells(px, box)
 
     def blue(p):
-        return p[2] >= 120 and p[2] - max(p[0], p[1]) >= 50
+        # The NTSC field is $212E78, so its blue is 120 before a capture loses any.
+        return p[2] >= 100 and p[2] - max(p[0], p[1]) >= 50
     if sum(blue(p) for _, _, p in cells) / len(cells) < 0.85:
         return False, "picture is not blue"
     field = [(x, y) for x, y, p in cells if blue(p) and luma(p) < 70]
