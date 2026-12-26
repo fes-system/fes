@@ -378,6 +378,7 @@ public:
         top.extended_kib = (RAM_BYTES >> 10) - 1024;
         top.above16m_64k = 0;
         top.sb_base_high = 0x22; top.sb_irq = 7; top.sb_dma = 1;
+        top.gameport_mode = 0;
         top.ems_pages = uint8_t(ems_pages);
         top.x87_present = x87;
         // The floppy drives: their CMOS types and the disks they hold. The

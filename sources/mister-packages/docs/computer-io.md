@@ -746,7 +746,7 @@ are settings FogCast writes for the next launch; words 8..71 are CMOS bytes
 | 4 | Sound Blaster base port | 0x220 or 0x240 | 0x220 |
 | 5 | Sound Blaster IRQ | 2, 3, 5 or 7 | 7 |
 | 6 | Sound Blaster DMA channel | 1 | 1 |
-| 7 | Reserved | 0 | 0 |
+| 7 | Gameport (200h–207h) | 0 `auto`, 1 `on`, 2 `off` | 0 |
 | 8..71 | CMOS 00h..7Fh | any | 0 |
 
 Commit rejects a value outside its set. Settings are read at the next release,

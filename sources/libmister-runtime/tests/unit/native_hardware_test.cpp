@@ -4036,15 +4036,21 @@ void TestPc386LibraryRecordAndWallClock()
 	settings.machine.preset = 1;
 	settings.machine.sb_base = 0x240;
 	settings.machine.sb_irq = 5;
+	settings.machine.gameport = 2;
 	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "ultima-vi", "absent",
 		PaddleSpeed(1), &inspected).code == mister::ErrorCode::invalid_request);
 	auto invalid = settings;
 	invalid.machine.sb_irq = 9;
 	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "ultima-vi", "absent",
 		invalid, &inspected).code == mister::ErrorCode::invalid_request);
+	auto invalid_gameport = settings;
+	invalid_gameport.machine.gameport = 3;
+	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "ultima-vi", "absent",
+		invalid_gameport, &inspected).code == mister::ErrorCode::invalid_request);
 	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "ultima-vi", "absent",
 		settings, &inspected).ok());
-	assert(inspected.words[0] == 1 && inspected.words[4] == 0x240 && inspected.words[5] == 5);
+	assert(inspected.words[0] == 1 && inspected.words[4] == 0x240 && inspected.words[5] == 5 &&
+		inspected.words[7] == 2);
 
 	assert(fixture.runtime.LoadLibraryCore(package.path, id, data.path, "ultima-vi").ok());
 	assert(!endpoint.held && fixture.runtime.status().core_data.mode == "persistent");
