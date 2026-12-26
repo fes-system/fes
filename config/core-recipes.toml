@@ -1227,8 +1227,6 @@ front_end = "yosys"
 identity_version = 2
 producer_script = "boards/de25nano/producers/build_pc386_package.py"
 producer_module = "boards.de25nano.producers.build_pc386_package"
-producer_arguments = ["--model", "486dx"]
-producer_options = { model = "486dx" }
 authenticate = "_authenticate_tools"
 lock_path = "boards/de25nano/quartus.lock"
 selection_filename = "fes-pc386.package-selection.toml"
@@ -1240,7 +1238,7 @@ quartus_role = "primary DE25 HPS-window pc386 (486DX) package producer"
 version = "26.3.0"
 edition = "pro"
 device_family = "agilex5"
-seeds = [1]
+seeds = [3]
 threads = 2
 
 [[recipes]]

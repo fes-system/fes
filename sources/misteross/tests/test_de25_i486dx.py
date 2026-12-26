@@ -148,6 +148,10 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models(self):
         self.assertEqual(tuple(self.build.MODELS), ('486dx', '486sx'))
         self.assertEqual(self.build.selected(), '486dx')
+        producer = load('boards/de25nano/producers/build_pc386_package.py', 'test_pc386_producer')
+        self.assertEqual(producer.default_seed(), 3)
+        self.assertEqual(producer.default_seed('486dx'), 3)
+        self.assertEqual(producer.default_seed('486sx'), 1)
         clock = self.build.model_clock('486dx')
         self.assertEqual((clock['c0'], clock['mhz']), (25, '125.333333'))
         self.assertNotEqual(clock['pll_ip'], self.build.model_clock('486sx')['pll_ip'])
