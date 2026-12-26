@@ -788,6 +788,9 @@ local function ready(g, tab, items, last, rw, dw, ph)
   return serial == first
 end
 
+-- Whether a picture of the list has been drawn.
+local opened = false
+
 function draw()
   local g = retro.grid()
   local t = th()
@@ -800,11 +803,16 @@ function draw()
   local ph = bottom - top
   local rw = lw - 12
   local items = clamp_selection()
+  -- The first picture has nothing to stand in for it while text is prepared,
+  -- so it says that the list is loading, even when the list is already here.
+  local opening = not opened and not room.presented
+  if opening then items = {} end
   local visible = math.max(1, math.floor((ph - 8) / ROW_H))
   if selected_i >= scroll_i + visible then scroll_i = selected_i - visible + 1 end
   local last = math.min(#items, scroll_i + visible - 1)
   -- The picture on screen stays until the new one's text is ready.
   if room.presented and not ready(g, tab, items, last, rw, dw, ph) and gfx.reuse() then return end
+  opened = not opening
 
   gfx.clear(t.background)
   gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
@@ -816,7 +824,7 @@ function draw()
   end
 
   local empty
-  if loading and #items == 0 then
+  if opening or loading and #items == 0 then
     empty = "Loading catalog…"
   elseif load_err ~= nil and #items == 0 then
     empty = "Catalog unavailable: " .. tostring(load_err)
@@ -847,7 +855,7 @@ function draw()
 
   -- Status line above the footer: the last action's result.
   local status = status_msg
-  if status == "" and loading then status = "Checking the catalog…" end
+  if status == "" and (opening or loading) then status = "Checking the catalog…" end
   if status ~= "" then
     retro.text(g, retro.fit(g, status, g.w - 16), 8, bottom + 1, { color = t.text, on = "background" })
   end
