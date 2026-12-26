@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Random programs for lockstep.sv, with waits, port sizes, bus errors, retries, interrupts,
-// another bus master, HALT and resets: Vlockstep SEED CLOCKS GAP. GAP is the number of
-// clocks between two enables, or -1 for a random one. Ends with 1 at the first difference.
+// another bus master, HALT and resets: Vlockstep SEED CLOCKS GAP [FAULTS]. GAP is the number of
+// clocks between two enables, or -1 for a random one. With 0 for FAULTS there are no bus
+// errors, and a program ends at its first address error or long frame, for two versions that differ there. Ends with 1 at the first difference.
 #include "Vlockstep.h"
 #include "verilated.h"
 #include <cstdint>
@@ -43,7 +44,8 @@ static uint32_t operand(int odd_percent) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) { fprintf(stderr, "usage: Vlockstep SEED CLOCKS GAP\n"); return 2; }
+    if (argc < 4) { fprintf(stderr, "usage: Vlockstep SEED CLOCKS GAP [FAULTS]\n"); return 2; }
+    bool long_frames = argc < 5 || atoi(argv[4]);
     int seed = atoi(argv[1]), gap = atoi(argv[3]);
     long limit = atol(argv[2]), clocks = 0, instructions = 0, errors = 0;
     state = seed * 0x9E3779B97F4A7C15ull + 1;
@@ -78,7 +80,7 @@ int main(int argc, char **argv) {
                     port = ports ? rnd() % 3 : 0;
                     wait = waits ? rnd() % 4 * (rnd() % 3) * (gap + 2) : 0;
                     uint32_t r = rnd() % 1000;
-                    answer = !faults ? DATA : r < 4 || (t.fc == 7 && r < 300) ? BERR : r < 9 ? RETRY : DATA;
+                    answer = !faults ? DATA : (r < 4 && long_frames) || (t.fc == 7 && r < 300) ? BERR : r < 9 ? RETRY : DATA;
                     t.data_in = t.fc == 2 || t.fc == 6 ? uint32_t(opcode()) << 16 | opcode() : operand(odd);
                 }
                 if (wait) wait--;
@@ -95,6 +97,7 @@ int main(int argc, char **argv) {
             else if (one_in(64)) t.reset_in_n = 1;
             clock();
             if (t.insn) { instructions++; seen[t.ir] = true; }
+            if (t.fault && !long_frames) break;
             if (t.bad) { printf("seed %d: they differ at clock %ld, opcode %04x\n", seed, clocks, t.ir); return 1; }
             if (t.halt_out) dead++;                         // a double bus fault ends the program
         }
