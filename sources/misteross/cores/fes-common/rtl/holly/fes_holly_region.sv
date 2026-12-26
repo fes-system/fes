@@ -359,7 +359,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         blend_op = 0;
         if (list_word == 3)
             case (tsp[31:24])
-                8'h04, 8'h24, 8'h84: blend_op = 1;
+                8'h04, 8'h84: blend_op = 1;
                 8'h0c: blend_op = 2;
                 8'h30: blend_op = 3;
                 8'h08: blend_op = 4;
@@ -369,17 +369,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 8'h21: blend_op = 8;
                 8'h25: blend_op = 9;
                 8'h96: blend_op = 10;
+                8'h24: blend_op = 11;
                 default: blend_op = 0;
             endcase
     end
-    // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
-    // Textured ONE/ONE is limited to modulation, where substituting
-    // unity texture alpha leaves RGB unchanged.
-    wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
-    // ONE/ZERO on an untextured strip skips the blend arithmetic.
-    // UseAlpha still controls the alpha stored for later destination reads.
+    // ONE/ZERO bypasses blending. ONE/ONE adds all four channels.
+    // Both preserve alpha for later destination reads when UseAlpha is set.
     wire replace_color = list_word == 3 && tsp[31:24] == 8'h20;
-    wire force_alpha = unity_add || (replace_color && !tsp[20]);
+    wire force_alpha = list_word == 3 && tsp[31:24] inside {8'h20, 8'h24} && !tsp[20];
     wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
     // Bits 78:72 retain the palette enable and bank. Linear textures
     // reuse bits 76:72 for the selected pitch in units of 32 texels.
@@ -390,7 +387,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Preserve ZWriteDis on presorted translucent lists.
     assign material = bg ? {27'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
                        {blend_op[3],list_word == 3 && isp[26],blend_op[2],
-                       isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
+                       isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19],!tsp[20] || !tsp[7],
                        (list_word inside {1,3}) && isp[31:29] == 7,blend_op[1],
                        tcw[29],tcw[26:21],blend_op[0],tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : (list_word == 3 && !replace_color),
