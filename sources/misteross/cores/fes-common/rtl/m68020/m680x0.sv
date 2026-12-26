@@ -448,8 +448,9 @@ module m680x0
     wire [39:0] bf_put   = (bf & ~bf_put_m) | (({bf_new, 8'd0} >> bf_bo) & bf_put_m);
     wire [39:0] bf_get   = r.cnt[0] ? {bf[39:8], m[7:0]} : {m, 8'd0} << bf_pad;
 
-    // The 68030 starts on a simple address while it takes the immediate word before it.
-    wire ea_now = M68030 && d.eam != E_NONE && !reg_op && r.ir[5:3] != 3'd7 && !(d.cls == C_MOVEM && (mm_pre || mm_post));
+    // The 68030 starts on the address while it takes the immediate word before it. Absolute
+    // addresses and a second immediate need words themselves.
+    wire ea_now = M68030 && d.eam != E_NONE && !reg_op && (r.ir[5:3] != 3'd7 || r.ir[2:1] == 2'd1) && !(d.cls == C_MOVEM && (mm_pre || mm_post));
 
     // This instruction ends one clock before its write, for a next one that can use the clock.
     wire tail = M68030 && d.early == 2'd1;

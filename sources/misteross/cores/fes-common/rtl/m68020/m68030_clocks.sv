@@ -65,7 +65,7 @@ module m68030_clocks
                 end
             C_MOVE: begin
                 cea = to_mem && !to_absl;
-                if (rn && (to == 3'd2 || to == 3'd3)) head = 1'b0;
+                if (rn && to inside {3'd2, 3'd3, 3'd4}) head = 1'b0;
                 if (!to_mem)                  clocks(7'd2, 1'b0);
                 else if (rn && to <= 3'd3)    clocks(7'd3, 1'b1);
                 else if (rn && to == 3'd4)    clocks(7'd4, 1'b1);

@@ -44,7 +44,15 @@ T += [("lsl.l %d0,%d1", None, 8), ("asr.l %d0,%d1", None, 10), ("asl.l %d1,%d0",
       ("movec %d1,%caar", None, 6), ("chk2.w 0x10.w,%d6", None, 24), ("cas.l %d6,%d1,(%a1)+", None, 15), ("cas.l %d0,%d1,(%a2)", None, 13),
       ("adda.w %d0,%a2", None, 4), ("suba.w (%a0),%a2", None, 7), ("cmpa.l (%a0),%a2", None, 7), ("cmpi.w #3,(%a0)", None, 5), ("btst #1,(%a0)", None, 7),
       ("seq (%a0)", None, 7), ("move.w %ccr,(%a0)", None, 6), ("move.w (%a0),%ccr", None, 7), ("not.w (%a0)", None, 6),
-      ("bfchg (%a0){#3:#32}", None, 24), ("bftst (%a0){#3:#32}", None, 16), ("movep.l %d0,1(%a0)", None, 14)]
+      ("bfchg (%a0){#3:#32}", None, 24), ("bfffo (%a0){#3:#9},%d1", None, 24), ("bftst (%a0){#3:#32}", None, 16), ("movep.l %d0,1(%a0)", None, 14),
+      ("link.l %a2,#-8\n unlk %a2", None, 11), ("link.w %a2,#-8\n add.l %d1,%d2\n unlk %a2", None, 11),
+      ("cas2.l %d0:%d1,%d1:%d1,(%a0):(%a1)", None, 24), ("pea 1f(%pc)\n rts\n1:", None, 14), ("pea 1f(%pc)\n move.w %d0,-(%sp)\n rtr\n1:", None, 21),
+      ("moves.l (%a0),%d1", None, 9), ("moves.l %d1,(%a0)", None, 7), ("movem.l %d0-%d1,-(%a0)", None, 10), ("lea 1f(%pc),%a2\n jmp (%a2)\n1:", 10, 10),
+      ("jmp (1f).l\n1:", 6, 6), ("jmp 1f(%pc,%d6.l)\n1:", 10, 10), ("unpk -(%a0),-(%a2),#0", None, 11), ("sbcd -(%a0),-(%a2)", None, 13),
+      ("clr.l (%a0)", 6, 5), ("bset %d1,(%a0)\n bset %d1,(%a0)", None, 18)]
+# Each of these with an instruction behind it that starts in the last clock of a write.
+TAIL = ("andi.w #3,(%a0)", "seq (%a0)", "not.w (%a0)", "clr.l (%a0)", "moves.l %d1,(%a0)", "pea (%a0)", "pea (%a0)")     # PEA: two clocks
+T += [(t + "\n add.l %d1,%d2", None, c3 + 2 - TAIL.count(t) - (t.endswith("-(%a2)") or t.endswith("-(%a2),#0"))) for t, _, c3 in T]
 for ea in FEA:
     f, f3 = FEA[ea], FEA3[ea]
     T += [(f"move.l {ea},%d0", f + 2, f3 + 2), (f"add.l {ea},%d0", f + 2, f3 + 2), (f"add.l %d0,{ea}", f + 4, f3 + 3), (f"tst.l {ea}", f + 2, f3 + 2)]
@@ -62,14 +70,25 @@ for ea, c, a, b in [("(%a0)", 4, 3, 6), ("(%a0)+", 4, 3, 6), ("-(%a0)", 5, 4, 6)
                     ("(8,%a0,%d6.l)", 7, 6, 8), ("(0x100,%a0,%d6.l)", None, 8, 10), ("(0x12344,%a0,%d6.l)", None, 14, 16), ("([%a1])", None, 10, 12),
                     ("([8,%a1],%d6.l,4)", None, 12, 14)]:
     T += [(f"move.l %d0,{ea}", c, a), (f"move.w #1,{ea}", c and c + 2, b)]
+# Address forms that FEA and CEA do not have.
+T += [("move.l 9b+2(%pc),%d0", None, 6), ("cmpi.w #3,9b+2(%pc)", None, 6), ("cmpi.l #3,(9b+2,%pc,%d6.l)", None, 12), ("mulu.l #3,%d0", None, 50),
+      ("mulu.l 9b+2(%pc),%d0", None, 48), ("bfextu 9b+2(%pc){#3:#9},%d1", None, 16), ("move.l (0x4000.w,%za0,%d6.l),%d0", None, 10),
+      ("move.l ([0x400200.l,%za0]),%d0", None, 18), ("move.l ([8.w,%a1,%d6.l]),%d0", None, 14), ("move.l %d0,([%a1],0x12344.l)", None, 14),
+      ("bfffo (%a0){#3:#32},%d1", None, 30)]
 # Two instructions, the second in the tail of the first.
 T += [("move.l %d0,(%a0)\n add.l %d1,%d2", None, 4), ("move.l %d0,(%a0)\n move.l (%a0),%d1", None, 7), ("move.l %d0,(%a0)\n move.l %d1,(%a0)", None, 6),
       ("move.l %d0,(%a0)+\n move.l (%a0)+,%d1", None, 8), ("move.l (%a0),%d1\n add.l %d1,%d2", None, 7), ("move.l (%a0),(%a2)\n add.l %d1,%d2", None, 8),
-      ("add.l %d0,(%a0)\n move.l 8(%a0),%d1", None, 11), ("pea (%a0)\n add.l %d1,%d2", None, 6), ("move.l %d0,-(%a0)\n add.l %d1,%d2", None, 4),
-      ("clr.l (%a0)\n clr.l %d1\n clr.l %d2", None, 8)]
+      ("add.l %d0,(%a0)\n move.l 8(%a0),%d1", None, 11), ("move.l %d0,-(%a0)\n add.l %d1,%d2", None, 4),
+      ("clr.l (%a0)\n clr.l %d1\n clr.l %d2", None, 8),
+      ("move.l %d0,(%a0)\n tst.l %d1", None, 5), ("move.l %d0,(%a0)\n abcd %d0,%d1", None, 7), ("move.l %d0,(%a0)\n nbcd %d0", None, 9),
+      ("move.l %d0,(%a0)\n cmpm.l (%a0)+,(%a2)+", None, 11), ("move.l %d0,(%a0)\n link.w %a2,#-8\n unlk %a2", None, 12),
+      ("move.l %d0,(%a0)\n clr.l (%a0)+", None, 8), ("move.l %d0,(%a0)\n move.l %d1,-(%a0)", None, 7), ("move.l %d0,(%a0)\n move.l %d1,8(%a0)", None, 6),
+      ("move.l %d0,(%a0)\n addi.w #3,%d1", None, 6)]
 KNOWN = {"020": {"movem.l %d0-%d3,(%a0)": "one step too many",
                  "movep.l 1(%a0),%d0": "one step too many"},
          "030": {"movep.l 1(%a0),%d0": "one step too many",
+                 "movep.l 1(%a0),%d0\n add.l %d1,%d2": "one step too many",
+                 "moves.l %d1,(%a0)\n add.l %d1,%d2": "no overlap",
                  "pea (%a0)\n add.l %d1,%d2": "tail of one clock, not two",
                  "move.l %d0,-(%a0)\n add.l %d1,%d2": "tail of one clock, not two"}}
 

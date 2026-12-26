@@ -169,7 +169,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
-| `timing` | Instructions and addressing modes against the clock counts of the manuals: 183 on the 68EC020, 294 on the 68EC030 |
+| `timing` | Instructions and addressing modes against the clock counts of the manuals: 187 on the 68EC020, 449 on the 68EC030 |
 | `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
@@ -186,7 +186,7 @@ Each built alone for the DE25, with its test shell:
 
 | | 68EC020 | 68EC030 |
 | --- | --- | --- |
-| ALMs, of 46,800 | 6,251 | 7,209 |
+| ALMs, of 46,800 | 6,251 | 7,259 |
 | Block RAMs, for the instruction cache | 2 | 2 |
 | Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.7 ns |
 | Highest CPU clock from that | about 44 MHz | about 39 MHz |
