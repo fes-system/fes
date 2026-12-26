@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'm68020', 'cdi')
+         'de25-combined', 'm68070', 'm68020', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'm68020', 'cdi'})
+                                   'de25-combined', 'm68070', 'm68020', 'arm', 'cdi'})
 # The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
 # nightly covers the shared Z80 it also compiles.
 DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
@@ -869,6 +869,8 @@ def fpga_cores(path):
             return ('m68070', 'cdi'), 'original SCC68070 CPU, its bench and the CD-i machine'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'sim' and parts[3] == 'm68070':
             return ('m68070',), 'original SCC68070 CPU bench'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
+            return ('arm',), 'shared ARM processor and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68020':
             return ('m68020',), 'shared 68EC020 and 68EC030 and their bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
@@ -995,6 +997,7 @@ BENCH_INPUTS = {
     'm68000': frozenset(COMMON + 'rtl/m68000/' + name for name in (
         'm68000.sv', 'm68000_alu.sv', 'm68000_bus.sv', 'm68000_decode.sv', 'm68000_muldiv.sv',
         'm68000_pkg.sv', 'm68000_ucode.sv')),
+    'arm': frozenset({COMMON + 'rtl/arm/fes_arm.sv'}),
     'm68020': frozenset(COMMON + 'rtl/m68020/' + name for name in (
         'm68020.sv', 'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv',
         'm68020_muldiv.sv', 'm68020_pkg.sv', 'm68030_bus.sv', 'm68030_ram.sv', 'm680x0.sv',

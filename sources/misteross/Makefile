@@ -103,6 +103,7 @@ help:
 		"  sim-fes-6502  Check shared NMOS arithmetic and undocumented bus cycles" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
+		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
@@ -266,6 +267,11 @@ sim-fes-ramtest:
 sim-fes-m68000:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68000 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68000"
+
+.PHONY: sim-fes-arm
+sim-fes-arm:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/arm test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-arm"
 
 .PHONY: sim-fes-m68020
 sim-fes-m68020:
