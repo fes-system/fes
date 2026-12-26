@@ -962,6 +962,17 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 {
 	if (!game_video_.SupportsPlatform(platform_))
 		return {{ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"}, false, ""};
+	if (model3_pending_save_) {
+		const Error persist_err = De25Model3Loader::SavePersistenceFiles(
+			model3_pending_save_dir_, *model3_pending_save_);
+		log_.Write({operation, system, core, "model3_stop_save", persist_err});
+		if (!persist_err.ok()) {
+			ObserveHandoff(operation, persist_err);
+			return {WithPhase(persist_err, "save"), true, ""};
+		}
+		model3_pending_save_.reset();
+		model3_pending_save_dir_.clear();
+	}
 	// A live HPS window goes first: the owner's REAP (the menu's revoke) revokes
 	// the window before the scanout and answers EAGAIN while a guest port still
 	// runs, so the machine is quiesced and its window released before REAP.
@@ -985,19 +996,27 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 				exposure_stopped = true;
 			}
 			if (model3_loader_ && model3_loader_->active()) {
-				Model3Persistence saved;
+				std::unique_ptr<Model3Persistence> saved;
+				if (!model3_save_dir_.empty()) saved.reset(new Model3Persistence);
 				const Error m3err = model3_loader_->StopAndSave(
 					Deadline(clock_, timeouts_.media_io_ms),
-					model3_save_dir_.empty() ? nullptr : &saved);
+					saved.get());
 				Error persist_err = m3err;
-				if (persist_err.ok() && !model3_save_dir_.empty())
-					persist_err = De25Model3Loader::SavePersistenceFiles(model3_save_dir_, saved);
+				if (persist_err.ok() && saved)
+					persist_err = De25Model3Loader::SavePersistenceFiles(model3_save_dir_, *saved);
 				log_.Write({operation, system, core, "model3_stop_save", persist_err});
-				model3_save_dir_.clear();
+				if (!m3err.ok()) {
+					ObserveHandoff(operation, m3err);
+					return {WithPhase(m3err, "save"), true, ""};
+				}
 				if (!persist_err.ok()) {
+					model3_pending_save_ = std::move(saved);
+					model3_pending_save_dir_ = std::move(model3_save_dir_);
+					model3_save_dir_.clear();
 					ObserveHandoff(operation, persist_err);
 					return {WithPhase(persist_err, "save"), true, ""};
 				}
+				model3_save_dir_.clear();
 			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
@@ -4218,6 +4237,18 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
 	}
 	if (admitted->model3_image_) {
+		// Refresh persistence after QuiesceForReplacement saved any outgoing guest
+		// so reloading the currently running game restores its latest save state.
+		if (!admitted->model3_save_dir_.empty()) {
+			Model3Persistence fresh;
+			error = De25Model3Loader::LoadPersistenceFiles(admitted->model3_save_dir_, &fresh);
+			if (!error.ok()) {
+				log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+					identified.observed_core, "model3_load", error});
+				return {WithPhase(error, "save"), true, identified.observed_core};
+			}
+			admitted->model3_saved_ = std::move(fresh);
+		}
 		// Load RAM/ROMs while FesGpCoreDriver is still held (guest_hold == 1).
 		error = model3_loader_ ?
 			model3_loader_->LoadImage(*admitted->model3_image_, Deadline(clock_, timeouts_.media_io_ms),

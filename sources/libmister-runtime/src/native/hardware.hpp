@@ -36,6 +36,7 @@ class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
 class De25Model3Loader;
+struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
 
@@ -254,6 +255,8 @@ private:
  De25HpsWindow* hps_window_ = nullptr;
  De25Model3Loader* model3_loader_ = nullptr;
  std::string model3_save_dir_;
+ std::unique_ptr<Model3Persistence> model3_pending_save_;
+ std::string model3_pending_save_dir_;
  bool HpsDdrAvailable() const;
  Error ReleaseHpsWindow(const char* operation, const std::string& system, const std::string& core,
   bool machine_quiesced = false, std::uint64_t deadline = 0);
