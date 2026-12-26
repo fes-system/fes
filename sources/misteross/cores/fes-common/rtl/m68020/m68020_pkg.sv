@@ -48,6 +48,8 @@ package m68020_pkg;
 
     typedef enum logic [1:0] {FC_DATA, FC_PROG, FC_CPU, FC_ALT} space_t;
 
+    typedef enum logic [1:0] {MMU_TEST, MMU_LOAD, MMU_FLUSH} mmuop_t;
+
     // An access control register of the 68030. Bits that are set in the masks are not compared.
     typedef struct packed {
         logic [7:0] base, mask;     // A31 to A24
