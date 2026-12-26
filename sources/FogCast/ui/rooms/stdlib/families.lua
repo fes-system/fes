@@ -142,6 +142,19 @@ local on_change = function() end
 
 M.waiting = function() return false end
 
+-- host_starts is true for an installed core this kit cannot start from its
+-- package alone but the host starts from a library entry, which the system
+-- view sets up. firmware is the host's built_in_firmware table. The caller
+-- checks that the host answered.
+function M.host_starts(kit_row, firmware)
+  if kit_row.launchable then return false end
+  -- Firmware the host fills by default (bundled or from the catalog).
+  if kit_row.needs == "firmware" then return firmware[kit_row.core_id] == true end
+  -- A computer's media the kit cannot deliver on its own (a tape it writes,
+  -- a blob).
+  return kit_row.abi == "fes.computer" and kit_row.block == "Needs host media delivery"
+end
+
 -- State of one model: "ready", "firmware", "missing" (not on this kit) or
 -- "blocked", with the reason for "blocked".
 local function model_state(core_id)
@@ -153,14 +166,9 @@ local function model_state(core_id)
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
     if kit_row.launchable then return "ready" end
-    -- Firmware the host fills by default (bundled or from the catalog)
-    -- makes a core ready before any library entry exists for it.
-    if kit_row.needs == "firmware" then return built_in[core_id] and "ready" or "firmware" end
+    if host_answered and M.host_starts(kit_row, built_in) then return "ready" end
+    if kit_row.needs == "firmware" then return "firmware" end
     if kit_row.needs == "unavailable" then return "missing" end
-    -- A computer's media the kit cannot deliver on its own (a tape it
-    -- writes, a blob) the host delivers: with the host answering, the
-    -- machine starts from a library entry, which the system view sets up.
-    if host_answered and kit_row.abi == "fes.computer" and kit_row.block == "Needs host media delivery" then return "ready" end
     return "blocked", kit_row.block ~= "" and kit_row.block or nil
   end
   if kit_error then return "blocked", "Can't check this kit" end
