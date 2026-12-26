@@ -3,6 +3,7 @@ package model3
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -230,6 +231,19 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		buf := make([]byte, r.Size)
 		if _, err := io.ReadFull(rc, buf); err != nil {
 			return nil, fmt.Errorf("read %s: %w", f.Name, err)
+		}
+		var tail [1]byte
+		for {
+			n, err := rc.Read(tail[:])
+			if n > 0 {
+				return nil, fmt.Errorf("read %s: extra bytes past expected size %d", f.Name, r.Size)
+			}
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, fmt.Errorf("verify %s: %w", f.Name, err)
+			}
 		}
 		return buf, nil
 	}

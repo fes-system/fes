@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,6 +91,60 @@ func TestMissingROMError(t *testing.T) {
 	}
 	if _, err := LookupSet("vf3").BuildFromZIPs(context.Background(), []*zip.Reader{zr}); err == nil {
 		t.Fatal("expected missing ROM error for empty zip")
+	}
+}
+
+func TestCorruptZIPMemberRejected(t *testing.T) {
+	payload := []byte("MODEL3-CORRUPT!!")
+	okPayload := []byte("OKAY")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "bad.bin", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	okW, err := zw.CreateHeader(&zip.FileHeader{Name: "ok.bin", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := okW.Write(okPayload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	idx := bytes.Index(raw, payload)
+	if idx < 0 {
+		t.Fatal("stored payload not found in synthetic zip")
+	}
+	// Flip one payload byte without updating the ZIP CRC header.
+	raw[idx] ^= 0xFF
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okROM := ROM{Name: "ok.bin", Size: int64(len(okPayload)), CRC: crc32.ChecksumIEEE(okPayload)}
+	badROM := ROM{Name: "bad.bin", Size: int64(len(payload)), CRC: crc32.ChecksumIEEE(payload)}
+	set := &Set{
+		Name:         "synth",
+		Title:        "Synthetic",
+		InputMode:    InputModeVF3,
+		InitSysP1:    VF3InitSysP1,
+		FixedCrom:    [4]ROM{okROM, okROM, okROM, okROM},
+		BankedCrom:   [][4]ROM{{badROM, okROM, okROM, okROM}},
+		SoundPrg:     okROM,
+		SoundSamples: [2]ROM{okROM, okROM},
+	}
+	for i := range set.VROM {
+		set.VROM[i] = okROM
+	}
+	_, err = set.BuildFromZIPs(context.Background(), []*zip.Reader{zr})
+	if !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("BuildFromZIPs error = %v, want errors.Is(err, zip.ErrChecksum)", err)
 	}
 }
 
