@@ -75,11 +75,9 @@ of the current tree.
 3. Registered M10K is synchronous. No core under `sources/misteross/cores`
    sets `CFG_ASYNC_READ(1)`. Do not reintroduce it.
 4. The Z80 product CPU is `fes_z80_nmos` at native cadence. `fes_z80_fast` is
-   not a second product CPU. TV80/T80 is the historical selection still
-   instantiated by Coleco and SMS. ZX81, SG-1000 and the Spectrum models
-   select `fes_z80_nmos`. A sibling already on the first-party
-   CPU does not qualify the others. There is no newer first-party 6502, so
-   `cpu6502` stays. The first-party 68000 is `m68000`; Atari ST uses it
+   a diagnostic variant. Coleco, SMS, ZX81, SG-1000 and Spectrum use the
+   shared NMOS variant. Apple II, C64 and the 1541 use the first-party
+   `cpu6502`. The first-party 68000 is `m68000`. Atari ST uses it
    and new cores do too. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
@@ -129,8 +127,8 @@ are unchanged.
 | `fes.menu` | Idle scanout. Not a game. Splash is still the product idle fallback. | Current lock: `cores/fes-menu/toolchain.lock`. | No factory-image acceptance of this bitstream. |
 | `fes.pong` 1.1.0 | ROM-less game. Settings and best rally persist. The [10 Oct kit B load](validation/2026-10-10-optimizer-video-area.md) showed the field and Stop. | `cores/fes-pong/toolchain.lock`, single-PLL gate, optimizer scaler. | That note is a bounded video/Stop check, not gameplay or image acceptance. |
 | `fes.zx81` 2.0.0 | ZX81, ZX80, TS1000 and TS1500 by setting. Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.1, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
-| `fes.coleco` 1.5.0 | Reduced ColecoVision. Native video parts are mandatory. Optional SGM. An 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge mirrored at `0x8000`, padded with `0xff`. Launcher overlay and surround through the session display. | `fes.application` 1.0, native video parts, shared display plane after the part, sync M10K, format 4. Current lock: `cores/fes-coleco/toolchain.lock`. | Still TV80. Not retail-complete. The 3 Oct note does not accept these bytes. The 1.4.0 display plane is not accepted on a kit. The BIOS and cartridge address map of 1.5.0 (archive DeanoC/fes#1120) booted the BIOS title screen and the Donkey Kong cartridge screen on kit A, as an overlay with no gameplay keys. |
-| `fes.sms` 1.4.0 | 32 KiB Master System slice. No mapper. Do not use `fes.mastersystem`. | Sync M10K, format 3. Current lock: `cores/fes-sms/toolchain.lock`. | Still TV80. Named kit audio is artifact-scoped and does not accept a shared-pin seal. |
+| `fes.coleco` 1.5.0 | Reduced ColecoVision. Native video parts are mandatory. Optional SGM. An 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge mirrored at `0x8000`, padded with `0xff`. Launcher overlay and surround through the session display. | `fes.application` 1.0, native video parts, shared display plane after the part, sync M10K, format 4. Current lock: `cores/fes-coleco/toolchain.lock`. | Shared NMOS Z80 awaits fresh timing and kit qualification. Not retail-complete. The 3 Oct note does not accept these bytes. The 1.4.0 display plane is not accepted on a kit. The BIOS and cartridge address map of 1.5.0 (archive DeanoC/fes#1120) booted the BIOS title screen and the Donkey Kong cartridge screen on kit A, as an overlay with no gameplay keys. |
+| `fes.sms` 1.4.0 | 32 KiB Master System slice. No mapper. Do not use `fes.mastersystem`. | Sync M10K, format 3. Current lock: `cores/fes-sms/toolchain.lock`. | Shared NMOS Z80 awaits fresh timing and kit qualification. Named kit audio is artifact-scoped and does not accept a shared-pin seal. |
 | `fes.sg1000` 1.4.0 | 16 KiB slice. | `fes_z80_nmos`, sync M10K, format 3, `fes.application` with two gamepad ports. Current lock: `cores/fes-sg1000/toolchain.lock`. | The earlier 1.2.0 kit audio and 1.3.0 development diagnostics do not qualify 1.4.0. |
 | `fes.spectrum` 1.0.0 | ZX Spectrum 48K, 128K/+2, +2A/+3 and Pentagon 128 by setting. Experimental library package (DE10 tier 1, v1 scope); no longer in the image. Bundled Amstrad ROMs cover 48K, 128K and +3 (`docs/bundled-firmware.md`); Pentagon firmware stays user-supplied. | `fes.computer` 1.1, `fes_z80_nmos` with ULA clock stretching, session display plane, turbo tape 2.0 played from HPS DDR port 1 (`fes_media_ddr`), snapshots, +3/TR-DOS disks, sync M10K, format 3. Current lock: `cores/fes-spectrum/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`). | The [8 Nov game acceptance](validation/2026-11-08-spectrum-game-acceptance/summary.md) (#1530) passed on kit B with the four one-model packages and does not accept this one (joysticks and 128K AY music exercised; Manic Miner key-collection remained inconclusive). Expansion remains untested on hardware; later seals need their own kit evidence. |
 | `fes.ramtest` 1.1.0 | SDRAM and HPS DDR tester. Supported library utility using the OSS 100 MHz variant; not in the bootstrap image. | Current lock: `cores/fes-ramtest/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`). | The OSS 130 MHz package was removed; 100 MHz is the only sealed rate. No exact-image hardware acceptance. |
@@ -220,18 +218,11 @@ pin.
 
 ### 3. One Z80
 
-SG-1000 is the pattern. ZX81 and the Spectrum producer also select
-`fes_z80_nmos`. That does not qualify a sibling still on TV80.
-
-1. SMS. Fixed cartridge, no expansion bus.
-2. Coleco. Clock enable, VDP NMI, bus 2.0.
+Coleco, SMS, SG-1000, ZX81 and Spectrum use `fes_z80_nmos`. Each machine
+needs separate timing and kit qualification.
 
 Preserve each machine's existing cadence and interrupt wiring. Do not switch
 a product recipe to `fes_z80_fast` to make timing easier.
-
-When the last TV80 consumer is gone, delete the per-core TV80/T80 copies from
-the product producers. A Quartus oracle or variant for that core builds the
-same CPU, or it stops being called an oracle or variant of the product.
 
 ### 4. Display end state
 

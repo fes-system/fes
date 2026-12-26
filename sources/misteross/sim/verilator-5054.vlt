@@ -40,7 +40,6 @@ lint_off -rule PROCASSINIT -file "*/fes-coleco/rtl/coleco_native_video_socket.v"
 lint_off -rule PROCASSINIT -file "*/fes-coleco/rtl/coleco_video_socket.v"
 lint_off -rule PROCASSINIT -file "*/fes-coleco/sim/session_harness.v"
 lint_off -rule PROCASSINIT -file "*/fes-common/rtl/coleco_native_video.v"
-lint_off -rule PROCASSINIT -file "*/fes-common/rtl/cpu6502/cpu6502.v"
 lint_off -rule PROCASSINIT -file "*/fes-common/rtl/fes_application_gp.v"
 lint_off -rule PROCASSINIT -file "*/fes-common/rtl/fes_audio_capture_fifo.v"
 lint_off -rule PROCASSINIT -file "*/fes-common/rtl/fes_audio_i2s.v"
@@ -143,7 +142,6 @@ lint_off -rule PROCASSINIT -file "*/c64_sid_oscillator.sv"
 lint_off -rule PROCASSINIT -file "*/c64_sid_svf.sv"
 lint_off -rule PROCASSINIT -file "*/c64_sid_wave_tables.sv"
 lint_off -rule PROCASSINIT -file "*/c64_vic.v"
-lint_off -rule PROCASSINIT -file "*/cpu6502.v"
 lint_off -rule PROCASSINIT -file "*/fes_c64_core.v"
 lint_off -rule PROCASSINIT -file "*/fes_computer_mailbox.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_c64_standard.v"
@@ -214,12 +212,9 @@ lint_off -rule MULTIDRIVEN -file "*/fes-common/rtl/z80/fes_z80_nmos.sv" -match "
 lint_off -rule MULTIDRIVEN -file "*/fes-common/rtl/z80/fes_z80_nmos.sv" -match "*'rfsh_n'"
 lint_off -rule MULTIDRIVEN -file "*/fes-common/rtl/z80/fes_z80_nmos.sv" -match "*'wr_n'"
 //
-// SIMILARNAME: names that differ only in case, in vendor tv80 and a Mistral
+// SIMILARNAME: names that differ only in case in a Mistral
 // flip-flop model.
 lint_off -rule SIMILARNAME -file "*/experiments/901_plugged_base/sim/mistral_ff_model.v" -match "*'q'"
-lint_off -rule SIMILARNAME -file "*/fes-common/rtl/tv80/tv80_alu.v" -match "*'addsub1'"
-lint_off -rule SIMILARNAME -file "*/fes-common/rtl/tv80/tv80_alu.v" -match "*'addsub3'"
-lint_off -rule SIMILARNAME -file "*/fes-common/rtl/tv80/tv80_alu.v" -match "*'addsub4'"
 //
 // UNOPTPUBLIC: signals and model modules that testbenches read, marked
 // public on purpose. Losing their optimization is the point.

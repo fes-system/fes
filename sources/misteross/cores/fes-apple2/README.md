@@ -8,8 +8,8 @@ removable media. The core lane is [docs/cores.md](../../docs/cores.md).
 
 ## Machine
 
-- NMOS 6502 ([`cpu6502`](../fes-common/rtl/cpu6502/README.md), Arlet Ottens'
-  core) at the original 14.31818 MHz × 65/912 ≈ 1.0205 MHz average rate, from
+- NMOS 6502 ([`cpu6502`](../fes-common/rtl/cpu6502/README.md),
+  first-party FES RTL) at the original 14.31818 MHz × 65/912 ≈ 1.0205 MHz average rate, from
   a fractional enable of the 52.224 MHz system clock. `RDY` is the clock
   enable; the machine registers each bus cycle at the enable, applies side
   effects on the following clock and holds read data until the next enable.

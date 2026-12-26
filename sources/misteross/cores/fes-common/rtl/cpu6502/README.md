@@ -1,25 +1,46 @@
-# cpu6502
+# FES NMOS 6502
 
-Verilog NMOS 6502 used by FES Apple II, C64 and the development 1541.
+First-party FES RTL for Apple II, the C64 motherboard and its 1541.
+The motherboard supplies the 6510 port separately. The shared CPU uses
+a synchronous bus sequencer and a combinational binary/decimal ALU.
+Each enabled edge issues a bus access and consumes the previous response.
+The address generator performs dummy reads, zero-page wraps, page corrections,
+the NMOS indirect JMP wrap and both writes of a memory read-modify-write.
+Reset initializes S to `$FD`, sets I and reads the reset vector directly.
+This is a machine reset, without the physical chip's dummy reset bus cycles.
 
-Source: https://github.com/Arlet/verilog-6502
-Commit: `e930327ffecc5062bfce70bbcfba2bbfa6de6e4c`
-License: see the notice at the top of each file (use permitted provided the
-notice and copyright are retained).
+## Validation
 
-Local changes: `cpu.v` is renamed `cpu6502.v` with module `cpu6502`, and
-`ALU.v` is renamed `cpu6502_alu.v` with module `cpu6502_alu`, so the global
-Verilog namespace does not collide with other cores, and trailing whitespace
-is removed. FES adds an optional active-low `SO` input with `ENABLE_SO=1`.
+From `sources/misteross`, run `make sim-fes-6502` for all binary and valid
+packed-decimal ADC/SBC input pairs, both carry inputs and N/V/Z/C.
+The C64 CPU simulation group includes this test. Invalid BCD digits and
+unstable undocumented instructions are outside its coverage.
+
+For the independent [Klaus Dormann functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests),
+supply the repository's `bin_files/6502_functional_test.bin` locally and run
+
+```sh
+make sim-fes-6502-functional FUNCTIONAL_6502_BIN=/path/to/6502_functional_test.bin
+```
+
+The target checks the fixture digest. The bench sets the reset vector to
+`$0400` and requires the success loop at `$3469`. Other traps and timeout
+fail. The binary is external to the build and never enters a package.
+These checks cover simulation. Each consumer needs fresh timing, a new
+sealed package and kit acceptance.
+
+## Drive overflow input
+
+The optional active-low `SO` input is enabled with `ENABLE_SO=1`.
 A falling edge sets V, including between CPU enables; a held low level does
 not retrigger after CLV. In this mode instruction flag writes occur only on
 an enabled CPU cycle and retain priority over a simultaneous pin edge.
-The optional `ENABLE_SO_CLV_INHIBIT=1` discards a delayed SO edge in the CPU
-cycle following CLV's flag write. It requires a phase-qualified SO input and
+The optional `ENABLE_SO_CLV_INHIBIT=1` inhibits delayed SO edges through
+the first publication after the next opcode enters decode. It requires a
+phase-qualified SO input and
 is enabled only by the 1541 wrapper. Its default is zero, preserving the
 asynchronous interface used by the standalone SO test.
-The original V-update logic remains selected by default. Apple II and the
-C64 motherboard tie SO high; only the development drive enables it.
+Apple II and the C64 motherboard tie SO high. Only the drive enables it.
 `make sim-fes-c64-so` checks BVC polling, status pushes, CLV under a held-low
 pin and the disabled mode. The drive's phase and CLV-inhibit tests use pinned
 NMOS transistor-netlist observations. Analogue sampling margins and other

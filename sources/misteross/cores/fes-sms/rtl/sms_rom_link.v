@@ -7,9 +7,9 @@
 // then the output register supplies the second stage. CPU-facing latency is
 // two system clocks.
 //
-// T80pa samples DI on CEN_n at T3. fes_z80_ce spaces NTSC half-cycles about
+// fes_z80_nmos samples opcodes at the end of T2. fes_z80_ce spaces NTSC half-cycles about
 // seven 52.224 MHz clocks apart (52_224_000 / (2 * 3_579_545) is about 7.3).
-// The address is driven at the start of T1 and held through that T3 sample,
+// The address is driven at the start of T1 and held through the CPU sample,
 // several half-cycles later, so two clocks of ROM latency are stable then.
 // The Verilator CPU path uses the same two stages. Peek stays combinational
 // in simulation: machine_tb compares peek_data on the same eval as peek_addr.

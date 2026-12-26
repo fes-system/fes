@@ -119,13 +119,13 @@ class FunctionalColecoTests(unittest.TestCase):
                     self.assertEqual(build_identity(old[producer]), build_identity(record))
                     self.assertEqual(producer._require_clean_source(module), (repository, revision))
                     if producer is build_fes_sms_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
+                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
                                      "cores/fes-sms/toolchain.lock")
                     elif producer is build_fes_sg1000_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
+                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
                                      "cores/fes-sg1000/toolchain.lock")
                     elif producer is coleco:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
+                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
                                      "cores/fes-coleco/toolchain.lock")
                     else:
                         relatives = ("scripts/fes_build_common.py",)

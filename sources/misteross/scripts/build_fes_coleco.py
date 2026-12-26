@@ -51,11 +51,10 @@ VERILOG_SOURCES = (
     "cores/fes-common/rtl/coleco_video_dpram.v",
     "cores/fes-common/rtl/coleco_vdp.sv",
     "cores/fes-common/rtl/coleco_video_720p.v",
-    "cores/fes-common/rtl/t80pa.v",
-    "cores/fes-common/rtl/tv80/tv80_core.v",
-    "cores/fes-common/rtl/tv80/tv80_alu.v",
-    "cores/fes-common/rtl/tv80/tv80_mcode.v",
-    "cores/fes-common/rtl/tv80/tv80_reg.v",
+    "cores/fes-common/rtl/z80/fes_z80_alu.sv",
+    "cores/fes-common/rtl/z80/fes_z80_engine.sv",
+    "cores/fes-common/rtl/z80/fes_z80_bus.sv",
+    "cores/fes-common/rtl/z80/fes_z80_nmos.sv",
     "cores/fes-coleco/rtl/top.v",
 )
 SYSTEMVERILOG_SOURCES = (

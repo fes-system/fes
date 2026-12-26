@@ -617,7 +617,6 @@ SHARED_RTL = {
     'fes_z80_ce.sv': COLECO_CONSUMERS,
     'fes_machine_model.sv': ('zx81', 'spectrum', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
-    't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
@@ -785,6 +784,9 @@ def fpga_cores(path):
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
         return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
+    if relative.as_posix() in ('cores/fes-common/sim/cpu6502_arithmetic_tb.cpp',
+                                'cores/fes-common/sim/cpu6502_functional_tb.cpp'):
+        return ('c64',), 'shared 6502 testbenches in the C64 CPU group'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -822,7 +824,7 @@ def fpga_cores(path):
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'z80'):
             if parts[2] == 'rtl':
-                return ('z80', 'sg1000', 'spectrum', 'zx81'), 'shared original Z80 RTL consumers'
+                return ('z80', 'coleco', 'sg1000', 'sms', 'spectrum', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
@@ -890,8 +892,6 @@ def fpga_cores(path):
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
-            if len(parts) >= 5 and parts[3] == 'tv80':
-                return ('coleco', 'sms'), 'shared TV80 consumers'
             if len(parts) >= 5 and parts[3] == 'cpu6502':
                 return ('apple2', 'c64'), 'shared 6502 consumers'
             if len(parts) == 4 and parts[3] in SHARED_RTL:

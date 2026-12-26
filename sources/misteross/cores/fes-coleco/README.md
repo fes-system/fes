@@ -24,7 +24,7 @@ retail-game compatibility.
 
 ## Implemented first slice
 
-- Verilog TV80 Z80-compatible CPU, clock-enabled from the 52.224 MHz FES system
+- shared `fes_z80_nmos` CPU, clock-enabled from the 52.224 MHz FES system
   domain at exactly 3,579,545 Hz on average, with alternating fractional
   half-cycle enables.
 - Exact 8 KiB `coleco-bios` and 16 KiB `coleco-cart` via the sealed format-4
@@ -232,7 +232,7 @@ exercise CRC errors, incomplete transfers, invalid sequencing, abort, oversize,
 odd chunks and odd-address RAM pairs. Hardware acceptance is a separate FES step.
 
 The machine adapter qualifies each held CPU `OUT` cycle into one VDP write
-strobe. TV80 holds IORQ/WR low across multiple CPU enables; passing every enable
+strobe. The Z80 holds IORQ/WR low across multiple CPU enables; passing every enable
 through used to duplicate control bytes and VRAM writes. The VDP independently
 consumes a held CPU read once and retains the returned byte until RD/IORQ
 deasserts, including after a destructive status read. This does not establish
@@ -430,7 +430,7 @@ This cartridge diagnoses the open slice, not a stock BIOS cartridge format or re
 not test audio, controller input, sprites, interrupts or BIOS services.
 
 `make sim-fes-coleco` generates both cartridges and runs the default and
-`FES_COLECO_OSS` lanes with the production `TV80_REFRESH=1` setting.
+`FES_COLECO_OSS` lanes with `fes_z80_nmos`.
 Each board simulation uploads 1067 → 16384 → 1067 bytes
 through HOLD/BEGIN/DATA/COMMIT/RELEASE, including the odd tail and full aperture,
 with **no wait before RELEASE**. It asserts CPU/VDP reset through the copy,
@@ -670,7 +670,7 @@ Yosys/nextpnr/Mistral owner:
 | Boundary | Workaround in this bring-up |
 | --- | --- |
 | Toolchain selection | Coleco v2 selects `cores/fes-coleco/toolchain.lock` with Yosys `a4f4f071` (the single DeanoC/yosys pin, bumped from `d273c1cb`; gcc-14/g++-14), nextpnr `bec82e36` (#296 and #299; retains #276's map and #289, #290 and #292, which let its video parts place and reload) and Mistral `8fcc4cb4`. The 2026-11-23 record left this lock at `5391eeb1` ([record](../../docs/validation/2026-11-23-yosys81-shared-lock.md)) because that Yosys predates DeanoC/yosys#25. The native shell's display-plane check now requires `A_SIGNED`/`B_SIGNED`, which this pin emits. The registered native-video package was not built at this pin. Its boundary `$ROUTETHRU` map is F0/F1. The development-only Coleco shell still selects the repository lock at nextpnr `9128800f` and validates its C/D map. SMS and SG-1000 still match the repository-level commits. A Coleco toolchain install under `build/toolchain/fes-coleco-socket-v2` is optional when a verified toolchain root is passed. Quartus uses its own vendor tools and needs neither lock. |
-| Verilog/VHDL frontend | OSS uses only the Verilog TV80 files and `T80pa`, with `TV80_REFRESH=1`; it does not depend on the VHDL T80 path. |
+| CPU frontend | OSS and Quartus both compile the shared SystemVerilog `fes_z80_nmos`. |
 | Inferred machine RAM | Cartridge, CPU RAM, and reset ROM use `coleco_dpram`; OSS selects registered `ram_style="m10k_tdp"` ports. Quartus also registers addresses despite UNREGISTERED outputs; only default simulation reads asynchronously. |
 | Registered media bridge | Both compiler lanes return `media_q` one clock after `media_addr`; the machine primes the request, delays the cartridge write address, flushes the final byte, and re-arms when `media_ready` drops or reset rises. |
 | VDP multi-read VRAM | A single inferred VRAM with one CPU port and three combinational raster reads fails Mistral memory mapping and also leaves Quartus with an oversized direct-memory implementation. Both compiler paths use four coherent `coleco_dpram` copies, broadcast CPU writes, and pipeline name → pattern/color reads by two clocks; the fourth copy is the serial SAT/pattern walker for sprites. |

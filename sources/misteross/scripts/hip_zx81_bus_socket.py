@@ -51,7 +51,7 @@ def synthesize_shell(tools: dict[str, Path], env: dict[str, str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     sources = " ".join(shell.RTL_SOURCES)
     program = (
-        f"read_verilog -sv -DTV80_REFRESH=1 -I cores/fes-zx81/generated -I cores/fes-zx81/rtl {sources}; "
+        f"read_verilog -sv -I cores/fes-zx81/generated -I cores/fes-zx81/rtl {sources}; "
         f"chparam -set BUILD_ID 128'h{BUILD_ID} top; "
         f"chparam -set EXPANSION_SOCKET 1 top; "
         f"synth_intel_alm -nolutram -nodsp -top top; "

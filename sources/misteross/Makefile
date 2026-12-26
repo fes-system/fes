@@ -101,6 +101,7 @@ help:
 		"  sim-fes-coleco-native  Test actual registered Coleco VDP native pixels and inline board path" \
 		"  sim-fes-coleco-session  Test the Coleco mailbox, native part raster and live DDR session display" \
 		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
+		"  sim-fes-6502  Check shared NMOS 6502 binary and decimal arithmetic" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
@@ -242,7 +243,7 @@ FES_SHARED_MAKE_ENV = $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),MAKEFL
 # ROM generation) can write output; the recipe guard above also covers an
 # indirect invocation through a future aggregate target.
 ifneq ($(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),)
-_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-riscv sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
+_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-riscv sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
 ifneq ($(strip $(_SHARED_LEGACY_SIM_GOALS)),)
 $(error misteross: shared toolchain cache is unsupported for Make simulation targets; unset FES_TOOLCHAIN_CACHE_ROOT for the local simulation lane)
 endif
@@ -748,19 +749,17 @@ sim-fes-coleco-vdp-io sim-fes-coleco-vdp-io-oss: coleco-vdp-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/$@
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DTV80_REFRESH=1 $(if $(filter %-oss,$@),-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1") \
+		$(if $(filter %-oss,$@),-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1") \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/$@" \
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
 		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/vdp_machine_tb.cpp"
 	@build/sim/$@/Vcoleco_machine build/diagnostics/fes-coleco/vdp-io.rom \
 		build/diagnostics/fes-coleco/vdp-io-16k.rom
@@ -814,13 +813,13 @@ sim-fes-coleco-megacart-machine:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-megacart-machine
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
+		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
 		-DFES_COLECO_MEGACART_LINK=1 -DSGM_INTEGRATED=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-megacart-machine" \
 		cores/fes-coleco/sim/sgm_shell_machine.sv \
 		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
@@ -833,9 +832,7 @@ sim-fes-coleco-megacart-machine:
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
 		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/megacart_machine_tb.cpp"
 	@build/sim/fes-coleco-megacart-machine/Vsgm_shell_machine
 
@@ -854,12 +851,12 @@ sim-fes-coleco-sgm-shell-ram:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-sgm-shell-ram
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
+		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-shell-ram" \
 		cores/fes-coleco/sim/sgm_shell_machine.sv \
 		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
@@ -868,9 +865,7 @@ sim-fes-coleco-sgm-shell-ram:
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
 		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/sgm_shell_ram_tb.cpp"
 	@build/sim/fes-coleco-sgm-shell-ram/Vsgm_shell_machine
 
@@ -930,19 +925,16 @@ sim-fes-coleco-unit: sim-fes-z80-timing sim-fes-tms9918-timing sim-fes-coleco-au
 	@build/sim/fes-coleco-vdp/Vcoleco_vdp
 	@mkdir -p build/sim/fes-coleco-machine
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DTV80_REFRESH=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-machine" \
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
 		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/machine_tb.cpp"
 	@build/sim/fes-coleco-machine/Vcoleco_machine
 	@mkdir -p build/sim/fes-coleco-video
@@ -958,20 +950,18 @@ sim-fes-coleco-expansion:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-expansion
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 \
+		-DFES_COLECO_OSS=1 \
 		-CFLAGS "-DFES_COLECO_OSS=1" \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-expansion" \
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
 		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/expansion_tb.cpp"
 	@build/sim/fes-coleco-expansion/Vcoleco_machine
 
@@ -993,12 +983,12 @@ sim-fes-coleco-diagnostic-machine:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-diagnostic-machine
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module diagnostic_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 \
+		-DFES_COLECO_OSS=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-diagnostic-machine" \
 		cores/fes-coleco/sim/diagnostic_machine.sv \
 		cores/fes-coleco/rtl/coleco_expansion_socket.v \
@@ -1006,9 +996,7 @@ sim-fes-coleco-diagnostic-machine:
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
 		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/diagnostic_machine_tb.cpp"
 	@build/sim/fes-coleco-diagnostic-machine/Vdiagnostic_machine
 
@@ -1017,13 +1005,13 @@ sim-fes-coleco-sgm-integrated:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-sgm-integrated
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
+		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
 		-DSGM_INTEGRATED=1 -CFLAGS "-DSGM_INTEGRATED=1" \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-integrated" \
 		cores/fes-coleco/sim/sgm_shell_machine.sv \
 		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
@@ -1035,9 +1023,7 @@ sim-fes-coleco-sgm-integrated:
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
 		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/sgm_shell_ram_tb.cpp"
 	@build/sim/fes-coleco-sgm-integrated/Vsgm_shell_machine
 
@@ -1051,12 +1037,11 @@ sim-fes-coleco-board-build:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-board
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module top -Wall \
-		-DTV80_REFRESH=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) --public-flat-rw \
-		-Icores/fes-common/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-common/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-board" \
 		cores/fes-coleco/sim/board_models.v cores/fes-coleco/rtl/top.v \
 		cores/fes-common/rtl/fes_application_gp.v cores/fes-coleco/rtl/coleco_application_gp.v cores/fes-common/rtl/coleco_dpram.v \
@@ -1064,9 +1049,7 @@ sim-fes-coleco-board-build:
 		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
 		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_video_dpram.v \
 		cores/fes-common/rtl/coleco_video_720p.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/board_tb.cpp"
 
 sim-fes-coleco-unit-oss: sim-fes-z80-timing sim-fes-coleco-graphics-oss sim-fes-coleco-stream-oss sim-fes-coleco-vdp-io-oss
@@ -1092,20 +1075,18 @@ sim-fes-coleco-unit-oss: sim-fes-z80-timing sim-fes-coleco-graphics-oss sim-fes-
 	@build/sim/fes-coleco-vdp-oss/Vcoleco_vdp
 	@mkdir -p build/sim/fes-coleco-machine-oss
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 \
+		-DFES_COLECO_OSS=1 \
 		-CFLAGS "-DFES_COLECO_OSS=1" \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-machine-oss" \
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
 		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/machine_tb.cpp"
 	@build/sim/fes-coleco-machine-oss/Vcoleco_machine
 
@@ -1113,13 +1094,13 @@ sim-fes-coleco-board-build-oss:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-coleco-board-oss
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module top -Wall \
-		-DTV80_REFRESH=1 -DFES_COLECO_OSS=1 \
+		-DFES_COLECO_OSS=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-CFLAGS "-DFES_COLECO_OSS=1" \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) --public-flat-rw \
-		-Icores/fes-common/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-common/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-coleco-board-oss" \
 		cores/fes-coleco/sim/board_models.v cores/fes-coleco/rtl/top.v \
 		cores/fes-common/rtl/fes_application_gp.v cores/fes-coleco/rtl/coleco_application_gp.v cores/fes-common/rtl/coleco_dpram.v \
@@ -1127,9 +1108,7 @@ sim-fes-coleco-board-build-oss:
 		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
 		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_video_720p.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-coleco/sim/board_tb.cpp"
 
 sim-fes-coleco-board-graphics sim-fes-coleco-board-graphics-oss: coleco-diagnostic
@@ -1611,6 +1590,24 @@ sim-fes-c64-nmi:
 		"$(CURDIR)/cores/fes-c64/sim/nmi_tb.cpp"
 	@build/sim/fes-c64-nmi/Vcpu6502
 
+.PHONY: sim-fes-6502 sim-fes-6502-functional
+sim-fes-6502:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-6502
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module cpu6502_alu \
+		--Mdir build/sim/fes-6502 cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
+		"$(CURDIR)/cores/fes-common/sim/cpu6502_arithmetic_tb.cpp"
+	@build/sim/fes-6502/Vcpu6502_alu
+
+sim-fes-6502-functional:
+	$(require_local_sim)
+	@echo "fa12bfc761e6f9057e4cc01a665a7b800ff01ae91f598af1e39a1201d01953fd  $(FUNCTIONAL_6502_BIN)" | sha256sum -c -
+	@mkdir -p build/sim/fes-6502-functional
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 \
+		--Mdir build/sim/fes-6502-functional cores/fes-common/rtl/cpu6502/cpu6502.v \
+		cores/fes-common/rtl/cpu6502/cpu6502_alu.v "$(CURDIR)/cores/fes-common/sim/cpu6502_functional_tb.cpp"
+	@build/sim/fes-6502-functional/Vcpu6502 "$(FUNCTIONAL_6502_BIN)"
+
 .PHONY: sim-fes-c64-irq
 sim-fes-c64-irq:
 	$(require_local_sim)
@@ -1757,7 +1754,7 @@ sim-fes-c64-frame:
 # The full c64 suite in four independent groups, so CI runs them as parallel
 # matrix rows; sim-fes-c64 still runs everything.
 .PHONY: sim-fes-c64-cpu-group sim-fes-c64-video-a-group sim-fes-c64-video-b-group sim-fes-c64-system-group sim-fes-c64-machine
-sim-fes-c64-cpu-group: sim-fes-c64-rmw sim-fes-c64-sax sim-fes-c64-axs sim-fes-c64-axs-oracle sim-fes-c64-jsr sim-fes-c64-push sim-fes-c64-irq sim-fes-c64-nmi sim-fes-c64-ready sim-fes-c64-clock sim-fes-c64-cadence
+sim-fes-c64-cpu-group: sim-fes-6502 sim-fes-c64-rmw sim-fes-c64-sax sim-fes-c64-axs sim-fes-c64-axs-oracle sim-fes-c64-jsr sim-fes-c64-push sim-fes-c64-irq sim-fes-c64-nmi sim-fes-c64-ready sim-fes-c64-clock sim-fes-c64-cadence
 sim-fes-c64-video-a-group: sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-d021 sim-fes-c64-ba-timing sim-fes-c64-vic-timing sim-fes-c64-sprite-pal sim-fes-c64-open-graphics sim-fes-c64-graphics sim-fes-c64-border-position sim-fes-c64-scroll sim-fes-c64-graphics-modes
 sim-fes-c64-video-b-group: sim-fes-c64-ntsc-display sim-fes-c64-collision-cpu sim-fes-c64-collisions sim-fes-c64-sprite-video sim-fes-c64-border sim-fes-c64-readback sim-fes-c64-vic sim-fes-c64-sprite sim-fes-c64-video sim-fes-c64-fetch sim-fes-c64-frame
 sim-fes-c64-system-group: sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
@@ -1945,20 +1942,17 @@ sim-fes-sms: sim-fes-z80-timing sms-diagnostic sim-fes-audio-output
 	@build/sim/fes-sms-psg/Vsms_psg
 	@mkdir -p build/sim/fes-sms-machine
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-DTV80_REFRESH=1 \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-sms-machine" \
 		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_vdp.sv \
 		cores/fes-sms/rtl/sms_psg.sv \
 		cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
 	@build/sim/fes-sms-machine/Vsms_machine \
 		build/diagnostics/fes-sms/mode4.rom
@@ -2005,21 +1999,19 @@ sim-fes-sms-oss: sim-fes-z80-timing sms-diagnostic sim-fes-sms-rom-link-mailbox 
 	@build/sim/fes-sms-vdp-oss/Vsms_vdp
 	@mkdir -p build/sim/fes-sms-machine-oss
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-DTV80_REFRESH=1 -DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 \
+		-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 \
 		-CFLAGS "-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1" \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/tv80 \
+		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
 		--Mdir "$(CURDIR)/build/sim/fes-sms-machine-oss" \
 		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_rom_link.v cores/fes-sms/rtl/sms_vdp.sv \
 		cores/fes-sms/rtl/sms_psg.sv \
 		cores/fes-common/rtl/coleco_vdp.sv \
 		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/t80pa.v cores/fes-common/rtl/tv80/tv80_core.v \
-		cores/fes-common/rtl/tv80/tv80_alu.v cores/fes-common/rtl/tv80/tv80_mcode.v \
-		cores/fes-common/rtl/tv80/tv80_reg.v \
+		$(FES_Z80_NMOS_RTL) \
 		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
 	@build/sim/fes-sms-machine-oss/Vsms_machine \
 		build/diagnostics/fes-sms/mode4-32k.rom
