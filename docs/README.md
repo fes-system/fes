@@ -51,8 +51,7 @@ A component Makefile is a different command set. `make` inside
 ## Current product map
 
 These pages describe what the live tree actually has. Verify a claim against
-`config/cores.toml`, `config/core-recipes.toml`, the Spectrum
-[family file](../sources/misteross/cores/fes-spectrum/fes/core.toml) and the
+`config/cores.toml`, `config/core-recipes.toml` and the
 ADRs before treating older prose as current.
 
 | Topic | Current standing | Read |
@@ -60,7 +59,7 @@ ADRs before treating older prose as current.
 | DE25 OS | FesOS is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
 | DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | MiSTer ports | Pinned forks on the DE25 MiSTer shell. `config/cores.toml` currently pins Template, NES, SNES and GBA. Runtime and FogCast also launch PSX discs on that shell. | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
-| Native families | Spectrum already reads recipes from its in-tree family file. Families move to `fes-system/fes-<family>`. No family repository is pinned yet. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
+| Native families | The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum). Other families follow to `fes-system/fes-<family>`. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
 | Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
 | x86 cores | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. | [Core status](core-status.md), [support matrix](support-matrix.md) |
 | FogCast | Browser and Tenfoot UI, game library, host services and the network-facing target agent. Tenfoot on the kit is the sole interactive UI. | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
@@ -103,6 +102,7 @@ Use these when the start-here page names the job and you need the steps.
 | See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
 | See who may drive a running session's input | [Session input rules](design/session-input-rules.md) |
+| Read how native cores will keep game saves on the DE25 (proposal) | [Save memory](design/save-memory.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
 | Use the DE25-Nano board SDRAM | [DE25 board SDRAM](de25-sdram.md) |
 | See when nightly qualification rebuilds a core | [Nightly qualification](nightly-qualification.md) |

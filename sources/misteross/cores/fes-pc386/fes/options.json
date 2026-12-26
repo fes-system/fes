@@ -50,6 +50,19 @@
         {"id": "preset", "label": "Use preset", "value": 0},
         {"id": "max", "label": "Maximum", "value": 1}
       ]
+    },
+    {
+      "group": "Input",
+      "key": "gameport",
+      "word": 7,
+      "label": "Gameport joystick",
+      "help": "Auto detects a connected gamepad. Off hides the 201h gameport so keyboard DOS games never prompt for joystick calibration.",
+      "default": "auto",
+      "choices": [
+        {"id": "auto", "label": "Auto", "value": 0},
+        {"id": "on", "label": "On", "value": 1},
+        {"id": "off", "label": "Off", "value": 2}
+      ]
     }
   ]
 }

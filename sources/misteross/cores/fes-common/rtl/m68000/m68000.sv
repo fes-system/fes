@@ -19,10 +19,14 @@
 // fast to look up the step and add the address in one period. The pins do not
 // change, but there have to be at least two clks without an enable between two
 // enables.
+//
+// STEP_RAM = 1 puts the step table in two block RAMs instead of LUTs. Nothing
+// else changes, at any enable spacing.
 module m68000
     import m68000_pkg::*;
 #(
-    parameter integer ADDR_REG = 0
+    parameter integer ADDR_REG = 0,
+    parameter integer STEP_RAM = 0
 ) (
     input  logic        clk,
     input  logic        rst,            // synchronous power-on reset
@@ -116,12 +120,9 @@ module m68000
     // alu_f, cond, target and those of the multiplier) at any enable spacing; they
     // do not delay anything. Only what the first enable takes needs u itself.
     dec_t dec_irn;
-    m68000_ucode  ucode  (.upc(upc), .u(u));
+    m68000_ucode #(.STEP_RAM(STEP_RAM)) ucode (.clk(clk), .upc(upc), .s(u), .s_q(u_q));
     m68000_decode decode (.ir(irn), .d(dec_irn));
-    always_ff @(posedge clk) begin
-        u_q      <= u;
-        dec_next <= dec_irn;
-    end
+    always_ff @(posedge clk) dec_next <= dec_irn;
 
     wire [2:0] rx = ir[11:9];
     wire [2:0] ry = ir[2:0];
