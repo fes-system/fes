@@ -66,6 +66,26 @@ guest. The HPS boot interface also claims writes at the drive's offsets
 this build, even if the drive status advertises CD-DA. Leave CD audio
 streaming disabled. AICA remains active.
 
+### Network monitor audio
+
+The CPU HDMI writer copies each stereo pair accepted by the HDMI audio
+transport in the 100 MHz domain. It uses the existing 48 kHz PCM2 ring
+at byte offset `0x01005000` in the same HPS grant as the video slots.
+The [network stream](../../../../../docs/de25-kit-hil.md) reports
+`X-FES-Audio-Source: pcm2` when attached to a live ring. A core built
+before this writer supplies no samples to the monitor.
+
+Four pairs fit in one 128-bit register. The writer waits for the video
+burst and its response before borrowing the port for one beat. It
+invalidates each slot before reuse and publishes a sequence only after
+the 128 pairs, IEEE CRC-32 and metadata reach memory. A missed pair
+leaves a sequence gap. HDMI never waits for a reader. Holding the window
+drains the current write and a fresh grant clears the publication head.
+
+Run `make test-aica-i2s` for the HDMI sample comparison and
+`make test-frame-export` for stereo layout, CRC, concurrent video,
+ring wrap, stalls, write failures and regrant.
+
 ## Bank B memory
 
 The combined SH-4 and Holly RTL uses the first 8 MiB of FPGA-side LPDDR4

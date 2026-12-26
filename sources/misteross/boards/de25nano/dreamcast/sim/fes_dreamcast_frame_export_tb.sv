@@ -1,5 +1,7 @@
 module fes_dreamcast_frame_export_tb (
     input logic clk, reset, hold, grant_valid, frame_start, fb_enable, scanout_239_enable,
+    input logic monitor_tick,
+    input logic [31:0] monitor_pcm,
     input logic field_number, vblank, start_render, frame_done, writing, writer, linear,
     input logic [18:0] scaler,
     input logic [22:2] address,
@@ -46,6 +48,7 @@ module fes_dreamcast_frame_export_tb (
     );
     fes_dreamcast_frame_capture_window capture (
         .clk, .reset_n(!reset), .hold, .grant_valid, .grant_base,
+        .monitor_tick, .monitor_pcm,
         .fault_clear, .window_idle, .fault_port, .fault_no_grant, .fault_outside,
         .frame_start(frame_start || retry_capture),
         .fb_enable(fb_enable && !(defer_capture || skip_repeat)),

@@ -10,6 +10,9 @@
 namespace {
 constexpr unsigned kWordsPerSlot = (2u << 20) / 4;
 constexpr unsigned kFirstBeat = 0x20a0000;
+constexpr unsigned kPcmBeat = 0x2100500;
+constexpr unsigned kHead = 0x10000 / 4;
+constexpr unsigned kPCM2 = 0x324d4350;
 constexpr unsigned kCommitWord = kWordsPerSlot - 16;
 constexpr unsigned kMagic565 = 0x36355646;
 constexpr unsigned kMagic24 = 0x34325646;
@@ -24,6 +27,8 @@ std::uint32_t pattern(unsigned address)
 struct Bus {
     Vfes_dreamcast_frame_export_tb dut;
     std::vector<std::uint32_t> slots = std::vector<std::uint32_t>(3u * kWordsPerSlot, 0xfacebad0u);
+    std::vector<std::uint32_t> pcm = std::vector<std::uint32_t>(kHead + 4, 0xfacebad0u);
+    bool block_write = false;
     unsigned cycle = 0;
     unsigned reads = 0;
     unsigned video_beats = 0;
@@ -64,7 +69,7 @@ struct Bus {
         const unsigned linear = (read_address & 0x7fffff) >> 1;
         for (unsigned lane = 0; lane < 8; ++lane)
             dut.axi_data[lane] = pattern(linear + (lane / 2) * 4 + (lane & 1u) * 0x400000);
-        dut.avm_waitrequest = cycle % 5 == 2 || response_delay;
+        dut.avm_waitrequest = block_write || cycle % 5 == 2 || response_delay;
         dut.write_response_valid = response_delay == 1;
         dut.write_response_error = dut.write_response_valid && response_fault;
         dut.guest_response_ready = cycle % 11 != 0;
@@ -95,20 +100,34 @@ struct Bus {
                 assert((write_address & 255) + write_count <= 256);
             }
             assert(dut.avm_burstcount == write_length && dut.avm_address == write_address);
-            const unsigned beat = write_address - kFirstBeat + write_length - write_count;
-            const unsigned word = beat * 4;
-            assert(word + 4 <= slots.size());
-            const unsigned position = word % kWordsPerSlot;
-            const unsigned slot_start = word - position;
-            if (position < kCommitWord || position == kCommitWord + 4)
-                assert(slots[slot_start + kCommitWord] == 0 || !dut.fb_enable);
-            if (!bad_write)
-                for (unsigned lane = 0; lane < 4; ++lane) {
-                    const unsigned enable = (dut.avm_byteenable >> (4 * lane)) & 15;
-                    assert(enable == 0 || enable == 15);
-                    if (enable) slots[word + lane] = dut.avm_writedata[lane];
+            if (write_address >= kPcmBeat) {
+                const unsigned word = (write_address - kPcmBeat) * 4;
+                assert(write_length == 1 && word <= kHead && dut.avm_byteenable == 0xffff);
+                assert(!response_delay);
+                if (!bad_write) {
+                    if (word == kHead && dut.avm_writedata[0]) {
+                        const unsigned current = dut.avm_writedata[0];
+                        assert(pcm[((current - 1) % 64) * 256] == current);
+                    } else if (word % 256) assert(pcm[word & ~255u] == 0);
+                    for (unsigned lane = 0; lane < 4; ++lane)
+                        pcm[word + lane] = dut.avm_writedata[lane];
                 }
-            ++writes;
+            } else {
+                const unsigned beat = write_address - kFirstBeat + write_length - write_count;
+                const unsigned word = beat * 4;
+                assert(word + 4 <= slots.size());
+                const unsigned position = word % kWordsPerSlot;
+                const unsigned slot_start = word - position;
+                if (position < kCommitWord || position == kCommitWord + 4)
+                    assert(slots[slot_start + kCommitWord] == 0 || !dut.fb_enable);
+                if (!bad_write)
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        const unsigned enable = (dut.avm_byteenable >> (4 * lane)) & 15;
+                        assert(enable == 0 || enable == 15);
+                        if (enable) slots[word + lane] = dut.avm_writedata[lane];
+                    }
+                ++writes;
+            }
             if (!--write_count) {
                 response_fault = bad_write;
                 bad_write = false;
@@ -158,6 +177,12 @@ struct Bus {
         assert(false && "capture exceeded one 60 Hz field at 100 MHz");
     }
 
+    void AwaitClear()
+    {
+        for (unsigned i = 0; i < 100 && (pcm[kHead] || response_delay); ++i) Tick();
+        assert(!pcm[kHead] && !pcm[kHead + 1] && !response_delay);
+    }
+
     void Reset()
     {
         dut.reset = 1;
@@ -186,6 +211,7 @@ struct Bus {
         Idle();
         assert(!dut.fault_port);
         assert(writes == 12);
+        AwaitClear();
         for (unsigned slot = 0; slot < 3; ++slot)
             for (unsigned i = 0; i < 16; ++i)
                 assert(slots[slot * kWordsPerSlot + kCommitWord + i] == 0);
@@ -236,6 +262,91 @@ struct Bus {
 
 // Exercise both bank orders with a real HPS slot consumer. An untouched
 // partner may be held. A new picture, geometry or write must be visible.
+void TestPCM()
+{
+    Bus bus;
+    auto& d = bus.dut;
+    bus.Reset();
+    auto tick = [&](unsigned pair, unsigned period) {
+        d.monitor_pcm = pair;
+        d.monitor_tick = 1;
+        bus.Tick();
+        d.monitor_tick = 0;
+        for (unsigned i = 1; i < period; ++i) bus.Tick();
+    };
+    auto block = [&](unsigned seq, unsigned drops, unsigned period) {
+        const unsigned base = ((seq - 1) % 64) * 256;
+        const unsigned previous = bus.pcm[kHead];
+        unsigned crc = ~0u;
+        for (unsigned i = 0; i < 128; ++i) {
+            assert(bus.pcm[kHead] == previous);
+            // Distinct signed left (low) and right (high) samples.
+            const unsigned pair = ((0x8000 + i) << 16) | (seq * 128 + i);
+            tick(pair, period);
+            crc ^= pair;
+            for (unsigned n = 0; n < 32; ++n)
+                crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+            if (i != 127) assert(bus.pcm[base] == 0);
+        }
+        assert(bus.pcm[kHead] == seq && bus.pcm[kHead + 1] == kPCM2);
+        assert(bus.pcm[base] == seq && bus.pcm[base + 1] == kPCM2);
+        assert(bus.pcm[base + 2] && bus.pcm[base + 3] == 0);
+        assert(bus.pcm[base + 4] == drops && bus.pcm[base + 5] == 48000);
+        assert(bus.pcm[base + 6] == ~crc && bus.pcm[base + 7] == 2);
+        for (unsigned i = 0; i < 128; ++i) {
+            const unsigned pair = bus.pcm[base + 16 + i];
+            assert((pair & 0xffff) == seq * 128 + i && (pair >> 16) == 0x8000 + i);
+        }
+    };
+
+    bus.before_frame = bus.slots;
+    bus.Start(1, 240, false, 0);
+    block(1, 0, 2083);
+    bus.Idle();
+    bus.Check(0, 1, 1, 240, false, 0);
+    // Wrap the 64-slot ring with no reader.
+    for (unsigned seq = 2; seq <= 65; ++seq) block(seq, 0, 96);
+
+    // A replacement tick while the write is stalled cannot change its
+    // payload. Discard the partial block even after the response succeeds.
+    for (unsigned i = 0; i < 3; ++i) tick(i, 96);
+    bus.block_write = true;
+    tick(3, 96);
+    assert(bus.stalled);
+    tick(4, 96);
+    bus.block_write = false;
+    for (unsigned i = 0; i < 30; ++i) bus.Tick();
+    assert(bus.pcm[kHead] == 65);
+    block(67, 1, 96);
+
+    bus.bad_write = true;
+    tick(0, 96);
+    assert(bus.faults == 1 && bus.pcm[kHead] == 67);
+    block(69, 2, 96);
+
+    // Hold while waiting on a response. Regrant must clear the prior
+    // publication and restart at sequence 1 with no stale samples.
+    bus.write_latency = 80;
+    tick(0xddddaaaa, 12);
+    assert(bus.response_delay);
+    d.hold = 1;
+    while (bus.response_delay) {
+        assert(!d.window_idle);
+        bus.Tick();
+    }
+    assert(d.window_idle);
+    d.grant_valid = 0;
+    tick(0xaaaaaaaa, 96);
+    d.grant_valid = 1;
+    d.hold = 0;
+    bus.write_latency = 0;
+    bus.Idle();
+    bus.AwaitClear();
+    block(1, 0, 96);
+    assert(!d.fault_port);
+    std::puts("PASS PCM2 stereo, CRC, concurrent video, ring wrap, dropped samples, write faults and regrant");
+}
+
 void TestFields(bool odd)
 {
     Bus bus;
@@ -311,6 +422,7 @@ void TestFields(bool odd)
 }
 int main()
 {
+    TestPCM();
     TestFields(false);
     TestFields(true);
     std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");

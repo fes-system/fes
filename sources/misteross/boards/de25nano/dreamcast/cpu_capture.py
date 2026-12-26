@@ -87,6 +87,7 @@ def sidecar_ports():
 
 def capture_rtl(instance):
     view = {"clk": "clk", "reset_n": "fabric_reset_n",
+            "monitor_tick": "monitor_tick", "monitor_pcm": "monitor_pcm",
             "frame_start": "field_start || capture_retry",
             "fb_enable": "pvr_fb_read_control[0] && !capture_suppress", "scanout_239_enable": "scanout_239_enable",
             "fb_depth": "pvr_fb_read_control[3:2]", "fb_size": "pvr_fb_read_size[29:0]",
@@ -284,8 +285,12 @@ def stage_board(dc, scanout, staging):
     text = dc.header(dc.PROJECT, old_ports | sidecar_ports()) + text.split(");\n", 1)[1]
     anchor = "    wire scanout_latch, scanout_239_enable;\n"
     text = one(text, anchor, anchor +
+               "    wire monitor_tick;\n    wire [31:0] monitor_pcm;\n"
                "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
                "    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n")
+    text = one(text, "        .rate_overflow(rate_overflow)\n",
+               "        .monitor_tick(monitor_tick),\n        .monitor_pcm(monitor_pcm),\n"
+               "        .rate_overflow(rate_overflow)\n")
     anchor = "        .scanout_latch(scanout_latch),\n        .scanout_239_enable(scanout_239_enable),\n"
     text = one(text, anchor, anchor +
                "        .capture_running(capture_running),\n"
