@@ -31,6 +31,21 @@ timings of a particular ARM chip.
   clock. `fault_op` retains that instruction, zero-extended for Thumb.
   SWI vectors to offset 8. The wrapper supplies any vector code and memory.
 
+## Register file
+
+The 30 physical registers use a single write port and four asynchronous
+read ports. Rd, the current block store register and the Thumb branch link
+register share a read port. Each reset clears a validity mask, so unwritten
+registers read as zero even when the memory retains data from a previous run.
+
+A long multiply writes its high half in EXEC. The low half commits on the
+next enabled FETCH edge. A block transfer with writeback similarly commits
+the base on FETCH after the last beat. FETCH never reads the register file.
+On a fetch wait the pending result commits once. If an interrupt discards
+that fetch, the result still commits and the exception link register takes
+the next FETCH edge. Pausing preserves the pending result and reset cancels
+it. This scheduling adds no bus cycles or forwarding requirement.
+
 ## Profiles and limits
 
 Both profiles implement ARMv4T integer data processing, shifts, conditions,
@@ -76,7 +91,10 @@ Set `VERILATOR` or `BUILD` to override the simulator or output directory.
 The C++17 bench injects instructions through the fetch bus and checks
 results with guest stores. It exercises arithmetic against an independent
 integer model, transfer ordering and byte lanes, interworking, interrupts,
-CP15 and reset with varied clock enables and wait states.
+CP15 and reset with varied clock enables and wait states. Paired write
+tests place an immediate consumer, interrupt or reset after a multiply
+or block load. They check the first vector instruction and banked values
+on return.
 
 Hardware references include the
 [Arm instruction set tables](https://support.arm.com/documentation/ddi0406/b/Appendices/ARMv4-and-ARMv5-Differences/Instruction-set-support/ARM-instruction-set-support),
