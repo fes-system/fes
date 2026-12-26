@@ -194,6 +194,9 @@ func TestMachineArtUsesSlotsAndReadOnlyMounts(t *testing.T) {
 	if got := mountedArt(s, "spectrum"); got != "disk" {
 		t.Fatalf("snapshot: %s", got)
 	}
+	// Opening the picker starts a background refresh of the storage roots.
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.session = s
 	a.sessionDisplay = protocol.SessionDisplayFocused
 	a.roomDuringPlay, a.mediaControlsDirect = true, true
