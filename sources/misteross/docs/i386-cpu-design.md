@@ -647,7 +647,7 @@ endpoints are recorded in the [far-transfer record](./validation/2026-10-26-i386
 | Stage | Work | Timing budget | Per-stage endpoint fmax (historical isolated spikes unless noted) |
 | --- | --- | --- | --- |
 | F1 | Choose the fetch address: sequential, BTB, return stack or redirect. Read L1I data and tags, the BTB and the ITLB. | One 28-bit incrementer and a 4:1 select into M10K address registers | 83.0–105.6 MHz |
-| F2 | Compare L1I tags with the ITLB page in eight replicated hit sets, select a way, register 16 bytes, and hold the block until its memory response is ready. A BTB hit redirects F1. | M10K output, equality compares, way mux: M2's shape. No decode, no carry chain | 82.6–87.8 MHz |
+| F2 | Compare L1I tags with the ITLB page once per way, select a way, register 16 bytes, and hold the block until its memory response is ready. A BTB hit redirects F1. | M10K output, equality compares, way mux: M2's shape. No decode, no carry chain | 82.6–87.8 MHz |
 | L1 | Run the 16 per-byte length decoders on F2's register and register each byte's length classes. | Decoder logic from flip-flops; no M10K output, no carry chain | 89.5–93.2 MHz |
 | L2 | Sum each byte's classes, for every 66h/67h accumulator variant, into its length, end and next-half bit; write the fetch buffer. | Small sums built from LUTs; no carry chain | 89.2–94.5 MHz |
 | Q | Pick the stored end at the current start by the accumulator's flags, check availability, strip the last prefix, rotate the instruction bytes. | 32:1 select of a stored end; no add in the loop | 78.7–82.5 MHz, slowest isolated front-end endpoint |
@@ -752,13 +752,10 @@ half. The ITLB has 8 fully associative entries in flip-flops, looked up in F1
 on the chosen block address beside the L1I's read; a miss starts the shared
 page walker ([Phase 5](#itlb-and-fetch)).
 
-F2 compares the ITLB page in eight replicated hit sets, one per two bytes, so
-no hit drives more than 16 way-select bits. Each set compares against its own
-kept copy of the page register, because Yosys merges identical logic even on
-kept wires ([DeanoC/yosys#51](https://github.com/DeanoC/yosys/issues/51)). In
-the pre-`mem_ready` routes, the replicas did not lift F2, which measured
-78–89 MHz; their extra load cost F1, which fell from 100–139 to 88–95 MHz.
-F2's remaining limit is still to trace.
+F1 registers one physical page when it accepts a fetch and holds it during
+a stall. F2 compares each way's tag with that page once and uses the same
+four hit bits for all 16 bytes. This keeps the late fetch enable off seven
+extra banks of page registers. The refill address uses the same held page.
 
 Fetch may run ahead of the CS limit. D checks `EIP + length - 1 <= CS.limit`
 for each instruction and raises #GP only for an instruction that would
@@ -2173,7 +2170,7 @@ and the L1D's wait (+3.74 ns). The DTLB instead compares in parallel:
 
 Fetch stays linear. The L1I is indexed by linear bits 11:5 and tagged with
 the physical page, and F1 registers the block's physical page for F2's
-eight replicated hit sets.
+four way comparisons.
 
 - **Eight entries, fully associative, in flip-flops, looked up in F1** on
   the block address F1 chooses, in parallel with the L1I's M10K read. The

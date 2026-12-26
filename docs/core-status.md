@@ -481,6 +481,11 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 ## PC/AT 286 CPU development
 
+**Maintenance mode.** Keep PC286 in nightly qualification and fix reported
+bugs and regressions. Use the [Windows 3.11 and OS/2 1.30 regression](../sources/misteross/cores/fes-pc286/README.md#automated-windows-and-os2-regression)
+when the private disks are available. Further timing changes need new
+hardware evidence for the differences below. Package status stays experimental.
+
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party CPU with experimental DE10 protected mode and a separate SPK286 control. The
 default tests match 1,340 selected Harris captures. The [six wider

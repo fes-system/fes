@@ -641,7 +641,7 @@ module pc386_vga_scanout #(
     wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_ready;
     wire [1:0] next_capture_buffer = (frame_buffer != 0 && present_buffer != 0) ? 2'd0 :
                                      (frame_buffer != 1 && present_buffer != 1) ? 2'd1 : 2'd2;
-    wire capture_pixel = capture_active && !line_close_wait && !beat_dropped &&
+    wire capture_pixel = frame_open && !frame_end_pending && capture_active && !line_close_wait && !beat_dropped &&
                          dot && b_valid && line_capturing && pixel_x < 10'd800;
     always @(posedge clk) begin
         beat_push <= 0;
@@ -701,6 +701,7 @@ module pc386_vga_scanout #(
             if (frame_end_pending && writer_idle) begin
                 frame_end_pending <= 0;
                 frame_open <= 0;
+                capture_active <= 0;
                 if (frame_valid) begin
                     frame_done <= 1;
                     frame_buffer <= capture_buffer;
@@ -708,6 +709,12 @@ module pc386_vga_scanout #(
                     frame_height <= capture_line > 10'd600 ? 10'd600 : capture_line;
                     frame_sequence <= frame_sequence + 16'd1;
                 end
+            end
+            // The BIOS can shorten vertical total before updating display
+            // end. Drain the closing row but never publish a truncated frame.
+            if (source_sof && frame_open && !frame_end_pending) begin
+                frame_valid <= 0;
+                frame_end_pending <= 1;
             end
             if (source_sof) begin
                 if (begin_capture) begin
@@ -743,7 +750,9 @@ module pc386_vga_scanout #(
         if (reset) begin
             pixel_write <= 0; pixel_address <= 0; pixel_burstcount <= 0; write_line <= 0; write_beat <= 0; burst_left <= 0;
         end else begin
-            if (source_sof && writer_idle) begin
+            // On early wrap the FIFO can be empty even though a full row
+            // of bursts has been written and its descriptor is still due.
+            if (begin_capture) begin
                 write_line <= 0;
                 write_beat <= 0;
             end

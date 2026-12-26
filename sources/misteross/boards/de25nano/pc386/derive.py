@@ -673,7 +673,7 @@ def retarget_vga(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
-VGA_SCANOUT_UPSTREAM_SHA256 = "b362710ccd0c20b836c29f702e1f41be86225bab1337f18641d84fe1ecdcd304"
+VGA_SCANOUT_UPSTREAM_SHA256 = "0df7651f7ee211089218c3b7f03c807632b64b87147c008056a5760073b5884b"
 VGA_SCANOUT_EDITS = (
     (b"    output wire fetch_request,\n"
      b"    output wire [17:0] fetch_beat,\n"
@@ -1119,15 +1119,8 @@ VGA_SCANOUT_EDITS = (
      b"                                ? ({13'b0, write_line, 6'b0} + {14'b0, write_line, 5'b0} + {17'b0, write_line, 2'b0})\n"
      b"                                : ({10'b0, write_line, 9'b0} - {12'b0, write_line, 7'b0} + {15'b0, write_line, 4'b0})) +\n"
      b"                               {20'b0, write_beat};\n", 1),
-    (b"    wire capture_pixel = capture_active && !line_close_wait && !beat_dropped &&\n",
-     b"    wire capture_pixel = frame_open && !frame_end_pending && capture_active && !line_close_wait && !beat_dropped &&\n", 1),
-    (b"            if (frame_end_pending && writer_idle) begin\n"
-     b"                frame_end_pending <= 0;\n"
-     b"                frame_open <= 0;\n",
-     b"            if (frame_end_pending && writer_idle && trailer_ready) begin\n"
-     b"                frame_end_pending <= 0;\n"
-     b"                frame_open <= 0;\n"
-     b"                capture_active <= 0;\n", 1),
+    (b"            if (frame_end_pending && writer_idle) begin\n",
+     b"            if (frame_end_pending && writer_idle && trailer_ready) begin\n", 1),
     (b"    wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;\n"
      b"    wire can_burst = !pixel_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n",
      b"    wire trailer_want;\n"

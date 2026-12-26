@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Small scanout top for the capture FIFO overflow and recovery bench.
 module vga_capture_top (
-    input wire clk, reset, cap_waitrequest,
+    input wire clk, reset, cap_waitrequest, extend_display, short_frame,
     input wire [63:0] system_clocks,
     input wire [17:0] colour,
     output wire [28:0] cap_address,
@@ -24,10 +24,11 @@ module vga_capture_top (
 
     pc386_vga_scanout #(.NATIVE_CAPTURE(1)) scanout (
         .clk(clk), .reset(reset), .system_clocks(system_clocks), .misc(8'd0), .video_enable(1'b1), .crtc_written(1'b1), .seq_reset(2'b11),
-        .seq_clocking(8'h00), .char_map(6'd0), .shift_mode(2'b00), .graphics(1'b1),
-        .crtc0(8'd160), .crtc1(8'd80), .crtc6(8'd2), .crtc7(8'd0), .crtc8(8'd0), .crtc9(8'd0),
+        .seq_clocking({7'd0, short_frame}), .char_map(6'd0), .shift_mode(2'b00), .graphics(1'b1),
+        .crtc0(8'd160), .crtc1(short_frame ? 8'd79 : 8'd80), .crtc6(short_frame ? 8'd0 : 8'd4),
+        .crtc7(8'd0), .crtc8(8'd0), .crtc9(8'd0),
         .crtc10(8'h20), .crtc11(8'd0), .crtc12(8'd0), .crtc13(8'd0), .crtc14(8'd0), .crtc15(8'd0),
-        .crtc16(8'd0), .crtc17(8'd0), .crtc18(8'd2), .crtc19(8'd0), .crtc20(8'd0), .crtc23(8'd0),
+        .crtc16(8'd0), .crtc17(8'd0), .crtc18(extend_display ? 8'd4 : 8'd2), .crtc19(8'd0), .crtc20(8'd0), .crtc23(8'd0),
         .crtc24(8'd0), .attr_pas(1'b1), .attr_mode(8'd0), .overscan(6'd0), .plane_enable(4'hf),
         .pel_pan(4'd0), .color_select(4'd0), .pel_mask(8'hff),
         .palette_index(palette_index), .palette_value(8'd0),
