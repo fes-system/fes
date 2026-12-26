@@ -88,7 +88,7 @@ random 0x3111 --sync --burst --seed 1
 random 0x3111 --sync --burst --ports --inhibit --seed 2
 random 0x2101 --sync --waits --irq --dma --seed 3
 random 0x3313 --sync --burst --inhibit --slow-enable --ports --waits --irq --dma --seed 4
-random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --seed 5
+random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --waits --irq --dma --seed 579
 random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --ports --inhibit --waits --irq --dma --seed 6
 program 0 --sync --seed 1
 program 0 --sync --burst --ports --waits --dma --slow-enable --seed 2
