@@ -6,6 +6,64 @@
 #include <array>
 #include <cstdio>
 struct Push { unsigned address,data; };
+// Traces checked against perfect6502 09fc5428. Phase zero is the
+// interrupted opcode fetch. The last redirect point is the status push.
+static bool entry_overlap(bool irq, unsigned phase, unsigned stride) {
+    std::array<uint8_t,65536> ram;
+    ram.fill(0xea);
+    ram[0xfffc] = 0xfb; ram[0xfffd] = 0x0f;
+    ram[0xfffa] = ram[0xfffe] = 0;
+    ram[0xfffb] = 0x20; ram[0xffff] = 0x30;
+    // LDX #$fd, TXS, LDA #1, CLI, then NOPs until IRQ or BRK.
+    ram[0xffb] = 0xa2; ram[0xffc] = 0xfd; ram[0xffd] = 0x9a;
+    ram[0xffe] = 0xa9; ram[0xfff] = 1; ram[0x1000] = 0x58;
+    if (!irq) ram[0x1004] = 0;
+    Vcpu6502 cpu;
+    cpu.reset = cpu.SO = 1;
+    cpu.IRQ = cpu.NMI = cpu.DI = 0;
+    int origin = -1;
+    const unsigned entry = irq ? 4 : 8;
+    const bool redirect = phase <= 4;
+    const unsigned vector = redirect ? 0xfffa : 0xfffe;
+    const unsigned handler = redirect ? 0x2000 : 0x3000;
+    const unsigned data[] = {0x10, irq ? 2u : 6u, irq ? 0x20u : 0x30u, 0x30, 1, 0x24};
+    unsigned writes = 0;
+    for (unsigned tick = 0; tick < 80 * stride; ++tick) {
+        cpu.clk = 0;
+        cpu.RDY = tick % stride == 0;
+        cpu.reset = tick < stride;
+        cpu.eval();
+        unsigned address = cpu.AB;
+        if (cpu.RDY && address == 0x1000 && origin < 0) origin = tick;
+        if (origin >= 0) {
+            unsigned elapsed = tick - origin;
+            unsigned cycle = elapsed / stride;
+            cpu.IRQ = irq && cycle >= 1;
+            // A one-clock pulse on the edge or inside the preceding gap.
+            cpu.NMI = elapsed == (entry + phase) * stride - stride / 2;
+            if (cpu.RDY) {
+                if (cpu.WE) {
+                    if (writes >= 6 || address != 0x1fd - writes ||
+                        cpu.DO != data[writes] ||
+                        cycle != entry + (writes < 3 ? 2 : 8) + writes) return false;
+                    ++writes;
+                }
+                if (cycle == entry + 5 && address != vector) return false;
+                if (cycle == entry + 6 && address != vector + 1) return false;
+                if (cycle == entry + 7 && (address != handler || writes != 3)) return false;
+                if (!redirect && cycle == entry + 14 && address != 0xfffa) return false;
+                if (!redirect && cycle == entry + 15 && address != 0xfffb) return false;
+                if (cycle == entry + 16)
+                    return redirect ? writes == 3 : writes == 6 && address == 0x2000;
+            }
+        }
+        cpu.clk = 1;
+        cpu.eval();
+        if (cpu.RDY) cpu.DI = ram[address];
+    }
+    return false;
+}
+
 int main(int argc,char **argv) {
     Verilated::commandArgs(argc,argv);unsigned cases=0,failures=0;
     for(unsigned scenario=0;scenario<NMI_SCENARIOS;++scenario)
@@ -66,5 +124,13 @@ int main(int argc,char **argv) {
         ++cases;
     }
     std::printf("6502 NMI: %u cases, 40 arrival phases, instruction/mask/branch/RMW/stack/store cases; three enable schedules, held/one-cycle/simultaneous IRQ/withdrawn/inter-enable pulse NMI; failures=%u\n",cases,failures);
+    for (bool irq : {false,true})
+        for (unsigned phase = 0; phase <= 6; ++phase)
+            for (unsigned stride : {1u, 17u})
+                if (!entry_overlap(irq, phase, stride)) {
+                    std::printf("NMI overlap %s phase=%u stride=%u failed\n",
+                                irq ? "IRQ" : "BRK", phase, stride);
+                    ++failures;
+                }
     return failures?1:0;
 }

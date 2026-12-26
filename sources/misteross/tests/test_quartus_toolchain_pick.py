@@ -6,6 +6,12 @@ from scripts import quartus_jobs as jobs
 
 
 class ToolchainPickTests(unittest.TestCase):
+    def setUp(self):
+        for patch in (mock.patch.object(jobs, "place_dispatch_claim", return_value=None),
+                      mock.patch.object(jobs, "release_dispatch_claim")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_auto_wakes_burst_and_checks_toolchain(self):
         host = "fes-gcp-burst"
         commit = "a" * 40

@@ -103,8 +103,10 @@ changes and the licence has to be issued again.
 
 ## 5. Test builds
 
-From a clone on Powerboat whose `quartus_jobs.py` lists `fes-hetzner`, send each
-build with `python3 scripts/quartus_jobs.py remote --host fes-hetzner ...`:
+`quartus_jobs.py pick` and `remote --host auto` choose `fes-hetzner` first
+whenever it can admit the job, because it has much more RAM than Powerboat.
+From a clone on Powerboat whose `quartus_jobs.py` lists `fes-hetzner`, send a
+named-host build with `python3 scripts/quartus_jobs.py remote --host fes-hetzner ...`:
 
 1. A Lite build, the DE10 ZX81: `make build-fes-zx81-quartus 'CACHE_ROOT={cache}'`.
 2. A Pro build of a DE25 core that Powerboat has already built at the same

@@ -142,11 +142,12 @@ lst.cart_systems = function()
 end
 -- package_core is the selected model's installed kit core when it starts
 -- on its own: no library entry names it, it boots no cartridge, and it is
--- not one the host starts from an entry still to be set up.
+-- not one to set up first: a core the host starts from an entry, or one whose
+-- firmware file the user chooses in setup.
 lst.package_core = function()
   local k = lst.kit_cores and lst.kit_cores[selected_core]
   if not k or k.cartridge or (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
-  if lst.built_in and families.host_starts(k, lst.built_in) then return nil end
+  if lst.built_in and (families.host_starts(k, lst.built_in) or k.needs == "firmware") then return nil end
   return k
 end
 local game_i, scroll, scroll_pending = 1, 0, true
@@ -660,6 +661,10 @@ local function readiness()
     return "Unavailable", "Needs its firmware files before it can start."
   end
   if c or game then return "Ready", "" end
+  local installed = lst.kit_cores and lst.kit_cores[selected_core]
+  if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] then
+    return "Unavailable", "Needs its firmware files before it can start."
+  end
   -- A cartridge console needs no set-up: only games in its folder.
   if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this kit yet."

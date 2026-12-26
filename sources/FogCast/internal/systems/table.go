@@ -110,6 +110,11 @@ var table = []Row{
 	{PlatformID: "nds", Label: "Nintendo DS", Extensions: []string{".nds"}, Capability: CapabilityCatalog},
 	{PlatformID: protocol.ArcadePlatform, Label: "Arcade", Extensions: []string{".mra"}, Capability: CapabilityCatalog},
 	{
+		FolderAlias: "Model3", PlatformID: protocol.Model3Platform, Label: "Sega Model 3",
+		Tags:       []string{"cpu:ppc603e", "cpu:m68k", "audio:scsp"},
+		Extensions: []string{".zip"}, Capability: CapabilityCatalog,
+	},
+	{
 		FolderAlias: "Atari2600", PlatformID: protocol.SystemAtari2600, LaunchSystem: protocol.SystemAtari2600, Label: "Atari 2600",
 		Tags:       []string{"cpu:6507", "video:tia"},
 		Extensions: []string{".a26", ".bin"}, Capability: CapabilityCatalog,

@@ -1449,13 +1449,18 @@ class JobsTests(unittest.TestCase):
         # The temp directories live on /tmp, which a build host may keep under
         # the 30 GiB run refuses; the disk rule has its own test.
         plenty = shutil.disk_usage("/")._replace(free=500 * 1024 ** 3)
+        self._place_dispatch_claim = quartus_jobs.place_dispatch_claim
+        self._release_dispatch_claim = quartus_jobs.release_dispatch_claim
         for patch in (mock.patch.object(qt, "LEASE_POOLS", {}), mock.patch.object(qt, "DEFAULT_POOL", self.pools),
                       mock.patch.dict(qt._process_held, clear=True),
                       mock.patch.object(quartus_jobs, "active_burst_hosts", return_value=()),
                       mock.patch.object(quartus_jobs.shutil, "disk_usage", return_value=plenty),
                       mock.patch.object(quartus_jobs, "_mem_available_kib", return_value=500 * 1024 ** 2),
                       mock.patch.object(quartus_jobs, "ADMISSION_LOCK", str(root / "admission.lock")),
-                      mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(root / "waiting"))):
+                      mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(root / "waiting")),
+                      mock.patch.object(quartus_jobs, "DISPATCH_CLAIMS", str(root / "claims")),
+                      mock.patch.object(quartus_jobs, "place_dispatch_claim", return_value=None),
+                      mock.patch.object(quartus_jobs, "release_dispatch_claim")):
             patch.start()
             self.addCleanup(patch.stop)
         self.jobs._VENDOR_BLOCK.clear()
@@ -3266,6 +3271,351 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(marker.exists())
         other.assert_not_called()
+
+    def test_pick_prefers_fes_hetzner_when_it_can_admit_the_job(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "free": 3, "available_kib": 40 * gib,
+                          "reserved_kib": 0, "home": "/h", "slots": {}},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 15 * gib,
+                                 "reserved_kib": 0, "home": "/h", "slots": {}},
+            "fes-hetzner": {"host": "fes-hetzner", "free": 1, "available_kib": 100 * gib,
+                            "reserved_kib": 0, "home": "/h", "slots": {}},
+        }
+        with mock.patch.object(self.jobs, "LOCAL_HOSTS",
+                               ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")), \
+                mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: probes[host]):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual((host, ready), ("fes-hetzner", True))
+
+        probes["fes-hetzner"]["free"] = 0
+        with mock.patch.object(self.jobs, "LOCAL_HOSTS",
+                               ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")), \
+                mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: probes[host]):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual((host, ready), ("powerboat", True))
+
+    def test_pick_never_chooses_burst_unless_asked(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 1 * gib,
+                          "reserved_kib": 0, "home": "/h", "slots": {}},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 1 * gib,
+                                 "reserved_kib": 0, "home": "/h", "slots": {}},
+            "fes-hetzner": {"host": "fes-hetzner", "free": 0, "available_kib": 1 * gib,
+                            "reserved_kib": 0, "home": "/h", "slots": {}},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib,
+                              "reserved_kib": 0, "home": "/h", "slots": {}},
+        }
+        probed = []
+
+        def probe(host, edition, timeout=60):
+            probed.append(host)
+            return dict(probes[host])
+
+        with mock.patch.object(self.jobs, "LOCAL_HOSTS",
+                               ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")), \
+                mock.patch.object(self.jobs, "probe", side_effect=probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro", allow_burst=False)
+        self.assertFalse(ready)
+        self.assertNotEqual(host, "fes-gcp-burst")
+        self.assertNotIn("fes-gcp-burst", probed)
+
+    def test_a_direct_run_yields_when_waiting_for_a_slot(self):
+        marker = Path(self.directory.name) / "slot-yield-started"
+        holder = subprocess.Popen(["flock", self.pools["lite"][0], "sleep", "30"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while not qt.flock_holders(self.pools["lite"][0]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        run_dir = Path(self.directory.name) / "slot-yield-run"
+        run_dir.mkdir()
+        with mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other, \
+                mock.patch.dict(os.environ, {"FES_QUARTUS_RUN_DIR": str(run_dir)}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            started = time.monotonic()
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, yield_after_seconds=0.1)
+        self.assertEqual(code, self.jobs.OTHER_HOST_EXIT)
+        self.assertFalse(marker.exists())
+        self.assertTrue(other.called)
+        result = json.loads((run_dir / "result.json").read_text())
+        self.assertEqual(result["status"], "other-host-ready")
+        self.assertEqual(result["other_host"], "fes-hetzner")
+        self.assertIn("waited for a slot", err.getvalue())
+        self.assertLess(time.monotonic() - started, 4)
+
+    def test_stay_keeps_waiting_for_a_slot(self):
+        marker = Path(self.directory.name) / "stay-slot-started"
+        holder = subprocess.Popen(["flock", self.pools["lite"][0], "sleep", "0.4"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while not qt.flock_holders(self.pools["lite"][0]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other:
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, stay=True, yield_after_seconds=0.05)
+        self.assertEqual(code, 0)
+        self.assertTrue(marker.exists())
+        other.assert_not_called()
+
+    def test_allow_yield_lets_a_remote_started_run_bounce(self):
+        marker = Path(self.directory.name) / "allow-yield-started"
+        with mock.patch.object(self.jobs, "_mem_available_kib", return_value=1), \
+                mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner"):
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, yield_after_seconds=0.05,
+                                 deadline_epoch=time.time() + 10, allow_yield=True)
+        self.assertEqual(code, self.jobs.OTHER_HOST_EXIT)
+        self.assertFalse(marker.exists())
+
+    def test_remote_script_feature_detects_allow_yield_and_the_claim_env(self):
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/h", edition="lite", label="",
+            command=["true"], stamp="s", origin="https://example.invalid/x",
+            deadline_epoch=1_000_000, allow_yield=True, claim_id="0123456789abcdef")
+        self.assertIn("run --help", script)
+        self.assertIn("--allow-yield", script)
+        self.assertIn(self.jobs.DISPATCH_CLAIM_ENV, script)
+        help_text = subprocess.check_output(
+            [sys.executable, str(MISTEROSS / "scripts/quartus_jobs.py"), "run", "--help"], text=True)
+        self.assertIn("--allow-yield", help_text)
+        self.assertIn(self.jobs.DISPATCH_CLAIM_ENV, help_text)
+        self.assertNotIn("--stay", script)
+        self.assertIn("--deadline-epoch 1000000", script)
+        older, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/h", edition="lite", label="",
+            command=["true"], stamp="s", origin="https://example.invalid/x",
+            deadline_epoch=1_000_000)
+        self.assertNotIn("--allow-yield", older)
+        self.assertNotIn("run --help", older)
+        self.assertIn("--deadline-epoch 1000000 --", older)
+        with qt.stdin_program():
+            self.assertEqual(subprocess.run(["bash", "-n", "-s"], input=script, text=True).returncode, 0)
+
+    def test_remote_retries_another_local_host_after_exit_76(self):
+        seen = []
+
+        def select(edition, asked, deadline, label, command, commit, **kwargs):
+            host = "chip-30x0-ai-dev" if "powerboat" in kwargs["exclude"] else "powerboat"
+            seen.append((host, kwargs["exclude"], kwargs.get("allow_burst")))
+            return host, [{"host": host, "home": "/fake", "free": 1,
+                           "available_kib": 40 * 1024 ** 2, "workload": {"reserved_peak_gib": 1}}]
+
+        def process(code):
+            child = mock.Mock()
+            child.poll.return_value = code
+            child.returncode = code
+            return child
+
+        with mock.patch.object(self.jobs, "_select_host", side_effect=select), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="a" * 40), \
+                mock.patch.object(self.jobs.subprocess, "check_output",
+                                  return_value="https://example.invalid/repo"), \
+                mock.patch.object(self.jobs, "remote_script", return_value=("script", "/fake/run")), \
+                mock.patch.object(self.jobs, "local_host", return_value="none"), \
+                mock.patch.object(self.jobs, "notify"), \
+                mock.patch.object(self.jobs, "_dispatch",
+                                  side_effect=[process(self.jobs.OTHER_HOST_EXIT), process(0)]) as dispatch:
+            self.assertEqual(self.jobs.remote("lite", "auto", "HEAD", "", ["true"]), 0)
+        self.assertEqual(dispatch.call_count, 2)
+        self.assertEqual(seen[0][0], "powerboat")
+        self.assertEqual(seen[1][0], "chip-30x0-ai-dev")
+        self.assertIn("powerboat", seen[1][1])
+        self.assertFalse(seen[1][2])
+
+    def test_remote_does_not_fail_over_a_named_host_on_exit_76(self):
+        child = mock.Mock()
+        child.poll.return_value = self.jobs.OTHER_HOST_EXIT
+        child.returncode = self.jobs.OTHER_HOST_EXIT
+        with mock.patch.object(self.jobs, "_select_host",
+                               return_value=("powerboat", [{"host": "powerboat", "home": "/fake",
+                                                            "workload": {"reserved_peak_gib": 1}}])), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="a" * 40), \
+                mock.patch.object(self.jobs.subprocess, "check_output",
+                                  return_value="https://example.invalid/repo"), \
+                mock.patch.object(self.jobs, "remote_script", return_value=("script", "/fake/run")), \
+                mock.patch.object(self.jobs, "local_host", return_value="none"), \
+                mock.patch.object(self.jobs, "notify"), \
+                mock.patch.object(self.jobs, "_dispatch", return_value=child) as dispatch:
+            self.assertEqual(self.jobs.remote("lite", "powerboat", "HEAD", "", ["true"]),
+                             self.jobs.OTHER_HOST_EXIT)
+        self.assertEqual(dispatch.call_count, 1)
+
+    def _run_three_host_yield_fallback(self, *, probes, allow_burst=False,
+                                        needs_toolchain=None, needs_vendor=None,
+                                        extra_patches=()):
+        seen_allow_yield = []
+
+        def fake_script(*, host, allow_yield=False, **kwargs):
+            seen_allow_yield.append((host, allow_yield))
+            return "script", f"/fake/{host}"
+
+        def process(code):
+            child = mock.Mock()
+            child.poll.return_value = code
+            child.returncode = code
+            return child
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(
+                self.jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")))
+            stack.enter_context(mock.patch.object(
+                self.jobs, "probe", side_effect=lambda host, _ed, timeout=60: dict(probes[host])))
+            stack.enter_context(mock.patch.object(self.jobs, "resolve_pushed", return_value="a" * 40))
+            stack.enter_context(mock.patch.object(
+                self.jobs.subprocess, "check_output", return_value="https://example.invalid/repo"))
+            stack.enter_context(mock.patch.object(self.jobs, "remote_script", side_effect=fake_script))
+            stack.enter_context(mock.patch.object(self.jobs, "local_host", return_value="none"))
+            notified = stack.enter_context(mock.patch.object(self.jobs, "notify"))
+            dispatch = stack.enter_context(mock.patch.object(
+                self.jobs, "_dispatch",
+                side_effect=[process(self.jobs.OTHER_HOST_EXIT),
+                             process(self.jobs.OTHER_HOST_EXIT),
+                             process(0)]))
+            for ctx in extra_patches:
+                stack.enter_context(ctx)
+            code = self.jobs.remote("lite", "auto", "HEAD", "", ["true"],
+                                    allow_burst=allow_burst, needs_toolchain=needs_toolchain,
+                                    needs_vendor=needs_vendor)
+        return code, seen_allow_yield, dispatch, notified
+
+    def test_remote_yield_falls_back_to_stay_when_remaining_local_host_is_offline(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                 "available_kib": 40 * gib},
+            "fes-hetzner": {"host": "fes-hetzner", "error": "ssh: connect failed"},
+        }
+        code, seen_allow_yield, dispatch, notified = self._run_three_host_yield_fallback(probes=probes)
+        self.assertEqual(code, 0)
+        self.assertEqual(dispatch.call_count, 3)
+        self.assertEqual(seen_allow_yield, [
+            ("powerboat", True),
+            ("chip-30x0-ai-dev", True),
+            ("powerboat", False),
+        ])
+        self.assertNotIn(255, [call.args[0]["exit"] for call in notified.call_args_list])
+
+    def test_remote_yield_falls_back_to_stay_when_remaining_local_host_is_ineligible(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                 "available_kib": 40 * gib},
+            "fes-hetzner": {"host": "fes-hetzner", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+        }
+        with self.subTest("missing_toolchain"):
+            code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                probes=probes,
+                needs_toolchain="pc386",
+                extra_patches=(mock.patch.object(
+                    self.jobs, "host_has_pc386_toolchain",
+                    side_effect=lambda host, *a, **k: (host != "fes-hetzner", "missing")),),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(dispatch.call_count, 3)
+            self.assertEqual(seen_allow_yield, [
+                ("powerboat", True),
+                ("chip-30x0-ai-dev", True),
+                ("powerboat", False),
+            ])
+        with self.subTest("missing_vendor"):
+            code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                probes=probes,
+                needs_vendor="de25",
+                extra_patches=(mock.patch.object(
+                    self.jobs, "burst_has_de25_vendor",
+                    side_effect=lambda host, timeout=30: (host != "fes-hetzner", "archive is unavailable locally")),),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(dispatch.call_count, 3)
+            self.assertEqual(seen_allow_yield, [
+                ("powerboat", True),
+                ("chip-30x0-ai-dev", True),
+                ("powerboat", False),
+            ])
+
+    def test_remote_yield_with_allow_burst_does_not_wake_burst_when_remaining_local_is_offline(self):
+        gib = 1024 ** 2
+        for case, hetzner in (
+            ("offline", {"host": "fes-hetzner", "error": "ssh: connect failed"}),
+            ("busy", {"host": "fes-hetzner", "home": "/fake", "free": 0, "available_kib": 40 * gib}),
+        ):
+            probes = {
+                "powerboat": {"host": "powerboat", "home": "/fake", "free": 1, "available_kib": 40 * gib},
+                "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "home": "/fake", "free": 1,
+                                     "available_kib": 40 * gib},
+                "fes-hetzner": hetzner,
+                "fes-gcp-burst": {"host": "fes-gcp-burst", "home": "/fake", "free": 1,
+                                  "available_kib": 54 * gib},
+            }
+            with self.subTest(case), \
+                    mock.patch.object(self.jobs, "_wake_burst_host", return_value=True) as woke:
+                code, seen_allow_yield, dispatch, _ = self._run_three_host_yield_fallback(
+                    probes=probes,
+                    allow_burst=True,
+                    extra_patches=(
+                        mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)),
+                    ),
+                )
+                woke.assert_not_called()
+                self.assertEqual(code, 0)
+                self.assertEqual(dispatch.call_count, 3)
+                self.assertEqual(seen_allow_yield, [
+                    ("powerboat", True),
+                    ("chip-30x0-ai-dev", True),
+                    ("powerboat", False),
+                ])
+
+    def test_a_live_dispatch_claim_counts_as_a_used_slot_and_reserved_memory(self):
+        claims = Path(self.jobs.DISPATCH_CLAIMS)
+        claims.mkdir()
+        (claims / "0123456789abcdef.json").write_text(json.dumps({
+            "edition": "lite", "peak_gib": 6, "expires": time.time() + 60}))
+        data = self.jobs.probe(self.jobs.local_host(), "lite")
+        self.assertNotIn("error", data, data)
+        self.assertEqual(data["claimed_slots"], 1)
+        self.assertEqual(data["free"], 0)
+        self.assertGreaterEqual(data["reserved_kib"], 6 * 1024 ** 2)
+        standard = self.jobs.probe(self.jobs.local_host(), "standard")
+        self.assertNotIn("error", standard, standard)
+        self.assertEqual(standard["claimed_slots"], 1)
+        self.assertEqual(standard["free"], 0)
+
+        (claims / "0123456789abcdef.json").write_text(json.dumps({
+            "edition": "lite", "peak_gib": 6, "expires": time.time() - 1}))
+        expired = self.jobs.probe(self.jobs.local_host(), "lite")
+        self.assertNotIn("error", expired, expired)
+        self.assertEqual(expired["claimed_slots"], 0)
+        self.assertEqual(expired["free"], 1)
+        self.assertFalse((claims / "0123456789abcdef.json").exists())
+
+    def test_run_clears_its_dispatch_claim_once_it_holds_the_slot(self):
+        claims = Path(self.jobs.DISPATCH_CLAIMS)
+        claims.mkdir()
+        claim = claims / "0123456789abcdef.json"
+        claim.write_text(json.dumps({"edition": "lite", "peak_gib": 6, "expires": time.time() + 60}))
+        with mock.patch.dict(os.environ, {self.jobs.DISPATCH_CLAIM_ENV: "0123456789abcdef"}):
+            self.assertEqual(self.jobs.run("lite", "", ["true"], sample_seconds=0.1), 0)
+        self.assertFalse(claim.exists())
+
+    def test_place_dispatch_claim_writes_an_expiring_file_on_this_host(self):
+        with mock.patch.object(self.jobs, "place_dispatch_claim", self._place_dispatch_claim), \
+                mock.patch.object(self.jobs, "release_dispatch_claim", self._release_dispatch_claim):
+            claim_id = self.jobs.place_dispatch_claim(self.jobs.local_host(), "lite", 6, ttl=30)
+            self.assertTrue(self.jobs.DISPATCH_CLAIM_ID.fullmatch(claim_id))
+            row = json.loads(Path(self.jobs._claim_path(claim_id)).read_text())
+            self.assertEqual(row["edition"], "lite")
+            self.assertEqual(row["peak_gib"], 6)
+            self.assertGreater(row["expires"], time.time())
+            self.jobs.release_dispatch_claim(self.jobs.local_host(), claim_id)
+            self.assertFalse(Path(self.jobs._claim_path(claim_id)).exists())
 
 
 class PoolTests(unittest.TestCase):

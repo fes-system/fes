@@ -208,6 +208,40 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertIn('BIN/KERNL86N.SYS', lock['packages']['kernel']['files'])
         self.assertIn('BIN/COMMAND.COM', lock['packages']['freecom']['files'])
 
+    def test_soundfont_object_uses_licence_path_and_archive_source(self):
+        sf_bytes = b'RIFF\x10\x00\x00\x00sfbk' + b'\x00' * 12
+        sf_tar = tar_gz({'sf/Test.sf2': sf_bytes})
+        archives = dict(self.archives, sf={'url': 'https://example.invalid/sf.orig.tar.gz', 'sha256': sha(sf_tar)})
+        self.blobs[archives['sf']['url']] = sf_tar
+        (self.root / 'tree').mkdir(exist_ok=True)
+        (self.root / 'tree/GPL-2.0.txt').write_bytes(b'GPL-2.0 text')
+        sf = dict(kind='soundfont', id='test-sf', name='Test SoundFont', version='1', core_id='fes.pc386',
+                  file='Test.sf2', archive='sf', members=('sf/Test.sf2',), size=len(sf_bytes),
+                  sha256=sha(sf_bytes), licence='GPL-2.0-only', licence_name='GNU General Public License v2',
+                  licence_path='GPL-2.0.txt', notice='Free.')
+        out = self.root / 'sf-objects'
+        staged = fw.stage(out, self.root / 'cache', (sf,), archives, self.fetcher, self.root / 'tree')
+        manifest = staged[0]
+        self.assertEqual(manifest['kind'], 'soundfont')
+        self.assertNotIn('rom_id', manifest)
+        self.assertEqual(manifest['licence_file'], 'LICENSE.txt')
+        self.assertEqual(manifest['origins'], [archives['sf']])
+        self.assertEqual(manifest['sources'], manifest['origins'])
+        self.assertEqual((out / 'test-sf/Test.sf2').read_bytes(), sf_bytes)
+        self.assertEqual((out / 'test-sf/LICENSE.txt').read_bytes(), b'GPL-2.0 text')
+
+    def test_timgm6mb_soundfont_is_pinned(self):
+        soundfonts = [e for e in fw.FIRMWARE if e['kind'] == 'soundfont']
+        self.assertEqual([e['id'] for e in soundfonts], ['timgm6mb'])
+        sf = soundfonts[0]
+        self.assertEqual(sf['core_id'], 'fes.pc386')
+        self.assertEqual(sf['file'], 'TimGM6mb.sf2')
+        self.assertEqual(sf['licence'], 'GPL-2.0-only')
+        self.assertEqual(sf['size'], 5969788)
+        self.assertEqual(sf['sha256'], 'c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854')
+        self.assertIn(sf['archive'], fw.ARCHIVES)
+        self.assertTrue((ROOT / sf['licence_path']).is_file())
+
     def test_emutos_pins_match_the_simulation_fetch_script(self):
         sim = load(ROOT / 'sources/misteross/scripts/fetch_atari_st_emutos.py', 'fetch_atari_st_emutos')
         emutos = next(e for e in fw.FIRMWARE if e['core_id'] == 'fes.atari-st')

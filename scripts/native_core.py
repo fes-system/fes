@@ -130,7 +130,7 @@ def _family_tree(repo, commit, work):
     return tree
 
 
-def _blob(work, commit, path):
+def blob(work, commit, path):
     return _git("cat-file", "blob", f"{commit}:{path}", cwd=work, data=True)
 
 
@@ -177,7 +177,7 @@ def read_family(repo, commit, work):
     tree = _family_tree(_repository(repo), commit, work)
     if CONTRACT not in tree:
         raise AssemblyError(f"family repository has no {CONTRACT}")
-    contract = _blob(work, commit, CONTRACT)
+    contract = blob(work, commit, CONTRACT)
     family_name = tomllib.loads(contract.decode("utf-8")).get("family")
     if not isinstance(family_name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", family_name):
         raise AssemblyError(f"{CONTRACT}: family must be a lower-case name")
@@ -223,7 +223,7 @@ def assemble(fes, repo, commit, output):
         for source, dest in files.items():
             path = root / dest
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(_blob(work, commit, source))
+            path.write_bytes(blob(work, commit, source))
             if tree[source] == "100755":
                 path.chmod(0o755)
         _list_family(output / REGISTRY, f"{MISTEROSS}/{target}")
@@ -256,7 +256,7 @@ def smoke_rom(package, scratch):
         raise AssemblyError(f"{source['repository']} at {source['revision']} does not list {core}")
     if path not in tree:
         return None
-    image = _blob(work, source["revision"], path)
+    image = blob(work, source["revision"], path)
     if not image or rom["source_size"] % len(image):
         raise AssemblyError(f"{path}: {len(image)} bytes do not fill the {rom['source_size']} byte ROM of {core}")
     return image * (rom["source_size"] // len(image))

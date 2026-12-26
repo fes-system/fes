@@ -132,7 +132,7 @@ module m68020_decode
                         if (!control) ill();
                     end
                 end else begin
-                    d.cls = C_CHK; d.eam = E_READ; d.size = ss == 2'd2 ? SZ_W : SZ_L; d.t = 7'd8;
+                    d.cls = C_CHK; d.op = A_CMP; d.bx = 1'b1; d.eam = E_READ; d.size = ss == 2'd2 ? SZ_W : SZ_L; d.t = 7'd8;
                     if (ss == 2'd1 || !data) ill();
                 end
             end else

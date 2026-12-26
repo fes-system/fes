@@ -283,7 +283,8 @@ The shared CPU implements stable NMOS AXS/SBX immediate (`$CB`): it stores
 D, I and V unchanged. It consumes two enabled read cycles; decimal mode and
 the incoming carry do not alter the subtraction. `make sim-fes-c64-axs`
 checks all 65,536 subtraction input pairs, independent A/X masks, flags and
-CPU enable gaps. Other undocumented instructions remain incomplete.
+CPU enable gaps. See the [shared CPU tests](../fes-common/rtl/cpu6502/README.md)
+for full opcode coverage and the limits of the unstable instruction model.
 
 `make sim-fes-c64-axs-oracle` adds pinned perfect6502 transistor fixtures:
 132 programs across three enable cadences (396 bus/state cases), plus
@@ -325,8 +326,7 @@ zero-page,Y, absolute and (zero-page,X) modes. SAX writes `A & X` and leaves
 registers and flags unchanged. Edge of Disgrace uses `SAX $D016` in its
 checkerboard section; missing decoding loses instruction alignment and corrupts
 VIC register programming. `make sim-fes-c64-sax` checks all four modes, wrapping,
-enabled cycle counts and unchanged registers/flags in 144 cases. Other
-undocumented NMOS instructions remain incomplete.
+enabled cycle counts and unchanged registers/flags in 144 cases.
 
 The shared CPU polls IRQ through its enabled-cycle prefetch pipeline rather
 than accepting the live pin at opcode decode. This preserves CLI/SEI/PLP
