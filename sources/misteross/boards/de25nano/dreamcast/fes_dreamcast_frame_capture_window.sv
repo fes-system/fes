@@ -64,7 +64,7 @@ module fes_dreamcast_frame_capture_window (
     logic [27:0] video_address, audio_address;
     logic [7:0] video_count;
     logic [127:0] video_data, audio_data;
-    logic [15:0] video_enable;
+    logic [15:0] video_enable, audio_enable;
     logic audio_request, audio_owner, audio_sent, audio_stopping;
     wire audio_done = audio_owner && win_writeresponsevalid;
     wire video_done = !audio_owner && win_writeresponsevalid;
@@ -102,7 +102,7 @@ module fes_dreamcast_frame_capture_window (
     assign win_address = {base_page, 12'd0} + {offset, 4'd0};
     assign win_burstcount = audio_owner ? 8'd1 : video_count;
     assign win_writedata = audio_owner ? audio_data : video_data;
-    assign win_byteenable = audio_owner ? 16'hffff : video_enable;
+    assign win_byteenable = audio_owner ? audio_enable : video_enable;
     assign fault_port = fault_no_grant || fault_outside ? 3'b001 : 3'b000;
     assign capture_fault = video_fault || (audio_done && write_error);
 
@@ -119,74 +119,96 @@ module fes_dreamcast_frame_capture_window (
     fes_dreamcast_pcm_export audio (
         .clk, .reset(!reset_n || ((stop_capture || audio_stopping) && (!audio_owner || audio_done))),
         .monitor_tick, .monitor_pcm, .request(audio_request), .address(audio_address),
-        .data(audio_data), .done(audio_done), .write_error
+        .data(audio_data), .enables(audio_enable), .done(audio_done), .write_error
     );
 endmodule
 
-// PCM2 as consumed by AudioTap. The playable core uses every M20K. Stage
-// four stereo pairs in registers and write a single beat between video
-// bursts. No ready signal leads back to the rate converter or I2S output.
+// PCM2 as consumed by AudioTap. Reuse the same 128-bit register for
+// headers and groups of four stereo pairs. No ready signal leads back to
+// the rate converter or I2S output.
 module fes_dreamcast_pcm_export (
     input logic clk, reset, monitor_tick,
     input logic [31:0] monitor_pcm,
     output logic request,
     output logic [27:0] address,
     output logic [127:0] data,
+    output logic [15:0] enables,
     input logic done, write_error
 );
     localparam logic [27:0] BASE = 28'h0100500; // 16-byte beats
     localparam logic [27:0] HEAD = BASE + 28'd4096;
     localparam logic [31:0] PCM2 = 32'h324d4350;
-    typedef enum logic [2:0] {CLEAR, COLLECT, INVALIDATE, PAYLOAD, DESCRIBE, COMMIT, PUBLISH, FAULT} phase_t;
+    typedef enum logic [3:0] {CLEAR, COLLECT, STAMP, INVALIDATE, PAYLOAD, FINISH, DESCRIBE,
+                              TAG, COMMIT, PUBLISH, SKIP, FAULT} phase_t;
     phase_t phase;
-    logic [63:0] ticks, first_tick;
-    logic [31:0] seq, drops, crc;
-    logic [127:0] pairs;
+    logic [31:0] ticks_lo, ticks_hi;
+    logic carry;
+    logic [31:0] index_q, drops, crc;
     logic [6:0] frame;
     logic [5:0] crc_bits;
     logic missed;
-    wire [5:0] slot = seq[5:0] - 6'd1;
-    wire [27:0] base_word = BASE + {16'd0, slot, 6'd0};
-    wire [31:0] next_seq = &seq ? 32'd1 : seq + 32'd1;
+    logic [1:0] part;
+    wire [31:0] seq = index_q + 32'd1;
+    wire [27:0] slot = BASE + {16'd0, index_q[5:0], 6'd0};
 
-    // Fold one little-endian word into the IEEE CRC between ticks. At the
-    // nominal 48 kHz rate there are over 2,000 fabric clocks per pair.
+    // Shift every packet through the same 32-bit input, including the
+    // initial header, the descriptor, and finally the publication tag.
+    wire [31:0] next_word =
+        ({32{phase == TAG && part == 1}} & PCM2) |
+        ({32{phase == COLLECT && frame == 0}} & ticks_lo) |
+        ({32{phase == COLLECT && frame != 0}} & monitor_pcm) |
+        ({32{phase == STAMP}} & ticks_hi) |
+        ({32{phase == INVALIDATE || (phase == FINISH && part == 2)}} & ~crc) |
+        ({32{phase == FINISH && part == 0}} & drops) |
+        ({32{phase == FINISH && part == 1}} & 32'd48000) |
+        ({32{phase == FINISH && part == 3}} & 32'd2) |
+        ({32{phase == TAG && part == 0}} & seq);
+
+    // Delay the carry by a clock so that reading low and then high on
+    // successive clocks always returns one timestamp, even at rollover.
     always_ff @(posedge clk) begin
         if (reset) begin
-            ticks <= 0;
-            crc_bits <= 0;
+            ticks_lo <= 0;
+            ticks_hi <= 0;
+            carry <= 0;
         end else begin
-            ticks <= ticks + 64'd1;
-            if (phase == COLLECT && monitor_tick) begin
-                if (frame == 0) first_tick <= ticks;
-                pairs <= {monitor_pcm, pairs[127:32]};
-                crc <= (frame == 0 ? 32'hffffffff : crc) ^ monitor_pcm;
-                crc_bits <= 32;
-            end else if (crc_bits != 0) begin
-                crc <= (crc >> 1) ^ (crc[0] ? 32'hedb88320 : 32'd0);
-                crc_bits <= crc_bits - 1'b1;
-            end
+            {carry, ticks_lo} <= {1'b0, ticks_lo} + 33'd1;
+            if (carry) ticks_hi <= ticks_hi + 1'b1;
         end
     end
 
+    // The first CRC input is just the complemented pair. Hold it until
+    // invalidation completes, then move it to the free packet register.
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            data <= 0;
+            crc_bits <= 0;
+        end else begin
+            if (phase == COLLECT && monitor_tick) begin
+                crc <= (frame == 0 ? 32'hffffffff : crc) ^ monitor_pcm;
+                crc_bits <= 32;
+            end else if (phase != STAMP && phase != INVALIDATE && crc_bits != 0) begin
+                crc <= (crc >> 1) ^ (crc[0] ? 32'hedb88320 : 32'd0);
+                crc_bits <= crc_bits - 1'b1;
+            end
+            if (phase == STAMP || phase == TAG ||
+                (phase == COLLECT && monitor_tick) || (phase == INVALIDATE && done) ||
+                (phase == FINISH && crc_bits == 0))
+                data <= {next_word, data[127:32]};
+            if (phase == STAMP) data[63:0] <= 0;
+        end
+    end
+
+    // Commit sequence and magic together. Preserve the timestamp.
+    assign enables = phase == COMMIT ? 16'h00ff : 16'hffff;
     always_comb begin
         request = 1;
-        address = base_word;
-        data = {first_tick, PCM2, 32'd0};
+        address = slot;
         case (phase)
-            CLEAR: begin address = HEAD; data = 0; end
-            INVALIDATE: ;
-            PAYLOAD: begin
-                address = base_word + 28'd4 + {23'd0, frame[6:2]};
-                data = pairs;
-            end
-            DESCRIBE: begin
-                request = crc_bits == 0;
-                address = base_word + 28'd1;
-                data = {32'd2, ~crc, 32'd48000, drops};
-            end
-            COMMIT: data = {first_tick, PCM2, seq};
-            PUBLISH: begin address = HEAD; data = {64'd0, PCM2, seq}; end
+            CLEAR, PUBLISH: address = HEAD;
+            INVALIDATE, COMMIT: ;
+            PAYLOAD: address[5:0] = 6'd4 + {1'b0, frame[6:2]};
+            DESCRIBE: address[0] = 1;
             default: request = 0;
         endcase
     end
@@ -195,41 +217,58 @@ module fes_dreamcast_pcm_export (
         if (reset) begin
             phase <= CLEAR;
             frame <= 0;
-            seq <= 1;
+            part <= 0;
+            index_q <= 0;
             drops <= 0;
             missed <= 0;
         end else if (phase == CLEAR) begin
             if (done) phase <= write_error ? FAULT : COLLECT;
+        end else if (phase == STAMP) begin
+            phase <= INVALIDATE;
         end else if (phase == COLLECT) begin
-            if (monitor_tick) begin
-                if (frame == 0) phase <= INVALIDATE;
+            // A late invalidation response can leave less than 32
+            // clocks to fold the first pair before the second arrives.
+            if (monitor_tick && frame != 0 && crc_bits != 0) begin
+                index_q <= &seq ? 0 : seq;
+                drops <= drops + 1'b1;
+                frame <= 0;
+                phase <= COLLECT;
+            end else if (monitor_tick) begin
+                if (frame == 0) phase <= STAMP;
                 if (&frame[1:0]) phase <= PAYLOAD;
                 else frame <= frame + 1'b1;
             end
+        end else if (phase == SKIP) begin
+            index_q <= &seq ? 0 : seq;
+            phase <= COLLECT;
+        end else if (phase == FINISH || phase == TAG) begin
+            if (crc_bits == 0) begin
+                part <= part + 1'b1;
+                if (&part) phase <= phase == TAG ? COMMIT : DESCRIBE;
+            end
+            if (monitor_tick) missed <= 1;
         end else if (done) begin
             missed <= 0;
-            // Keep the offered beat stable even when DDR stalls across a
-            // tick. Skip the broken block, leaving a gap in the sequence.
-            // After a successful commit the slot is visible to a reader
-            // catching up. Finish publishing it and skip the next sequence.
+            // Keep every offered beat stable across a stall. A successful
+            // commit may already be visible to a reader catching up. Finish
+            // publishing it before skipping a sequence for the missed tick.
             if (phase == COMMIT && !write_error) begin
                 phase <= PUBLISH;
                 missed <= missed || monitor_tick;
             end else if (write_error || missed || monitor_tick) begin
-                phase <= COLLECT;
+                phase <= phase == PUBLISH ? SKIP : COLLECT;
+                index_q <= &seq ? 0 : seq;
                 frame <= 0;
-                seq <= phase == PUBLISH ?
-                       (&next_seq ? 32'd1 : next_seq + 32'd1) : next_seq;
                 drops <= drops + 1'b1;
             end else case (phase)
                 INVALIDATE: phase <= COLLECT;
                 PAYLOAD: begin
                     frame <= frame + 1'b1;
-                    phase <= &frame ? DESCRIBE : COLLECT;
+                    phase <= &frame ? FINISH : COLLECT;
                 end
-                DESCRIBE: phase <= COMMIT;
+                DESCRIBE: phase <= TAG;
                 PUBLISH: begin
-                    seq <= next_seq;
+                    index_q <= &seq ? 0 : seq;
                     phase <= COLLECT;
                 end
                 default: ;

@@ -511,7 +511,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
     BOARD + "fes_dreamcast_frame_export.sv": "6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
-    BOARD + "fes_dreamcast_frame_capture_window.sv": "685b2845459fe8ee5b31151b2bf8405c29d08f9c07b6ccb2f720fb786bfcd025",
+    BOARD + "fes_dreamcast_frame_capture_window.sv": "02a16b1424ce07d410c12180c6787042fb01398dd9e14e6ae7be40baf793adff",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
     BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",

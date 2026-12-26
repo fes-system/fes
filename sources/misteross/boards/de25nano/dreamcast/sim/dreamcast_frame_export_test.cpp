@@ -102,7 +102,9 @@ struct Bus {
             assert(dut.avm_burstcount == write_length && dut.avm_address == write_address);
             if (write_address >= kPcmBeat) {
                 const unsigned word = (write_address - kPcmBeat) * 4;
-                assert(write_length == 1 && word <= kHead && dut.avm_byteenable == 0xffff);
+                assert(write_length == 1 && word <= kHead);
+                const bool commit = word < kHead && word % 256 == 0 && dut.avm_writedata[0];
+                assert(dut.avm_byteenable == (commit ? 0x00ff : 0xffff));
                 assert(!response_delay);
                 if (!bad_write) {
                     if (word == kHead && dut.avm_writedata[0]) {
@@ -110,7 +112,7 @@ struct Bus {
                         assert(pcm[((current - 1) % 64) * 256] == current);
                     } else if (word % 256) assert(pcm[word & ~255u] == 0);
                     for (unsigned lane = 0; lane < 4; ++lane)
-                        pcm[word + lane] = dut.avm_writedata[lane];
+                        if (!commit || lane < 2) pcm[word + lane] = dut.avm_writedata[lane];
                 }
             } else {
                 const unsigned beat = write_address - kFirstBeat + write_length - write_count;
@@ -323,6 +325,17 @@ void TestPCM()
     tick(0, 96);
     assert(bus.faults == 1 && bus.pcm[kHead] == 67);
     block(69, 2, 96);
+
+    // A very late invalidate leaves no time to fold the first
+    // pair before the next tick. Never publish that partial CRC.
+    bus.block_write = true;
+    tick(0xaaaaaaaa, 80);
+    assert(bus.stalled);
+    bus.block_write = false;
+    for (unsigned i = 0; i < 16; ++i) bus.Tick();
+    assert(!bus.response_delay && !bus.stalled);
+    tick(0xbbbbbbbb, 96);
+    block(71, 3, 96);
 
     // Hold while waiting on a response. Regrant must clear the prior
     // publication and restart at sequence 1 with no stale samples.

@@ -75,10 +75,11 @@ The [network stream](../../../../../docs/de25-kit-hil.md) reports
 `X-FES-Audio-Source: pcm2` when attached to a live ring. A core built
 before this writer supplies no samples to the monitor.
 
-Four pairs fit in one 128-bit register. The writer waits for the video
-burst and its response before borrowing the port for one beat. It
-invalidates each slot before reuse and publishes a sequence only after
-the 128 pairs, IEEE CRC-32 and metadata reach memory. A missed pair
+The writer packs four stereo pairs per beat and uses the same shift
+register for headers. It waits for the video burst and its response
+before borrowing the port for one beat. It invalidates each slot before
+reuse and publishes a sequence only after the 128 pairs, IEEE CRC-32
+and metadata reach memory. A missed pair
 leaves a sequence gap. HDMI never waits for a reader. Holding the window
 drains the current write and a fresh grant clears the publication head.
 
