@@ -121,7 +121,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument('--cache-root', type=Path)
-    parser.add_argument('--gpu-router', choices=('HIP', 'CUDA'))
+    parser.add_argument('--gpu-router', choices=('OFF', 'HIP', 'CUDA'))
     parser.add_argument('--seed', type=int)
     parser.add_argument('--package-output', type=Path)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs source and complete corpus')

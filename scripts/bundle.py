@@ -55,18 +55,16 @@ def _yosys_quartus_gpu_router(env, recipe):
     source_env = os.environ if env is None else env
     configured = source_env.get('FES_GPU_ROUTER')
     if configured:
-        if configured == 'OFF' and recipe.board == 'de25-nano':
-            return configured
-        if configured not in ('HIP', 'CUDA'):
-            raise ValueError('FES_GPU_ROUTER must be HIP or CUDA, or OFF for DE25')
+        if configured not in ('OFF', 'HIP', 'CUDA'):
+            raise ValueError('FES_GPU_ROUTER must be OFF, HIP or CUDA')
         return configured
     path = source_env.get('PATH', '')
     if shutil.which('hipcc', path=path):
         return 'HIP'
     if shutil.which('nvcc', path=path) or Path('/usr/local/cuda/bin/nvcc').is_file():
         return 'CUDA'
-    # DE25 uses only Yosys from this slot. A CPU host has no GPU compiler.
-    return 'OFF' if recipe.board == 'de25-nano' else 'HIP'
+    # pc386 and DE25 use only Yosys from this slot. A CPU host has no GPU compiler.
+    return 'OFF'
 
 
 def _yosys_quartus_gpu_router_arguments(env, recipe):

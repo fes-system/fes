@@ -361,6 +361,15 @@ class GpuRouterTest(unittest.TestCase):
         self.assertNotEqual(json.loads(cuda)["identities"]["toolchain"],
                             json.loads(self.record("HIP"))["identities"]["toolchain"])
 
+    def test_the_off_slot_is_recorded_and_has_its_own_build_id(self):
+        off = self.record("OFF")
+        parameters = json.loads(off)["parameters"]
+        self.assertEqual(parameters["gpu_backend"], "off")
+        self.assertEqual(parameters["toolchain_configuration"], "gpu-router=OFF; hip-architectures=unused")
+        self.assertEqual(build_identity(off), build_identity(self.record("HIP")))
+        self.assertNotEqual(json.loads(off)["identities"]["toolchain"],
+                            json.loads(self.record("HIP"))["identities"]["toolchain"])
+
     def test_an_unknown_router_fails(self):
         with self.assertRaisesRegex(board.BuildError, "unsupported GPU router"):
             self.record("Metal")
@@ -386,6 +395,11 @@ class GpuRouterTest(unittest.TestCase):
         self.assertEqual((cuda["gpu_router"], cuda["hip_architectures"], cuda["expected_configuration"],
                           cuda["cache_root"], cuda["lock_path"]),
                          ("CUDA", "unused", {"nextpnr": "cuda-lane"}, Path("/cache"), ROOT / quartus.TOOLCHAIN_LOCK))
+        off = self.authenticate(gpu_router="OFF", cache_root=Path("/cache"))
+        self.assertEqual((off["gpu_router"], off["hip_architectures"], off["expected_configuration"],
+                          off["cache_root"], off["lock_path"]),
+                         ("OFF", "unused", {"nextpnr": "gpu-router=OFF; hip-architectures=unused"},
+                          Path("/cache"), ROOT / quartus.TOOLCHAIN_LOCK))
 
     def test_controlled_environment_preserves_hip_and_cuda_probe_keys(self):
         from scripts import toolchain_cache
@@ -535,6 +549,22 @@ class GpuRouterTest(unittest.TestCase):
                 with self.assertRaisesRegex(board.BuildError, 'ready manifest is missing'):
                     quartus.authenticate_product_tools(ROOT, cache_root=Path('/cache'))
             self.assertEqual([call.kwargs['gpu_router'] for call in authenticate.call_args_list], ['HIP'])
+            off = Path(temp) / 'off'
+            off.mkdir()
+            def slot_with_off(_root, _cache, router):
+                return {'HIP': hip, 'CUDA': Path(temp) / 'missing-cuda', 'OFF': off}[router]
+            with mock.patch.object(quartus.shutil, 'which', return_value=None), \
+                    mock.patch.object(quartus, '_slot_directory', side_effect=slot_with_off), \
+                    mock.patch.object(quartus, '_authenticate_tools', return_value=selected) as authenticate:
+                tools = quartus.authenticate_product_tools(ROOT, cache_root=Path('/cache'))
+            self.assertEqual(tools.gpu_router, 'OFF')
+            self.assertEqual([call.kwargs['gpu_router'] for call in authenticate.call_args_list], ['OFF'])
+            with mock.patch.object(quartus.shutil, 'which', return_value='/available/compiler'), \
+                    mock.patch.object(quartus, '_slot_directory', side_effect=lambda _r, _c, router: off if router == 'OFF' else Path(temp) / f'missing-{router}'), \
+                    mock.patch.object(quartus, '_authenticate_tools', return_value=selected) as authenticate:
+                tools = quartus.authenticate_product_tools(ROOT, cache_root=Path('/cache'))
+            self.assertEqual(tools.gpu_router, 'OFF')
+            self.assertEqual([call.kwargs['gpu_router'] for call in authenticate.call_args_list], ['OFF'])
         with self.assertRaisesRegex(board.BuildError, 'select --gpu-router'):
             quartus.authenticate_product_tools(ROOT)
 
