@@ -1075,8 +1075,23 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 			}
 			defer p.finishNetwork(&result)
 		}
+		p.viewMu.Lock()
+		mounted := p.mediaUnits[unit].mounted
+		p.viewMu.Unlock()
+		var frozen bool
+		if mounted && !p.skipPersistence && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			var saveErr error
+			if _, _, frozen, saveErr = saveMountedMediaLocked(ctx, p, v2, &view, unit, true, true, false); saveErr != nil {
+				return saveErr
+			}
+		}
 		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				if frozen {
+					if rErr := v2.ResumeMedia(ctx, unit); rErr != nil {
+						return p.fail(errors.Join(err, rErr))
+					}
+				}
 				return err
 			}
 			return p.fail(err)
@@ -1276,8 +1291,23 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
+		p.viewMu.Lock()
+		mounted := p.mediaUnits[unit].mounted
+		p.viewMu.Unlock()
+		var frozen bool
+		if mounted && !p.skipPersistence && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			var saveErr error
+			if _, _, frozen, saveErr = saveMountedMediaLocked(ctx, p, v2, &view, unit, true, true, false); saveErr != nil {
+				return saveErr
+			}
+		}
 		if err := v2.EjectMedia(ctx, unit); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				if frozen {
+					if rErr := v2.ResumeMedia(ctx, unit); rErr != nil {
+						return p.fail(errors.Join(err, rErr))
+					}
+				}
 				return err
 			}
 			return p.fail(err)
@@ -1369,7 +1399,7 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 // SaveMedia captures dirty writable media for unit (if modified) and persists
 // it to packagestore when storage is active and writable.
 func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) (saved []byte, dirty bool, result error) {
-	if unit > 2 {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) {
 		return nil, false, computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -1379,6 +1409,22 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	defer p.operation.Unlock()
 	if !p.session(view, session) {
 		return nil, false, ErrProgramSession
+	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if p.skipPersistence {
+			return nil, false, block.ErrReadOnly
+		}
+		if err := p.pauseNetwork(ctx); err != nil {
+			return nil, false, err
+		}
+		defer p.finishNetwork(&result)
+		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		saved, dirty, _, err = saveMountedMediaLocked(bounded, p, v2, &view, unit, false, false, true)
+		return saved, dirty, err
+	}
+	if unit > 2 {
+		return nil, false, computer.ErrArgument
 	}
 	c := p.computer.Computer()
 	if c == nil {
@@ -1404,10 +1450,17 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	return saved, dirty, err
 }
 
+type writableMediaEndpoint interface {
+	CaptureWritableMedia(ctx context.Context, unit uint8) ([]byte, bool, error)
+	CaptureWritableMediaFrozen(ctx context.Context, unit uint8) ([]byte, bool, bool, error)
+	MarkMediaSaved(ctx context.Context, unit uint8) error
+	ResumeMedia(ctx context.Context, unit uint8) error
+}
+
 func saveMountedMediaLocked(
 	bounded context.Context,
 	p *programService,
-	c *computer.Computer,
+	c writableMediaEndpoint,
 	view *ProgramServiceStatus,
 	unit uint8,
 	ignoreUnsupported bool,

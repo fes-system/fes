@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -373,6 +374,34 @@ func (p *programService) startCoreV2Execution(
 		p.attachAudioPCM1(win)
 		span := min(win.Config().Span, uint64(64<<10))
 		if err := win.ZeroGuestMemory(0, span); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {
+		if layout, ok := v2.PersistLayout(); ok {
+			saveKey := p.machineSaveKey(program.identity)
+			if words, found, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, loadErr)
+			} else if found {
+				if err := v2.RestorePersist(ctx, words); err != nil {
+					return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+				}
+			}
+			p.dataLayout = layout
+			p.dataSaveKey = saveKey
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityRtcWallClock != 0 {
+		now := p.limits.Now()
+		if p.wallClockNow != nil {
+			now = p.wallClockNow()
+		}
+		if err := v2.SetWallClock(ctx, now); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityStorageBlock != 0 && p.window != nil && p.launchOptions != nil && p.launchOptions.ATADisk != nil {
+		if _, err := v2.BlockInfo(ctx, 0); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}

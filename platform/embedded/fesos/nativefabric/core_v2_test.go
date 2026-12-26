@@ -11,9 +11,11 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
@@ -50,6 +52,19 @@ type fakeCoreV2Endpoint struct {
 	mediaBegin     [cg.FesCoreMediaUnitCount][4]uint16
 	mediaChunk     [cg.FesCoreMediaUnitCount][4]uint16
 	lastChunkUnit  uint32
+
+	kbdMode      uint16
+	kbdRows      [9]uint16
+	kbdEvents    int
+	lastKbdUsage uint32
+	lastKbdPress uint16
+	analog       [16]uint16
+	ptrRelCount  int
+	lastPtrIdx   uint32
+	wallClock    [4]uint16
+	persistWords []uint16
+	persistTag   uint16
+	overlayState uint16
 }
 
 func (f *fakeCoreV2Endpoint) Read32(offset uint32) (uint32, error) {
@@ -128,6 +143,59 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 	case cg.FesCoreOpcodeGamepadButtons:
 		f.pads++
 		f.lastPad = arg
+	case cg.FesCoreOpcodeGamepadAnalog:
+		if idx < 16 {
+			f.analog[idx] = arg
+		}
+	case cg.FesCoreOpcodeKeyboardHid:
+		if idx < 9 {
+			f.kbdRows[idx] = arg
+		}
+	case cg.FesCoreOpcodeKeyboardEvent:
+		f.kbdEvents++
+		f.lastKbdUsage = idx
+		f.lastKbdPress = arg
+		resp = uint16(cg.FesCoreKeyboardStatusAcceptedMask)
+	case cg.FesCoreOpcodeKeyboardStatus:
+		if idx == cg.FesCoreKeyboardStatusModeIndex {
+			resp = f.kbdMode
+		}
+	case cg.FesCoreOpcodePointerRelative:
+		f.ptrRelCount++
+		f.lastPtrIdx = idx
+	case cg.FesCoreOpcodeOverlayInfo:
+		fb := uint32(1280 * 720 * 4)
+		sb := uint32(4 << 20)
+		vals := [14]uint16{1280, 720, 5120, uint16(fb), uint16(fb >> 16), uint16(sb), uint16(sb >> 16), 1, 2, f.overlayState, 0, 0, 0, 0}
+		if int(idx) < len(vals) {
+			resp = vals[idx]
+		}
+	case cg.FesCoreOpcodeOverlayConfigure:
+		f.overlayState |= 1
+	case cg.FesCoreOpcodeOverlayControl:
+		if arg == 1 {
+			f.overlayState = (f.overlayState &^ 8) | 2
+		} else if arg == 0 {
+			f.overlayState = (f.overlayState &^ 2) | 8
+		}
+	case cg.FesCoreOpcodePersistInfo:
+		vals := [4]uint16{uint16(len(f.persistWords)), f.persistTag, 1, 0}
+		if int(idx) < len(vals) {
+			resp = vals[idx]
+		}
+	case cg.FesCoreOpcodePersistControl:
+	case cg.FesCoreOpcodePersistRead:
+		if int(idx) < len(f.persistWords) {
+			resp = f.persistWords[idx]
+		}
+	case cg.FesCoreOpcodePersistWrite:
+		if int(idx) < len(f.persistWords) {
+			f.persistWords[idx] = arg
+		}
+	case cg.FesCoreOpcodeWallClock:
+		if idx < 4 {
+			f.wallClock[idx] = arg
+		}
 	case cg.FesCoreOpcodeMediaInfo:
 		unit := idx / cg.FesCoreMediaInfoStride
 		field := idx % cg.FesCoreMediaInfoStride
@@ -208,6 +276,12 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			f.mediaState[idx] = uint16(cg.FesCoreMediaStateEmpty)
 			f.mediaData[idx] = nil
 		}
+	case cg.FesCoreOpcodeMediaSnapshotInfo:
+		resp = 0
+	case cg.FesCoreOpcodeMediaSnapshotControl:
+		resp = 0
+	case cg.FesCoreOpcodeBlitControl, cg.FesCoreOpcodeHostAudio:
+		resp = 0
 	}
 	f.gpi = cg.FesCoreSignature | ack | uint32(resp)
 	return nil
@@ -302,12 +376,7 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	loader.boot.cpu = cpu
 	r.f.s.state.loader = loader
 
-	sl := &sharedTestLease{r: r.f.lease.r}
-	sl.r.Shared = true
-	sharedStore, err := packagestore.New(r.f.files.files, sl)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sharedStore, _ := newLibraryTestStore(t, r, make(fstest.MapFS))
 	r.f.s.state.store = sharedStore
 
 	nic, controller := newProgramNetwork(t)
@@ -447,9 +516,17 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	if st := r.f.s.Status(); st.State != ProgramRunning {
 		t.Fatalf("expected CoreV2 session still running after ErrArgument SwapMedia, got %+v", st)
 	}
-	if _, _, err := r.f.s.SaveMedia(ctx, sess2, 1); !errors.Is(err, computer.ErrArgument) {
-		t.Fatalf("expected computer.ErrArgument for CoreV2 SaveMedia without panic, got %v", err)
+	if saved, dirty, err := r.f.s.SaveMedia(ctx, sess2, 1); !errors.Is(err, block.ErrReadOnly) || dirty || len(saved) != 0 {
+		t.Fatalf("expected block.ErrReadOnly for non-persistent CoreV2 SaveMedia(unit 1), got len=%d dirty=%v err=%v", len(saved), dirty, err)
 	}
+	r.f.s.state.skipPersistence = false
+	if saved, dirty, err := r.f.s.SaveMedia(ctx, sess2, 1); err != nil || dirty || len(saved) != 0 {
+		t.Fatalf("expected clean CoreV2 SaveMedia(unit 1) to succeed with dirty=false, got len=%d dirty=%v err=%v", len(saved), dirty, err)
+	}
+	if _, _, err := r.f.s.SaveMedia(ctx, sess2, 0); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected computer.ErrArgument for read-only CoreV2 SaveMedia(unit 0), got %v", err)
+	}
+	r.f.s.state.skipPersistence = true
 	if _, apiErr := target.EjectMedia(ctx, bind1); apiErr != nil {
 		t.Fatalf("target.EjectMedia(unit 1): %v", apiErr)
 	}
@@ -484,6 +561,8 @@ func TestCoreV2LiveMailboxWord(t *testing.T) {
 		cg.FesCoreOpcodeVideoInfo,
 		cg.FesCoreOpcodeGamepadButtons,
 		cg.FesCoreOpcodeOverlayControl,
+		cg.FesCoreOpcodeBlitControl,
+		cg.FesCoreOpcodeHostAudio,
 		cg.FesCoreOpcodeMediaInfo,
 		cg.FesCoreOpcodeMediaBegin,
 		cg.FesCoreOpcodeMediaCommit,
@@ -650,5 +729,145 @@ func TestCoreV2MediaKeepsScopedMACLiveWithBatch(t *testing.T) {
 	}
 	if scopedCPU.batches != 1 {
 		t.Fatalf("expected 1 batch call, got %d", scopedCPU.batches)
+	}
+}
+
+func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader, err = loader.WithDE25StandardScanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const buildHex = "fedcba9876543210fedcba9876543210"
+	buildBytes, _ := hex.DecodeString(buildHex)
+	var build [16]byte
+	copy(build[:], buildBytes)
+	payload := bytes.Repeat([]byte{0x33, 0xcc}, 256)
+	desc := corepackage.Descriptor{
+		Format:  6,
+		Core:    corepackage.Core{ID: "fes.test-v2-prim", Name: "Core V2 Prim", Description: "test", Version: "1.0.0"},
+		Target:  corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: fmtSum256(payload)},
+		ABI:     corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
+		Interfaces: []corepackage.Interface{
+			{ID: cg.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+			{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0, Required: true},
+			{ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+			{ID: cg.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceInputGamepadID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceInputKeyboardID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceInputPointerID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfacePersistStateID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceRtcWallClockID, Major: 1, Minor: 0, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           buildHex,
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("d", 40),
+			RecipeSHA256: strings.Repeat("e", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+	fcoreBytes, _, err := corepackage.BuildFormat6Archive(desc, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &fakeCoreV2Endpoint{
+		caps:         runtimeadmission.DE25CoreV2Capabilities(desc),
+		build:        build,
+		gpi:          cg.FesCoreSignature,
+		kbdMode:      3,
+		persistWords: []uint16{0x1111, 0x2222},
+		persistTag:   0x7777,
+		overlayState: 8,
+	}
+	cpu := &coreV2CPU{
+		reloadCPU: r.f.cpu,
+		ep:        ep,
+		baseAddr:  r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesDe25ComputerPeripheralOffset),
+	}
+	loader.boot.cpu = cpu
+	r.f.s.state.loader = loader
+	r.f.s.state.wallClockNow = func() time.Time { return time.Date(2026, time.December, 26, 6, 15, 0, 0, time.UTC) }
+
+	sharedStore, _ := newLibraryTestStore(t, r, make(fstest.MapFS))
+	r.f.s.state.store = sharedStore
+	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Launch persistent HID-keyboard core: sets wall clock, initializes persist tracking.
+	r.f.s.state.viewMu.Lock()
+	gen := r.f.s.state.view.Generation
+	r.f.s.state.viewMu.Unlock()
+	sess, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{Archive: archive}, LibraryLaunchOptions{Persistent: true})
+	if err != nil {
+		t.Fatalf("LaunchUploadedWithOptions(prim HID): %v", err)
+	}
+	if ep.wallClock[0] != 2026 {
+		t.Fatalf("expected wall clock year 2026, got %d", ep.wallClock[0])
+	}
+	if r.f.s.KeyboardUsesEvents(sess) {
+		t.Fatal("expected KeyboardUsesEvents false for mode 3")
+	}
+	if !r.f.s.PointerCapable(sess) {
+		t.Fatal("expected PointerCapable true")
+	}
+	if r.f.s.state.computer.SessionDisplay() == nil {
+		t.Fatal("expected CoreV2 SessionDisplay() non-nil when overlay capability present")
+	}
+	var rows [9]uint16
+	rows[0] = 0x0010
+	if err := r.f.s.Keyboard(ctx, sess, rows); err != nil || ep.kbdRows[0] != 0x0010 {
+		t.Fatalf("Keyboard(HID) err=%v row0=%#x", err, ep.kbdRows[0])
+	}
+	if err := r.f.s.MouseRelative(ctx, sess, 10, -4, 1); err != nil || ep.ptrRelCount != 1 {
+		t.Fatalf("MouseRelative err=%v count=%d", err, ep.ptrRelCount)
+	}
+	if err := r.f.s.controllerInput(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA), [2]int8{40, -20}); err != nil {
+		t.Fatalf("controllerInput(analog) err=%v", err)
+	}
+	wantY := int16(-20) * 256
+	if ep.analog[0] != uint16(int16(40)*256) || ep.analog[1] != uint16(wantY) {
+		t.Fatalf("unexpected analog axes: %#x %#x", ep.analog[0], ep.analog[1])
+	}
+	// Mutate persist words and return: should capture and save to store.
+	ep.persistWords[0], ep.persistWords[1] = 0xabcd, 0xef01
+	if _, err := r.f.s.Return(ctx, sess); err != nil {
+		t.Fatalf("Return(prim HID): %v", err)
+	}
+	// Relaunch with mode 2 (event queue): should restore saved persist words and route key events.
+	ep.persistWords[0], ep.persistWords[1] = 0, 0
+	ep.kbdMode = 2
+	r.f.s.state.viewMu.Lock()
+	gen = r.f.s.state.view.Generation
+	r.f.s.state.viewMu.Unlock()
+	sess2, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{Archive: archive}, LibraryLaunchOptions{Persistent: true})
+	if err != nil {
+		t.Fatalf("LaunchUploadedWithOptions(prim events): %v", err)
+	}
+	if ep.persistWords[0] != 0xabcd || ep.persistWords[1] != 0xef01 {
+		t.Fatalf("expected persisted words restored on relaunch, got %x", ep.persistWords)
+	}
+	if !r.f.s.KeyboardUsesEvents(sess2) {
+		t.Fatal("expected KeyboardUsesEvents true for mode 2")
+	}
+	if err := r.f.s.KeyboardEvents(ctx, sess2, rows); err != nil {
+		t.Fatalf("KeyboardEvents err=%v", err)
+	}
+	if pending, err := r.f.s.ServiceKeyboard(ctx, sess2); err != nil || pending || ep.kbdEvents != 1 || ep.lastKbdUsage != 4 || ep.lastKbdPress != 1 {
+		t.Fatalf("ServiceKeyboard pending=%v events=%d usage=%d press=%d err=%v", pending, ep.kbdEvents, ep.lastKbdUsage, ep.lastKbdPress, err)
+	}
+	if _, err := r.f.s.Return(ctx, sess2); err != nil {
+		t.Fatalf("Return(prim events): %v", err)
 	}
 }
