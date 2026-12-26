@@ -49,7 +49,7 @@ func TestROMLaunchClientUploadLimits(t *testing.T) {
 }
 func TestROMWithExpansionUsesOrdinaryLibraryLoad(t *testing.T) {
 	good := corepackage.ROMLinkIdentity{ROMID: "machine", Role: "cartridge", MapSHA256: strings.Repeat("b", 64), SourceSHA256: strings.Repeat("c", 64), SourceSize: 8192, ProgrammedSHA256: strings.Repeat("d", 64), ProgrammedSize: 4000}
-	for _, kind := range []string{"valid", "missing ROM identity", "bad id", "bad map", "bad source", "bad source size", "bad programmed hash", "bad programmed size"} {
+	for _, kind := range []string{"valid", "uploaded firmware past the linker bound", "missing ROM identity", "source over the upload bound", "bad id", "bad map", "bad source", "bad source size", "bad programmed hash", "bad programmed size"} {
 		t.Run(kind, func(t *testing.T) {
 			link := good
 			switch kind {
@@ -61,6 +61,11 @@ func TestROMWithExpansionUsesOrdinaryLibraryLoad(t *testing.T) {
 				link.SourceSHA256 = strings.Repeat("A", 64)
 			case "bad source size":
 				link.SourceSize++
+			case "uploaded firmware past the linker bound":
+				// The CD-i 490's 640 KiB image, which the runtime uploads.
+				link.Role, link.SourceSize = "firmware", 655360
+			case "source over the upload bound":
+				link.SourceSize = corepackage.MaxUploadROMSize + 1024
 			case "bad programmed hash":
 				link.ProgrammedSHA256 = ""
 			case "bad programmed size":
@@ -75,7 +80,7 @@ func TestROMWithExpansionUsesOrdinaryLibraryLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = contentClientWithTransport(&staticResponseTransport{body: string(data)}).LoadLibraryCore(context.Background(), 1, strings.NewReader("x"), status.CorePackage.PackageID)
-			if (err == nil) != (kind == "valid") {
+			if (err == nil) != (kind == "valid" || kind == "uploaded firmware past the linker bound") {
 				t.Fatalf("kind=%s err=%v", kind, err)
 			}
 		})

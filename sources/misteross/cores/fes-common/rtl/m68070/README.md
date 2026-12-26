@@ -5,7 +5,7 @@ instruction set with the 68070's own exception stack frames. It is original
 RTL. It does not instantiate, translate or include FX68K or any other 68000
 core. The Atari ST uses the separate, cycle-accurate [`m68000`](../m68000/README.md),
 which has the original part's pins, timing and stack frames. This engine is
-written for the CD-i core, which is not in this repository yet.
+written for the [CD-i core](../../../fes-cdi/README.md).
 
 `fes_68070` is the whole part: that CPU with its on-chip side,
 `fes_68070_onchip`, which holds the address decode, the interrupt control,
@@ -250,8 +250,7 @@ source at the same level, a count of zero, the reserved device types and
 operand sizes, and cycle-steal requests on a dual-address transfer. No
 choice listed under "On-chip side" has been checked against a real part or
 against software written for one, one by one. As a whole, the part compiles in
-Quartus Pro and runs CD-i discs on a DE25-Nano in the CD-i build, which is not
-in this repository yet.
+Quartus Pro and runs CD-i discs on a DE25-Nano in the CD-i build.
 
 `lockstep` runs random instruction streams and compares the registers, both
 stack pointers, the status register and every written byte after each

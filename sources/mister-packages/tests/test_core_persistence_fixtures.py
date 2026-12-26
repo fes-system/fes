@@ -45,8 +45,8 @@ def decode_game_record(data, core_id, game_id):
     if data[80:80+length] != b"fes.pc386.machine" or (major, minor, count) != (1, 0, 72):
         raise ValueError("layout")
     words = list(struct.unpack_from("<72H", data, 80 + length))
-    preset, frequency, profile, turbo, base, irq, dma, reserved = words[:8]
-    if preset > 7 or profile > 1 or turbo > 1 or reserved or dma != 1:
+    preset, frequency, profile, turbo, base, irq, dma, gameport = words[:8]
+    if preset > 7 or profile > 1 or turbo > 1 or gameport > 2 or dma != 1:
         raise ValueError("setting")
     if frequency and (not preset or not 10 <= frequency <= 1000):
         raise ValueError("frequency")

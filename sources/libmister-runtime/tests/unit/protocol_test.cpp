@@ -465,7 +465,10 @@ void TestPc386CoreDataProtocol()
 	assert(request.operation == Operation::update_core_settings && request.settings.pc386 &&
 		request.game_id == "ultima-vi" && request.settings.machine.preset == 3 &&
 		request.settings.machine.frequency == 250 && request.settings.machine.sb_base == 576 &&
-		request.settings.machine.sb_irq == 5);
+		request.settings.machine.sb_irq == 5 && request.settings.machine.gameport == 0);
+	assert(Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":2}}", &request).ok());
+	assert(request.settings.machine.gameport == 2);
+	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":65536}}", &request).ok());
 	// The record checks value sets; the wire takes any 16-bit word, exact keys only.
 	assert(!Parse(update + "{\"preset\":3}}", &request).ok());
 	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"extra\":1}}", &request).ok());

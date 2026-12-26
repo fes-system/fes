@@ -19,6 +19,7 @@ from boards.de25nano.package.export_core_package import (
     build_identity, export_package, verify_record_source_at_revision)
 from boards.de25nano.producers import build_atari_st_package as atari_st
 from boards.de25nano.producers import build_c64_package as c64
+from boards.de25nano.producers import build_cdi_package as cdi
 from boards.de25nano.producers import build_machine_package as shared
 from boards.de25nano.producers import build_pcxt_package as pcxt
 from boards.de25nano.producers import build_pc386_package as pc386
@@ -36,7 +37,7 @@ CASES = (
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
-PRODUCERS = (atari_st, c64, pcxt, pc386)
+PRODUCERS = (atari_st, c64, pcxt, pc386, cdi)
 # Machines whose guest memory is the HPS DDR window.
 WINDOW = (atari_st, c64, pcxt)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
@@ -641,6 +642,42 @@ class MachineProducerTests(MachineProducerFixture):
                 self.assertIn('the FES AT BIOS and Super VGA BIOS', description)
                 self.assertNotIn('Bochs BIOS', description)
                 self.assertNotIn('LGPL VGABios', description)
+
+    def test_cdi_declares_exactly_what_its_mailbox_reports(self):
+        payload = self.root / 'core.rbf'
+        payload.write_bytes(b'unqualified payload fixture')
+        self.addCleanup(payload.unlink)
+        record = self.record(cdi, 'cdi490')
+        parameters = verify_record_source_at_revision(self.root, record)['parameters']
+        self.assertEqual((parameters['core_id'], parameters['rom_id'], parameters['model']),
+                         ('fes.cdi', 'cdi-firmware', 'cdi490'))
+        self.assertEqual((parameters['firmware_delivery'], parameters['firmware_bytes']),
+                         ('gp-firmware-upload-v1', 655360))
+        self.assertEqual(parameters['guest_memory'], 'hps-window')
+        self.assertEqual(parameters['machine_clock_hz'], 30000000)
+        manifest = tomllib.loads(cdi.manifest(record, payload).decode())
+        self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': 1})
+        interfaces = {i['id']: i for i in manifest['interfaces']}
+        self.assertEqual(set(interfaces), {
+            'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
+            'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout', 'fes.fabric.firmware-upload',
+            'fes.memory.hps-ddr', 'fes.media.atapi-cd', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'})
+        self.assertEqual({name for name, i in interfaces.items() if not i['required']}, {'fes.capture.de25-native'})
+        # The runtime admits the package only if its required capability
+        # interfaces are exactly the mailbox's: the words the DE25 sim reads.
+        masks = {}
+        for line in (ROOT / shared.ABI).read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1].startswith('FES_COMPUTER_INTERFACE_') and \
+                    parts[1].endswith('_CAPABILITY_MASK'):
+                name = parts[1][len('FES_COMPUTER_INTERFACE_'):-len('_CAPABILITY_MASK')]
+                masks[name] = int(parts[2].split("'h")[1], 16)
+        word = 0
+        for name, interface in interfaces.items():
+            key = name.removeprefix('fes.').replace('.', '_').replace('-', '_').upper()
+            if interface['required'] and key in masks:
+                word |= masks[key]
+        self.assertEqual((word & 0xffff, word >> 16), (0x300b, 0x0200))
 
 
 if __name__ == '__main__':
