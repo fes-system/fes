@@ -48,7 +48,7 @@ func TestObserveRuntimeInputBindsComputerKeyboardHID(t *testing.T) {
 		t.Fatalf("HID outside fes.computer bound: %+v %v", obs, err)
 	}
 	obs, err = observeRuntimeInput(context.Background(), misterruntime.NewRuntime(observationControl{response: response("fes.mister-shell", "fes.gamepad")}, "", 0, 0))
-	if err != nil || obs.Binding == nil || !obs.Binding.Shoulders || obs.Binding.Keypad || obs.Binding.Generation != 4 {
+	if err != nil || obs.Binding == nil || !obs.Binding.Shoulders || !obs.Binding.XY || obs.Binding.Keypad || obs.Binding.Generation != 4 {
 		t.Fatalf("MiSTer shell observation %+v %v", obs, err)
 	}
 	if obs.KeyboardHID != nil {
@@ -62,6 +62,43 @@ func TestObserveRuntimeInputBindsComputerKeyboardHID(t *testing.T) {
 	if err != nil || obs.Binding != nil {
 		t.Fatalf("single gamepad outside the MiSTer shell bound to ports: %+v %v", obs, err)
 	}
+}
+
+func TestDreamcastControllerBinding(t *testing.T) {
+	generation := uint64(4)
+	instance := strings.Repeat("1", 32)
+	descriptor := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: "fes.dreamcast", System: "dc"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: "de25-linux-dreamcast-v1"},
+		ABI:    corepackage.Contract{ID: "fes.application", Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: "fes.video.fixed-720p60", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true},
+			{ID: "fes.gamepad.ports", Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.video.session-display", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+		},
+	}
+	status := misterruntime.Protocol2Response{
+		OK: true, State: "running_development", Execution: "development",
+		RuntimeInstance: &instance, Generation: &generation,
+		ActivePackage: &misterruntime.Protocol2ActivePackage{PackageID: strings.Repeat("a", 64), Descriptor: descriptor},
+	}
+	observe := func(wantPorts, wantXY bool) {
+		t.Helper()
+		obs, err := observeRuntimeInput(context.Background(), misterruntime.NewRuntime(observationControl{response: status}, "", 0, 0))
+		if err != nil || (obs.Binding != nil) != wantPorts || wantPorts && (obs.Binding.XY != wantXY || obs.Binding.Shoulders || obs.Binding.Keypad) {
+			t.Fatalf("binding %+v, error %v, want ports %t and XY %t", obs.Binding, err, wantPorts, wantXY)
+		}
+	}
+	status.Capabilities.ActiveInterfaces = []misterruntime.Protocol2Interface{{ID: "fes.gamepad.ports", Major: 1, Minor: 1}}
+	observe(false, false)
+	status.Capabilities.ActiveInterfaces[0].Minor = 0
+	observe(true, true)
+	status.ActivePackage.Descriptor.Target.ProgrammingProfile = "fes-gp-v1"
+	observe(true, false)
 }
 
 func TestObserveRuntimeInputDirectDevelopmentKeepsRuntimeIdentity(t *testing.T) {

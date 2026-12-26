@@ -4772,9 +4772,11 @@ controller-to-ZX81-matrix translation. Packages that still declare
 
 A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
 two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
-have twelve buttons, so X, Y, L and R reach it too; on every other ports core
-those four are unsupported controls. `protocol.ControllerPorts` decides this
-from the shell ABI, never from the core ID.
+have twelve buttons, including X, Y, L and R. The DE25 Dreamcast library
+package uses `fes.gamepad.ports` 1.0. With that interface active and the
+descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
+and Y on the Maple pad and sends them in snapshot bits 8 and 9. L and R
+remain exclusive to the MiSTer shell. Other ports cores reject all four.
 
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
