@@ -25,9 +25,19 @@ import de25_pool  # noqa: E402
 import verify_fesos_2b as v2b  # noqa: E402
 
 
-def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
+def _mock_fesos_server(
+    boot_next: str = "",
+    *,
+    wdt_advance: bool = True,
+    data_partition_available: bool = True,
+    bad_frame_png: bool = False,
+    frame_source: str = "menu",
+    input_available: bool = True,
+    input_sticky: bool = False,
+) -> tuple[ThreadingHTTPServer, threading.Thread, str, dict]:
     token = "unit-test-token-0123456789abcdef"
     pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
     state = {
         "status": "idle",
         "dev": False,
@@ -36,6 +46,10 @@ def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, thread
         "lease_token": "",
         "logs": "FES dual-boot: cleared one-shot next in FES/BOOT.CFG\nFES_NATIVE_AGENT_READY\n",
         "post_calls": [],
+        "wdt_kicks": 1,
+        "diag_calls": 0,
+        "kb_keys": [],
+        "kb_mods": 0,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -74,14 +88,76 @@ def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, thread
                 self._json(200, {"total_bytes": len(txt), "next_offset": len(txt), "dropped": 0, "text": txt})
                 return
             if self.path == "/v1/diagnostics":
-                self._json(200, {"console_log": {"capacity_bytes": 65536, "total_bytes": len(state["logs"])}})
+                state["diag_calls"] += 1
+                if state["diag_calls"] > 1 and wdt_advance:
+                    state["wdt_kicks"] += 3
+                self._json(
+                    200,
+                    {
+                        "console_log": {"capacity_bytes": 65536, "total_bytes": len(state["logs"])},
+                        "http": {"listening": True, "addr": "127.0.0.1:8182", "total_conns": state["diag_calls"]},
+                        "storage": {"sectors": 100000, "read_ops": 12, "read_errors": 0, "write_errors": 0},
+                        "watchdog": {
+                            "started": True,
+                            "running": True,
+                            "stopped": False,
+                            "period_ms": 21474,
+                            "interval_ms": 7158,
+                            "kicks": state["wdt_kicks"],
+                            "check_failures": 0,
+                            "kick_failures": 0,
+                        },
+                        "input": {"mode": "multi"},
+                    },
+                )
+                return
+            if self.path == "/v1/storage/data-partition":
+                self._json(
+                    200,
+                    {
+                        "available": data_partition_available,
+                        "action": "none",
+                        "can_expand": False,
+                        "partition_index": 3,
+                        "current_bytes": 61682483200,
+                        "target_bytes": 0,
+                        "disk_bytes": 63864569856,
+                        "expandable_bytes": 0,
+                    },
+                )
+                return
+            if self.path.startswith("/v1/display/frame"):
+                raw = b"not-a-png" if bad_frame_png else valid_png
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("X-FES-Frame-Source", frame_source)
+                self.send_header("X-FES-Frame-Width", "1280")
+                self.send_header("X-FES-Frame-Height", "720")
+                self.send_header("X-FES-Frame-Sequence", "5")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if self.path == "/v1/development/input":
+                self._json(
+                    200,
+                    {
+                        "available": input_available,
+                        "keyboard_modifiers": state["kb_mods"],
+                        "keyboard_keys": list(state["kb_keys"]),
+                    },
+                )
                 return
             if self.path == "/v1/capabilities":
                 self._json(
                     200,
                     {
                         "platform": "de25_nano",
-                        "programming_profiles": ["de25-linux-computer-v1"],
+                        "programming_profiles": [
+                            "de25-core-v2",
+                            "de25-hdmi-pr-shell-v1",
+                            "de25-linux-computer-v1",
+                        ],
                         "abis": [{"id": "fes.computer", "interfaces": [{"id": "fes.video.fixed-720p60"}]}],
                     },
                 )
@@ -117,6 +193,32 @@ def _mock_fesos_server(boot_next: str = "") -> tuple[ThreadingHTTPServer, thread
                     self._json(400, {"error": {"code": "bad_request"}})
                     return
                 self._json(409, {"error": {"code": "conflict"}})
+                return
+            if self.path == "/v1/development/input/keyboard":
+                req = json.loads(body)
+                if req.get("action") == "press" and req.get("usage"):
+                    state["kb_keys"] = [int(req["usage"])]
+                self._json(
+                    200,
+                    {
+                        "available": input_available,
+                        "keyboard_modifiers": state["kb_mods"],
+                        "keyboard_keys": list(state["kb_keys"]),
+                    },
+                )
+                return
+            if self.path == "/v1/development/input/reset":
+                if not input_sticky:
+                    state["kb_keys"] = []
+                    state["kb_mods"] = 0
+                self._json(
+                    200,
+                    {
+                        "available": input_available,
+                        "keyboard_modifiers": state["kb_mods"],
+                        "keyboard_keys": list(state["kb_keys"]),
+                    },
+                )
                 return
             if self.path == "/v1/development/core":
                 state["status"] = "active"
@@ -1010,6 +1112,78 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
         self.assertTrue(v2b.should_send_ctrl_b_fallback(after_ready_idle[ready_off:]))
         after_ready_panic = uart_log + "panic: oops\n"
         self.assertFalse(v2b.should_send_ctrl_b_fallback(after_ready_panic[ready_off:]))
+
+    def _run_mock_exercise(self, **server_kwargs) -> dict:
+        srv, _, tok, _ = _mock_fesos_server(**server_kwargs)
+        try:
+            host, port = srv.server_address
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run"
+                runner = v2b.Runner(
+                    run_dir,
+                    Path(tmp) / "u-boot.itb",
+                    Path(tmp) / "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23.fcore",
+                )
+                try:
+                    return runner.exercise_fesos_http(
+                        f"http://{host}:{port}",
+                        tok,
+                        b"mock-fcore",
+                        "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23",
+                    )
+                finally:
+                    runner.stop_lease_renewal()
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_contract5_passes_all_eight_surfaces(self) -> None:
+        res = self._run_mock_exercise()
+        c5 = res["contract5"]
+        self.assertTrue(c5["all_passed"])
+        self.assertEqual(set(c5["surfaces"]), set(v2b.CONTRACT5_SURFACES))
+        for name in v2b.CONTRACT5_SURFACES:
+            self.assertTrue(c5["surfaces"][name]["passed"], f"surface {name} failed")
+
+    def test_contract5_watchdog_stall_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "watchdog kicks did not advance"):
+            self._run_mock_exercise(wdt_advance=False)
+
+    def test_contract5_data_partition_unavailable_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "bad data-partition status"):
+            self._run_mock_exercise(data_partition_available=False)
+
+    def test_contract5_display_frame_bad_png_or_source_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "PNG signature"):
+            self._run_mock_exercise(bad_frame_png=True)
+        with self.assertRaisesRegex(AssertionError, "bad display frame headers"):
+            self._run_mock_exercise(frame_source="raw")
+
+    def test_contract5_dev_input_roundtrip_failure_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "development input unavailable"):
+            self._run_mock_exercise(input_available=False)
+        with self.assertRaisesRegex(AssertionError, "did not clear keyboard state"):
+            self._run_mock_exercise(input_sticky=True)
+
+    def test_contract5_uart_markers_validation(self) -> None:
+        full_uart = "\n".join(
+            [
+                "FES_NATIVE_HPS_CONTEXT PASS sha256=abc",
+                "FES_NATIVE_HPS_IO PASS count=164",
+                "FES_NATIVE_PR_SHELL_READY root=FES/PRSHELLS",
+                "FES_NATIVE_FESDATA3_MOUNTED label=FESDATA3 block_size=4096 blocks=1000 writable=true",
+                "FES_NATIVE_FESDATA3_STORAGE saves=fesdata3/saves",
+                "FES_NATIVE_WATCHDOG_ARMED timeout=21.47s",
+                "FES_NATIVE_SHARED_USB READY input=multi",
+                "FES_NATIVE_NETWORK_DHCP address=192.168.10.3/24",
+            ]
+        )
+        markers = v2b.assert_contract5_uart_markers(full_uart)
+        self.assertTrue(all(markers.values()))
+        missing_uart = "\n".join(full_uart.splitlines()[:-1])
+        with self.assertRaisesRegex(AssertionError, "network_dhcp"):
+            v2b.assert_contract5_uart_markers(missing_uart)
 
 
 if __name__ == "__main__":
