@@ -26,10 +26,8 @@ local focus = "list" -- "tabs", "filters", "list"
 local selected_i = 1
 local scroll_i = 1
 
--- Counts the snapshots taken, for the drawing keys below.
-local generation = 0
--- Each listed item's words, cut to the list's width, kept for one snapshot.
-local row_words = {}
+-- What an item shows, by item: kept for one snapshot (see prepared below).
+local shown_rows, shown_details = {}, {}
 local snap = { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
 local loading = true
 local load_err = nil
@@ -175,8 +173,7 @@ local function refresh(force)
     end
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
-    generation = generation + 1
-    row_words = {}
+    shown_rows, shown_details = {}, {}
     local next_phases = {}
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
@@ -554,46 +551,139 @@ local function legend(tab, sel)
   return table.concat(parts, "   ")
 end
 
-local function detail(g, t, tab, sel, x, y, w, h)
+-- A DE10 has 12 ms for a draw, and rebuilding this page took it 15. So text
+-- is cut, wrapped and coloured once, when it is first shown, and drawn from
+-- that; and each part of the page is a gfx.segment run, so a draw copies the
+-- parts that did not change. Focus blinks, so it is drawn outside the runs.
+
+-- gfx.text options for a face-8 text in color on a surface, built once.
+local styles, styles_scale = {}, nil
+local function style(g, color, on, dim, face, align)
+  if styles_scale ~= g.scale then styles, styles_scale = {}, g.scale end
+  local key = tostring(color) .. "|" .. on .. "|" .. (dim and "dim" or "") .. "|" .. (face or "") .. "|" .. (align or "")
+  local s = styles[key]
+  if not s then
+    local f = face or th().body_face or "regular"
+    s = { size = 8 * g.scale * (f == "terminal" and 2 or 1), face = f, color = retro.ink(color, on, dim), align = align }
+    styles[key] = s
+  end
+  return s
+end
+
+-- Text prepared from the same words is shared between snapshots, so a
+-- running download prepares only its own row again. Each has a serial number
+-- for the drawing keys. Dropped when it grows.
+local cache, cache_n, serial = {}, 0, 0
+local function prepared(key, build, ...)
+  local p = cache[key]
+  if not p then
+    if cache_n >= 256 then cache, cache_n = {}, 0 end
+    serial = serial + 1
+    p = build(...)
+    p.serial = serial
+    cache[key] = p
+    cache_n = cache_n + 1
+  end
+  return p
+end
+
+local function build_row(g, title, tag, sub, rw)
+  return {
+    title = retro.fit(g, title, rw - retro.measure(g, tag) - 16),
+    tag = tag,
+    sub = retro.fit(g, sub, rw - 8),
+  }
+end
+
+local function row_of(g, tab, item, rw)
+  local p = shown_rows[item]
+  if not p or p.width ~= rw then
+    local title = item_title(item)
+    local tag, sub = row_text(tab, item)
+    p = prepared("row|" .. rw .. "|" .. title .. "|" .. tag .. "|" .. sub, build_row, g, title, tag, sub, rw)
+    p.width = rw
+    shown_rows[item] = p
+  end
+  return p
+end
+
+local function draw_row(g, p, idx, ry, rw, chosen)
+  local t = th()
+  local s = g.scale
+  local under = chosen and "highlight" or "surface"
+  if chosen then retro.select_bar(g, 14, ry, rw, ROW_H - 2) end
+  local ink = chosen and t.on_accent or t.text
+  local x, y = g.ox + 18 * s, g.oy + ry * s
+  gfx.text(p.title, x, y, style(g, ink, under))
+  gfx.text(p.tag, g.ox + (14 + rw - 4) * s, y, style(g, ink, under, false, nil, "right"))
+  gfx.text(p.sub, x, y + 10 * s, style(g, chosen and t.on_accent or t.secondary, under, true))
+  retro.hit(g, "row:" .. idx, 14, ry, rw, ROW_H - 2)
+end
+
+-- The detail panel's lines for one item: {text, y, style}, y from its top.
+local function build_detail(g, tab, sel, meta, w, h)
+  local t = th()
+  local lines = {}
   local tw = w - 16
-  local ty = y + 8
+  local y = 8
+  local function put(text, st, step)
+    lines[#lines + 1] = { text, y, st }
+    y = y + step
+  end
   for _, line in ipairs(retro.wrap(g, item_title(sel), tw, "pixel", 2)) do
-    retro.text(g, line, x + 8, ty, { face = "pixel", color = t.highlight, on = "surface" })
-    ty = ty + 11
+    put(line, style(g, t.highlight, "surface", false, "pixel"), 11)
   end
-  ty = ty + 4
-  local meta
-  if tab == "cores" then
-    meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
-  elseif tab == "jobs" then
-    meta = "Status: " .. (sel.phase or "")
-  else
-    meta = "by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size)
-  end
-  retro.text(g, retro.fit(g, meta, tw), x + 8, ty, { color = t.secondary, on = "surface", dim = true })
-  ty = ty + 14
+  y = y + 4
+  local dim = style(g, t.secondary, "surface", true)
+  put(retro.fit(g, meta, tw), dim, 14)
   local desc = sel.description or ""
   if tab == "jobs" then desc = (sel.error and sel.error ~= "") and ("Error: " .. sel.error) or "" end
-  local room_lines = math.max(1, math.floor((y + h - 40 - ty) / 10))
+  local room_lines = math.max(1, math.floor((h - 40 - y) / 10))
   for _, line in ipairs(retro.wrap(g, desc, tw, nil, math.min(6, room_lines))) do
-    retro.text(g, line, x + 8, ty, { color = t.text, on = "surface" })
-    ty = ty + 10
+    put(line, style(g, t.text, "surface"), 10)
   end
   if tab == "cores" then
     if sel.system_menu_label and sel.system_menu_label ~= "" then
-      ty = ty + 4
-      retro.text(g, retro.fit(g, "Includes system UI: " .. sel.system_menu_label, tw), x + 8, ty, { color = t.secondary, on = "surface", dim = true })
-      ty = ty + 10
+      y = y + 4
+      put(retro.fit(g, "Includes system UI: " .. sel.system_menu_label, tw), dim, 10)
     end
     if sel.status_reason and sel.status_reason ~= "" then
-      ty = ty + 4
+      y = y + 4
       for _, line in ipairs(retro.wrap(g, sel.status_reason, tw, nil, 2)) do
-        retro.text(g, line, x + 8, ty, { color = t.highlight, on = "surface" })
-        ty = ty + 10
+        put(line, style(g, t.highlight, "surface"), 10)
       end
     end
   elseif tab == "themes" and sel.active then
-    retro.text(g, "Currently active", x + 8, y + h - 18, { face = "pixel", color = t.highlight, on = "surface" })
+    y = h - 18
+    put("Currently active", style(g, t.highlight, "surface", false, "pixel"), 0)
+  end
+  return lines
+end
+
+local function detail_of(g, tab, sel, w, h)
+  local p = shown_details[sel]
+  if not p or p.width ~= w or p.height ~= h or p.scale ~= g.scale then
+    local meta
+    if tab == "cores" then
+      meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
+    elseif tab == "jobs" then
+      meta = "Status: " .. (sel.phase or "")
+    else
+      meta = "by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size)
+    end
+    local key = table.concat({ "detail", tab, w, h, g.scale, item_title(sel), meta, sel.description or "", sel.error or "",
+      sel.system_menu_label or "", sel.status_reason or "", tostring(sel.active) }, "|")
+    p = prepared(key, build_detail, g, tab, sel, meta, w, h)
+    p.width, p.height, p.scale = w, h, g.scale
+    shown_details[sel] = p
+  end
+  return p
+end
+
+local function draw_detail(g, p, x, y)
+  local s = g.scale
+  for _, line in ipairs(p) do
+    gfx.text(line[1], g.ox + (x + 8) * s, g.oy + (y + line[2]) * s, line[3])
   end
 end
 
@@ -627,11 +717,6 @@ local function onboarding_box(g, t)
   retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
 end
 
--- A full draw is about 12,000 instructions, more than a DE10 finishes within
--- the draw budget, and a draw over the budget is not shown. So each part is a
--- gfx.segment run, a draw copies the parts that did not change, and a new
--- picture takes up to three draws: the chrome, the list, then the detail.
--- Focus blinks, so it is drawn outside the runs.
 local function chrome(g, top, bottom, lw, dx, dw)
   local t = th()
   retro.background(g)
@@ -690,40 +775,22 @@ local function button_focus(g, buttons, width, i, y, h)
   retro.focus(g, x, y, width(g, buttons[i]), h)
 end
 
-local function words(g, tab, item, rw)
-  local w = row_words[item]
-  if not w or w.width ~= rw then
-    local tag, sub = row_text(tab, item)
-    w = {
-      width = rw,
-      title = retro.fit(g, item_title(item), rw - retro.measure(g, tag) - 16),
-      tag = tag,
-      sub = retro.fit(g, sub, rw - 8),
-    }
-    w.key = w.title .. "|" .. tag .. "|" .. w.sub
-    row_words[item] = w
+-- ready prepares the text of the visible rows and the detail, at most four
+-- rows or one detail at a time. False means that it had to: a later draw goes
+-- on, so no draw both prepares and paints.
+local function ready(g, tab, items, last, rw, dw, ph)
+  local first = serial
+  for idx = scroll_i, last do
+    if serial - first >= 4 then return false end
+    row_of(g, tab, items[idx], rw)
   end
-  return w
-end
-
-local function draw_row(g, w, idx, ry, rw, chosen)
-  local t = th()
-  local under = "surface"
-  if chosen then
-    retro.select_bar(g, 14, ry, rw, ROW_H - 2)
-    under = "highlight"
-  end
-  local ink = chosen and t.on_accent or t.text
-  retro.text(g, w.title, 18, ry, { color = ink, on = under })
-  retro.text(g, w.tag, 14 + rw - 4, ry, { color = ink, on = under, align = "right" })
-  retro.text(g, w.sub, 18, ry + 10, { color = chosen and t.on_accent or t.secondary, on = under, dim = true })
-  retro.hit(g, "row:" .. idx, 14, ry, rw, ROW_H - 2)
+  if serial == first and items[selected_i] then detail_of(g, tab, items[selected_i], dw, ph) end
+  return serial == first
 end
 
 function draw()
   local g = retro.grid()
   local t = th()
-  gfx.clear(t.background)
   local tab = TABS[tab_i].id
   local top = tab == "cores" and 70 or 48
   local bottom = g.h - 17 - 14
@@ -731,7 +798,16 @@ function draw()
   local dx = 8 + lw + 8
   local dw = g.w - 8 - dx
   local ph = bottom - top
-  local framed = gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
+  local rw = lw - 12
+  local items = clamp_selection()
+  local visible = math.max(1, math.floor((ph - 8) / ROW_H))
+  if selected_i >= scroll_i + visible then scroll_i = selected_i - visible + 1 end
+  local last = math.min(#items, scroll_i + visible - 1)
+  -- The picture on screen stays until the new one's text is ready.
+  if room.presented and not ready(g, tab, items, last, rw, dw, ph) and gfx.reuse() then return end
+
+  gfx.clear(t.background)
+  gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
   gfx.segment("tabs|" .. tab_i, draw_tabs, g)
   if focus == "tabs" then button_focus(g, TABS, tab_width, tab_i, 26, 14) end
   if tab == "cores" then
@@ -739,7 +815,6 @@ function draw()
     if focus == "filters" then button_focus(g, CORE_FILTERS, filter_width, filter_i, 48, 16) end
   end
 
-  local items = clamp_selection()
   local empty
   if loading and #items == 0 then
     empty = "Loading catalog…"
@@ -752,28 +827,21 @@ function draw()
     for i, line in ipairs(retro.wrap(g, empty, lw - 16, nil, 3)) do
       retro.text(g, line, 16, top + 8 + (i - 1) * 10, { color = t.secondary, on = "surface", dim = true })
     end
-  elseif framed then
-    local visible = math.max(1, math.floor((ph - 8) / ROW_H))
-    if selected_i >= scroll_i + visible then scroll_i = selected_i - visible + 1 end
-    if selected_i < scroll_i then scroll_i = selected_i end
-    local rw = lw - 12
-    local fresh = 0
-    for idx = scroll_i, math.min(#items, scroll_i + visible - 1) do
+  else
+    for idx = scroll_i, last do
       local ry = top + 4 + (idx - scroll_i) * ROW_H
       local chosen = idx == selected_i
-      local w = words(g, tab, items[idx], rw)
-      if not gfx.segment("row|" .. idx .. "|" .. ry .. (chosen and "|on|" or "|") .. w.key, draw_row, g, w, idx, ry, rw, chosen) then
-        fresh = fresh + 1
-      end
+      local p = row_of(g, tab, items[idx], rw)
+      gfx.segment("row|" .. idx .. "|" .. ry .. (chosen and "|on|" or "|") .. p.serial, draw_row, g, p, idx, ry, rw, chosen)
       if chosen and focus == "list" then retro.focus(g, 14, ry, rw, ROW_H - 2) end
     end
     if #items > visible then
-      retro.text(g, string.format("%d-%d of %d", scroll_i, math.min(#items, scroll_i + visible - 1), #items), 8 + lw - 6, bottom - 12, { color = t.secondary, on = "surface", dim = true, align = "right" })
+      retro.text(g, string.format("%d-%d of %d", scroll_i, last, #items), 8 + lw - 6, bottom - 12, { color = t.secondary, on = "surface", dim = true, align = "right" })
     end
     local sel = items[selected_i]
-    -- Moving the selection redraws two rows; a scroll or a new list, all of them.
-    if sel and fresh <= 3 then
-      gfx.segment("detail|" .. generation .. "|" .. tab_i .. "|" .. filter_i .. "|" .. selected_i, detail, g, t, tab, sel, dx, top, dw, ph)
+    if sel then
+      local p = detail_of(g, tab, sel, dw, ph)
+      gfx.segment("detail|" .. top .. "|" .. p.serial, draw_detail, g, p, dx, top)
     end
   end
 

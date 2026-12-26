@@ -24,9 +24,9 @@ func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
-	// The largest draw, ten new rows, takes about 7,200. A DE10 took about
-	// 15 ms for 12,600 instructions, so this is some 9 ms of its 12.
-	const ceiling = 7500
+	// The largest draw takes about 5,700. A DE10 took about 15 ms for 12,600
+	// instructions, so this is some 7 ms of its 12.
+	const ceiling = 6000
 	draws := func(what string, most int) {
 		t.Helper()
 		var got []uint64
@@ -43,25 +43,41 @@ func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
 		if m := slices.Max(got); m > ceiling {
 			t.Errorf("%s: a draw used %d instructions, ceiling %d", what, m, ceiling)
 		}
-		// 1.25 times the 1,100 to 1,400 a draw that copies every part takes.
+		// 1.25 times what a draw that copies every part takes.
 		for i, n := range got[most:] {
-			if n > 1800 {
+			if n > 1950 {
 				t.Errorf("%s: draw %d still used %d instructions", what, most+i+1, n)
 			}
 		}
 	}
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Computer number 5") })
-	draws("open", 3)
+	draws("open", 6)
 	r.Input("down")
-	draws("next row", 1)
+	draws("next row", 2)
 	for range 20 {
 		r.Input("down")
 	}
-	draws("scroll", 2)
+	draws("jump", 5)
+	// Rows and detail never go blank on the way, not even for one frame.
+	for i := range 15 {
+		r.Input("down")
+		for range 4 {
+			text := frameText(r.Step(r.last.Add(33 * time.Millisecond)))
+			if n := strings.Count(text, "Computer number"); n < 9 || !strings.Contains(text, "tape recorder") {
+				t.Fatalf("step %d: a frame shows %d titles of 9 or more, or no detail:\n%s", i, n, text)
+			}
+		}
+	}
+	for _, c := range r.work.calls {
+		if c.kind == "draw" && c.instructions > ceiling {
+			t.Errorf("scroll: a draw used %d instructions, ceiling %d", c.instructions, ceiling)
+		}
+	}
+	r.work.calls = nil
 	r.Input("filter_next")
 	draws("empty tab", 1)
 	r.Input("filter_prev")
-	draws("back", 3)
+	draws("back", 2)
 	svc.mu.Lock()
 	svc.snap.Jobs = []CatalogJobItem{{ID: "job", Kind: "core", TargetID: "fes.core2", Label: "Computer number 2", Phase: "downloading", Downloaded: 40, Total: 100}}
 	svc.mu.Unlock()
