@@ -56,6 +56,7 @@ Accepted decisions live in [docs/adr](docs/adr/README.md).
 
 - [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
+- [Run a core on a kit](docs/run-a-core.md): load a core over the network, with no SD card or image build.
 - [Bootable media](docs/bootable-media.md): build, provision and verify a flashable native image.
 - [Development](docs/development.md): worktrees, incremental builds and handoffs.
 
