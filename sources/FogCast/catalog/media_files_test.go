@@ -40,11 +40,12 @@ func TestLargeHardDisksAreFiles(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		defer reader.Close()
 		if got != media {
 			t.Fatalf("opened %+v", got)
 		}
-		return io.ReadAll(reader)
+		data, err := io.ReadAll(reader)
+		// A launch closes it after the upload already has.
+		return data, errors.Join(err, reader.Close(), reader.Close())
 	}
 	if got, err := read(); err != nil || !bytes.Equal(got, image) {
 		t.Fatalf("read %d bytes, %v", len(got), err)

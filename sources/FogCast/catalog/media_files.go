@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -22,8 +23,8 @@ import (
 // selection or launch would take minutes.
 const (
 	databaseMediaLimit = protocol.AtaDiskPagedMaxBytes
-	mediaFileSuffix       = ".img"
-	mediaImportPrefix     = ".import-"
+	mediaFileSuffix    = ".img"
+	mediaImportPrefix  = ".import-"
 	// abandonedImportAge is how long an unfinished import file goes without a
 	// write before cleanup takes it for the rest of a crash.
 	abandonedImportAge = time.Hour
@@ -33,8 +34,21 @@ func (s *Store) mediaFilePath(id string) string {
 	return filepath.Join(s.mediaDirectory, id+mediaFileSuffix)
 }
 
+// mediaFile may be closed twice, like a coreMediaSnapshot: an upload closes its
+// request body, and the launch that opened the file closes it again.
+type mediaFile struct {
+	*os.File
+	once sync.Once
+	err  error
+}
+
+func (f *mediaFile) Close() error {
+	f.once.Do(func() { f.err = f.File.Close() })
+	return f.err
+}
+
 // openMediaFile opens a media file whose length is the recorded one.
-func (s *Store) openMediaFile(id string, size int64) (*os.File, error) {
+func (s *Store) openMediaFile(id string, size int64) (*mediaFile, error) {
 	if s.mediaDirectory == "" {
 		return nil, ErrCoreMediaNotFound
 	}
@@ -52,7 +66,7 @@ func (s *Store) openMediaFile(id string, size int64) (*os.File, error) {
 	if err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	return file, nil
+	return &mediaFile{File: file}, nil
 }
 
 // importMediaFile stores a body as a media file. Importing the same bytes
