@@ -16,8 +16,8 @@ OUTPUT = ROOT / 'build/c64-openrom'
 COMPUTER = (
     (0xa000, 0xc000, ('basic.inc', 'basic.asm')),
     (0xe000, 0xe510, ('kernal.inc', 'math.asm', 'language.asm', 'kernal.asm')),
-    (0xe510, 0xea31, ('screen.asm', 'keyboard.asm', 'iec.asm')),
-    (0xea31, 0xeb81, ('irq.asm',)),
+    (0xe510, 0xea24, ('screen.asm', 'keyboard.asm', 'iec.asm')),
+    (0xea24, 0xeb81, ('irq.asm',)),
     (0xeb81, 0xed00, ('keymap.asm',)),
     (0xed00, 0xfce2, ('editor.asm', 'channels.asm', 'basic_io.asm')),
     (0xfce2, 0xff80, ('interrupts.asm',)),

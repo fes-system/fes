@@ -90,6 +90,38 @@ class OpenC64SystemTests(unittest.TestCase):
                             '30 PRINT N;ST:CLOSE2', 'RUN', cycles=25_000_000)
         self.assertIn(f'{len(sim.program())}  64', rows)
 
+    def test_directory_resumes_after_untalk_and_a_file_read(self):
+        # Two matching names on different sectors with a hidden entry between.
+        disk = bytearray(sim.disk())
+        first, second = offset(18, 1), offset(18, 2)
+        track = offset(18, 0) + 4 * 18
+        disk[track] -= 1
+        disk[track+1] &= ~(1 << 2)
+        disk[first:first+2] = bytes((18, 2))
+        disk[second:second+2] = bytes((0, 255))
+        for pos, name in ((first+32, b'NOT SELECTED'), (second, b'SECOND FILE HERE')):
+            disk[pos+2:pos+32] = disk[first+2:first+32]
+            disk[pos+5:pos+21] = name.ljust(16, b'\xa0')
+        disk[second+2] |= 0x40  # locked
+
+        # GET# releases the bus after each byte. At byte 40 a competing
+        # PRG read takes the sector buffer in the middle of the first name.
+        ram, rows = self.boot('10 OPEN1,8,0,"$0:S*"',
+                              '20 GET#1,A$:E=ST',
+                              '30 POKE49408+N,ASC(A$+CHR$(0)):N=N+1',
+                              '40 IF N=40 THEN OPEN2,8,2,"START":GET#2,B$:CLOSE2',
+                              '50 IF E=0 AND N<160 THEN 20',
+                              '60 PRINT N;E;ASC(B$):CLOSE1',
+                              '70 OPEN1,8,0,"$":GET#1,C$:GET#1,D$:CLOSE1:PRINT ASC(C$);ASC(D$)',
+                              'RUN', disk=disk, cycles=25_000_000)
+        expected = (b'\x01\x08\x01\x01\x00\x00\x12"FES OPEN DISK   " FE 2A\x00'
+                    b'\x01\x01\x03\x00   "START"            PRG\x00'
+                    b'\x01\x01\x03\x00   "SECOND FILE HERE" PRG<\x00'
+                    b'\x01\x01\x95\x02BLOCKS FREE.\x00\x00\x00')
+        self.assertIn(f'{len(expected)}  64  1', rows)
+        self.assertIn('1  8', rows)
+        self.assertEqual(ram[0xc100:0xc100+len(expected)], expected)
+
     def test_errors_and_cyclic_disk(self):
         _, rows = self.boot('10 OPEN15,8,15:OPEN5,8,2,"MISSING"',
                             '20 INPUT#15,E,M$,T,S:PRINT E;M$',
