@@ -146,7 +146,8 @@ class DE25ModelsTest(unittest.TestCase):
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):
-        self.assertEqual(tuple(self.build.MODELS), ('486sx', '486dx'))
+        self.assertEqual(tuple(self.build.MODELS), ('486dx', '486sx'))
+        self.assertEqual(self.build.selected(), '486dx')
         clock = self.build.model_clock('486dx')
         self.assertEqual((clock['c0'], clock['mhz']), (25, '125.333333'))
         self.assertNotEqual(clock['pll_ip'], self.build.model_clock('486sx')['pll_ip'])

@@ -254,7 +254,7 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(parameters['machine_clock_hz'], 120512821)
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual(json.loads(parameters['guest_rates'])['AUDIO_D'], 32640)
-        self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates())
+        self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates('486sx'))
         capture = json.loads(parameters['native_capture'])
         self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
         self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
@@ -357,8 +357,8 @@ class MachineProducerTests(MachineProducerFixture):
         # One identity per model, and the two models' identities differ.
         self.assertEqual({model: len(ids) for model, ids in identities.items()}, {'486sx': 1, 'clocktwin': 1})
         self.assertNotEqual(identities['486sx'], identities['clocktwin'])
-        # No model named is the first model; an unknown model has no clock.
-        self.assertEqual(board.clocks(spec)[0], 120512821)
+        # No model named is the first model (486dx); an unknown model has no clock.
+        self.assertEqual(board.clocks(spec)[0], 125333333)
         with self.assertRaisesRegex(ValueError, 'no model'):
             spec.model_clock('486dx2')
         # A machine-wide clock spec beside model_clock is refused, not silently preferred.
