@@ -1568,10 +1568,7 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			return d.pad(dreamcastInput(mask, stick), nil)
 		}
 		if m := p.computer.MisterShell(); m != nil {
-			if port != 0 {
-				return nil
-			}
-			return m.SetButtons(ctx, mask)
+			return m.SetButtons(ctx, port, mask)
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if err := v2.GamepadButtons(ctx, port, mask); err != nil {

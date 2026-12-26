@@ -13,6 +13,10 @@ import (
 	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 )
 
+// ControllerPorts is the number of gamepads sent via the consecutive
+// UIO joystick commands 0x02 and 0x03.
+const ControllerPorts = 2
+
 const (
 	targetFileIO uint8 = 0
 	targetUserIO uint8 = 1
@@ -217,10 +221,9 @@ func (d *Driver) Quiesce(ctx context.Context) error {
 	return d.setRun(ctx, false, deadline)
 }
 
-// SetButtons maps FES gamepad bits (Up=0x1..R=0x800) to MiSTer joystick 0
-// bits and sends UIO command 0x02.
-func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
-	if d == nil || ctx == nil {
+// SetButtons maps FES gamepad bits to the core's joystick layout on a zero-based port.
+func (d *Driver) SetButtons(ctx context.Context, port uint8, mask uint16) error {
+	if d == nil || ctx == nil || port >= ControllerPorts {
 		return computer.ErrArgument
 	}
 	if err := ctx.Err(); err != nil {
@@ -235,7 +238,7 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 		}
 	}
 	deadline := d.opDeadline(ctx, 0)
-	_, err := d.exchange(ctx, targetUserIO, []uint16{0x02, uint16(joystick), uint16(joystick >> 16)}, deadline)
+	_, err := d.exchange(ctx, targetUserIO, []uint16{0x02 + uint16(port), uint16(joystick), uint16(joystick >> 16)}, deadline)
 	return err
 }
 

@@ -24,8 +24,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/coreoptions"
@@ -51,7 +52,7 @@ type fakeMisterShellPort struct {
 	strobeHigh   bool
 
 	statusWords [8]uint16
-	joyWords    []uint32
+	joyWords    [2][]uint32
 	fileCmds    [][]uint16
 	fileStatus  [8]uint16
 
@@ -161,8 +162,9 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 					if cp[0] == 0x1e && len(cp) == 9 {
 						copy(f.statusWords[:], cp[1:])
 					}
-					if cp[0] == 0x02 && len(cp) >= 3 {
-						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
+					if (cp[0] == 0x02 || cp[0] == 0x03) && len(cp) == 3 {
+						port := cp[0] - 0x02
+						f.joyWords[port] = append(f.joyWords[port], uint32(cp[1])|(uint32(cp[2])<<16))
 					}
 				} else {
 					if cp[0] == 0x55 {
@@ -659,14 +661,26 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatalf("streamed ROM mismatch got=%d want=%d", len(received), len(rom))
 	}
 
-	// 5. Exercise 12-bit ControllerButtons mapping onto UIO 0x02 joystick 0.
-	sess := backend.session
-	if err := r.f.s.ControllerButtons(ctx, sess, 0, mistershell.PadRight|mistershell.PadStart|mistershell.PadR); err != nil {
-		t.Fatalf("ControllerButtons: %v", err)
+	// 5. Both pads start neutral. Releasing P2 must leave P1 held.
+	for port, words := range msPort.joyWords {
+		if !slices.Equal(words, []uint32{0}) {
+			t.Fatalf("initial joystick %d = %#x", port, words)
+		}
+	}
+	pads := ProgramMultiInputPlatform{backend: backend, session: backend.session, misterShell: true}
+	states := []usbhub.GamepadPadState{
+		{ID: 8, Player: 2, Buttons: controllers.ButtonDPadLeft},
+		{ID: 3, Player: 1, Buttons: controllers.ButtonDPadRight | controllers.ButtonStart | controllers.ButtonR1},
+	}
+	if err := pads.writeControllerPorts(ctx, states); err != nil {
+		t.Fatalf("both controllers: %v", err)
+	}
+	if err := pads.writeControllerPorts(ctx, states[1:]); err != nil {
+		t.Fatalf("P2 disconnect: %v", err)
 	}
 	wantJoy := uint32((1 << 0) | (1 << 7) | (1 << 11))
-	if len(msPort.joyWords) == 0 || msPort.joyWords[len(msPort.joyWords)-1] != wantJoy {
-		t.Fatalf("joyWords=%#x want last=%#x", msPort.joyWords, wantJoy)
+	if !slices.Equal(msPort.joyWords[0], []uint32{0, wantJoy}) || !slices.Equal(msPort.joyWords[1], []uint32{0, 1 << 1, 0}) {
+		t.Fatalf("joystick writes crossed ports: %#x", msPort.joyWords)
 	}
 
 	// 6. Stop returns cleanly to idle MENU and releases HPS window + stops CpuHdmi.

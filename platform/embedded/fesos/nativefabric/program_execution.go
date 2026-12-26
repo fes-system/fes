@@ -303,8 +303,10 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
-	if err := m.SetButtons(ctx, 0); err != nil {
-		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	for port := uint8(0); port < mistershell.ControllerPorts; port++ {
+		if err := m.SetButtons(ctx, port, 0); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
 	}
 	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, false); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
