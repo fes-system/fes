@@ -122,10 +122,11 @@ frame that the manual does not describe, or nothing at all.
 
 ## Size
 
-In the DE25's A1200 build it takes 5,746 ALMs, an eighth of the chip, and two block
-RAMs for the cache. Built alone, its longest path is 13.6 ns. The path from read data
-through the ALU to the next instruction has only half a CPU clock and takes
-11.5 ns, so the CPU clock can reach about 43 MHz.
+Built alone for the DE25, with its test shell, it takes 6,201 ALMs, an eighth of the chip,
+and two block RAMs for the cache. 289 of the ALMs came with bus fault recovery; without
+them it took 5,746 in a whole A1200. Its longest path is 13.7 ns. The path from read data
+through the ALU to the next instruction has only half a CPU clock and takes 11.7 ns, so
+the CPU clock can reach about 42 MHz.
 
 ## Changing it without changing its clocks
 
