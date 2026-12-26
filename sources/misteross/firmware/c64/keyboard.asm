@@ -143,18 +143,25 @@ dequeue:
         lda #0
         ldy key_count
         beq key_empty
+        cpy #11
+        bcc count_ok
+        ldy #10
+count_ok:
         lda keys
         pha
-        dec key_count
         ldx #0
 shift_queue:
-        cpx key_count
-        bcs key_found
+        dey
+        beq key_found
         lda keys+1,x
         sta keys,x
         inx
         bne shift_queue
 key_found:
+        ; A producer can refill as soon as it sees an empty queue, even
+        ; with IRQs masked (e.g. pasted text in a simulator). Publish the
+        ; new count only once we are finished moving the remaining keys.
+        stx key_count
         pla
 key_empty:
         plp
