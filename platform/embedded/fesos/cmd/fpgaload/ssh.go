@@ -1523,10 +1523,8 @@ func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *conten
 					release := deps.service.BeginBulkTransfer()
 					defer release()
 				}
-				syncFn := func(sCtx context.Context) error {
-					return runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
-						return vfs.Flush()
-					})
+				syncFn := func(context.Context) error {
+					return vfs.Flush()
 				}
 				res, err := shell.RestoreBackupArchive(ctx, vfs, zipBytes, dryRun, syncFn)
 				if err != nil {
