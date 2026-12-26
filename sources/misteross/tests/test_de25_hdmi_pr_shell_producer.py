@@ -69,6 +69,19 @@ def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
     return revs
 
 
+def mailbox_reset_config(work):
+    # Seed the registers that actually drive the slot, even when Verilator
+    # eliminates the corresponding top-level wires.
+    config = work / 'mailbox-reset.vlt'
+    config.write_text(
+        '`verilator_config\n'
+        'public_flat_rw -module "fes_computer_mailbox_core_resettable" -var "exec_reset"\n'
+        'public_flat_rw -module "fes_computer_mailbox_core_resettable" -var "unit0_state"\n',
+        encoding='utf-8',
+    )
+    return str(config)
+
+
 class ProducerUnitTests(unittest.TestCase):
     def test_cache_keys_bind_installation_contents_not_path(self):
         identities = {name: 'Version 26.3.0 sha256:' + 'b' * 64
@@ -1935,8 +1948,8 @@ int main(int argc, char** argv) {
     root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__received = 0x40d00004u;
     root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__acknowledged = 1u;
     root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__forwarded = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__exec_reset = 0u;
-    root.hdmi_pr_realcore_slot_c64__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__exec_reset = 0u;
+    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__unit0_state = 3u;
     root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__begin_next = 2u;
     root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__active = 1u;
     root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__media_frozen = 1u;
@@ -2071,7 +2084,7 @@ int main(int argc, char** argv) {
             tb_path.write_text(c64_tb, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    'verilator', *lint_config(), mailbox_reset_config(work), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
@@ -2692,8 +2705,8 @@ int main(int argc, char** argv) {
     root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__received = 0x1234u;
     root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__acknowledged = 1u;
     root.hdmi_pr_realcore_slot_apple2__DOT__firmware__DOT__forwarded = 1u;
-    root.hdmi_pr_realcore_slot_apple2__DOT__exec_reset = 0u;
-    root.hdmi_pr_realcore_slot_apple2__DOT__unit0_state = 3u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__exec_reset = 0u;
+    root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__unit0_state = 3u;
     root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__begin_next = 2u;
     root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__active = 1u;
     root.hdmi_pr_realcore_slot_apple2__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
@@ -2870,7 +2883,7 @@ int main(int argc, char** argv) {
             ]
             subprocess.run(
                 [
-                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    'verilator', *lint_config(), mailbox_reset_config(work), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                     '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
                     '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
                     '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
