@@ -324,4 +324,5 @@ def main():
     print(f"{count} tests, {skipped} rejected")
 
 
-main()
+if __name__ == "__main__":
+    main()

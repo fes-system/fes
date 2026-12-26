@@ -19,6 +19,11 @@
 // a 1 at FFFFA4. A write to FFFFA0 sets the CDIS pin. --inhibit keeps some of the memory out of the caches.
 // For the 68030: --mmu HANDLER runs the program behind random translation tables, with paging.S as the
 // bus error handler. It needs --cacr. mmu_model.h explains it. --retry ends some cycles with BERR and HALT.
+// A write to FFFF80 gives the address of a coprocessor's side of a dialogue: every access to its registers in
+// order, eight bytes each. A word: bit 15 set, bit 14 a write, bit 13 answer with BERR, bits 12-10 the
+// number, bits 7-5 the coprocessor, bits 4-0 the register; a word of 0; then the bytes from the left. The bench
+// gives the data of the reads and checks everything else. A word of 0 ends the list. Without one there is
+// no coprocessor, and its cycles get BERR.
 // Along the way the bench checks the bus protocol.
 #include CPU_HEADER
 #include "verilated.h"
@@ -32,7 +37,7 @@
 #include <string>
 #include <vector>
 
-static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, BRIEF = 0xFFFFC8, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, INHIBITS = 0xFFFFA8, LEAVE = 0xFFFFB8, PAGING = 0xFFFF40;
+static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, BRIEF = 0xFFFFC8, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, INHIBITS = 0xFFFFA8, LEAVE = 0xFFFFB8, TAPE = 0xFFFF80, PAGING = 0xFFFF40;
 static std::vector<uint8_t> mem(2 * SIZE);                // the second half holds translation tables
 
 int main(int argc, char** argv) {
@@ -133,7 +138,13 @@ int main(int argc, char** argv) {
     auto in_buffer = [&](uint32_t a) { for (uint32_t b : buffer) if (a - b < 4) return true; return false; };
     bool leaving = false;                                     // the handler is at its RTE
     uint32_t where[8] = {};                                   // the last of them
-    auto fail = [&](const char* m) { printf("bus protocol: %s at clock %llu, address %06x\n", m, (unsigned long long)clocks, d.addr); exit(1); };
+    uint32_t tape = 0; int spoken = 0;                        // the coprocessor's access that comes next, and its bytes so far
+    uint64_t dialogue = 0;
+    auto fail = [&](const char* m) {
+        printf("bus protocol: %s at clock %llu, address %06x\n", m, (unsigned long long)clocks, d.addr);
+        if (tape) printf("tape %x\n", tape);
+        exit(1);
+    };
     uint32_t A = 0;                                           // the address of the cycle in the image
     bool walk = false;                                        // it is part of a table search
     uint8_t* M = mem.data();
@@ -225,7 +236,32 @@ int main(int argc, char** argv) {
                     if (late && clocks > late + 60 && !irq) fail("a late interrupt had to wait");
                     late = 0;
                     d.avec_n = 0; d.ipl_n = 7;
-                } else if (d.fc == 7 || (!walk && (a >> 16) == 0xE0)) { d.berr_n = 0; synced = false; }
+                } else if (d.fc == 7 && tape && (d.addr >> 16) == 2 && !(retry && rnd(16) == 0)) {
+                    const uint8_t* e = &mem[tape];
+                    const int bytes = e[0] >> 2 & 7, off = d.addr & (width - 1), count = std::min(n, width - off);
+                    if (!(e[0] & 0x80)) fail("the coprocessor's dialogue is over");
+                    if (d.addr != (0x20000u | uint32_t(e[1] >> 5) << 13 | ((e[1] & 31) + spoken))) fail("another register of the coprocessor");
+                    if (n != bytes - spoken) fail("another size for the coprocessor");
+                    if (d.rw == !!(e[0] & 0x40)) fail("a read for a write of the coprocessor");
+                    if (e[0] & 0x20) { d.berr_n = 0; tape += 8; spoken = 0; }
+                    else {
+                        uint32_t v = 0;
+                        for (int lane = 0; lane < 4; lane++) {
+                            const bool ours = lane >= off && lane < off + count;
+                            const uint8_t b = ours ? e[4 + spoken + lane - off] : rnd(256);
+                            if (!d.rw && ours && uint8_t(d.data_out >> (24 - 8 * lane)) != b) {
+                                printf("%08x instead of %02x%02x%02x%02x\n", d.data_out, e[4], e[5], e[6], e[7]);
+                                fail("wrong data for the coprocessor");
+                            }
+                            v |= uint32_t(b) << (24 - 8 * lane);
+                        }
+                        if (d.rw) d.data_in = v;
+                        spoken += count; dialogue++;
+                        if (spoken == bytes) { spoken = 0; tape += 8; }
+                        d.dsack_n = port == 0 ? 0 : port == 1 ? 1 : 2;
+                    }
+                } else if (d.fc == 7 && tape && (d.addr >> 16) == 2) { d.berr_n = d.halt_in_n = 0; }
+                else if (d.fc == 7 || (!walk && (a >> 16) == 0xE0)) { d.berr_n = 0; synced = false; }
                 else if (retry && rnd(16) == 0) { d.berr_n = d.halt_in_n = 0; synced = false; }
                 else if (!faults.empty() && a < 0xA00000 &&
                          (d.fc <= 2 ? rnd(40) == 0 : leaving && d.fc == 5 && d.rw && !in_buffer(a) && rnd(400) == 0)) {
@@ -286,6 +322,10 @@ int main(int argc, char** argv) {
                         }
                         if (a == DONE + 1 || (a == DONE && count > 1)) done = true;
                         if (a == LEVEL + 1 || (a == LEVEL && count > 1)) { irq_level = mem[LEVEL + 1]; d.ipl_n = 7 - irq_level; }
+                        if (a >= TAPE && a + count == TAPE + 4) {
+                            if (tape && (mem[tape] || spoken)) fail("the coprocessor's dialogue has not ended");
+                            tape = mem[TAPE + 1] << 16 | mem[TAPE + 2] << 8 | mem[TAPE + 3];
+                        }
                         if (a == CDIS || a == CDIS + 1) d.cdis_n = mem[CDIS + 1];
                         if (a == BRIEF + 1 || (a == BRIEF && count > 1)) { irq_level = mem[BRIEF + 1]; brief = clocks + 40; }
                         if (a == LATE + 1 || (a == LATE && count > 1)) { irq_level = mem[LATE + 1]; late = clocks + 400; }
@@ -315,10 +355,12 @@ int main(int argc, char** argv) {
         if (irq && p && --irq_wait <= 0) { d.ipl_n = 7 - (1 + rnd(7)); irq_wait = 50 + rnd(400); }
     }
     if (!done) { printf("no end after %llu clocks, last address %06x\n", (unsigned long long)clocks, a0); }
+    if (done && tape && mem[tape]) { printf("the coprocessor's dialogue has not ended, tape %x\n", tape); return 1; }
     if (files.size() > 1) {
         f = fopen(files[1].c_str(), "wb"); fwrite(mem.data(), 1, SIZE, f); fclose(f);
     }
     printf("%llu clocks, %llu bus cycles\n", (unsigned long long)clocks, (unsigned long long)cycles);
+    if (dialogue) printf("%llu cycles of the coprocessor\n", (unsigned long long)dialogue);
     if (faulted) printf("%llu of them got a bus error\n", (unsigned long long)faulted);
 #ifdef MMU
     if (mmu.repaired) printf("tables: TC %08x, %llu search cycles, %llu faults, %llu broken descriptors\n", mmu.tc, (unsigned long long)mmu.searched,

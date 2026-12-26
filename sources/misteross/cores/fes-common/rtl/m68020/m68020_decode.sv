@@ -9,7 +9,10 @@
 // the manual's "best case" numbers.
 module m68020_decode
     import m68020_pkg::*;
-#(parameter bit M68030 = 1'b0) (
+#(
+    parameter bit M68030 = 1'b0,
+    parameter bit COPROCESSOR = 1'b0
+) (
     input  logic [15:0] ir,
     output dec_t        d
 );
@@ -329,13 +332,19 @@ module m68020_decode
                     default: d.t = 7'd8;
                 endcase
             end
-        default: begin                                                    // line F, no coprocessor
+        default: begin                                                    // line F
             d.vec = 8'd11;
             d.priv = ir[11:9] != 3'd0 && (ir[8:6] == 3'd4 && (ctlalt || mode == 3'd4) ||
                                           ir[8:6] == 3'd5 && (control || mode == 3'd3));
             if (M68030 && ir[11:6] == 6'd0) begin                         // PMOVE, PTEST, PFLUSH, PLOAD
                 d.cls = C_MMU; d.pre = P_WORD; d.cea = 1'b1; d.eam = ctlalt ? E_ADDR : E_NONE; d.size = SZ_L;
                 d.priv = 1'b1; d.t = 7'd5;
+            end else if (COPROCESSOR && (!M68030 || ir[11:9] != 3'd0) &&        // the 68030's own MMU is number 0
+                         (ir[8:6] == 3'd0 || ir[8:6] == 3'd2 || ir[8:6] == 3'd3 ||
+                          (ir[8:6] == 3'd1 && (dalt || an || (m7 && ry >= 3'd2 && ry <= 3'd4))) ||
+                          (ir[8:6] == 3'd4 && (ctlalt || mode == 3'd4)) || (ir[8:6] == 3'd5 && (control || mode == 3'd3)))) begin
+                d.cls = C_CP; d.pre = ir[8:7] == 2'd0 ? P_WORD : P_NONE; d.cea = 1'b1; d.eam = E_ADDR; d.t = 7'd2;
+                d.priv = ir[8];
             end
         end
         endcase
