@@ -387,6 +387,27 @@ int main()
     assert(!EncodeMediaData(tape,&tape_wire).ok());
     auto odd=tape; odd.bytes.assign(125,0x5a); odd.layout=MediaDataLayout::zx81_tape;
     assert(EncodeMediaData(odd,&tape_wire).ok() && DecodeMediaData(tape_wire,id,&tape_back).ok() && tape_back.bytes==odd.bytes);
+    MediaDiskRecord memory; memory.identity=id; memory.identity.core_id="fes.amiga-cd32";
+    memory.layout=MediaDataLayout::save_memory; memory.bytes.assign(1024,0x5a);
+    assert(EncodeMediaData(memory,&tape_wire).ok() && tape_wire.size()==1024+169 &&
+        std::string(tape_wire.begin(),tape_wire.begin()+8)=="FESSAVM1");
+    assert(DecodeMediaData(tape_wire,memory.identity,&tape_back).ok() &&
+        tape_back.layout==MediaDataLayout::save_memory && tape_back.bytes==memory.bytes);
+    tape_wire[200]^=1;
+    assert(DecodeMediaData(tape_wire,memory.identity,&tape_back).code==ErrorCode::corrupt_data);
+    memory.identity.game_id="cd-game";
+    for (unsigned at=0;at<memory.bytes.size();++at) memory.bytes[at]=static_cast<unsigned char>(at*17+(at>>9));
+    assert(EncodeMediaData(memory,&tape_wire).ok());
+    std::ifstream memory_fixture("tests/fixtures/media-data-v1/save-memory.json"); assert(memory_fixture.good());
+    const std::string memory_text((std::istreambuf_iterator<char>(memory_fixture)),std::istreambuf_iterator<char>());
+    daemon::json::Value memory_vector; assert(daemon::json::ParseResponse(memory_text,&memory_vector,&message));
+    for (const auto& pair:memory_vector.object) {
+        if (pair.first=="header_hex") assert(pair.second.string_value==hex(tape_wire.data(),137));
+        if (pair.first=="revision") assert(pair.second.string_value==digest(tape_wire));
+        if (pair.first=="namespace") assert(pair.second.string_value==MediaDataNamespace(memory.identity));
+    }
+    memory.bytes.assign(65537,0);
+    assert(!EncodeMediaData(memory,&tape_wire).ok());
     // Inspect and discard name a record without binding it.
     {
         char discard_root[]="/tmp/fes-media-discard-XXXXXX";assert(mkdtemp(discard_root));

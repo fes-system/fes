@@ -321,7 +321,9 @@ no expansion, slot card or part; an ST launch may carry its library disk. A
 machine that declares `fes.media.ata-disk` (an Amiga) or `fes.media.atapi-cd` (a
 CD32) instead has its hard disk, floppies and CD staged by digest and bound to the
 game, as an AT does, and the agent sends them as `ata_disk`, `floppies` and
-`cd_image` in the same request. The
+`cd_image` in the same request. For a core with a save memory
+(`fes.fabric.de25-save-memory`) the agent adds the media-data root to
+`cd_image`, where the runtime keeps one record per game and disc. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime

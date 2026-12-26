@@ -148,6 +148,7 @@ type programService struct {
 	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
+	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
 	prShellSession        *prshell.Session
@@ -614,6 +615,7 @@ func (p *programService) fail(err error) error {
 		p.atapiCdServer.Stop()
 		p.atapiCdServer = nil
 	}
+	p.saveMemory = nil
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
@@ -1126,6 +1128,25 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			if holdErr := c.Hold(control); holdErr != nil {
 				return ComputerObservation{}, p.fail(holdErr)
 			}
+			if p.saveMemory != nil {
+				// The core copies a last write before it reports its window drained.
+				if qErr := p.window.WaitForQuiesce(control); qErr != nil {
+					return ComputerObservation{}, p.fail(qErr)
+				}
+				image, capErr := p.saveMemory.capture()
+				if capErr != nil {
+					return ComputerObservation{}, p.fail(capErr)
+				}
+				if image != nil {
+					capturedCanonical[cg.FesComputerAtapiCdUnit] = capturedCanonicalMedia{
+						present: true,
+						id:      p.saveMemory.id,
+						layout:  packagestore.LayoutSaveMemory,
+						rev:     p.saveMemory.revision,
+						data:    image,
+					}
+				}
+			}
 			if !p.skipPersistence {
 				for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
 					st := p.mediaUnits[u]
@@ -1186,6 +1207,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		p.atapiCdServer.Stop()
 		p.atapiCdServer = nil
 	}
+	p.saveMemory = nil
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil

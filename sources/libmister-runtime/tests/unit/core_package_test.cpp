@@ -1617,6 +1617,16 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==4)bad.abi.minor=0;
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
+ // Save memory is bound to the launch disc, so it needs the CD-ROM.
+ auto saves=cd;saves.interfaces.push_back({"fes.fabric.de25-save-memory",1,0,true});
+ assert(CheckDe25StandardComputerContract(saves).ok()&&CheckCoreCompatibility(saves,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=saves;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=false;
+  if(fault==2)bad.interfaces.erase(bad.interfaces.begin()+floppy+1);     // no CD-ROM
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  // fes.media.pc-floppy-adf turns the drives over to Amiga disks.
  auto adf=d;adf.interfaces.insert(adf.interfaces.begin()+floppy+1,{"fes.media.pc-floppy-adf",1,0,true});
  assert(CheckDe25StandardComputerContract(adf).ok());

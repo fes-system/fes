@@ -26,6 +26,7 @@
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
 #include "native/generated/fes_pc386_mpu401.hpp"
+#include "native/generated/fes_de25_save_memory.hpp"
 #include "native/machine_record.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -411,6 +412,8 @@ public:
 	std::vector<InitialComputerMedia> launch_floppies_;
 	std::unique_ptr<AtapiCdDisc> launch_cd_disc_;
 	std::string launch_cd_base_media_id_;
+	std::unique_ptr<MediaDataFile> save_memory_file_;
+	MediaDiskRecord save_memory_record_;
 	Pc386MidiConfig launch_midi_;
 	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
@@ -721,11 +724,13 @@ Error NativeHardware::StopInput(std::uint64_t deadline)
 	return error;
 }
 
-Error NativeHardware::FlushSave()
+Error NativeHardware::FlushBackup()
 {
 	if (cartridge_backup_) {
 		MediaDiskRecord snapshot = cartridge_record_;
-		Error error = active_driver_->ReadBackup(&snapshot.bytes, Deadline(clock_, timeouts_.media_io_ms));
+		const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+		Error error = save_memory_ ? ReadSaveMemory(&snapshot.bytes, deadline) :
+			active_driver_->ReadBackup(&snapshot.bytes, deadline);
 		if (error.ok() && (cartridge_sync_pending_ || snapshot.bytes != cartridge_record_.bytes)) {
 			error = cartridge_backup_->Persist(snapshot, cartridge_record_.revision, &cartridge_record_);
 			if (error.ok()) {
@@ -742,6 +747,13 @@ Error NativeHardware::FlushSave()
 		}
 		if (!error.ok()) return WithPhase(error, "media_data");
 	}
+	return {};
+}
+
+Error NativeHardware::FlushSave()
+{
+	const Error backup = FlushBackup();
+	if (!backup.ok()) return backup;
 	auto* driver = ActiveFesGpDriver();
 	if (driver != nullptr && driver->TapeWriteCapable()) {
 		const Error tape = driver->EnsureZx81TapeSaved(Deadline(clock_, timeouts_.media_io_ms));
@@ -956,6 +968,13 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
+			if (early.error.ok() && save_memory_) {
+				// The machine ran on after its save was flushed. Held and drained,
+				// it can change its save memory no more: this is the last word.
+				Error last = hps_window_->WaitForQuiesce(clock_, deadline);
+				if (last.ok()) last = FlushBackup();
+				log_.Write({operation, system, core, "save_memory", last});
+			}
 			StopAtapiCdService();
 			StopMpu401Service();
 			if (early.error.ok()) {
@@ -2711,6 +2730,7 @@ void NativeHardware::ForgetMediaData()
     cartridge_backup_.reset();
     cartridge_record_ = {};
     cartridge_sync_pending_ = false;
+    save_memory_ = false;
     media_data_file_.reset(); media_snapshot_.clear(); durable_media_={}; media_base_size_=0; media_data_flushed_=false;
     media_image_uncertain_=false;
 }
@@ -3274,7 +3294,117 @@ void NativeHardware::ForgetPc386Cd()
 	prepared_cd_base_media_id_.clear();
 }
 
-Error NativeHardware::PreparePc386Cd(AdmittedCorePackage* package, const Pc386CdImage& cd_image)
+namespace {
+using SaveMemoryBeat = std::array<unsigned char, 16>;
+
+std::uint32_t LittleEndian32(const unsigned char* bytes)
+{
+	return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | std::uint32_t(bytes[3]) << 24;
+}
+
+// Page-aligned access to [offset, offset + bytes) of the save-memory region.
+Error AccessSaveMemory(DiskWindow& window, std::uint32_t offset, std::size_t bytes,
+	const std::function<void(unsigned char*)>& use)
+{
+	const std::size_t mapped = (bytes + 4095u) & ~std::size_t(4095u);
+	return window.Access(generated::FesDe25SaveMemoryWindowOffset + offset, mapped,
+		[&](unsigned char* region) { use(region); return Error{}; });
+}
+
+// The value of one control record, or 0 before the core has written it.
+Error ReadSaveMemoryControl(DiskWindow& window, std::uint32_t offset, std::uint32_t* value)
+{
+	SaveMemoryBeat beat{};
+	const Error error = AccessSaveMemory(window, 0, 4096,
+		[&](unsigned char* page) { std::memcpy(beat.data(), page + offset, beat.size()); });
+	*value = LittleEndian32(beat.data()) == generated::FesDe25SaveMemoryMagic ?
+		LittleEndian32(beat.data() + 4) : 0;
+	return error;
+}
+
+// Waits for the core to write one of its control records.
+Error WaitSaveMemoryControl(DiskWindow& window, std::uint32_t offset, const Clock& clock,
+	std::uint64_t deadline, std::uint32_t* value)
+{
+	for (;;) {
+		const Error error = ReadSaveMemoryControl(window, offset, value);
+		if (!error.ok() || *value != 0) return error;
+		if (clock.NowMs() >= deadline)
+			return {ErrorCode::io_failed, "the core's save memory did not answer", "media_data"};
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+} // namespace
+
+// The machine is held: its save memory gets the record's image, or stays as
+// the core leaves it when the game has no record yet.
+Error NativeHardware::RestoreSaveMemory(MediaDiskRecord* record)
+{
+	using namespace generated;
+	const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+	std::uint32_t size = 0;
+	Error error = WaitSaveMemoryControl(*disk_window_, FesDe25SaveMemoryOfferOffset, clock_, deadline, &size);
+	if (!error.ok()) return error;
+	if (size > FesDe25SaveMemoryMaxBytes)
+		return {ErrorCode::io_failed, "the core's save memory has an invalid size", "media_data"};
+	const bool saved = !record->bytes.empty();
+	if (saved && record->bytes.size() != size)
+		return {ErrorCode::incompatible_data, "saved memory differs in size from the core's", "media_data"};
+	if (saved) {
+		error = AccessSaveMemory(*disk_window_, FesDe25SaveMemoryRestoreImageOffset, size,
+			[&](unsigned char* image) { std::memcpy(image, record->bytes.data(), size); });
+		if (!error.ok()) return error;
+	}
+	const std::uint32_t source = saved ? FesDe25SaveMemoryRestoreImage : FesDe25SaveMemoryRestoreBlank;
+	SaveMemoryBeat beat{};
+	for (unsigned at = 0; at < 4; ++at) {
+		beat[at] = static_cast<unsigned char>(FesDe25SaveMemoryMagic >> 8 * at);
+		beat[4 + at] = static_cast<unsigned char>(source >> 8 * at);
+	}
+	// The value goes last: the core acts on a record only when both are there.
+	error = AccessSaveMemory(*disk_window_, 0, 4096, [&](unsigned char* page) {
+		std::memcpy(page + FesDe25SaveMemoryRestoreOffset + 4, beat.data() + 4, 12);
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+		std::memcpy(page + FesDe25SaveMemoryRestoreOffset, beat.data(), 4);
+	});
+	std::uint32_t ready = 0;
+	if (error.ok())
+		error = WaitSaveMemoryControl(*disk_window_, FesDe25SaveMemoryReadyOffset, clock_, deadline, &ready);
+	if (error.ok() && ready != source)
+		error = {ErrorCode::io_failed, "the core did not take the saved memory", "media_data"};
+	return error;
+}
+
+// The last complete image the core published, or the bytes as they are when
+// the machine has not written its save memory. The core keeps running.
+Error NativeHardware::ReadSaveMemory(std::vector<unsigned char>* bytes, std::uint64_t deadline)
+{
+	using namespace generated;
+	const auto failed = [](Error error) { error.code = ErrorCode::save_failed; return error; };
+	std::uint32_t size = 0, before = 0, after = 0;
+	Error error = ReadSaveMemoryControl(*disk_window_, FesDe25SaveMemoryHeadOffset, &before);
+	if (error.ok() && before == 0) return {};
+	if (error.ok()) error = ReadSaveMemoryControl(*disk_window_, FesDe25SaveMemoryOfferOffset, &size);
+	if (!error.ok()) return failed(error);
+	if (size == 0 || size > FesDe25SaveMemoryMaxBytes)
+		return {ErrorCode::save_failed, "the core's save memory has an invalid size", "media_data"};
+	std::vector<unsigned char> image(size);
+	for (;; before = after) {
+		error = AccessSaveMemory(*disk_window_,
+			before & 1 ? FesDe25SaveMemoryOddImageOffset : FesDe25SaveMemoryEvenImageOffset, size,
+			[&](unsigned char* area) { std::memcpy(image.data(), area, size); });
+		if (error.ok()) error = ReadSaveMemoryControl(*disk_window_, FesDe25SaveMemoryHeadOffset, &after);
+		if (!error.ok()) return failed(error);
+		if (after == before) break;
+		if (clock_.NowMs() >= deadline)
+			return {ErrorCode::save_failed, "the save memory did not come to rest", "media_data"};
+	}
+	*bytes = std::move(image);
+	return {};
+}
+
+Error NativeHardware::PreparePc386Cd(AdmittedCorePackage* package, const std::string& game_id,
+	const Pc386CdImage& cd_image)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
 	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
@@ -3301,6 +3431,21 @@ Error NativeHardware::PreparePc386Cd(AdmittedCorePackage* package, const Pc386Cd
 	if (disc_bytes < generated::FesComputerAtapiCdMinBytes ||
 		disc_bytes > generated::FesComputerAtapiCdMaxBytes)
 		return {ErrorCode::invalid_request, "CD disc sector count is outside the unit limits", "admission"};
+	const bool keeps_saves = De25Declares(descriptor, kDe25SaveMemoryInterfaceID);
+	if (keeps_saves != !cd_image.data_root.empty())
+		return {ErrorCode::invalid_request, keeps_saves ? "the launch names no root for the machine's saves" :
+			"package declares no save memory", "admission"};
+	if (keeps_saves) {
+		const MediaDataIdentity identity{descriptor.core.id, game_id, cd_image.base_media_id, 0};
+		std::unique_ptr<MediaDataFile> file;
+		MediaDiskRecord record;
+		Error error = MediaDataFile::Open(cd_image.data_root, identity, &file);
+		if (error.ok()) error = file->Read(&record);
+		if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::save_memory);
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return WithPhase(error, "admission");
+		admitted->save_memory_file_ = std::move(file);
+	}
 	admitted->launch_cd_disc_ = std::move(disc);
 	admitted->launch_cd_base_media_id_ = cd_image.base_media_id;
 	return {};
@@ -3971,6 +4116,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			identified.observed_core, "atapi_cd", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
+	if (admitted->save_memory_file_) {
+		// Read again: the core that just stopped may have been this same game.
+		MediaDiskRecord& record = admitted->save_memory_record_;
+		error = admitted->save_memory_file_->Read(&record);
+		if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::save_memory);
+		if (error.ok()) error = RestoreSaveMemory(&record);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "save_memory", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
 	if (computer && computer->home_computer() && computer->Pc386MachineCapable()) {
 		error = StartMpu401WithSink(disk_window_, log_, mpu401_service_,
 			admitted->launch_midi_, std::move(admitted->launch_midi_sink_));
@@ -4124,6 +4279,11 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		has_active_input_recipe_ = true;
 	} else {
 		has_active_input_recipe_ = false;
+	}
+	if (admitted->save_memory_file_) {
+		cartridge_backup_ = std::move(admitted->save_memory_file_);
+		cartridge_record_ = std::move(admitted->save_memory_record_);
+		save_memory_ = true;
 	}
 	core_data_file_ = std::move(admitted->data_file_);
 	durable_data_ = admitted->data_;

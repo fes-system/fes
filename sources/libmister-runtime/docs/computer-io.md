@@ -245,6 +245,29 @@ loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
 
+## Save memory
+
+A package that declares `fes.fabric.de25-save-memory` 1.0
+([protocol](../../mister-packages/docs/computer-io.md#save-memory)) is launched
+with `data_root` in `cd_image`: the absolute media-data root for its record
+`fes.save-memory.image`, bound to the core, `game_id` and `base_media_id`, unit 0.
+`load_library_core` and `load_rom_library_core` refuse such a package without
+`data_root`, and any other package with it. A launch without `cd_image` starts
+with blank memory and keeps nothing.
+
+The runtime restores the image before it releases execution. A core that does not
+answer within the core I/O deadline fails the launch. A record of another size
+fails it with `incompatible_data` and stays as it is.
+
+Stop and replacement publish the newest image against the revision it was read
+at, and skip an unchanged one. A failure there returns `save_failed` and the
+machine runs on. The runtime then holds the machine, waits for the window to
+drain and reads the image again, for a save that ended in between. The log phase
+of that last step is `save_memory`; a failure of it is only logged, as the machine
+is already stopped. A disc swapped while the machine runs keeps the record of the
+launch. Status does not list the save memory, and the persistence mode is that of
+a launch without it.
+
 ## ATAPI CD read-ahead and delay events
 
 The `fes.media.atapi-cd` service reads the disc image from the SD card. When a

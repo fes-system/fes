@@ -448,7 +448,7 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 	disk := &ataDiskRequest{Path: image("c"), Size: 64 << 20, BaseMediaID: strings.Repeat("c", 64), DataRoot: MediaDataRoot,
 		Cylinders: 130, Heads: 16, SectorsPerTrack: 63}
 	adf := floppyRequest{Unit: 1, Path: image("d"), Size: 901120, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)}
-	cd := &cdImageRequest{Path: image("e"), Size: 416937360, BaseMediaID: strings.Repeat("e", 64)}
+	cd := &cdImageRequest{Path: image("e"), Size: 416937360, BaseMediaID: strings.Repeat("e", 64), DataRoot: MediaDataRoot}
 	loadCD := func(client *Client, game string, cd *cdImageRequest) error {
 		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, nil, nil, cd)
 		return err
@@ -500,6 +500,7 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 		"no game":             load(offline, "", disk),
 		"part of a sector":    load(offline, "workbench", &odd),
 		"a CD without a size": loadCD(offline, "lemmings", &cdImageRequest{Path: cd.Path, BaseMediaID: cd.BaseMediaID}),
+		"a CD's other data":   loadCD(offline, "lemmings", &cdImageRequest{Path: cd.Path, Size: cd.Size, BaseMediaID: cd.BaseMediaID, DataRoot: "/tmp"}),
 		"two disks in a DF0":  load(offline, "workbench", nil, adf, adf),
 	} {
 		if err != errInvalidRuntimeRequest {
