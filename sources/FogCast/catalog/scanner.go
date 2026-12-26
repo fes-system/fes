@@ -520,32 +520,45 @@ func (s Scanner) collectRootCandidates(
 		checked++
 		emitProgress()
 		if reuseUnchangedSource(previous, kind, relativePath, info, &candidate) {
-			candidates = append(candidates, candidate)
-			if m3Set != nil && candidate.State == SourceStateAvailable {
-				for _, clone := range model3.MergedClones(m3Set.Name) {
-					cloneRelPath := relativePath + "#" + clone.Name
-					prevClone, ok := previous[cloneRelPath]
-					if !ok || prevClone.Kind != SourceKindRaw ||
-						prevClone.Fingerprint.SourceSize != info.Size() ||
-						prevClone.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
-						continue
-					}
-					candidates = append(candidates, Candidate{
-						ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
-						Title:        clone.Title,
-						RelativePath: cloneRelPath,
-						System:       root.System,
-						Kind:         SourceKindRaw,
-						State:        SourceStateAvailable,
-						Fingerprint: Fingerprint{
-							SourceSize: info.Size(),
-							ModifiedNS: info.ModTime().UnixNano(),
-							ZIPMember:  clone.Name,
-						},
-					})
-				}
+			if m3Set == nil || candidate.State != SourceStateAvailable {
+				candidates = append(candidates, candidate)
+				return nil
 			}
-			return nil
+			clones := model3.MergedClones(m3Set.Name)
+			var reusedClones []Candidate
+			allCached := true
+			for _, clone := range clones {
+				cloneRelPath := relativePath + "#" + clone.Name
+				prevClone, ok := previous[cloneRelPath]
+				if !ok || prevClone.Kind != SourceKindRaw ||
+					prevClone.Fingerprint.SourceSize != info.Size() ||
+					prevClone.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
+					allCached = false
+					break
+				}
+				reusedClones = append(reusedClones, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: info.Size(),
+						ModifiedNS: info.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			if allCached {
+				candidates = append(candidates, candidate)
+				candidates = append(candidates, reusedClones...)
+				return nil
+			}
+			// Fall through to inspect the parent ZIP when any merged clone is
+			// missing or stale (e.g. pre-upgrade catalog or removed standalone zip).
+			candidate.Reason = ""
+			candidate.Fingerprint = Fingerprint{}
 		}
 		candidate.State = SourceStateAvailable
 

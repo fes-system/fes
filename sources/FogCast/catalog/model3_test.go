@@ -169,3 +169,77 @@ func TestModel3MergedScanAndOpenAllStep1Sets(t *testing.T) {
 		t.Fatalf("remove merged clone error = %v, want ErrScannedGameShared", err)
 	}
 }
+
+func TestModel3RescanDiscoversMissingMergedClones(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	vf3Src := filepath.Join(romDir, "vf3.zip")
+	if _, err := os.Stat(vf3Src); err != nil {
+		t.Skipf("real ROM vf3.zip absent: %v", err)
+	}
+	dir := t.TempDir()
+	vf3Dst := filepath.Join(dir, "vf3.zip")
+	if err := os.Link(vf3Src, vf3Dst); err != nil {
+		data, err := os.ReadFile(vf3Src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(vf3Dst, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3", System: protocol.Model3Platform, Path: dir}
+	scanner := Scanner{Store: store, Platforms: DefaultPlatforms()}
+	if _, err := scanner.Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("initial Scan: %v", err)
+	}
+	// Simulate a pre-upgrade catalog (or post-standalone removal) where only
+	// vf3.zip is cached and merged clone rows are absent, with unchanged file metadata.
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM games WHERE relative_path LIKE '%#%'`); err != nil {
+		t.Fatalf("delete clone rows: %v", err)
+	}
+	if _, err := scanner.Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	for _, want := range []string{"vf3.zip", "vf3.zip#vf3a", "vf3.zip#vf3c", "vf3.zip#vf3tb"} {
+		if g, ok := byPath[want]; !ok || g.State != SourceStateAvailable {
+			t.Fatalf("rescan missing/invalid %s: %+v (ok=%v)", want, g, ok)
+		}
+	}
+}
+
+func TestRemoveScannedGameAllowsHashOnNonModel3(t *testing.T) {
+	dir := t.TempDir()
+	romPath := filepath.Join(dir, "Sonic #1.sms")
+	if err := os.WriteFile(romPath, make([]byte, 32*1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "sms", System: protocol.System("sms"), Path: dir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	if len(games) != 1 || games[0].RelativePath != "Sonic #1.sms" {
+		t.Fatalf("unexpected games: %+v", games)
+	}
+	if err := store.RemoveScannedGame(ctx, games[0].ID, root); err != nil {
+		t.Fatalf("RemoveScannedGame(%q) error = %v, want nil", games[0].RelativePath, err)
+	}
+	if _, err := os.Stat(romPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected file removed, stat err = %v", err)
+	}
+}
