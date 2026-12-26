@@ -39,6 +39,10 @@ module cpu6502 #(
     reg [2:0] inhibit_so;
     wire nmi_edge = NMI && !previous_nmi;
     wire take_interrupt = poll_nmi || poll_irq;
+    // The status push is the last cycle that can redirect IRQ or BRK.
+    // Keep an independent second NMI pending if already entering NMI.
+    wire redirect_nmi = state == SAVE_P && address == 16'hfffe &&
+                        (pending_nmi || nmi_edge);
     wire clv = state == DECODE && DI == 8'hb8 && !take_interrupt;
     wire [7:0] status = {N,V,1'b1,!hardware_entry,D,I,Z,C};
     wire [15:0] stack = {8'h01,S};
@@ -208,7 +212,11 @@ module cpu6502 #(
                 next_state = op == 8'h20 ? JSR_HI : SAVE_P;
             end
             JSR_HI: next_state = TARGET;
-            SAVE_P: begin AB = stack; DO = status; WE = 1; next_state = VECTOR_LO; end
+            SAVE_P: begin
+                AB = stack; DO = status; WE = 1;
+                if (redirect_nmi) next_address = 16'hfffa;
+                next_state = VECTOR_LO;
+            end
             VECTOR_LO: begin AB = address; next_address = address + 1'b1; next_state = VECTOR_HI; end
             JAM_START: begin AB = 16'hffff; next_state = JAM_LO; end
             JAM_LO: begin AB = 16'hfffe; next_state = JAM_REPEAT; end
@@ -264,13 +272,16 @@ module cpu6502 #(
             if (nmi_edge) pending_nmi <= 1;
             if (ENABLE_SO && previous_so && !SO && inhibit_so == 0) V <= 1;
             if (RDY) begin
+                if (redirect_nmi) pending_nmi <= 0;
                 state <= next_state;
                 PC <= next_pc;
                 address <= next_address;
                 inhibit_so <= {inhibit_so[1:0], ENABLE_SO_CLV_INHIBIT && clv};
                 if (state != BRANCH && state != FETCH && state != EXEC &&
                     state != TARGET && !(state == ABS_HI && op == 8'h4c)) begin
-                    poll_nmi <= pending_nmi || nmi_edge;
+                    // Edges after vector selection wait for the first
+                    // handler instruction's poll, avoiding an extra frame.
+                    poll_nmi <= state != VECTOR_HI && (pending_nmi || nmi_edge);
                     poll_irq <= IRQ && !I;
                 end
                 case (state)

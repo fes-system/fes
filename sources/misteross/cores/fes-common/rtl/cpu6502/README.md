@@ -87,8 +87,7 @@ three enable schedules and both held and withdrawn requests (2,880 cases).
 It compares handler entry time and all three stack writes across 40 arrival
 phases for NOP, CLI, SEI, PLP, RTI, taken/untaken/page-crossing branches and
 absolute loads/stores/RMW and PHP/PHA. This does not qualify every NMOS
-interrupt subphase,
-NMI hijacking or the complete external bus sequence.
+interrupt subphase or the complete external bus sequence.
 
 The checked-in vectors come from perfect6502 commit
 `09fc542877a84318291aa42dab143a3e2c3db974`, using only the original open
@@ -143,5 +142,9 @@ cc -O3 -I "$IRQ_ORACLE_ROOT" cores/fes-c64/sim/nmi_oracle.c \
 cmp /tmp/fes-c64-nmi-vectors.h cores/fes-c64/sim/nmi_vectors.h
 ```
 
-Late NMI hijacking of BRK/IRQ and every physical pin subphase remain outside
-this polling regression.
+The NMI bench also checks 28 overlapping BRK/IRQ and NMI entries against
+traces from the same transistor model. A rising request through the status
+push redirects the vector to `$FFFA` without changing the stacked PC or B bit.
+A later edge during either vector read stays pending through the first handler
+instruction. Both continuous and spaced enables are covered. This tests guest
+cycle boundaries, leaving physical pin subcycles unqualified.
