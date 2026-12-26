@@ -5067,6 +5067,13 @@ resolve to `execution: fpga_native`. `fpga_development` remains the no-ABI
 fallback and the explicit LoadDevelopmentRBF / development-core path. Target
 status may still report `development: true` for the package-load transport;
 the host session and catalog labels follow the ABI policy, not that flag.
+A library launch on the DE25 MiSTer shell (`de25-mister-shell-v1` with
+`fes.mister-shell` 1.x) keeps its game ID and system under the selected
+target, package ID and generation. FileIO replies and later status reads can
+then identify the same title for per-game options and Stop. Removing or replacing
+the package drops that association. Shell sessions keep
+`fpga_development` execution.
+
 After a host restart, an in-progress recognized-ABI package session is
 reconstructed as `fpga_native` from that CorePackage ABI. A raw development
 RBF or unknown ABI still reconstructs as `fpga_development`.

@@ -569,10 +569,18 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 	s.executionMu.Lock()
 	// Kit ownership is always per target.
 	play := targetPlay{execution: ExecutionFPGADevelopment}
-	if selected.entry != nil && recognizedPlayContract(status.CorePackage.ABI) {
-		play.execution = ExecutionFPGANative
-		play.gameID, play.system, play.coreID = selected.entry.GameID, catalog.CorePlatform, selected.entry.CoreID
-		play.packageID, play.packageGeneration = selected.entry.PackageID, status.CorePackage.Generation
+	if selected.entry != nil {
+		pkg := status.CorePackage
+		if recognizedPlayContract(pkg.ABI) {
+			play.execution = ExecutionFPGANative
+		}
+		// FileIO and subsequent status reads only report the running
+		// package. Retain the library title for per-game settings and Stop.
+		shell := protocol.MisterShellActive(pkg) && pkg.ABI.ID == protocol.MisterShellABIID && pkg.ABI.Major == 1
+		if play.execution == ExecutionFPGANative || shell {
+			play.gameID, play.system, play.coreID = selected.entry.GameID, catalog.CorePlatform, selected.entry.CoreID
+			play.packageID, play.packageGeneration = pkg.PackageID, pkg.Generation
+		}
 	}
 	status = attachSavedCoreID(status, play)
 	s.plays[keepTarget] = play
