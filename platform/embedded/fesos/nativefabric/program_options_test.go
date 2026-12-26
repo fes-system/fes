@@ -207,15 +207,32 @@ func TestPc386AutoGameport(t *testing.T) {
 	pkg := strings.Repeat("a", 64)
 	record := machineOptionRecord(t, "fes-pc386", "fes.pc386", pkg)
 	target := coreoptions.Target{CoreID: "fes.pc386", GameID: "tyrian", Schema: *record.Core.Options}
-
-	// auto (0) with no gamepad stays 0.
-	var s launchSettings
 	stock := computer.Pc386MachineDefaults()
+
+	// No schema (volatile/catalog-less launch) never overrides word 7.
+	var noSchema launchSettings
+	if got := noSchema.autoGameport(true, stock); got[7] != 0 || len(noSchema.originals) != 0 {
+		t.Fatalf("no-schema+plugged: word7=%d originals=%v", got[7], noSchema.originals)
+	}
+
+	// Pre-change schema without word-7 gameport (old fes.pc386 or fes.pcp5)
+	// never overrides word 7 even with a gamepad attached.
+	oldSchema := *record.Core.Options
+	oldSchema.Options = slices.DeleteFunc(slices.Clone(oldSchema.Options), func(o coreoptions.Option) bool {
+		return o.Word == 7
+	})
+	oldSettings := launchSettings{target: coreoptions.Target{CoreID: "fes.pc386", GameID: "tyrian", Schema: oldSchema}}
+	if got := oldSettings.autoGameport(true, stock); got[7] != 0 || len(oldSettings.originals) != 0 {
+		t.Fatalf("old-schema+plugged: word7=%d originals=%v", got[7], oldSettings.originals)
+	}
+
+	// auto (0) with gameport schema and no gamepad stays 0.
+	s := launchSettings{target: target}
 	if got := s.autoGameport(false, stock); got[7] != 0 || len(s.originals) != 0 {
 		t.Fatalf("auto+unplugged: word7=%d originals=%v", got[7], s.originals)
 	}
 
-	// auto (0) with gamepad transiently overrides to on (1) and Stop restores 0.
+	// auto (0) with gameport schema and gamepad transiently overrides to on (1) and Stop restores 0.
 	got := s.autoGameport(true, stock)
 	if got[7] != 1 || stock[7] != 0 {
 		t.Fatalf("auto+plugged: got=%d stock=%d", got[7], stock[7])

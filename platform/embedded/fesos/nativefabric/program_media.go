@@ -319,8 +319,7 @@ func (p *programService) setupStandardCore(
 				}
 				p.dataLayout = layout
 				p.dataSaveKey = saveKey
-			} else if p.settings.target.Schema.Layout == canonicalLayoutID ||
-				(canonicalLayoutID == cg.FesComputerInterfacePc386MachineID && p.isGamepadAttached()) {
+			} else if p.settings.target.Schema.Layout == canonicalLayoutID {
 				// Library uploads with only an initial floppy have a title
 				// but no machine save binding. Apply picks without enabling
 				// machine capture or touching any other title's record.

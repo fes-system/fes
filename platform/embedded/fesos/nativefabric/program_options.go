@@ -208,12 +208,28 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 	return words
 }
 
+func (s *launchSettings) supportsGameportAuto() bool {
+	if s.target.Schema.Layout != cg.FesComputerInterfacePc386MachineID {
+		return false
+	}
+	for _, o := range s.target.Schema.Options {
+		if o.Word == int(cg.FesComputerPc386GameportIndex) {
+			return slices.ContainsFunc(o.Choices, func(c coreoptions.Choice) bool {
+				return c.Value == uint16(cg.FesComputerPc386GameportOn)
+			})
+		}
+	}
+	return false
+}
+
 // autoGameport resolves gameport mode 0 (auto) to 1 (on) at launch when a
-// gamepad is attached, while keeping the original word for Stop. Explicit on/off
-// choices are left untouched.
+// gamepad is attached and the active package's PackageID-bound options schema
+// declares word-7 gameport support, while keeping the original word for Stop.
+// Pre-change fes.pc386 and fes.pcp5 packages and explicit on/off choices are
+// left untouched.
 func (s *launchSettings) autoGameport(gamepadAttached bool, words []uint16) []uint16 {
 	index := int(cg.FesComputerPc386GameportIndex)
-	if !gamepadAttached || len(words) != int(cg.FesComputerPc386MachineWordCount) ||
+	if !gamepadAttached || !s.supportsGameportAuto() || len(words) != int(cg.FesComputerPc386MachineWordCount) ||
 		words[index] != uint16(cg.FesComputerPc386GameportAuto) {
 		return words
 	}
