@@ -79,8 +79,7 @@
 +}
 +
 +
-@@ -552,0 +623,12 @@
-+
+@@ -553,0 +624,12 @@
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
 +		/*
 +		 * The SDM takes four blocks at once. The firmware sends the
@@ -92,6 +91,7 @@
 +		sched_set_normal(current, 0);
 +		return;
 +	}
++
 @@ -1855 +1937,2 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
@@ -110,7 +110,43 @@
 @@ -1886,0 +1979,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&controller->de25_admission_lock, admission_flags);
-@@ -3138 +3232,11 @@
+@@ -2096,0 +2191,21 @@
++/* Coherent DMA allocations behind the SMMU use vmalloc mappings that do not
++ * have a single linear-map physical address for virt_to_phys(). Refuse paths
++ * that still translate service buffers with virt_to_phys() when use_dma_mem
++ * is enabled.
++ */
++static int svc_check_coherent_buffer_use(struct stratix10_svc_controller *ctrl,
++					 const struct stratix10_svc_client_msg *p_msg,
++					 bool async)
++{
++	if (!ctrl || !ctrl->use_dma_mem || !p_msg)
++		return 0;
++	if (async) {
++		if (p_msg->payload || p_msg->payload_output)
++			return -EOPNOTSUPP;
++		return 0;
++	}
++	if (p_msg->command == COMMAND_MBOX_SEND_CMD && p_msg->payload_output)
++		return -EOPNOTSUPP;
++	return 0;
++}
++
+@@ -2107,0 +2223,5 @@
++	if (ctrl->use_dma_mem) {
++		WARN_ON_ONCE(1);
++		return (unsigned long)NULL;
++	}
++
+@@ -2186,0 +2307,7 @@
++	ret = svc_check_coherent_buffer_use(ctrl, p_msg, true);
++	if (ret) {
++		dev_err(ctrl->dev,
++			"Async buffer commands are unsupported with coherent DMA memory\n");
++		return ret;
++	}
++
+@@ -3138 +3265,11 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
 +	bool guarded = IS_ENABLED(CONFIG_FES_DE25_SDM_CONTAINMENT);
@@ -123,10 +159,19 @@
 +			return;
 +		}
 +	}
-@@ -3144,0 +3249,2 @@
+@@ -3144,0 +3282,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&chan->ctrl->de25_admission_lock, admission_flags);
-@@ -3291,0 +3398,39 @@
+@@ -3169,0 +3309,8 @@
++	ret = svc_check_coherent_buffer_use(chan ? chan->ctrl : NULL, p_msg,
++					    false);
++	if (ret) {
++		dev_err(chan->ctrl->dev,
++			"Sync mailbox output buffer is unsupported with coherent DMA memory\n");
++		return ret;
++	}
++
+@@ -3291,0 +3439,39 @@
 +/* Containment never takes sdm_lock, joins a worker or releases DMA storage. */
 +int stratix10_svc_block_dma(struct stratix10_svc_chan *chan)
 +{
@@ -166,8 +211,7 @@
 +}
 +EXPORT_SYMBOL_GPL(stratix10_svc_block_dma);
 +
-@@ -3319,0 +3465,28 @@
-+
+@@ -3320,0 +3507,28 @@
 +/* The DE25 profile uses the DMA API's IOVA allocator and coherent CPU mapping.
 + * Keep paddr as the vendor driver's raw IOVA lookup key: submit adds the
 + * existing ATF offset and completion returns the raw IOVA.
@@ -195,7 +239,8 @@
 +	pmem->size = size;
 +	return 0;
 +}
-@@ -3350 +3523,10 @@
++
+@@ -3350 +3564,10 @@
 -	if (chan->ctrl->is_smmu_enabled == true) {
 +	if (chan->ctrl->use_dma_mem) {
 +		ret = svc_alloc_coherent_memory(chan->ctrl, pmem, size);
@@ -207,47 +252,46 @@
 +		va = pmem->vaddr;
 +		s = pmem->size;
 +	} else if (chan->ctrl->is_smmu_enabled == true) {
-@@ -3420 +3602,4 @@
+@@ -3420 +3643,4 @@
 -			if (chan->ctrl->is_smmu_enabled) {
 +			if (chan->ctrl->use_dma_mem) {
 +				dma_free_coherent(chan->ctrl->dev, pmem->size,
 +						  pmem->vaddr, pmem->dma_addr);
 +			} else if (chan->ctrl->is_smmu_enabled) {
-@@ -3431,0 +3617,2 @@
+@@ -3431,0 +3658,2 @@
 +			if (chan->ctrl->use_dma_mem)
 +				devm_kfree(chan->ctrl->dev, pmem);
-@@ -3436 +3623 @@
+@@ -3436 +3664 @@
 -	list_del(&svc_data_mem);
 +	dev_warn(chan->ctrl->dev, "free of unknown service buffer %p\n", kaddr);
-@@ -3499,0 +3687 @@
+@@ -3499,0 +3728 @@
 +	spin_lock_init(&controller->de25_admission_lock);
-@@ -3503,0 +3692 @@
+@@ -3503,0 +3733 @@
 +	controller->use_dma_mem = false;
-@@ -3518,0 +3708,5 @@
+@@ -3518,0 +3749,5 @@
 +			} else if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
 +				ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(29));
 +				if (ret)
 +					goto err_destroy_pool;
 +				controller->use_dma_mem = true;
-@@ -3537,6 +3731,8 @@
+@@ -3537,3 +3772,4 @@
 -			order = __ffs(controller->domain->pgsize_bitmap);
 -			init_iova_domain(&controller->carveout.domain, 1UL << order,
 -				 IOMMU_STARTING_ADDR);
--
--			controller->carveout.shift = iova_shift(&controller->carveout.domain);
--			controller->carveout.limit = IOMMU_LIMIT_ADDR - PAGE_SIZE;
 +			if (!controller->use_dma_mem) {
 +				order = __ffs(controller->domain->pgsize_bitmap);
 +				init_iova_domain(&controller->carveout.domain, 1UL << order,
 +					 IOMMU_STARTING_ADDR);
-+
+@@ -3541,2 +3777,3 @@
+-			controller->carveout.shift = iova_shift(&controller->carveout.domain);
+-			controller->carveout.limit = IOMMU_LIMIT_ADDR - PAGE_SIZE;
 +				controller->carveout.shift = iova_shift(&controller->carveout.domain);
 +				controller->carveout.limit = IOMMU_LIMIT_ADDR - PAGE_SIZE;
 +			}
-@@ -3666 +3862 @@
+@@ -3666 +3903 @@
 -	if (ctrl->domain) {
 +	if (ctrl->domain && !ctrl->use_dma_mem) {
-@@ -3695,0 +3892 @@
+@@ -3695,0 +3933 @@
 +		.suppress_bind_attrs = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM),
 --- a/drivers/fpga/of-fpga-region.c
 +++ b/drivers/fpga/of-fpga-region.c
