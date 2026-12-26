@@ -193,25 +193,38 @@ type stagedImage struct {
 // makeDiskImageRoom removes uploads that never finished and all but the most
 // recently used diskImagesKept-1 images other than current, then as many more
 // as size bytes need, least recently used first. It reports false, and
-// removes none for space, when even all of them would not make room.
+// removes none for space, when even all of them would not make room. The
+// running core's image frees nothing until the core stops, so the space is
+// measured again; that image goes last, as the most recently used.
 func (r *Runtime) makeDiskImageRoom(current string, size int64) bool {
 	images := r.otherDiskImages(current)
 	for len(images) >= diskImagesKept {
 		r.removeDiskImage(images[len(images)-1].sha)
 		images = images[:len(images)-1]
 	}
-	var stat syscall.Statfs_t
-	if syscall.Statfs(r.diskImageRoot, &stat) != nil {
+	need := size + diskImageHeadroom
+	free, ok := diskImageSpace(r.diskImageRoot)
+	if !ok {
 		return true
 	}
-	kept := imagesThatFit(images, int64(stat.Bavail)*int64(stat.Bsize), size+diskImageHeadroom)
+	kept := imagesThatFit(images, free, need)
 	if kept < 0 {
 		return false
 	}
 	for _, image := range images[kept:] {
 		r.removeDiskImage(image.sha)
 	}
-	return true
+	free, ok = diskImageSpace(r.diskImageRoot)
+	return !ok || free >= need
+}
+
+// diskImageSpace returns the bytes that can still be written under root.
+var diskImageSpace = func(root string) (int64, bool) {
+	var stat syscall.Statfs_t
+	if syscall.Statfs(root, &stat) != nil {
+		return 0, false
+	}
+	return int64(stat.Bavail) * int64(stat.Bsize), true
 }
 
 // imagesThatFit returns how many of images, most recently used first, may stay
