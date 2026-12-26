@@ -9,14 +9,25 @@
 // at each sample time of the stream's rate (counted in remainders of HZ),
 // once playing starts (below), and held between (`pcm_ce` with each). A
 // sample time with none decoded plays silence (`starved`, a pulse). Stopped
-// and started again (h200 = 1), the buffer, the decoder and the queue are
+// and started again (h200 = 1) or put on another stream, the buffer, the decoder and the queue are
 // emptied and the sound is silence until playing starts again.
 //
 // The rules (the board model's, made from the drivers; CHOICE, all of it,
 // as the MCD270's documents are not to hand):
 //   - The stream is the ISO 11172-1 system stream; the audio is stream hC0
-//     (nothing seen chooses another), taken out by cdi_fmv_demux. Its
+//     plus h208 (ASELS, five bits), taken out by cdi_fmv_demux. Its
 //     payload is the audio's: each byte of it is a byte in the buffer.
+//   - Not running, h208 chooses at once (madriv writes it before it runs the
+//     audio). Running, the choice holds from the next pack: if it is another
+//     stream, what is buffered of the old one is dropped and the new one
+//     starts as after h200 = 1, at its first time stamp, so no frame is made
+//     of both (its bit rate is taken to be the old one's, once one is known:
+//     it may be joined inside a frame, where a header cannot be told from
+//     sound). AISR bit 1, once, with the first payload byte after that, for
+//     every such write, another stream or not: madriv lets bit 1 interrupt
+//     as it writes h208 and gives no stream number until it comes. The
+//     stream playing is h20A's (ACURS, `a_current`). Chaos Control's score
+//     screen plays one of two at random, chosen just after it plays.
 //   - h200 (ADCR), the whole word as written: 2 runs the audio; 1 stops it
 //     and starts it again from nothing (the buffer, the first time stamp,
 //     the bit rate, the end, its playing; the demux keeps its place in the
@@ -92,6 +103,7 @@ module cdi_fmv_audio #(
     // Out to the registers.
     output logic [15:0] a_set,
     output logic [31:0] a_avr,
+    output logic [4:0]  a_current,               // the stream taken: hC0 plus this
     output logic        drained,
     // The sound.
     output logic        pcm_ce,
@@ -115,7 +127,7 @@ module cdi_fmv_audio #(
     logic [32:0] scr;
     /* verilator lint_off PINCONNECTEMPTY */
     cdi_fmv_demux demux (
-        .clk, .reset, .stream_id(8'hC0),
+        .clk, .reset, .stream_id({3'b110, a_current}),
         .in_valid, .in_ready, .in_data,
         .out_valid(dm_valid), .out_ready(1'b1), .out_data(dm_data), .out_pts_valid(dm_pts_valid), .out_pts(dm_pts),
         .pack, .scr, .ended(), .end_code
@@ -172,6 +184,11 @@ module cdi_fmv_audio #(
     localparam int DRY = HZ / 1000 * 26;     // a frame's time
     logic [31:0] dry_wait;                   // clocks until the decoder is dry (0: not waiting)
 
+    // The stream wanted, while running: written and no pack since; held and no payload since.
+    logic [4:0]  wanted;
+    logic        choosing, chosen;
+    wire change = pack && choosing && wanted != a_current;
+
     wire take = in_valid && in_ready;
     wire is_acmd = a_write && a_off == 14'h200;
     always_ff @(posedge clk) begin
@@ -206,6 +223,7 @@ module cdi_fmv_audio #(
         if (pack && !first_known) begin own_scr <= scr; own_time <= '0; end
         if (dm_valid) begin
             any_payload <= 1'b1; dry_wait <= '0;
+            if (chosen) begin a_set[1] <= 1'b1; chosen <= 1'b0; end
             lvl = lvl + LW'(HZL);
             if (dm_pts_valid && !first_known) begin first_known <= 1'b1; first_pts <= dm_pts; end
             // (the header's 32 bits end with this byte: sync, layer II, then the bit rate's index)
@@ -215,6 +233,16 @@ module cdi_fmv_audio #(
         if (end_code) end_seen <= 1'b1;
         if (take && running && (any_payload || dm_valid)) fed <= 1'b1;
         level <= lvl;
+        // The stream chosen: at a pack while running, at once if not.
+        if (pack && choosing) begin choosing <= 1'b0; chosen <= 1'b1; a_current <= wanted; end
+        if (change) begin
+            level <= '0; started <= 1'b0; first_known <= 1'b0; dry_wait <= '0; hdr <= '0;
+            own_scr <= scr; own_time <= '0;
+        end
+        if (a_write && a_off[13:1] == 13'h104) begin
+            wanted <= a_value[4:0];
+            if (running) choosing <= 1'b1; else a_current <= a_value[4:0];
+        end
         // h200: run, or stop and start again.
         if (is_acmd && a_value == 16'h0002) begin
             running <= 1'b1;
@@ -223,17 +251,20 @@ module cdi_fmv_audio #(
         if (is_acmd && a_value == 16'h0001) begin
             running <= 1'b0; fed <= 1'b0; level <= '0; started <= 1'b0; first_known <= 1'b0;
             end_seen <= 1'b0; end_done <= 1'b0; dry_wait <= '0; hdr <= '0; drain <= '0;
+            a_current <= wanted; choosing <= 1'b0; chosen <= 1'b0;
         end
         if (reset) begin
             a_set <= '0; a_avr <= '0; avr_rem <= '0; atim <= '0; ca_now <= '0; ca_rem <= '0; ca_known <= 1'b0;
             running <= 1'b0; fed <= 1'b0; any_payload <= 1'b0; started <= 1'b0; end_seen <= 1'b0; end_done <= 1'b0;
             level <= '0; unit_wait <= '0; dry_wait <= '0; first_known <= 1'b0; first_pts <= '0; own_scr <= '0; own_time <= '0; hdr <= '0; drain <= '0;
+            wanted <= '0; a_current <= '0; choosing <= 1'b0; chosen <= 1'b0;
         end
     end
 
     // ---- The sound: the buffer, the decoder, the queue, played at the stream's rate.
-    logic restart;                           // (h200 = 1, the clock after its write)
-    always_ff @(posedge clk) restart <= is_acmd && a_value == 16'h0001 && !reset;
+    // (h200 = 1 or another stream, the clock after; a pack's first payload is some bytes behind it)
+    logic restart;
+    always_ff @(posedge clk) restart <= ((is_acmd && a_value == 16'h0001) || change) && !reset;
     wire flush = reset || restart;
     logic        es_ready, es_valid, es_take;
     logic [7:0]  es_data;

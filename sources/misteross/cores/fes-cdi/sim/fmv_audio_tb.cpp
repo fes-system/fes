@@ -10,18 +10,18 @@
 // it leaves the demux.
 //
 // The stream is written here from ISO 11172-1 (2.4.3): packs, audio packets
-// (stream hC0) with stuffing, the STD buffer field and a PTS, a PTS and
+// (streams hC0 to hC3, most of them the one last asked for) with stuffing, the STD buffer field and a PTS, a PTS and
 // DTS, or neither; other streams' packets; end codes; payloads with Layer
 // II frame headers among random bytes (some with bit rate index 0 or 15,
 // some of layer I or III). The register writes (h200 with 2, 1, 0, h8000
-// and others; h204 by word and by byte; h98; other offsets), the video's
+// and others; h204 by word and by byte; h208, of these streams; h98; other offsets), the video's
 // map of the driver's clock, and a reset now and then come at random; the
 // map is now and then set to start the audio some clocks ahead. The stream
 // is fed in bursts while the level is low, and now and then not at all for
 // a while after an end code or as it plays, with more, some of those times,
 // in the frame's time after it ran out.
 //
-// Checks, every clock: the AISR bits set and AVR; that `drained` is up only
+// Checks, every clock: the AISR bits set, AVR and the stream playing; that `drained` is up only
 // with no payload byte in the demux. And that every rule was reached.
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
@@ -52,7 +52,7 @@ const uint64_t MASK33 = (1ull << 33) - 1;
 
 // A byte of the stream and what it is to the audio.
 enum Kind : uint8_t { OTHER, PAYLOAD, END };
-struct Byte { uint8_t b; Kind kind; bool pts_valid; uint64_t pts; bool pack = false; uint64_t scr = 0; };
+struct Byte { uint8_t b; Kind kind; bool pts_valid; uint64_t pts; bool pack = false; uint64_t scr = 0; int head = -1; };   // head: the packet's length is in with it; its stream
 
 void stamp(std::vector<Byte> &o, unsigned prefix, uint64_t t) {
     const uint8_t s[5] = {uint8_t(prefix << 4 | ((t >> 30) & 7) << 1 | 1), uint8_t(t >> 22), uint8_t(((t >> 15) & 0x7f) << 1 | 1),
@@ -62,7 +62,7 @@ void stamp(std::vector<Byte> &o, unsigned prefix, uint64_t t) {
 void put(std::vector<Byte> &o, std::initializer_list<int> bs) { for (int b : bs) o.push_back({uint8_t(b), OTHER, false, 0}); }
 
 // A pack and its packets; `want` audio payload bytes, more or less.
-void write_pack(std::vector<Byte> &o, int want, uint64_t &next_pts) {
+void write_pack(std::vector<Byte> &o, int want, uint64_t &next_pts, unsigned asked) {
     for (int z = chance(5) ? range(1, 4) : 0; z; --z) put(o, {0});
     // (mostly a little before the next stamp, across the 33 bits' end now and then)
     if (chance(20)) next_pts = uint64_t(range(0, 2000));
@@ -73,7 +73,8 @@ void write_pack(std::vector<Byte> &o, int want, uint64_t &next_pts) {
     if (chance(4)) { const int n = range(6, 20); put(o, {0, 0, 1, 0xBB, 0, n}); for (int k = 0; k < n; ++k) put(o, {int(rnd() & 0xff)}); }
     for (int q = range(1, 3); q; --q) {
         const int pick = range(0, 4);
-        const uint8_t id = pick < 3 ? 0xC0 : pick == 3 ? 0xE0 : 0xBE;
+        const uint8_t id = pick < 3 ? uint8_t(0xC0 | (chance(8) ? unsigned(range(0, 3)) : asked)) : pick == 3 ? 0xE0 : 0xBE;
+        const bool audio = (id & 0xE0) == 0xC0;
         std::vector<Byte> h;
         int t = 0;
         if (id != 0xBE) {
@@ -86,9 +87,9 @@ void write_pack(std::vector<Byte> &o, int want, uint64_t &next_pts) {
         else if (t == 2) { stamp(h, 3, pts); stamp(h, 1, pts + 3003); }
         else if (id != 0xBE) put(h, {0x0F});
         if (t) next_pts = (next_pts + uint64_t(range(0, 4000))) & MASK33;
-        const int n = id == 0xC0 ? range(want / 2, want) : range(0, 200);
+        const int n = audio ? range(want / 2, want) : range(0, 200);
         std::vector<Byte> pay;
-        for (int k = 0; k < n; ++k) pay.push_back({uint8_t(rnd()), id == 0xC0 ? PAYLOAD : OTHER, false, 0});
+        for (int k = 0; k < n; ++k) pay.push_back({uint8_t(rnd()), audio ? PAYLOAD : OTHER, false, 0});
         // Layer II headers among the payload (and now and then another layer, or a bit rate index of 0 or 15).
         for (int k = 0; k + 4 <= n; k += range(4, 400)) {
             const int layer = chance(6) ? (chance(2) ? 1 : 3) : 2;
@@ -96,9 +97,9 @@ void write_pack(std::vector<Byte> &o, int want, uint64_t &next_pts) {
             pay[size_t(k)].b = 0xFF; pay[size_t(k + 1)].b = uint8_t(0xF0 | (4 - layer) << 1 | (rnd() & 1));
             pay[size_t(k + 2)].b = uint8_t(index << 4 | (rnd() & 0xf));
         }
-        if (n && t && id == 0xC0) { pay[0].pts_valid = true; pay[0].pts = pts; }
+        if (n && t && audio) { pay[0].pts_valid = true; pay[0].pts = pts; }
         const int len = int(h.size()) + n;
-        put(o, {0, 0, 1, id, len >> 8, len & 0xff});
+        put(o, {0, 0, 1, id, len >> 8, len & 0xff}); o.back().head = id;
         o.insert(o.end(), h.begin(), h.end());
         o.insert(o.end(), pay.begin(), pay.end());
     }
@@ -119,8 +120,11 @@ struct Twin {
     int64_t own_avr = 0;                // AVR when that pack came
     uint32_t hdr = 0, bitrate = 0;
     uint16_t a_set = 0;
+    // The stream: playing, asked for while running (from the next pack; -1 none), to be told of; the packet in is its.
+    unsigned current = 0; int asked = -1; bool tell = false, mine = false;
     // The demux's output in this clock: the byte taken in the clock before.
     bool held = false; Byte held_byte{};
+    bool payload() const { return held && held_byte.kind == PAYLOAD; }
     uint32_t avr() const { return uint32_t(acc / uint64_t(HZ)); }
 };
 uint32_t clock_of(uint64_t pts, uint64_t map_scr, uint32_t map_clock) {
@@ -233,11 +237,91 @@ int sound(const char *mp2_sv) {
         write(0x200, 0x0001);
         for (int k = 0; k < 3000; ++k) { idle(); clock(); }
     }
+    // Two tunes in one system stream, hC0's and hC1's packs by turns, a frame each with its stamp; hC1
+    // chosen as the audio runs, before any of it has come (as Chaos Control does) or while hC0 plays:
+    // hC0 to the change, then hC1 alone from its next pack, at that pack's stamp.
+    long bad_choice = 0, chosen_samples = 0;
+    for (int t = 0; t < 6; ++t) {
+        const bool playing = t & 1;
+        const size_t JOIN = 4, FRAMES = 8;
+        std::vector<uint8_t> es[2][FRAMES];
+        std::vector<uint8_t> frame; Header h0{};
+        for (int c = 0; c < 2; ++c) for (size_t k = 0, part = 0; k < FRAMES; ++k) {
+            if (k == JOIN) part = 0;
+            for (;;) {   // (four frames under 7000 bytes)
+                frame.clear(); write_frame(frame, cv);
+                Header h{}; parse_header(frame.data(), h);
+                if (c == 0 && k == 0) h0 = h;
+                if (h.fs_index == h0.fs_index && part + frame.size() <= 1750 * (k % JOIN + 1)) break;
+            }
+            part += frame.size(); es[c][k] = frame;
+        }
+        const uint64_t pts0 = (uint64_t(rnd()) << 9 ^ rnd()) & MASK33;
+        const int ahead = range(200, 400);
+        int64_t stamped = 0;   // the clock the pack hC1 starts from came in
+        auto feed = [&](const std::vector<uint8_t> &bytes, std::vector<Played> &got, int &told) {
+            for (size_t at = 0; at < bytes.size();) {
+                top.in_valid = (now & 3) == 0; top.in_data = bytes[at]; top.eval();
+                const bool took = top.in_valid && top.in_ready;
+                clock();
+                if (took && ++at == 9) stamped = now;
+                told += (top.a_set >> 1) & 1;
+                if (top.pcm_ce) got.push_back({now, int16_t(top.pcm_left), int16_t(top.pcm_right), bool(top.starved)});
+            }
+            top.in_valid = 0;
+        };
+        auto pack = [&](int c, size_t k) {
+            const uint64_t p = (pts0 + 2000 * k) & MASK33, r = (p - 4 * uint64_t(ahead)) & MASK33;
+            std::vector<uint8_t> o{0, 0, 1, 0xBA};
+            auto stamp5 = [&](uint64_t v) { o.insert(o.end(), {uint8_t(0x21 | ((v >> 30) & 7) << 1), uint8_t(v >> 22), uint8_t(((v >> 15) & 0x7f) << 1 | 1), uint8_t(v >> 7), uint8_t((v & 0x7f) << 1 | 1)}); };
+            stamp5(r); o.insert(o.end(), {0x80, 0, 1});
+            const size_t len = es[c][k].size() + 5;
+            o.insert(o.end(), {0, 0, 1, uint8_t(0xC0 | c), uint8_t(len >> 8), uint8_t(len)}); stamp5(p);
+            o.insert(o.end(), es[c][k].begin(), es[c][k].end());
+            return o;
+        };
+        auto play = [&](std::vector<Played> &got, int &told, size_t samples) {
+            for (int64_t end = now + int64_t(samples) * HZ / 32000 + HZ / 20; now < end && got.size() < samples;) {
+                clock(); told += (top.a_set >> 1) & 1;
+                if (top.pcm_ce) got.push_back({now, int16_t(top.pcm_left), int16_t(top.pcm_right), bool(top.starved)});
+            }
+        };
+        auto expect = [&](const std::vector<Played> &got, const std::vector<Out> &want, size_t n, const char *what) {
+            bool ok = got.size() >= n && want.size() >= n;
+            for (size_t i = 0; ok && i < n; ++i) ok = !got[i].starved && got[i].l == want[i].l && got[i].r == want[i].r;
+            chosen_samples += long(n);
+            if (!ok) { ++bad_choice; std::printf("     choice %d: %s: %zu samples of %zu, or not its own\n", t, what, got.size(), n); }
+        };
+        auto tune = [&](int c, size_t from) { std::vector<uint8_t> e; for (size_t k = from; k < from + JOIN; ++k) e.insert(e.end(), es[c][k].begin(), es[c][k].end()); return decode(e); };
+        std::vector<Played> before, after; int told = 0;
+        top.mapped = 0; write(0x208, 0); write(0x204, 14); write(0x200, 0x0002);
+        size_t from = 0;
+        if (playing) {
+            for (size_t k = 0; k < JOIN; ++k) for (int c = 0; c < 2; ++c) feed(pack(c, k), before, told);
+            play(before, told, 1500);
+            expect(before, tune(0, 0), 1500, "the first tune");
+            from = JOIN;
+        }
+        if (told || top.a_current != 0) { ++bad_choice; std::printf("     choice %d: told of a change with none asked\n", t); }
+        write(0x208, 1);
+        int64_t start = 0;
+        // (the pack of hC0 first: the change holds from it, and hC1 starts on its own)
+        for (size_t k = from; k < from + JOIN; ++k) for (int c = 0; c < 2; ++c) { feed(pack(c, k), after, told); if (k == from && c == 1) start = stamped + int64_t(ahead) * HZ / 22500 - HZ / 45000; }
+        // (what hC0 still played until that pack was in)
+        while (!after.empty() && after.front().at < start) after.erase(after.begin());
+        play(after, told, 1152 * JOIN);
+        expect(after, tune(1, from), 1152 * JOIN, "the tune chosen");
+        if (after.empty() || after[0].at > start + HZ / 32000 + 3 + 2 * HZ / 45000) { ++bad_choice; std::printf("     choice %d: started late\n", t); }
+        if (told != 1 || top.a_current != 1) { ++bad_choice; std::printf("     choice %d: told %d times, stream %d\n", t, told, int(top.a_current)); }
+        write(0x200, 0x0001);
+        for (int k = 0; k < 3000; ++k) { idle(); clock(); }
+    }
     std::printf("     %ld sessions, %ld samples played, %ld with several frequencies, %ld stopped half way\n", sessions, played_total, mixed, restarts);
     check("sound: playing starts at the first stamp", bad_start == 0, std::to_string(bad_start));
     check("sound: every sample as the decoder's twin, in order, none missed", bad_samples == 0, std::to_string(bad_samples));
     check("sound: each sample a period of its own rate after the one before", bad_gap == 0, std::to_string(bad_gap));
     check("sound: silence past the end and after a stop", bad_silence == 0, std::to_string(bad_silence));
+    check("sound: the stream chosen as it runs, alone, from its next pack's stamp, told of once", bad_choice == 0 && chosen_samples > 20000, std::to_string(bad_choice));
     check("sound: no byte dropped", !top.overflow);
     check("sound: the sessions covered every kind", mixed > 0 && restarts > 0 && played_total > 20000);
     return failures ? 1 : 0;
@@ -248,6 +332,7 @@ int main(int argc, char **argv) {
     if (argc >= 4 && std::string(argv[1]) == "sound") { HZ = std::atoll(argv[2]); return sound(argv[3]); }
     Vcdi_fmv_audio top;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
+    long told = 0, changes = 0, changed_playing = 0, same = 0, chosen_stopped = 0, others = 0, bad_current = 0;
     long bad_set = 0, bad_avr = 0, bad_drained = 0, bad_ready = 0;
     long units = 0, ends = 0, dry = 0, dry_after_end = 0, refilled = 0, starts = 0, waited_starts = 0, own_starts = 0, own_waited = 0, old_clocks = 0, restarts = 0, runs = 0, avr_ticks = 0, resets = 0, rates = 0, end_codes = 0, payload = 0;
     Twin s;
@@ -261,7 +346,7 @@ int main(int argc, char **argv) {
         const bool reset = c == 0 || chance(5000000);
         if (reset && c) ++resets;
         // ---- This clock's inputs.
-        if (at + 64 > stream.size() && !reset) { stream.erase(stream.begin(), stream.begin() + long(at)); at = 0; write_pack(stream, chance(3) ? 600 : 120, next_pts); }
+        if (at + 64 > stream.size() && !reset) { stream.erase(stream.begin(), stream.begin() + long(at)); at = 0; write_pack(stream, chance(3) ? 600 : 120, next_pts, s.asked >= 0 ? unsigned(s.asked) & 3 : s.current & 3); }
         // (fed as a driver feeds: a burst when the level is low, and now and then a long pause after an end code)
         if (!burst && !quiet && s.level < 2500 * HZ && chance(chance(2) ? 300 : 3000)) burst = range(200, 6000);
         const bool offer = !reset && !quiet && (burst ? chance(2) : chance(400));
@@ -274,12 +359,13 @@ int main(int argc, char **argv) {
         top.in_valid = offer; top.in_data = offer ? stream[at].b : 0;
         bool w = !reset && chance(s.started ? 20000 : 3000); unsigned off = 0, value = 0;
         if (w) {
-            const int pick = range(0, 9);
+            const int pick = range(0, 10);
             if (pick < 3) { off = 0x200; value = chance(4) ? 0x0001 : 0x0002; }
             else if (pick == 3) { off = 0x200; value = chance(2) ? 0x0000 : chance(2) ? 0x8000 : rnd() & 0xffff; }
             else if (pick == 4) { off = chance(4) ? 0x205 : 0x204; value = chance(5) ? 0 : unsigned(range(1, 30)); }
             else if (pick == 5) { off = 0x098; value = rnd() & 0xffff; }
             else if (pick == 6) { off = 0x201; value = 0x0002; }   // (h200's odd byte: storage only)
+            else if (pick == 7) { off = chance(4) ? 0x209 : 0x208; value = chance(8) ? rnd() & 0xffff : (rnd() & 0xffe0) | unsigned(range(0, 3)); }
             else { off = unsigned(range(0, 0x3fff)); value = rnd() & 0xffff; }
         }
         top.a_write = w; top.a_off = off; top.a_value = value;
@@ -296,7 +382,7 @@ int main(int argc, char **argv) {
         top.eval();
         if (offer && !top.in_ready && ++bad_ready <= 5) std::printf("     a byte refused at %lld\n", (long long)c);
         // `drained`: no payload byte in the demux in this clock.
-        if (bool(top.drained) != !(s.held && s.held_byte.kind == PAYLOAD) && ++bad_drained <= 5) std::printf("     drained %d at %lld\n", int(top.drained), (long long)c);
+        if (bool(top.drained) != !s.payload() && ++bad_drained <= 5) std::printf("     drained %d at %lld\n", int(top.drained), (long long)c);
 
         // ---- The twin: this clock.
         Twin n = s;
@@ -320,7 +406,8 @@ int main(int argc, char **argv) {
             if (s.end_seen && !s.end_done && lvl == 0) { n.a_set |= 0x8000; n.end_done = true; ++ends; }
             if (lvl <= (8192 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * HZ / 1000; ++units; }
         }
-        if (s.held && s.held_byte.kind == PAYLOAD) {
+        if (s.payload()) {
+            if (s.tell) { n.a_set |= 0x0002; n.tell = false; ++told; }
             n.any_payload = true; lvl += HZ; ++payload;
             refilled += n.dry_at >= 0; n.dry_at = -1;
             if (s.held_byte.pts_valid && !s.first_known) { n.first_known = true; n.first_pts = s.held_byte.pts; }
@@ -331,14 +418,31 @@ int main(int argc, char **argv) {
         }
         if (s.held && s.held_byte.pack && !s.first_known) { n.own_scr = s.held_byte.scr; n.own_avr = int64_t(n.acc / uint64_t(HZ)); }
         if (s.held && s.held_byte.kind == END) { n.end_seen = true; ++end_codes; }
-        if (offer && s.running && (s.any_payload || (s.held && s.held_byte.kind == PAYLOAD))) n.fed = true;
+        if (offer && s.running && (s.any_payload || s.payload())) n.fed = true;
         n.level = lvl;
+        // The stream asked for, from a pack on: another one starts from nothing, on the pack's SCR.
+        if (s.held && s.held_byte.pack && s.asked >= 0) {
+            if (unsigned(s.asked) != s.current) {
+                ++changes; changed_playing += s.started;
+                n.level = 0; n.started = false; n.first_known = false; n.dry_at = -1; n.hdr = 0;
+                n.own_scr = s.held_byte.scr; n.own_avr = int64_t(n.acc / uint64_t(HZ));
+            } else ++same;
+            n.current = unsigned(s.asked); n.asked = -1; n.tell = true;
+        }
+        if (w && (off >> 1) == 0x104) { if (s.running) n.asked = int(value & 31); else { n.current = value & 31; ++chosen_stopped; } }
         if (w && off == 0x200 && value == 0x0002) { if (!s.running) { old_clocks += s.ca_known && mapped; n.ca_known = false; } n.running = true; ++runs; }
         if (w && off == 0x200 && value == 0x0001) {
             n.running = false; n.fed = false; n.level = 0; n.started = false; n.first_known = false; n.end_seen = false; n.end_done = false; n.dry_at = -1; ++restarts;
             n.hdr = 0; n.bitrate = 0;   // (the next film's may be another)
+            if (s.asked >= 0) n.current = unsigned(s.asked);
+            n.asked = -1; n.tell = false;
         }
-        n.held = offer; if (offer) n.held_byte = stream[at];
+        n.held = offer;
+        if (offer) {
+            n.held_byte = stream[at];
+            if (stream[at].head >= 0) { n.mine = stream[at].head == int(0xC0 | s.current); others += !n.mine && (stream[at].head & 0xE0) == 0xC0; }
+            if (n.held_byte.kind == PAYLOAD && !n.mine) n.held_byte.kind = OTHER;
+        }
         if (n.avr() != s.avr()) ++avr_ticks;
         if (reset) { n = Twin{}; stream.clear(); at = 0; quiet = 0; }
         s = n;
@@ -347,11 +451,15 @@ int main(int argc, char **argv) {
 
         // ---- What the block shows after the clock.
         if (top.a_set != s.a_set && ++bad_set <= 5) std::printf("     AISR set %04x at %lld, twin %04x\n", unsigned(top.a_set), (long long)c, unsigned(s.a_set));
+        if (top.a_current != s.current && ++bad_current <= 5) std::printf("     stream %u at %lld, twin %u\n", unsigned(top.a_current), (long long)c, s.current);
         if (top.a_avr != s.avr() && ++bad_avr <= 5) std::printf("     AVR %u at %lld, twin %u\n", unsigned(top.a_avr), (long long)c, s.avr());
     }
     std::printf("     %ld payload bytes, %ld runs, %ld restarts, %ld resets, %ld starts by the film (%ld maps set ahead), %ld alone (%ld after a wait), %ld film clocks left from before, %ld units, %ld times dry (%ld after an end; %ld filled in time), %ld ends of %ld end codes,\n"
                 "     %ld AVR ticks, %ld bit rates found\n", payload, runs, restarts, resets, starts, waited_starts, own_starts, own_waited, old_clocks, units, dry, dry_after_end, refilled, ends, end_codes, avr_ticks, rates);
     check("the AISR bits set every clock as the twin's", bad_set == 0, std::to_string(bad_set));
+    std::printf("     streams: %ld changed at a pack (%ld playing), %ld asked for again, %ld told of, %ld chosen stopped, %ld packets of others\n", changes, changed_playing, same, told, chosen_stopped, others);
+    check("the stream playing every clock as the twin's", bad_current == 0, std::to_string(bad_current));
+    check("the bench chose streams every way", changes > 50 && changed_playing > 10 && same > 20 && told > 50 && chosen_stopped > 10 && others > 1000);
     check("AVR every clock as the twin's", bad_avr == 0, std::to_string(bad_avr));
     check("drained only with no payload byte in the demux, and every byte taken", bad_drained == 0 && bad_ready == 0, std::to_string(bad_drained) + " " + std::to_string(bad_ready));
     check("the bench reached every rule", units > 500 && dry > 10 && dry_after_end > 5 && refilled > 5 && ends > 10 && starts > 50 && waited_starts > 10 && own_starts > 50 && own_waited > 20 && old_clocks > 10 && restarts > 20 && resets > 1 && avr_ticks > 10000 && rates > 1,

@@ -45,9 +45,9 @@ const long long HZ = 1000000;   // as the bench is built (-GHZ)
 enum : unsigned { O_WIDTH = 0x52, O_HEIGHT = 0x54, O_ASPECT = 0x56, O_TC0 = 0x58, O_TC1 = 0x5A, O_ROOM = 0x5E, O_VIER = 0x60,
                   O_VISR = 0x62, O_VTIM = 0x64, O_RUN = 0x8C, O_CLOCK = 0x98, O_NEWEST = 0xA0, O_AFTER = 0xA4, O_PERIOD = 0xA8,
                   O_PERIOD2 = 0xAA, O_VCMD = 0xC0, O_VSEL = 0xC4, O_GCR = 0xDA, O_ICR = 0xDC, O_VDATA = 0xDE, O_ADATA = 0x11E,
-                  O_ACMD = 0x200, O_AVR_HI = 0x210, O_AVR_LO = 0x212, O_AISR = 0x21A, O_AIER = 0x21C };
+                  O_ACMD = 0x200, O_ACURS = 0x20A, O_AVR_HI = 0x210, O_AVR_LO = 0x212, O_AISR = 0x21A, O_AIER = 0x21C };
 const unsigned REGS[] = {O_WIDTH, O_HEIGHT, O_ASPECT, O_TC0, O_TC1, O_ROOM, O_VIER, O_VISR, O_VTIM, O_RUN, O_CLOCK, O_NEWEST,
-                         O_AFTER, O_PERIOD, O_PERIOD2, O_VCMD, O_VSEL, O_GCR, O_ICR, O_VDATA, O_ADATA, O_ACMD, O_AVR_HI,
+                         O_AFTER, O_PERIOD, O_PERIOD2, O_VCMD, O_VSEL, O_GCR, O_ICR, O_VDATA, O_ADATA, O_ACMD, O_ACURS, O_AVR_HI,
                          O_AVR_LO, O_AISR, O_AIER, 0x66, 0x68, 0x6A, 0x74, 0x76, 0x78, 0x7A, 0x7C, 0x7E};
 // The window's registers, given out as their storage words.
 const unsigned WINDOW[] = {0x66, 0x68, 0x6A, 0x74, 0x76, 0x78, 0x7A, 0x7C, 0x7E};
@@ -56,7 +56,7 @@ const unsigned WINDOW[] = {0x66, 0x68, 0x6A, 0x74, 0x76, 0x78, 0x7A, 0x7C, 0x7E}
 struct In {
     bool drained = true, a_drained = true, show = false, empty = false, seq = false, room = false, run_done = false, run_any = false, dma = false, tc_drop = false;
     unsigned show_type = 0, width = 0, height = 0, aspect = 0, rate = 0, period = 0, tc_h = 0, tc_m = 0, tc_s = 0, tc_p = 0;
-    unsigned run_a0 = 0, run_a4 = 0, a_set = 0, avr = 0, ddata = 0;
+    unsigned run_a0 = 0, run_a4 = 0, a_set = 0, avr = 0, current = 0, ddata = 0;
 };
 struct Cycle { bool iack = false, we = false, word = true; unsigned off = 0; unsigned wdata = 0; };
 
@@ -101,6 +101,7 @@ unsigned value_of(const Twin &s, const In &in, unsigned w, unsigned key, bool &k
     case O_AFTER: return s.run_a4;
     case O_PERIOD: case O_PERIOD2: return in.period;
     case O_AISR: return s.aisr;
+    case O_ACURS: return in.current;
     case O_AVR_LO: return in.avr & 0xffff;
     case O_AVR_HI: return s.avr_high;
     default: return s.store.count(w) ? s.store.at(w) : 0;
@@ -153,6 +154,7 @@ void run(uint32_t seed) {
                           cur.tc_p = unsigned(range(0, 63)); cur.tc_drop = chance(2); }
         if (chance(20)) cur.room = !cur.room;
         cur.a_set = chance(500) ? 1u << range(0, 15) : 0; cur.avr += unsigned(range(0, 3)); if (chance(5000)) cur.avr += 0x10000;
+        if (chance(100)) cur.current = unsigned(range(0, 31));
         cur.run_done = run_asked && now >= long(run_at);
         if (cur.run_done) { run_asked = false; cur.run_any = chance(2); cur.run_a0 = unsigned(range(0, 0x7fff)); cur.run_a4 = unsigned(range(0, 0xffff)); }
         cur.drained = settle == 0; cur.a_drained = asettle == 0;
@@ -163,7 +165,7 @@ void run(uint32_t seed) {
         top.v_width = cur.width; top.v_height = cur.height; top.v_aspect = cur.aspect; top.v_rate = cur.rate; top.v_period90 = cur.period;
         top.v_tc_h = cur.tc_h; top.v_tc_m = cur.tc_m; top.v_tc_s = cur.tc_s; top.v_tc_p = cur.tc_p; top.v_tc_drop = cur.tc_drop; top.v_room = cur.room;
         top.v_run_done = cur.run_done; top.v_run_any = cur.run_any; top.v_run_a0 = cur.run_a0; top.v_run_a4 = cur.run_a4;
-        top.v_drained = cur.drained; top.a_drained = cur.a_drained; top.a_set = cur.a_set; top.a_avr = cur.avr;
+        top.v_drained = cur.drained; top.a_drained = cur.a_drained; top.a_set = cur.a_set; top.a_avr = cur.avr; top.a_current = cur.current;
         top.dack = cur.dma; top.dtc = cur.dma; top.ddata = cur.ddata;
         const bool vready = (now / 3000) % 4 != 3 && chance(2), aready = chance(3);
         top.v_in_ready = vready; top.a_in_ready = aready;
