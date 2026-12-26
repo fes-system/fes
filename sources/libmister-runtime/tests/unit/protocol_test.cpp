@@ -465,7 +465,10 @@ void TestPc386CoreDataProtocol()
 	assert(request.operation == Operation::update_core_settings && request.settings.pc386 &&
 		request.game_id == "ultima-vi" && request.settings.machine.preset == 3 &&
 		request.settings.machine.frequency == 250 && request.settings.machine.sb_base == 576 &&
-		request.settings.machine.sb_irq == 5);
+		request.settings.machine.sb_irq == 5 && request.settings.machine.gameport == 0);
+	assert(Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":2}}", &request).ok());
+	assert(request.settings.machine.gameport == 2);
+	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":65536}}", &request).ok());
 	// The record checks value sets; the wire takes any 16-bit word, exact keys only.
 	assert(!Parse(update + "{\"preset\":3}}", &request).ok());
 	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"extra\":1}}", &request).ok());
@@ -610,6 +613,12 @@ void TestPc386CoreDataProtocol()
 	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}", &request).ok() && request.has_cd_image &&
 		!request.has_ata_disk && request.cd_image.path == "/disc.img" && request.cd_image.size == 416937360);
 	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	// The CD of a machine with save memory names the root of its saves.
+	assert(request.cd_image.data_root.empty());
+	auto saving_cd = rom_lib.substr(0, rom_lib.size() - 1) + rom_cd.substr(0, rom_cd.size() - 1) + ",\"data_root\":\"/tmp/media\"}}";
+	assert(Parse(saving_cd, &request).ok() && request.cd_image.data_root == "/tmp/media");
+	saving_cd.replace(saving_cd.rfind("/tmp/media"), 10, "tmp/media");
+	assert(!Parse(saving_cd, &request).ok());
 	auto linked_cd = rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}";
 	linked_cd.replace(linked_cd.find("firmware_path"), 13, "programmed_path");
 	assert(!Parse(linked_cd, &request).ok());

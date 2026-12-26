@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -376,23 +377,62 @@ func (p *programService) startCoreV2Execution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {
+		if layout, ok := v2.PersistLayout(); ok {
+			saveKey := p.coreV2PersistSaveKey(program.identity.CoreID, layout)
+			if words, found, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, loadErr)
+			} else if found {
+				if err := v2.RestorePersist(ctx, words); err != nil {
+					return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+				}
+			}
+			p.dataLayout = layout
+			p.dataSaveKey = saveKey
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityRtcWallClock != 0 {
+		now := p.limits.Now()
+		if p.wallClockNow != nil {
+			now = p.wallClockNow()
+		}
+		if err := v2.SetWallClock(ctx, now); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityStorageBlock != 0 && p.window != nil && p.launchOptions != nil && p.launchOptions.ATADisk != nil {
+		if _, err := v2.BlockInfo(ctx, 0); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
 	if program != nil && len(program.tape) > 0 {
+		payload := program.tape
+		if !p.skipPersistence && p.store != nil && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			if info, infoErr := v2.MediaInfo(ctx, 0); infoErr == nil && uint32(info.Flags)&cg.FesCoreMediaFlagWritableMask != 0 {
+				saveKey := p.coreV2MediaSaveKey(program.identity.CoreID, 0, program.media0BaseSHA)
+				if saved, found, loadErr := p.store.LoadSavedMedia(ctx, saveKey, packagestore.MaxSavedMediaBytes); loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+					return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, loadErr)
+				} else if found {
+					payload = saved
+				}
+			}
+		}
 		mediaStart := p.limits.Now()
-		if err := v2.InsertMedia(ctx, 0, program.tape, time.Time{}); err != nil {
+		if err := v2.InsertMedia(ctx, 0, payload, time.Time{}); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 		now := p.limits.Now()
 		if now.Before(mediaStart) {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
 		}
-		o.TapeBytes = uint32(len(program.tape))
+		o.TapeBytes = uint32(len(payload))
 		o.TapeElapsedNS = int64(now.Sub(mediaStart))
 		*last = now
 		p.viewMu.Lock()
 		p.mediaUnits[0] = programMediaUnitState{
 			mounted:    true,
-			bytes:      len(program.tape),
-			sha256:     sha256HexBytes(program.tape),
+			bytes:      len(payload),
+			sha256:     sha256HexBytes(payload),
 			baseSHA256: program.media0BaseSHA,
 		}
 		p.viewMu.Unlock()

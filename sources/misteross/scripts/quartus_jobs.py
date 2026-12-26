@@ -32,18 +32,19 @@ a free slot.
         FES_QUARTUS_NEEDS_VENDOR=de25, or with QUARTUS_NEEDS_VENDOR = "de25"
         in the producer file the command names. Hash-sealed entrypoints are
         listed in the central registry below. The command path is not guessed.
-        The current run stays intact
-        until returned to its caller; later automatic pruning preserves
-        `package/`, final bitstreams, logs and reports while slimming it.
+        A finished run stays intact for two hours so its caller can copy the
+        results; later automatic pruning preserves `package/`, final
+        bitstreams, logs and reports while slimming it.
         --fetch DIR copies the job's `{run}/package` to the new directory DIR
         here once the job has ended, also when it failed and left one.
 
     quartus_jobs.py prune [--slim] [--dry-run] [--json]
         Delete completed runs outside the host retention window and slim the
         ones that stay. Another slot's lease does not stop the pass. A run is
-        left alone when its own PID is live or unverifiable, or when that run
-        holds a lease. Configured extra roots are aged the same way and stay
-        a dry-run until runs.extra_roots_apply is true.
+        left alone for two hours after it finished, when its own PID is live
+        or unverifiable, or when that run holds a lease. Configured extra
+        roots are aged by the runs age limit and stay a dry-run until
+        runs.extra_roots_apply is true.
 
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
@@ -149,6 +150,9 @@ PROJECTS = "/data/projects/fes-quartus"
 RUNS_ROOT = Path(PROJECTS) / "runs"
 PRUNE_KEEP_LAST = 10
 PRUNE_MAX_AGE_SECONDS = 24 * 60 * 60
+# A caller copies result/ itself after remote() returns, and nothing tells the
+# host when it is done. No prune touches a run this soon after its result.json.
+PRUNE_HANDOVER_SECONDS = 2 * 60 * 60
 PRUNE_ENV = "FES_QUARTUS_AUTO_PRUNE"
 PRUNE_KEEP_LAST_ENV = "FES_QUARTUS_PRUNE_KEEP_LAST"
 PRUNE_MAX_AGE_ENV = "FES_QUARTUS_PRUNE_MAX_AGE"
@@ -2095,19 +2099,19 @@ def _prune_extra_roots(specs: tuple[ExtraRoot, ...], *, runs_root: Path, now: fl
 def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
                max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
                slim: bool = False, now: float | None = None, lease_check=_run_holds_lease,
-               pid_check=_pid_is_live, protect_run: Path | None = None,
+               pid_check=_pid_is_live, handover_age: float = PRUNE_HANDOVER_SECONDS,
                extra_roots: tuple[ExtraRoot, ...] = (),
                live_paths: set[Path] | None = None) -> dict:
     """Prune completed run directories. Retention keeps the newest N OR recent runs.
 
+    A run that finished less than handover_age seconds ago is left intact,
+    whatever the retention limits, so its caller can still copy the results.
     A lease held by another slot does not stop the pass. A run is skipped when
     its own PID is live or unverifiable, or when that run holds a lease.
     A delete or slim that fails is logged and that run is skipped.
     """
     if keep_last < 0 or (max_age is not None and max_age < 0):
         raise ValueError("retention thresholds must be non-negative")
-    protected_run = (Path(os.path.abspath(Path(protect_run).expanduser()))
-                     if protect_run is not None else None)
     completed: list[tuple[Path, float]] = []
     skipped: list[dict] = []
     try:
@@ -2135,10 +2139,10 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
     newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
     kept, deleted, slimmed = [], [], []
     for run_dir, stamp in completed:
-        if run_dir == protected_run:
+        if now - stamp < handover_age:
             kept.append(str(run_dir))
             skipped.append({"path": str(run_dir), "action": "skip",
-                            "reason": "current run not yet returned to caller"})
+                            "reason": "finished recently; results may not be copied yet"})
             continue
         recent = max_age is not None and now - stamp <= max_age
         should_keep = run_dir in newest or recent
@@ -2288,10 +2292,10 @@ def auto_prune_best_effort() -> None:
         except Exception as error:
             print(f"quartus_jobs: extra-root config ignored: {error}", file=sys.stderr, flush=True)
             extra = ()
-        # remote() has not returned its run directory to the caller yet. Leave
-        # it intact now; a later automatic pass can slim it after handoff.
+        # This run, and any other that has just finished, is still inside the
+        # hand-over window. A later pass slims it.
         result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True,
-                            protect_run=Path(run_dir) if run_dir else None, extra_roots=extra)
+                            extra_roots=extra)
         extra_removed = sum(1 for item in result["extra_roots"] if item["action"] == "delete")
         message = (f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
                    f"{len(result['slimmed'])} kept run(s) slimmed")

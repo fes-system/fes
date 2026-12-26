@@ -178,6 +178,10 @@ func NewProgramMultiInputPlatform(base tenfoot.Platform, backend *ProgramBackend
 		source:  source,
 		cfg:     cfg,
 	}
+	backend.service.SetGamepadAttached(func() bool {
+		var buf [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
+		return source.GamepadDevicesInto(buf[:]) > 0
+	})
 	p.traceKeyboard = lifecycleKeyboardObserver(base)
 	p.inputReady = attachInputReady(base, source)
 	if uart, ok := base.(interface{ Ready() <-chan struct{} }); ok {

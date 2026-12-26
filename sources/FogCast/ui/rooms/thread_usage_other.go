@@ -19,3 +19,6 @@ type schedstatReader struct{}
 func (*schedstatReader) close() {}
 
 func (*schedstatReader) runDelay() (time.Duration, bool) { return 0, false }
+
+// Only Linux constructs a CPU guard.
+func (*cpuGuard) watchWait() *time.Timer { return nil }

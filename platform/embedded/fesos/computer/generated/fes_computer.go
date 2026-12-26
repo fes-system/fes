@@ -248,7 +248,11 @@ const (
 	FesComputerPc386SbBaseIndex                         uint32 = 0x4
 	FesComputerPc386SbIrqIndex                          uint32 = 0x5
 	FesComputerPc386SbDmaIndex                          uint32 = 0x6
-	FesComputerPc386ReservedIndex                       uint32 = 0x7
+	FesComputerPc386GameportIndex                       uint32 = 0x7
+	FesComputerPc386GameportAuto                        uint32 = 0x0
+	FesComputerPc386GameportOn                          uint32 = 0x1
+	FesComputerPc386GameportOff                         uint32 = 0x2
+	FesComputerPc386GameportMax                         uint32 = 0x2
 	FesComputerPc386CmosStartIndex                      uint32 = 0x8
 	FesComputerPc386CmosWordCount                       uint32 = 0x40
 	FesComputerPc386PresetMaxPerformance                uint32 = 0x0

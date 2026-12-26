@@ -56,7 +56,7 @@ def game_record(core=PC386_CORE, game=PC386_GAME, layout=PC386_LAYOUT, major=1, 
 def pc386_records():
     restored = (3, 0, 1, 0, 0x240, 5, 1, 0) + tuple((2 * i * 37 + 11 & 255) | ((2 * i + 1) * 37 + 11 & 255) << 8
                                                     for i in range(64))
-    overridden = (4, 250, 0, 1, 0x220, 2, 1, 0) + (0xffff,) * 64
+    overridden = (4, 250, 0, 1, 0x220, 2, 1, 2) + (0xffff,) * 64
     valid = []
     for name, words in (("defaults", PC386_DEFAULTS), ("restored", restored), ("frequency-override", overridden)):
         data = game_record(words=words)
@@ -85,7 +85,7 @@ def pc386_records():
         "invalid-sb-base": change(4, 0x230),
         "invalid-sb-irq": change(5, 9),
         "invalid-sb-dma": change(6, 3),
-        "reserved-nonzero": change(7, 1),
+        "invalid-gameport": change(7, 3),
         "truncated": default[:-1],
         "trailing-byte": default + b"\x00",
         "oversize": b"\x00" * 721,

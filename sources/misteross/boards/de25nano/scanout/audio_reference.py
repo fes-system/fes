@@ -103,12 +103,17 @@ MINIMAL_STAGED_NAMES = {
 # PLL (pc386/model_clocks.py), every one making the shared audio master on
 # another VCO divider (50 x 188/3 /255 = 50 x 188/15 /51); its pins are that
 # file's, per model, so a pc386 clock is reviewed in pc386's own closure.
+# The CD-i's makes its 30 MHz machine clock, the audio master (3060 MHz VCO /249,
+# 12.289156 MHz) and the SDRAM controller's 90 MHz and its read capture, all
+# from one VCO; its SDRAM outputs leave beside the reviewed audio wiring, and
+# its left and right PCM have their own wires, as pc386's do.
 MACHINE_POLICY = fitted.MACHINE_POLICY
 SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4')
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
+CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c7af1ada352ab7dc8a1af0ea12efea722cb')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL}
+                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's.
@@ -158,7 +163,8 @@ def machine_pll_outputs(params):
 # The PLL outputs beside the audio wiring, as machine/board.py writes them.
 MACHINE_PLL_OUTPUTS = {'fes.pcxt-dos': ('.outclk_2(machine_sdram_clk_forward), '
                                         '.outclk_3(machine_sdram_clk_handoff), '
-                                        '.outclk_4(machine_sdram_clk_capture),')}
+                                        '.outclk_4(machine_sdram_clk_capture),'),
+                       'fes.cdi': '.outclk_2(machine_sdram_mem_clk), .outclk_3(machine_sdram_cap_clk),'}
 MACHINE_SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'e6e1335a12acc3160bf188fdb3b6019d434a5ab727527768477dbe5d93ed8310',
     'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
@@ -166,7 +172,7 @@ MACHINE_SOURCES = {
 }
 # Machines, beside every MiSTer port, wired with separate left/right PCM channels into the same unchanged
 # fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
-STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', *AMIGA_CORES}
+STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', 'fes.cdi', *AMIGA_CORES}
 
 
 def require(condition, message):

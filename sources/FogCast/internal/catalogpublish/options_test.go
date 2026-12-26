@@ -2,6 +2,7 @@ package catalogpublish
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,21 @@ options_file = "options.json"
 	entry := result.Index.Cores[0]
 	if entry.Options == nil || entry.Options.Options[0].Choices[1].Value != 2 {
 		t.Fatalf("options missing from verified catalog: %+v", entry.Options)
+	}
+	// Older kits refuse an index with a field they do not know.
+	if index := mustRead(t, filepath.Join(params.OutputDir, "index.json")); strings.Contains(string(index), `"options"`) {
+		t.Fatal("index.json carries the core options")
+	}
+	optionsPath := filepath.Join(params.OutputDir, corecatalog.CoreOptionsFile)
+	published := mustRead(t, optionsPath)
+	if err := os.WriteFile(optionsPath, []byte(strings.Replace(string(published), "Fast", "Slow", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(t.Context(), VerifyOptions{Dir: params.OutputDir, PublicKey: pub}); !errors.Is(err, corecatalog.ErrSignatureInvalid) {
+		t.Fatalf("Verify(tampered options) = %v", err)
+	}
+	if err := os.WriteFile(optionsPath, published, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	records, err := corecatalog.EncodeCoreRecords([]corecatalog.CoreRecord{{PackageID: entry.Artifact.PackageID, Core: entry}})
 	if err != nil {

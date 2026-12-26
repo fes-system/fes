@@ -72,3 +72,19 @@ class CorePackageV3Tests(unittest.TestCase):
             (directory/'rom-map.json').symlink_to(outside)
             with self.assertRaises(PackageError):
                 read_package(directory)
+
+
+class FirmwareUploadBoundTests(unittest.TestCase):
+    def test_both_checkers_bound_an_upload_by_the_endpoint(self):
+        import re
+        from scripts import core_package as general
+        from boards.de25nano.package import core_package as de25
+        header = (Path(__file__).resolve().parents[1] /
+                  'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh').read_text()
+        bound = int(re.search(r"`define FES_FIRMWARE_UPLOAD_MAX_BYTES 32'h([0-9a-fA-F]+)", header)[1], 16)
+        for module in (general, de25):
+            self.assertEqual((module.MAX_UPLOAD_ROM_SIZE, module.MAX_PATCHED_ROM_SIZE), (bound, 262_144))
+
+
+if __name__ == '__main__':
+    unittest.main()

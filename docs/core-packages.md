@@ -129,7 +129,7 @@ of those files on its own and puts it in its place in the image. A model whose
 ROM is not there does not launch. Edge cards, tapes (`.tzx`, `.tap`, `.pzx` or
 `.csw`) and disks are separate inputs; a `.dsk` makes the title a +3, a `.trd`
 or `.scl` a Pentagon, and a snapshot picks a model that can run it (see the
-[core README](../sources/misteross/cores/fes-spectrum/README.md)).
+[core README](https://github.com/fes-system/fes-spectrum/blob/main/cores/fes-spectrum/README.md)).
 `fes.c64` is the C64 and C64C in one package. Its Model setting chooses PAL, NTSC,
 early NTSC or PAL-N timing and the 6581 or 8580 SID. Every model takes the same
 36 KiB `c64-firmware`. A title of the one-model packages it replaces

@@ -11,6 +11,7 @@ sources/misteross/cores/fes-pc386/sim/freedos-patches/*.patch -whitespace -text
 sources/misteross/boards/de25nano/ramtest_managed/*.ip -whitespace
 sources/misteross/boards/de25nano/clktest/*.ip -whitespace
 sources/misteross/boards/de25nano/mister_shell/machine_pll.ip -whitespace
+sources/misteross/boards/de25nano/cdi/machine_pll.ip -whitespace
 # The MiSTer shell's sys/ keeps upstream Template_MiSTer's bytes (CRLF emu
 # ports, hps_io's trailing spaces) so a fork's sys/ diffs cleanly against it.
 sources/misteross/boards/de25nano/mister_shell/sys/* -whitespace

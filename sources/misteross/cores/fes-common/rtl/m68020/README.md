@@ -1,0 +1,113 @@
+# FES 68EC020
+
+The shared Motorola 68020 with a 32-bit bus. It was written from Motorola's
+manuals for the FES Amiga 1200 and moved here so that other cores can use it. It
+contains no RTL or microcode from another core.
+
+The Amiga 1200 and CD32 cores run on it on the DE25. The A1200 has passed a kit
+test there with an open diagnostic ROM.
+
+## Using it
+
+`m68020.sv` is the top level. Its ports are the pins of an MC68020; an MC68EC020
+is the same part with 24 address pins, so leave the upper lines open.
+
+- **Clock.** One `clk` and two enables, as for the
+  [FES 68000](../m68000/README.md). `clk_en_p` marks the rising edges of the CPU
+  clock and `clk_en_n` the falling ones. They have to alternate; the number of
+  `clk` cycles between them is free and may vary.
+- **Bus.** Asynchronous cycles of three clocks, S0 to S5. S0, S2 and S4 start at
+  `clk_en_p`. `dsack_n`, `berr_n`, `avec_n` and `data_in` are sampled by the
+  `clk_en_n` that ends S2 and S4, and have to be synchronous to `clk`.
+- **Port size.** `dsack_n` says for each cycle whether 32, 16 or 8 bits answered.
+  The processor repeats the cycle for the rest. Operands may be misaligned.
+- **CPU space.** Function code 7 marks interrupt acknowledges, breakpoints and
+  coprocessor accesses. Something has to answer them: on an Amiga, AVEC for
+  interrupts and BERR for the rest.
+- **Open drain and tristate pins.** RESET is split into `reset_in_n` and
+  `reset_out`; `halt_out` means a double bus fault. The outputs are active high.
+  `bus_oe` is low while another master has the bus.
+- **Reset.** `rst` is the power-on reset of the logic. Registers that a real
+  68020 leaves undefined are not cleared.
+
+## How it works
+
+| File | Contents |
+| --- | --- |
+| `m68020_pkg.sv` | Types shared by the others |
+| `m68020_decode.sv` | What an opcode does, which opcodes are legal, and their clocks |
+| `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words |
+| `m68020_bus.sv` | Bus cycles, port sizes, misalignment, bus errors, retries, arbitration |
+| `m68020_alu.sv` | Arithmetic, logic, decimal, shifts and flags |
+| `m68020_muldiv.sv` | Multiply and divide, one bit per clock |
+| `m68020.sv` | Registers, addressing, instruction sequence, exceptions |
+
+A state machine does one step per clock. Each instruction also has a budget: the
+clocks that Motorola's tables give it when it comes from the cache. Its last step
+waits until they are used up. Waits for the bus and for instruction words come on
+top. Writes are posted, so the next instruction starts while the write is
+still on the bus.
+
+## What differs from the real part
+
+- **Clock counts.** They follow the "cache case" of the manual's tables. The real
+  part overlaps neighbouring instructions (the "best case"), and this one does not.
+  Without the cache the order of prefetches and operands on the bus is not that of
+  the real part either. It is not cycle-accurate the way the 68000 is.
+  `MOVEM` to memory and `MOVEP` from memory take one clock too many.
+- **`CALLM` and `RTM`** are illegal instructions, as on the 68030 and later. No
+  Amiga software is known to use them.
+- **Coprocessors.** There is no coprocessor interface. Every line F opcode takes
+  the line F exception, which is what software sees on an A1200 without an FPU.
+- **Bus errors.** All of them build the long frame, format B. The documented fields
+  are there: the status word, the fault address and the data. The undocumented ones
+  hold this processor's own state, so a handler must not build such a frame itself.
+  `RTE` runs a faulted write again if the handler left the rerun bit set, and
+  repeats a faulted read by running the instruction again from the start.
+- **`BFFFO`** with an offset in a data register returns the full 32-bit offset plus
+  the position, as the manual says, also when the field itself is in a register.
+- **Undefined flags** (after `CHK`, `DIVU` with overflow and the like) are this
+  design's choice.
+
+## Where the behaviour comes from
+
+- Instructions and flags: M68000 Family Programmer's Reference Manual.
+- Bus, cache, exceptions and clock counts: MC68020 User's Manual, sections 5 to 8.
+- An independent model: QEMU's 68020, through
+  [Unicorn](https://github.com/unicorn-engine/unicorn) 2.1.4. It is run as a
+  program and its source was not opened. It does not model time or the bus. Where it
+  contradicts the manual the manual wins, and `gen.py` leaves these cases out:
+  `PACK` and `UNPK` are missing, byte steps of A7 move it by one, `LINK` and `UNLK`
+  of A7 give other results, and arithmetic and logical shifts of memory set the
+  flags from the wrong bit. `program.S` tests them against the manual instead.
+
+## Tests
+
+`make -C sources/misteross sim-fes-m68020` runs everything below in well under a
+minute. It needs Verilator, a C++ compiler and Python.
+
+| Target | What it checks |
+| --- | --- |
+| `lint` | Verilator with all warnings |
+| `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
+| `program` | 61 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
+| `timing` | 183 instructions and addressing modes against the manual's clock counts |
+
+The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
+makes new random tests; about 100,000 have been run without a difference.
+
+To see what these tests would miss, 90 random edits were made to the RTL, one at a
+time, and 18 of them passed. Three of those led to new tests. The others change the
+clock count of an instruction that `timing` does not list, bits of the format B
+frame that the manual does not describe, or nothing at all.
+
+## Size
+
+In the DE25's A1200 build it takes 9,488 ALMs, a fifth of the chip, and two block
+RAMs for the cache. That is four times the 68000. The logic is large, because
+nearly every register can be written from nearly every step, and has not been
+optimised.
+
+Built alone for the DE25 its longest path is 17.5 ns. The path from read data
+through the ALU to the next instruction has only half a CPU clock and takes
+16.6 ns, so the CPU clock can reach about 30 MHz.

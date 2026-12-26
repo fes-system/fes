@@ -186,7 +186,7 @@ public:
 	Error RefreshCoreData(AdmittedCorePackage*, CoreData*) override;
 	Error PrepareAtaDisk(AdmittedCorePackage*, const std::string&, const AtaDiskImage&) override;
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
-	Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&) override;
+	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
@@ -355,6 +355,12 @@ private:
     std::unique_ptr<MediaDataFile> cartridge_backup_;
     MediaDiskRecord cartridge_record_;
     bool cartridge_sync_pending_ = false;
+	// A FES machine's save memory (fes.fabric.de25-save-memory) is kept as a
+	// cartridge's: cartridge_backup_ binds it, read over the DDR window.
+	Error RestoreSaveMemory(MediaDiskRecord* record);
+	Error FlushBackup();
+	Error ReadSaveMemory(std::vector<unsigned char>* bytes, std::uint64_t deadline);
+	bool save_memory_ = false;
     MediaDiskRecord durable_media_;
     std::vector<unsigned char> media_snapshot_;
     std::uint32_t media_base_size_ = 0;

@@ -1508,9 +1508,47 @@ void disk_and_record(Bench &b) {
 }
 
 void gameport(Bench &b) {
+    // Auto (mode 0) with no gamepad activity stays open-circuit (FFh) across 200h-207h.
+    b.top.gameport_mode = 0;
     b.top.controller_buttons = 0;
     b.run(4);
-    check("Gameport idle reads F0h across 200h-207h",
+    check("Gameport auto idle reads FFh across 200h-207h",
+          b.in(0x200) == 0xff && b.in(0x201) == 0xff && b.in(0x207) == 0xff,
+          hex(b.in(0x201)));
+    b.out(0x201, 0xff);
+    b.run(120000);
+    check("Gameport auto stays FFh after trigger when unplugged",
+          b.in(0x201) == 0xff, hex(b.in(0x201)));
+
+    // Auto latches connected on first non-zero controller_buttons activity.
+    b.top.controller_buttons = 0x0010;  // P0 A
+    b.run(2);
+    uint8_t latched_btn = b.in(0x201);
+    b.top.controller_buttons = 0;
+    b.run(2);
+    uint8_t latched_idle = b.in(0x201);
+    b.out(0x201, 0xff);
+    uint8_t latched_trig = b.in(0x201) & 0x0f;
+    b.run(57000);
+    check("Gameport auto latches connected on activity",
+          latched_btn == 0xe0 && latched_idle == 0xf0 && latched_trig == 0x0f && (b.in(0x201) & 0x0f) == 0x00,
+          hex(latched_btn) + " " + hex(latched_idle) + " " + hex(latched_trig));
+
+    // Off (mode 2) stays open-circuit (FFh) even when gamepad buttons are asserted.
+    b.top.gameport_mode = 2;
+    b.top.controller_buttons = 0xffff;
+    b.run(4);
+    b.out(0x201, 0xff);
+    b.run(4);
+    check("Gameport off reads FFh even with gamepad activity",
+          b.in(0x200) == 0xff && b.in(0x201) == 0xff && b.in(0x207) == 0xff,
+          hex(b.in(0x201)));
+
+    // On (mode 1) is always connected even with no gamepad activity.
+    b.top.gameport_mode = 1;
+    b.top.controller_buttons = 0;
+    b.run(4);
+    check("Gameport on idle reads F0h across 200h-207h",
           b.in(0x200) == 0xf0 && b.in(0x201) == 0xf0 && b.in(0x207) == 0xf0,
           hex(b.in(0x201)));
 

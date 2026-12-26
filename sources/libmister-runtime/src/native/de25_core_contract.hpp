@@ -132,7 +132,9 @@ constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
 // cylinders. Optional, so a runtime that does not know it still serves the
 // core up to 2 GiB.
 constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large";
-constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
+// The machine's save memory, kept per library game and disc over the window.
+constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
+constexpr std::array<De25MachineInterface, 31> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -180,6 +182,8 @@ constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
 	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
+	// A record is bound to the disc in the drive at launch.
+	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
 // runtime-negotiated capture interfaces a DE25 machine may add.

@@ -270,8 +270,8 @@ module pc386_system #(
     wire disk_present = disk_state == 3'(`FES_COMPUTER_MEDIA_STATE_READY);
     // The settings words: 0 the governor's preset, 1 its frequency override
     // (100 kHz units), 2 the code profile, 3 turbo at launch, 4-6 the Sound
-    // Blaster's port, IRQ and DMA channel. Commit has checked each field's
-    // range (fes_computer_storage).
+    // Blaster's port, IRQ and DMA channel, 7 the gameport mode. Commit has
+    // checked each field's range (fes_computer_storage).
     wire [2:0] gov_preset = settings[2:0];
     wire [9:0] gov_frequency = settings[25:16];
     wire gov_turbo = settings[48];
@@ -279,9 +279,8 @@ module pc386_system #(
     wire [7:0] sb_base_high = settings[75:68];
     wire [7:0] sb_irq = settings[87:80];
     wire [7:0] sb_dma = settings[103:96];
-    // The EMS board: fitted with 2 MiB. Word 7 is to choose its size
-    // (docs/pc386-machine-design.md, "Size and setting"); until the record
-    // accepts that, it is reserved and zero.
+    wire [1:0] gameport_mode = settings[113:112];
+    // The EMS board: fitted with 2 MiB.
     localparam [7:0] EMS_PAGES = 8'd128;
     // The floppy drives (docs/design/pc386-removable-media.md, slice F3, as
     // decided on #1694): A: is a 3.5" 1.44M drive and B: a 5.25" 1.2M one
@@ -419,6 +418,7 @@ module pc386_system #(
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
         .mouse_dy(mouse_dy[7:0]), .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),
         .controller_buttons(controller_buttons),
+        .gameport_mode(gameport_mode),
         // 640 KiB base memory, extended memory up to 16 MiB, and 64 KiB blocks above 16 MiB.
         .base_kib(16'd640), .extended_kib(EXTENDED_KIB), .above16m_64k(ABOVE16M_64K),
         .sb_base_high(sb_base_high), .sb_irq(sb_irq), .sb_dma(sb_dma), .ems_pages(EMS_PAGES), .cmos_busy(cmos_busy),

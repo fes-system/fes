@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/media_data.hpp"
+#include "native/generated/fes_de25_save_memory.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
@@ -49,7 +50,8 @@ const std::string kLayout = "fes.atari-st-floppy.image";
 const std::string kPcxtLayout = "fes.pcxt-floppy.image";
 const std::string kPc386Layout = "fes.pc386-floppy.image";
 // Records whose magic alone names the layout, with a payload of any size up
-// to a maximum: a ZX81 tape, and a MiSTer port's save as its core wrote it.
+// to a maximum: a ZX81 tape, a MiSTer port's save as its core wrote it, and a
+// FES machine's save memory.
 struct SizedLayout {
     MediaDataLayout layout;
     std::string magic, name;
@@ -57,6 +59,7 @@ struct SizedLayout {
 };
 const SizedLayout kTapeLayout = {MediaDataLayout::zx81_tape, "FESTAPE1", "fes.zx81-tape.image", 16384};
 const SizedLayout kMisterSaveLayout = {MediaDataLayout::mister_save, "FESMSAV1", "mister.save.image", kMisterSaveMaximumBytes};
+const SizedLayout kSaveMemoryLayout = {MediaDataLayout::save_memory, "FESSAVM1", "fes.save-memory.image", generated::FesDe25SaveMemoryMaxBytes};
 Error Bad(const char* text) { return {ErrorCode::corrupt_data, text, "media_data"}; }
 Error Incompatible(const char* text) { return {ErrorCode::incompatible_data, text, "media_data"}; }
 Error Io(const char* text) { return {ErrorCode::save_failed, text, "media_data"}; }
@@ -256,6 +259,7 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
     if ((gba && record.bytes.size() != gba_size) || (megacd && record.bytes.size() != kMegaCdBackupBytes) || (pce && record.bytes.size() != kPceBackupBytes) || (psx && record.bytes.size() != kPsxMemcardBytes) || (nes && record.bytes.size() != kNesBackupBytes) || (snes && record.bytes.size() != kSnesBackupBytes) || (sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
     if (record.layout == MediaDataLayout::gba_flash_rtc && !HasGbaRtcFooter(record.bytes)) return Bad("invalid GBA RTC sector");
     if (record.layout == MediaDataLayout::zx81_tape) return EncodeSized(kTapeLayout, record, output);
+    if (record.layout == MediaDataLayout::save_memory) return EncodeSized(kSaveMemoryLayout, record, output);
     const bool pcxt = record.layout == MediaDataLayout::pcxt_floppy;
     const bool pc386 = record.layout == MediaDataLayout::pc386_floppy;
     if ((pcxt && record.bytes.size() != generated::FesComputerPcxtFloppyBytes) ||
@@ -291,6 +295,7 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     // what the machine declares, checks it is the one it expects.
     const bool mister = gba || megacd || pce || psx || nes || snes || gb || sram;
     if (!mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeSized(kTapeLayout, bytes, id, output);
+    if (!mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESSAVM1", 8) == 0) return DecodeSized(kSaveMemoryLayout, bytes, id, output);
     const bool pcxt = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESPCXT1", 8) == 0;
     const bool pc386 = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FES386F1", 8) == 0;
     if (bytes.size() < 148 || bytes.size() > kMaximumMediaDataBytes)

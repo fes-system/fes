@@ -18,7 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/startergame"
 )
 
-// Verify checks a published directory's canonical index.json, Ed25519 signature,
+// Verify checks a published directory's canonical index.json, Ed25519 signature, core options,
 // optional channel, and optionally every local relative blob referenced by the index.
 func Verify(ctx context.Context, opts VerifyOptions) (VerifyResult, error) {
 	if ctx == nil {
@@ -88,6 +88,21 @@ func Verify(ctx context.Context, opts VerifyOptions) (VerifyResult, error) {
 	}
 	if wantCh := strings.TrimSpace(opts.Channel); wantCh != "" && idx.Channel != wantCh {
 		return VerifyResult{}, fmt.Errorf("catalogpublish: index channel %q does not match expected %q", idx.Channel, wantCh)
+	}
+
+	// Feeds published before core-options.json have none.
+	if _, err := root.Lstat(corecatalog.CoreOptionsFile); !errors.Is(err, os.ErrNotExist) {
+		options, err := readRootRegularBounded(root, corecatalog.CoreOptionsFile, corecatalog.MaxCoreOptionsSize)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		optionsSig, err := readRootRegularBounded(root, corecatalog.CoreOptionsSigFile, maxSigBytes)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		if err := corecatalog.ApplyCoreOptions(&idx, options, string(optionsSig), indexKey); err != nil {
+			return VerifyResult{}, err
+		}
 	}
 
 	blobsChecked := 0

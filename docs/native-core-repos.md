@@ -213,43 +213,17 @@ PR in the family repository, and that PR's CI is the check that the family
 still works on the newer fes. The fes nightly runs each pinned family's full
 simulations at its pin (see Farm cells).
 
-## Preparation in fes, before the Spectrum repository exists
+## The Spectrum pilot
 
-Each step is its own fes PR:
-
-1. **Make cores/fes-spectrum self-contained.** Today the family leans on
-   files outside its own directories:
-   - `cores/fes-zx81/expansions/zonx_ay.v` (another family; move it to
-     `cores/fes-common`)
-   - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
-     `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
-   - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
-     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`.
-     Personas move with their family (Deano, 2026-12-19): they live in
-     `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
-     names each module in `hdmi_pr_personas`, and the shell build reads that
-     list. A family in its own repository compiles its persona alone, against
-     a released shell, and fes composes the persona package into the bundle
-     ([how](de25-pr-shell-personas.md#build-one-persona-against-a-released-shell)).
-     Shell-provided helpers the personas share
-     (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
-     `hdmi_pr_shell/`.
-2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
-   moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
-   Behaviour does not change.
-3. **Move the recipes and simulations into a family file in-tree.** Spectrum's
-   rows in `config/core-recipes.toml` and its entries in
-   `scripts/ci_simulations.py` are read from
-   `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
-   schema as above minus `fes_ref`. The registry names each in-tree family
-   file in its top-level `families` list, so a producer under the read audit
-   reads named files and never lists directories
-   (`sources/misteross/scripts/core_family.py`).
-4. **Assembly tool and native rows.** `scripts/native_core.py` (done),
-   then `config/cores.toml` accepts `origin = "native"` and the farm builds
-   native cells. Tests use a throwaway local repository.
-5. **Gate (Deano):** create `fes-system/fes-spectrum` from a filtered history,
-   pin it, and delete the in-tree copy in the same PR.
+The Spectrum was the first family to move. Its files were first made
+self-contained inside fes (shared parts to `cores/fes-common`, its DE25
+RTL and HDMI+PR persona under `boards/de25nano/spectrum/`, its Makefile
+section in `core.mk`, its recipes and simulations in an in-tree
+`fes/core.toml`), then
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) was cut from
+fes's filtered history and the in-tree copy deleted. Its persona is built
+in the assembled family tree against a released shell
+([how](de25-pr-shell-personas.md#build-one-persona-against-a-released-shell)).
 
 Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `spectrumdisks` FogCast packages and their commands, and the FesOS
@@ -258,27 +232,15 @@ Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 
 ## Contributor how-to
 
-No native family repository is pinned in `config/cores.toml` yet.
-`scripts/native_core.py simulations` prints `[]` on current `main`.
-Spectrum is the in-tree family: `config/core-recipes.toml` lists
-`sources/misteross/cores/fes-spectrum/fes/core.toml` under `families`.
-That file has no `fes_ref`. A family repository must pin `fes_ref`;
+No family is in-tree any more: `config/core-recipes.toml` has an empty
+`families` list. A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word
 ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). Set it up for
-Lander first ([Repositories](../AGENTS.md#repositories)). The PR
-that pins the repository deletes the in-tree copy.
-
-### Work in the in-tree Spectrum family
-
-Edit files under the Spectrum roots named above. Recipes and
-simulations stay in `fes/core.toml`. The HDMI+PR persona module stays
-at `boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
-Catalog rows stay in `config/catalog-v2/official.toml`. After a change,
-run the family's smoke target (`sim-fes-spectrum-smoke`) and its Python
-tests. The farm rebuilds Spectrum from the in-tree recipes until a pin
-lands.
+Lander first ([Repositories](../AGENTS.md#repositories)). The fes PR
+that deletes the in-tree copy lands before the family's `fes_ref` moves past
+it, because assembly refuses a family whose files fes still has.
 
 ### Assemble a family repository
 

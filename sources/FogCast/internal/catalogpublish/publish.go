@@ -69,6 +69,12 @@ type VerifyResult struct {
 	BlobsChecked int                       `json:"blobs_checked"`
 }
 
+// feedFile is a signed document or signature at the root of a feed.
+type feedFile struct {
+	name string
+	data []byte
+}
+
 type stagedBlob struct {
 	relPath string
 	sha256  string
@@ -87,7 +93,7 @@ type publisher struct {
 
 // Publish validates a declarative Spec and its referenced artifacts, writes
 // content-addressed blobs first, and atomically publishes canonical index.json
-// and Ed25519 index.json.sig.
+// and core-options.json with their Ed25519 signatures.
 func Publish(ctx context.Context, opts PublishOptions) (PublishResult, error) {
 	if ctx == nil {
 		return PublishResult{}, errors.New("catalogpublish: context is required")
@@ -153,6 +159,7 @@ func Publish(ctx context.Context, opts PublishOptions) (PublishResult, error) {
 		return PublishResult{}, err
 	}
 
+	options := corecatalog.SplitCoreOptions(&idx)
 	raw, err := json.Marshal(idx)
 	if err != nil {
 		return PublishResult{}, err
@@ -174,10 +181,29 @@ func Publish(ctx context.Context, opts PublishOptions) (PublishResult, error) {
 	if err != nil {
 		return PublishResult{}, fmt.Errorf("catalogpublish: verify signed index: %w", err)
 	}
+	optionsRaw, err := json.Marshal(options)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if len(optionsRaw) > corecatalog.MaxCoreOptionsSize {
+		return PublishResult{}, errors.New("catalogpublish: core options exceed the size limit")
+	}
+	optionsSig, err := corecatalog.SignCoreOptions(optionsRaw, opts.PrivateKey)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if err := corecatalog.ApplyCoreOptions(&verifiedIdx, optionsRaw, optionsSig, pub); err != nil {
+		return PublishResult{}, fmt.Errorf("catalogpublish: verify core options: %w", err)
+	}
 
 	indexSum := sha256.Sum256(canonical)
 	indexSHA := hex.EncodeToString(indexSum[:])
-	written, reused, err := p.publishGeneration(outDir, indexSHA, canonical, sig)
+	written, reused, err := p.publishGeneration(outDir, indexSHA, []feedFile{
+		{"index.json", canonical},
+		{"index.json.sig", []byte(sig + "\n")},
+		{corecatalog.CoreOptionsFile, optionsRaw},
+		{corecatalog.CoreOptionsSigFile, []byte(optionsSig + "\n")},
+	})
 	if err != nil {
 		return PublishResult{}, err
 	}

@@ -124,6 +124,12 @@ func (k *KeyboardEvents) counts(status uint16) error {
 // Service advances fes.keyboard.events using exchange, returning when the diff
 // is drained, the core stops accepting, or maxQueuedKeyEvents are sent.
 func (k *KeyboardEvents) Service(exchange func(opcode, index uint32, argument uint16) (uint16, error)) error {
+	return k.ServiceOpcodes(g.FesComputerOpcodeKeyboardEvent, g.FesComputerOpcodeKeyboardStatus, exchange)
+}
+
+// ServiceOpcodes advances an event-queue keyboard using caller-supplied
+// event and status opcodes (fes.computer or fes.core 2.0).
+func (k *KeyboardEvents) ServiceOpcodes(eventOpcode, statusOpcode uint32, exchange func(opcode, index uint32, argument uint16) (uint16, error)) error {
 	for sent := 0; sent < maxQueuedKeyEvents; sent++ {
 		ev, ok := k.next()
 		if !ok {
@@ -133,7 +139,7 @@ func (k *KeyboardEvents) Service(exchange func(opcode, index uint32, argument ui
 		if ev.press {
 			arg = uint16(g.FesComputerKeyboardEventPress)
 		}
-		status, err := exchange(g.FesComputerOpcodeKeyboardEvent, uint32(ev.code), arg)
+		status, err := exchange(eventOpcode, uint32(ev.code), arg)
 		if err != nil {
 			return err
 		}
@@ -161,7 +167,7 @@ func (k *KeyboardEvents) Service(exchange func(opcode, index uint32, argument ui
 	if len(k.unsettled) == 0 {
 		return nil
 	}
-	status, err := exchange(g.FesComputerOpcodeKeyboardStatus, 0, 0)
+	status, err := exchange(statusOpcode, 0, 0)
 	if err != nil {
 		return err
 	}

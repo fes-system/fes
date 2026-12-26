@@ -2074,16 +2074,16 @@
      "opcode": 26
     },
     {
-     "argument": 1,
+     "argument": 3,
      "data": 0,
      "error": 0,
      "gpi": 4118806528,
      "gpo": [
-      436666369,
-      2584150017
+      436666371,
+      2584150019
      ],
      "index": 7,
-     "name": "stage-invalid-reserved",
+     "name": "stage-invalid-gameport",
      "opcode": 26
     },
     {
@@ -2096,7 +2096,7 @@
       402653186
      ],
      "index": 0,
-     "name": "commit-invalid-reserved",
+     "name": "commit-invalid-gameport",
      "opcode": 24
     },
     {
@@ -2109,7 +2109,7 @@
       2584150016
      ],
      "index": 7,
-     "name": "restore-reserved",
+     "name": "restore-gameport",
      "opcode": 26
     },
     {
