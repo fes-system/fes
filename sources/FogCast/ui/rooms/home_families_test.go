@@ -444,7 +444,7 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 		r.pendingMu.Lock()
 		ready := false
 		for _, result := range r.pending {
-			if len(result.games) == len(games) {
+			if result.titleCount != nil && *result.titleCount == 512 && result.games == nil {
 				ready = true
 				break
 			}
@@ -452,8 +452,8 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 		queued := len(r.pending)
 		r.pendingMu.Unlock()
 		// Six family queries and recents are queued. With
-		// every input present, Checking after one Step can only be the large
-		// answer still being processed, not a missing asynchronous reply.
+		// every input present, Checking after one Step can only be a
+		// queued summary still awaiting delivery, not a missing asynchronous reply.
 		if ready && queued >= 7 {
 			break
 		}
@@ -488,7 +488,7 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 	}
 }
 
-func TestHomeFamilyBatchesIncludeLateMachineEditions(t *testing.T) {
+func TestHomeFamilyCountSkipsMachineEditions(t *testing.T) {
 	group := machineEntry("blocked", "fes.zx81", "offline")
 	for i := 0; i < 600; i++ {
 		group.Variants = append(group.Variants, machineEntry(fmt.Sprintf("blocked-%03d", i), "fes.zx81", "offline"))
@@ -509,22 +509,6 @@ func TestHomeFamilyBatchesIncludeLateMachineEditions(t *testing.T) {
 			t.Fatal("machine editions were not delivered")
 		}
 		time.Sleep(time.Millisecond)
-	}
-	var converted int
-	// Only one family batch converts per Step; the large response may be
-	// last among the six families even when every answer has arrived.
-	for step := 0; step < 6 && converted == 0; step++ {
-		r.Step(time.Now())
-		r.pendingMu.Lock()
-		for _, result := range r.pending {
-			if result.partialGame != nil {
-				converted = result.variantIndex
-			}
-		}
-		r.pendingMu.Unlock()
-	}
-	if converted == 0 || converted >= 128 {
-		t.Fatalf("first frame converted %d of 601 editions; want fewer than 128", converted)
 	}
 	stepUntil(t, r, func(Frame) bool {
 		d := r.Destination()
@@ -551,7 +535,7 @@ func TestHomeFamilyBatchesKeepAdmissionSeparateFromEditionCache(t *testing.T) {
 }
 
 func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
-	for _, phase := range []string{"before_conversion", "during_conversion", "during_reduction"} {
+	for _, phase := range []string{"before_delivery", "during_delivery"} {
 		t.Run(phase, func(t *testing.T) {
 			games := []hostclient.Game{machineEntry("machine", "fes.zx81", "")}
 			for i := 0; i < 400; i++ {
@@ -561,7 +545,7 @@ func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
 			r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 			newer := machineEntry("machine", "fes.zx81", "offline")
 			newer.Title = "newer refresh"
-			if phase == "before_conversion" {
+			if phase == "before_delivery" {
 				r.RefreshCachedGames([]hostclient.Game{newer})
 			}
 			deadline := time.Now().Add(testwait.Timeout)
@@ -578,18 +562,7 @@ func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			r.Step(time.Now())
-			if phase == "during_reduction" {
-				for i := 0; i < 15; i++ {
-					if _, ok := r.CachedGame("machine"); ok {
-						break
-					}
-					r.Step(time.Now())
-				}
-				if _, ok := r.CachedGame("machine"); !ok || homeSettled(r) {
-					t.Fatalf("family reduction was not pending: %+v", r.Destination())
-				}
-			}
-			if phase != "before_conversion" {
+			if phase != "before_delivery" {
 				r.RefreshCachedGames([]hostclient.Game{newer})
 			}
 			stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
@@ -636,12 +609,8 @@ func TestHomeFamilyFullPagesSettleAcrossBoundedFrames(t *testing.T) {
 	now := time.Now()
 	var first StepTiming
 	var maxAsync, maxUpdate, maxTotal time.Duration
-	// Conversion and reduction have independent per-frame work bounds. The
-	// smaller Cortex-A9 reduction batch needs more frames, not a larger
-	// callback deadline; retain a finite bound derived from the work volume.
-	const countBatch = 64
-	maxSteps := len(cores) * (2000/familyResultBatch + 2000/countBatch + 4)
-	for steps < maxSteps && !homeSettled(r) {
+	// Count delivery depends only on the number of families.
+	for steps < (len(cores)+familyCountsPerStep-1)/familyCountsPerStep && !homeSettled(r) {
 		steps++
 		now = now.Add(16 * time.Millisecond)
 		r.Step(now)
@@ -652,13 +621,18 @@ func TestHomeFamilyFullPagesSettleAcrossBoundedFrames(t *testing.T) {
 		if steps == 1 {
 			first = r.LastStep()
 			r.pendingMu.Lock()
-			converted := 0
+			queued := 0
 			for _, result := range r.pending {
-				converted += result.gameIndex
+				if result.homeFamily {
+					queued++
+					if result.titleCount == nil || *result.titleCount != 1999 || result.games != nil {
+						t.Error("expected a count without game rows")
+					}
+				}
 			}
 			r.pendingMu.Unlock()
-			if converted == 0 || converted > 128 {
-				t.Fatalf("one frame converted %d rows, want 1..128", converted)
+			if queued != len(cores)-familyCountsPerStep {
+				t.Fatalf("got %d queued summaries", queued)
 			}
 		}
 		if r.Err() != nil {
@@ -1042,5 +1016,38 @@ func TestHomeSystemsWallDrawsAPortWithoutAMark(t *testing.T) {
 	}
 	if err := wall.CheckGlobal(`require("systems").by_id["mister.nes"].mark == "NES"`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A room requesting rows still receives all editions in bounded batches.
+// A later refresh must win even when it arrives partway through conversion.
+func TestFamilyRowQueryPreservesLateEditionAndNewerCache(t *testing.T) {
+	group := machineEntry("machine", "fes.zx81", "")
+	for i := 0; i < 600; i++ {
+		group.Variants = append(group.Variants, machineEntry(fmt.Sprintf("edition-%d", i), "fes.zx81", ""))
+	}
+	group.VariantCount = len(group.Variants)
+	p := memPack(t, "family-rows", `
+function load()
+  library.query({platform="fpga", core_ids={"fes.zx81"}, home_family=true}, function(rows)
+    assert(#rows == 1 and #rows[1].variants == 600)
+    done = true
+  end)
+end`, nil)
+	r := newRoom(t, p, Options{Services: &fakeServices{games: []hostclient.Game{group}}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool {
+		r.pendingMu.Lock()
+		defer r.pendingMu.Unlock()
+		return len(r.pending) == 1 && r.pending[0].variantIndex == familyResultBatch-1
+	})
+	newer := machineEntry("machine", "fes.zx81", "")
+	newer.Title = "refreshed"
+	r.RefreshCachedGames([]hostclient.Game{newer})
+	stepUntil(t, r, func(Frame) bool { return r.L.GetGlobal("done") == lua.LTrue })
+	if g, ok := r.CachedGame("machine"); !ok || g.Title != newer.Title {
+		t.Fatal("family rows overwrote newer refresh")
 	}
 }

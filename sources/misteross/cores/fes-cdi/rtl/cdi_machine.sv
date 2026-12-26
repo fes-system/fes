@@ -98,10 +98,12 @@ module cdi_machine #(
     input  logic        in4_n, in5_n, nmi_n,
 
     input  logic        pal,               // the player's video standard, as the slave reports it
-    // Two pointers, as fes.pointer.absolute gives them.
+    // Two pointers, as cdi_slave has them: absolute, as fes.pointer.absolute gives them, or relative.
     input  logic [31:0] pointer_x, pointer_y,
     input  logic [3:0]  pointer_buttons,
     input  logic [1:0]  pointer_offscreen,
+    input  logic [1:0]  pointer_relative, pointer_move,
+    input  logic signed [31:0] pointer_dx, pointer_dy,
     // The disc: one data track of `disc_frames` frames from 00:02:00, its
     // lead-out's time in BCD, and each frame's 2352 bytes when asked for.
     input  logic        disc_present,
@@ -182,6 +184,7 @@ module cdi_machine #(
         .clk, .reset(player_reset), .cs(bus_req && slave_cs), .we(bus_we), .rs(bus_addr[4:1]), .wdata(bus_wdata[7:0]),
         .ack(slave_ack), .rdata(slave_host_rdata), .irq(slave_irq),
         .pal, .pointer_x, .pointer_y, .pointer_buttons, .pointer_offscreen,
+        .pointer_relative, .pointer_move, .pointer_dx, .pointer_dy,
         .drive_send, .drive_wdata, .drive_sent, .drive_ready, .drive_rdata, .drive_take,
         .reset_request
     );

@@ -7,7 +7,7 @@ FES today is a two-board platform. **DE25-Nano** is the primary board.
 Bare-metal FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)); DE25 Linux stays
 the backup for recovery and hardware validation until FesOS passes the
-OS-contract exit gate. **DE10-Nano** remains supported. The parent `make`
+OS-contract exit gate. **DE10-Nano** is the lite option and stays supported. The parent `make`
 default is still the DE10 `native-integration-dev` package-only image.
 
 The live repository is [fes-system/fes](https://github.com/fes-system/fes).
@@ -20,7 +20,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | You want to… | Read |
 | --- | --- |
 | Set up a checkout, choose a board, and run the host | [Getting started](getting-started.md) |
-| See what FES is today: DE25 + FesOS, Linux backup, HDMI+PR personas, MiSTer ports, native families, catalog firmware, PCP5/pc386, FogCast | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
+| See what FES is today: every core and port, both boards, the repositories, and what each catalog has | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
 | Follow catalog v2, starter games, firmware from the catalog, and Tenfoot first-run | [Catalog and first-run](catalog-and-first-run.md) |
 | See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
 | Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
@@ -50,20 +50,20 @@ A component Makefile is a different command set. `make` inside
 
 ## Current product map
 
-These pages describe what the live tree actually has. Verify a claim against
-`config/cores.toml`, `config/core-recipes.toml` and the
-ADRs before treating older prose as current.
+[What FES is today](what-fes-is-today.md) says what each part's standing is,
+and CI checks its core and port lists. This table only says where to read.
 
-| Topic | Current standing | Read |
-| --- | --- | --- |
-| DE25 OS | FesOS is primary; Linux is backup. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
-| DE25 HDMI+PR | `de25-hdmi-pr-shell-v1` keeps a persistent HDMI shell and hot-swaps personas: idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
-| MiSTer ports | Pinned forks on the DE25 MiSTer shell. `config/cores.toml` currently pins Template, NES, SNES and GBA. Runtime and FogCast also launch PSX discs on that shell. | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
-| Native families | The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum). Other families follow to `fes-system/fes-<family>`. After the split, fes is a leaf. | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
-| Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
-| x86 cores | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. | [Core status](core-status.md), [support matrix](support-matrix.md) |
-| FogCast | Browser and Tenfoot UI, game library, host services and the network-facing target agent. Tenfoot on the kit is the sole interactive UI. | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
-| Lander / ops | Lander merges only PRs labelled `lane:lander`. Kit claims, restore, provisioning, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md), [kit provisioning](ops/kit-provisioning.md) |
+| Topic | Read |
+| --- | --- |
+| DE25 OS: FesOS primary, Linux backup | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
+| DE25 HDMI+PR shell and its personas | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
+| MiSTer ports: pinned forks on the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
+| Native families in their own repositories | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md) |
+| What ships: pins, catalog spec, qualification | [fes-distribution](https://github.com/fes-system/fes-distribution), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
+| Native core interface: `fes.core` 2.0 and package format 6 | [ADR 0016](adr/0016-unified-core-abi-and-declarative-slots.md) |
+| Catalog and firmware | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
+| FogCast, with Tenfoot on the kit as the sole interactive UI | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
+| Lander and ops | [AGENTS.md](../AGENTS.md), [ops](ops/README.md), [kit provisioning](ops/kit-provisioning.md) |
 
 ## Procedures
 

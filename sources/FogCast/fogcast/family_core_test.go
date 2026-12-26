@@ -150,7 +150,8 @@ func newFamilyCoreFixture(t *testing.T, coreID, romID string, romSize int) famil
 	}
 	client := &familyCoreClient{settings: map[string]protocol.MachineModelSettings{},
 		packageLibraryClient: &packageLibraryClient{fakeServiceClient: &fakeServiceClient{statusResult: protocol.Status{State: protocol.StateIdle}}}}
-	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: 10 * time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+	// A move hashes both packages and the ROM image, about 10 s with the race detector.
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Minute}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 	s.corePackages = packages
 	f := familyCoreFixture{Service: s, client: client}
 	for _, p := range []struct {

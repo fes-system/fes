@@ -552,9 +552,10 @@ int main(int argc, char** argv) {
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     const uint16_t capabilities = board.ok(1, 7, 0, "capabilities");
     std::cout << "capabilities " << std::hex << capabilities << std::dec << '\n';
-    // Fixed 720p (bit 0), audio (bit 3), HPS DDR (bit 12) and the session
+    // Fixed 720p (bit 0), the HID keyboard (bit 1), the gamepad ports (bit 2),
+    // audio (bit 3), the mouse (bit 8), HPS DDR (bit 12) and the session
     // display (bit 13), and nothing else: the producer declares exactly these.
-    require(capabilities == 0x300b, "capability word");
+    require(capabilities == 0x310f, "capability word");
     // The CD drive (bit 25) and no ATA disk (bit 16) beside it.
     const uint16_t high = board.ok(1, 16, 0, "capabilities high");
     std::cout << "capabilities high " << std::hex << high << std::dec << '\n';
@@ -614,6 +615,20 @@ int main(int argc, char** argv) {
     require(board.dut.disc_present && board.dut.disc_frames == kDiscFrames &&
             board.dut.disc_leadout == leadout(kDiscFrames), "the player did not find the disc");
 
+    // A mouse report and both pads, through the mailbox to the player's pointing devices.
+    board.ok(0x0b, 1, (uint8_t(-7) << 8) | 100, "mouse report");
+    board.run_clocks(100);
+    require(board.dut.moved_x == 100 && board.dut.moved_y == uint16_t(-7) && board.dut.pointer_buttons == 1,
+            "the mouse report did not reach the first pointing device");
+    board.ok(0x0b, 0, 0, "mouse release");
+    board.ok(4, 0, 0x08, "pad 1 right");
+    board.ok(4, 1, 0x21, "pad 2 up and B");
+    board.run_clocks(100);
+    require(board.dut.moved_x == 101 && board.dut.moved_y == (uint32_t(uint16_t(-1)) << 16 | uint16_t(-7)) &&
+            board.dut.pointer_buttons == 8, "the pads did not reach their pointing devices");
+    board.ok(4, 0, 0, "pad 1 release");
+    board.ok(4, 1, 0, "pad 2 release");
+    std::cout << "the mouse and both pads reach the player's pointing devices\n";
     board.sound(3, "first run");
     board.tap();
 

@@ -1288,8 +1288,8 @@
       "board": "none",
       "router": "DE25-Nano development source targeting Agilex 5.",
       "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed; no recipe is registered.",
-      "features": "The first-party SCC68070, MCD212 picture, MCD221 CD and sound, clock and non-volatile RAM, and the Digital Video board (MPEG-1 video and Layer II sound), with memory in board SDRAM. The disc is `fes.media.atapi-cd`. No pointer, CD audio discs or saved non-volatile RAM.",
-      "notes": "Written from the parts' documents; the board is the Philips CDI 490. Development builds have run ten CD-i titles on DE25-Nano kits, watched and not played: there is no pointer yet. It has no library entry. No Philips ROM is in the repository; the user supplies the 640 KiB firmware at launch.",
+      "features": "The first-party SCC68070, MCD212 picture, MCD221 CD and sound, clock and non-volatile RAM, and the Digital Video board (MPEG-1 video and Layer II sound), with memory in board SDRAM. The disc is `fes.media.atapi-cd`. Input: `fes.mouse.relative` and `fes.gamepad.ports`, as the player's two pointing devices. No light gun, CD audio discs or saved non-volatile RAM.",
+      "notes": "Written from the parts' documents; the board is the Philips CDI 490. Development builds have run ten CD-i titles on DE25-Nano kits, watched and not played: those builds had no pointer. It has no library entry. No Philips ROM is in the repository; the user supplies the 640 KiB firmware at launch.",
       "evidence": [
         "sources/misteross/cores/fes-cdi/README.md",
         "sources/misteross/boards/de25nano/cdi/README.md"
@@ -1623,6 +1623,52 @@
       "notes": "Shared RTL under `cores/fes-common/rtl/m68000`, checked by `make -C sources/misteross sim-fes-m68000`. No toolchain lock of its own. Used by `fes.atari-st`. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/m68000/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
+      "id": "m68020",
+      "label": "`m68020`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/m68020"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party Motorola 68EC020 with the original pins and the clock counts of Motorola's tables. No coprocessor interface.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68020`, checked by `make -C sources/misteross sim-fes-m68020`. No toolchain lock of its own. Used by the Amiga 1200 and CD32 in fes-system/fes-amiga. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/m68020/README.md",
         "docs/core-alignment.md"
       ],
       "oss_note": "No bitstream and no toolchain lock of its own.",

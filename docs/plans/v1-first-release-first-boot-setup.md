@@ -13,6 +13,11 @@ Related: [GTM plan](de10-first-release-gtm.md),
 ## v1 first-release decisions
 
 Deano chose the v1 scope on 1 November 2026: four families on DE10-Nano.
+On 26 December 2026 the board changed: v1 leads with the DE25-Nano, and the
+DE10-Nano is the lite option
+([forward plan](forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option)).
+The family list and the decisions below still stand.
+
 The [firmware licensing record](v1-firmware-licensing.md) links here as the
 v1 first-release decisions.
 

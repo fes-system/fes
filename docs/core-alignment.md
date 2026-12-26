@@ -78,7 +78,8 @@ of the current tree.
    a diagnostic variant. Coleco, SMS, ZX81, SG-1000 and Spectrum use the
    shared NMOS variant. Apple II, C64 and the 1541 use the first-party
    `cpu6502`. The first-party 68000 is `m68000`. Atari ST uses it
-   and new cores do too. Do not add a third Z80 or 68000.
+   and new cores do too. The first-party 68EC020 is `m68020`. Do not add a
+   third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.

@@ -103,6 +103,7 @@ help:
 		"  sim-fes-6502  Check shared NMOS arithmetic and undocumented bus cycles" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
+		"  sim-fes-m68020  Test the shared 68EC020" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
@@ -265,6 +266,11 @@ sim-fes-ramtest:
 sim-fes-m68000:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68000 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68000"
+
+.PHONY: sim-fes-m68020
+sim-fes-m68020:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68020 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68020"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
@@ -1222,6 +1228,27 @@ sim-fes-core-mailbox:
 		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-menu" \
 		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
 	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
+	@mkdir -p build/sim/fes-core-mailbox-primitives build/sim/fes-core-mailbox-primitives-aux
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 -GENABLE_HPS_DDR=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GENABLE_BLOCK=1\'b1 -GENABLE_PERSIST=1\'b1 -GENABLE_WALL_CLOCK=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GKEYBOARD_MODE=16\'d3 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-primitives" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_primitives_tb.cpp"
+	@build/sim/fes-core-mailbox-primitives/Vfes_core_mailbox direct-kbd 3
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 -GENABLE_HPS_DDR=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GENABLE_BLOCK=1\'b1 -GENABLE_PERSIST=1\'b1 -GENABLE_WALL_CLOCK=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GKEYBOARD_MODE=16\'d2 -GAUX_KEYBOARD_EVENTS=1\'b1 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-primitives-aux" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_primitives_tb.cpp"
+	@build/sim/fes-core-mailbox-primitives-aux/Vfes_core_mailbox aux-kbd 2
 
 sim-fes-de25-core-pilot:
 	$(require_local_sim)
