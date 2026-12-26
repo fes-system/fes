@@ -1462,8 +1462,13 @@ func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *conten
 			if err != nil {
 				return nil, err
 			}
+			if deps.service != nil {
+				release := deps.service.BeginBulkTransfer()
+				defer release()
+			}
 			var buf bytes.Buffer
-			if err := png.Encode(&buf, img); err != nil {
+			enc := png.Encoder{CompressionLevel: png.BestSpeed}
+			if err := enc.Encode(&buf, img); err != nil {
 				return nil, err
 			}
 			return buf.Bytes(), nil
@@ -1494,6 +1499,10 @@ func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *conten
 	}
 	if vfs != nil {
 		m.Backup = func(ctx context.Context) ([]byte, string, error) {
+			if deps.service != nil {
+				release := deps.service.BeginBulkTransfer()
+				defer release()
+			}
 			now, ok := de25nano.WallTime()
 			if !ok {
 				now = time.Time{}
@@ -1510,6 +1519,10 @@ func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *conten
 		}
 		if vfs.Writable() {
 			m.Restore = func(ctx context.Context, zipBytes []byte, dryRun bool) (contentpage.RestoreSummary, error) {
+				if deps.service != nil {
+					release := deps.service.BeginBulkTransfer()
+					defer release()
+				}
 				syncFn := func(sCtx context.Context) error {
 					return runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
 						return vfs.Flush()
