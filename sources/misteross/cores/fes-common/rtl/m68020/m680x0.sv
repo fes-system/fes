@@ -58,14 +58,13 @@ module m680x0
         S_TM1, S_TM2, S_MD, S_MD2, S_MML, S_MMS, S_MME, S_MPR, S_MPW, S_RTS, S_RTR, S_LINK, S_UNLK,
         S_CK1, S_CK2, S_CAS1, S_C2A, S_C2B, S_C2C, S_C2D, S_C2W, S_TAS1, S_BF0, S_BF1, S_BF2, S_BF4,
         S_BF5, S_BF6, S_MVS, S_STOP, S_RSTI, S_BKPT,
-        S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3, S_RTV, S_RT90, S_RT91, S_RT92, S_RT93,
-        S_RTC, S_RTF, S_RTG, S_RTH,
+        S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3, S_RTV, S_RTC, S_RTF, S_RTG, S_RTH,
         S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT,
         S_MMU, S_MMW,
         // Coprocessors: the dialogue, then what the primitives ask for, then save and restore.
         S_CP0, S_CPI, S_CPJ, S_CPQ, S_CPR, S_CPD, S_CPN, S_CPA, S_CPX, S_CPB, S_CPV,
         S_CPE, S_CPL, S_CPM, S_CPS, S_CPT, S_CPG, S_CPH, S_CPC, S_CPF, S_CPU, S_CPW, S_CPY, S_CPK, S_CPO, S_CPP, S_CPZ, S_CPZ2,
-        S_CSA, S_CSB, S_CSC, S_CSD, S_CRA, S_CRB, S_CRC, S_CRD
+        S_CSA, S_CSB, S_CSC, S_CSD, S_CRA, S_CRB, S_CRC, S_CRD, S_RT90, S_RT91, S_RT92, S_RT93
     } state_t;
 
     // The datapath's selects. -------------------------------------------------------
@@ -148,7 +147,7 @@ module m680x0
     logic [31:0] bfo;                   // bit field: offset, bytes
     logic [39:0] bf;
     logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data or part of a read
-    localparam logic [3:0] VERSION = 4'h2;                      // of the long frame's inner state
+    localparam logic [3:0] VERSION = 4'h1;                      // of the long frame's inner state
     localparam dec_t IDLE = '{cls: C_NOP, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0,
         bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, early: 2'd0, cea: 1'b0, head: 1'b0};
 
@@ -194,7 +193,7 @@ module m680x0
     logic        if_line, if_inhibit, if_filling, if_fill;
     logic [1:0]  if_index;
     logic [31:0] if_data;
-    m68020_fetch #(.LINES(M68030)) fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(r.st == S_RTC || r.st == S_RT92 ? r.srs[13] : n.s), .take(tk), .q0, .q1, .qe, .qn,
+    m68020_fetch #(.LINES(M68030)) fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(r.st == S_RTC || (COPROCESSOR && r.st == S_RT92) ? r.srs[13] : n.s), .take(tk), .q0, .q1, .qe, .qn,
         .pc(pcq), .pc_next(pcn), .busy(fetching), .enable(r.cacr[0] && cdis_n), .freeze(r.cacr[1]), .clear(cclear), .clear_entry(centry),
         .entry(caar[7:2]), .req(if_req), .addr(if_addr), .fc(if_fc), .avail(if_avail), .done(if_done),
         .err(if_err), .data(if_data),
@@ -238,7 +237,7 @@ module m680x0
     end endgenerate
 
     dec_t        dec, dec_020;
-    wire  [15:0] dec_ir = r.st == S_BKPT || r.st == S_RTC || r.st == S_RT91 ? m[15:0] : q0;
+    wire  [15:0] dec_ir = r.st == S_BKPT || r.st == S_RTC || (COPROCESSOR && r.st == S_RT91) ? m[15:0] : q0;
     m68020_decode #(.M68030(M68030), .COPROCESSOR(COPROCESSOR)) decode (.ir(dec_ir), .d(dec_020));
     generate if (M68030) begin : g_030_clocks
         logic [6:0] t;
@@ -336,7 +335,7 @@ module m680x0
             end
             default: ;
         endcase
-        if (r.st inside {S_X1, S_X2, S_RT92, S_RT93, S_RTC, S_RTF, S_RTG, S_RTH}) pb = phys(4'd15);
+        if (r.st inside {S_X1, S_X2, S_RTC, S_RTF, S_RTG, S_RTH} || (COPROCESSOR && r.st inside {S_RT92, S_RT93})) pb = phys(4'd15);
     end
 
     // ALU operands. ---------------------------------------------------------------------

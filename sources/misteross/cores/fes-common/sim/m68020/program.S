@@ -347,7 +347,7 @@ r30: framed 0xB008, t30
     want    l, BAD+4, frame+16
     want    w, 0x0145, frame+10
     want    l, BAD+8, %a0
-    want    w, 0x2001, frame+54     | the version of the frame, and that the instruction goes on
+    want    w, 0x1001, frame+54     | the version of the frame, and that the instruction goes on
     test    31                      | on a write
     lea     BAD+0x10,%a0
     move.w  #0x1234,(%a0)
