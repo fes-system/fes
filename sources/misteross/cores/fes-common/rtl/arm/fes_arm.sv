@@ -22,7 +22,16 @@ module fes_arm #(
     typedef enum logic [2:0] {FETCH, EXEC, MEMORY, MULTIPLE, SLEEP} state_t;
     typedef enum logic [2:0] {WORD, BYTE, HALF, SBYTE, SHALF} size_t;
     state_t state;
-    logic [31:0] regs [0:29];
+    // One write port, four asynchronous reads. Reset invalidates all
+    // slots in one cycle without placing a reset on the memory itself.
+    (* ramstyle = "MLAB" *) logic [31:0] regs [0:31];
+    logic [31:0] written;
+    typedef struct packed {
+        logic valid;
+        logic [4:0] index;
+        logic [31:0] value;
+    } reg_write_t;
+    reg_write_t pending;
     logic [31:0] spsr [0:4];
     logic [31:0] cpsr, raw, op, next_pc, arch_pc;
     logic [4:0] mode;
@@ -54,8 +63,12 @@ module fes_arm #(
         endcase
     endfunction
 
+    function automatic [31:0] read_slot(input [4:0] index);
+        read_slot = written[index] ? regs[index] : 0;
+    endfunction
+
     function automatic [31:0] regval(input [3:0] r);
-        regval = r == 15 ? arch_pc : regs[slot(mode, r)];
+        regval = r == 15 ? arch_pc : read_slot(slot(mode, r));
     endfunction
 
     function automatic passes(input [3:0] cond, input [3:0] flags);
@@ -175,7 +188,7 @@ module fes_arm #(
     assign op = thumb ? expand(raw[15:0]) : raw;
     wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0], rs = op[11:8];
     wire [3:0] alu_op = op[24:21];
-    wire [31:0] rn_value = regval(rn), rd_value = regval(rd);
+    wire [31:0] rn_value = regval(rn);
     wire [31:0] rm_value = regval(rm), rs_value = regval(rs);
     wire [4:0] rn_slot = slot(mode,rn), rd_slot = slot(mode,rd), lr_slot = slot(mode,14);
     wire [2:0] psr_slot = bank(mode);
@@ -286,6 +299,12 @@ module fes_arm #(
     endfunction
     wire [3:0] current_reg = first(remaining);
     wire [4:0] current_slot = slot(multi_mode,current_reg);
+    // A block store and the second half of a Thumb long branch never
+    // need Rd, so select their source on that same port.
+    wire long_branch = thumb && raw[15:13] == 7;
+    wire [31:0] shared_value = read_slot(state == MULTIPLE ? current_slot :
+                                         long_branch ? lr_slot : rd_slot);
+    wire [31:0] rd_value = rd == 15 ? arch_pc : shared_value;
     wire [15:0] residue = remaining & (remaining - 1'b1);
     wire [31:0] store_pc = arch_pc + 4;
     always_comb begin
@@ -296,7 +315,7 @@ module fes_arm #(
         addr = (fetch ? pc : address) & 32'hffff_fffc;
         store_bus = store_value;
         if (state == MULTIPLE) begin
-            store_bus = current_reg == 15 ? stored_pc : regs[current_slot];
+            store_bus = current_reg == 15 ? stored_pc : shared_value;
             if (updated_base && current_slot == wb_slot) store_bus = wb_value;
         end
         wdata = 0;
@@ -395,7 +414,9 @@ module fes_arm #(
         begin
             return_slot = slot(target_mode,14);
             save_slot = bank(target_mode);
-            regs[return_slot] <= return_pc;
+            // Entry always returns to FETCH. An interrupt may itself
+            // arrive as a previous deferred write is being committed.
+            pending <= {1'b1, return_slot, return_pc};
             spsr[save_slot] <= cpsr;
             cpsr[7:0] <= {1'b1,cpsr[6] || target_mode == FIQ,1'b0,target_mode};
             pc <= {cp15_control[13] ? 16'hffff : 16'h0000,11'b0,vector};
@@ -415,10 +436,17 @@ module fes_arm #(
     wire [31:0] psr_operand = op[22] ? saved_psr : cpsr;
     wire [31:0] new_psr = (psr_operand & ~psr_mask) | (rhs & psr_mask);
     wire [31:0] arm_target = arch_pc + {{6{op[23]}},op[23:0],2'b00};
-    wire [31:0] thumb_target = regs[lr_slot] + {20'd0,raw[10:0],1'b0};
+    wire [31:0] thumb_target = shared_value + {20'd0,raw[10:0],1'b0};
     wire exchange_load = ARMV5 && !cp15_control[15];
 
-    always_ff @(posedge clk) begin
+    // The second destination of a long multiply or block transfer
+    // commits on the next enabled FETCH. FETCH never reads the register
+    // file, even when it takes an interrupt. A fetch wait consumes the
+    // pending write only once. Pauses hold it and reset discards it.
+    always_ff @(posedge clk) begin : execute
+        reg_write_t write_port;
+        write_port = pending;
+        if (ce) pending.valid <= 0;
         fault <= 0;
         if (reset) begin
             state <= FETCH;
@@ -429,7 +457,8 @@ module fes_arm #(
             cp15_dtcm <= ARMV5 ? {27'd0,TCM_ID[21:18],1'b0} : 0;
             cp15_itcm <= ARMV5 ? {27'd0,TCM_ID[9:6],1'b0} : 0;
             lockdown <= 0;
-            for (integer k = 0; k < 30; k = k+1) regs[k] <= 0;
+            written <= 0;
+            pending.valid <= 0;
             for (integer k = 0; k < 5; k = k+1) spsr[k] <= 0;
             for (integer k = 0; k < 8; k = k+1) regions[k] <= 0;
             for (integer k = 0; k < 7; k = k+1) attributes[k] <= 0;
@@ -451,44 +480,44 @@ module fes_arm #(
                 if (thumb && raw[15:12] == 13 && raw[11:8] < 14) begin
                     if (passes(raw[11:8],cpsr[31:28]))
                         pc <= arch_pc + {{23{raw[7]}},raw[7:0],1'b0};
-                end else if (thumb && raw[15:13] == 7) begin
+                end else if (long_branch) begin
                     case (raw[12:11])
                         0: pc <= arch_pc + {{20{raw[10]}},raw[10:0],1'b0};
-                        2: regs[lr_slot] <= arch_pc + {{9{raw[10]}},raw[10:0],12'd0};
+                        2: write_port = {1'b1, lr_slot, arch_pc + {{9{raw[10]}},raw[10:0],12'd0}};
                         default: if (raw[12] || (ARMV5 && !raw[0])) begin
-                            regs[lr_slot] <= next_pc | 1;
+                            write_port = {1'b1, lr_slot, next_pc | 32'd1};
                             branch(thumb_target,raw[12]);
                         end else undefined_op();
                     endcase
                 end else if (op[31:28] == 15 && ARMV5) begin
                     if (op[27:25] == 5) begin // BLX immediate
-                        regs[lr_slot] <= next_pc;
+                        write_port = {1'b1, lr_slot, next_pc};
                         branch(arm_target | {30'd0,op[24],1'b0},1);
                     end else if ((op & 32'hfd70f000) != 32'hf550f000) undefined_op(); // PLD
                 end else if (passes(op[31:28],cpsr[31:28])) begin
                     if ((op & 32'h0fffffd0) == 32'h012fff10) begin // BX / BLX
                         if (op[5] && !ARMV5) undefined_op();
                         else begin
-                            if (op[5]) regs[lr_slot] <= next_pc | {31'd0,thumb};
+                            if (op[5]) write_port = {1'b1, lr_slot, next_pc | {31'd0,thumb}};
                             branch(rm_value,rm_value[0]);
                         end
                     end else if ((op & 32'h0fff0ff0) == 32'h016f0f10 && ARMV5) begin
-                        regs[rd_slot] <= leading_zeros(rm_value);
+                        write_port = {1'b1, rd_slot, leading_zeros(rm_value)};
                     end else if ((op & 32'h0ff000f0) == 32'h01200070 && ARMV5) begin
                         exception(ABT,12,pc+4); // BKPT
                     end else if ((op & 32'h0fbf0fff) == 32'h010f0000) begin // MRS
-                        regs[rd_slot] <= op[22] && has_spsr ? saved_psr : cpsr;
+                        write_port = {1'b1, rd_slot, op[22] && has_spsr ? saved_psr : cpsr};
                     end else if ((op & 32'h0fb0fff0) == 32'h0120f000 ||
                                  (op & 32'h0fb0f000) == 32'h0320f000) begin // MSR
                         if (!op[22]) cpsr <= new_psr;
                         else if (has_spsr) spsr[psr_slot] <= new_psr;
                     end else if ((op & 32'h0f900ff0) == 32'h01000050 && ARMV5) begin
-                        regs[rd_slot] <= clipped[31:0];
+                        write_port = {1'b1, rd_slot, clipped[31:0]};
                         if (clipped[32] || (op[22] && doubled[32])) cpsr[27] <= 1;
                     end else if ((op & 32'h0fc000f0) == 32'h00000090 ||
                                  (op & 32'h0f8000f0) == 32'h00800090 || (ARMV5 && dsp)) begin
-                        regs[rn_slot] <= mul_long ? mult[63:32] : mult[31:0];
-                        if (mul_long) regs[rd_slot] <= mult[31:0];
+                        write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
+                        if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
                         if (op[20]) begin
                             cpsr[31] <= mul_long ? mult[63] : mult[31];
                             cpsr[30] <= mul_long ? mult == 0 : mult[31:0] == 0;
@@ -529,7 +558,7 @@ module fes_arm #(
                             store_value <= rd_value;
                             load <= op[20];
                             swap <= 0;
-                            if (writeback) regs[rn_slot] <= adjusted;
+                            if (writeback) write_port = {1'b1, rn_slot, adjusted};
                             state <= MEMORY;
                         end
                     end else if (op[27:26] == 0) begin
@@ -541,7 +570,7 @@ module fes_arm #(
                                 branch(alu_value,saved_psr[5]);
                             end else branch(alu_value,thumb);
                         end else begin
-                            if (alu_op[3:2] != 2) regs[rd_slot] <= alu_value;
+                            if (alu_op[3:2] != 2) write_port = {1'b1, rd_slot, alu_value};
                             if (op[20]) cpsr[31:28] <= {alu_value[31],alu_value == 0,alu_c,alu_v};
                         end
                     end else if (op[27:26] == 1 && !(op[25] && op[4])) begin
@@ -551,11 +580,11 @@ module fes_arm #(
                         store_value <= rd == 15 ? store_pc : rd_value;
                         load <= op[20];
                         swap <= 0;
-                        if (writeback) regs[rn_slot] <= adjusted;
+                        if (writeback) write_port = {1'b1, rn_slot, adjusted};
                         state <= MEMORY;
                     end else if (op[27:25] == 4) begin
                         if (list == 0) begin
-                            if (op[21]) regs[rn_slot] <= block_end;
+                            if (op[21]) write_port = {1'b1, rn_slot, block_end};
                         end else begin
                             address <= block_start;
                             remaining <= list;
@@ -571,14 +600,14 @@ module fes_arm #(
                             state <= MULTIPLE;
                         end
                     end else if (op[27:25] == 5) begin
-                        if (op[24]) regs[lr_slot] <= next_pc;
+                        if (op[24]) write_port = {1'b1, lr_slot, next_pc};
                         pc <= arm_target;
                     end else if (op[27:24] == 15) begin
                         exception(SVC,8,next_pc);
                     end else if (ARMV5 && privileged && (op & 32'h0fe00f10) == 32'h0e000f10) begin
                         if (op[20]) begin
                             if (rd == 15) cpsr[31:28] <= cp_read[31:28];
-                            else regs[rd_slot] <= cp_read;
+                            else write_port = {1'b1, rd_slot, cp_read};
                         end else case (rn)
                             1: cp15_control <= rd_value;
                             2,3,5: attributes[attrib] <= rd_value;
@@ -600,7 +629,7 @@ module fes_arm #(
             MEMORY: if (ready) begin
                 if (load) begin
                     if (dest == 15) branch(loaded,exchange_load ? loaded[0] : thumb);
-                    else regs[dest_slot] <= loaded;
+                    else write_port = {1'b1, dest_slot, loaded};
                 end
                 if (swap) begin
                     swap <= 0;
@@ -608,7 +637,7 @@ module fes_arm #(
                 end else state <= FETCH;
             end
             MULTIPLE: if (ready) begin
-                if (load && current_reg != 15) regs[current_slot] <= rdata;
+                if (load && current_reg != 15) write_port = {1'b1, current_slot, rdata};
                 if (load && current_reg == 15) begin
                     if (restore) begin
                         cpsr <= saved_psr;
@@ -618,11 +647,15 @@ module fes_arm #(
                 address <= address + 4;
                 remaining <= residue;
                 if (residue == 0) begin
-                    if (wb) regs[wb_slot] <= wb_value;
+                    if (wb) pending <= {1'b1, wb_slot, wb_value};
                     state <= FETCH;
                 end
             end
             default: state <= FETCH;
         endcase
+        if (!reset && ce && write_port.valid) begin
+            regs[write_port.index] <= write_port.value;
+            written[write_port.index] <= 1;
+        end
     end
 endmodule
