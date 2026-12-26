@@ -127,9 +127,11 @@ to a new commit, imported layout or assembled image. The designated kit and its
 operating instructions remain in FogCast's
 [development guide](../sources/FogCast/docs/DEVELOPMENT.md).
 
-For kit selection, route DE25 package, runtime, board and image changes to Kit
-D25 (`de25-j8g`, serial `TRWU8J8G`) under the [DE25 kit HIL
-guide](de25-kit-hil.md). Route DE10 changes to Kit A or B. A DE10 HIL result
+A core is tested by loading its package on a running kit, with no SD card and no
+image build ([Run a core on a kit](run-a-core.md)). Route DE25 changes to any
+free DE25 kit under the [DE25 kit HIL guide](de25-kit-hil.md), and DE10 changes
+to Kit A or B. [Let the queue pick
+it](ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit). A DE10 HIL result
 cannot replace DE25 PASS on the exact head, and a DE25 run does not satisfy a
 DE10 hardware gate.
 

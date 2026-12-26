@@ -77,6 +77,8 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
 5. **Kit smoke** on any free DE25 kit with a freely redistributable test ROM.
+   Load the package over the network ([Run a core on a kit](run-a-core.md)); a
+   port needs no SD card and no image build.
 6. **Register.** A PR adding the port's row to `config/cores.toml`
    (`release_scope = "held-back"` until it is ready to list). Main CI fetches
    the pin and reruns the gate. The next nightly builds, qualifies and

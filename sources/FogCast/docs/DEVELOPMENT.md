@@ -62,10 +62,10 @@ The image selector supports ten core IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.atari-st`, using sealed
 format-2, format-3, or format-4 packages. The factory `fes.coleco` package uses
 format 4 and requires `rom-map.json`. `fes.menu` is idle display firmware, not a
-playable catalog entry. The current [FES default profile](../../../profiles/native-integration-dev.toml)
-selects menu, Pong, ZX81, Coleco, SMS, SG-1000, Spectrum, the OSS 100 MHz RAM Tester
-and Atari ST. ST firmware is separately selected; the image bundles no ROM.
-C64 remains package-only without factory-image acceptance.
+playable catalog entry. The [FES default profile](../../../profiles/native-integration-dev.toml)
+selects only `fes.menu`. Do not add a core to the image to run it: every playable
+core is loaded over the network on a running kit
+([Run a core on a kit](../../../docs/run-a-core.md)).
 See [core status](../../../docs/core-status.md) for exact-artifact evidence.
 
 The following is the complete ten-ID input example for the selector interface;
@@ -216,7 +216,7 @@ verified FESDATA3 storage. A build does not establish which image or software is
 currently booted on the designated kit.
 
 The fixture uses the stock MiSTer login and changing SSH host keys after a
-rebuild is expected. Reflashing or replacing the image is normal. Do not use
+rebuild is expected. A core or kit software change needs no reflash. Do not use
 a soft board reboot to recover a running FPGA session.
 
 ### Updating target software
@@ -300,7 +300,9 @@ catalogs and evidence.
 
 ## Deploy and exercise the kit
 
-Use the FES [appliance release guide](../../../docs/appliance-releases.md) or
+To run a core, load its package on the running kit
+([Run a core on a kit](../../../docs/run-a-core.md)). An OS or boot change is
+the only kind that needs a new image. For that, use the FES [appliance release guide](../../../docs/appliance-releases.md) or
 [bootable-media guide](../../../docs/bootable-media.md) for the exact authorized
 device and existing kit lease. The old direct SCP/reboot deployment command
 has been retired; builds and smoke tests do not automatically deploy.
