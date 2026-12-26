@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "ata_chunk_list.hpp"
 #include "capture_log.hpp"
 #include "de25_menu_operations.hpp"
 #include "de25_computer_endpoint.hpp"
@@ -128,7 +129,11 @@ struct TempDirectory {
 	}
 	~TempDirectory()
 	{
-		for (const std::string& file : files) assert(unlink(file.c_str()) == 0);
+		for (const std::string& file : files) {
+			assert(unlink(file.c_str()) == 0);
+			// A paged launch of an image without a chunk list writes one.
+			unlink((file + ".chunks").c_str());
+		}
 		assert(rmdir(path.c_str()) == 0);
 	}
 	std::string File(const std::string& name, const std::string& contents)
@@ -7747,7 +7752,8 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
 }
 
 // With adf the machine declares fes.media.pc-floppy-adf: both drives take an
-// ADF image and no PC disk, and one drive at a time may write a disk.
+// ADF image and no PC disk, and one drive at a time may write a disk. Its hard
+// disk is a fes.fabric.de25-ata-paged-large one.
 void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	using namespace mister;
 	using namespace mister::native;
@@ -7769,6 +7775,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 		}), d.interfaces.end());
 		d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
 		d.interfaces.push_back({"fes.fabric.firmware-upload", 1, 0, true});
+		d.interfaces.push_back({"fes.fabric.de25-ata-paged-large", 1, 0, false});
 	}
 	std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
 		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
@@ -7779,6 +7786,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	if (adf) caps &= ~(FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine);
 	mister_test::AtomicComputerBridge bridge(caps, d.build.id, {1, 2048});
 	bridge.endpoint.ata_paged = true;
+	bridge.endpoint.ata_large = adf;
 	if (adf) bridge.endpoint.firmware_bytes = rom_bytes;
 	bridge.endpoint.abi_minor = 1;
 	bridge.endpoint.verify_reads = 0;
@@ -7919,6 +7927,11 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	Sha256 hd_hash;
 	hd_hash.Update(hd_base.data(), hd_base.size());
 	AtaDiskImage disk{images.File("disk.img", hd_base), hd_bytes, Sha256Hex(hd_hash.Final()), media.path, 4, 16, 63, 1};
+	if (adf) {
+		// Past 8 GiB, with a geometry only the large interface allows.
+		disk = {images.path + "/large.img", 10277535744ull, std::string(64, 'e'), media.path, 19914, 16, 63, 0};
+		mister_test::MakeListedSparseImage(disk.path, disk.size, disk.base_media_id);
+	}
 	const auto load = [&](const AtaDiskImage* hard, const std::vector<InitialComputerMedia>* floppies) {
 		return adf ? runtime.LoadFirmwareCore(game.path, game_package.package_id, data.path, rom_path, link, nullptr,
 			"ultima-vi", hard, floppies) :
@@ -7929,6 +7942,10 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 		std::fprintf(stderr, "DE25 pc386 load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
 	assert(loaded.ok());
 	assert(!bridge.endpoint.held && owner.granted && owner.mapped);
+	if (adf) {
+		assert(unlink(disk.path.c_str()) == 0 && unlink((disk.path + ".chunks").c_str()) == 0);
+		assert(bridge.endpoint.disk_geometry == std::vector<unsigned>({20073312, 19914, 16, 63}));
+	}
 	if (adf) assert(std::string(bridge.endpoint.firmware.begin(), bridge.endpoint.firmware.end()) == rom);
 	auto status = runtime.status();
 	const auto gen = status.generation;
@@ -7940,6 +7957,8 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 				unit.max_bytes == (adf ? 901120u : 2949120u));
 		}
 	assert(drives == std::vector<std::uint8_t>({1, 2}));
+	assert(status.capabilities.media_units[0].interface.id == FesComputerInterfaceMediaAtaDiskID &&
+		status.capabilities.media_units[0].max_bytes == FesDe25AtaPagedMaxBytes);
 	const auto MakeFloppy = [&](const std::string& name, std::uint32_t size, MediaDataBinding* binding) {
 		std::string bytes(size, '\0');
 		for (std::uint32_t at = 0; at < size; ++at) bytes[at] = static_cast<char>(at * 7 + (at >> 11) + size);

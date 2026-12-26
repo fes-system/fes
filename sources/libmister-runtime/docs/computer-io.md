@@ -145,7 +145,9 @@ are rejected without waiting for a writer.
 
 The image is 1..128 MiB in whole sectors on DE10 (`fes.media.ata-disk` only),
 or 1..2048 MiB in whole sectors on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0. Optional `"translation"` (`0` none, `1` LBA,
+`fes.fabric.de25-ata-paged` 1.0. With the optional
+`fes.fabric.de25-ata-paged-large` 1.0 beside it, the limit is 128 GiB less one
+sector, and 65,535 cylinders. Optional `"translation"` (`0` none, `1` LBA,
 `2` LARGE, `3` R-ECHS) is accepted on DE25 paged ATA and passed in `DiskCommit`
 word 7 bits `1:0` to populate CMOS `39h`; DE10 requires `translation == 0`.
 Its geometry must fit the image as DiskCommit requires. Before programming the
@@ -159,7 +161,11 @@ copy the disk into DDR at launch. Instead it grants and maps the 8 KiB shared
 control and sector buffer at window offset `0x08000000`, publishes the magic
 word, starts `De25PagedAtaServer`, sends Prepare and DiskCommit (with `crc=0`
 and word 7 carrying the 2-bit CMOS translation mode), and serves guest sector
-reads and copy-on-write 64 KiB chunk updates on demand. At Stop, Freeze drains
+reads and copy-on-write 64 KiB chunk updates on demand. Each base chunk is
+checked against the image's
+[chunk list](../../mister-packages/docs/media-data.md#staged-image-chunk-list)
+as it is read. Without a valid list, the launch hashes the whole image first
+and writes one. At Stop, Freeze drains
 any in-flight RPC before dirty 64 KiB chunks are written and published to
 `fes.ata-disk.delta`, and execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window.

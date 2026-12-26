@@ -176,9 +176,9 @@ func OpenRegion(region PagedRegion, base BaseImage, sectors uint32, store DeltaS
 	if region == nil || base == nil {
 		return nil, fmt.Errorf("%w: region and base image are required", ErrInvalidImage)
 	}
-	if sectors < generated.FesDe25AtaPagedMinSectors || sectors > generated.FesDe25AtaPagedMaxSectors {
+	if sectors < generated.FesDe25AtaPagedMinSectors || sectors > generated.FesDe25AtaPagedLargeMaxSectors {
 		return nil, fmt.Errorf("%w: sector count %d outside [%d, %d]",
-			ErrInvalidImage, sectors, generated.FesDe25AtaPagedMinSectors, generated.FesDe25AtaPagedMaxSectors)
+			ErrInvalidImage, sectors, generated.FesDe25AtaPagedMinSectors, generated.FesDe25AtaPagedLargeMaxSectors)
 	}
 	wantBytes := int64(sectors) * int64(SectorBytes)
 	if base.Size() < wantBytes {

@@ -1868,7 +1868,8 @@ reject a concurrent Stop or Launch with `BUSY`.
 The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
 65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
 DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+`fes.fabric.de25-ata-paged` 1.0, or up to 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0 beside it (served on demand over an 8 KiB shared window
 region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
 `DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
@@ -5912,7 +5913,8 @@ observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
 floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
 plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
 only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
-2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active (also with
+`fes.fabric.de25-ata-paged-large` 1.0, whose core still reports 2 GiB). On DE25 the runtime
 keeps the plane shown while an HPS-window machine such as pc386 runs and
 answers a close (`visible: false`) with `busy`. A pc386 session can return
 input to the machine through the shown surround; with the surround off,

@@ -1264,9 +1264,12 @@ At launch the host stages the image on the kit by SHA-256 (`POST
 `X-FogCast-Disk-Image`, and the upload needs the kit lease). The kit verifies
 the digest, keeps the four most recently launched images under
 `/media/fat/fogcast/disk-images/`, and reuses a staged copy, so relaunching
-does not move the image again. Before writing an upload it removes unfinished
-uploads and all but the three most recent other images; a card that is still
-full answers `CACHE_FULL`. A staged copy that no longer matches its digest
+does not move the image again. Beside each image it writes the
+[chunk list](../../mister-packages/docs/media-data.md#staged-image-chunk-list)
+that lets the runtime check a DE25 disk as it is read. Before writing an
+upload it removes unfinished uploads, all but the three most recent other
+images, and more of those, oldest first, while the upload does not fit; a card
+that is still full answers `CACHE_FULL`. A staged copy that no longer matches its digest
 fails the runtime's base check at launch (`corrupt_data`, phase `identity`);
 the kit then removes it, so the next launch stages it again. A CRC mismatch
 reported by the core (phase `input`) leaves the staged copy alone, since the
@@ -1323,3 +1326,5 @@ fogcast --api http://127.0.0.1:8787 --json eject-floppy A
 Catalog schema 27 admits the `floppy` role. Catalog schema 28 adds
 `disk_translation` (`0` none, `1` LBA, `2` LARGE, `3` R-ECHS) on `core_entries`
 for DE25 paged ATA hard disks up to 2 GiB (`fes.fabric.de25-ata-paged` 1.0).
+The kit takes larger images for a core with `fes.fabric.de25-ata-paged-large`
+1.0, but the library does not import them yet.

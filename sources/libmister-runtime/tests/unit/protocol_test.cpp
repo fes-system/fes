@@ -492,9 +492,15 @@ void TestPc386CoreDataProtocol()
 	assert(request.ata_disk.size == 0x80000000u && request.ata_disk.cylinders == 4161 &&
 		request.ata_disk.heads == 16 && request.ata_disk.sectors_per_track == 63 &&
 		request.ata_disk.translation == 2);
+	// A hard disk past 4 GiB with more than 16,383 cylinders.
+	std::string disk_10g = disk_2g;
+	disk_10g.replace(disk_10g.find("2147483648"), 10, "10277535744");
+	disk_10g.replace(disk_10g.find("4161"), 4, "19914");
+	assert(Parse(load + disk_10g + "}}", &request).ok() && request.ata_disk.size == 10277535744ull &&
+		request.ata_disk.cylinders == 19914);
 	for (const auto& bad : {std::string("\"cylinders\":5"), std::string("\"heads\":17"),
 		std::string("\"sectors_per_track\":0"), std::string("\"size\":2098689"), std::string("\"size\":524288"),
-		std::string("\"size\":2147484160"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
+		std::string("\"size\":137438953472"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
 		std::string changed = disk;
 		const auto key = bad.substr(0, bad.find(':') + 1);
 		const auto at = changed.find(key);

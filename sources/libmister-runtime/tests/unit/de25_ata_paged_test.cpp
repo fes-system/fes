@@ -3,8 +3,10 @@
 #include "native/de25_ata_paged.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/sha256.hpp"
+#include "ata_chunk_list.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -13,6 +15,8 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <fstream>
+#include <iterator>
 #include <limits.h>
 #include <set>
 #include <string>
@@ -142,6 +146,116 @@ std::string HashChunk(const std::vector<unsigned char>& chunk)
 	return Sha256Hex(hash.Final());
 }
 
+std::string ReadText(const std::string& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The chunk list: written once from a whole hash, trusted afterwards, and
+// removed when a chunk no longer matches it.
+void TestChunkList(const std::string& root)
+{
+	const std::uint32_t size = (1u << 20) + 512;  // a short last chunk
+	const std::string path = root + "/listed.img", list = path + ".chunks";
+	std::string pattern(size, '\0');
+	for (std::uint32_t at = 0; at < size; ++at) pattern[at] = static_cast<char>(at * 7 + (at >> 9));
+	std::ofstream(path, std::ios::binary) << pattern;
+	std::unique_ptr<AtaBaseImage> image;
+	const auto reopen = [&] { assert(AtaBaseImage::Open(path, size, &image, FesDe25AtaPagedMaxBytes).ok()); };
+	reopen();
+	const std::string sha256 = HashBase(*image, size);
+	std::vector<unsigned char> chunk;
+	assert(!image->ReadChunk(0, &chunk).ok());
+	assert(image->Verify(std::string(64, 'a')).phase == "identity" && access(list.c_str(), F_OK) != 0);
+	assert(image->Verify(sha256).ok());
+	std::vector<std::array<std::uint8_t, 32>> chunks;
+	for (std::uint32_t index = 0; index < AtaDiskChunkCount(size); ++index) {
+		assert(image->ReadChunk(index, &chunk).ok() && chunk.size() == AtaDiskChunkLength(size, index));
+		chunks.push_back(mister_test::HashBytes(chunk));
+	}
+	assert(chunk.size() == 512 && !image->ReadChunk(17, &chunk).ok());
+	const std::string expected = mister_test::ChunkList(sha256, size, chunks);
+	assert(ReadText(list) == expected);
+	// FogCast's TestDiskImageStoreWritesTheChunkList has the same image and list.
+	assert(Sha256Hex(mister_test::HashBytes({expected.begin(), expected.end()})) ==
+		"d933af04a1a100803f134dfa9f37504b4961bbd7ad60fb3e8554c14739a980c8");
+
+	const auto damage = [&](std::uint64_t at) {
+		const int fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
+		const unsigned char byte = 0xee;
+		assert(fd >= 0 && pwrite(fd, &byte, 1, static_cast<off_t>(at)) == 1);
+		close(fd);
+	};
+	// A damaged list is not believed, and is written again.
+	std::string broken = expected;
+	broken[60] ^= 1;
+	{ std::ofstream out(list, std::ios::binary); out << broken; }
+	reopen();
+	assert(image->Verify(sha256).ok() && ReadText(list) == expected);
+	// With a list only the chunks that are read are checked. One that differs
+	// is refused, and the next launch finds the whole image corrupt.
+	damage(3 * 65536 + 9);
+	reopen();
+	assert(image->Verify(sha256).ok() && image->ReadChunk(2, &chunk).ok());
+	const Error error = image->ReadChunk(3, &chunk);
+	assert(error.code == ErrorCode::corrupt_data && error.phase == "identity" && access(list.c_str(), F_OK) != 0);
+	reopen();
+	assert(image->Verify(sha256).phase == "identity");
+}
+
+// The size of a real 10 GB Amiga disk image, sparse, with a prepared list.
+void TestLargeImage(const std::string& root, const std::string& data_root)
+{
+	const std::uint64_t size = 10277535744ull;
+	const std::uint32_t last_lba = static_cast<std::uint32_t>(size / 512 - 1);
+	assert(ValidAtaDiskGeometry(size, 19914, 16, 63, kAtaDiskLargeMaxBytes));
+	assert(!ValidAtaDiskGeometry(size, 19915, 16, 63, kAtaDiskLargeMaxBytes));
+	assert(!ValidAtaDiskGeometry(size, 16383, 16, 63, FesDe25AtaPagedMaxBytes));
+	assert(!ValidAtaDiskGeometry(FesDe25AtaPagedMaxBytes, 16384, 16, 8, FesDe25AtaPagedMaxBytes));
+	assert(ValidAtaDiskGeometry(FesDe25AtaPagedMaxBytes, 16384, 16, 8, kAtaDiskLargeMaxBytes));
+	assert(ValidAtaDiskSize(kAtaDiskLargeMaxBytes, kAtaDiskLargeMaxBytes));
+	assert(!ValidAtaDiskSize(kAtaDiskLargeMaxBytes + 512, kAtaDiskLargeMaxBytes));
+
+	const std::string path = root + "/large.img";
+	unsigned char last[512];
+	std::memset(last, 0x3c, sizeof(last));
+	const std::string sha256(64, 'b');
+	mister_test::MakeListedSparseImage(path, size, sha256, last);
+
+	const MediaDataIdentity id{"fes.amiga", "large", sha256, 0};
+	std::unique_ptr<AtaBaseImage> image;
+	std::unique_ptr<AtaDeltaFile> file;
+	AtaDiskDelta delta;
+	assert(AtaBaseImage::Open(path, size, &image, kAtaDiskLargeMaxBytes).ok());
+	assert(AtaDeltaFile::Open(data_root, id, size, &file, kAtaDiskLargeMaxBytes).ok() && file->Read(&delta).ok());
+	FakeWindow window;
+	De25PagedAtaServer server;
+	assert(server.Start(window, std::move(image), file.get(), delta, size, sha256).ok());
+	unsigned char* const data = window.backing.data() + FesDe25AtaPagedDataOffset;
+	assert(SendRpc(window, FesDe25AtaPagedOpRead, last_lba, 1) >> 32 == FesDe25AtaPagedStatusOk);
+	assert(std::memcmp(data, last, 512) == 0);
+	assert(SendRpc(window, FesDe25AtaPagedOpRead, last_lba + 1, 2) >> 32 == FesDe25AtaPagedStatusOutOfRange);
+	// Past 4 GiB a write must not land on the sector 4 GiB below it.
+	const std::uint32_t lba = 8388608 + 5;
+	std::memset(data, 0x99, 512);
+	assert(SendRpc(window, FesDe25AtaPagedOpWrite, lba, 3) >> 32 == FesDe25AtaPagedStatusOk);
+	assert(SendRpc(window, FesDe25AtaPagedOpRead, 5, 4) >> 32 == FesDe25AtaPagedStatusOk && data[0] == 0);
+	assert(SendRpc(window, FesDe25AtaPagedOpRead, lba, 5) >> 32 == FesDe25AtaPagedStatusOk && data[0] == 0x99);
+	std::vector<AtaDeltaChunk> changed;
+	assert(server.FlushDirty(&changed).ok() && changed.size() == 1 && changed[0].index == lba / 128);
+	AtaDiskDelta published;
+	assert(file->Publish(MergeAtaDelta(delta, changed), delta.revision, &published).ok());
+	assert(server.Stop().ok());
+	// The record is layout 1.1, whose size field counts sectors.
+	const std::string record = ReadText(data_root + "/" + MediaDataNamespace(id) + "/record.bin");
+	const std::string header("\x01\x00\x01\x00\x12\x00\x60\x4b\x32\x01", 10);
+	assert(record.compare(106, 10, header) == 0);
+	assert(file->Read(&delta).ok() && delta.base_size == size && delta.chunks.size() == 1);
+	std::vector<unsigned char> bytes(record.begin(), record.end());
+	assert(DecodeAtaDelta(bytes, id, size - 512, &delta, kAtaDiskLargeMaxBytes).code == ErrorCode::incompatible_data);
+}
+
 std::string ChunkPath(const std::string& data_root, const MediaDataIdentity& id, const std::string& sha256)
 {
 	return data_root + "/" + MediaDataNamespace(id) + "/chunk-" + sha256;
@@ -174,6 +288,8 @@ int main()
 	const std::string img_path = root + "/disk2g.img";
 	const std::string data_root = root + "/data";
 	assert(mkdir(data_root.c_str(), 0700) == 0);
+	TestChunkList(root);
+	TestLargeImage(root, data_root);
 
 	// 2 GiB sparse base image (4,194,304 sectors).
 	const std::uint32_t disk_size = FesDe25AtaPagedMaxBytes;

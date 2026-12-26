@@ -2417,9 +2417,8 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		declared |= interface.id == generated::FesComputerInterfaceMediaAtaDiskID && interface.required;
 	if (!declared || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
-	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
-		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
-	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, De25AtaDiskMaxBytes(descriptor),
+		&admitted->ata_disk_);
 }
 
 Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
@@ -2431,7 +2430,7 @@ Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
 }
 
 Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
-	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+	const AtaDiskImage& image, std::uint64_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
 {
 	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
@@ -2494,7 +2493,6 @@ Error NativeHardware::ClearPc386GuestMemory()
 // the base SHA-256 and image CRC-32; Commit with that CRC.
 Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
 {
-	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 	Error error = disk.file->Read(&ata_delta_);
 	if (!error.ok()) return error;
 	if (driver.AtaDiskPagedCapable()) {
@@ -2503,9 +2501,12 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 		std::unique_ptr<De25PagedAtaServer> server(new De25PagedAtaServer);
 		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_,
 			disk.image.size, disk.identity.base_media_id);
+		// The mailbox deadline starts here: an image without its chunk list
+		// was just hashed, which takes minutes for a large one.
+		const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 		if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 		if (error.ok())
-			error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+			error = driver.CommitAtaDisk(static_cast<std::uint32_t>(disk.image.size / generated::FesComputerAtaDiskSectorBytes),
 				disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, 0, deadline,
 				disk.image.translation);
 		if (!error.ok()) {
@@ -2515,6 +2516,7 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 		ata_paged_server_ = std::move(server);
 		return {};
 	}
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 	error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 	if (!error.ok()) return error;
 	constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
@@ -2530,15 +2532,16 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 	std::uint32_t crc = 0xffffffffu;
 	std::vector<unsigned char> chunk(kChunk), replaced;
 	std::size_t next = 0;
-	for (std::uint32_t offset = 0; offset < disk.image.size && error.ok(); offset += kGrant) {
-		const std::uint32_t span = std::min(kGrant, disk.image.size - offset);
+	const std::uint32_t image_size = static_cast<std::uint32_t>(disk.image.size);  // 128 MiB at most
+	for (std::uint32_t offset = 0; offset < image_size && error.ok(); offset += kGrant) {
+		const std::uint32_t span = std::min(kGrant, image_size - offset);
 		// Grants are page aligned; the image is whole sectors, so round up.
 		const std::uint32_t mapped = (span + 4095u) & ~4095u;
 		error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + offset, mapped,
 			[&](unsigned char* window) {
 				for (std::uint32_t at = 0; at < span; at += kChunk) {
 					const std::uint32_t index = (offset + at) / kChunk;
-					const std::uint32_t length = AtaDiskChunkLength(disk.image.size, index);
+					const std::uint32_t length = AtaDiskChunkLength(image_size, index);
 					Error read = disk.base->Read(offset + at, chunk.data(), length);
 					if (!read.ok()) return read;
 					base_hash.Update(chunk.data(), length);
@@ -2560,7 +2563,7 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 	if (error.ok() && Sha256Hex(base_hash.Final()) != disk.identity.base_media_id)
 		error = {ErrorCode::corrupt_data, "ATA disk image differs from its base identity", "identity"};
 	if (error.ok())
-		error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+		error = driver.CommitAtaDisk(static_cast<std::uint32_t>(disk.image.size / generated::FesComputerAtaDiskSectorBytes),
 			disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, crc ^ 0xffffffffu, deadline);
 	return error;
 }
