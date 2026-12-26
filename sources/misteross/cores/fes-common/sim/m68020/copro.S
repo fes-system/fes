@@ -523,6 +523,28 @@ both:
     says    NULL
     over
 2:
+    test    71                          | all the bits that CACR has
+    tst.l   is030
+    beq     1f
+    clr.l   TAPE
+    move.l  #8f,TAPE
+    bra     2f
+1:  .short  GEN, 0x1234
+    bra     3f
+2:  .short  GEN, 0x1235
+3:  moveq   #1,%d0
+    movec   %d0,%cacr
+    exceptions 0
+    bra     2f
+9:  cw      0x0A, 2, 0x1234
+    ctl     0x0002, 3, 0xFFFFFFFC
+    says    NULL
+    over
+8:  cw      0x0A, 2, 0x1235
+    ctl     0x0002, 0x3313, 0xFFFFCCEC
+    says    NULL
+    over
+2:
 | cpSAVE and cpRESTORE -----------------------------------------------------------------------
     test    80                          | an empty one: only the format word
     lea     work+4,%a0

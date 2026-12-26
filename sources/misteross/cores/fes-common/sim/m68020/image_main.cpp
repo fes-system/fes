@@ -23,7 +23,7 @@
 // order, eight bytes each. A word: bit 15 set, bit 14 a write, bit 13 answer with BERR, bits 12-10 the
 // number, bits 7-5 the coprocessor, bits 4-0 the register; a word of 0; then the bytes from the left. The bench
 // gives the data of the reads and checks everything else. A word of 0 ends the list. Without one there is
-// no coprocessor, and its cycles get BERR.
+// no coprocessor, and its cycles get BERR. Writing 0 leaves a list early.
 // Along the way the bench checks the bus protocol.
 #include CPU_HEADER
 #include "verilated.h"
@@ -177,6 +177,7 @@ int main(int argc, char** argv) {
             if (!d.ciout_n && (A & (SIZE - 1)) < 0xE00000 && (d.fc & 3) == 1 && !++mem[INHIBITS + 1]) mem[INHIBITS]++;       // operands that CIOUT marked
 #endif
             if (!walk && (A & (SIZE - 1)) == MARK && !d.rw) printf("mark %llu\n", (unsigned long long)clocks);
+            if (tape >= 0xC00000 && d.fc == 6 && A >= 0x10000 && A < 0x700000) fail("the user program is fetched as the supervisor's");      // gen_cp.py
             wait = waits ? rnd(4) * rnd(3) : fixed_wait;
             port = ports ? rnd(3) : 0;                        // 0: 32 bits, 1: 16, 2: 8
         } else if (!d.as_n && (d.addr != a0 || d.siz != siz0 || d.fc != fc0)) fail("the address changed during a cycle");
@@ -323,7 +324,7 @@ int main(int argc, char** argv) {
                         if (a == DONE + 1 || (a == DONE && count > 1)) done = true;
                         if (a == LEVEL + 1 || (a == LEVEL && count > 1)) { irq_level = mem[LEVEL + 1]; d.ipl_n = 7 - irq_level; }
                         if (a >= TAPE && a + count == TAPE + 4) {
-                            if (tape && (mem[tape] || spoken)) fail("the coprocessor's dialogue has not ended");
+                            if (tape && (spoken || (mem[tape] && (mem[TAPE + 1] | mem[TAPE + 2] | mem[TAPE + 3])))) fail("the coprocessor's dialogue has not ended");
                             tape = mem[TAPE + 1] << 16 | mem[TAPE + 2] << 8 | mem[TAPE + 3];
                         }
                         if (a == CDIS || a == CDIS + 1) d.cdis_n = mem[CDIS + 1];
