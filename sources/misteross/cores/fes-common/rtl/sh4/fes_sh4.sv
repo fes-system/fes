@@ -899,6 +899,18 @@ module fes_sh4 #(
         if (instruction_capture)
             held_op <= fetch_op;
     assign resolved_op = in_stage(stage, DECODE) ? held_op : fetch_op;
+    // The early store path already knows the opcode class. Select just
+    // its width bits in parallel, without waiting for the full size mux.
+    logic store_longword;
+    always_comb begin
+        case (dec_ir[15:12])
+            4'h0, 4'h2: store_longword = dec_ir[1:0] == 2'b10;
+            4'h1, 4'h4: store_longword = 1'b1; // MOV.L displacement, STC.L and STS.L
+            4'hc:       store_longword = dec_ir[9:8] == 2'b10;
+            4'hf:       store_longword = !fpscr[20]; // FMOV with SZ clear
+            default:    store_longword = 1'b0;
+        endcase
+    end
 `ifdef VERILATOR
     // Compare the held class to the actual retained word, and the integer
     // encodings to the secondary decoder on every accepted decode.
@@ -1439,7 +1451,7 @@ module fes_sh4 #(
             op_load <= !fp_format_error && resolved_op == LOAD;
             // Keep the opcode and width compares off the next issue enable.
             // Bank availability and protection still use the live request.
-            op_long_store <= !fp_format_error && resolved_op == STORE && dec_size == LONGWORD;
+            op_long_store <= !fp_format_error && resolved_op == STORE && store_longword;
             op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
