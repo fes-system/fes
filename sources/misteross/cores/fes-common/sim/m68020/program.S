@@ -361,6 +361,30 @@ r61: framed 0xB008, t61
     move.l  #r32,resume
     jmp     BAD+0x20
 r32: framed 0xB008, BAD+0x20
+    .macro  atend n, code           | \code, then a fetch that fails: its last register still arrives
+    test    \n
+    lea     work,%a1
+    move.l  #0x11223344,(%a1)
+    move.l  #0x55667788,4(%a1)
+    moveq   #-1,%d0
+    moveq   #3,%d1
+    moveq   #0,%d4
+    move.l  c\n,BAD-4
+    move.l  #r\n,resume
+    jmp     BAD-4
+    .balign 4
+c\n: \code
+    .balign 4
+r\n: framed 0xB008, BAD
+    .endm
+    atend   62, "nop; exg %d1,%d0"
+    want    l, 3, %d0
+    want    l, -1, %d1
+    atend   63, "mulu.l %d1,%d4:%d0"
+    want    l, -3, %d0
+    want    l, 2, %d4
+    atend   64, "movep.l 0(%a1),%d4"
+    want    l, 0x11335577, %d4
     test    33                      | jump to an odd address
     move.l  #r33,resume
     jmp     start+1
