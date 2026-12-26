@@ -6462,9 +6462,9 @@ active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
 blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
 any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
-(`coreinfo.Store.FirmwareFile`), dropped on a kit whose inventory lists the
-core's installed package as needing no firmware (the DE25 ZX81 carries its ROM
-in the bitstream). Whether a model's firmware is built in comes
+(`coreinfo.Store.FirmwareFile`), dropped on a kit whose inventory, read when
+the card opens, lists the core's installed package as needing no firmware (the
+DE25 ZX81 carries its ROM in the bitstream). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
 `fits_installed` when an installed package of its core names its ROM id at its
 exact size (the match a launch makes), and the card and Settings › Firmware

@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -440,29 +442,42 @@ func TestFirmwareCardRender(t *testing.T) {
 
 // The catalog's firmware file is per core id: a DE25 ZX81 package carries its
 // ROM in the bitstream, so a kit whose inventory says it needs no firmware
-// shows no "needs your firmware" card for it.
+// shows no "needs your firmware" card for it. The inventory is read when the
+// card opens, so a core installed since startup counts, and a failed read
+// shows no card rather than a guess.
 func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
 	for _, tc := range []struct {
+		name  string
 		needs string
+		err   error
 		open  bool
-	}{{"unsupported", false}, {"firmware", true}} {
-		server, _ := firmwareCardHost(t, http.StatusOK, nil)
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-		a.ctx = context.Background()
-		a.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
-			CoreID: "fes.zx81", Label: "ZX81", MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},
-		}}})
-		a.mu.Lock()
-		a.localNeeds = map[string]string{"fes.zx81": tc.needs}
-		a.openFirmwareCardLocked(rooms.Action{Kind: rooms.ActionFirmwareInfo, CoreID: "fes.zx81", CoreIDs: []string{"fes.zx81"}, FamilyID: "zx81", FamilyLabel: "ZX81"})
-		a.mu.Unlock()
-		waitFirmwareCard(t, a)
-		a.mu.Lock()
-		open := a.firmwareCard.Open
-		a.mu.Unlock()
-		if open != tc.open {
-			t.Fatalf("needs %q: card open = %v", tc.needs, open)
-		}
+	}{
+		{name: "ROM in the bitstream", needs: "unsupported"},
+		{name: "takes a ROM", needs: "firmware", open: true},
+		{name: "inventory unreadable", needs: "firmware", err: errors.New("kit busy")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := firmwareCardHost(t, http.StatusOK, nil)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+			a.ctx = context.Background()
+			a.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+				CoreID: "fes.zx81", Label: "ZX81", MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},
+			}}})
+			cores := &fakeLocalCores{}
+			a.SetKitLocal(cores, nil)
+			cores.cores = []localcores.Core{{CoreID: "fes.zx81", Needs: tc.needs}}
+			cores.listErr = tc.err
+			a.mu.Lock()
+			a.openFirmwareCardLocked(rooms.Action{Kind: rooms.ActionFirmwareInfo, CoreID: "fes.zx81", CoreIDs: []string{"fes.zx81"}, FamilyID: "zx81", FamilyLabel: "ZX81"})
+			a.mu.Unlock()
+			waitFirmwareCard(t, a)
+			a.mu.Lock()
+			open := a.firmwareCard.Open
+			a.mu.Unlock()
+			if open != tc.open {
+				t.Fatalf("card open = %v", open)
+			}
+		})
 	}
 }
 

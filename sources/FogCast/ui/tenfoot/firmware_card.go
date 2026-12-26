@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -166,14 +167,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		file := a.coreInfo.FirmwareFile(id)
-		// The catalog names a firmware file per core id; an installed package
-		// that takes none (the DE25 ZX81 has its ROM in the bitstream) asks
-		// for nothing, whatever an older build of the core needed.
-		if needs, known := a.localNeeds[id]; known && needs != "firmware" {
-			file = ""
-		}
-		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: file})
+		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id)})
 	}
 	setup := a.firmwareSetupAction(action.CoreID)
 	a.firmwareCard.Gen++
@@ -183,11 +177,18 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
-	room := a.room
+	room, cores := a.room, a.localCores
 	a.firmwareCard = firmwareCardState{Loading: true, Gen: gen, Cancel: cancel, FirstUse: action.FirstUse, Family: family, FamilyLabel: label, CoreID: action.CoreID}
 	go func() {
 		defer cancel()
 		bundled, err := a.client.BundledFirmware(ctx)
+		if err == nil && cores != nil {
+			// Read now, not at startup: the core may have been installed since.
+			var installed []localcores.Core
+			if installed, err = cores.List(ctx); err == nil {
+				dropUnneededFirmware(models, installed)
+			}
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.firmwareCard.Gen != gen {
@@ -214,6 +215,19 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 		}
 		a.firmwareCard = firmwareCardState{Open: true, Gen: gen, FirstUse: action.FirstUse, Family: family, FamilyLabel: label, CoreID: action.CoreID, Content: content}
 	}()
+}
+
+// dropUnneededFirmware clears the file of each model whose installed package
+// takes no firmware. The catalog names a firmware file per core id, but the
+// DE25 ZX81 has its ROM in the bitstream.
+func dropUnneededFirmware(models []firmwareCardModel, installed []localcores.Core) {
+	for i := range models {
+		for _, core := range installed {
+			if core.CoreID == models[i].CoreID && core.Needs != "firmware" {
+				models[i].FirmwareFile = ""
+			}
+		}
+	}
 }
 
 func (a *App) closeFirmwareCardLocked() {
