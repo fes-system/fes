@@ -194,13 +194,19 @@ module fes_holly_sprite_tb;
         quad();
         packet('{32'ha082000d,32'h8b400000,32'h9491b0ed,32'h00055400,32'h80442211,0,0,0});
         quad();
+        // Outtrigger's Settings sprites request SupSample on a single
+        // point-filtered VQ level. Keep their sampling and offset words.
+        packet('{32'ha200000d,32'h80000000,32'h949014e4,32'h500a8600,32'hff808080,32'hff000000,0,0});
+        quad();
         packet('{default:0});
         wait (lists == 5);
         @(negedge clk);
-        assert (strips == 12 && itp == 200);
+        assert (strips == 13 && itp == 324);
+        assert (scene_ram[51] == 32'h949014e4 && scene_ram[52] == 32'h500a8600);
         for (int v = 0; v < 4; v++) begin
             assert (scene_ram[6+4*v] == 32'h00123456);
             assert (scene_ram[19+8+7*v] == 32'h80442211);
+            assert (scene_ram[50+9+7*v] == 32'hff000000);
         end
         $display("TA flat replacement, packed strip depth and translucent sprite alpha PASS");
         $finish;

@@ -165,6 +165,9 @@ part, then reads the base and offset ARGB floats from the second. It
 emits the vertex only after both parts arrive. This supports both
 32-bit and 16-bit UVs within the existing textured material modes.
 Type 2 intensity headers set the face color and optionally the face offset.
+For a single-volume textured header with Offset set, the TA consumes the
+second packet even when the material cannot draw. This keeps the face
+colors of empty strips from changing the user clip in Outtrigger.
 Type 3 textured intensity headers reuse those values across intervening
 packed, floating-color and sprite headers. Both reset to white on TA
 initialization. `test-ta_float` checks both UV widths, base and offset colors,
@@ -183,9 +186,9 @@ three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
 For a packed textured sprite with Offset, the TA repeats header word 5
-after the base color on all four vertices. Translucent bilinear sprites
-without mipmaps can request SupSample. The sampler still computes one
-filtered sample per pixel, so edge quality can differ from hardware.
+after the base color on all four vertices. Translucent point and bilinear
+sprites without mipmaps can request SupSample. The sampler uses the
+requested filter once per pixel, so edge quality can differ from hardware.
 The translucent path supports source alpha, additive blending,
 ZERO/INVSRCCOLOR and ZERO/SRCCOLOR. The last mode multiplies each
 destination channel by the corresponding shaded source channel.

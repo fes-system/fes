@@ -280,9 +280,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // Neither modulation instruction uses texture alpha for RGB.
     wire unity_add = one_one && (modulate || (words[2][7:6] == 3 && !words[2][20]));
     wire multiply_color = words[2][31:24] == 8'h08 && (!words[2][22] || vertex_fog);
-    // The single-sample path also handles bilinear sprite textures
-    // requesting SupSample. Preserve the existing polygon and mip gates.
-    wire sprite_single_sample = sprite_header && words[2][14:13] == 1 && !words[3][31];
+    // Point and bilinear sprites can request SupSample on a single level.
+    // Keep the requested filter and sample once per pixel.
+    wire sprite_single_sample = sprite_header && !words[2][14] && !words[3][31];
     // MODULATE uses texture alpha. IgnoreTexA makes SRCALPHA unity,
     // including the opaque Power Stone selection backdrop.
     wire unity_modulate = modulate && words[2][19];
@@ -743,7 +743,10 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                     endcase
                 end
                 CONVERT: begin
-                    if (!sprite_header && global_header && texture_mode && words[0][5:4] == 2 && words[0][2])
+                    // A single-volume textured type 2 header with Offset always
+                    // carries face colors, even if an empty strip uses dummy ISP/TSP.
+                    if (global_header && !sprite_header && !modifier_mode &&
+                        words[0][6:2] == 5'b01011)
                         color_second <= 1;
                     state <= global_header ? RECEIVE : VERTEX;
                 end
