@@ -131,9 +131,10 @@ type programService struct {
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
 	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
-	preferences    *ProgramPreferences
-	optionLibrary  optionLibrary
-	settings       launchSettings
+	preferences     *ProgramPreferences
+	optionLibrary   optionLibrary
+	settings        launchSettings
+	gamepadAttached func() bool
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
@@ -445,6 +446,28 @@ func NewProgramService(loader *ProgramLoader, store *packagestore.Store, reserve
 	// verifies the immutable boot source and exact owner after SD containment.
 	p.view.Owner = receipt.Owner
 	return s, nil
+}
+
+// SetGamepadAttached registers a nonblocking callback reporting whether any
+// physical or virtual gamepad is currently attached.
+func (s *ProgramService) SetGamepadAttached(fn func() bool) {
+	if s == nil || s.state == nil {
+		return
+	}
+	p := s.state
+	p.viewMu.Lock()
+	p.gamepadAttached = fn
+	p.viewMu.Unlock()
+}
+
+func (p *programService) isGamepadAttached() bool {
+	if p == nil {
+		return false
+	}
+	p.viewMu.Lock()
+	fn := p.gamepadAttached
+	p.viewMu.Unlock()
+	return fn != nil && fn()
 }
 
 // SharedStorage reports whether the service uses a concurrent PIO SD lease.

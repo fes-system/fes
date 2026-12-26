@@ -6431,7 +6431,8 @@ no icons and draws embedded art or marks.
 
 FesOS has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
-index and writes the matched entries of the offered cores
+index, applies a `core-options.json` beside it, and writes the matched entries
+of the offered cores
 (`corecatalog.CoreRecord`, encoded by `corecatalog.EncodeCoreRecords`, at
 most 64 KiB) to `FES/COREINFO.JSN` beside them. The launcher reads that file
 at startup and hands it to `App.SetCoreRecords`, which keeps a read-only
@@ -6500,6 +6501,16 @@ pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
 prior-generation blobs.
+Core settings: a kit decodes the index strictly and refuses all of it over one
+unknown field, so `publish` moves the settings its spec rows name with
+`options_file` out of the index into `core-options.json`
+(`corecatalog.SplitCoreOptions`). `core-options.json.sig` signs its exact bytes
+with the index key under a separate domain. Each entry names a core and its
+exact package id. `RemoteClient.FetchIndex` reads the file after it has verified
+the index, and `corecatalog.ApplyCoreOptions` sets `CoreV2.Options` on the
+matching cores. If the file is missing or refused, the last cached copy that
+verifies is used. Otherwise the cores show no settings, and the index still
+loads. Unknown fields in this file are ignored.
 Catalog firmware (ADR 0014): a spec's `[[firmware]] dir = "..."` rows name
 bundled-firmware object directories (`internal/bundledfirmware.LoadDir`);
 `publish` packs each into a deterministic tar (`bundledfirmware.Archive`:

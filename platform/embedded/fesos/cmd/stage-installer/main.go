@@ -156,6 +156,20 @@ func stagedCoreRecords(ctx context.Context, export string, ids []string, indexPa
 	if idx.PublisherID != source.ID {
 		return nil, fmt.Errorf("catalog index: publisher %q is not %q", idx.PublisherID, source.ID)
 	}
+	// The settings sit beside the index in a feed; an index copied alone has none.
+	dir := filepath.Dir(indexPath)
+	options, err := os.ReadFile(filepath.Join(dir, corecatalog.CoreOptionsFile))
+	if err == nil {
+		optionsSig, err := os.ReadFile(filepath.Join(dir, corecatalog.CoreOptionsSigFile))
+		if err != nil {
+			return nil, err
+		}
+		if err := corecatalog.ApplyCoreOptions(&idx, options, string(optionsSig), source.PublicKey); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	return nativefabric.StagedCoreRecords(ctx, os.DirFS(export), ids, idx, source.ID)
 }
 
