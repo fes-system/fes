@@ -192,15 +192,16 @@ requested filter once per pixel, so edge quality can differ from hardware.
 The translucent path supports source alpha, additive blending,
 ZERO/INVSRCCOLOR and ZERO/SRCCOLOR. The last mode multiplies each
 destination channel by the corresponding shaded source channel.
-ONE/ONE works with MODULATE, and with MODULATE_ALPHA
-when UseAlpha is clear. The region walker selects unity texture alpha
-for this blend without changing the modulated RGB. For source-alpha
-blends, clearing UseAlpha still leaves texture alpha active.
+ONE/ONE works with MODULATE and MODULATE_ALPHA, including the translucent
+sprites and strips in Spawn. The tile adds each channel at full strength.
+This preserves the summed alpha for later destination reads even when
+UseAlpha is set. For source-alpha blends, clearing UseAlpha still leaves
+texture alpha active.
 Untextured packed and floating-color strips support ZERO/INVSRCCOLOR,
 ZERO/ZERO, ONE/ONE and ZERO/ONE. ZERO/ZERO clears the covered color.
-The region walker substitutes constant vertex alpha
-before Gouraud interpolation for the last two modes. ZERO/ONE preserves
-destination color. Presorted translucent polygons write depth unless
+For ZERO/ONE the region walker sets vertex alpha to zero before
+Gouraud interpolation so the blend preserves the destination color.
+Presorted translucent polygons write depth unless
 the ISP sets ZWriteDis. They still test depth when writes are disabled.
 They also support ONE/SRCALPHA when vertex fog has no offset color to
 apply. The tile adds the source to the destination scaled by source alpha.

@@ -198,11 +198,15 @@ module fes_holly_sprite_tb;
         // point-filtered VQ level. Keep their sampling and offset words.
         packet('{32'ha200000d,32'h80000000,32'h949014e4,32'h500a8600,32'hff808080,32'hff000000,0,0});
         quad();
+        // Spawn uses ONE/ONE with MODULATE_ALPHA and UseAlpha set.
+        packet('{32'ha2000009,32'h80000000,32'h249024db,32'h500af450,32'hffffffff,32'hff000000,0,0});
+        quad();
         packet('{default:0});
         wait (lists == 5);
         @(negedge clk);
-        assert (strips == 13 && itp == 324);
+        assert (strips == 14 && itp == 432);
         assert (scene_ram[51] == 32'h949014e4 && scene_ram[52] == 32'h500a8600);
+        assert (scene_ram[82] == 32'h249024db && scene_ram[83] == 32'h500af450);
         for (int v = 0; v < 4; v++) begin
             assert (scene_ram[6+4*v] == 32'h00123456);
             assert (scene_ram[19+8+7*v] == 32'h80442211);

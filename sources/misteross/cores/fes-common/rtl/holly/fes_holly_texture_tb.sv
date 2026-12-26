@@ -569,6 +569,8 @@ module fes_holly_texture_tb;
 
     task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel,
                                      input bit populate_secondary = 1);
+        int passes;
+        passes = tsp[31:24] == 8'h96 ? 3 : tsp[31:24] == 8'h24 ? 2 : 1;
         // Seed the primary accumulator with alpha 128. Equal depth lets
         // every following pass operate on the same pixels, in list order.
         uniform_texel = 1;
@@ -584,7 +586,7 @@ module fes_holly_texture_tb;
         packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h8040ff00,0});
         packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h8040ff00,0});
         packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h8040ff00,0});
-        for (int i = populate_secondary ? 0 : 2; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
+        for (int i = populate_secondary ? 0 : 2; i < passes; ++i) begin
             logic [31:0] control, tint;
             control = tsp;
             tint = 32'hff470000;
@@ -595,6 +597,11 @@ module fes_holly_texture_tb;
                 if (i == 1) control = 32'h2580e440;
                 if (i == 1) tint = 32'hff640000;
                 if (i == 2) tint = 32'hff000000;
+            end else if (tsp[31:24] == 8'h24) begin
+                // Add red with zero alpha, then read the surviving alpha
+                // with ONE/DSTALPHA. The black pass halves the sum.
+                tint = i == 0 ? 32'h00470000 : 32'hff000000;
+                if (i == 1) control = 32'h38880040;
             end
             packet('{32'h828c000a,32'hc8800000,control,32'h10000020,0,0,0,0});
             packet('{32'he0000000,0,0,32'h3f800000,0,0,tint,0});
@@ -975,6 +982,7 @@ module fes_holly_texture_tb;
         check_sprite_layers();
         check_vertex_fog();
         checking_layers = 0;
+        check_accumulators(32'h249020c0, 16'h43e0);
         check_accumulators(32'h38880040, 16'h63e0);
         check_accumulators(32'h98880040, 16'h63e0);
         check_accumulators(32'h6c9800c0, 16'h67e0);

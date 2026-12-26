@@ -276,9 +276,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // mixes RGB by texture alpha and retains the vertex alpha.
     wire modulate = words[2][7:6] == 1;
     wire decal = !words[2][6];
-    // With UseAlpha clear, MODULATE_ALPHA also uses unity vertex alpha.
-    // Neither modulation instruction uses texture alpha for RGB.
-    wire unity_add = one_one && (modulate || (words[2][7:6] == 3 && !words[2][20]));
+    // ONE/ONE adds both MODULATE and MODULATE_ALPHA at full strength.
+    wire additive_modulate = one_one && words[2][6];
     wire multiply_color = words[2][31:24] == 8'h08 && (!words[2][22] || vertex_fog);
     // Point and bilinear sprites can request SupSample on a single level.
     // Keep the requested filter and sample once per pixel.
@@ -295,7 +294,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     wire accumulator = modulate && !words[3][31] && words[2][23:22] == 2 &&
                        words[2][31:24] inside {8'h21, 8'h25, 8'h96};
     wire translucent_texture = (!words[2][12] || sprite_single_sample) &&
-        (color_blend || accumulator || source_alpha_blend || inverse_source_color || unity_add || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
+        (color_blend || accumulator || source_alpha_blend || inverse_source_color || additive_modulate || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hff78_1000) == 32'h9400_0000);
