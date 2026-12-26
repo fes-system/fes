@@ -117,7 +117,7 @@ func (s *Store) BindRemoteCoreEntryMedia(ctx context.Context, gameID string, ori
 		return CoreEntry{}, fmt.Errorf("begin remote media binding: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := verifyCoreMedia(ctx, tx, origin.MediaID, io.Discard); err != nil {
+	if _, err := s.verifyCoreMedia(ctx, tx, origin.MediaID, io.Discard); err != nil {
 		return CoreEntry{}, err
 	}
 	// The selection trigger revokes remote-only provenance for every user

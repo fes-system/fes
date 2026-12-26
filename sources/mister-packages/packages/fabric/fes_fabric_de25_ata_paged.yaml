@@ -9,7 +9,9 @@ description: >-
   service thread serves sectors on demand from the staged base image and
   fes.ata-disk.delta 1.0 chunks. Admits raw hard-disk images from 1 MiB to
   2 GiB (4,194,304 512-byte sectors) and carries BIOS CHS translation mode
-  (CMOS 39h: none, LBA, large, r-echs) in DiskCommit word 7 bits 1:0. Requires
+  (CMOS 39h: none, LBA, large, r-echs) in DiskCommit word 7 bits 1:0. A core that
+  also declares the optional manifest interface fes.fabric.de25-ata-paged-large 1.0
+  takes images up to 268,435,455 sectors (LBA28) and 65,535 cylinders. Requires
   fes.media.ata-disk 1.0, fes.memory.hps-ddr 1.0 and fes.fabric.de25-hps-window 1.0.
 major: 1
 minor: 0
@@ -31,6 +33,9 @@ constants:
   - {name: FesDe25AtaPagedChunkBytes, value: 65536}
   - {name: FesDe25AtaPagedChunkSectors, value: 128}
   - {name: FesDe25AtaPagedMaxChunks, value: 32768}
+  - {name: FesDe25AtaPagedLargeMaxSectors, value: 0x0fffffff}
+  - {name: FesDe25AtaPagedLargeMaxCylinders, value: 65535}
+  - {name: FesDe25AtaPagedLargeMaxChunks, value: 2097152}
   - {name: FesDe25AtaPagedOpRead, value: 0}
   - {name: FesDe25AtaPagedOpWrite, value: 1}
   - {name: FesDe25AtaPagedStatusOk, value: 0}

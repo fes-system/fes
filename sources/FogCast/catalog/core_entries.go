@@ -144,7 +144,7 @@ func ValidateCoreEntry(entry CoreEntry) error {
 	}
 	if entry.DiskGeometry != nil {
 		slot, ok := entry.Slot(protocol.AtaDiskUnit)
-		if !ok || slot.Role != protocol.HardDiskRole || !entry.DiskGeometry.ValidFor(protocol.AtaDiskPagedMaxBytes, protocol.AtaDiskPagedMaxBytes) {
+		if !ok || slot.Role != protocol.HardDiskRole || !validDiskGeometryOverride(*entry.DiskGeometry, protocol.AtaDiskLargeMaxBytes) {
 			return fmt.Errorf("%w: invalid disk geometry", ErrInvalidCoreEntry)
 		}
 	}
@@ -354,11 +354,11 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 	}
 	for _, slot := range sortedMedia {
-		if _, err := verifyCoreMedia(ctx, tx, slot.MediaID, io.Discard); err != nil {
+		if _, err := s.verifyCoreMedia(ctx, tx, slot.MediaID, io.Discard); err != nil {
 			return CoreEntry{}, err
 		}
 		for _, m := range slot.More {
-			if _, err := verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
+			if _, err := s.verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
 				return CoreEntry{}, err
 			}
 		}
@@ -442,7 +442,7 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 	}
 	if initialROM != nil {
-		media, err := verifyCoreMedia(ctx, tx, initialROM.MediaID, io.Discard)
+		media, err := s.verifyCoreMedia(ctx, tx, initialROM.MediaID, io.Discard)
 		if err != nil {
 			return CoreEntry{}, err
 		}
@@ -455,7 +455,7 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 	}
 	if kit != nil {
 		if kit.ROMID != "" {
-			media, err := verifyCoreMedia(ctx, tx, kit.ROMMediaID, io.Discard)
+			media, err := s.verifyCoreMedia(ctx, tx, kit.ROMMediaID, io.Discard)
 			if err != nil {
 				return CoreEntry{}, err
 			}

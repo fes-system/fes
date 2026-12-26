@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include "native/ata_disk.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_application.hpp"
@@ -126,7 +127,12 @@ constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-di
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
-constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
+// The fes.fabric.de25-ata-paged drive also takes images past 2 GiB: up to
+// FesDe25AtaPagedLargeMaxSectors sectors and FesDe25AtaPagedLargeMaxCylinders
+// cylinders. Optional, so a runtime that does not know it still serves the
+// core up to 2 GiB.
+constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large";
+constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -167,6 +173,7 @@ constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtaDiskID, 1, 0}, 1, {kDe25AtaPagedInterfaceID}, true},
 	{{kDe25AtaPagedInterfaceID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtaDiskID, kDe25HpsWindowInterfaceID}, true},
+	{{kDe25AtaPagedLargeInterfaceID, 1, 0, false}, 0, {kDe25AtaPagedInterfaceID}, true},
 	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
@@ -209,6 +216,13 @@ inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
 			interface.major == 1 && interface.minor == 0)
 			return true;
 	return false;
+}
+// The largest hard disk image a package takes.
+inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
+{
+	if (!DeclaresDe25AtaPaged(descriptor)) return generated::FesComputerAtaDiskMaxBytes;
+	return De25Declares(descriptor, kDe25AtaPagedLargeInterfaceID) ?
+		kAtaDiskLargeMaxBytes : generated::FesDe25AtaPagedMaxBytes;
 }
 // Each declared interface at its registered version, with the interfaces it
 // needs; an unknown optional interface is ignored, as on DE10. Sets the

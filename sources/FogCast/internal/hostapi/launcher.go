@@ -305,7 +305,7 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 				return
 			}
 			if r.URL.Path == "/api/v1/core-media/hard-disk" && (!protocol.AdmitHardDiskImportSize(r.ContentLength) || len(r.TransferEncoding) != 0) {
-				writeError(w, http.StatusBadRequest, "BAD_REQUEST", fmt.Sprintf("launcher hard-disk import requires 1 to %d MiB in whole 512-byte sectors", protocol.AtaDiskPagedMaxBytes>>20))
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", protocol.HardDiskImportSizeMessage)
 				return
 			}
 			a.routes.ServeHTTP(w, r)

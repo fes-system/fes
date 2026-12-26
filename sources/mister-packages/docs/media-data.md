@@ -158,7 +158,7 @@ cassette picker can select it. The kit-as-host store is a separate change.
 
 ## ATA disk delta
 
-`fes.ata-disk.delta` 1.0 is the durable record of a `fes.media.ata-disk`
+`fes.ata-disk.delta` 1.x is the durable record of a `fes.media.ata-disk`
 image ([computer I/O](computer-io.md#ata-hard-disk)). The imported base image
 stays immutable; the record names the 64 KiB chunks the guest changed. Its
 namespace is the `fes-media-data-v1` namespace above, with unit 0 and the
@@ -172,9 +172,9 @@ base image's SHA-256, so two games or two base images never share a record.
 | 8 | 96 | Core, game and base-image SHA-256, as in the ST record |
 | 104 | 2 | Little-endian unit (0) |
 | 106 | 2 | Little-endian layout major (1) |
-| 108 | 2 | Little-endian layout minor (0) |
+| 108 | 2 | Little-endian layout minor: 0, or 1 when the base is larger than 2 GiB |
 | 110 | 2 | Little-endian layout ID byte length (18) |
-| 112 | 4 | Little-endian base size in bytes |
+| 112 | 4 | Little-endian base size: in bytes (minor 0) or 512-byte sectors (minor 1) |
 | 116 | 4 | Little-endian chunk size in bytes (65536) |
 | 120 | 4 | Little-endian chunk count N |
 | 124 | 18 | UTF-8 `fes.ata-disk.delta` |
@@ -185,7 +185,9 @@ The size is exactly 174 + 36N bytes. The base size is a whole number of
 512-byte sectors from 1 MiB to 128 MiB for DDR-resident `fes.media.ata-disk`
 1.0, or up to 2 GiB (2,147,483,648 bytes, 32,768 chunks) for demand-paged
 `fes.fabric.de25-ata-paged` 1.0, and equals the bound base image's
-length. Indices are strictly ascending and below ceil(base size / 65536).
+length. `fes.fabric.de25-ata-paged-large` 1.0 goes on to 0x0FFFFFFF sectors
+(2,097,152 chunks). The size alone picks the minor: a record of the other
+minor is rejected. Indices are strictly ascending and below ceil(base size / 65536).
 Chunk `i` covers base bytes `65536 × i` up to the next chunk or the end of the
 image, so the last chunk of an image that is not a whole number of chunks is
 short. An `FESDISK1` or `FESTAPE1` decoder rejects the record by its magic.
@@ -215,6 +217,31 @@ at every Stop after a game install; the delta writes only changed chunks.
 golden vector: a 2,098,688-byte patterned base, chunks 0, 5, 31 and the
 1,536-byte tail chunk 32, the complete manifest, its revision and namespace,
 the restored image's SHA-256 and CRC-32, and rejected manifests.
+
+## Staged image chunk list
+
+A kit keeps a hard-disk image under its SHA-256. For demand-paged disks the
+file `<image>.chunks` beside it lists the hash of every 64 KiB chunk, so that
+the runtime checks the chunks a guest reads and does not hash gigabytes from
+the SD card at each launch:
+
+| Offset | Size | Bytes |
+| --- | --- | --- |
+| 0 | 8 | ASCII `FESCHNK1` |
+| 8 | 32 | SHA-256 of the whole image |
+| 40 | 8 | Little-endian image size in bytes |
+| 48 | 4 | Little-endian chunk size in bytes (65536) |
+| 52 | 4 | Little-endian chunk count N, ceil(size / 65536) |
+| 56 | 32N | SHA-256 of each chunk; the last may be short |
+| 56+32N | 32 | SHA-256 of every preceding byte |
+
+The agent writes the list while it receives the image, from the same bytes
+whose digest it checks. A list is a cache, not a record: if it is missing,
+malformed or for another digest or size, the runtime hashes the whole image,
+compares it with the media identity and writes a new list. A chunk that does
+not match its entry fails the guest's read and removes the list. The next
+launch then hashes the whole image, finds it corrupt and refuses it, and the
+agent removes it so that it is staged again.
 
 ## Game Boy MBC1 battery RAM
 

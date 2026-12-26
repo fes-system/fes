@@ -1868,7 +1868,8 @@ reject a concurrent Stop or Launch with `BUSY`.
 The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
 65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
 DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+`fes.fabric.de25-ata-paged` 1.0, or up to 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0 beside it (served on demand over an 8 KiB shared window
 region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
 `DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
@@ -2187,7 +2188,7 @@ Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
 expansion fitting is a separate operation.
 The `hard-disk` role uses the existing ATA import and purpose-specific storage
-read APIs for 1–128 MiB sector-aligned images, including launcher files and
+read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the
 disk; ordinary media retain their 32 MiB limit and existing timeout.
 **Expansion sockets** reads the package's declared physical topology and saved
@@ -4096,7 +4097,9 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. The supervisor keeps at least the
+configuration, package files, media-cache or `library.sqlite3.media` (hard-disk
+images over 2 GiB; a restored catalog reports one that is gone, and importing
+the image again brings it back). The supervisor keeps at least the
 three newest catalog transitions by journal sequence, the pending operation and
 unreleased completion, and bounded rollback/readability records for the current
 and previous selections. A selection maps to `Source`, the bundle that ran
@@ -5426,7 +5429,8 @@ stays volatile, so the agent inspects it without a game ID. A diskless
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
 several minors (unique by id and version). A pc386 library entry binds a raw
-hard-disk image (`hard-disk` role, 1..128 MiB, its own import route) and an
+hard-disk image (`hard-disk` role, its own import route; images over 2 GiB
+are files beside the catalog) and an
 optional CHS override; otherwise the host infers geometry from the image's MBR.
 Operators import the image with `fogcast core-hard-disk-install` or the web
 library panel, both posting to `POST /api/v1/core-media/hard-disk`, which
@@ -5912,7 +5916,8 @@ observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
 floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
 plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
 only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
-2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active (also with
+`fes.fabric.de25-ata-paged-large` 1.0, whose core still reports 2 GiB). On DE25 the runtime
 keeps the plane shown while an HPS-window machine such as pc386 runs and
 answers a close (`visible: false`) with `busy`. A pc386 session can return
 input to the machine through the shown surround; with the surround off,
@@ -6322,8 +6327,8 @@ reads cannot address arbitrary host paths: USB reads use `os.Root`, reject
 escaping paths and nonregular files, and ordinary reads are limited to 32 MiB.
 Expansion archive reads use their declared archive bound. SMB reads stay
 relative to the selected share. Hard-disk pickers request the
-explicit `purpose=hard-disk` file route: it admits only 1–128 MiB raw images
-in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
+explicit `purpose=hard-disk` file route: it admits only raw images of
+1 MiB to under 128 GiB in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
 purpose cannot be combined with the caller-selected expansion-archive limit;
 ordinary reads keep their 32 MiB bound. Directory and connection work runs outside the
 tenfoot app lock. Existing game/session/package admission and captured

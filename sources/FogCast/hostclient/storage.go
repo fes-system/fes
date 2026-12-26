@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -89,11 +90,11 @@ func (c *Client) OpenStorageFileWithLimit(ctx context.Context, id, path string, 
 // OpenStorageHardDisk opts in to the host's bounded raw ATA image read.
 func (c *Client) OpenStorageHardDisk(ctx context.Context, id, path string) (io.ReadCloser, int64, error) {
 	client := *c.launchHTTP
-	client.Timeout = HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes)
-	file, size, err := c.openStorageFile(ctx, id, url.Values{"path": []string{path}, "purpose": []string{"hard-disk"}}, protocol.AtaDiskPagedMaxBytes, &client)
+	client.Timeout = HardDiskImportBudget(protocol.AtaDiskLargeMaxBytes)
+	file, size, err := c.openStorageFile(ctx, id, url.Values{"path": []string{path}, "purpose": []string{"hard-disk"}}, protocol.AtaDiskLargeMaxBytes, &client)
 	if err == nil && !protocol.AdmitHardDiskImportSize(size) {
 		file.Close()
-		return nil, 0, fmt.Errorf("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+		return nil, 0, errors.New(protocol.HardDiskImportSizeMessage)
 	}
 	return file, size, err
 }

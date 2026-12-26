@@ -82,7 +82,7 @@ func (s *FATDeltaStore) LoadChunk(ctx context.Context, chunkIndex uint32) ([]byt
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if chunkIndex >= generated.FesDe25AtaPagedMaxChunks {
+	if chunkIndex >= generated.FesDe25AtaPagedLargeMaxChunks {
 		return nil, false, fmt.Errorf("%w: chunk index %d out of range", ErrInvalidImage, chunkIndex)
 	}
 	s.mu.Lock()
@@ -102,7 +102,7 @@ func (s *FATDeltaStore) SaveChunk(ctx context.Context, chunkIndex uint32, data [
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if chunkIndex >= generated.FesDe25AtaPagedMaxChunks || len(data) != ChunkBytes {
+	if chunkIndex >= generated.FesDe25AtaPagedLargeMaxChunks || len(data) != ChunkBytes {
 		return fmt.Errorf("%w: invalid chunk %d length %d", ErrInvalidImage, chunkIndex, len(data))
 	}
 	copyBuf := bytes.Clone(data)

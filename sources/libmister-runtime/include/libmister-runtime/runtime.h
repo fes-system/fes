@@ -467,7 +467,7 @@ struct MediaDataInspection {
 // root that holds its game's chunk delta.
 struct AtaDiskImage {
 	std::string path;
-	std::uint32_t size = 0;
+	std::uint64_t size = 0;
 	std::string base_media_id;
 	std::string data_root;
 	std::uint16_t cylinders = 0;

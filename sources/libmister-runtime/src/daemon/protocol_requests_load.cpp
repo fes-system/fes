@@ -142,7 +142,8 @@ Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Requ
 {
 	// The prepared base image of a fes.media.ata-disk package and its
 	// game's chunk-delta root; it binds to the request's game_id.
-	// DE25 paged ATA packages accept up to 2 GiB and optional BIOS
+	// DE25 paged ATA packages accept up to 2 GiB, or 128 GiB less a sector
+	// with fes.fabric.de25-ata-paged-large, and optional BIOS
 	// CMOS 39h translation (0=none, 1=lba, 2=large, 3=rechs);
 	// PrepareAtaDisk enforces the active package's exact limit.
 	Error error;
@@ -166,17 +167,17 @@ Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Requ
 		translation = static_cast<std::uint8_t>(trans->integer_value);
 	}
 	if (!Path(*path) || !Path(*media_root) || !PackageID(*base) || !Find(root, "game_id") ||
-		!BoundedInteger(size, 0, native::generated::FesDe25AtaPagedMaxBytes) ||
+		!BoundedInteger(size, 0, native::kAtaDiskLargeMaxBytes) ||
 		!BoundedInteger(cylinders, 0, 0xffff) || !BoundedInteger(heads, 0, 0xffff) ||
 		!BoundedInteger(sectors, 0, 0xffff) ||
 		!native::ValidAtaDiskGeometry(static_cast<std::uint64_t>(size->integer_value),
 			static_cast<std::uint32_t>(cylinders->integer_value),
 			static_cast<std::uint32_t>(heads->integer_value),
 			static_cast<std::uint32_t>(sectors->integer_value),
-			native::generated::FesDe25AtaPagedMaxBytes, translation))
+			native::kAtaDiskLargeMaxBytes, translation))
 		return Invalid("invalid ATA disk paths, identity or geometry");
 	parsed->has_ata_disk = true;
-	parsed->ata_disk = {*path, static_cast<std::uint32_t>(size->integer_value), *base, *media_root,
+	parsed->ata_disk = {*path, static_cast<std::uint64_t>(size->integer_value), *base, *media_root,
 		static_cast<std::uint16_t>(cylinders->integer_value),
 		static_cast<std::uint16_t>(heads->integer_value),
 		static_cast<std::uint16_t>(sectors->integer_value), translation};
