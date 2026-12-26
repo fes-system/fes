@@ -759,6 +759,84 @@ both:
     cr      0x10, 2, 0xA700
     over
 2:
+    test    106                         | the pending trace of T0 outlives an exception in the middle
+    move.w  #0x6700,%sr
+0:  .short  GEN, 0x1234
+4:  nop                                 | no change of flow
+1:  move.w  #0x2700,%sr                 | but this is one, and is traced as well
+    exceptions 3
+    wantw   0x9000+49*4,first+6
+    wantw   0x2000+9*4,frame1+6
+    want    4b,frame1+2
+    want    0b,frame1+8
+    bra     2f
+9:  cw      0x0A, 2, 0x1234
+    says    MORE+0x2200
+    cr      0x10, 2, 0x6700
+    says    MORE+0x1D00+49
+    cw      0x02, 2, 2
+    says    NULL
+    says    NULL+PF
+    over
+2:
+    test    107                         | the pending trace of T1, and a protocol violation
+    move.w  #0xA700,%sr
+0:  .short  GEN, 0x1234
+4:  move.w  #0x2700,%sr
+1:  exceptions 3
+    wantw   0x9000+13*4,first+6
+    wantw   0x2000+9*4,frame1+6
+    want    0b,frame1+8
+    bra     2f
+9:  cw      0x0A, 2, 0x1234
+    says    MORE+0x1F00
+    says    NULL
+    says    NULL+PF
+    over
+2:
+    .macro  notrace n, prim, answer, vector
+    test    \n
+    after   1f
+    move.w  #0xA700,%sr
+0:  .short  GEN+0x3D, 0x1234
+    bra     fail
+1:  exceptions 1
+    frame   0, \vector, 0b
+    bra     2f
+9:  cw      0x0A, 2, 0x1234
+    says    \prim
+    cw      0x02, 2, \answer
+    over
+2:
+    .endm
+    notrace 108, MORE+0x1C00+48, 2, 48  | an instruction that did not happen has no trace
+    notrace 109, MORE+0x1504, 1, 11
+    test    115                         | nor has one without its coprocessor
+    after   1f
+    move.w  #0xA700,%sr
+0:  .short  GEN, 0x1234
+    bra     fail
+1:  exceptions 1
+    frame   0, 11, 0b
+    bra     2f
+9:  entry   0x6000, 0x0A, 2, 0x1234
+    over
+2:
+    test    116                         | T0: RTE into the middle is no change of flow
+    move.w  #0x6700,%sr
+0:  .short  GEN, 0x1234
+1:  nop
+4:  move.w  #0x2700,%sr
+5:  exceptions 2
+    frame   2, 9, 5b
+    want    4b,frm+8
+    bra     2f
+9:  cw      0x0A, 2, 0x1234
+    says    MORE+0x1D00+49
+    cw      0x02, 2, 2
+    says    NULL
+    over
+2:
 | Interrupts -------------------------------------------------------------------------------------
     test    110                         | only a null with IA lets them in, while the instruction runs
     move.w  #0x2700,%sr

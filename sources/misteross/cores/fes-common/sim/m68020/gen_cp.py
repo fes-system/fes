@@ -193,7 +193,7 @@ class Test:
             self.put(reg, data); self.respond(0x2400)
         self.put(reg, data)
     def general(self):
-        self.ir = 0xF000 | self.cp << 9 | R.choice([R.randrange(0o72), R.randrange(0o75), R.randrange(0o20, 0o50)])
+        self.ir = 0xF000 | self.cp << 9 | R.choice([R.randrange(0o72), 0o70 + R.randrange(5), R.randrange(0o20, 0o50)])
         command = w(R.getrandbits(16)); self.body = w(self.ir) + command
         self.busy(0x0A, command)
         self.talk(GENERAL)
