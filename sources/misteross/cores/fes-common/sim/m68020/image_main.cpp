@@ -7,7 +7,7 @@
 // vector. A write to FFFFF0 ends the run; a word other than 1 is the number of
 // a failed test. A write to FFFFE0 sets the interrupt level, which the
 // acknowledge takes back; one to FFFFC0 does so 400 clocks later, and checks that the
-// processor then takes the interrupt at once. A write to FFFFD0 prints the clock. E00000 to E0FFFF
+// processor then takes the interrupt at once. One to FFFFC8 does so after 40 clocks and for ten clocks only. A write to FFFFD0 prints the clock. E00000 to E0FFFF
 // answers with BERR. --ports answers every bus cycle as a port of random width,
 // --waits adds random wait states, --wait N the same number to every cycle, --irq interrupts the program at random,
 // --dma takes the bus away at random, --slow-enable varies the spacing of the
@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, INHIBITS = 0xFFFFA8, LEAVE = 0xFFFFB8, PAGING = 0xFFFF40;
+static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, BRIEF = 0xFFFFC8, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, INHIBITS = 0xFFFFA8, LEAVE = 0xFFFFB8, PAGING = 0xFFFF40;
 static std::vector<uint8_t> mem(2 * SIZE);                // the second half holds translation tables
 
 int main(int argc, char** argv) {
@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
     uint32_t a0 = 0; int siz0 = 0, fc0 = 0, ci0 = 1;
     int irq_wait = 5000;
     unsigned irq_level = 0;
+    uint64_t brief = 0;                                       // when a brief one comes
     uint64_t late = 0;                                        // when a late interrupt comes
     int bus_wait = 0, bus_held = 0;
     uint64_t faulted = 0;                                     // cycles that got a random BERR
@@ -281,6 +282,7 @@ int main(int argc, char** argv) {
                         if (a == DONE + 1 || (a == DONE && count > 1)) done = true;
                         if (a == LEVEL + 1 || (a == LEVEL && count > 1)) { irq_level = mem[LEVEL + 1]; d.ipl_n = 7 - irq_level; }
                         if (a == CDIS || a == CDIS + 1) d.cdis_n = mem[CDIS + 1];
+                        if (a == BRIEF + 1 || (a == BRIEF && count > 1)) { irq_level = mem[BRIEF + 1]; brief = clocks + 40; }
                         if (a == LATE + 1 || (a == LATE && count > 1)) { irq_level = mem[LATE + 1]; late = clocks + 400; }
                     }
                     if (!with_sterm) d.dsack_n = port == 0 ? 0 : port == 1 ? 1 : 2;
@@ -303,6 +305,8 @@ int main(int argc, char** argv) {
             else if (rnd(12) == 0) { d.br_n = 1; bus_wait = 5 + rnd(200); }
         }
         if (p && late && clocks == late) d.ipl_n = 7 - irq_level;
+        if (p && brief && clocks == brief) d.ipl_n = 7 - irq_level;
+        if (p && brief && clocks == brief + 10) d.ipl_n = 7;
         if (irq && p && --irq_wait <= 0) { d.ipl_n = 7 - (1 + rnd(7)); irq_wait = 50 + rnd(400); }
     }
     if (!done) { printf("no end after %llu clocks, last address %06x\n", (unsigned long long)clocks, a0); }
