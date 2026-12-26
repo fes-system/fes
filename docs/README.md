@@ -23,6 +23,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | See what FES is today: every core and port, both boards, the repositories, and what each catalog has | [What FES is today](what-fes-is-today.md), [Product README](../README.md), [forward plan](plans/forward-plan.md) |
 | Follow catalog v2, starter games, firmware from the catalog, and Tenfoot first-run | [Catalog and first-run](catalog-and-first-run.md) |
 | See which module owns a change | [Project map](project-map.md), [component boundaries](component-boundaries.md) |
+| Run a new or changed core on a kit (no SD card, no image build) | [Run a core on a kit](run-a-core.md) |
 | Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |

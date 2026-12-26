@@ -950,7 +950,7 @@ public:
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
 			if (prepared.ok() && cd_image != nullptr)
-				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
+				prepared = hardware_.PreparePc386Cd(package.get(), game_id, *cd_image);
 			if (prepared.ok() && midi != nullptr)
 				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (!prepared.ok()) {
@@ -3366,7 +3366,8 @@ Error CheckLaunchDisks(const std::string& game_id, const AtaDiskImage* disk,
 				return Invalid("invalid launch floppy");
 	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
-		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
+		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes ||
+		(!cd_image->data_root.empty() && (!ValidAbsolutePath(cd_image->data_root) || game_id.empty()))))
 		return Invalid("invalid launch CD image");
 	return {};
 }

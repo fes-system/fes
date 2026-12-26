@@ -2569,6 +2569,160 @@
         }
       ]
     },
+    "mister.gameboy": {
+      "steps": [
+        {
+          "name": "mono_imported",
+          "cli": [
+            "core-media-install",
+            "game:zelda.gb"
+          ],
+          "bind": {
+            "mono_rom": "media_id"
+          }
+        },
+        {
+          "name": "mono_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Game Boy game {stamp}",
+            "{package_id}",
+            "blob",
+            "{mono_rom}=zelda.gb"
+          ],
+          "bind": {
+            "mono_game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "mono_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{mono_game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "mono_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "mono_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "colour_imported",
+          "cli": [
+            "core-media-install",
+            "game:zelda-dx.gbc"
+          ],
+          "bind": {
+            "colour_rom": "media_id"
+          }
+        },
+        {
+          "name": "colour_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Game Boy Color game {stamp}",
+            "{package_id}",
+            "blob",
+            "{colour_rom}=zelda-dx.gbc"
+          ],
+          "bind": {
+            "colour_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_mono",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "colour_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{colour_game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "colour_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "colour_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.neogeo": {
       "no_media_video": "a Neo Geo with no BIOS and no cartridge shows a black screen; the launcher offers it only with a game",
       "steps": [

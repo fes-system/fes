@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "core_id": "fes.amiga-cd32",
+  "game_id": "cd-game",
+  "base_media_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "unit": 0,
+  "layout_id": "fes.save-memory.image",
+  "layout_major": 1,
+  "layout_minor": 0,
+  "payload_size": 1024,
+  "payload_pattern": "(offset * 17 + (offset >> 9)) & 255",
+  "payload_sha256": "fefd436056d086ae391080ee75fe0260806f30552bf695c2536d24264ebd207b",
+  "header_hex": "4645535341564d31e787f838a9ef09d9dda8f5a50547c63e099007e537b511eedadbef7b0c1574aba923d64cf88bcdf1d3589866c4ed6bac89b2f585463a37b909a19de4cfda9114aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000010000001500000400006665732e736176652d6d656d6f72792e696d616765",
+  "checksum_hex": "e7211153ee9a5d03c795213f43950da059acff1ae3c90ad9f7bcb4e6ca16160b",
+  "record_size": 1193,
+  "revision": "f20ca1584c924334576d8e693c8d39320207b2176e7528397e54ca5b9c7bfe7f",
+  "namespace": "6a02e006187edfbe88f217a999ae8b7d10f2590010d75e3aac1cc98b533671c3"
+}

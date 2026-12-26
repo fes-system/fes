@@ -147,7 +147,8 @@ CBL-specific; giving it a kit argument is a follow-up.
 6. These stay pre-approved: deleting old images (keep the running image
    and the previous one), SD reburn, and bundle install-then-restore.
    Never delete a factory or known-good rollback image. Before an SD
-   reburn, verify the device path is that kit's SD card.
+   reburn, verify the device path is that kit's SD card. Pre-approved does
+   not mean needed: [running a core](../run-a-core.md) never needs a reburn.
 7. NEVER use broad `pkill` or `killall` patterns on Powerboat (for example
    `pkill -f run.sh`). Kill only PIDs you started. Give your scripts
    distinctive names.

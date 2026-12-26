@@ -1,5 +1,9 @@
 # Bootable native media
 
+A card is for a new kit, or one whose card no longer boots. To run a core on a
+kit that is already running, you don't need this page:
+[Run a core on a kit](run-a-core.md).
+
 This guide publishes and verifies the native DE10-Nano disk image. FES owns the
 artifact and its host-side evidence. The selected runtime owns physical FPGA
 transitions, and the FogCast target agent owns the kit lease.

@@ -286,7 +286,8 @@ PlayStation, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time Pilot and
 Arkanoid boards. Their conformance steps play one from this host's own files,
 named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
 name other folders). An arcade game's MRA file comes from the port's fork at a
-fixed commit. The runner copies the game to a library that goes when the run
+fixed commit. The Game Boy shows its own boot logo without a game, but plays two
+of them too, one for each of its modes. The runner copies the game to a library that goes when the run
 ends, and does not start when a file is missing. The steps start the game, with
 coins where it needs them, and fail on a black or still picture, on silence,
 and when no sound could be recorded.

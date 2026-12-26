@@ -134,7 +134,7 @@ public:
 		}
 		if (op == FesComputerOpcodeDiskInfo || op == FesComputerOpcodeDiskControl ||
 			op == FesComputerOpcodeDiskCommit || op == FesComputerOpcodeDiskDirty) {
-			if (!(capabilities_ & FesComputerCapabilityMediaAtaDisk)) return {opcode_error, 0};
+			if (!(capabilities_ & (FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityMediaAtapiCd))) return {opcode_error, 0};
 			// fes.media.pc-floppy's drives A: and B: on units 1 and 2.
 			const unsigned unit = op == FesComputerOpcodeDiskControl ? index : index >> 3;
 			if ((capabilities_ & FesComputerCapabilityMediaPcFloppy) && op != FesComputerOpcodeDiskDirty &&

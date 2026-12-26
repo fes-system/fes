@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -20,11 +21,13 @@ const (
 	LayoutPcxtFloppy    = "fes.pcxt-floppy.image"
 	LayoutPc386Floppy   = "fes.pc386-floppy.image"
 	LayoutZx81Tape      = "fes.zx81-tape.image"
+	LayoutSaveMemory    = "fes.save-memory.image"
 
 	magicAtariSt = "FESDISK1"
 	magicPcxt    = "FESPCXT1"
 	magicPc386   = "FES386F1"
 	magicZx81    = "FESTAPE1"
+	magicSaveMem = "FESSAVM1"
 
 	maxMediaDataRecordBytes = 4 << 20
 )
@@ -52,6 +55,11 @@ func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uin
 			return "", 0, fmt.Errorf("%w: invalid ZX81 tape payload", ErrCorruptData)
 		}
 		return magicZx81, 0, nil
+	case LayoutSaveMemory:
+		if payloadLen < 1 || payloadLen > int(generated.FesDe25SaveMemoryMaxBytes) {
+			return "", 0, fmt.Errorf("%w: invalid save memory payload", ErrCorruptData)
+		}
+		return magicSaveMem, 0, nil
 	case LayoutPcxtFloppy:
 		if int64(payloadLen) != protocol.PcxtFloppyBytes {
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
@@ -120,6 +128,8 @@ func DecodeMediaDataRecord(raw []byte, id protocol.MediaRecordIdentity) (Decoded
 	switch magic {
 	case magicZx81:
 		layoutID = LayoutZx81Tape
+	case magicSaveMem:
+		layoutID = LayoutSaveMemory
 	case magicPcxt:
 		layoutID = LayoutPcxtFloppy
 	case magicPc386:
