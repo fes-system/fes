@@ -19,7 +19,7 @@ module cpu6502 #(
         PUSH=19, PULL_DUMMY=20, PULL=21, RETURN_LO=22, RETURN_HI=23,
         RTS_DUMMY=24, JSR_DUMMY=25, SAVE_HI=26, SAVE_LO=27,
         JSR_HI=28, SAVE_P=29, VECTOR_LO=30, ZP_INDEX=31, JAM=32,
-        JAM_START=33, JAM_LO=34, JAM_REPEAT=35;
+        JAM_START=33, JAM_LO=34, JAM_REPEAT=35, RESET_STACK=36;
     reg [5:0] state, next_state;
     reg [7:0] A, S, X, Y;
 `ifdef FES_SIMULATION
@@ -122,6 +122,11 @@ module cpu6502 #(
         DO = 0;
         next_state = FETCH;
         case (state)
+            // Reset performs the three interrupt stack cycles as reads.
+            RESET_STACK: begin
+                AB = {8'h01,S};
+                next_state = S == 8'hfe ? RESET_LO : RESET_STACK;
+            end
             RESET_LO: begin AB = 16'hfffc; next_address = 16'hfffd; next_state = VECTOR_HI; end
             VECTOR_HI: begin AB = address; next_state = TARGET; end
             TARGET: begin AB = {DI,low}; next_pc = {DI,low} + 1'b1; next_state = DECODE; end
@@ -243,10 +248,10 @@ module cpu6502 #(
         previous_nmi <= NMI;
         previous_so <= SO;
         if (reset) begin
-            state <= RESET_LO;
+            state <= RESET_STACK;
             PC <= 0;
             A <= 0;
-            S <= 8'hfd;
+            S <= 0;
             X <= 0;
             Y <= 0;
             {N,V,D,I,Z,C} <= 6'b000100;
@@ -269,6 +274,7 @@ module cpu6502 #(
                     poll_irq <= IRQ && !I;
                 end
                 case (state)
+                    RESET_STACK: S <= S - 1'b1;
                     VECTOR_HI, OPERAND, POINTER_HI, JMP_HI, JSR_DUMMY, RETURN_HI: low <= DI;
                     DECODE: begin
                         op <= take_interrupt ? 8'd0 : DI;

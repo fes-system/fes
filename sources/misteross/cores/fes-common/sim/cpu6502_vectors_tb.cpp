@@ -26,6 +26,24 @@ int main() {
         cpu.clk = 0;
         cpu.eval();
     };
+    // Verify startup before the individual vectors bypass the reset sequence.
+    // Hold each request for a disabled edge, including the two vector reads.
+    cpu.reset = 1;
+    edge();
+    cpu.reset = 0;
+    for (unsigned address : {0x0100, 0x01ff, 0x01fe, 0xfffc, 0xfffd, 0x1234}) {
+        cpu.RDY = 0;
+        edge();
+        cpu.RDY = 1;
+        cpu.eval();
+        if (cpu.WE || cpu.AB != address) {
+            std::fprintf(stderr, "reset expected read at %04x, got %04x WE=%u\n",
+                         address, cpu.AB, cpu.WE);
+            return 1;
+        }
+        edge();
+        cpu.DI = address == 0xfffc ? 0x34 : address == 0xfffd ? 0x12 : 0;
+    }
     constexpr unsigned fetch = 3, decode = 12, jammed = 32;
     unsigned failures = 0, test = 0;
     Registers initial, expected;

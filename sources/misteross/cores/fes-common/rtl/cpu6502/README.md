@@ -6,8 +6,9 @@ a synchronous bus sequencer and a combinational binary/decimal ALU.
 Each enabled edge issues a bus access and consumes the previous response.
 The address generator performs dummy reads, zero-page wraps, page corrections,
 the NMOS indirect JMP wrap and both writes of a memory read-modify-write.
-Reset initializes S to `$FD`, sets I and reads the reset vector directly.
-This is a machine reset, without the physical chip's dummy reset bus cycles.
+Machine reset sets I and starts S at zero. Three enabled stack reads at
+`$0100`, `$01FF` and `$01FE` leave S at `$FD` before the vector fetch.
+This preserves the guest clock phase of the first firmware instruction.
 
 ## Validation
 
