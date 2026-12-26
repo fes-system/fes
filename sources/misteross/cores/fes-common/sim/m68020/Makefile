@@ -7,7 +7,8 @@
 #   program    exceptions, stacks, traces, bus errors and the cache (program.S)
 #   timing     clock counts against the tables of Motorola's manual (timing.py)
 #   m68030     the 68EC030 with its caches on: random, faults and program again, now with synchronous
-#              cycles, bursts and uncached memory, and the rules of the data cache (cache.S)
+#              cycles, bursts and uncached memory, and the rules of the
+#              data cache and the access control registers (cache.S)
 #   fresh      new random instructions: make fresh SEED=7 COUNT=9000 (needs pip install unicorn)
 #   lockstep   an older version beside this one on random programs, every clock compared:
 #              make lockstep OLD=<its rtl/m68020> [SEEDS=16] [CLOCKS=2000000] [FAULTS=0]
@@ -85,9 +86,9 @@ timing: $(SIM) $(IMAGES)/random.bin
 # Each line: IMAGE, CACR and the conditions. The memory is compared if the model has worked it out.
 define RUNS030
 random 0x3111 --sync --burst --seed 1
-random 0x3111 --sync --burst --ports --inhibit --seed 2
+random 0x3111 --sync --burst --ports --inhibit --seed 2 --ac 0x8610 0x8520
 random 0x2101 --sync --waits --irq --dma --seed 3
-random 0x3313 --sync --burst --inhibit --slow-enable --ports --waits --irq --dma --seed 4
+random 0x3313 --ac 0x8450 0x8514 --sync --burst --inhibit --slow-enable --ports --waits --irq --dma --seed 4
 random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --waits --irq --dma --seed 579
 random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --ports --inhibit --waits --irq --dma --seed 6
 program 0 --sync --seed 1
