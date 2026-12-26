@@ -73,13 +73,13 @@ def cas_for(part, clk_ps):
 
 
 def case(name, board, part, clk_ps, burst=1, open_row=1, out_regs=0, in_regs=0, expect='pass',
-         fault=0, fault_chip=0, override=None, ops=None, mutate=None, de25_phy=0):
+         fault=0, fault_chip=0, override=None, ops=None, mutate=None, de25_phy=0, window=None):
     # Rates are named by their period in picoseconds, so a datasheet minimum
     # period is reached exactly rather than through rounding.
     return dict(name=name, board=board, part=part, clk_ps=clk_ps, burst=burst,
                 open_row=open_row, out_regs=out_regs, in_regs=in_regs, expect=expect,
                 fault=fault, fault_chip=fault_chip, override=override or {}, ops=ops,
-                mutate=mutate, de25_phy=de25_phy)
+                mutate=mutate, de25_phy=de25_phy, window=window)
 
 
 def de25_models(path=MODEL_CLOCKS):
@@ -200,6 +200,20 @@ def cases(tier):
                         entry['clk_ps'], de25_phy=1, expect='mismatch', ops=2000,
                         override=de25_phy(entry),
                         mutate=(depth, depth.replace(' - 1;', ';'), 1, 'fes_sdram_de25.v')))
+    # The refresh window: owed refreshes start only while refresh_allow is
+    # high (a quarter of the time here), or once REFRESH_POSTPONE are owed,
+    # and the chip still sees its refresh rate. With the window never open
+    # every refresh is a postponed one. With the window's gate taken out of
+    # the controller, refreshes start outside it.
+    sdram = de25_models()['sdram']
+    windowed = de25_phy(sdram, BANK_LOW=0, REFRESH_WINDOW=1, REFRESH_POSTPONE=8)
+    for tag, window in (('quarter', (64, 16)), ('shut', (64, 0))):
+        out.append(case(f'de25-phy-refresh-window-{tag}', 'de25-board', 'de25-board', sdram['clk_ps'],
+                        de25_phy=1, override=windowed, window=window))
+    gate = '(owed != 0 && !q0_v && (REFRESH_WINDOW == 0 || refresh_allow));'
+    out.append(case('checker-refresh-window', 'de25-board', 'de25-board', sdram['clk_ps'],
+                    de25_phy=1, expect='outside', ops=4000, override=windowed, window=(64, 16),
+                    mutate=(gate, '(owed != 0 && !q0_v);', 1)))
     # Chip faults are seen as data errors.
     for fault in range(1, 10):
         if tier == 'smoke' and fault not in (2, 3):
@@ -296,6 +310,8 @@ def run(spec, verilator, parts, boards, output_root):
             f'+fault_chip={spec["fault_chip"]}']
     if spec['ops']:
         plus.append(f'+ops={spec["ops"]}')
+    if spec['window']:
+        plus += [f'+window_period={spec["window"][0]}', f'+window_len={spec["window"][1]}']
     executable = str(output / 'Vfes_sdram_bench')
     reset_text = ''
     if spec['de25_phy'] and spec['expect'] == 'pass':
