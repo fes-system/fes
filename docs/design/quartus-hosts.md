@@ -60,14 +60,19 @@ held.
   cannot both pass on the same free memory, and a job still waiting marks
   itself so that two waiters never reserve memory against each other. The
   time cap runs from the moment the slot is held, so it covers that wait. A
-  direct `run` that is still waiting after 3 minutes
+  direct `run` that is still waiting for a slot or for memory after 3 minutes
   (`--yield-after-minutes`, default 3) asks whether another local host is
-  ready. If one is, `run` releases the slot, starts nothing, and exits 76
-  with that host named; resubmit with `remote`. It does not move the job
-  itself. If no other local host is ready, it keeps waiting and keeps the
-  slot, so this waiter still starts when memory frees. `--stay` skips that
-  check. A `run` that `remote` starts also skips it, because `remote` sets
-  `--deadline-epoch` (a flag older heads already accept). Burst is never chosen unless
+  ready. If one is, `run` starts nothing, releases any slot it holds, and
+  exits 76 with that host named; resubmit with `remote`. It does not move
+  the job itself. If no other local host is ready, it keeps waiting, so this
+  waiter still starts when a slot or memory frees. `--stay` skips that
+  check. A `run` that `remote` starts yields the same way when that
+  checkout's `run --help` lists `--allow-yield`; `remote` feature-detects
+  that flag and does not pass it to an older head. `--deadline-epoch` still
+  keeps an older `run` waiting, because those heads already accept it and
+  reject unknown flags. `remote --host auto` catches exit 76, excludes the
+  host that yielded, and re-picks among the remaining ready local hosts.
+  Burst is never chosen unless
   it was asked for. A job ended by a relayed signal
   exits nonzero even when its command trapped the signal. Every outcome
   (finished, failed, capped, refused, other-host-ready, wrapper error) goes to
@@ -387,14 +392,19 @@ python3 scripts/quartus_jobs.py remote --edition lite --host auto \
     python3 scripts/build_fes_zx81_quartus.py --cache-root {cache} --package-output {run}/package
 ```
 
-`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
+`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`, `fes-hetzner`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
 so the probe contends for nothing. It chooses a local host with a free slot and the
-memory for one job, then the most free slots and memory. It chooses freely
+memory for one job. When `fes-hetzner` can admit the job it is chosen first,
+because it has much more RAM than Powerboat; otherwise the remaining ready
+hosts rank by the most free slots, then memory. It chooses freely
 for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. `pick` and `remote` stay on the local
+the memory for one job does not count. After `pick` chooses a host, `remote`
+writes a short-lived dispatch claim on that host so a second `remote --host
+auto` sees the slot and memory as taken until the job holds its real slot.
+The claim expires on its own if the dispatch dies first. `pick` and `remote` stay on the local
 hosts by default. With `--burst`, when neither local host is ready and
 `~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
 `pick` probes `fes-gcp-burst` and `remote` automatically wakes it via

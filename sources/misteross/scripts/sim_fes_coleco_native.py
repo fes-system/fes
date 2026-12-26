@@ -35,9 +35,8 @@ def main():
     board = [COLECO / "sim/board_models.v", COLECO / "rtl/top.v",
              COLECO / "rtl/coleco_application_gp.v", COLECO / "rtl/coleco_machine.sv"]
     board += [COMMON / "rtl" / name for name in ["fes_application_gp.v", "fes_sn76489.sv",
-               "fes_audio_i2s.v", "fes_audio_output.v", "fes_z80_ce.sv", "t80pa.v"]]
-    board += [COMMON / "rtl/tv80" / name for name in ["tv80_core.v", "tv80_alu.v", "tv80_mcode.v", "tv80_reg.v"]]
-    # Same inherited TV80 warning classes as sim-fes-coleco-board-build.
+               "fes_audio_i2s.v", "fes_audio_output.v", "fes_z80_ce.sv"]]
+    board += [COMMON / "rtl/z80" / f"fes_z80_{name}.sv" for name in ("alu", "engine", "bus", "nmos")]
     # Keep warnings fatal for the real VDP/native test above.
     board_flags = ["-Wno-BLKSEQ", "-Wno-SYNCASYNCNET", "-Wno-DECLFILENAME"]
     # Lint the unchanged default branch as well as both optional prototypes.
@@ -57,7 +56,7 @@ def main():
             "cores/fes-menu/rtl/fes_menu_reader.v", "cores/fes-common/rtl/fes_hps_ddr.v",
             "cores/fes-common/rtl/fes_hps_ddr_guard.v", "cores/fes-menu/sim/ddr_model.v")]
         subprocess.run([args.verilator, *lint_config(args.verilator), "--lint-only", "--top-module", "top", *flags, *board_flags,
-                        "-Wno-PINCONNECTEMPTY", "-DTV80_REFRESH=1", *selected,
+                        "-Wno-PINCONNECTEMPTY", *selected,
                         "-I" + str(COLECO / "rtl"),
                         *map(str, native + board + socket + plane + [COMMON / "rtl/coleco_video_720p.v"])],
                        cwd=ROOT, check=True)

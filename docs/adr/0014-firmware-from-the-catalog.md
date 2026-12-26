@@ -10,8 +10,8 @@ Kit software ships the free firmware and disks FES may redistribute (Amstrad's S
 
 ## Decision
 
-- Catalog v2 gains an optional `firmware` list. Each entry is one object in the bundled-firmware format: a core's named ROM (`kind = "firmware"`, with `rom_id`) or a disk for a core (`kind = "disk"`). Its blob is a plain tar of the object's directory (`manifest.json`, the image and any licence text), so a kit unpacks it into the same layout a bundle ships and reads it with the same checks. The entry repeats the id, kind, name, version, `core_id`, `rom_id` and licence for display; a kit refuses an archive whose manifest disagrees.
-- An entry names its core; a core does not list its firmware. One image per core and ROM, and one disk per core, as in a bundle.
+- Catalog v2 gains an optional `firmware` list. Each entry is one object in the bundled-firmware format: a core's named ROM (`kind = "firmware"`, with `rom_id`), a disk for a core (`kind = "disk"`), or a General MIDI SoundFont for a core (`kind = "soundfont"`). Its blob is a plain tar of the object's directory (`manifest.json`, the image and any licence text), so a kit unpacks it into the same layout a bundle ships and reads it with the same checks. The entry repeats the id, kind, name, version, `core_id`, `rom_id` and licence for display; a kit refuses an archive whose manifest disagrees.
+- An entry names its core; a core does not list its firmware. One image per core and ROM, one disk per core, and one SoundFont per core, as in a bundle.
 - The index writes `firmware` only when it is not empty, so channels publish as before until entries exist.
 - Kits install a core's catalog firmware with the core and keep it in their own store on the data partition. Bundled objects stay in kit software until kits on every channel read the catalog's, then go (first-run plan stage 4).
 - Free system files people bring themselves stay their own media; catalog firmware is only a default.

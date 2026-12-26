@@ -726,7 +726,7 @@ module coleco_vdp (
                 vdp_reg[init_index] <= 8'h00;
         end else begin
             // One side effect per held CPU IN, with a stable pre-side-effect
-            // return byte until RD/IORQ deasserts (TV80 samples it later).
+            // return byte until RD/IORQ deasserts (the Z80 samples it later).
             if (!read_active)
                 read_seen <= 1'b0;
             else if (bus_read) begin

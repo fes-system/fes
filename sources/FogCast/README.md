@@ -659,11 +659,14 @@ unchanged. The input helper releases its lock before command dispatch.
 
 ### PC386 MPU-401 General MIDI
 
-`pc386` launches support optional General MIDI synthesis via TinySoundFont
-using user-supplied `.sf2` SoundFonts stored on the `FESDATA3` data partition
+`pc386` launches support General MIDI synthesis via TinySoundFont using `.sf2`
+SoundFonts stored on the `FESDATA3` data partition
 (`/media/fat/fogcast/soundfonts`, bound via `appliancedata.DefaultBindNames`).
-Configure `[midi]` (`soundfont`, `enabled`, default `true`) in `fogcast.toml`,
-or toggle **PC MIDI synth** in tenfoot Settings (`GET`/`PUT /api/v1/settings/midi`).
+When `[midi].soundfont` is empty, FogCast stages the bundled/catalog free
+`TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main) automatically before
+launch. Configure `[midi]` (`soundfont`, `enabled`, default `true`) in
+`fogcast.toml` to override with a user-supplied `.sf2`, or toggle
+**PC MIDI synth** in tenfoot Settings (`GET`/`PUT /api/v1/settings/midi`).
 See [PC386 MPU-401 General MIDI synthesizer](docs/ARCHITECTURE.md#pc386-mpu-401-general-midi-synthesizer)
 for staging, auto-discovery (`default.sf2`), silent fallback, and admission
 behavior. This software path is unit-tested; exact-head DE10/DE25 HIL tracks

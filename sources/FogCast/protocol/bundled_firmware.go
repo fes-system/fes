@@ -59,10 +59,31 @@ type BundledDisk struct {
 	Catalog bool `json:"catalog,omitempty"`
 }
 
+// BundledSoundFont is one General MIDI SoundFont (.sf2) the host ships beside
+// FES for CoreID (such as TimGM6mb for fes.pc386). MediaID is the file's
+// SHA-256 and its core-media identity.
+type BundledSoundFont struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Version     string            `json:"version"`
+	CoreID      string            `json:"core_id"`
+	Size        int64             `json:"size"`
+	MediaID     string            `json:"media_id"`
+	Licence     string            `json:"licence"`
+	LicenceName string            `json:"licence_name"`
+	LicenceText string            `json:"licence_text,omitempty"`
+	Notice      string            `json:"notice"`
+	Origins     []BundledLocation `json:"origins"`
+	Sources     []BundledLocation `json:"sources,omitempty"`
+	// Catalog says the host installed this SoundFont from the catalog.
+	Catalog bool `json:"catalog,omitempty"`
+}
+
 // BundledFirmwareList is GET /api/v1/library/firmware/bundled. A host with
 // no bundled firmware returns an empty list; an older host has no route, and
-// a host older than bundled disks leaves Disks out.
+// a host older than bundled disks or SoundFonts leaves those fields out.
 type BundledFirmwareList struct {
-	Firmware []BundledFirmware `json:"firmware"`
-	Disks    []BundledDisk     `json:"disks,omitempty"`
+	Firmware   []BundledFirmware  `json:"firmware"`
+	Disks      []BundledDisk      `json:"disks,omitempty"`
+	SoundFonts []BundledSoundFont `json:"soundfonts,omitempty"`
 }

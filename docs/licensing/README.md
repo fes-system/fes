@@ -35,10 +35,6 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | Path | Component | Licence | Upstream | Used by |
 | --- | --- | --- | --- | --- |
 | `sources/misteross/cores/fes-common/sim/m68000/vendor/singlesteptests` | SingleStepTests 68000 vectors (simulation-only test data) | MIT | [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) `64b25311` | 68000 tests; not in any package |
-| `sources/misteross/cores/fes-common/rtl/tv80` | TV80 Z80 (Guy Hutchison, after Daniel Wallner's T80) | MIT-style | OpenCores tv80 | Coleco, SMS |
-| `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
-| `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |
-| `sources/misteross/cores/fes-zx81/rtl/t80` | T80 VHDL (Daniel Wallner, Sorgelig) | BSD-style; synthesized forms must reproduce the notice | MiSTer-devel/ZX81_MiSTer `9b24af6d` | retained, not compiled by any producer |
 | `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386, PC286 speaker simulation |
 | `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
 | `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
@@ -94,11 +90,11 @@ package that is compliant.
    text is available through its pinned link to fit the runtime's 16 KiB
    notice limit. DE25 Atari ST (`fes.atari-st`) and DE25 C64 (`fes.c64`)
    manifests also carry their `[source]` licence notices, pinned GPL licence
-   and provenance links, exact-commit source archive URLs, and (for C64) the
-   verbatim `verilog-6502` permission notice. The remaining DE25 and DE10
+   and provenance links and exact-commit source archive URLs.
+   The remaining DE25 and DE10
    `.fcore` producers containing GPL or LGPL RTL still need their licence texts
-   and exact-commit corresponding-source notices. The TV80 and T80pa permission
-   notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
+   and exact-commit corresponding-source notices.
+   Proposed fix: generate `NOTICE` and
    `SOURCE.md` into every package from the rows above, as
    `image/scripts/ramtest-notices.py` does for RAM Tester.
 2. **Source URLs point at `DeanoC/fes`.** `image/licenses/fes.ramtest/SOURCE.md`

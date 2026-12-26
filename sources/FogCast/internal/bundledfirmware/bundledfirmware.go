@@ -32,16 +32,26 @@ const (
 	KindFirmware = "firmware"
 	// KindDisk is a disk image for a core: the PC/XT's FreeDOS boot disk.
 	KindDisk = "disk"
+	// KindSoundFont is a General MIDI SoundFont (.sf2) bank for a core.
+	KindSoundFont = "soundfont"
 )
 
 // ManifestName is the manifest file in each firmware directory.
 const ManifestName = "manifest.json"
 
 const (
-	maxManifestBytes = 64 << 10
-	maxImageBytes    = 1 << 20
-	maxLicenceBytes  = 64 << 10
+	maxManifestBytes  = 64 << 10
+	maxImageBytes     = 1 << 20
+	maxSoundFontBytes = 16 << 20
+	maxLicenceBytes   = 64 << 10
 )
+
+func maxImageBytesForKind(kind string) int64 {
+	if kind == KindSoundFont {
+		return maxSoundFontBytes
+	}
+	return maxImageBytes
+}
 
 var (
 	idRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
@@ -120,8 +130,11 @@ func Load(dir string) ([]Firmware, []error) {
 		key := [3]string{fw.Kind, fw.CoreID, fw.ROMID}
 		if first, ok := seen[key]; ok {
 			what := fw.CoreID + " " + fw.ROMID
-			if fw.Kind == KindDisk {
+			switch fw.Kind {
+			case KindDisk:
 				what = "a disk for " + fw.CoreID
+			case KindSoundFont:
+				what = "a soundfont for " + fw.CoreID
 			}
 			problems = append(problems, fmt.Errorf("bundled firmware %s: %s is already bundled by %s", name, what, first))
 			continue
@@ -152,7 +165,7 @@ func loadOne(dir, name string) (Firmware, error) {
 	if err := m.Validate(); err != nil {
 		return Firmware{}, err
 	}
-	image, err := readRegular(filepath.Join(dir, m.File), maxImageBytes)
+	image, err := readRegular(filepath.Join(dir, m.File), maxImageBytesForKind(m.Kind))
 	if err != nil {
 		return Firmware{}, err
 	}
@@ -161,6 +174,9 @@ func loadOne(dir, name string) (Firmware, error) {
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(image)) != m.SHA256 {
 		return Firmware{}, fmt.Errorf("%s failed its SHA-256 check", m.File)
+	}
+	if m.Kind == KindSoundFont && (len(image) < 12 || !bytes.Equal(image[:4], []byte("RIFF")) || !bytes.Equal(image[8:12], []byte("sfbk"))) {
+		return Firmware{}, errors.New("soundfont must be a valid RIFF sfbk file")
 	}
 	fw := Firmware{Manifest: m, Image: image}
 	if m.LicenceFile != "" {
@@ -195,10 +211,12 @@ func (m Manifest) Validate() error {
 	switch {
 	case m.Format != Format:
 		return fmt.Errorf("manifest format %d is not %d", m.Format, Format)
-	case m.Kind != KindFirmware && m.Kind != KindDisk:
-		return fmt.Errorf("manifest kind %q is not firmware or disk", m.Kind)
+	case m.Kind != KindFirmware && m.Kind != KindDisk && m.Kind != KindSoundFont:
+		return fmt.Errorf("manifest kind %q is not firmware, disk, or soundfont", m.Kind)
 	case m.Kind == KindDisk && m.ROMID != "":
 		return errors.New("a disk names no rom_id")
+	case m.Kind == KindSoundFont && m.ROMID != "":
+		return errors.New("a soundfont names no rom_id")
 	case len(m.Origins) == 0:
 		return errors.New("manifest is missing origins")
 	case !idRE.MatchString(m.ID):
@@ -207,7 +225,7 @@ func (m Manifest) Validate() error {
 		return fmt.Errorf("image file %q is invalid", m.File)
 	case m.LicenceFile != "" && (!fileRE.MatchString(m.LicenceFile) || m.LicenceFile == ManifestName || m.LicenceFile == m.File):
 		return fmt.Errorf("licence file %q is invalid", m.LicenceFile)
-	case m.Size < 1 || m.Size > maxImageBytes:
+	case m.Size < 1 || m.Size > maxImageBytesForKind(m.Kind):
 		return fmt.Errorf("image size %d is out of range", m.Size)
 	case !digestRE.MatchString(m.SHA256):
 		return errors.New("image sha256 is invalid")
