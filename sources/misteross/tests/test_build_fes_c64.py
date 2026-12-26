@@ -398,6 +398,7 @@ class C64YosysM10kTests(unittest.TestCase):
             "log ---ASYNC---; "
             "select -list t:MISTRAL_M10K r:CFG_ASYNC_READ=1 %i; "
             "select -list t:MISTRAL_M10K_TDP r:CFG_ASYNC_READ=1 %i; "
+            "log ---SDP_NAMES---; select -list t:MISTRAL_M10K; "
             "log ---LANES---; select -list t:MISTRAL_M10K t:MISTRAL_M10K_TDP %u r:CFG_ASYNC_READ=0 %i; "
             "log ---END---"
         )
@@ -423,16 +424,18 @@ class C64YosysM10kTests(unittest.TestCase):
         async_cells = [line for line in sections["ASYNC"] if line.startswith("top/")]
         lanes = sorted(line.removeprefix("top/") for line in sections["LANES"] if line.startswith("top/"))
         self.assertEqual(async_cells, [])
-        # The default SID audio stage keeps its tables in logic; the opt-in
-        # reSID chain's VCR/cutoff/summer ROM lanes are not in the package.
-        # Plane FIFO banks may change shape with the memory mapper. Keep the
-        # firmware/frame-store contract exact and require a synchronous FIFO.
-        fifo = [name for name in lanes if name.startswith("display.scanout.reader.fifo")]
+        # The mapper can leave CFG_ASYNC_READ at the primitive default
+        # (zero) on inferred FIFO banks. The ASYNC check covers all banks,
+        # whereas LANES lists only cells with an explicit zero parameter.
+        fifo = [line.removeprefix("top/") for line in sections["SDP_NAMES"]
+                if line.startswith("top/display.scanout.reader.fifo")]
         self.assertTrue(fifo, "session display FIFO did not map to synchronous M10K")
         machine_lanes = [name for name in lanes if name not in fifo]
         self.assertEqual(objects("TDP"), "240 objects.")
         self.assertEqual(machine_lanes, sorted(
             [f"machine.rom.lane{index}" for index in range(36)] +
+            [f"machine.sid.filtered_audio.mos8580.tables.lane[{lane}].block_rom[{bank}].rom"
+             for lane in range(2) for bank in range(18)] +
             [f"machine.vic.frame_store.pages[{page}].banks[{bank}].ram"
              for page in range(3) for bank in range(51)]))
 
