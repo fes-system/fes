@@ -66,6 +66,12 @@ PLL and SDRAM phases from the machine's spec. Its producer is
 `producers/build_pcxt_package.py`; GLaBIOS's window and the CGA font are
 uploaded at launch.
 
+The [CD-i 490](cdi/README.md) is the FES CD-i with its Digital Video board on
+the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
+`producers/build_cdi_package.py`; the 490's ROMs are uploaded at launch, and
+its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
+HPS window. It has no recipe in the release catalog.
+
 DE25-only menu and ZX81 adaptations live under `shared-rtl/`; the DE10 core
 sources remain byte-identical to `origin/main`. The three HDMI board shells
 register D/DE/HS/VS at the pixel clock and constrain the ADV7513's documented

@@ -488,3 +488,31 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 		}
 	}
 }
+
+// An uploaded source may reach the upload endpoint's 1 MiB, past a linker's
+// 256 KiB (the CD-i 490's 640 KiB image): the client's own identity check,
+// which holds no sealed interfaces, must not refuse it before the request.
+func TestFirmwareUploadClientSendsASourcePastTheLinkerBound(t *testing.T) {
+	small, link := de25SpectrumResponse(t, true)
+	link.SourceSize = 655360
+	line := strings.ReplaceAll(small, `"source_size":16384`, `"source_size":655360`)
+	if line == small {
+		t.Fatal("fixture edit did not apply")
+	}
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil || active.ActivePackage == nil || *active.ActivePackage.ROMLink != link {
+		t.Fatalf("640 KiB firmware status refused: %v", err)
+	}
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	response, err := NewClient(fixture.path).LoadFirmwareCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", "/tmp/firmware.rom", link, nil, "")
+	if err != nil || response.ActivePackage == nil || *response.ActivePackage.ROMLink != link {
+		t.Fatalf("640 KiB firmware launch refused: %+v %v", response, err)
+	}
+	fixture.wait(t)
+	// No upload passes 1 MiB.
+	link.SourceSize = corepackage.MaxUploadROMSize + 1024
+	over := newSequenceSocketFixture(t, []string{line + "\n"})
+	if _, err := NewClient(over.path).LoadFirmwareCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "", "/tmp/firmware.rom", link, nil, ""); err == nil {
+		t.Fatal("an upload over 1 MiB was sent")
+	}
+}
