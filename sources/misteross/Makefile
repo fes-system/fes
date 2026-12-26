@@ -102,6 +102,7 @@ help:
 		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
+		"  sim-fes-m68020  Test the shared 68EC020" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
@@ -264,6 +265,11 @@ sim-fes-ramtest:
 sim-fes-m68000:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68000 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68000"
+
+.PHONY: sim-fes-m68020
+sim-fes-m68020:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68020 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68020"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
