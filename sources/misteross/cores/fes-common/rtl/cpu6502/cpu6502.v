@@ -18,7 +18,8 @@ module cpu6502 #(
         NEW_WRITE=14, BRANCH=15, BRANCH_FIX=16, JMP_HI=18,
         PUSH=19, PULL_DUMMY=20, PULL=21, RETURN_LO=22, RETURN_HI=23,
         RTS_DUMMY=24, JSR_DUMMY=25, SAVE_HI=26, SAVE_LO=27,
-        JSR_HI=28, SAVE_P=29, VECTOR_LO=30, ZP_INDEX=31, JAM=32;
+        JSR_HI=28, SAVE_P=29, VECTOR_LO=30, ZP_INDEX=31, JAM=32,
+        JAM_START=33, JAM_LO=34, JAM_REPEAT=35;
     reg [5:0] state, next_state;
     reg [7:0] A, S, X, Y;
 `ifdef FES_SIMULATION
@@ -48,15 +49,33 @@ module cpu6502 #(
     // Group 11 combines a memory modification with a group 01 ALU op.
     wire [2:0] family = op[7:5];
     wire [2:0] mode = op[4:2];
+    // AHX, TAS, SHY and SHX gate the register byte with the original
+    // high byte plus one. On page carry the data also drives A15..8.
+    wire masked_store = op == 8'h93 || op == 8'h9b || op == 8'h9c ||
+                        op == 8'h9e || op == 8'h9f;
+    wire [7:0] masked_source = op == 8'h9c ? Y : op == 8'h9e ? X : A & X;
+    wire [7:0] masked_byte = masked_source & (DI + 8'd1);
+    reg [7:0] masked_latch;
     wire store = family == 4 && (op[1:0] != 0 || op == 8'h84 ||
-                                 op == 8'h8c || op == 8'h94);
+                                 op == 8'h8c || op == 8'h94 || op == 8'h9c);
     wire rmw = op[1] && family != 4 && family != 5;
     wire use_y = (mode == 6) || (op[1] && (family == 4 || family == 5));
     wire [7:0] index_byte = use_y ? Y : X;
     wire [8:0] indexed = {1'b0,low} + {1'b0,(state == INDIRECT ? Y : index_byte)};
     wire [15:0] effective = {DI + {7'd0,indexed[8]},indexed[7:0]};
-    wire [7:0] store_data = op[1:0] == 3 ? A & X :
+    wire [7:0] store_data = masked_store ? masked_latch :
+                            op[1:0] == 3 ? A & X :
                             op[1] ? X : op[0] ? A : Y;
+    // ARR sets N/Z/V from the rotated byte before decimal correction.
+    wire [7:0] and_byte = A & DI;
+    wire [7:0] rotated = {C,and_byte[7:1]};
+    wire adjust_low = and_byte[3:0] >= 5;
+    wire adjust_high = and_byte[7:4] >= 5;
+    wire [7:0] decimal_arr = {rotated[7:4] + (adjust_high ? 4'd6 : 4'd0),
+                              rotated[3:0] + (adjust_low ? 4'd6 : 4'd0)};
+    // ANE and LXA use the deterministic mask of the NMOS reference set.
+    wire [7:0] unstable_immediate = (A | 8'hee) & DI;
+
     wire [3:0] branch_flags = {N,V,C,Z};
     wire branch_taken = branch_flags[3-op[7:6]] == op[5];
 
@@ -116,7 +135,7 @@ module cpu6502 #(
                 else if (DI == 8'h28 || DI == 8'h68 || DI == 8'h40 || DI == 8'h60)
                     next_state = PULL_DUMMY;
                 else if (DI == 8'h20) begin next_pc = increment; next_state = JSR_DUMMY; end
-                else if (DI[3:0] == 2 && (!DI[7] || DI[4])) next_state = JAM;
+                else if (DI[3:0] == 2 && (!DI[7] || DI[4])) next_state = JAM_START;
                 else if (DI[3:0] == 8 || DI[3:0] == 10) next_state = FETCH;
                 else begin
                     next_pc = increment;
@@ -146,7 +165,8 @@ module cpu6502 #(
                 end else if (mode == 3 || mode == 0) access_memory({DI,low});
                 else begin
                     AB = {DI,indexed[7:0]};
-                    next_address = effective;
+                    next_address = masked_store && indexed[8] ?
+                                   {masked_byte,indexed[7:0]} : effective;
                     next_state = (indexed[8] || store || rmw) ? INDEX_FIX : EXEC;
                 end
             end
@@ -185,7 +205,10 @@ module cpu6502 #(
             JSR_HI: next_state = TARGET;
             SAVE_P: begin AB = stack; DO = status; WE = 1; next_state = VECTOR_LO; end
             VECTOR_LO: begin AB = address; next_address = address + 1'b1; next_state = VECTOR_HI; end
-            default: next_state = JAM;
+            JAM_START: begin AB = 16'hffff; next_state = JAM_LO; end
+            JAM_LO: begin AB = 16'hfffe; next_state = JAM_REPEAT; end
+            JAM_REPEAT: begin AB = 16'hfffe; next_state = JAM; end
+            default: begin AB = 16'hffff; next_state = JAM; end
         endcase
     end
 
@@ -280,14 +303,18 @@ module cpu6502 #(
                     PULL_DUMMY: S <= S + 8'd1;
                     PULL: if (op == 8'h40 || op == 8'h60) S <= S + 8'd1;
                     RETURN_LO: begin restore_status(DI); S <= S + 8'd1; end
+                    ABS_HI, INDIRECT: begin
+                        if (masked_store) masked_latch <= masked_byte;
+                        if (op == 8'h9b) S <= A & X;
+                    end
                     OLD_WRITE: begin
                         modified <= changed;
                         if (family < 4) C <= family[1] ? DI[0] : DI[7];
                     end
                     EXEC, NEW_WRITE: begin
                         if (state == NEW_WRITE && !op[0]) flags(modified);
-                        else if (op[0] && op != 8'hcb && op != 8'h0b &&
-                                 op != 8'h2b && op != 8'h4b) begin
+                        else if (op[0] && (op[4:0] != 5'h0b || op == 8'heb) &&
+                                 op != 8'hbb) begin
                             case (family)
                                 0: load_reg(0,A | operand);
                                 1: load_reg(0,A & operand);
@@ -311,6 +338,15 @@ module cpu6502 #(
                             8'ha2,8'ha6,8'hae,8'hb6,8'hbe: load_reg(2,DI);
                             8'hc0,8'hc4,8'hcc: compare(Y,DI);
                             8'he0,8'he4,8'hec: compare(X,DI);
+                            8'h6b: begin
+                                A <= D ? decimal_arr : rotated;
+                                flags(rotated);
+                                V <= rotated[6] ^ rotated[5];
+                                C <= D ? adjust_high : rotated[6];
+                            end
+                            8'h8b: load_reg(0,unstable_immediate & X);
+                            8'hab: begin load_reg(0,unstable_immediate); X <= unstable_immediate; end
+                            8'hbb: begin load_reg(0,S & DI); X <= S & DI; S <= S & DI; end
                             8'hcb: begin load_reg(2,(A & X)-DI); C <= (A & X) >= DI; end
                             8'h0b,8'h2b: begin load_reg(0,A & DI); C <= A[7] & DI[7]; end
                             8'h4b: begin load_reg(0,(A & DI)>>1); C <= A[0] & DI[0]; end

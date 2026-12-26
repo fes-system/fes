@@ -13,8 +13,29 @@ This is a machine reset, without the physical chip's dummy reset bus cycles.
 
 From `sources/misteross`, run `make sim-fes-6502` for all binary and valid
 packed-decimal ADC/SBC input pairs, both carry inputs and N/V/Z/C.
-The C64 CPU simulation group includes this test. Invalid BCD digits and
-unstable undocumented instructions are outside its coverage.
+The same target checks 23 short undocumented opcode traces without external
+fixtures. The C64 CPU simulation group includes both checks.
+
+For the full bus and register comparison, use the `6502/v1` directory from
+[SingleStepTests/65x02 at 2f6980a](https://github.com/SingleStepTests/65x02/tree/2f6980a2d95757486c7bee24355c360e40e2a224/6502/v1).
+The runner checks the SHA-256 digest of the 256 files in opcode order.
+
+```sh
+make sim-fes-6502-vectors VECTORS_6502_DIR=/path/to/65x02/6502/v1
+```
+
+Each opcode has 10,000 independent initial states. The bench supplies
+the reference read data, compares each enabled address, direction and
+write byte, then checks the next fetch address, S, A, X, Y and N/V/D/I/Z/C.
+For JAM it checks the observed bus sequence and stopped state. Single-step
+cases do not cover interrupt arrival phases or stalls. The machine and
+interrupt tests below exercise those paths.
+
+ARR sets N/Z/V from the uncorrected rotate. LAS loads A, X and S together.
+AHX, TAS, SHX and SHY use the unindexed high byte plus one as a mask and
+drive the masked value onto the high address byte on page carry. ANE and
+immediate LAX use the corpus's `$EE` model. These unstable instructions
+can vary on physical parts.
 
 For the independent [Klaus Dormann functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests),
 supply the repository's `bin_files/6502_functional_test.bin` locally and run

@@ -785,6 +785,8 @@ def fpga_cores(path):
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
         return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/cpu6502_arithmetic_tb.cpp',
+                                'cores/fes-common/sim/cpu6502_vectors.py',
+                                'cores/fes-common/sim/cpu6502_vectors_tb.cpp',
                                 'cores/fes-common/sim/cpu6502_functional_tb.cpp'):
         return ('c64',), 'shared 6502 testbenches in the C64 CPU group'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',

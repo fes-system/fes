@@ -751,6 +751,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'apple2', 'c64'},
             'cores/fes-common/sim/cpu6502_arithmetic_tb.cpp': {'c64'},
+            'cores/fes-common/sim/cpu6502_vectors.py': {'c64'},
+            'cores/fes-common/sim/cpu6502_vectors_tb.cpp': {'c64'},
             'cores/fes-common/sim/cpu6502_functional_tb.cpp': {'c64'},
             'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'scripts/apple2_slots.py': {'apple2'},

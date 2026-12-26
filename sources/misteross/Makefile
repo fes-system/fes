@@ -101,7 +101,7 @@ help:
 		"  sim-fes-coleco-native  Test actual registered Coleco VDP native pixels and inline board path" \
 		"  sim-fes-coleco-session  Test the Coleco mailbox, native part raster and live DDR session display" \
 		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
-		"  sim-fes-6502  Check shared NMOS 6502 binary and decimal arithmetic" \
+		"  sim-fes-6502  Check shared NMOS arithmetic and undocumented bus cycles" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
@@ -243,7 +243,7 @@ FES_SHARED_MAKE_ENV = $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),MAKEFL
 # ROM generation) can write output; the recipe guard above also covers an
 # indirect invocation through a future aggregate target.
 ifneq ($(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),)
-_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-riscv sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
+_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-riscv sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
 ifneq ($(strip $(_SHARED_LEGACY_SIM_GOALS)),)
 $(error misteross: shared toolchain cache is unsupported for Make simulation targets; unset FES_TOOLCHAIN_CACHE_ROOT for the local simulation lane)
 endif
@@ -1590,8 +1590,17 @@ sim-fes-c64-nmi:
 		"$(CURDIR)/cores/fes-c64/sim/nmi_tb.cpp"
 	@build/sim/fes-c64-nmi/Vcpu6502
 
-.PHONY: sim-fes-6502 sim-fes-6502-functional
-sim-fes-6502:
+.PHONY: sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors
+sim-fes-6502-vectors:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-6502-vectors
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --public-flat-rw --top-module cpu6502 \
+		--Mdir build/sim/fes-6502-vectors cores/fes-common/rtl/cpu6502/cpu6502.v \
+		cores/fes-common/rtl/cpu6502/cpu6502_alu.v "$(CURDIR)/cores/fes-common/sim/cpu6502_vectors_tb.cpp"
+	$(PYTHON) cores/fes-common/sim/cpu6502_vectors.py build/sim/fes-6502-vectors/Vcpu6502 \
+		$(if $(VECTORS_6502_DIR),--directory "$(VECTORS_6502_DIR)")
+
+sim-fes-6502: sim-fes-6502-vectors
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-6502
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module cpu6502_alu \
