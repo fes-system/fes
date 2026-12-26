@@ -99,7 +99,15 @@ FES launches depends on the existing machine record save and restore path.
   42h, 43h and 48h support extension discovery, reads, writes and parameters.
   Transfers use conventional segment addresses and up to 127 sectors.
 * INT 16h handles US keyboard input, a BIOS key queue, enhanced reads and
-  typematic programming. INT 15h C2xx supports a three-byte PS/2 mouse,
+  typematic programming. `keyboard_irq` skips only auxiliary (PS/2 mouse)
+  bytes (`0x64` bit 5) rather than requiring `OBF=1`, so DOS games that hook
+  INT 09h, read port `0x60` and chain to the BIOS handler still populate
+  INT 16h from the latched 8042 output byte. `init_keyboard` keeps IRQ1
+  masked in the 8042 command byte across `AAh`/`55h` and `F4h`/`FAh`, and
+  BIOS polling paths (`init_keyboard`, `INT 16h AH=03h`, `INT 15h C2xx`)
+  clear any already-consumed pending `IRQ1` via master 8259 poll (`0Eh`)
+  and specific EOI (`61h`) so stale `60h` bytes are not decoded once `IF`
+  resumes. INT 15h C2xx supports a three-byte PS/2 mouse,
   reset, ID, sample rate, resolution, scaling, status, callback installation
   and enable/disable. IRQ12 and the detected drive's IRQ14 are unmasked
   for protected-mode drivers. INT 1Ah handles

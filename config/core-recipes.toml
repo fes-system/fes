@@ -1113,7 +1113,7 @@ toolchain = "quartus"
 front_end = "yosys"
 producer_script = "cores/fes-pc386/tools/build_pc386_product.py"
 producer_module = "cores.fes_pc386.tools.build_pc386_product"
-producer_arguments = ["--with-lockstep", "--seed", "1"]
+producer_arguments = ["--with-lockstep", "--seed", "4"]
 authenticate = "authenticate_product_tools"
 lock_path = "cores/fes-pc386/quartus.lock"
 selection_filename = "fes-pc386.package-selection.toml"
@@ -1127,7 +1127,7 @@ hil_kits = ["DE10"]
 version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
 edition = "lite"
 device_family = "cyclonev"
-seeds = [1]
+seeds = [4]
 threads = 2
 
 
