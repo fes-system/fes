@@ -158,10 +158,11 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 	fillRectI(dev, bar, navy)
 	bar = bar.Inset(px(14))
 	name := bar
-	name.Max.X = name.Min.X + px(238)
+	// Reserve the full model width, including "ZX SPECTRUM 128K/+2".
+	name.Max.X = name.Min.X + px(350)
 	text(name, title, 25, letters, -1)
 	message := bar
-	message.Min.X += px(250)
+	message.Min.X = name.Max.X + px(12)
 	if k.Status == "" {
 		right := bar
 		right.Min.X = right.Max.X - px(475)
