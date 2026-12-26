@@ -41,6 +41,13 @@ class BuildLogTest(unittest.TestCase):
             return nightly.build_package("1" * 40, nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
                                          60, {"tree": root / "tree"})
 
+    def test_local_prepare_uses_private_packages_and_shared_tools(self):
+        with patch.dict(os.environ, FES_CACHE_ROOT="/shared", FES_ARTIFACT_CACHE_ROOT="/pr/archives"):
+            self.build("import os\n"
+                       "assert os.environ['FES_CACHE_ROOT'] == '/shared'\n"
+                       "assert pathlib.Path(os.environ['FES_ARTIFACT_CACHE_ROOT']) == out.parent / 'core-packages'\n"
+                       "(out / 'prepared.json').write_text('{}')\n")
+
     def test_output_goes_to_the_log_and_not_the_job(self):
         result = self.build("print('route ok', sys.argv[1:6])\n"
                             "(out / 'prepared.json').write_text(json.dumps({'core_id': 'fes.pong'}))\n")
@@ -84,7 +91,7 @@ class RemoteBuildTest(unittest.TestCase):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
         self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
-        # The toolchains quartus_jobs authenticated, and no cache shared with pull requests.
+        # Keep the authenticated toolchain and downloads shared.
         run = "/data/projects/fes-quartus/runs/one"
         shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
                                          + 'echo "$FES_CORE_TOOLCHAIN_ROOT $FES_CACHE_ROOT"'], text=True,
@@ -92,6 +99,25 @@ class RemoteBuildTest(unittest.TestCase):
                                                  FES_CACHE_ROOT="/shared"))
         self.assertEqual(shown.split(), ["/tools", "/data/projects/fes-quartus/nightly-cache"])
         self.assertNotIn("FES_DISTRIBUTION", script)
+
+    def test_pcp5_cannot_reuse_a_pull_requests_packages_on_the_same_host(self):
+        _, script = self.command("fes.pcp5")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shared = root / "nightly-cache/core-packages"
+            shared.mkdir(parents=True)
+            (shared / "pr-package").touch()
+            env = dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                       FES_ARTIFACT_CACHE_ROOT=str(shared))
+            for job in ("first", "retry"):
+                run = root / "runs" / job
+                run.mkdir(parents=True)
+                preamble = script.replace("{run}", str(run)).split("cd ../..")[0]
+                cache = subprocess.check_output(["bash", "-c", preamble + 'echo "$FES_ARTIFACT_CACHE_ROOT"'],
+                                                text=True, env=env)
+                self.assertEqual(Path(cache.strip()), run / "core-packages")
+                (run / "core-packages").mkdir()
+            self.assertTrue((shared / "pr-package").exists())
 
     def test_a_yosys_front_end_needs_a_host_with_that_toolchain(self):
         options, _ = self.command("fes.pc386")
@@ -262,6 +288,37 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(self.requests(), [])
         cells = nightly.read(self.store / "state.json")["cells"]
         self.assertTrue(all("outside the nightly main" in c["pending"]["error"] for c in cells.values()))
+
+    def test_rejected_package_does_not_poison_a_retry_of_the_same_main(self):
+        self.manifest = dict(COMPATIBLE, build={"revision": "9" * 40})
+        self.patch(nightly, "is_ancestor", return_value=False)
+        self.run_batch()
+        self.assertFalse(self.requests())
+        self.assertEqual(list((self.store / "candidates").iterdir()), [])
+        before = len(self.built)
+        self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
+        self.run_batch()
+        self.assertGreater(len(self.built), before)
+        self.assertTrue(self.requests())
+
+    def test_retry_ignores_legacy_pr_candidate_but_keeps_its_evidence(self):
+        recipe = nightly.recipes.recipe_for("fes.pong")
+        folder = self.store / "candidates"
+        folder.mkdir(exist_ok=True)
+        old = nightly.candidate_path(self.store, recipe, nightly.build_identity(self.sha, recipe), None)
+        self.prepare(recipe.core_id, old, recipe.board)
+        original = (old / "core.fcore").read_bytes()
+        outside = dict(COMPATIBLE, build={"revision": "9" * 40})
+        nightly.package_manifest.side_effect = lambda path: outside if path == old else COMPATIBLE
+        self.patch(nightly, "is_ancestor", return_value=False)
+        self.built.clear()
+        self.run_batch()
+        self.assertIn((self.sha, recipe.core_id), self.built)
+        self.assertTrue(any(r["core"] == recipe.core_id for _, r in self.requests()))
+        self.assertEqual((old / "core.fcore").read_bytes(), original)
+        self.built.clear()
+        self.run_batch()
+        self.assertEqual(self.built, [])
 
     def test_package_built_at_the_nightly_main_names_no_separate_revision(self):
         self.manifest = dict(COMPATIBLE, build={"revision": self.sha})

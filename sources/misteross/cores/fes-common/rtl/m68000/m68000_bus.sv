@@ -12,10 +12,13 @@ module m68000_bus (
     input  logic        en_p,
     input  logic        en_n,
 
-    // current step
+    // current step; what starts it, then what is only needed later (_q, one clk
+    // after the start of the step)
     input  logic        s_bus,          // needs the bus
-    input  logic        s_write,
     input  logic        s_byte,
+    input  logic        s_bus_q,
+    input  logic        s_byte_q,
+    input  logic        s_write,
     input  logic        s_lock,         // keep AS asserted after this read (TAS)
     input  logic [2:0]  s_fc,
     input  logic [31:0] s_addr,         // valid from the start of the step
@@ -87,7 +90,7 @@ module m68000_bus (
 
     // --------------------------------------------------------- step sequence
     wire go       = !s_bus || locked || (owner && !halt_s && !berr_hold);
-    wire last     = s_bus ? (phase == 3'd7) : (phase == 3'd3);
+    wire last     = s_bus_q ? (phase == 3'd7) : (phase == 3'd3);
     // S4 ends when the cycle is acknowledged; a VPA cycle waits for E. BERR
     // without DTACK takes one clock more. A BERR after DTACK is not seen.
     wire sync_end = vpa && !vma_n && (e_cnt == 4'd8);
@@ -97,8 +100,8 @@ module m68000_bus (
     assign step_begin = en_n && (phase == 3'd0) && go && !cpu_rst;
     assign step_smp   = en_p && (phase == 3'd1) && !cpu_rst;
     assign step_end   = en_p && last && !rerun;
-    assign fault_addr = s_bus && odd;
-    assign fault_bus  = s_bus && berr;
+    assign fault_addr = s_bus_q && odd;
+    assign fault_bus  = s_bus_q && berr;
     assign autovec    = vpa;
 
     always_ff @(posedge clk) begin
@@ -134,7 +137,7 @@ module m68000_bus (
                 end
                 3'd2: begin                                 // S2 -> S3
                     phase <= 3'd3;
-                    if (s_bus && s_write) begin
+                    if (s_bus_q && s_write) begin
                         data_out <= s_wdata;
                         data_oe  <= !odd;
                     end
@@ -168,20 +171,20 @@ module m68000_bus (
                 case (phase)
                 3'd1: begin                                 // S1 -> S2
                     phase <= 3'd2;
-                    if (s_bus && !odd) begin
+                    if (s_bus_q && !odd) begin
                         as_n <= 1'b0;
                         if (s_write) rw <= 1'b0;
                         else begin
-                            uds_n <= s_byte && cycle_addr[0];
-                            lds_n <= s_byte && !cycle_addr[0];
+                            uds_n <= s_byte_q && cycle_addr[0];
+                            lds_n <= s_byte_q && !cycle_addr[0];
                         end
                     end
                 end
                 3'd3: begin                                 // S3 -> S4
-                    phase <= s_bus ? 3'd4 : 3'd0;
-                    if (s_bus && s_write && !odd) begin
-                        uds_n <= s_byte && cycle_addr[0];
-                        lds_n <= s_byte && !cycle_addr[0];
+                    phase <= s_bus_q ? 3'd4 : 3'd0;
+                    if (s_bus_q && s_write && !odd) begin
+                        uds_n <= s_byte_q && cycle_addr[0];
+                        lds_n <= s_byte_q && !cycle_addr[0];
                     end
                 end
                 3'd5: phase <= 3'd6;                        // S5 -> S6
@@ -206,7 +209,7 @@ module m68000_bus (
     arb_t arb;
     always_ff @(posedge clk) begin
         if (rst) arb <= ARB_CPU;
-        else if (en_p && !(s_bus && phase == 3'd1)) begin
+        else if (en_p && !(s_bus_q && phase == 3'd1)) begin
             case (arb)
             ARB_CPU:
                 if (bgack_s)       arb <= ARB_TAKEN;
@@ -229,6 +232,6 @@ module m68000_bus (
     assign bg_n  = !(arb == ARB_GRANT || arb == ARB_REGRANT);
     assign owner = (arb == ARB_CPU);
 
-    wire in_cycle = (s_bus && phase != 3'd0) || locked;
+    wire in_cycle = (s_bus_q && phase != 3'd0) || locked;
     assign bus_oe = !cpu_rst && (in_cycle || owner);
 endmodule

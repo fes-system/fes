@@ -16,7 +16,7 @@ driver using the pinned `lneto` TCP/IP stack
 
 | Feature | Implementation | Notes |
 | --- | --- | --- |
-| IPv4 / TCP | `lneto` over MTU 1500 (`net.SocketFunc`, `Link.ListenTCP`, `Link.DialTCP`) | 16 active TCP ports, 8 listener connections; no checksum/segmentation offloads or IPv6. `lnetoEngine` enables RFC 6298 `tcp.RTO` loss recovery with a monotonic clock on both listener and dialed TCP connections and drains unacknowledged TX bytes before closing so dropped responses (e.g., across MAC pause/resume) retransmit cleanly. |
+| IPv4 / TCP | `lneto` over MTU 1500 (`net.SocketFunc`, `Link.ListenTCP`, `Link.DialTCP`) | 16 active TCP ports, 24 listener connections; no checksum/segmentation offloads or IPv6. `lnetoEngine` enables RFC 6298 `tcp.RTO` loss recovery with a monotonic clock on both listener and dialed TCP connections, drains unacknowledged TX bytes before closing (up to 8 s) so dropped responses (e.g., across MAC pause/resume) retransmit cleanly, and periodically reclaims stuck closing/abandoned listener pool slots (`ClosingTimeout` after wrapper close, `EstablishedTimeout` for unaccepted handshakes). |
 | HTTP server / client | `HTTPServer`, `NewHTTPTransport`, `NewHTTPClient` | Pause-aware HTTP/1.1 listener and DNS-backed transport with bounded concurrency and `ServerStats`. |
 | Static IPv4 | Default (`10.0.2.15/24`, gw `10.0.2.2` on QEMU) | Set `Config.Address` and `Config.Gateway` to override. |
 | DHCPv4 & renewal | Opt-in RFC 2131 client (`AcquireDHCP`, `OpenDeviceDHCP`, `Config{DHCP: true}`) + T1/T2 `LeaseRenewer` | Requires subnet mask, server ID, and usable router (option 3) in the leased subnet. |

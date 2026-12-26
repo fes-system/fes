@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
 	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
 )
 
@@ -568,38 +567,38 @@ func TestSpectrumDiskDeclarations(t *testing.T) {
 	disk := corepackage.Interface{ID: "fes.media.spectrum-disk", Major: 1, Required: true}
 	trdos := corepackage.Interface{ID: SpectrumDiskTrdosInterfaceID, Major: 1}
 	plus3 := corepackage.Interface{ID: SpectrumDiskPlus3InterfaceID, Major: 1}
+	words := corepackage.Interface{ID: PersistenceWordsInterface().ID, Major: 1, Required: true}
+	model := corepackage.Interface{ID: MachineModelInterface().ID, Major: 1, Required: true}
 	optional := disk
 	optional.Required = false
 	for name, tc := range map[string]struct {
 		interfaces []corepackage.Interface
-		listed     bool
-		system     spectrumdisks.System
+		minor      int64
+		extensions string
 	}{
-		"tape only":           {[]corepackage.Interface{tape}, false, 0},
-		"TR-DOS drive":        {[]corepackage.Interface{tape, disk, trdos}, true, spectrumdisks.TRDOS},
-		"+3 drive":            {[]corepackage.Interface{tape, disk, plus3}, true, spectrumdisks.Plus3},
-		"two controllers":     {[]corepackage.Interface{tape, disk, trdos, plus3}, false, 0},
-		"no controller":       {[]corepackage.Interface{tape, disk}, false, 0},
-		"no cassette":         {[]corepackage.Interface{disk, trdos}, false, 0},
-		"optional disk":       {[]corepackage.Interface{tape, optional, trdos}, false, 0},
-		"controller, no unit": {[]corepackage.Interface{tape, plus3}, false, 0},
+		"tape only":           {[]corepackage.Interface{tape}, 0, ""},
+		"TR-DOS drive":        {[]corepackage.Interface{tape, disk, trdos}, 0, ".trd .scl"},
+		"+3 drive":            {[]corepackage.Interface{tape, disk, plus3}, 0, ".dsk"},
+		"two controllers":     {[]corepackage.Interface{tape, disk, trdos, plus3}, 0, ""},
+		"every model":         {[]corepackage.Interface{tape, disk, trdos, plus3, words, model}, 1, ".trd .scl .dsk"},
+		"no controller":       {[]corepackage.Interface{tape, disk}, 0, ""},
+		"no cassette":         {[]corepackage.Interface{disk, trdos}, 0, ""},
+		"optional disk":       {[]corepackage.Interface{tape, optional, trdos}, 0, ""},
+		"controller, no unit": {[]corepackage.Interface{tape, plus3}, 0, ""},
 	} {
 		d := corepackage.Descriptor{Core: corepackage.Core{ID: "example.any-core"},
-			ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, Interfaces: tc.interfaces}
-		if system, ok := SpectrumDiskSystem(d); ok != tc.listed || system != tc.system {
-			t.Errorf("%s: disk system %v, %v", name, system, ok)
-		}
+			ABI: corepackage.Contract{ID: "fes.computer", Major: 1, Minor: tc.minor}, Interfaces: tc.interfaces}
 		var found *CoreMediaCapability
 		for _, m := range DeclaredCoreMediaCapabilities(d) {
 			if m.Role == DiskRole {
 				found = &m
 			}
 		}
-		if (found != nil) != tc.listed {
+		if (found != nil) != (tc.extensions != "") {
 			t.Fatalf("%s: disk role listed = %v", name, found != nil)
 		}
 		if found != nil && (*found.Unit != SpectrumDiskUnit || found.Interface != SpectrumDiskInterface() ||
-			strings.Join(found.Extensions, " ") != strings.Join(tc.system.Extensions(), " ") ||
+			strings.Join(found.Extensions, " ") != tc.extensions ||
 			found.MaxBytes != SpectrumDiskImageMaxBytes) {
 			t.Errorf("%s: disk capability %+v", name, *found)
 		}

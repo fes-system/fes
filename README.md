@@ -36,8 +36,8 @@ Current pillars, verified against this tree:
   [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), [porter guide](docs/mister-ports.md)).
   Main currently pins Template, NES, SNES and GBA. Runtime and FogCast also
   launch PSX discs on that shell.
-- **Native cores moving to family repositories.** Spectrum already reads
-  recipes from its in-tree family file. [ADR 0013](docs/adr/0013-native-cores-in-family-repositories.md)
+- **Native cores moving to family repositories.** The Spectrum has moved to
+  [fes-spectrum](https://github.com/fes-system/fes-spectrum). [ADR 0013](docs/adr/0013-native-cores-in-family-repositories.md)
   moves each family to `fes-system/fes-<family>`. [ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)
   then makes fes a leaf and puts the ship list in a distribution repository.
   See [native core repositories](docs/native-core-repos.md).
@@ -57,10 +57,10 @@ DE25-Nano kits are interchangeable Quartus Pro 26.3 boards (J8G `TRWU8J8G`,
 CBL `TRWU8CBL`; see [DE25 kit HIL](docs/de25-kit-hil.md) and
 [DE25 Linux platform](docs/design/de25-linux-platform.md)). Registered DE25
 Quartus Pro recipes currently include `fes.menu`, the ZX81 family,
-`fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
+`fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
 `fes.pc386` and `fes.pcp5`. Use the [recipe registry](config/core-recipes.toml)
-and the Spectrum [family file](sources/misteross/cores/fes-spectrum/fes/core.toml)
-for the exact set.
+for the exact set. Native family repositories such as
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) keep their own recipes.
 
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
 the native Tenfoot SD card, or `make de25-dualboot-image` and

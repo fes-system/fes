@@ -68,8 +68,7 @@ not a supported launch backend.
 Both Linux profiles bootstrap with board-specific MENU firmware. Playable cores
 come through the catalog. The [support matrix](support-matrix.md) records
 release scope, quality, freshness and check level. The [forward plan](plans/forward-plan.md#tiers)
-assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml),
-the Spectrum [family file](../sources/misteross/cores/fes-spectrum/fes/core.toml)
+assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml)
 and [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) to establish which board variants
 and pinned ports can actually be built.
 
@@ -89,10 +88,9 @@ definitions and external-artifact policy agree, then invokes the FES `image/` re
 the agent, runtime, libraries and ordered package set. FogCast remains an input
 (agent, kit and extra-core selector) via `FOGCAST_DIR`.
 
-Spectrum recipes already live in
-`sources/misteross/cores/fes-spectrum/fes/core.toml`. `config/core-recipes.toml`
-lists that family under `families`. No native family repository is pinned in
-`config/cores.toml` yet. A family is in-tree or pinned, never both.
+The Spectrum lives in its own family repository,
+[fes-spectrum](https://github.com/fes-system/fes-spectrum), with its recipes in
+[fes/core.toml](https://github.com/fes-system/fes-spectrum/blob/main/fes/core.toml). A family is in-tree or pinned, never both.
 
 ## Directory guide
 

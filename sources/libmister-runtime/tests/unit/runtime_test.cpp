@@ -832,7 +832,16 @@ void TestInitialMediaGameIDMismatchRejectedBeforeHardwareMutation()
 	auto same_game = other_game;
 	same_game[0].binding.game_id = "game-a";
 
+	mister::Pc386CdImage cd;
+	cd.path = "/tmp/disc.img";
+	cd.size = 4096;
+	cd.base_media_id = digest;
+	auto short_cd = cd;
+	short_cd.size = 2047;
+
 	for (const auto& error : {
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, nullptr, &short_cd),
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, nullptr, &cd),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, &other_game),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, &same_game),
 		fixture.runtime.LoadLibraryCore("/package", digest, "/tmp/fes-data", "game-a", nullptr, &initial),
@@ -2138,6 +2147,47 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
+}
+
+void TestFesCoreOverlaySessionDisplay()
+{
+	{
+		Fixture f;
+		const std::string id(64, 'a');
+		f.hardware.core_info.descriptor.abi = {"fes.core", 2, 0};
+		f.hardware.core_info.descriptor.interfaces = {
+			{"fes.video.scanout", 1, 0, true},
+			{"fes.video.overlay", 1, 0, true},
+			{"fes.fabric.video.display-plane", 1, 0, true},
+		};
+		f.hardware.supported.abis = {{"fes.core", 2, 0, {
+			{"fes.video.scanout", 1, 0},
+			{"fes.video.overlay", 1, 0},
+			{"fes.fabric.video.display-plane", 1, 0},
+		}}};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/pilot", id).ok());
+		const auto gen = f.runtime.status().generation;
+		assert(f.runtime.SetSessionDisplay(id, gen, true, true).ok());
+		assert(f.runtime.status().menu_display.available);
+		assert(f.runtime.SetSessionDisplay(id, gen, false, false).ok());
+		assert(!f.runtime.status().menu_display.available);
+	}
+	{
+		Fixture f;
+		const std::string id(64, 'b');
+		f.hardware.core_info.descriptor.abi = {"fes.core", 2, 0};
+		f.hardware.core_info.descriptor.interfaces = {
+			{"fes.video.scanout", 1, 0, true},
+		};
+		f.hardware.supported.abis = {{"fes.core", 2, 0, {
+			{"fes.video.scanout", 1, 0},
+		}}};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/pilot-no-overlay", id).ok());
+		const auto gen = f.runtime.status().generation;
+		assert(f.runtime.SetSessionDisplay(id, gen, true, true).code == ErrorCode::unsupported_interface);
+	}
 }
 
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
@@ -3581,6 +3631,7 @@ int main(int argc, char** argv)
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();
+ TestFesCoreOverlaySessionDisplay();
  TestMatrixKeyboardRejectsPreviousRuntimeInstance();
  TestMissingRuntimeEntropyRefusesKeyboardWrites();
  TestSessionDisplayMachineFocusKeepsInput();

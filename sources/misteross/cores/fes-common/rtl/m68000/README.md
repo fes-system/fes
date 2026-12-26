@@ -4,8 +4,10 @@ The shared Motorola 68000: cycle-accurate, with the original external bus. It wa
 written for the FES Amiga and moved here so that other cores can use it. It
 contains no RTL or microcode from another core.
 
-It has only run in simulation. It has not been through Quartus and has not been
-on a board.
+The Atari ST runs on it. On 2026-12-25 both boards met timing and booted to the
+TOS 1.04 desktop, with mouse, keyboard and floppy working. On the DE10
+nextpnr reached 52.94 MHz of the 52.22 needed; the slowest path was then in the
+Atari ST's address decoding, not in the CPU.
 
 ## Using it
 
@@ -15,6 +17,16 @@ other CPU with a 68000 bus can take its place.
 - **Clock.** One `clk` and two enables. `clk_en_p` marks the rising edges of the
   CPU clock and `clk_en_n` the falling ones. They have to alternate; the number
   of `clk` cycles between them is free and may vary.
+- **Fast clocks.** By default the bus address is looked up, added and registered
+  in one `clk`. `ADDR_REG = 1` gives that path three. It needs at least two `clk`
+  cycles without an enable between two enables, and changes nothing at the pins.
+  The other long paths (ALU, flags, conditions, decoder, multiplier results)
+  always have registers in them, because a step leaves them the clocks at any
+  spacing. The Atari ST runs it with `ADDR_REG = 1` at 52.224 MHz.
+- **Block RAM or LUTs.** By default the step table is logic. `STEP_RAM = 1` puts it
+  in two block RAMs (M10K or M20K, 256 x 69 bits) and saves about 530 LUTs on
+  Cyclone V, or 160 ALMs in the DE25 Atari ST. It changes no clock at any enable spacing. Each core chooses with its
+  own instance.
 - **Bus states.** S0, S2, S4 and S6 start at `clk_en_p`; S1, S3, S5 and S7 at
   `clk_en_n`. Outputs are registered, so they change on the `clk` edge that ends
   the enable. FC is the exception: it changes one `clk` after S0 starts.
@@ -89,10 +101,10 @@ minute. It needs Verilator, a C++ compiler and Python, and passes with Verilator
 
 | Target | What it checks |
 | --- | --- |
-| `lint` | Verilator with all warnings |
+| `lint` | Verilator with all warnings, with `ADDR_REG` 0 and 1 and with `STEP_RAM` |
 | `sst` | 3,968 vectors out of SingleStepTests: registers, flags, memory, and each bus cycle with its clock |
 | `corner` | 64,762 vectors for operands that random data never has, against a model written from the manuals |
-| `pins` | 47 tests at the pins: waveforms, waits, 6800 cycles, arbitration, bus errors, HALT, reset, interrupts, trace, `STOP`; then all 65,536 opcodes for legality and privilege |
+| `pins` | 47 tests at the pins: waveforms, waits, 6800 cycles, arbitration, bus errors, HALT, reset, interrupts, trace, `STOP`; then all 65,536 opcodes for legality and privilege. All of it with `ADDR_REG` 0 and 1, and the 47 tests with `STEP_RAM` |
 | `prog` | A compiled C program under random waits, 6800 cycles, interrupts, DMA, retries and HALT. Its results have to match the same program on the host |
 
 The full SingleStepTests set has 317,500 vectors in 132 MB, and all of them
@@ -108,8 +120,20 @@ a time. Six of them could not have any effect. The other 132 all make `test` fai
 
 ## Size
 
-Yosys maps it to about 3,700 LUTs and 650 flip-flops, with the registers in LUT
-RAM. It uses no block RAM and no DSP, and has no latches or combinational loops.
-That is roughly 2,000 to 2,700 ALMs, or 5% of the DE25's 46,800. The mapping is
-for Cyclone V, because Yosys has none for Agilex 5; only a Quartus fit will give
-the real size and speed.
+Yosys maps it to about 3,500 LUTs and 1,550 flip-flops for Cyclone V, or to about
+2,900 LUTs, 1,000 flip-flops and 64 MLAB cells when it may put the registers in LUT
+RAM. It uses no DSP, no block RAM unless `STEP_RAM = 1` asks for two, and has no latches
+or combinational loops. With `STEP_RAM = 1` the first figure is about 3,000 LUTs.
+The mapping is for Cyclone V, because Yosys has none for Agilex 5.
+
+What keeps it small, and what a change should keep:
+
+- The register file has two read ports. The address unit takes its base register
+  from the port of ALU input B and its index register from the port of input A, so
+  no step may need both uses of a port. `corner` and `sst` fail if one does.
+- The multiplier and divider have one adder between them. It also takes the signs
+  off and puts them back, in microcycles in which the real part is busy anyway.
+- The ALU has one adder. Logic and bit operations go through it, and decimal
+  results are corrected one clk after it.
+- Operand selects are coded as the select inputs of the multiplexers they drive
+  (`mload_t`, `iload_t`, `asel_t`, `bsel_t`).

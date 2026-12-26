@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     auto *input = std::fopen(argv[1], "rb");
     if (!input) { std::perror(argv[1]); return 2; }
     Vc64_sid sid;
+    sid.sid_8580 = 1;
     auto edge = [&](bool phi, bool write, unsigned address, unsigned value) {
         sid.phi = phi;
         sid.cs = sid.we = write;
@@ -67,7 +68,14 @@ int main(int argc, char **argv) {
         for (unsigned sys = 0; sys < 51; ++sys)
             edge(sys == 0, address >= 0 && sys == 27, address < 0 ? 0 : address, value);
         sid.addr = 0x1b; sid.eval();
-        int pcm = int16_t(sid.sample);
+        // The core plays the 8580 at four times VICE's PCM scale. The stimulus
+        // stays below the clip point, so a clipped sample fails the replay.
+        int output = int16_t(sid.sample);
+        if (output % 4) {
+            std::fprintf(stderr, "Phi %u: sample %d is not four times a PCM count\n", total, output);
+            std::exit(1);
+        }
+        int pcm = output / 4;
         unsigned char b[3];
         if (std::fread(b, 1, sizeof b, input) != sizeof b) {
             std::fprintf(stderr, "truncated reference at Phi %u\n", total);

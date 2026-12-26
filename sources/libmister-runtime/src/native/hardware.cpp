@@ -3405,7 +3405,51 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
 	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
-	const auto& descriptor = admitted->opened_.descriptor;
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	if (descriptor.abi.id == generated::FesCoreABIID) {
+		if (descriptor.format != 6 || !descriptor.has_media || request.binding.unit != 0)
+			return {ErrorCode::unsupported_interface, "initial media requires a format-6 fes.core unit-0 slot", "admission"};
+		const CoreMediaSlot* matched = nullptr;
+		for (const auto& slot : descriptor.media.slots) {
+			if (slot.target_index == request.binding.unit &&
+				(slot.transport == "rom-load" || slot.transport == "removable")) {
+				matched = &slot;
+				break;
+			}
+		}
+		if (!matched)
+			return {ErrorCode::unsupported_interface, "package declares no unit-0 rom-load or removable slot", "admission"};
+		if (request.size < generated::FesCoreMediaMinBytes ||
+			request.size > generated::FesCoreMediaMaxBytes ||
+			request.size < matched->min_bytes || request.size > matched->max_bytes)
+			return {ErrorCode::invalid_request, "initial media size is outside the declared slot bounds", "admission"};
+		if (!request.binding.base_media_id.empty()) {
+			const std::string& digest = request.binding.base_media_id;
+			const bool valid_hex = digest.size() == 64 &&
+				std::all_of(digest.begin(), digest.end(), [](char ch) {
+					return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+				});
+			if (!valid_hex)
+				return {ErrorCode::invalid_request, "invalid initial media digest", "admission"};
+		}
+		std::unique_ptr<PreparedInitialMedia> prepared(new PreparedInitialMedia);
+		const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+		Error error = prepared->base.Prepare(request.path, request.size, request.size, clock_, deadline);
+		if (error.ok() && !request.binding.base_media_id.empty()) {
+			Sha256 hash;
+			std::array<std::uint8_t, 512> bytes{};
+			for (std::uint32_t offset = 0; offset < request.size && error.ok(); offset += bytes.size()) {
+				const std::size_t chunk = std::min<std::size_t>(bytes.size(), request.size - offset);
+				error = prepared->base.Read(offset, bytes.data(), chunk, clock_, deadline);
+				if (error.ok()) hash.Update(bytes.data(), chunk);
+			}
+			if (error.ok() && Sha256Hex(hash.Final()) != request.binding.base_media_id)
+				error = {ErrorCode::invalid_request, "initial media source digest mismatch", "admission"};
+		}
+		if (!error.ok()) return WithPhase(error, "admission");
+		admitted->initial_media_ = std::move(prepared);
+		return {};
+	}
 	bool floppy = false, writable = false, geometry = false, pcxt_floppy = false, pcxt_writable = false;
 	for (const auto& interface : descriptor.interfaces) {
 		if (!interface.required || interface.major != 1 || interface.minor != 0) continue;
@@ -3461,6 +3505,7 @@ Error NativeHardware::RefreshInitialComputerMedia(AdmittedCorePackage* package)
 	if (!admitted || !admitted->initial_media_)
 		return {ErrorCode::invalid_request, "initial disk is not prepared", "admission"};
 	auto& prepared = *admitted->initial_media_;
+	if (!prepared.file) return {};
 	const MediaDataLayout layout = prepared.record.layout;
 	Error error = prepared.file->Read(&prepared.record);
 	if (error.ok()) error = ExpectMediaDataLayout(&prepared.record, layout);
@@ -3953,20 +3998,29 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	}
 	if (admitted->initial_media_) {
 		auto* driver = dynamic_cast<FesGpCoreDriver*>(admitted->driver_);
-		if (!driver || !driver->MediaWriteCapable(0))
-			return {{ErrorCode::unsupported_interface, "initial disk live write contract is unavailable", "input"},
-				true, identified.observed_core};
 		auto& prepared = *admitted->initial_media_;
-		error = driver->InsertMedia(0, prepared.restored ? *prepared.restored : prepared.base,
-			clock_, Deadline(clock_, timeouts_.media_io_ms), timeouts_.core_io_ms);
-		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
-			identified.observed_core, "initial_media", error});
-		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
-		// InsertMedia confirmed ready; execution is still held until Start below.
-		media_data_file_ = std::move(prepared.file);
-		durable_media_ = std::move(prepared.record);
-        media_base_size_ = prepared.base.size();
-		admitted->initial_media_.reset();
+		if (driver && driver->fes_core() && !prepared.file) {
+			error = driver->InsertMedia(0, prepared.base,
+				clock_, Deadline(clock_, timeouts_.media_io_ms), timeouts_.core_io_ms);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "initial_media", error});
+			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+			admitted->initial_media_.reset();
+		} else {
+			if (!driver || !driver->MediaWriteCapable(0))
+				return {{ErrorCode::unsupported_interface, "initial disk live write contract is unavailable", "input"},
+					true, identified.observed_core};
+			error = driver->InsertMedia(0, prepared.restored ? *prepared.restored : prepared.base,
+				clock_, Deadline(clock_, timeouts_.media_io_ms), timeouts_.core_io_ms);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "initial_media", error});
+			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+			// InsertMedia confirmed ready; execution is still held until Start below.
+			media_data_file_ = std::move(prepared.file);
+			durable_media_ = std::move(prepared.record);
+			media_base_size_ = prepared.base.size();
+			admitted->initial_media_.reset();
+		}
 	}
 	if (managed) {
 		if (identity_verified)
@@ -3974,13 +4028,15 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		bool audio = false;
 		// Application and computer audio are the same interface and contract.
 		const std::string& abi = admitted->opened_.descriptor.abi.id;
-		const char* const audio_id = abi == generated::FesComputerABIID ?
+		const char* const audio_id = abi == generated::FesCoreABIID ?
+			generated::FesCoreInterfaceAudioPcmS16Stereo48kID :
+			abi == generated::FesComputerABIID ?
 			generated::FesComputerInterfaceAudioPcmS16Stereo48kID :
 			abi == generated::FesSimpleComputerABIID ?
 			generated::FesSimpleComputerInterfaceAudioPcmS16Stereo48kID :
 			generated::FesApplicationInterfaceAudioPcmS16Stereo48kID;
-		if (abi == generated::FesApplicationABIID || abi == generated::FesComputerABIID ||
-			abi == generated::FesSimpleComputerABIID)
+		if (abi == generated::FesCoreABIID || abi == generated::FesApplicationABIID ||
+			abi == generated::FesComputerABIID || abi == generated::FesSimpleComputerABIID)
 			for (const auto& interface : admitted->opened_.descriptor.interfaces)
 				if (interface.id == audio_id &&
 					interface.required && interface.major == 1 && interface.minor == 0)

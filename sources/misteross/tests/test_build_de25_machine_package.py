@@ -1,4 +1,4 @@
-"""DE25 Spectrum, Atari ST, C64, PC/XT and pc386 producer identity, manifest and firmware binding.
+"""DE25 Atari ST, C64, PC/XT and pc386 producer identity, manifest and firmware binding.
 
 The temporary Git tree and payload below exercise source and manifest
 boundaries; they are deliberately unqualified and never stand in for a
@@ -22,7 +22,6 @@ from boards.de25nano.producers import build_c64_package as c64
 from boards.de25nano.producers import build_machine_package as shared
 from boards.de25nano.producers import build_pcxt_package as pcxt
 from boards.de25nano.producers import build_pc386_package as pc386
-from boards.de25nano.producers import build_spectrum_package as spectrum
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/fes-system/fes'
@@ -30,30 +29,26 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot'}),
-    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
-    (spectrum, 'plus3', 65536, 'fes.spectrum-plus3', 'spectrum-plus3-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128', 'fes.media.spectrum-snapshot-plus3'}),
-    (spectrum, 'pentagon', 49152, 'fes.pentagon', 'pentagon-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
-    (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
+    (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
+     {'fes.media.c64-disk', 'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
-PRODUCERS = (spectrum, atari_st, c64, pcxt, pc386)
+PRODUCERS = (atari_st, c64, pcxt, pc386)
+# Machines whose guest memory is the HPS DDR window.
+WINDOW = (atari_st, c64, pcxt)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
-MACHINE_CLOCK = {spectrum: 52222222, atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {spectrum: 0, atari_st: 0, c64: 0, pcxt: 1}
+MACHINE_CLOCK = {atari_st: 52222222, c64: 52222222, pcxt: 100000000}
+ABI_MINOR = {atari_st: 0, c64: 1, pcxt: 1}
 
 
-class MachineProducerTests(unittest.TestCase):
+class MachineProducerFixture(unittest.TestCase):
+    """The real captured closure of cls.PRODUCERS, committed as a source module."""
+    PRODUCERS = PRODUCERS
+
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='de25-machine-producer-test-')
@@ -61,14 +56,14 @@ class MachineProducerTests(unittest.TestCase):
         cls.root = Path(cls.temp.name) / 'sources/misteross'
         # The real captured closure of both machines, laid out as a source module.
         cls.captured = {}
-        for producer in PRODUCERS:
+        for producer in cls.PRODUCERS:
             spec = producer.MACHINE.selected_spec(ROOT, None)
             cls.captured[producer] = spec.board.capture(spec)
         data = {}
         for captured in cls.captured.values():
             data.update({Path(name).relative_to('sources/misteross').as_posix(): value
                          for name, value in captured.items()})
-        for name in (spectrum.RECIPE, atari_st.RECIPE, c64.RECIPE, pcxt.RECIPE, pc386.RECIPE, shared.SHARED, shared.ABI, 'boards/de25nano/build.py',
+        for name in (*(p.RECIPE for p in cls.PRODUCERS), shared.SHARED, shared.ABI, 'boards/de25nano/build.py',
                      'boards/de25nano/producers/__init__.py', 'boards/de25nano/producers/build_menu_package.py',
                      'boards/de25nano/quartus.lock', 'boards/de25nano/package/core_package.py',
                      'boards/de25nano/package/export_core_package.py', *shared.REVIEW_INPUTS):
@@ -95,69 +90,89 @@ class MachineProducerTests(unittest.TestCase):
                                             tools or self.tools, self.execution, self.captured[producer],
                                             model=model)
 
+
+def check_record(test, producer, model, size, core_id, rom_id, *, guest_memory, machine_clock_hz):
+    """A machine record binds its model, memory, clock and firmware delivery; tools don't move its identity."""
+    record = test.record(producer, model)
+    parameters = verify_record_source_at_revision(test.root, record)['parameters']
+    test.assertEqual(parameters['threads'], 8)
+    test.assertEqual(parameters['core_id'], core_id)
+    test.assertEqual(parameters['rom_id'], rom_id)
+    test.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
+    test.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
+    test.assertEqual(parameters['guest_memory'], guest_memory)
+    test.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
+    test.assertEqual(parameters['machine_clock_hz'], machine_clock_hz)
+    test.assertFalse(parameters['expansion_socket'])
+    test.assertEqual(json.loads(record)['recipe'], producer.RECIPE)
+    other = test.record(producer, model, dict(test.tools, quartus='changed actual compiler'))
+    test.assertEqual(build_identity(record), build_identity(other))
+    return build_identity(record)
+
+
+def check_manifest(test, producer, model, size, core_id, rom_id, interfaces, optional, abi_minor):
+    """The manifest is the runtime contract, and the firmware map patches nothing."""
+    payload = test.root / 'core.rbf'
+    payload.write_bytes(b'unqualified payload fixture')
+    test.addCleanup(payload.unlink, missing_ok=True)
+    record = test.record(producer, model)
+    manifest = tomllib.loads(producer.manifest(record, payload).decode())
+    test.assertEqual(manifest['format'], 2)
+    test.assertEqual(manifest['core']['id'], core_id)
+    test.assertEqual(manifest['target'], {'platform': 'de25_nano', 'device': shared.DEVICE,
+                                          'programming_profile': 'de25-linux-computer-v1'})
+    test.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': abi_minor})
+    test.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | interfaces)
+    test.assertEqual({i['id'] for i in manifest['interfaces'] if not i['required']}, optional)
+    versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
+    test.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
+    test.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
+    test.assertEqual(manifest['build']['id'], build_identity(record))
+    test.assertEqual(producer.MACHINE.rom_id_for(model), rom_id)
+    mapping = json.loads(producer.MACHINE.rom_map(record, payload))
+    test.assertEqual(mapping, {'format': 1, 'device': shared.DEVICE,
+                               'encoding': 'gp-firmware-upload-v1',
+                               'base_sha256': manifest['payload']['sha256'], 'source_size': size})
+    return manifest
+
+
+def check_mono_audio(test, producer, model):
+    spec = producer.MACHINE.spec(ROOT)
+    top = spec.board.top_after(spec, model)
+    test.assertIn('wire [15:0] standard_audio_sample;', top)
+    test.assertIn('.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),', top)
+    test.assertNotIn('standard_audio_left', top)
+
+
+WINDOW_INTERFACES = {'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
+
+
+class MachineProducerTests(MachineProducerFixture):
     def test_record_binds_machine_model_memory_and_firmware_delivery(self):
         identities = set()
         for producer, model, size, core_id, rom_id, _ in CASES:
             with self.subTest(core=producer.MACHINE.core_id, model=model):
-                record = self.record(producer, model)
-                parameters = verify_record_source_at_revision(self.root, record)['parameters']
-                self.assertEqual(parameters['threads'], 8)
-                self.assertEqual(parameters['core_id'], core_id)
-                self.assertEqual(parameters['rom_id'], rom_id)
-                self.assertEqual((parameters['model'], parameters['firmware_bytes']), (model, size))
-                self.assertEqual(parameters['firmware_delivery'], 'gp-firmware-upload-v1')
-                self.assertEqual(parameters['guest_memory'],
-                                 'hps-window' if producer in (spectrum, atari_st, c64, pcxt) else 'board-sdram')
-                self.assertEqual(parameters['programming_profile'], 'de25-linux-computer-v1')
-                self.assertEqual(parameters['machine_clock_hz'], MACHINE_CLOCK[producer])
-                self.assertFalse(parameters['expansion_socket'])
-                self.assertEqual(json.loads(record)['recipe'], producer.RECIPE)
-                identities.add(build_identity(record))
-                other = self.record(producer, model, dict(self.tools, quartus='changed actual compiler'))
-                self.assertEqual(build_identity(record), build_identity(other))
+                identities.add(check_record(
+                    self, producer, model, size, core_id, rom_id,
+                    guest_memory='hps-window' if producer in WINDOW else 'board-sdram',
+                    machine_clock_hz=MACHINE_CLOCK[producer]))
         self.assertEqual(len(identities), len(CASES))
         with self.assertRaisesRegex(shared.BuildError, 'no model'):
             self.record(atari_st, '1040st')
-        changed = dict(self.captured[spectrum])
-        changed['sources/misteross/cores/fes-spectrum/rtl/spectrum_ula.sv'] = b'changed'
+        changed = dict(self.captured[c64])
+        rtl = next(name for name in sorted(changed) if name.startswith('sources/misteross/cores/fes-c64/rtl/'))
+        changed[rtl] = b'changed'
         with self.assertRaisesRegex(shared.BuildError, 'differs from canonical closure'):
-            spectrum.create_build_record(self.root, REPOSITORY, self.revision,
-                                         self.tools, self.execution, changed)
+            c64.create_build_record(self.root, REPOSITORY, self.revision,
+                                    self.tools, self.execution, changed)
 
     def test_manifest_is_the_runtime_contract_and_the_map_patches_nothing(self):
-        payload = self.root / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-        self.addCleanup(payload.unlink)
         for producer, model, size, core_id, rom_id, media in CASES:
             with self.subTest(core=producer.MACHINE.core_id, model=model):
-                record = self.record(producer, model)
-                manifest = tomllib.loads(producer.manifest(record, payload).decode())
-                self.assertEqual(manifest['format'], 2)
-                self.assertEqual(manifest['core']['id'], core_id)
-                self.assertEqual(manifest['target'], {'platform': 'de25_nano', 'device': shared.DEVICE,
-                                                      'programming_profile': 'de25-linux-computer-v1'})
-                self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
-                window_ifaces = ({'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
-                                 if producer in (spectrum, atari_st, c64, pcxt) else set())
-                self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media | window_ifaces)
-                # Only a disk controller, declared beside its disk unit, and the
-                # snapshot classes the cassette unit runs are optional.
-                self.assertEqual({i['id'] for i in manifest['interfaces'] if not i['required']},
-                                 (media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
-                                           'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
-                                           'fes.media.spectrum-snapshot-plus3'}) |
-                                 ({'fes.capture.de25-native'} if producer in (spectrum, atari_st, c64, pcxt) else set()))
-                versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
-                self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
-                self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
-                if producer is spectrum:
-                    self.assertEqual(versions['fes.media.spectrum-tape'], (2, 0))
-                self.assertEqual(manifest['build']['id'], build_identity(record))
-                self.assertEqual(producer.MACHINE.rom_id_for(model), rom_id)
-                mapping = json.loads(producer.MACHINE.rom_map(record, payload))
-                self.assertEqual(mapping, {'format': 1, 'device': shared.DEVICE,
-                                           'encoding': 'gp-firmware-upload-v1',
-                                           'base_sha256': manifest['payload']['sha256'], 'source_size': size})
+                window = WINDOW_INTERFACES if producer in WINDOW else set()
+                # Only the native capture is optional for these machines.
+                check_manifest(self, producer, model, size, core_id, rom_id, media | window,
+                               {'fes.capture.de25-native'} & window, ABI_MINOR[producer])
 
     def test_refuses_before_any_build(self):
         for producer in PRODUCERS:
@@ -439,11 +454,10 @@ class MachineProducerTests(unittest.TestCase):
 
         cases = (
             (atari_st, '520st', (
-                'FX68K 68000 (Jorge Cwik, GPL-3.0-or-later',
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
-            (c64, 'pal', (
+            (c64, 'c64', (
                 'verilog-6502 (Arlet Ottens)',
                 '(C) Arlet Ottens, <arlet@c-scape.nl>',
                 'keep this message, and the copyright notice',
@@ -502,9 +516,8 @@ class MachineProducerTests(unittest.TestCase):
             self.assertNotIn(path, c64_inputs)
         for path in c64.SOURCE_NOTICE.verified_paths():
             self.assertNotIn(path, st_inputs)
-        for unaffected, model in ((spectrum, '48'), (pcxt, 'xt')):
-            manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
-            self.assertNotIn('source', manifest)
+        manifest = tomllib.loads(pcxt.manifest(self.record(pcxt, 'xt'), payload).decode())
+        self.assertNotIn('source', manifest)
 
     def test_an_assembled_native_core_names_its_two_published_sources(self):
         """The commit that native_core.py makes of a family repository and fes is on no server."""
@@ -515,7 +528,7 @@ class MachineProducerTests(unittest.TestCase):
         assembled = {'repository': repository, 'commit': commit, 'family': 'example',
                      'fes_ref': fes_ref, 'files': [c64.RECIPE]}
         outer.write_text(json.dumps(assembled))
-        fields = json.loads(self.record(c64, 'pal'))
+        fields = json.loads(self.record(c64, 'c64'))
         with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
             c64.MACHINE._source_table(fields, self.root)
         source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
@@ -550,7 +563,7 @@ class MachineProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
             tampered = Path(temp) / 'sources/misteross'
             shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / 'cores/fes-common/rtl/fx68k/LICENSE'
+            licence_path = tampered / 'cores/fes-atari-st/data/GPL-2.0.txt'
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
                 atari_st.manifest(record, payload, root=tampered)
@@ -618,12 +631,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
             self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
             self.assertNotIn('standard_audio_sample', top)
-        for mono_producer, model in ((spectrum, '48'), (pcxt, 'xt')):
-            mono_spec = mono_producer.MACHINE.spec(ROOT)
-            top = mono_spec.board.top_after(mono_spec, model)
-            self.assertIn('wire [15:0] standard_audio_sample;', top)
-            self.assertIn('.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),', top)
-            self.assertNotIn('standard_audio_left', top)
+        check_mono_audio(self, pcxt, 'xt')
         tcl = (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text()
         self.assertIn('add_interface_port audio audio_left left Output 16', tcl)
         self.assertIn('add_interface_port audio audio_right right Output 16', tcl)

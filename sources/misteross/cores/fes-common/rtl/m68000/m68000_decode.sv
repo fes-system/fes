@@ -187,6 +187,7 @@ module m68000_decode
                 end else begin                                      // CHK
                     ok = ea_data && ss == 2'b10;
                     d.size = SZ_W; d.alusize = SZ_W; d.bs = BS_RX;
+                    d.op = A_CMP;
                     rd = 1'b1; d.exstep = U_CHK;
                 end
             end else case (ir[11:9])
@@ -237,9 +238,9 @@ module m68000_decode
                 default: begin                                      // EXT, MOVEM to memory
                     ok = ea_dn | ea_ctrlalt | ea_pd;
                     d.size = ir[6] ? SZ_L : SZ_W; d.alusize = d.size;
-                    d.op = ir[6] ? A_EXTL : A_EXTW; d.dst = D_RY;
+                    d.op = A_MOVE; d.asext = ir[6]; d.asextb = !ir[6]; d.dst = D_RY;
                     if (!ea_dn) begin
-                        d.op = A_MOVENF; d.as = AS_MOVEM; d.dst = D_NONE; d.mmstore = 1'b1;
+                        d.op = A_MOVENF; d.asext = 1'b0; d.asextb = 1'b0; d.as = AS_MOVEM; d.dst = D_NONE; d.mmstore = 1'b1;
                         d.predec = ea_pd;
                         d.entry = U_MM; d.eastep = eaa;
                         if (ea_pd) d.exstep = ir[6] ? U_MMPL : U_MMPW;
@@ -276,7 +277,7 @@ module m68000_decode
                         ok = 1'b1; d.exc = 1'b1; d.vec = V_TRAP; d.entry = U_TRAPN;
                     end
                     3'd2: begin ok = 1'b1; d.entry = U_LINK; end
-                    3'd3: begin ok = 1'b1; d.entry = U_UNLK; end
+                    3'd3: begin ok = 1'b1; d.entry = U_UNLK; d.as = AS_M; d.dst = D_RY; end
                     3'd4: begin ok = 1'b1; d.priv = 1'b1; d.dst = D_USP; end
                     3'd5: begin ok = 1'b1; d.priv = 1'b1; d.as = AS_USP; d.dst = D_RY; end
                     3'd6: begin
@@ -350,6 +351,7 @@ module m68000_decode
                     ok = ir[14] && (ss == 2'b01 || ea_an);
                     d.alusize = SZ_L;
                     d.rxa = ss == 2'b01 && ea_an; d.rya = ea_an;
+                    d.as = AS_RX; d.bs = BS_RY; d.op = A_BTST;     // Rx <- Ry, Ry <- EA
                     d.entry = U_EXG;
                 end
             end else begin                                          // OR, AND

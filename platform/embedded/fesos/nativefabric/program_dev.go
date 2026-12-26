@@ -899,7 +899,7 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 		}
 	}
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaAtapiCdID {
-		if !protocol.AdmitAtapiCdSize(size) || size%int64(protocol.AtapiCdSectorBytes) != 0 {
+		if !protocol.AdmitAtapiCdSize(size) {
 			return st, protocol.CdImageRequestError()
 		}
 		if size > maxDevAtapiCdRAMBytes {
@@ -920,7 +920,7 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 		case cg.FesComputerInterfaceMediaPcFloppyID:
 			return t.service.SwapPCFloppy(ctx, t.backend.session, binding.Unit, data, true)
 		case cg.FesComputerInterfaceMediaAtapiCdID:
-			disc, discErr := atapicd.FromISOBytes(data)
+			disc, discErr := atapicd.FromBytes(data)
 			if discErr != nil {
 				return discErr
 			}

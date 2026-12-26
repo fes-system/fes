@@ -598,6 +598,15 @@ void TestPc386CoreDataProtocol()
 		request.ata_disk.size == 2097152 && request.floppies.size() == 1 && request.floppies[0].size == 901120 &&
 		request.floppies[0].binding.game_id == "beast-1984");
 	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	// Or with its CD.
+	const std::string rom_cd = ",\"cd_image\":{\"path\":\"/disc.img\",\"size\":416937360,\"base_media_id\":\"" +
+		std::string(64, 'e') + "\"}";
+	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}", &request).ok() && request.has_cd_image &&
+		!request.has_ata_disk && request.cd_image.path == "/disc.img" && request.cd_image.size == 416937360);
+	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	auto linked_cd = rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}";
+	linked_cd.replace(linked_cd.find("firmware_path"), 13, "programmed_path");
+	assert(!Parse(linked_cd, &request).ok());
 	auto linked_disks = rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + "}";
 	linked_disks.replace(linked_disks.find("firmware_path"), 13, "programmed_path");
 	assert(!Parse(linked_disks, &request).ok());
@@ -1109,6 +1118,15 @@ void TestPcxtInitialLoadProtocol()
 		bad.replace(bad.find(replacement.first), replacement.first.size(), replacement.second);
 		assert(!Parse(bad, &request).ok());
 	}
+	const std::string ro_input = "{\"protocol\":2,\"operation\":\"load_core\",\"package_path\":\"/package\",\"package_id\":\"" + digest +
+		"\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":256,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}";
+	Request ro_request;
+	assert(Parse(ro_input, &ro_request).ok() && ro_request.has_initial_media &&
+		ro_request.initial_media.size == 256 && ro_request.initial_media.binding.unit == 0 &&
+		ro_request.initial_media.data_root.empty() && ro_request.initial_media.binding.base_media_id == digest);
+	assert(!Parse(ro_input.substr(0, ro_input.size() - 2) + ",\"game_id\":\"g\"}}", &ro_request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"load_core\",\"package_path\":\"/package\",\"package_id\":\"" + digest +
+		"\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":0,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}", &ro_request).ok());
 }
 
 void TestTwoSourceROMLoadProtocol()

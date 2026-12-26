@@ -1,9 +1,10 @@
 # FES Commodore 64
 
-`fes.c64` 0.5.0 is a package-only Commodore 64 pathfinder on `fes.computer`
-1.0. It follows the Apple II pattern: late-bound firmware, a live removable
+`fes.c64` 1.0.0 is a package-only Commodore 64 on `fes.computer`
+1.1. It follows the Apple II pattern: late-bound firmware, a live removable
 disk, linkable expansion cards, and an in-session display plane. It is not in
-the factory image. No Commodore ROM is in this tree. Session display and live
+the factory image. No Commodore ROM is in this tree. The records below are for
+the one-model packages it replaces and do not qualify it. Session display and live
 D64 insert/eject passed the [Kit A diagnostic](../../../../docs/validation/2026-10-23-c64-session-display/README.md)
 on HIP package `713b811056616b15…` (build `b7bf0ddbbf358a3b…`), with system
 52.89/52.224 MHz and pixel 76.49/74.25 MHz.
@@ -32,11 +33,22 @@ The core lane is [docs/cores.md](../../docs/cores.md). The mailbox contract is
 
 ## Machine
 
-The DE10 library offers six C64 family packages. `fes.c64` (PAL 6569) and
-`fes.c64-ntsc` (NTSC 6567R8), and `fes.c64-early-ntsc` (NTSC 6567R56A) use the MOS6581. `fes.c64c` and
-`fes.c64c-ntsc` use the MOS8580 with their respective regional timing.
-`fes.c64-pal-n` uses a MOS6581 with 6572 PAL-N timing. All share the 6526
-CIAs, independently clocked 1541 and the same 36 KiB firmware layout. Each title binds firmware and disks to its selected package.
+One core runs six models. The Model setting (`fes.machine.model`, named in
+[fes/options.json](fes/options.json)) chooses the VIC-II timing and the SID
+while the machine is held in reset:
+
+| Value | Model | VIC-II | SID |
+| --- | --- | --- | --- |
+| 0 | Commodore 64 (PAL), the default | 6569 | MOS6581 |
+| 1 | Commodore 64 (NTSC) | 6567R8 | MOS6581 |
+| 2 | Commodore 64 (early NTSC) | 6567R56A | MOS6581 |
+| 3 | Drean Commodore 64 (PAL-N) | 6572 | MOS6581 |
+| 4 | Commodore 64C (PAL) | 6569 | MOS8580 |
+| 5 | Commodore 64C (NTSC) | 6567R8 | MOS8580 |
+
+Bits 1:0 of the value are the machine's `region` input and bit 2 its
+`sid_8580` input. All models share the 6526 CIAs, the independently clocked
+1541 and one 36 KiB firmware image.
 The reference schedules are the VICE [C64 clocks](https://github.com/VICE-Team/svn-mirror/blob/08b38de806e309b7f0a2a27043c896cf7c259061/vice/src/c64/c64.h)
 and [VIC-II cycle tables](https://github.com/VICE-Team/svn-mirror/blob/08b38de806e309b7f0a2a27043c896cf7c259061/vice/src/viciisc/vicii-chip-model.c).
 
@@ -641,7 +653,7 @@ firmware's CPU interrupt checks. These are host simulations, with no sealed
 artifact or kit acceptance implied.
 
 `build-fes-c64` authenticates `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`,
-Mistral `8fcc4cb4`, nextpnr `5fe55f3d` from nextpnr #276). The build record uses
+Mistral `8fcc4cb4`, nextpnr main `bd7a1c0d`). The build record uses
 the audited static closure in `scripts/source_closures.json`. The seal also requires both
 achieved system-PLL outputs within 1 Hz of 52,224,000 Hz and 12,288,000 Hz.
 The [C64 build contract](../../docs/architecture/cores-6502-68k.md#fes-commodore-64) states
@@ -939,25 +951,17 @@ registers retain this core's zero-read contract, not SID floating-bus behavior.
 Other chip models/bias, paddles, bus decay, physical audio and current-package
 timing/hardware acceptance stay open.
 
-### MOS8580 builds
+### MOS8580
 
-The DE10 board parameter `SID_8580=1` selects the MOS8580. The direct producer
-accepts `--sid-model 8580` with either `--model pal` or `--model ntsc`.
-It records the SID in the functional build identity and uses a separate output
-directory. It selects the corresponding C64C package identity. The 8580 option
-changes the SID in the existing regional machine.
+The C64C models use the MOS8580: its oscillators, combined waveforms and
+nonlinear filter stage are in every build beside the MOS6581's, and `sid_8580`
+selects them.
 
-For example, from `sources/misteross`:
-
-```sh
-python3 scripts/build_fes_c64_oss.py --model pal --sid-model 8580 --cache-root "$CACHE_ROOT"
-make sim-fes-c64-boot-ntsc-8580-build
-```
-
-The second command builds the NTSC whole-machine simulator for
-`scripts/c64_boot_observe.py --ntsc --sid-model 8580`. Omit `-ntsc` in the target
-and `--ntsc` in the observer for PAL. The observer checks the elaborated SID and
-clock before running and includes the revision in its receipt.
+`make sim-fes-c64-boot-ntsc-8580-build` builds the NTSC C64C whole-machine
+simulator for `scripts/c64_boot_observe.py --ntsc --sid-model 8580`. Omit
+`-ntsc` in the target and `--ntsc` in the observer for PAL. The observer checks
+the elaborated SID and clock before running and includes the revision in its
+receipt.
 
 `make sim-fes-c64-sid-8580` replays the same SID register writes as VICE 3.10
 reSID with its default nonlinear 8580 filter (`NEW_8580_FILTER=1`), external
@@ -968,6 +972,22 @@ voices and again over a sustained saw. The RTL interpolates transfer curves
 and uses the mean voice quantization dither. On the 240,813-sample fixture the
 largest PCM difference was 16 signed counts and the largest of 12 gain
 differences was 0.178 dB. These are measurements of the exercised sequences.
+
+The core plays the 8580 at four times VICE's PCM scale, which the bench divides
+out. A full 440 Hz triangle is then 2.3 dB quieter than on the default MOS6581
+path. Two published adjustments made against real chips put the 8580 2 to 3 dB
+below the 6581:
+
+- [VICE bug 1696](https://sourceforge.net/p/vice-emu/bugs/1696/) (2022-03-19):
+  the 8580 constants a tester fitted by matching reSID to a real 6581 and a
+  real 8580 on one mixer give 2.5 dB in reSID.
+- [libsidplayfp 1b33e80](https://github.com/libsidplayfp/libsidplayfp/commit/1b33e80)
+  scales the 6581 by 3/2 and the 8580 by 5/2. Applied to reSID's 6.7 dB
+  difference, that leaves 2.2 dB.
+
+Chips vary, and neither source gives a calibrated voltage. Three full voices
+with the filter at any setting stay below the clip point, except brief peaks of
+three pulse voices at resonance 15 and the lowest cutoffs.
 
 Normal runs use a checked-in reference. VICE's dither uses the host C library's
 `rand()` sequence. The stored reference was generated on Linux with glibc.

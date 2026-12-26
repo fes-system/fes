@@ -318,9 +318,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. A
-machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
-and floppies staged by digest and bound to the game, as an AT does, and the
-agent sends them as `ata_disk` and `floppies` in the same request. The
+machine that declares `fes.media.ata-disk` (an Amiga) or `fes.media.atapi-cd` (a
+CD32) instead has its hard disk, floppies and CD staged by digest and bound to the
+game, as an AT does, and the agent sends them as `ata_disk`, `floppies` and
+`cd_image` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -996,7 +997,11 @@ optional sealed package ID, and on an appliance boot the bootstrap ticket
 fields mean there is no sealed record (for example an unsealed diagnostic image), not
 that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 (`version`, `revision`, `os`, `arch`) and forwards `target.artifacts` and
-`target.api_version` when the target is reachable. Authenticated target health
+`target.api_version` when the target is reachable. Concurrent `Service.Health`
+observations and `Service.Status` target refreshes coalesce onto one in-flight
+target probe per target, and `Service.Status` reuses the target status observed
+by its connection refresh rather than issuing a duplicate `GET /v1/status`.
+Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
 `selected` and `generation`, and the host forwards them as `target.software`.
@@ -1756,8 +1761,9 @@ declares one unit-0 medium. A Spectrum shell that also declares
 `fes.media.spectrum-disk` 1.0 and the optional `fes.media.spectrum-disk-trdos`
 1.0 (the Pentagon's Beta 128) has role `disk`, format `spectrum-disk-trdos`,
 names `.trd` and `.scl` up to 1 MiB, on unit 1 beside the cassette; with
-`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A) instead, format
-`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `internal/spectrumdisks`
+`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A), format
+`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `fes.spectrum` declares both,
+and its model decides which drive the machine has. `internal/spectrumdisks`
 converts the disk at insertion to the unit's raw track image, built as Fuse
 1.6.0's `disk.c` builds the disk, and refuses one for the other drive. A
 launch sets the image's boot flag, so the core resets and boots it (into
@@ -2128,13 +2134,8 @@ tagged PRT. The machine card on the left has the mark, label, an FES or PORT
 badge from the core's origin, the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
 Return to play and Stop while it runs). The right column has the drive row and
-the games for the selected model. For C64 the
-default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NTSC (`fes.c64-ntsc`),
-6567R56A early NTSC (`fes.c64-early-ntsc`), Drean PAL-N (`fes.c64-pal-n`),
-and PAL and NTSC C64C
-(`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
-entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The view reads every model's machine entry
+the games for the selected model. Each model launches
+its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
 (`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
@@ -4043,7 +4044,17 @@ chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
 core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
 `storage.unused_objects` / `unused_bytes`, and remove them through
-`POST /api/cleanup`. An upload needs a
+`POST /api/cleanup`. On bare-metal FesOS, `GET /api/state` may also report
+`maintenance` capability booleans (`screenshot`, `dmesg`, `backup`, `restore`),
+enabling the **Maintenance** tab in `content_page.html` (hidden on Linux
+FogCast where `maintenance` is omitted). All four endpoints require the same
+PIN session cookie and `X-FES-Content: 1` header:
+`GET /api/maintenance/screenshot` (`image/png`, `nosniff`, fetched as a `blob:`
+URL preview), `GET /api/maintenance/dmesg` (`text/plain`, optional `?lines=N`
+default 200 capped at 2000), `GET /api/maintenance/backup` (`application/zip`
+built by `shell.BuildBackupArchive`), and `POST /api/maintenance/restore`
+(optional `?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
+`shell.MaxBackupArchiveSize`). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is
@@ -5649,8 +5660,14 @@ ZX80 `.o` programs. The name of the selected tape picks the machine:
 it back to ZX81 for a `.p` file (`fogcast/family_core.go`). The same file moves a
 title of a retired one-model core to the installed `fes.zx81` family package when
 it is launched, with its model, ROM, media and saves; if the move fails, the
-title starts on its old package. The
-live-media selector continues to admit `.p` only. Machine-bound
+title starts on its old package. The Spectrum works the same way: a title of
+`fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` or an older
+`fes.spectrum` package moves to the installed family package, a `.dsk` picks the
++2A/+3, a `.trd` or `.scl` the Pentagon, and a snapshot a model that can run it.
+`LaunchOn` does this once the kit is known, because each kit keeps its own
+models. The C64 is one core too: titles of the five other C64 and C64C packages
+move to `fes.c64` with their model. A launch is refused when the title's model has no ROM in its firmware
+image (`launchModelROM`). The live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
 After a successful ZX81 or ZX80 cassette import and media selection, tenfoot
 records the picked basename with the strict `PUT /api/v1/library/core-entries/{game_id}/media-name`
@@ -5944,10 +5961,17 @@ on DE10) declare generic operational interfaces (`fes.video.scanout`,
   recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
   `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
   and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
-- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
-  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
-  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
-  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`,
+  `sim-fes-de25-core-pilot`), and FesOS/runtime unit coverage are complete.
+  PR #1080 merged the foundation (`de25-core-v2` capabilities/inspect smoke).
+  The pure-BRAM DE25 Format-6 pilot core `fes.core-pilot`
+  (`boards/de25nano/core_pilot/`, unit-0 `rom-load` cartridge + unit-1
+  `removable` hot-swap disk, `fes.video.overlay`, `fes.input.gamepad`, 48 kHz
+  PCM) is sealed with Quartus Pro 26.3 (package
+  `260c49a54b38c7c8ea69e943214117a92d7d5a88fe5ed941b0952d48436689cd`, build
+  `2e8d8557a0d249b50ff12cf325b55e77`, `all_reported_timing_pass: true`,
+  `unreviewed_failed_rules: 0`, `package_timing_admission: true`). Exact-head
+  DE25 Linux and bare-metal FesOS HIL provenance is recorded on the pilot PR.
 
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
@@ -6797,10 +6821,10 @@ needed to qualify boot and persistence on both environments.
 
 Cores declaring `fes.computer` `1.1` with `fes.media.atapi-cd` `1.0` expose
 a read-only secondary-IDE ATAPI CD-ROM unit (`unit 3`, capability bit `25`)
-for `.iso` and `.cue`/`.bin` disc images from 2048 B to 900 MiB (`943,718,400` B):
+for `.iso` and `.cue` disc images (with `.bin`, `.iso` or `.wav` files) from 2048 B to 900 MiB (`943,718,400` B):
 
 ```text
-hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from .cue/.bin)
+hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from a .cue and its files)
   -> internal/hostapi (POST /api/v1/core-media/cd, PUT /api/v1/library/core-entries/{game_id}/media,
        POST /api/v1/session/cd/{insert,eject})
   -> fogcast.Service -> targetclient (X-FogCast-CD-Image on launch,
@@ -6810,6 +6834,12 @@ hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from 
   -> mister-runtime (AtapiCdService worker over FES_WINDOW_GRANT_RW_NC DDR window
        [0x02000000, 0x02500000), CD-DA 44.1 kHz ring producer, + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
 ```
+
+An audio track of a CUE sheet may come from a `WAVE` (or `WAV`) file. `protocol.PlanCueDisc`
+finds the samples in it, and the FESCD01 stream carries only those, with zeros up to the end of
+the last 2352-byte sector, so kits see the same container as for a `.bin`. The file has to be PCM
+(plain, or extensible with the PCM subformat), 44.1 kHz, stereo and 16 bits. `CATALOG`,
+`CDTEXTFILE`, `ISRC`, `PERFORMER`, `SONGWRITER` and `TITLE` lines are skipped; `POSTGAP` is refused.
 
 Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
 the existing single-image `core_media` store and multi-disc `core_entry_media_set`

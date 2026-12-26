@@ -82,6 +82,8 @@ held off while a write burst is open. The managed DE25 RAM tester uses it.
 | `rd_valid`, `rd_data` | Read data, in request order. |
 | `wr_ack` | A write's column command has issued; its data is committed to the pins. |
 | `stop`, `busy` | `stop` refuses new requests and everything already accepted completes. `busy` is high while any accepted request or its data is in flight. |
+| `refresh_allow` | With `REFRESH_WINDOW=1`, an owed refresh is decided only on a clock with `refresh_allow` high and no request waiting. Otherwise not looked at: tie it high, or leave it open as the Dreamcast does. |
+| `refresh_owed` | Refreshes owed now, for a client that must make room for them before `REFRESH_POSTPONE`. Leave it open otherwise. |
 | `ready` | Initialization is complete. |
 
 The address is in `BURST`-halfword units. It is `{chip, row, bank, column}` by
@@ -112,6 +114,7 @@ read to.
 | `INIT_CKE_LOW`, `INIT_REFRESH_BEFORE`/`AFTER`, `EMRS*` | Power-up sequence. The defaults refresh both before and after the mode register, so either datasheet order is met. |
 | `DQM_ON_ADDR` | For the MiSTer addon, whose chip DQML/DQMH pins are A11/A12. The controller drives the mask on A11/A12 on every clock except ACT and MRS, and holds ACT off while the mask matters: during the read data's two-clock DQM latency and the later beats of a write burst. `sd_dqm` carries the same mask for separate pins. |
 | `REFRESH_POSTPONE` | Refreshes owed before refresh takes priority over requests. Owed refreshes otherwise run when no request waits. |
+| `REFRESH_WINDOW` | 1 for a client whose requests must not meet a refresh at some moments: owed refreshes also wait for `refresh_allow`, until `REFRESH_POSTPONE` are owed. A started refresh, and the precharge before it, runs to the end, so the client keeps `refresh_allow` low from tRP + tRFC before it needs the memory. 0 (the default) ignores `refresh_allow`. |
 
 ### Timing rules the controller keeps
 
@@ -131,8 +134,8 @@ read to.
 
 ## Tests
 
-`make sim-fes-sdram` (full tier, 72 cases) and `make sim-fes-sdram-smoke`
-(18 cases, the CI pull-request tier) run
+`make sim-fes-sdram` (full tier) and `make sim-fes-sdram-smoke` (the CI
+pull-request tier) run
 [`scripts/sim_fes_sdram.py`](../../../../scripts/sim_fes_sdram.py). It builds
 [`fes_sdram_bench.v`](../../sim/sdram/fes_sdram_bench.v) once per case, with:
 
@@ -150,20 +153,23 @@ scoreboard. It runs, in order:
 1. an address-bit walk;
 2. random mixed traffic with partial byte enables;
 3. timed sequential and random streams;
-4. idle refresh;
+4. idle refresh (with `+window_period`/`+window_len`, a refresh window);
 5. stop under load;
 6. a final read-back.
 
 There are three kinds of case:
 
 - **Pass cases** cover every board rate the part tables allow, both row
-  policies, BL1 and BL4, and BL2/BL8 PHY corners. Each must finish with no
-  timing violation, no data mismatch and no lost request.
+  policies, BL1 and BL4, BL2/BL8 PHY corners, and the refresh window open a
+  quarter of the time and never open. Each must finish with no
+  timing violation, no data mismatch, no lost request and no refresh
+  started outside the window.
 - **Checker cases** give the controller wrong numbers: short tRCD, tRP, tRAS,
   tRFC or tWR, a long refresh interval, broadcast commands on an encoded
   chip-select pin, separate-DQM scheduling on the addon's shared pins, or a
   wrong PHY depth. The model or the scoreboard must catch
-  each one.
+  each one. One more takes the refresh window's gate out of the controller:
+  refreshes must then start outside the window.
 - **Fault cases** damage the chip model: a stuck data bit, an ignored row bit,
   ignored DQM, an ignored column bit, lost writes, swapped DQML/DQMH, or a
   byte lane that is never written (lower, upper or both). Each must show up as

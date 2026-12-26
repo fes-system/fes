@@ -161,8 +161,10 @@ module pcp5_system_exec (
     wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
     wire [4:0] arriving_head_count = insn_ahead_held ? 5'd16 : arriving_count;
     wire [127:0] next_head_line  = insn_any ? insn_head_line : insn_arriving_line;
-    wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line :
-                                   insn_arriving_ahead ? insn_arriving_line : 128'd0;
+    // With neither line there, the bytes are junk past the fetched count, as
+    // any past the ahead line are. Whether one arrives is known too late to
+    // blank them.
+    wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line : insn_arriving_line;
     // An operand owns its packet until the completion edge clears the claim.
     wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
     wire [127:0] front_bytes = head_bytes;
@@ -187,6 +189,9 @@ module pcp5_system_exec (
     wire [127:0] tap0_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset});
     (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_one});
     (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + step_two);
+    // The first bytes after a pair again, for its predecode: a second step of
+    // at most eleven leaves them within the bytes cut after the first.
+    wire [39:0] pair_head_tap = 40'(single_head_bytes >> {second_step, 3'b000});
     (* keep *) wire [31:0] single_head_eip = flat_fetch + 32'(step_one);
     (* keep *) wire [31:0] pair_head_eip = flat_fetch + 32'(step_two);
     wire [4:0] tap0_count = insn_extent >= 6'd16 ? 5'd16 : insn_extent[4:0];
@@ -198,7 +203,7 @@ module pcp5_system_exec (
     wire [3:0] tap0_length, single_head_length, pair_head_length;
     pcp5_u_length tap0_predecode (.bytes(tap0_bytes[39:0]), .u_length(tap0_length));
     pcp5_u_length single_predecode (.bytes(single_head_bytes[39:0]), .u_length(single_head_length));
-    pcp5_u_length pair_predecode (.bytes(pair_head_bytes[39:0]), .u_length(pair_head_length));
+    pcp5_u_length pair_predecode (.bytes(pair_head_tap), .u_length(pair_head_length));
     pcp5_fp_geometry_pkg::geometry_t tap0_fp_geometry, single_head_fp_geometry, pair_head_fp_geometry;
     if (STAGE_FP_GEOMETRY) begin : tap_x87
         wire [4:0] tap0_fp_count = insn_arriving_head ? arriving_head_count : join_head ? 5'd16 : tap0_count;
@@ -209,7 +214,7 @@ module pcp5_system_exec (
             .count(tap0_fp_count), .room(tap0_fp_room), .geometry(tap0_fp_geometry));
         pcp5_fp_geometry single_decode (.bytes(single_head_bytes[31:0]),
             .count(single_fp_count), .room(single_head_room), .geometry(single_head_fp_geometry));
-        pcp5_fp_geometry pair_decode (.bytes(pair_head_bytes[31:0]),
+        pcp5_fp_geometry pair_decode (.bytes(pair_head_tap[31:0]),
             .count(pair_fp_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
     end else begin : no_tap_x87
         assign tap0_fp_geometry = '0;
@@ -453,6 +458,8 @@ module pcp5_system_exec (
             assert ((pair_head_bytes & ref_pair_mask) == (ref_pair_bytes & ref_pair_mask));
         if (head_updates && flat_finish && flat_pair)
             assert (second_step == single_head_length);
+        if (head_updates && flat_finish && flat_pair)
+            assert (second_step <= 4'd11 && pair_head_tap == pair_head_bytes[39:0]);
         if (head_updates && flat_finish)
             assert ((flat_pair ? step_two : {1'b0, step_one}) <= head_count);
         if (head_updates && flat_finish && join_next)

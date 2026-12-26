@@ -162,10 +162,10 @@ module fes_atari_st_core #(
     wire [15:0] rom_rdata, ram_rdata, ram_wdata;
     wire [1:0] ram_byte_enable;
     wire exp_phi2;
-    wire io_reset = machine_reset_io || system.machine.cpu.cpu.oReset;
-    wire input_reset = machine_reset_input || system.machine.cpu.cpu.oResetInput;
-    wire sound_reset = machine_reset_sound || system.machine.cpu.cpu.oResetSound;
-    wire raster_reset = machine_reset_raster || system.machine.cpu.cpu.oResetRaster;
+    wire io_reset = machine_reset_io || system.machine.cpu.cpu.reset_out;
+    wire input_reset = machine_reset_input || system.machine.cpu.cpu.reset_out_input;
+    wire sound_reset = machine_reset_sound || system.machine.cpu.cpu.reset_out_sound;
+    wire raster_reset = machine_reset_raster || system.machine.cpu.cpu.reset_out_raster;
     wire audio_valid, media_req, media_valid;
     wire [19:0] media_addr;
     wire [7:0] media_data;
@@ -201,7 +201,7 @@ module fes_atari_st_core #(
         .cpu_wdata(cpu_wdata), .cpu_byte_enable(cpu_byte_enable), .cpu_ready(cpu_ready),
         .cpu_rdata(cpu_rdata)
     );
-    st_system #(.ENABLE_FLOPPY_WRITE(1), .EARLY_RAM_WRITE_COMPLETION(1)) system (
+    st_system #(.ENABLE_FLOPPY_WRITE(1), .EARLY_RAM_WRITE_COMPLETION(1), .CPU_STEP_RAM(1)) system (
         .clk_sys(clk_sys), .reset(machine_reset), .cold_reset(system_cold_reset),
         .rom_req(rom_req), .rom_addr(rom_addr), .rom_rdata(rom_rdata), .rom_ready(rom_ready),
         .ram_req(ram_req), .ram_addr(ram_addr), .ram_wdata(ram_wdata),

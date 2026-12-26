@@ -315,12 +315,11 @@ nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
 multipliers), Pong's lock pins `552ba246` (fes#887), RISC-V's `8f453ebc`
 (fes#945), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
 (current main includes #296 and #299, retaining #289, #290, #292); each
-of those nextpnr pins is its own install. Apple II, Atari ST (fes#910) and C64 pin nextpnr
-`5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum pins
-nextpnr main `bd7a1c0d`, which contains #276 as merged and keeps that map, in
-its own slot. Coleco keeps the F0/F1 map on `bec82e36`. The Apple II and C64
-locks are byte copies of each other and share one slot; the other seven
-per-core locks that differ from `toolchain.lock` each have their own. The
+of those nextpnr pins is its own install. Apple II and Atari ST (fes#910) pin nextpnr
+`5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum and C64 pin
+nextpnr main `bd7a1c0d`, which contains #276 as merged and keeps that map.
+Coleco keeps the F0/F1 map on `bec82e36`. The nine
+per-core locks that differ from `toolchain.lock` each have their own slot. The
 Atari ST video-part producer
 authenticates the ST lock and validates the same map. The Coleco development
 shell remains on `9128800f` and validates its C/D map. The other three
@@ -669,8 +668,8 @@ Registered FES producers select compiler pins from their corresponding
 `cores/fes-<core>/toolchain.lock`. The shared cache holds one install per tool,
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
-(`552ba246`), RISC-V (`8f453ebc`), Apple II, C64 and Atari ST (`5fe55f3d`),
-Spectrum (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
+(`552ba246`), RISC-V (`8f453ebc`), Apple II and Atari ST (`5fe55f3d`),
+Spectrum and C64 (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
 `CACHE_ROOT=` variable. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not a policy

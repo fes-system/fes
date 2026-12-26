@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/software"
@@ -105,6 +106,16 @@ func (e *Engine) defaults() {
 func (e *Engine) health(ctx context.Context, id string, deadline time.Time) error {
 	var since time.Time
 	var last error
+	var (
+		probes             int
+		healthyFailures    int
+		activationFailures int
+		maxHealthy         time.Duration
+		maxActivation      time.Duration
+		lastPhase          string
+		lastLoggedPhase    string
+		lastLoggedAt       time.Time
+	)
 	// Once readiness is observed before the startup deadline, allow that
 	// observation its full stability interval. Polling and one bounded probe
 	// need a little additional time to observe the end of the interval.
@@ -116,10 +127,29 @@ func (e *Engine) health(ctx context.Context, id string, deadline time.Time) erro
 		if since.IsZero() && !e.Now().Before(deadline) {
 			break
 		}
+		probes++
 		probeCtx, cancel := context.WithTimeout(ctx, e.Poll*4)
+		phase := "healthy"
+		healthyStart := time.Now()
 		err := e.Controller.Healthy(probeCtx, id)
-		if err == nil && e.ActivationReady != nil {
+		healthyDur := time.Since(healthyStart)
+		if healthyDur > maxHealthy {
+			maxHealthy = healthyDur
+		}
+		var activationDur time.Duration
+		if err != nil {
+			healthyFailures++
+		} else if e.ActivationReady != nil {
+			phase = "activation_ready"
+			activationStart := time.Now()
 			err = e.ActivationReady(probeCtx, id)
+			activationDur = time.Since(activationStart)
+			if activationDur > maxActivation {
+				maxActivation = activationDur
+			}
+			if err != nil {
+				activationFailures++
+			}
 		}
 		probeErr := probeCtx.Err()
 		if probeDeadline, ok := probeCtx.Deadline(); probeErr == nil && ok && !time.Now().Before(probeDeadline) {
@@ -152,6 +182,14 @@ func (e *Engine) health(ctx context.Context, id string, deadline time.Time) erro
 		} else {
 			since = time.Time{}
 			last = err
+			lastPhase = phase
+			now := e.Now()
+			if phase != lastLoggedPhase || lastLoggedAt.IsZero() || now.Sub(lastLoggedAt) >= 10*time.Second {
+				log.Printf("software readiness probe failed for %s: phase=%s healthy=%s activation=%s err=%v",
+					id, phase, healthyDur.Round(time.Millisecond), activationDur.Round(time.Millisecond), err)
+				lastLoggedPhase = phase
+				lastLoggedAt = now
+			}
 			// A dead process will not become ready by waiting. Let startup
 			// replace it before the readiness deadline.
 			if errors.Is(err, ErrProcessExited) {
@@ -162,6 +200,8 @@ func (e *Engine) health(ctx context.Context, id string, deadline time.Time) erro
 			return err
 		}
 	}
+	log.Printf("software readiness deadline exceeded for %s: probes=%d healthy_failures=%d activation_failures=%d max_healthy=%s max_activation=%s last_phase=%s last_err=%v",
+		id, probes, healthyFailures, activationFailures, maxHealthy.Round(time.Millisecond), maxActivation.Round(time.Millisecond), lastPhase, last)
 	return fmt.Errorf("software readiness deadline exceeded: %w", errors.Join(last, context.DeadlineExceeded))
 }
 

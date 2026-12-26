@@ -100,6 +100,8 @@ module fes_sdram_de25_sweep #(
     endgenerate
 
     wire [15:0] dq_sample;
+    // No refresh window here: refresh_owed is left open.
+    /* verilator lint_off PINCONNECTEMPTY */
     fes_sdram #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
         .DQM_ON_ADDR(0), .ROW_W(13), .COL_W(10), .BANK_W(2), .CS_COUNT(2), .CS_BROADCAST(1),
@@ -113,11 +115,12 @@ module fes_sdram_de25_sweep #(
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be),
         .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(wr_ack),
-        .stop(stop), .busy(busy),
+        .stop(stop), .refresh_allow(1'b1), .refresh_owed(), .busy(busy),
         .sd_cke(dram_cke), .sd_cs_n(dram_cs_n), .sd_ras_n(dram_ras_n), .sd_cas_n(dram_cas_n),
         .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_addr), .sd_dqm(dram_dqm),
         .sd_dq_out(dq_o), .sd_dq_oe(dq_oe), .sd_dq_in(dq_sample)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 `ifdef QUARTUS
     // DRAM_CLK leaves through the pin's own DDIO output on the machine clock:
     // low while clk is high and high while it is low, so it is still the

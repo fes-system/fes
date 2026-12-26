@@ -102,6 +102,81 @@ class RomTest(unittest.TestCase):
             self.assertEqual(hashlib.sha256(super_vga).hexdigest(), lock386['vgabios'])
             self.assertEqual(vga286, bios.vga_image(output, cpu286=True).read_bytes())
 
+    def test_vbe_pm_interface_table(self):
+        import re, struct
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            vga = bios.vga_image(output).read_bytes()
+            lst = (output / 'fes-vga.lst').read_text().splitlines()
+            want = {
+                'pm_table',
+                'pm_set_window',
+                'pm_set_display_start',
+                'pm_set_palette_data',
+                'pm_ports',
+                'pm_end',
+            }
+            labels = {}
+            pending = []
+            for line in lst:
+                m_off = re.match(r'^\s*\d+\s+([0-9A-F]{8})\s+(?:<\d+>\s+)?(.*)$', line)
+                if m_off:
+                    off = int(m_off.group(1), 16)
+                    for name in pending:
+                        labels[name] = off
+                    pending = []
+                    m_lbl = re.match(r'^([a-zA-Z0-9_]+):', m_off.group(2).strip())
+                    if m_lbl and m_lbl.group(1) in want:
+                        labels[m_lbl.group(1)] = off
+                else:
+                    m_lbl = re.match(r'^\s*\d+\s+(?:<\d+>\s+)?([a-zA-Z0-9_]+):', line)
+                    if m_lbl and m_lbl.group(1) in want:
+                        pending.append(m_lbl.group(1))
+            self.assertEqual(set(labels), want)
+            table = labels['pm_table']
+            size = labels['pm_end'] - table
+            self.assertGreaterEqual(size, 8)
+            self.assertLessEqual(size, 512)
+            o_win, o_disp, o_pal, o_ports = struct.unpack_from('<4H', vga, table)
+            self.assertEqual(o_win, labels['pm_set_window'] - table)
+            self.assertEqual(o_disp, labels['pm_set_display_start'] - table)
+            self.assertEqual(o_pal, labels['pm_set_palette_data'] - table)
+            self.assertEqual(o_ports, labels['pm_ports'] - table)
+            win = vga[labels['pm_set_window']:labels['pm_set_display_start']]
+            self.assertEqual(win[-1], 0xC3)
+            self.assertNotIn(0xC3, win[:-1])
+            self.assertEqual(vga[labels['pm_end'] - 4:labels['pm_end']], b'\xff\xff\xff\xff')
+            ports_bytes = vga[labels['pm_ports']:labels['pm_end']]
+            self.assertEqual(
+                struct.unpack(f'<{len(ports_bytes) // 2}H', ports_bytes),
+                (0x01ce, 0x01cf, 0x01d0, 0x03c8, 0x03c9, 0x03da, 0xffff, 0xffff),
+            )
+
+    def test_keyboard_irq_chained_int09_contract(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rom_path = bios.build(output)
+            rom = rom_path.read_bytes()
+            # keyboard_irq must test AUX_OBF (0x20) rather than requiring OBF=1 (and al, 0x21; cmp al, 1)
+            # so chained INT 09h handlers that read port 0x60 first still populate INT 16h.
+            src = (bios.SOURCE / 'keyboard.inc').read_text()
+            irq_block = src.split('keyboard_irq:', 1)[1].split('clear_irq1:', 1)[0]
+            self.assertIn('test al, 0x20', irq_block)
+            self.assertNotIn('cmp al, 1', irq_block)
+            self.assertIn('in al, 0x60', irq_block)
+            # BIOS polling paths must clear any already-consumed pending IRQ1 before returning.
+            self.assertIn('clear_irq1:', src)
+            init_block = src.split('init_keyboard:', 1)[1].split('keyboard_irq:', 1)[0]
+            self.assertIn('call clear_irq1', init_block)
+            rate_block = src.split('.rate_done:', 1)[1].split('.exit:', 1)[0]
+            self.assertIn('call clear_irq1', rate_block)
+            finish_block = src.split('.finish:', 1)[1].split('.return:', 1)[0]
+            self.assertIn('call clear_irq1', finish_block)
+            # Confirm the assembled handler bytes (50 e4 64 a8 20 75) are present without depending on
+            # the pinned NASM version's full-ROM SHA-256.
+            self.assertIn(bytes.fromhex('50 e4 64 a8 20 75'), rom)
+            self.assertNotIn(bytes.fromhex('50 e4 64 24 21 3c 01 75'), rom)
+
 
 class Machine:
     """QEMU's ISA machine, no APIC, fixed RTC, and the same C0000h bytes as the RTL."""

@@ -1138,6 +1138,12 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 	if !ok {
 		t.Fatal("missing fes.spectrum spec")
 	}
+	// A one-model package: a 48K Spectrum that takes tapes and 48K snapshots.
+	specSpec.ABIMinor = 0
+	specSpec.Interfaces = slices.DeleteFunc(slices.Clone(specSpec.Interfaces), func(i runtimeadmission.DE25StandardInterface) bool {
+		return i.ID != cg.FesComputerInterfaceMediaSpectrumTapeID && i.ID != "fes.media.spectrum-snapshot" &&
+			i.ID != runtimeadmission.FirmwareUploadInterfaceID
+	})
 	sna48 := makeStandardSNA48()
 	sna48Req := packagestore.TapeRequest{
 		Path:   "FES/GAME48.SNA",
@@ -1303,8 +1309,9 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 	}
 
 	// 3. Spectrum .sna conversion (48K -> ZXRS) & 128K .sna rejection on 48K core.
-	specMinor, specCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.spectrum")
-	specPort := newStandardMockPort(r.f.cpu.computerCPU, specMinor, specCaps, "0123456789abcdef0123456789abcdef", 0)
+	_, specCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.spectrum")
+	specCaps &^= cg.FesComputerCapabilityMediaSpectrumDisk | cg.FesComputerCapabilityPersistenceWords | cg.FesComputerCapabilityMachineModel
+	specPort := newStandardMockPort(r.f.cpu.computerCPU, specSpec.ABIMinor, specCaps, "0123456789abcdef0123456789abcdef", 0)
 	specPort.fwExpectedBytes = uint32(specSpec.FirmwareBytes[0])
 	specPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
 	specPort.mediaMin = cg.FesComputerSpectrumTapeMinBytes

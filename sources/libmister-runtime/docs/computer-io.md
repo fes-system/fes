@@ -59,7 +59,7 @@ Firmware ROM packages activate through `load_rom_core`,
 place of `programmed_path` on the first two: the runtime uploads it over
 opcodes 29..32 while execution is held, before any initial disk and before the
 release. `load_rom_library_core` with `firmware_path` also takes the game's
-`ata_disk` and `floppies` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
+`ata_disk`, `floppies` and `cd_image` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
 adds `fes.persistence.words` for the pc386 machine record. An explicit writable
 Atari ST initial library disk or later library insertion supplies its disk
 persistence and changes the active persistence mode. The PC/XT floppy is
@@ -244,6 +244,37 @@ at; then Saved. A failed save returns `save_failed`; recovery resumes every
 loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
+
+## ATAPI CD read-ahead and delay events
+
+The `fes.media.atapi-cd` service reads the disc image from the SD card. When a
+READ CD or READ CD MSF continues the previous one, a helper thread also reads
+the sectors after it: four more commands of the same size, 300 sectors at most.
+It only brings them into the page cache; each command still reads its own data.
+READ(10), READ(12) and a READ CD that does not continue the last one read
+nothing past their own end. CD-DA playback and a disc held in memory start no
+read-ahead.
+
+A data read of any length is made in pieces of 75 sectors. The service makes the
+next piece when the ring has taken the last one, and the helper thread reads the
+command's following sectors, 300 at most, meanwhile. The response gives the
+length of the whole read as soon as the first piece is ready. If that piece cannot
+be read, the command fails with no data. If a later one cannot be read, or the
+disc is changed, the rest of the length is filled with zeros and the command ends
+with CHECK CONDITION and the sense data of the error.
+
+Three `runtime` diagnostic events report delays that can leave a core without
+disc data. Each has the longest delay (`max_us`), the number of delays since the
+last such event (`count`), and the `opcode` and `lba` of the longest one.
+
+| Event | Reported when |
+| --- | --- |
+| `atapi_cd.slow_poll` | one pass of the service took 100 ms or more |
+| `atapi_cd.late_worker` | the service ran 50 ms or more after its last pass |
+| `atapi_cd.slow_read_ahead` | one read-ahead sector took 100 ms or more (`opcode` 0) |
+
+An event of each kind is written at most every 5 s, only while the service is
+idle, and once more for any delay still pending when the service stops.
 
 ## Protocol 2 operations
 

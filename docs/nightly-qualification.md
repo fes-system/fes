@@ -142,6 +142,11 @@ A result that is missing, unfinished or failed holds its cells back. Rerun the
 failed job, or start the workflow by hand on main.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
+Each preparation gets a private package cache. A pull request can have the
+same design inputs as main but a different recorded revision. The build host
+can share authenticated tools and downloads. Qualification checks the sealed
+revision before staging, and a retry bypasses an older rejected PR candidate
+without modifying it.
 A prepared candidate survives a failed or delayed kit run, and later nights
 keep qualifying that same candidate until something the core owns changes
 again. Candidates enter the qualified store only after applicable hardware
@@ -276,7 +281,9 @@ Every cell's current qualified object is the official `nightly` channel
 identity, and publishes the rows of
 [`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
-no official row (and not MENU) is reported as `unlisted` and left out. Spec
+no official row (and not MENU) is reported as `unlisted` and left out. So is
+the cell of a core whose recipe was deleted: while the live index still lists
+that core, `stage` asks for `--drop`. Spec
 metadata, such as `release_scope`, is unchanged, so held-back cores stay
 held back.
 An older DE10 pc386 object whose receipt says `kit: N/A` is not eligible.

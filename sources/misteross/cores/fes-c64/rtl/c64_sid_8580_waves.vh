@@ -2,7 +2,7 @@
 // MOS8580 combined-wave samples from VICE 3.10 reSID.
 // Copyright (C) 2010 Dag Lem <resid@nimrod.no>. See c64_sid.COPYING.
 // Generated exactly from wave8580__ST.h SHA256 5ea0a62754b5b3ef98d5870ef33de54edde64964d31ef9549bca0e3cb0b32169.
-function automatic [11:0] model_combined_triangle_saw(input [11:0] index);
+function automatic [11:0] mos8580_combined_triangle_saw(input [11:0] index);
  reg [191:0] row;
  begin
   case(index[11:4])
@@ -66,11 +66,11 @@ function automatic [11:0] model_combined_triangle_saw(input [11:0] index);
    8'hff: row = 192'hff0ff0ff0ff0ff0ff0ff0ff0fe0fe0fe0fe0fe0fe0fe0fe0;
    default: row = 0;
   endcase
-  model_combined_triangle_saw = SID_8580 ? row[12 * index[3:0] +: 12] : combined_triangle_saw(index);
+  mos8580_combined_triangle_saw = row[12 * index[3:0] +: 12];
  end
 endfunction
 // Generated exactly from wave8580_P_T.h SHA256 3a5d607aafc9646f6118de5a3d1b9a4bafccf700651da4acb1b1134832df883a.
-function automatic [11:0] model_combined_pulse_triangle(input [11:0] index);
+function automatic [11:0] mos8580_combined_pulse_triangle(input [11:0] index);
  reg [191:0] row;
  begin
   case(index[11:4])
@@ -204,11 +204,11 @@ function automatic [11:0] model_combined_pulse_triangle(input [11:0] index);
    8'hf0: row = 192'h000000000000000000000000000000000000000000000070;
    default: row = 0;
   endcase
-  model_combined_pulse_triangle = SID_8580 ? row[12 * index[3:0] +: 12] : combined_pulse_triangle(index);
+  mos8580_combined_pulse_triangle = row[12 * index[3:0] +: 12];
  end
 endfunction
 // Generated exactly from wave8580_PS_.h SHA256 676476fbfe85efe2c5e0d1ce8335d278cf39ada8df131a7198cb8499cbb8e51c.
-function automatic [11:0] model_combined_pulse_saw(input [11:0] index);
+function automatic [11:0] mos8580_combined_pulse_saw(input [11:0] index);
  reg [191:0] row;
  begin
   case(index[11:4])
@@ -357,11 +357,11 @@ function automatic [11:0] model_combined_pulse_saw(input [11:0] index);
    8'hff: row = 192'hff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0ff0;
    default: row = 0;
   endcase
-  model_combined_pulse_saw = SID_8580 ? row[12 * index[3:0] +: 12] : combined_pulse_saw(index);
+  mos8580_combined_pulse_saw = row[12 * index[3:0] +: 12];
  end
 endfunction
 // Generated exactly from wave8580_PST.h SHA256 4c3e6b4edc3ba34ec972baab501f68b812509b24c56383be782b9f1bc33e7c52.
-function automatic [11:0] model_combined_pulse_triangle_saw(input [11:0] index);
+function automatic [11:0] mos8580_combined_pulse_triangle_saw(input [11:0] index);
  reg [191:0] row;
  begin
   case(index[11:4])
@@ -400,6 +400,6 @@ function automatic [11:0] model_combined_pulse_triangle_saw(input [11:0] index);
    8'hff: row = 192'hff0ff0ff0ff0ff0ff0ff0fe0fe0fe0fe0fc0fc0fc0fc0fc0;
    default: row = 0;
   endcase
-  model_combined_pulse_triangle_saw = SID_8580 ? row[12 * index[3:0] +: 12] : combined_pulse_triangle_saw(index);
+  mos8580_combined_pulse_triangle_saw = row[12 * index[3:0] +: 12];
  end
 endfunction

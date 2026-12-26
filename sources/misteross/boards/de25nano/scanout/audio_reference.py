@@ -108,11 +108,11 @@ SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL}
+                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's.
-AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200')
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-cd32')
                     for standard in ('', '-ntsc'))
 PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
                   'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
@@ -236,7 +236,7 @@ def eligible_machine(directory, record):
                 'expansion_socket': False, 'audio_clock_reference_policy': MACHINE_POLICY}
     pll = machine_pll(params)
     require(pll is not None and
-            (params.get('programming_profile') == 'de25-linux-computer-v1' or async_inputs.native_upload_shell(params) or
+            (params.get('programming_profile') in ('de25-linux-computer-v1', 'de25-core-v2') or async_inputs.native_upload_shell(params) or
              async_inputs.mister_port(params)) and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
             'requires a standard machine-PLL profile')

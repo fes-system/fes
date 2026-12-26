@@ -238,7 +238,7 @@ the full 10k-row catalog fixture locally:
 make -C sources/FogCast test GO_TEST_FLAGS=
 ```
 
-The Atari 520ST family and shared FX68K files select `make sim-fes-atari-st`,
+The Atari 520ST family and shared 68000 files select `make sim-fes-atari-st`,
 covering CPU/MMU, SDRAM, peripherals, media upload, expansion and all video
 modes. Shared direct/scanline parts select Coleco and Atari ST; the shared
 computer mailbox and audio units include ST. Its reused C64 system PLL and

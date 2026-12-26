@@ -98,6 +98,7 @@ var de25OnlyCores = map[string]bool{
 	"fes.amiga-500plus": true, "fes.amiga-500plus-ntsc": true,
 	"fes.amiga-600": true, "fes.amiga-600-ntsc": true,
 	"fes.amiga-1200": true, "fes.amiga-1200-ntsc": true,
+	"fes.amiga-cd32": true, "fes.amiga-cd32-ntsc": true,
 }
 
 // The paired rows share names, family, scope, licence and presentation across kits.

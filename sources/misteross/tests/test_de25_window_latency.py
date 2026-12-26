@@ -38,13 +38,11 @@ class WindowLatencyTests(unittest.TestCase):
         self.assertIn('    is_window = has_window(spec, model)\n', source)
         self.assertIn('    if is_window:\n        exports += WINDOW_TOP\n', source)
         self.assertIn('def has_window(spec, model=None):\n', source)
-        # Spectrum, Atari ST, C64, PC386, and PC/XT all enable window unconditionally.
-        for name in ('spectrum', 'atari-st', 'c64', 'pc386', 'pcxt'):
+        # Atari ST, C64, PC386, and PC/XT all enable window unconditionally.
+        for name in ('atari-st', 'c64', 'pc386', 'pcxt'):
             self.assertIn('\nWINDOW = True\n', (ROOT / f'boards/de25nano/{name}/build.py').read_text())
-        spec_mod = B.load(ROOT / 'boards/de25nano/spectrum/build.py', 'de25_window_latency_spectrum')
-        self.assertTrue(B.has_window(spec_mod, '48'))
         c64_mod = B.load(ROOT / 'boards/de25nano/c64/build.py', 'de25_window_latency_c64')
-        self.assertTrue(B.has_window(c64_mod, 'pal'))
+        self.assertTrue(B.has_window(c64_mod, 'c64'))
 
     def test_generated_latency_is_checked(self):
         self.assertEqual(B.verify_window_latency(self.project(['0'] * 4, 0))['pipeline_stages'], 0)

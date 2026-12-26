@@ -26,10 +26,8 @@ package m68000_pkg;
         AB_PCREL,   // address of the word in IRC if PC relative, else AB_AY
         AB_PC2,     // address of the word in IRC
         AB_SP,      // active stack pointer
-        AB_SSP,     // supervisor stack pointer
         AB_FPC,     // saved PC
         AB_ZERO,
-        AB_ABSL,    // {ea[31:16], IRC}
         AB_VEC      // vector number * 4
     } abase_t;
 
@@ -41,32 +39,40 @@ package m68000_pkg;
         AO_D8,      // + IRC[7:0] sign extended
         AO_XN,      // + index register named by IRC
         AO_BRA,     // + branch displacement (IR[7:0], or IRC if that is zero)
-        AO_I        // + I
+        AO_I,       // + I
+        AO_RA       // + register port A
     } aoff_t;
 
     typedef enum logic [2:0] {
         EA_KEEP,
         EA_AU,      // address unit result
         EA_BASE,    // address unit base, before the offset
-        EA_IRCHI,   // high half from IRC
+        EA_IRC,     // high half from IRC, low half from the bus
         EA_BUSHI,   // high half from the bus
         EA_BUSLO    // low half from the bus
     } eaload_t;
 
     // ------------------------------------------------------ temporaries M, I
     typedef enum logic [3:0] {
-        TL_KEEP,
-        TL_BUSW,    // bus word, or the addressed byte for byte size
-        TL_BUSHI,
-        TL_BUSLO,
-        TL_BUSSH,   // shift in one byte (MOVEP)
-        TL_RES,     // ALU result (M only)
-        TL_REGB,    // register port B (M only)
-        TL_IRC,     // IRC sign extended (I only)
-        TL_IRCHI,
-        TL_IRCLO,
-        TL_MASKCLR  // drop the MOVEM register just transferred (I only)
-    } tload_t;
+        TM_KEEP  = 4'b0000,
+        TM_BUSW  = 4'b1100, // bus word, or the addressed byte for byte size (low half)
+        TM_BUSHI = 4'b1000,
+        TM_BUSLO = 4'b0100,
+        TM_BUSSH = 4'b1101, // shift in one byte (MOVEP)
+        TM_RES   = 4'b1110, // ALU result
+        TM_REGB  = 4'b1111  // register port B
+    } mload_t;              // {load high, load low, source}
+
+    typedef enum logic [3:0] {
+        TI_KEEP  = 4'b0000,
+        TI_BUSW  = 4'b1100, // as for M
+        TI_BUSHI = 4'b1000,
+        TI_BUSLO = 4'b0100,
+        TI_IRC   = 4'b1110, // IRC sign extended
+        TI_IRCHI = 4'b1010,
+        TI_IRCLO = 4'b0110,
+        TI_MASKCLR = 4'b0101 // drop the MOVEM register just transferred
+    } iload_t;              // {load high, load low, from IRC, mask}
 
     // ------------------------------------------------------ register write
     typedef enum logic [4:0] {
@@ -77,18 +83,15 @@ package m68000_pkg;
         RW_AU_AX,   // address unit result to A[ir 11:9]
         RW_AU_PID,  // same, only if the MOVE destination is (An)+
         RW_AU_SP,   // address unit result to the active stack pointer
-        RW_M_RY,    // M to the register in ir 2:0 (EXG, UNLK)
+        RW_AU_RY,   // address unit result to the register in ir 2:0 (EXG)
         RW_MOVEM,   // bus data to the current MOVEM register
         RW_MULDIV,  // multiply/divide result to D[ir 11:9]
-        RW_AU_SSP,
-        RW_BASE_AY, // address unit base to A[ir 2:0]
-        RW_BUSSSP   // {M high half, bus} to the supervisor stack pointer
+        RW_BUSSP    // {M high half, bus} to the active stack pointer (reset)
     } regw_t;
 
     // --------------------------------------------------------- write data
-    typedef enum logic [4:0] {
+    typedef enum logic [3:0] {
         WD_RESHI, WD_RESLO, WD_MHI, WD_MLO,
-        WD_B3, WD_B2, WD_B1, WD_B0,     // bytes of the ALU result (MOVEP)
         WD_EAHI, WD_EALO,
         WD_FPCHI, WD_FPCLO,
         WD_SR,
@@ -104,7 +107,7 @@ package m68000_pkg;
         FP_PC,      // PC of the next prefetch
         FP_PC2,     // address of the word in IRC
         FP_PC4,     // address of the word in IR
-        FP_EA,      // address unit base
+        FP_EA,      // address temporary
         FP_JSRPC,   // FP_PC for JSR only
         FP_BSRPC,   // FP_PC for word displacement branches only
         FP_INT      // FP_PC4, or FP_PC when leaving STOP
@@ -212,12 +215,13 @@ package m68000_pkg;
         aoff_t    off;
         logic     auaddr;   // bus address is base+off, not base
         eaload_t  ea;
-        tload_t   m;
-        tload_t   i;
+        mload_t   m;
+        iload_t   i;
         regw_t    rw;
         logic     rwfault;  // register write happens even on an address error
         logic     flfault;  // condition codes too
         wdata_t   wd;
+        logic     wdh;      // a byte comes from the high half of wd (MOVEP)
         fpc_t     fp;
         special_t sp;
         smp_t     smp;
@@ -231,21 +235,29 @@ package m68000_pkg;
         A_MOVE, A_ADD, A_SUB, A_CMP, A_ADDX, A_SUBX, A_NEG, A_NEGX,
         A_AND, A_OR, A_EOR, A_NOT, A_CLR,
         A_ABCD, A_SBCD, A_NBCD,
-        A_EXTW, A_EXTL, A_SWAP,
+        A_SWAP,
         A_BTST, A_BCHG, A_BCLR, A_BSET,
         A_SCC, A_TAS,
         A_ADDNF, A_SUBNF, A_MOVENF,     // no condition codes
         A_ASL, A_LSL, A_ROXL, A_ROL, A_ASR, A_LSR, A_ROXR, A_ROR
     } aluop_t;
 
+    // The low two bits pick a register, M, I or a constant
     typedef enum logic [3:0] {
-        AS_RX, AS_RY, AS_M, AS_I,
-        AS_QUICK,       // 1 to 8 from the opcode
-        AS_MOVEQ, AS_ONE,
-        AS_MOVEM,       // current MOVEM register
-        AS_SR, AS_USP
+        AS_RX    = 4'b0000,
+        AS_RY    = 4'b0100,
+        AS_MOVEM = 4'b1000, // current MOVEM register
+        AS_USP   = 4'b1100,
+        AS_M     = 4'b0001,
+        AS_I     = 4'b0010,
+        AS_QUICK = 4'b0011, // 1 to 8 from the opcode
+        AS_MOVEQ = 4'b0111,
+        AS_ONE   = 4'b1011,
+        AS_SR    = 4'b1111
     } asel_t;
-    typedef enum logic [2:0] { BS_RX, BS_RY, BS_M, BS_I, BS_SR } bsel_t;
+    typedef enum logic [2:0] {
+        BS_RX = 3'b000, BS_RY = 3'b100, BS_M = 3'b001, BS_I = 3'b010, BS_SR = 3'b011
+    } bsel_t;
     typedef enum logic [1:0] { D_NONE, D_RX, D_RY, D_USP } dsel_t;
 
     localparam logic [1:0] SZ_B = 2'd0, SZ_W = 2'd1, SZ_L = 2'd2;
@@ -260,6 +272,7 @@ package m68000_pkg;
         logic [1:0] size;   // operand size on the bus
         logic [1:0] alusize;
         logic    asext;     // sign extend operand A from word
+        logic    asextb;    // sign extend operand A from byte, to a word
         asel_t   as;
         bsel_t   bs;
         aluop_t  op;

@@ -9,10 +9,13 @@
 `define C64_NTSC_TOD_HZ 60
 `define C64_PALN_CPU_HZ 1_023_440
 `define C64_PALN_TOD_HZ 50
-// Timing selector: 0 = PAL, 1 = NTSC R8, 2 = early NTSC R56A, 3 = PAL-N 6572.
-`define C64_CYCLES_PER_LINE(ntsc) ((ntsc) == 2 ? 64 : ((ntsc) ? 65 : 63))
-`define C64_LINES_PER_FRAME(ntsc) ((ntsc) == 2 ? 262 : ((ntsc) == 1 ? 263 : 312))
-`define C64_CYCLE_BITS(ntsc) $clog2(`C64_CYCLES_PER_LINE(ntsc) + 1)
+// Region (the machine's `region` input, held while it runs).
+`define C64_REGION_PAL 2'd0
+`define C64_REGION_NTSC 2'd1
+`define C64_REGION_EARLY_NTSC 2'd2
+`define C64_REGION_PALN 2'd3
+`define C64_CYCLES_PER_LINE(region) ((region) == 2'd2 ? 7'd64 : (region) != 2'd0 ? 7'd65 : 7'd63)
+`define C64_LINES_PER_FRAME(region) ((region) == 2'd2 ? 9'd262 : (region) == 2'd1 ? 9'd263 : 9'd312)
 
 // Cycle 14 starts at beam X=0. The capture includes both borders.
 `define C64_X_ZERO_CYCLE 14
@@ -40,10 +43,11 @@
 // See VICE x64sc, src/viciisc/vicii-chip-model.c, cycle_tab_pal and
 // cycle_tab_ntsc. Each sprite occupies a pointer cycle and the following
 // cycle. On the 6567R8 sprite 3's pointer and row straddle the line end.
-`define C64_SPRITE_POINTER_FIRST(ntsc) ((ntsc) ? 59 : 58)
-`define C64_SPRITE_POINTER(ntsc,n) (1 + ((`C64_SPRITE_POINTER_FIRST(ntsc)-1 + 2*(n)) % `C64_CYCLES_PER_LINE(ntsc)))
-`define C64_SPRITE_ROW(ntsc,n) (1 + (`C64_SPRITE_POINTER(ntsc,n) % `C64_CYCLES_PER_LINE(ntsc)))
-`define C64_SPRITE_DMA_FIRST(ntsc) ((ntsc) ? 56 : 55)
+// The schedule is the same sequence in every region; only its first cycle and
+// the line length move. c64_vic counts it as sprite slots: slot 0 is the DMA
+// check (cycle 55 on PAL, 56 elsewhere), sprite n's pointer is slot 3+2n and
+// its row slot 4+2n.
+`define C64_SPRITE_SLOT_AT_CYCLE1(region) (((region) == 2'd1 || (region) == 2'd3) ? 5'd10 : 5'd9)
 `define C64_SPRITE_EXPAND_CYCLE 56
 
 `endif

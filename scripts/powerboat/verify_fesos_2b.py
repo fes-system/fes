@@ -137,6 +137,11 @@ def resolve_host_bin(explicit: str | None = None, current_json: Path = DEFAULT_C
     return DEFAULT_HOST_BIN_FALLBACK
 
 
+def should_send_ctrl_b_fallback(uart_text_after_ready: str) -> bool:
+    """Return True when no reboot trampoline, U-Boot banner, or panic appeared after FesOS booted."""
+    return not any(tok in uart_text_after_ready for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:"))
+
+
 def match_boot_cfg_cleared(uart_text: str) -> str | None:
     """Identify which boot stage logged the one-shot BOOT.CFG clear."""
     if BOOT_CFG_CLEARED_UBOOT_RE.search(uart_text):
@@ -399,6 +404,7 @@ class Runner:
         restore_py: Path = DEFAULT_RESTORE_PY,
         rerecord_py: Path = DEFAULT_RERECORD_PY,
         audio_fcore: Path | None = None,
+        core_pilot_fcore: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
@@ -418,6 +424,7 @@ class Runner:
         self.restore_py = restore_py
         self.rerecord_py = rerecord_py
         self.audio_fcore = audio_fcore
+        self.core_pilot_fcore = core_pilot_fcore
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
@@ -774,12 +781,28 @@ class Runner:
         hdrs = {"Authorization": f"Bearer {tok}"}
         if headers:
             hdrs.update(headers)
-        req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
+        for attempt in range(6):
+            req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
+            try:
+                with self.opener.open(req, timeout=timeout) as resp:
+                    return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+            except urllib.error.URLError as exc:
+                if isinstance(exc.reason, ConnectionRefusedError) and attempt < 5:
+                    time.sleep(0.25)
+                    continue
+                raise
+
+    def renew_lease(self, base_url: str, tok: str, lease_tok: str) -> int | None:
         try:
-            with self.opener.open(req, timeout=timeout) as resp:
-                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
-        except urllib.error.HTTPError as exc:
-            return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+            rst, _, _ = self.http_req(
+                base_url, tok, "POST", "/v1/kit/renew",
+                body=None, headers={"X-FogCast-Kit-Lease": lease_tok}, timeout=10.0,
+            )
+            return rst
+        except Exception:  # noqa: BLE001
+            return None
 
     def claim_lease(self, base_url: str, tok: str, purpose: str) -> str:
         body = json.dumps({
@@ -800,16 +823,15 @@ class Runner:
         self._lease_stop = stop_ev
 
         def _renew_loop() -> None:
-            while not stop_ev.wait(20.0):
-                try:
-                    rst, _, _ = self.http_req(
-                        base_url, tok, "POST", "/v1/kit/renew",
-                        body=None, headers={"X-FogCast-Kit-Lease": lease_tok}, timeout=10.0,
-                    )
-                    if rst != 200:
-                        return
-                except Exception:  # noqa: BLE001
+            delay = 15.0
+            while not stop_ev.wait(delay):
+                rst = self.renew_lease(base_url, tok, lease_tok)
+                if rst == 200:
+                    delay = 15.0
+                    continue
+                if rst in (401, 403, 404, 409):
                     return
+                delay = 3.0
 
         th = threading.Thread(target=_renew_loop, daemon=True)
         self._lease_thread = th
@@ -827,29 +849,37 @@ class Runner:
     def cleanup_return_to_linux(self, base_url: str, tok: str, owner: str = "verify-fesos-2b-cleanup") -> bool:
         """Stop any active core and request reboot back to Linux under a kit lease."""
         try:
-            cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
-            try:
-                self.http_req(
+            for attempt in range(2):
+                cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
+                try:
+                    self.http_req(
+                        base_url,
+                        tok,
+                        "POST",
+                        "/v1/stop",
+                        body=None,
+                        headers={"X-FogCast-Kit-Lease": cleanup_lease},
+                        timeout=30.0,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                st_b, _, _ = self.http_req(
                     base_url,
                     tok,
                     "POST",
-                    "/v1/stop",
-                    body=None,
-                    headers={"X-FogCast-Kit-Lease": cleanup_lease},
-                    timeout=30.0,
+                    "/v1/boot/os",
+                    body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
+                    headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
+                    timeout=15.0,
                 )
-            except Exception:  # noqa: BLE001
-                pass
-            st_b, _, _ = self.http_req(
-                base_url,
-                tok,
-                "POST",
-                "/v1/boot/os",
-                body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
-                headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
-                timeout=15.0,
-            )
-            return st_b == 200
+                if st_b == 200:
+                    return True
+                if attempt == 0 and st_b in (401, 403, 409):
+                    self.stop_lease_renewal()
+                    self._lease_token = ""
+                    continue
+                return False
+            return False
         except Exception:  # noqa: BLE001
             return False
         finally:
@@ -864,6 +894,7 @@ class Runner:
         expected_pkg_id: str,
         *,
         audio_fcore_bytes: bytes | None = None,
+        core_pilot_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -1040,7 +1071,7 @@ class Runner:
             "/v1/development/insert-media",
             body=b"\x00" * 64,
             headers={**bind_hdrs, "Content-Type": "application/octet-stream"},
-            timeout=30.0,
+            timeout=90.0,
         )
         assert st == 200, f"POST /v1/development/insert-media status={st} body={raw_ins[:300]!r}"
         ins_st = json.loads(raw_ins)
@@ -1054,7 +1085,7 @@ class Runner:
             "/v1/development/eject-media",
             body=None,
             headers=bind_hdrs,
-            timeout=30.0,
+            timeout=90.0,
         )
         assert st == 200, f"POST /v1/development/eject-media status={st} body={raw_ej[:300]!r}"
         ej_st = json.loads(raw_ej)
@@ -1064,7 +1095,7 @@ class Runner:
         self.log("HTTP /v1/development/insert-media + eject-media PASS")
 
         # 6. POST /v1/stop + /v1/logs delta + POST /v1/development/reboot
-        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
         assert st == 200, f"POST /v1/stop status={st} body={raw_stop[:300]!r}"
         stop_st = json.loads(raw_stop)
         assert stop_st.get("state") == "idle", f"POST /v1/stop did not return idle: {stop_st}"
@@ -1079,6 +1110,146 @@ class Runner:
             "next_offset": jdelta["next_offset"],
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
+
+        if core_pilot_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
+            st_ci, _, raw_ci = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=core_pilot_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_ci == 200, f"core-pilot inspect status={st_ci} body={raw_ci[:300]!r}"
+            ci = json.loads(raw_ci)
+            assert ci.get("compatible") is True, f"core-pilot inspect incompatible: {ci}"
+            ci_desc = ci.get("descriptor") or {}
+            assert ci_desc.get("format") == 6, f"core-pilot bad format: {ci_desc}"
+            assert ci_desc.get("abi") == {"id": "fes.core", "major": 2, "minor": 0}, f"core-pilot bad abi: {ci_desc}"
+            assert (ci_desc.get("core") or {}).get("id") == "fes.core-pilot", f"core-pilot bad core id: {ci_desc}"
+            ci_slots = (ci_desc.get("media") or {}).get("slots") or []
+            assert (
+                len(ci_slots) == 2
+                and ci_slots[0].get("transport") == "rom-load"
+                and ci_slots[0].get("target_index") == 0
+                and ci_slots[1].get("transport") == "removable"
+                and ci_slots[1].get("target_index") == 1
+            ), f"core-pilot bad media slots: {ci_slots}"
+            cp_pkg_id = str(ci.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", cp_pkg_id), f"core-pilot bad package_id: {cp_pkg_id!r}"
+
+            st_cl, _, raw_cl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=core_pilot_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_cl == 200, f"core-pilot load status={st_cl} body={raw_cl[:400]!r}"
+            cl_st = json.loads(raw_cl)
+            cl_info = cl_st.get("core_package") or {}
+            assert cl_st.get("state") == "active" and cl_st.get("development") is True, f"core-pilot bad load status: {cl_st}"
+            assert cl_info.get("package_id") == cp_pkg_id and cl_info.get("core_id") == "fes.core-pilot", f"core-pilot bad core_package: {cl_info}"
+            cp_gen = int(cl_info.get("generation", 0))
+            assert cp_gen >= 1, f"core-pilot bad generation: {cl_info}"
+
+            cp_u0_hdrs = {
+                **lease_hdr,
+                "X-FogCast-Package-ID": cp_pkg_id,
+                "X-FogCast-Core-Generation": str(cp_gen),
+                "X-FogCast-Media-Unit": "0",
+            }
+            st_u0_ins, _, raw_u0_ins = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x55" * 256,
+                headers={**cp_u0_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=60.0,
+            )
+            assert st_u0_ins >= 400, f"expected unit 0 rom-load live insert rejection, got {st_u0_ins} {raw_u0_ins[:300]!r}"
+            st_s0, _, raw_s0 = self.http_req(base_url, tok, "GET", "/v1/status")
+            assert st_s0 == 200 and json.loads(raw_s0).get("state") == "active", f"session did not stay active after u0 insert reject: {st_s0} {raw_s0[:200]!r}"
+
+            st_u0_ej, _, raw_u0_ej = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/eject-media",
+                body=None,
+                headers=cp_u0_hdrs,
+                timeout=60.0,
+            )
+            assert st_u0_ej >= 400, f"expected unit 0 rom-load live eject rejection, got {st_u0_ej} {raw_u0_ej[:300]!r}"
+            st_s1, _, raw_s1 = self.http_req(base_url, tok, "GET", "/v1/status")
+            assert st_s1 == 200 and json.loads(raw_s1).get("state") == "active", f"session did not stay active after u0 eject reject: {st_s1} {raw_s1[:200]!r}"
+
+            cp_u1_hdrs = {
+                **lease_hdr,
+                "X-FogCast-Package-ID": cp_pkg_id,
+                "X-FogCast-Core-Generation": str(cp_gen),
+                "X-FogCast-Media-Unit": "1",
+            }
+            st_u1_a, _, raw_u1_a = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x11" * 512,
+                headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=60.0,
+            )
+            assert st_u1_a == 200, f"core-pilot u1 insert-a status={st_u1_a} body={raw_u1_a[:300]!r}"
+            u1_a = [u for u in (json.loads(raw_u1_a).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_a and u1_a[0].get("state") == "ready", f"core-pilot u1 insert-a not ready: {raw_u1_a[:300]!r}"
+
+            st_u1_b, _, raw_u1_b = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x22" * 768,
+                headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=60.0,
+            )
+            assert st_u1_b == 200, f"core-pilot u1 swap-b status={st_u1_b} body={raw_u1_b[:300]!r}"
+            u1_b = [u for u in (json.loads(raw_u1_b).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_b and u1_b[0].get("state") == "ready", f"core-pilot u1 swap-b not ready: {raw_u1_b[:300]!r}"
+
+            st_u1_ej, _, raw_u1_ej = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/eject-media",
+                body=None,
+                headers=cp_u1_hdrs,
+                timeout=60.0,
+            )
+            assert st_u1_ej == 200, f"core-pilot u1 eject status={st_u1_ej} body={raw_u1_ej[:300]!r}"
+            u1_ej = [u for u in (json.loads(raw_u1_ej).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_ej and u1_ej[0].get("state") == "empty", f"core-pilot u1 eject not empty: {raw_u1_ej[:300]!r}"
+
+            st_cs, _, raw_cs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
+            assert st_cs == 200 and json.loads(raw_cs).get("state") == "idle", f"core-pilot stop failed: {st_cs} {raw_cs[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
+            res["checks"]["core_pilot"] = {
+                "package_id": cp_pkg_id,
+                "core_id": "fes.core-pilot",
+                "format": 6,
+                "generation": cp_gen,
+                "unit0_live_insert_status": st_u0_ins,
+                "unit0_live_eject_status": st_u0_ej,
+                "unit1_insert_state": u1_a[0]["state"],
+                "unit1_swap_state": u1_b[0]["state"],
+                "unit1_eject_state": u1_ej[0]["state"],
+                "stop_state": "idle",
+            }
+            self.log(f"HTTP core-pilot Format 6 check PASS pkg={cp_pkg_id[:12]} u0_reject=({st_u0_ins},{st_u0_ej})")
 
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
@@ -1131,7 +1302,7 @@ class Runner:
             )
             assert active_ok, f"active {effective_audio_mode} core audio check failed: {active_info}"
 
-            st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+            st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
             assert st_as == 200, f"audio core POST /v1/stop status={st_as} body={raw_as[:300]!r}"
             as_st = json.loads(raw_as)
             assert as_st.get("state") == "idle", f"audio core POST /v1/stop did not return idle: {as_st}"
@@ -1194,6 +1365,10 @@ class Runner:
         if self.audio_fcore is not None:
             audio_fcore_bytes = self.audio_fcore.read_bytes()
             images[self.audio_fcore.name] = sha_bytes(audio_fcore_bytes)
+        core_pilot_fcore_bytes: bytes | None = None
+        if self.core_pilot_fcore is not None:
+            core_pilot_fcore_bytes = self.core_pilot_fcore.read_bytes()
+            images[self.core_pilot_fcore.name] = sha_bytes(core_pilot_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -1296,6 +1471,7 @@ class Runner:
         results: dict = {"passed": False}
         http_err: Exception | None = None
         boot_off = 0
+        fesos_ready_off = 0
         fesos_base_url: str | None = None
         restore_ok = False
         try:
@@ -1309,6 +1485,7 @@ class Runner:
                 raise RuntimeError("u-boot.itb altered unexpectedly")
 
             boot_off = self.ulen()
+            fesos_ready_off = boot_off
             r = subprocess.run(
                 ["timeout", "-k", "5", "30", self.kssh, self.profile["alias"], "/usr/sbin/fes-os-select select fesos --reboot"],
                 capture_output=True,
@@ -1331,6 +1508,7 @@ class Runner:
             if not fesos_base_url:
                 raise RuntimeError("could not parse FesOS agent addr from UART")
             self.log(f"Discovered FesOS base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
+            fesos_ready_off = self.ulen()
 
             results = self.exercise_fesos_http(
                 fesos_base_url,
@@ -1338,6 +1516,7 @@ class Runner:
                 fcore_bytes,
                 self.fcore.stem,
                 audio_fcore_bytes=audio_fcore_bytes,
+                core_pilot_fcore_bytes=core_pilot_fcore_bytes,
             )
             results["boot_cfg_cleared_by"] = cleared_by
 
@@ -1377,9 +1556,9 @@ class Runner:
                         fesos_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if fesos_base_url:
                         reboot_sent = self.cleanup_return_to_linux(fesos_base_url, fesos_tok)
-                    if not reboot_sent and self.uart is not None:
-                        utext_now = self.uart_text(boot_off)
-                        if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):
+                    if not reboot_sent and self.uart is not None and (fesos_base_url or fesos_ready_off > boot_off):
+                        utext_now = self.uart_text(fesos_ready_off)
+                        if should_send_ctrl_b_fallback(utext_now):
                             try:
                                 os.write(self.uart["fd"], b"\x02")
                             except Exception:  # noqa: BLE001
@@ -1475,6 +1654,7 @@ def main() -> int:
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
+    ap.add_argument("--core-pilot-fcore", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -1492,6 +1672,7 @@ def main() -> int:
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
+        core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,

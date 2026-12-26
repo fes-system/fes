@@ -1,0 +1,10 @@
+`verilator_config
+public_flat_rd -module "c64_machine" -var "debug_stage"
+public_flat_rd -module "c64_machine" -var "debug_error"
+public_flat_rd -module "fes_c64_firmware_rom" -var "cpu_even"
+public_flat_rd -module "fes_c64_firmware_rom" -var "cpu_odd"
+public_flat_rd -module "fes_c64_firmware_rom" -var "char_even"
+public_flat_rd -module "fes_c64_firmware_rom" -var "char_odd"
+public_flat_rd -module "fes_c64_firmware_rom" -var "drive_even"
+public_flat_rd -module "fes_c64_firmware_rom" -var "drive_odd"
+public_flat_rd -module "fes_c64_core" -var "model"

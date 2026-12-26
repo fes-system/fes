@@ -22,6 +22,11 @@ namespace {
 
 constexpr std::uint64_t kMaxCdImageBytes = 900ull << 20;
 
+// How far READ CD reads ahead of a sequential reader: four more commands of the
+// same size, up to four seconds of disc at single speed.
+constexpr std::uint32_t kReadAheadCommands = 4;
+constexpr std::uint32_t kReadAheadMaxSectors = 300;
+
 inline std::uint16_t ReadLe16(const std::uint8_t* p)
 {
 	return static_cast<std::uint16_t>(p[0] | (std::uint16_t(p[1]) << 8));
@@ -211,8 +216,64 @@ AtapiCdDisc::AtapiCdDisc(std::vector<BackingFile> files, std::vector<AtapiCdTrac
 {
 }
 
+AtapiCdReadAhead::AtapiCdReadAhead(std::function<void(std::uint32_t lba)> read)
+	: read_(std::move(read)), thread_(&AtapiCdReadAhead::ReadLoop, this)
+{
+}
+
+AtapiCdReadAhead::~AtapiCdReadAhead()
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		stop_ = true;
+	}
+	cv_.notify_all();
+	thread_.join();
+}
+
+void AtapiCdReadAhead::Want(std::uint32_t begin, std::uint32_t end)
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (next_ < begin || next_ > end) next_ = begin;
+		end_ = end;
+	}
+	cv_.notify_all();
+}
+
+std::uint64_t AtapiCdReadAhead::TakeSlowest(std::uint32_t* lba)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	const std::uint64_t us = slowest_us_;
+	*lba = slowest_lba_;
+	slowest_us_ = 0;
+	return us;
+}
+
+void AtapiCdReadAhead::ReadLoop()
+{
+	std::unique_lock<std::mutex> lock(mutex_);
+	for (;;) {
+		cv_.wait(lock, [this]() { return stop_ || next_ < end_; });
+		if (stop_) return;
+		const std::uint32_t lba = next_++;
+		lock.unlock();
+		const auto start = std::chrono::steady_clock::now();
+		read_(lba);
+		const auto us = static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - start).count());
+		lock.lock();
+		if (us > slowest_us_) {
+			slowest_us_ = us;
+			slowest_lba_ = lba;
+		}
+	}
+}
+
 AtapiCdDisc::~AtapiCdDisc()
 {
+	read_ahead_.reset(); // Its thread reads files_.
 	for (const BackingFile& f : files_) {
 		if (f.fd >= 0) close(f.fd);
 	}
@@ -503,7 +564,7 @@ bool AtapiCdDisc::OpenCue(const std::string& cue_path, std::unique_ptr<AtapiCdDi
 				tr.control = 0x14;
 				tr.sector_size = 2048;
 				tr.user_offset = 0;
-			} else if (mode == "MODE2/2352") {
+			} else if (mode == "MODE2/2352" || mode == "CDI/2352") {  // CD-i: raw Mode 2
 				tr.control = 0x14;
 				tr.sector_size = 2352;
 				tr.user_offset = 24;
@@ -730,11 +791,27 @@ bool AtapiCdDisc::ReadRaw2352(std::uint32_t lba, std::uint8_t* out2352) const
 	return ReadUser2048(lba, out2352 + 16);
 }
 
+void AtapiCdDisc::ReadAhead(std::uint32_t begin, std::uint32_t end)
+{
+	end = std::min(end, total_sectors_);
+	if (begin >= end) return;
+	if (std::none_of(files_.begin(), files_.end(),
+		[](const BackingFile& f) { return f.fd >= 0; })) return;
+	if (!read_ahead_) {
+		read_ahead_.reset(new AtapiCdReadAhead([this](std::uint32_t lba) {
+			std::uint8_t raw[generated::FesPc386AtapiCdRawSectorBytes];
+			(void)ReadRaw2352(lba, raw); // A failure is reported by the command's own read.
+		}));
+	}
+	read_ahead_->Want(begin, end);
+}
+
 AtapiCdDevice::AtapiCdDevice() = default;
 
 void AtapiCdDevice::InsertDisc(std::unique_ptr<AtapiCdDisc> disc)
 {
 	disc_ = std::move(disc);
+	read_cd_next_lba_ = 0;
 	tray_open_ = false;
 	current_lba_ = 0;
 	audio_start_lba_ = 0;
@@ -1113,6 +1190,122 @@ AtapiCdCommandResult AtapiCdDevice::HandleModeSense(const std::uint8_t cdb[12], 
 	return GoodDataIn(ClampAllocation(std::move(out), alloc));
 }
 
+namespace {
+
+// The bytes that READ CD's flags select from a sector, as spans of the raw sector.
+struct CdSectorLayout {
+	struct Span {
+		std::uint16_t offset;
+		std::uint16_t size;
+	};
+	Span spans[5];
+	std::size_t count = 0;
+	std::size_t error_bytes = 0; // C2 error data, always zero.
+
+	CdSectorLayout(const AtapiCdTrack& track, std::uint8_t flags)
+	{
+		if (track.is_audio) {
+			if ((flags & 0xf8u) != 0) Add(0, 2352);
+		} else {
+			const bool mode2 = track.user_offset == 24;
+			if (flags & 0x80u) Add(0, 12);
+			if (flags & 0x20u) Add(12, 4);
+			if ((flags & 0x40u) && mode2) Add(16, 8);
+			if (flags & 0x10u) Add(mode2 ? 24 : 16, 2048);
+			if (flags & 0x08u) Add(mode2 ? 2072 : 2064, mode2 ? 2352 - 2072 : 2352 - 2064);
+		}
+		const std::uint8_t error_field = static_cast<std::uint8_t>((flags >> 1) & 0x03u);
+		if (error_field == 1) error_bytes = 294;
+		else if (error_field == 2) error_bytes = 296;
+	}
+
+	std::size_t bytes() const
+	{
+		std::size_t n = error_bytes;
+		for (std::size_t i = 0; i < count; ++i) n += spans[i].size;
+		return n;
+	}
+
+private:
+	void Add(int offset, int size)
+	{
+		spans[count++] = {static_cast<std::uint16_t>(offset), static_cast<std::uint16_t>(size)};
+	}
+};
+
+} // namespace
+
+bool AtapiCdDevice::ReadNext(AtapiCdReadStream* stream, std::vector<std::uint8_t>* out,
+	AtapiCdCommandResult* err)
+{
+	out->clear();
+	if (!has_disc() || stream->media_gen != media_gen_) {
+		*err = CheckCondition(0x02, 0x3a, 0x00); // Medium Not Present
+		return false;
+	}
+	const std::uint32_t count = std::min(stream->remaining, std::uint32_t{kReadChunkSectors});
+	std::uint8_t raw[2352];
+	for (std::uint32_t i = 0; i < count; ++i) {
+		const std::uint32_t lba = stream->next_lba + i;
+		if (stream->user_only) {
+			if (!disc_->ReadUser2048(lba, raw)) {
+				*err = CheckCondition(0x05, 0x64, 0x00); // Illegal Mode for This Track (e.g. audio)
+				return false;
+			}
+			out->insert(out->end(), raw, raw + 2048);
+			continue;
+		}
+		const AtapiCdTrack* tr = disc_->FindTrack(lba);
+		if (!tr || !disc_->ReadRaw2352(lba, raw)) {
+			*err = CheckCondition(0x03, 0x11, 0x00); // Unrecovered Read Error
+			return false;
+		}
+		const CdSectorLayout layout(*tr, stream->flags);
+		for (std::size_t s = 0; s < layout.count; ++s) {
+			const auto& span = layout.spans[s];
+			out->insert(out->end(), raw + span.offset, raw + span.offset + span.size);
+		}
+		out->insert(out->end(), layout.error_bytes, 0);
+	}
+	stream->next_lba += count;
+	stream->remaining -= count;
+	const std::uint32_t ahead = std::min(kReadAheadMaxSectors, stream->remaining + stream->ahead);
+	if (ahead != 0) disc_->ReadAhead(stream->next_lba, stream->next_lba + ahead);
+	return true;
+}
+
+AtapiCdCommandResult AtapiCdDevice::StartRead(AtapiCdReadStream stream, std::uint64_t total_bytes)
+{
+	if (total_bytes == 0) return GoodNone();
+	if (total_bytes > 0xffffffffu) return CheckCondition(0x05, 0x24, 0x00); // Invalid Field in CDB
+	const std::uint32_t last = stream.next_lba + stream.remaining - 1;
+	stream.media_gen = media_gen_;
+	AtapiCdCommandResult err;
+	std::vector<std::uint8_t> data;
+	if (!ReadNext(&stream, &data, &err)) return err;
+	current_lba_ = last;
+	AtapiCdCommandResult r = GoodDataIn(std::move(data));
+	r.direction = generated::FesPc386AtapiCdDirIn;
+	r.total_bytes = static_cast<std::uint32_t>(total_bytes);
+	r.stream = stream;
+	return r;
+}
+
+AtapiCdCommandResult AtapiCdDevice::HandleReadUser(std::uint32_t lba, std::uint32_t blocks)
+{
+	AtapiCdCommandResult err;
+	if (!CheckReady(&err)) return err;
+	if (blocks == 0) return GoodNone();
+	if (lba >= disc_->total_sectors() || blocks > disc_->total_sectors() - lba) {
+		return CheckCondition(0x05, 0x21, 0x00); // Logical Block Address Out of Range
+	}
+	AtapiCdReadStream stream;
+	stream.next_lba = lba;
+	stream.remaining = blocks;
+	stream.user_only = true;
+	return StartRead(stream, std::uint64_t(blocks) * generated::FesPc386AtapiCdSectorBytes);
+}
+
 AtapiCdCommandResult AtapiCdDevice::HandleReadCd(const std::uint8_t cdb[12], std::uint32_t lba,
 	std::uint32_t count)
 {
@@ -1124,50 +1317,30 @@ AtapiCdCommandResult AtapiCdDevice::HandleReadCd(const std::uint8_t cdb[12], std
 	}
 
 	const std::uint8_t sector_type = static_cast<std::uint8_t>((cdb[1] >> 2) & 0x07u);
-	const std::uint8_t flags = cdb[9];
-	const bool want_sync = (flags & 0x80u) != 0;
-	const std::uint8_t header_code = static_cast<std::uint8_t>((flags >> 5) & 0x03u);
-	const bool want_user = (flags & 0x10u) != 0;
-	const bool want_edc = (flags & 0x08u) != 0;
-	const std::uint8_t error_field = static_cast<std::uint8_t>((flags >> 1) & 0x03u);
+	AtapiCdReadStream stream;
+	stream.next_lba = lba;
+	stream.remaining = count;
+	stream.flags = cdb[9];
+	if (stream.flags == 0) return GoodNone();
 
-	if (flags == 0) return GoodNone();
-
-	std::vector<std::uint8_t> out;
-	out.reserve(static_cast<std::size_t>(count) * 2352u);
-	std::uint8_t raw[2352];
-	for (std::uint32_t i = 0; i < count; ++i) {
-		const std::uint32_t cur_lba = lba + i;
-		const AtapiCdTrack* tr = disc_->FindTrack(cur_lba);
-		if (!tr) return CheckCondition(0x05, 0x21, 0x00);
+	const std::uint32_t end = lba + count;
+	std::uint64_t total_bytes = 0;
+	for (std::uint32_t cur = lba; cur < end;) {
+		const AtapiCdTrack* tr = disc_->FindTrack(cur);
+		if (!tr || tr->end_lba <= cur) return CheckCondition(0x05, 0x21, 0x00);
 		if (sector_type == 1 && !tr->is_audio) return CheckCondition(0x05, 0x64, 0x00);
 		if (sector_type == 2 && tr->is_audio) return CheckCondition(0x05, 0x64, 0x00);
-
-		if (!disc_->ReadRaw2352(cur_lba, raw)) {
-			return CheckCondition(0x03, 0x11, 0x00); // Unrecovered Read Error
-		}
-		if (tr->is_audio) {
-			if ((flags & 0xf8u) != 0) {
-				out.insert(out.end(), raw, raw + 2352);
-			}
-		} else {
-			if (want_sync) out.insert(out.end(), raw, raw + 12);
-			if (header_code & 0x01u) out.insert(out.end(), raw + 12, raw + 16);
-			if ((header_code & 0x02u) && tr->user_offset == 24) out.insert(out.end(), raw + 16, raw + 24);
-			if (want_user) {
-				const std::size_t uoff = (tr->user_offset == 24) ? 24u : 16u;
-				out.insert(out.end(), raw + uoff, raw + uoff + 2048);
-			}
-			if (want_edc) {
-				const std::size_t eoff = (tr->user_offset == 24) ? 2072u : 2064u;
-				out.insert(out.end(), raw + eoff, raw + 2352);
-			}
-		}
-		if (error_field == 1) out.insert(out.end(), 294, 0);
-		else if (error_field == 2) out.insert(out.end(), 296, 0);
+		const std::uint32_t span_end = std::min(end, tr->end_lba);
+		total_bytes += std::uint64_t(span_end - cur) * CdSectorLayout(*tr, stream.flags).bytes();
+		cur = span_end;
 	}
-	current_lba_ = lba + count - 1;
-	return GoodDataIn(std::move(out));
+	if (lba == read_cd_next_lba_) {
+		stream.ahead = std::min(kReadAheadMaxSectors,
+			std::min(count, kReadAheadMaxSectors) * kReadAheadCommands);
+	}
+	AtapiCdCommandResult r = StartRead(stream, total_bytes);
+	if (r.status == generated::FesPc386AtapiCdStatusGood) read_cd_next_lba_ = end;
+	return r;
 }
 
 AtapiCdCommandResult AtapiCdDevice::HandlePlayAudio(std::uint32_t lba, std::uint32_t len)
@@ -1270,42 +1443,10 @@ AtapiCdCommandResult AtapiCdDevice::ExecutePacket(const std::uint8_t cdb[12])
 		WriteBe32(&out[4], generated::FesPc386AtapiCdSectorBytes);
 		return GoodDataIn(std::move(out));
 	}
-	case 0x28: { // READ(10)
-		AtapiCdCommandResult err;
-		if (!CheckReady(&err)) return err;
-		const std::uint32_t lba = ReadBe32(&cdb[2]);
-		const std::uint32_t blocks = ReadBe16(&cdb[7]);
-		if (blocks == 0) return GoodNone();
-		if (lba >= disc_->total_sectors() || blocks > disc_->total_sectors() - lba) {
-			return CheckCondition(0x05, 0x21, 0x00); // Logical Block Address Out of Range
-		}
-		std::vector<std::uint8_t> out(static_cast<std::size_t>(blocks) * 2048u);
-		for (std::uint32_t i = 0; i < blocks; ++i) {
-			if (!disc_->ReadUser2048(lba + i, out.data() + static_cast<std::size_t>(i) * 2048u)) {
-				return CheckCondition(0x05, 0x64, 0x00); // Illegal Mode for This Track (e.g. audio)
-			}
-		}
-		current_lba_ = lba + blocks - 1;
-		return GoodDataIn(std::move(out));
-	}
-	case 0xa8: { // READ(12)
-		AtapiCdCommandResult err;
-		if (!CheckReady(&err)) return err;
-		const std::uint32_t lba = ReadBe32(&cdb[2]);
-		const std::uint32_t blocks = ReadBe32(&cdb[6]);
-		if (blocks == 0) return GoodNone();
-		if (lba >= disc_->total_sectors() || blocks > disc_->total_sectors() - lba) {
-			return CheckCondition(0x05, 0x21, 0x00);
-		}
-		std::vector<std::uint8_t> out(static_cast<std::size_t>(blocks) * 2048u);
-		for (std::uint32_t i = 0; i < blocks; ++i) {
-			if (!disc_->ReadUser2048(lba + i, out.data() + static_cast<std::size_t>(i) * 2048u)) {
-				return CheckCondition(0x05, 0x64, 0x00);
-			}
-		}
-		current_lba_ = lba + blocks - 1;
-		return GoodDataIn(std::move(out));
-	}
+	case 0x28: // READ(10)
+		return HandleReadUser(ReadBe32(&cdb[2]), ReadBe16(&cdb[7]));
+	case 0xa8: // READ(12)
+		return HandleReadUser(ReadBe32(&cdb[2]), ReadBe32(&cdb[6]));
 	case 0x2b: { // SEEK(10)
 		AtapiCdCommandResult err;
 		if (!CheckReady(&err)) return err;
@@ -1488,6 +1629,7 @@ void AtapiCdWindowService::Init(std::uint8_t* region_base, std::size_t region_by
 	waiting_data_out_ = false;
 	produced_ = 0;
 	ring_pos_ = 0;
+	chunk_pos_ = 0;
 	data_out_buf_.clear();
 	cdda_state_ = CddaState::kIdle;
 	cdda_start_paused_ = false;
@@ -1540,19 +1682,38 @@ bool AtapiCdWindowService::PumpDataIn(std::uint8_t* region_base)
 	bool progressed = false;
 
 	if (produced_ < total && produced_ >= consumed) {
+		auto& chunk = active_result_.data_in;
+		// One chunk a poll, so that the core can stop a long read and CD audio goes on.
+		if (chunk_pos_ == chunk.size() && produced_ - consumed < generated::FesPc386AtapiCdRingBytes) {
+			chunk_pos_ = 0;
+			AtapiCdCommandResult err;
+			if (active_result_.status == generated::FesPc386AtapiCdStatusGood &&
+				!device_.ReadNext(&active_result_.stream, &chunk, &err)) {
+				// The response already gave the length: fill it up, and fail at the end.
+				active_result_.status = err.status;
+				active_result_.sense_key = err.sense_key;
+				active_result_.asc = err.asc;
+				active_result_.ascq = err.ascq;
+				active_result_.error_flags = err.error_flags;
+			}
+			if (active_result_.status != generated::FesPc386AtapiCdStatusGood) {
+				chunk.assign(std::min<std::uint32_t>(total - produced_, 64u << 10), 0);
+			}
+		}
 		const std::uint32_t in_ring = produced_ - consumed;
 		if (in_ring < generated::FesPc386AtapiCdRingBytes) {
 			const std::uint32_t free_ring = generated::FesPc386AtapiCdRingBytes - in_ring;
-			const std::uint32_t to_copy = std::min(total - produced_, free_ring);
+			const std::uint32_t to_copy = std::min(
+				static_cast<std::uint32_t>(chunk.size()) - chunk_pos_, free_ring);
 			std::uint8_t* const ring_ptr = region_base +
 				(generated::FesPc386AtapiCdRingOffset - generated::FesPc386AtapiCdControlOffset);
 			const std::uint32_t first = std::min(to_copy,
 				generated::FesPc386AtapiCdRingBytes - ring_pos_);
-			std::memcpy(ring_ptr + ring_pos_, active_result_.data_in.data() + produced_, first);
+			std::memcpy(ring_ptr + ring_pos_, chunk.data() + chunk_pos_, first);
 			if (to_copy > first) {
-				std::memcpy(ring_ptr, active_result_.data_in.data() + produced_ + first,
-					to_copy - first);
+				std::memcpy(ring_ptr, chunk.data() + chunk_pos_ + first, to_copy - first);
 			}
+			chunk_pos_ += to_copy;
 			ring_pos_ = (ring_pos_ + to_copy) % generated::FesPc386AtapiCdRingBytes;
 			produced_ += to_copy;
 			const std::uint64_t prod_word = static_cast<std::uint64_t>(produced_) |
@@ -1851,6 +2012,7 @@ bool AtapiCdWindowService::Poll(std::uint8_t* region_base, std::size_t region_by
 		waiting_data_out_ = false;
 		produced_ = 0;
 		ring_pos_ = 0;
+		chunk_pos_ = 0;
 		data_out_buf_.clear();
 		StoreLe64(region_base, generated::FesPc386AtapiCdProducedOffset,
 			static_cast<std::uint64_t>(req_seq) << 32);

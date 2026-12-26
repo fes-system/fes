@@ -8,6 +8,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include "pal_sprite_slot.h"
 #ifndef TEST_SYS
 #define TEST_SYS 52224000
 #define TEST_CPU 985248
@@ -83,6 +84,7 @@ int main(int argc,char **argv){
                 const unsigned cycles[]={1,10,11,12,15,16,20,54,55,56,57,63};
                 r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__raster=serial<512?0x32:lines[serial%7];
                 r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__phi_div=serial<512?19:cycles[(serial/7)%12]-1;
+                r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__sprite_slot=pal_sprite_slot(r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__phi_div+1);
                 r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__fetch__DOT__den_seen=1;
                 r->ba_timing_sim_top__DOT__machine__DOT__vic__DOT__sprites__DOT__dma=serial<512?0:(serial*73)&255;
                 v[0x11]=0;v[0x15]=(serial*29)&255;v[0x17]=(serial*17)&255;

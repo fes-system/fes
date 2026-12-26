@@ -11,8 +11,8 @@ place with its own font, so its check reads that text:
 - `fes.zx81`: white paper, empty but for the inverse K cursor at the bottom
   left. Every model of the core starts there: the Timex models run the open
   ZX81 ROM, and the open ZX80 ROM keeps the original's edit-line place.
-- `fes.spectrum`: 48K grey paper with only the copyright line at the bottom.
-- `fes.spectrum128`: the 128K menu, a cyan highlight bar under the rainbow title.
+- `fes.spectrum`: 48K grey paper with only the copyright line at the bottom, the
+  model a new setup starts as.
 - `fes.c64`: the READY screen, a dark blue field in a light blue border with
   text only in its top rows.
 - `fes.pcxt-dos`: the GLaBIOS POST, a block of grey and coloured text on a
@@ -22,7 +22,7 @@ place with its own font, so its check reads that text:
   read at 720p with the tester's own 8x8 font. The runner also checks the
   RUNNING-to-PASS sequence against the active session.
 
-Cores without a check (Spectrum +2A/+3, Pentagon and pc386) exit 3 and add
+Cores without a check (pc386) exit 3 and add
 no check. OCR cannot read the Atari ST desktop:
 its menu text is large and pixelated and the desktop is a dithered fill.
 
@@ -385,36 +385,6 @@ def spectrum_48k(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tuple[
     return ok, ("48K Spectrum: " + detail) if ok else detail
 
 
-def spectrum_128k_menu(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tuple[bool, str]:
-    """128K Spectrum boot menu: a cyan highlight bar under a title with the rainbow stripes."""
-    px = _pixels(raw, width, height)
-    box, cells, why = _light_picture(px, width, height, 0.6)
-    if box is None:
-        return False, why
-    top, bottom, left, right = box
-    pwidth, pheight = right - left + 1, bottom - top + 1
-
-    def cyan(p):
-        return p[1] > 150 and p[2] > 150 and p[0] < 110
-    bar = [y for y in range(top, bottom + 1)
-           if sum(cyan(px[y][x]) for x in range(left, right + 1)) >= 0.25 * pwidth]
-    if not bar:
-        return False, "no highlight bar"
-    if (bar[-1] - bar[0] + 1) / pheight > 0.08 or not 0.2 <= (bar[0] - top) / pheight <= 0.55:
-        return False, "highlight bar is the wrong size or place"
-    hues = {
-        "red": lambda p: p[0] > 150 and p[1] < 110 and p[2] < 110,
-        "yellow": lambda p: p[0] > 150 and p[1] > 150 and p[2] < 110,
-        "green": lambda p: p[1] > 150 and p[0] < 110 and p[2] < 110,
-    }
-    title = [px[y][x] for y in range(max(top, bar[0] - 8), bar[0]) for x in range(left, right + 1)]
-    missing = [name for name, test in hues.items() if sum(map(test, title)) < 4]
-    if missing:
-        return False, "title has no " + ", ".join(missing) + " stripe"
-    ok, detail = _copyright_line(cells, box)
-    return ok, ("128K menu: " + detail) if ok else detail
-
-
 def c64_basic_ready(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> tuple[bool, str]:
     """C64 after reset: a dark blue field in a light blue border, text only in its top rows."""
     px = _pixels(raw, width, height)
@@ -521,7 +491,6 @@ CHECKS = {
     "fes.ramtest": ramtest_screen,
     "fes.zx81": zx81_k_cursor,
     "fes.spectrum": spectrum_48k,
-    "fes.spectrum128": spectrum_128k_menu,
     "fes.c64": c64_basic_ready,
     "fes.pcxt-dos": pcxt_glabios_post,
 }

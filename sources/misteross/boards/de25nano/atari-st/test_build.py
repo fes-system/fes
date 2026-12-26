@@ -67,14 +67,16 @@ class Derivations(unittest.TestCase):
             self.assertIn(line, sdc)
 
     def test_each_reset_group_has_a_register_of_its_own(self):
-        cpu = (ROOT / "cores/fes-common/rtl/fx68k/fx68k.sv").read_bytes()
+        cpu = (ROOT / "cores/fes-common/rtl/m68000/m68000.sv").read_bytes()
         result, record = derive.retarget_cpu(cpu)
         self.assertEqual(len(record["changes"]), len(derive.CPU_RESET_EDITS))
         # The copy loads exactly what the RESET output register loads.
         with self.assertRaises(ValueError):
-            derive.retarget_cpu(cpu.replace(b"!Nanod.permStart;", b"!Nanod.permStop;", 1))
+            derive.retarget_cpu(cpu.replace(b"6'd1) reset_out", b"6'd2) reset_out", 1))
         for name in derive.CPU_RESET_COPIES:
-            self.assertEqual(result.count(name.encode() + b" <= (uFc == 2'b01) & !Nanod.permStart;"), 1, name)
+            self.assertEqual(result.count(name.encode() + b" <= 1'b1;"), 1, name)
+            self.assertEqual(result.count(b"if (cnt == 6'd1) " + name.encode() + b" <= 1'b0;"), 1, name)
+            self.assertEqual(result.count(name.encode() + b" <= "), 3, name)
         rtl = ROOT / "cores/fes-atari-st/rtl"
         system, _ = derive.retarget_system((rtl / "st_system.sv").read_bytes())
         self.assertEqual(system.count(b".reset(exp_reset)"), 0)
@@ -99,8 +101,8 @@ class Derivations(unittest.TestCase):
         core = (ROOT / "boards/de25nano/shared-rtl/fes_atari_st_core.v").read_text()
         for name in ("", "_cpu", "_io", "_input", "_sound", "_raster"):
             self.assertEqual(core.count("machine_reset" + name + " <= machine_reset_next;"), 1, name)
-        for group, copy in (("io", "oReset"), ("input", "oResetInput"), ("sound", "oResetSound"),
-                            ("raster", "oResetRaster")):
+        for group, copy in (("io", "reset_out"), ("input", "reset_out_input"), ("sound", "reset_out_sound"),
+                            ("raster", "reset_out_raster")):
             self.assertIn("machine_reset_%s || system.machine.cpu.cpu.%s;" % (group, copy), core)
         self.assertEqual(core.count("always @(posedge clk_sys or posedge cold_reset) begin"), 1)
         for name in ("system_cold_reset", "video_cold_reset", "memory_cold_reset", "media_cold_reset"):
@@ -141,12 +143,12 @@ class Derivations(unittest.TestCase):
                 self.assertNotIn(b'"M10K"', data, name)
                 self.assertNotIn(b"altddio", data, name)
 
-    def test_transport_slice_matches_the_spectrum_lane(self):
-        other = importlib.util.spec_from_file_location("de25_spectrum_derive", HERE.parent / "spectrum/derive.py")
-        spectrum = importlib.util.module_from_spec(other)
-        other.loader.exec_module(spectrum)
+    def test_transport_slice_matches_the_shared_slice(self):
+        other = importlib.util.spec_from_file_location("de25_machine_transport", HERE.parent / "machine/transport.py")
+        shared = importlib.util.module_from_spec(other)
+        other.loader.exec_module(shared)
         source = (HERE.parent / "zx81-hps/fes_de25_computer.v").read_bytes()
-        self.assertEqual(derive.transport(source)[0], spectrum.transport(source)[0])
+        self.assertEqual(derive.transport(source)[0], shared.transport(source)[0])
 
 
 if __name__ == "__main__":

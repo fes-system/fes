@@ -2,7 +2,7 @@
 """Firmware-envelope, address coverage and provenance tests.
 
 Actual CPU instructions, SDRAM commands and HDMI pixels are validated separately
-with the existing FX68K/physical-memory boot harness, not a Python CPU stand-in.
+with the existing 68000/physical-memory boot harness, not a Python CPU stand-in.
 """
 import contextlib
 import hashlib

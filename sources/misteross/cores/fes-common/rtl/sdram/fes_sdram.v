@@ -29,6 +29,15 @@
 //
 // Refresh is owed every tREFI. Owed refreshes run when no request is waiting,
 // and take priority once REFRESH_POSTPONE are owed (at most 8 by JEDEC).
+// REFRESH_WINDOW=1 is for a client whose requests must not meet a refresh at
+// some moments: an owed refresh is then decided only on a clock with
+// refresh_allow high and no request waiting, and starts on the next; once
+// REFRESH_POSTPONE are owed it takes priority whatever refresh_allow is. A
+// refresh, with the precharge before it, runs to the end once started, so the
+// client keeps refresh_allow low from tRP + tRFC (and the pipeline) before it
+// needs the memory. With REFRESH_WINDOW=0 refresh_allow is not looked at.
+// refresh_owed is the count owed, for a client that must make room for
+// refreshes in time.
 //
 // stop refuses new requests; anything already accepted completes. busy is
 // high while any accepted request or its data is still in flight, including
@@ -87,6 +96,7 @@ module fes_sdram #(
     parameter [12:0] EMRS_VALUE = 13'd0,
     parameter [1:0] EMRS_BA = 2'b10,
     parameter integer REFRESH_POSTPONE = 4,
+    parameter integer REFRESH_WINDOW = 0,
     // Derived widths; do not override.
     parameter integer CS_W = CS_COUNT > 1 ? 1 : 0,
     parameter integer BURST_W = BURST == 8 ? 3 : BURST == 4 ? 2 : BURST == 2 ? 1 : 0,
@@ -107,6 +117,8 @@ module fes_sdram #(
     output reg  [DATA_W-1:0]     rd_data = {DATA_W{1'b0}},
     output reg                   wr_ack = 1'b0,
     input  wire                  stop,
+    input  wire                  refresh_allow,
+    output wire [3:0]            refresh_owed,
     output wire                  busy,
     output reg                   sd_cke = 1'b0,
     output reg  [CS_COUNT-1:0]   sd_cs_n = {CS_COUNT{1'b1}},
@@ -261,7 +273,9 @@ module fes_sdram #(
             if (ref_banks[i] && act_wait[i*CW +: CW] != 0) ref_act_ok = 1'b0;
         end
     end
-    wire want_refresh = owed >= REFRESH_POSTPONE || (owed != 0 && !q0_v);
+    assign refresh_owed = owed;
+    wire want_refresh = owed >= REFRESH_POSTPONE ||
+                        (owed != 0 && !q0_v && (REFRESH_WINDOW == 0 || refresh_allow));
 
     // ------------------------------------------------------------------
     // Data path state.

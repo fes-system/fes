@@ -12,10 +12,9 @@ is [cpu-hdmi-capture-path.md](design/cpu-hdmi-capture-path.md).
 
 `hdmi_pr_shell_personas.py` discovers persona modules from
 `boards/de25nano/producers/hdmi_pr_personas/persona_*.py` and from each
-in-tree family's `hdmi_pr_personas` list. Spectrum's module lives at
-`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py` and is
-named by
-`sources/misteross/cores/fes-spectrum/fes/core.toml`.
+family's `hdmi_pr_personas` list. The Spectrum's module lives in
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) at
+`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
 
 The default `--personas` list is `PERSONA_ORDER`:
 
@@ -43,9 +42,11 @@ Reviewed Logic Lock placement is `X2 Y5 X100 Y49`; routing is
 
 ## Build, verify and pack
 
-Quartus Prime Pro 26.3. Every Quartus run holds the Quartus lease
-(`python3 scripts/quartus_jobs.py run --edition pro -- ...` from
-`sources/misteross`). Nothing here programs a kit.
+Quartus Prime Pro 26.3. Every Quartus run holds the Quartus lease.
+For a pushed commit, dispatch with
+`python3 scripts/quartus_jobs.py remote --edition pro --host auto --needs-vendor de25 -- ...`
+from `sources/misteross`. Use `run` only for uncommitted bytes or a job that
+must stay on this host. Nothing here programs a kit.
 
 ```sh
 python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
@@ -70,6 +71,46 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
 `--personas` defaults to the comma-separated `PERSONA_ORDER` above.
 Bundle `manifest.json` `format` is `2`. Format 1 bundles must be rebuilt.
 `control_build_id` is derived from the static shell alone.
+
+## Build one persona against a released shell
+
+A core repository does not need the other personas, the vendor archive or the
+shell's IP generation to build its own persona.
+`build_hdmi_pr_shell_release.py` and `build_hdmi_pr_persona_package.py`, both in
+`boards/de25nano/producers/`, split the bundle build into three steps:
+
+```sh
+P=sources/misteross/boards/de25nano/producers
+
+# fes, once per static shell: seal the shell with its idle persona only
+python3 $P/build_hdmi_pr_shell_release.py --vendor-archive /path/to/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip \
+  --work out/shell-release-work --output out/shell-release
+
+# a family tree assembled by scripts/native_core.py: compile its persona alone
+python3 $P/build_hdmi_pr_persona_package.py build --shell-release out/shell-release --persona spectrum \
+  --work out/spectrum-work --package-output out/spectrum-persona
+
+# no Quartus: put persona packages into the released bundle
+python3 $P/build_hdmi_pr_persona_package.py compose --bundle out/shell-release/bundle --output out/composed \
+  out/spectrum-persona [out/another-persona ...]
+```
+
+- Only the release step needs the vendor archive.
+- A shell release holds the sealed idle-only bundle, the final static snapshot
+  (`root_b2.qdb`), the base revision's assembler baselines and the generated
+  project. It contains vendor IP, so keep it on our own build hosts.
+- A persona package holds the persona's bitstream, its build record and its
+  timing sign-off, and names the exact static shell it was compiled against.
+  The build needs the Quartus version of the release, reuses the released root
+  partition and applies the same timing, integrity and POF0 checks as the
+  bundle build.
+- `compose` refuses a persona compiled against another static shell, and a
+  duplicate id or hardware id. The result is an ordinary format 2 bundle that
+  `--verify`, `--pack` and the kits take unchanged. Its build record lists each
+  composed persona's source commit in `dependencies` and its package id in the
+  `persona_packages` parameter.
+- A new static shell (a new `control_build_id`) needs a new release, and every
+  persona built again against it.
 
 ## Persona switching
 

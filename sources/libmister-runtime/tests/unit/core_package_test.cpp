@@ -1464,6 +1464,28 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    assert(CheckCoreCompatibility(other_controller,NativePlatform::de25_nano).ok());
   }
  }
+ // The one C64 core has the setting beside its disk; the words need a layout.
+ auto c64_models=mister_test::De25C64ModelsDescriptor();
+ assert(CheckCoreCompatibility(c64_models,NativePlatform::de25_nano).ok());
+ c64_models.interfaces.erase(c64_models.interfaces.end()-2);
+ assert(!CheckCoreCompatibility(c64_models,NativePlatform::de25_nano).ok());
+ // One Spectrum core has both disk controllers because its setting chooses
+ // the model that uses one. Without the setting two controllers are refused.
+ auto models=mister_test::De25SpectrumModelsDescriptor();
+ assert(CheckCoreCompatibility(models,NativePlatform::de25_nano).ok());
+ for(const char* removed:{"fes.machine.model","fes.persistence.words"}) {
+  auto fixed=models;
+  for(auto i=fixed.interfaces.begin();i!=fixed.interfaces.end();++i)
+   if(i->id==removed){fixed.interfaces.erase(i);break;}
+  assert(!CheckCoreCompatibility(fixed,NativePlatform::de25_nano).ok());
+ }
+ {
+  auto no_setting=models;
+  auto& list=no_setting.interfaces;
+  list.erase(std::remove_if(list.begin(),list.end(),[](const mister::CoreInterface& i) {
+   return i.id=="fes.machine.model"||i.id=="fes.persistence.words";}),list.end());
+  assert(!CheckCoreCompatibility(no_setting,NativePlatform::de25_nano).ok());
+ }
  // A ZX81-family machine with no firmware endpoint is format 2; with one
  // declared it takes a sealed firmware image like any other machine.
  auto zx81=mister_test::De25StandardDescriptor();

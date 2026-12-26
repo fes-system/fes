@@ -13,6 +13,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_mister_shell.hpp"
 
@@ -704,10 +705,12 @@ public:
     return Busy("session display is unavailable");
    if(generation!=active_generation_||generation!=status_.generation||package_id!=status_.active_package.package_id)
     return Invalid("session display package or generation changed");
+   const bool fes_core=status_.active_package.descriptor.abi.id==native::generated::FesCoreABIID;
    bool capable=false;
    for(const auto& interface:status_.capabilities.active_interfaces)
-    if((interface.id==native::generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
-     interface.id==native::generated::FesComputerInterfaceVideoSessionDisplayID)&&
+    if(((fes_core&&interface.id==native::generated::FesCoreInterfaceVideoOverlayID)||
+     (!fes_core&&(interface.id==native::generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
+     interface.id==native::generated::FesComputerInterfaceVideoSessionDisplayID)))&&
      interface.major==1&&interface.minor==0)
      capable=true;
    if(!capable)return {ErrorCode::unsupported_interface,"session display is unavailable","menu"};
@@ -937,8 +940,9 @@ public:
 			// A package without a machine record uses the game only for its
 			// disks. Its volatile core-data namespace stays per core.
 			const auto& descriptor = package->info().descriptor;
-			const bool disks_only = (disk || floppies) && DeclaresComputerInterface(descriptor,
-				native::generated::FesComputerInterfaceMediaAtaDiskID) &&
+			const bool disks_only = (disk || floppies || cd_image) &&
+				(DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtaDiskID) ||
+				DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtapiCdID)) &&
 				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
 			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
 			if (prepared.ok() && disk != nullptr)
@@ -3351,7 +3355,7 @@ Error Runtime::LoadComposedCore(const std::string& directory, const std::string&
 namespace {
 // Launch disks bind the request's game.
 Error CheckLaunchDisks(const std::string& game_id, const AtaDiskImage* disk,
-	const std::vector<InitialComputerMedia>* floppies)
+	const std::vector<InitialComputerMedia>* floppies, const Pc386CdImage* cd_image)
 {
 	if (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) || !ValidAbsolutePath(disk->data_root)))
 		return Invalid("invalid ATA disk");
@@ -3360,6 +3364,10 @@ Error CheckLaunchDisks(const std::string& game_id, const AtaDiskImage* disk,
 			if (!ValidAbsolutePath(floppy.path) || !ValidAbsolutePath(floppy.data_root) ||
 				!native::PcFloppySizeAdmitted(floppy.size) || game_id.empty() || floppy.binding.game_id != game_id)
 				return Invalid("invalid launch floppy");
+	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
+		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
+		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
+		return Invalid("invalid launch CD image");
 	return {};
 }
 } // namespace
@@ -3374,12 +3382,8 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
 	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
-	const Error disks = CheckLaunchDisks(game_id, disk, floppies);
+	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
-	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
-		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
-		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
-		return Invalid("invalid launch CD image");
 	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))
 		return Invalid("invalid SoundFont path");
 	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi);
@@ -3410,7 +3414,7 @@ Error Runtime::LoadROMComposedCore(const std::string& directory, const std::stri
 Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& path, const CoreROMLink& link,
 	const InitialComputerMedia* initial_media, const std::string& game_id, const AtaDiskImage* disk,
-	const std::vector<InitialComputerMedia>* floppies)
+	const std::vector<InitialComputerMedia>* floppies, const Pc386CdImage* cd_image)
 {
 	if (!ValidAbsolutePath(path) || (!root.empty() && !ValidAbsolutePath(root)))
 		return Invalid("firmware upload requires a firmware source path");
@@ -3418,11 +3422,12 @@ Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string&
 		return Invalid("firmware game_id requires a core-data root");
 	if (initial_media && !game_id.empty() && initial_media->binding.game_id != game_id)
 		return Invalid("initial_media game_id must match request game_id");
-	if (initial_media && (disk || floppies))
+	if (initial_media && (disk || floppies || cd_image))
 		return Invalid("firmware load cannot combine initial_media with other disks");
-	const Error disks = CheckLaunchDisks(game_id, disk, floppies);
+	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", &link, nullptr, initial_media, game_id, disk, path, floppies);
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", &link, nullptr, initial_media, game_id, disk, path, floppies,
+		nullptr, cd_image);
 }
 Error Runtime::LoadROMsCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLinks& links)

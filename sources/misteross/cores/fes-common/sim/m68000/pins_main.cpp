@@ -582,6 +582,11 @@ int main(int argc, char** argv) {
     }
     reset_tests(); bus_tests(); vpa_tests(); interrupt_tests(); sample_tests(); stop_tests(); trace_tests();
     error_tests(); halt_tests(); arbitration_tests();
-    std::printf("pins, enable gap %d: %d tests pass, %d fail\n", gap, passed, failed);
+#ifdef STEP_RAM
+    const char *model = " with STEP_RAM";
+#else
+    const char *model = MIN_GAP ? " with ADDR_REG" : "";
+#endif
+    std::printf("pins%s, enable gap %d: %d tests pass, %d fail\n", model, gap < 0 ? gap : gap + MIN_GAP, passed, failed);
     return failed != 0;
 }

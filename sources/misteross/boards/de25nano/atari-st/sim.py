@@ -18,7 +18,9 @@ ROOT = BOARD.parents[1]
 SHARED = BOARD / "shared-rtl"
 ST = ROOT / "cores/fes-atari-st/rtl"
 COMMON = ROOT / "cores/fes-common"
-CPU = COMMON / "rtl/fx68k"
+CPU = COMMON / "rtl/m68000"
+CPU_PARTS = ("m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+             "m68000_muldiv.sv", "m68000_bus.sv")
 sys.path.insert(0, str(ROOT / "scripts"))
 import verilator_config  # noqa: E402
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
@@ -56,11 +58,11 @@ def sources(output):
     machine.write_bytes(derive.retarget_machine((ST / "st_machine.sv").read_bytes())[0])
     io = output / "st_io_de25.sv"
     io.write_bytes(derive.retarget_io((ST / "st_io.sv").read_bytes())[0])
-    cpu = output / "fx68k_de25.sv"
-    cpu.write_bytes(derive.retarget_cpu((CPU / "fx68k.sv").read_bytes())[0])
+    cpu = output / "m68000_de25.sv"
+    cpu.write_bytes(derive.retarget_cpu((CPU / "m68000.sv").read_bytes())[0])
     transport = output / "fes_de25_computer_transport.v"
     transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
-    return [HERE / "fes_de25_atari_st_standard.v", transport, sdram, native, memory, system, machine, io, cpu,
+    return [*(CPU / name for name in CPU_PARTS), HERE / "fes_de25_atari_st_standard.v", transport, sdram, native, memory, system, machine, io, cpu,
             SHARED / "fes_atari_st_core.v", SHARED / "fes_st_med_high_capture.v",
             SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_st_rom_sdram.v", SHARED / "fes_computer_mailbox.v",
@@ -71,8 +73,7 @@ def sources(output):
             BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v",
             COMMON / "rtl/fes_display_cdc.v",
             ROOT / "cores/fes-common/rtl/ay/zonx_ay.v",
-            *(ST / name for name in MACHINE),
-            *(CPU / name for name in ("fx68kAlu.sv", "uaddrPla.sv"))]
+            *(ST / name for name in MACHINE)]
 
 
 def includes(output=None):
@@ -145,18 +146,14 @@ def run_video_streams():
 
 
 def run():
-    subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/sim/check_sources.py")], cwd=ROOT, check=True)
     diagnostic = ROOT / "build/diagnostics/fes-atari-st"
     subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
                     "--out", str(diagnostic)], check=True)
     parent = ROOT / "build/sim/de25-atari-st"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="standard-", dir=parent))
-    for name in ("microrom.mem", "nanorom.mem"):
-        (output / name).write_bytes((CPU / name).read_bytes())
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                     *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
-                    "--no-assert-case",
                     "--top-module", "fes_de25_atari_st_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *["-I" + str(path) for path in includes(output)],

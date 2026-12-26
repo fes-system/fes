@@ -1,7 +1,7 @@
 # DE25 standard Atari ST
 
 This lane brings the FES Atari 520ST to the DE25-Nano behind the same shell
-as the [standard ZX Spectrum](../spectrum/README.md): the managed board
+as the [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md): the managed board
 recipe's atomic computer transport and allocated display, launch-time firmware
 upload, the board SDRAM and a 52.222222 MHz machine clock. It has a simulated
 component and a Quartus project on the shared builder. Its producer is
@@ -22,7 +22,7 @@ including `st_memory` with its phase slots and posted CPU writes.
 | MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell | Board SDRAM rank 0 with its own mask pins; `derive.py` swaps the forwarded-clock cell for the inverted clock |
 | Native video frame store: 234 hand-chunked 1024x9 memories written from one `case` | `derive.retarget_native_low_stream` keeps the Low-res calibrated `MLAB` line cache on `clk_sys` (`52.222 MHz`) and streams active/border `416x276` (PAL) / `416x255` (NTSC) pixels as `FV56` (`RGB565`), while `fes_st_med_high_capture` emits Medium (`640x200`) and High (`640x400`) frames on `clk_sys` |
 | 720p word straight to HDMI through the video socket | `fes_de25_raw_capture_dyn` + `fes_de25_hps_window_capture` write `FV56` frames into HPS DDR (3 slots) alongside `fes_de25_min_session_display` (`fes_de25_min_scanout`) on `clk_sys`, so CPU-HDMI scales/filters and composites the overlay |
-| One machine reset register, and the 68000's RESET output, each reaching the whole machine | A reset register each for the bus, the processor, the I/O decode, the keyboard and serial chips, the sound chip, and the memory and video raster, all loaded from the same logic on the same clock; `derive.py` adds the RESET register's copies to `fx68k` and the group reset ports to `st_system`, `st_machine` and `st_io` |
+| One machine reset register, and the 68000's RESET output, each reaching the whole machine | A reset register each for the bus, the processor, the I/O decode, the keyboard and serial chips, the sound chip, and the memory and video raster, all loaded from the same logic on the same clock; `derive.py` adds the RESET register's copies to `m68000` and the group reset ports to `st_system`, `st_machine` and `st_io` |
 | `fes_computer_mailbox_direct` | The mailbox with the session display, as on the Spectrum and ZX81 |
 
 The device has 358 M20K blocks. When this lane was built the GHRD's on-chip

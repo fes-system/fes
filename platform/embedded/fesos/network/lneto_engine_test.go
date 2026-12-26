@@ -19,6 +19,7 @@ import (
 	"github.com/soypat/lneto/ethernet"
 	"github.com/soypat/lneto/ipv4"
 	"github.com/soypat/lneto/tcp"
+	gnet "github.com/usbarmory/go-net"
 )
 
 func TestSocketDialPreservesLocalTCPPort(t *testing.T) {
@@ -302,5 +303,269 @@ func TestDialTCPRetransmitsDroppedSegment(t *testing.T) {
 	}
 	if gotDrops := droppedClient.Load(); gotDrops != 1 {
 		t.Fatalf("droppedClient=%d, want 1", gotDrops)
+	}
+}
+
+type dropPortFilterDev struct {
+	noopDMADev
+	mu      sync.Mutex
+	blocked map[uint16]bool
+}
+
+func (d *dropPortFilterDev) block(port uint16) {
+	d.mu.Lock()
+	if d.blocked == nil {
+		d.blocked = make(map[uint16]bool)
+	}
+	d.blocked[port] = true
+	d.mu.Unlock()
+}
+
+func (d *dropPortFilterDev) Transmit(frame []byte) error {
+	if _, ip, ok := tcpIPv4Frame(frame); ok {
+		if tfrm, err := tcp.NewFrame(ip.Payload()); err == nil {
+			d.mu.Lock()
+			drop := d.blocked[tfrm.SourcePort()] || d.blocked[tfrm.DestinationPort()]
+			d.mu.Unlock()
+			if drop {
+				return nil
+			}
+		}
+	}
+	return d.noopDMADev.Transmit(frame)
+}
+
+func TestListenerReclaimsStuckClosingSlots(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	aToB := make(chan []byte, 256)
+	bToA := make(chan []byte, 256)
+	devServer := &dropPortFilterDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x55, 0x01}, in: bToA, out: aToB}}}
+	devClient := &dropPortFilterDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x55, 0x02}, in: aToB, out: bToA}}}
+
+	cfgServer := gnet.DefaultLnetoStackConfig()
+	cfgServer.MaxListenerConns = 2
+	linkServer, err := NewLink(cfgServer, devServer, "192.0.2.10/24", "02:11:22:33:55:01", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkClient, err := NewLink(nil, devClient, "192.0.2.20/24", "02:11:22:33:55:02", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkServer.Start(ctx) }()
+	go func() { defer wg.Done(); _ = linkClient.Start(ctx) }()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	ln, err := linkServer.ListenTCP(ctx, 9095)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	acceptCh := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			acceptCh <- c
+		}
+	}()
+
+	target := netip.MustParseAddrPort("192.0.2.10:9095")
+	// Fill both pool slots, then drop all traffic for those two client ports so
+	// server Close() leaves them stuck in FIN-WAIT-1 until ClosingTimeout reclaims them.
+	for i := 0; i < 2; i++ {
+		cli, derr := linkClient.DialTCP(ctx, target)
+		if derr != nil {
+			t.Fatalf("DialTCP(%d): %v", i, derr)
+		}
+		srv := <-acceptCh
+		if _, werr := cli.Write([]byte("hi")); werr != nil {
+			t.Fatalf("cli.Write(%d): %v", i, werr)
+		}
+		var b [4]byte
+		if _, rerr := io.ReadFull(srv, b[:2]); rerr != nil {
+			t.Fatalf("srv.Read(%d): %v", i, rerr)
+		}
+		cport := uint16(cli.LocalAddr().(*net.TCPAddr).Port)
+		devClient.block(cport)
+		devServer.block(cport)
+		_ = srv.Close()
+		_ = cli.Close()
+	}
+
+	// Wait for ClosingTimeout (~2s) + periodic reclamation sweep to free a slot.
+	dialCtx, dialCancel := context.WithTimeout(ctx, 6*time.Second)
+	defer dialCancel()
+	var cli3 net.Conn
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		attemptCtx, attemptCancel := context.WithTimeout(dialCtx, 500*time.Millisecond)
+		c, derr := linkClient.DialTCP(attemptCtx, target)
+		attemptCancel()
+		if derr == nil {
+			cli3 = c
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if cli3 == nil {
+		t.Fatal("third connection failed: stuck closing listener pool slots were not reclaimed")
+	}
+	defer func() { _ = cli3.Close() }()
+	select {
+	case srv3 := <-acceptCh:
+		defer func() { _ = srv3.Close() }()
+		if _, werr := cli3.Write([]byte("ok")); werr != nil {
+			t.Fatalf("cli3.Write: %v", werr)
+		}
+		var b [4]byte
+		if _, rerr := io.ReadFull(srv3, b[:2]); rerr != nil || string(b[:2]) != "ok" {
+			t.Fatalf("srv3.Read = (%q, %v), want (%q, nil)", string(b[:2]), rerr, "ok")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for server to accept third connection")
+	}
+}
+
+func TestListenerDoesNotAbortHalfClosedActiveWrapper(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	aToB := make(chan []byte, 256)
+	bToA := make(chan []byte, 256)
+	devA := &dropPortFilterDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x56, 0x01}, in: bToA, out: aToB}}}
+	devB := &dropPortFilterDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x56, 0x02}, in: aToB, out: bToA}}}
+
+	linkA, err := NewLink(nil, devA, "192.0.2.10/24", "02:11:22:33:56:01", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkB, err := NewLink(nil, devB, "192.0.2.20/24", "02:11:22:33:56:02", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkA.Start(ctx) }()
+	go func() { defer wg.Done(); _ = linkB.Start(ctx) }()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	ln, err := linkB.ListenTCP(ctx, 9096)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	srvCh := make(chan net.Conn, 1)
+	go func() {
+		c, aerr := ln.Accept()
+		if aerr == nil {
+			srvCh <- c
+		}
+	}()
+
+	cli, err := linkA.DialTCP(ctx, netip.MustParseAddrPort("192.0.2.20:9096"))
+	if err != nil {
+		t.Fatalf("DialTCP: %v", err)
+	}
+	srv := <-srvCh
+	defer func() { _ = srv.Close() }()
+
+	if _, err := cli.Write([]byte("req")); err != nil {
+		t.Fatalf("cli.Write: %v", err)
+	}
+	var req [3]byte
+	if _, err := io.ReadFull(srv, req[:]); err != nil {
+		t.Fatalf("srv.Read: %v", err)
+	}
+
+	// Verify active ESTABLISHED wrapper is never aborted by checkTimeouts.
+	wrapped := ln.(*lnetoListener)
+	linkB.engine.mu.Lock()
+	abortedEst := wrapped.pool.checkTimeouts(linkB.engine.nanotime()+int64(10*time.Second), lnetoEstablishedTO, lnetoClosingTO)
+	linkB.engine.mu.Unlock()
+	if abortedEst {
+		t.Fatal("checkTimeouts aborted an active established wrapper")
+	}
+	if _, err := srv.Write([]byte("resp")); err != nil {
+		t.Fatalf("srv.Write after established checkTimeouts: %v", err)
+	}
+	var resp [4]byte
+	if _, err := io.ReadFull(cli, resp[:]); err != nil || string(resp[:]) != "resp" {
+		t.Fatalf("cli.Read = (%q, %v), want (%q, nil)", string(resp[:]), err, "resp")
+	}
+
+	// Block client->server ACKs after cli.Close() so server stays in a closing
+	// state (CLOSE-WAIT / LAST-ACK) while its wrapper is still open; verify
+	// checkTimeouts still refuses to abort it until wrapper.Close() runs.
+	cport := uint16(cli.LocalAddr().(*net.TCPAddr).Port)
+	devB.block(cport)
+	if err := cli.Close(); err != nil {
+		t.Fatalf("cli.Close: %v", err)
+	}
+	raw := srv.(*lnetoConn).LnetoConn()
+	deadline := time.Now().Add(2 * time.Second)
+	for raw.State() == tcp.StateEstablished && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if raw.State() != tcp.StateCloseWait && raw.State() != tcp.StateLastAck {
+		t.Fatalf("server conn state = %s, want CLOSE-WAIT or LAST-ACK", raw.State())
+	}
+
+	linkB.engine.mu.Lock()
+	abortedClosing := wrapped.pool.checkTimeouts(linkB.engine.nanotime()+int64(10*time.Second), lnetoEstablishedTO, lnetoClosingTO)
+	linkB.engine.mu.Unlock()
+	if abortedClosing {
+		t.Fatalf("checkTimeouts aborted an active wrapper in %s", raw.State())
+	}
+}
+
+func TestListenerReclaimsStuckPreestablishedSlot(t *testing.T) {
+	linkA, linkB, _, cleanup := setupLnetoPair(t)
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ln, err := linkB.ListenTCP(ctx, 9097)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	_ = linkA
+
+	wrapped := ln.(*lnetoListener)
+	conn, _, iss := wrapped.pool.GetTCP()
+	if conn == nil {
+		t.Fatal("GetTCP returned nil")
+	}
+	if err := conn.OpenListen(9097, iss); err != nil {
+		t.Fatalf("OpenListen: %v", err)
+	}
+	now := linkB.engine.nanotime()
+	if wrapped.pool.checkTimeouts(now+int64(lnetoEstablishedTO/2), lnetoEstablishedTO, lnetoClosingTO) {
+		t.Fatal("checkTimeouts aborted pre-established slot before EstablishedTimeout")
+	}
+	if !wrapped.pool.checkTimeouts(now+int64(lnetoEstablishedTO+time.Second), lnetoEstablishedTO, lnetoClosingTO) {
+		t.Fatal("checkTimeouts did not abort pre-established slot after EstablishedTimeout")
+	}
+	wrapped.pool.PutTCP(conn)
+	if got := wrapped.pool.inner.NumberOfAcquired(); got != 0 {
+		t.Fatalf("NumberOfAcquired = %d, want 0", got)
 	}
 }

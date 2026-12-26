@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
 CORE = "sources/misteross/cores/fes-atari-st/rtl/"
 COMMON = "sources/misteross/cores/fes-common/"
-CPU = COMMON + "rtl/fx68k/"
+CPU = COMMON + "rtl/m68000/"
 SDRAM = "sources/misteross/cores/fes-ramtest/rtl/sdram_addon_port.v"
 NAME = "Atari ST"
 DIRECTORY = "atari-st"
@@ -25,19 +25,25 @@ FIRMWARE_BYTES = {"520st": 196608}
 # Synthesis choices in unchanged DE10/shared sources that the signoff lint
 # refuses: the machine reset register (core|machine_reset) fans out across the
 # whole ST motherboard, tripping Design Assistant TMC-20602 unless duplicated
-# with MAX_FANOUT 256; fx68k's ALU register and sdram_addon_port's sdram_a_r[10]
-# leave registers out of their synchronous reset branches (LNT-30010), so force
-# normal LUT gating on both so DE10/shared sources stay untouched.
+# with MAX_FANOUT 256; sdram_addon_port's sdram_a_r[10] is left out of its
+# synchronous reset branch (LNT-30010), so force normal LUT gating on it.
+# The 68000 keeps its data registers (multiplier, fpc, irn and others) out of the
+# reset branch, and Quartus then uses the CPU reset as a clock enable there and
+# as a synchronous clear elsewhere (LNT-30010 again). Cover the whole CPU: with
+# only the multiplier covered the finding moved to fpc. Its decoder also got
+# opcode bits on clear pins in both polarities (LNT-30023), so clears stay in LUTs.
 ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|machine_reset"),
-    ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "core|system|machine|cpu|cpu|excUnit|alu|row[*]"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|memory|controller|sdram_a_r[10]"),
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu"),
+    ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "core|system|machine|cpu|cpu"),
 )
 # ST machine sources compiled as they are on the DE10.
 MACHINE_FILES = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
                  "st_ikbd.sv", "st_ym2149.sv", "st_ym_filter.sv", "st_ym_mixer.sv", "st_ym_mix_rom.sv",
                  "st_floppy.sv", "st_floppy_writer.sv", "st_media_writer.sv", "st_media_port.sv")
-CPU_FILES = ("fx68kAlu.sv", "uaddrPla.sv", "microrom.mem", "nanorom.mem")
+CPU_FILES = ("m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+             "m68000_muldiv.sv", "m68000_bus.sv")
 SHARED_FILES = ("fes_atari_st_core.v", "fes_st_rom_sdram.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v",
                        "fes_de25_pcm_capture.v", "fes_st_med_high_capture.v")
@@ -48,7 +54,7 @@ SOURCES = ({BOARD + "atari-st/" + name for name in LOCAL_FILES} |
            {CORE + name for name in MACHINE_FILES + ("st_native_low_video.sv",
                                                     "st_memory.sv", "st_system.sv", "st_machine.sv",
                                                     "st_io.sv")} |
-           {CPU + name for name in CPU_FILES + ("fx68k.sv",)} |
+           {CPU + name for name in CPU_FILES + ("m68000.sv",)} |
            {SDRAM,
             BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
@@ -88,7 +94,7 @@ def component_files(sources):
     files["st_machine_de25.sv"], derived["st_machine_de25.sv"] = derive.retarget_machine(
         sources[CORE + "st_machine.sv"])
     files["st_io_de25.sv"], derived["st_io_de25.sv"] = derive.retarget_io(sources[CORE + "st_io.sv"])
-    files["fx68k_de25.sv"], derived["fx68k_de25.sv"] = derive.retarget_cpu(sources[CPU + "fx68k.sv"])
+    files["m68000_de25.sv"], derived["m68000_de25.sv"] = derive.retarget_cpu(sources[CPU + "m68000.sv"])
     files["st_memory_de25.sv"], derived["st_memory_de25.sv"] = derive.retarget_memory(sources[CORE + "st_memory.sv"])
     files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = derive.retarget_sdram(sources[SDRAM])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
@@ -97,8 +103,8 @@ def component_files(sources):
 
 
 def project_files(sources):
-    """The 68000 microcode, read by bare name during elaboration."""
-    return {name: sources[CPU + name] for name in ("microrom.mem", "nanorom.mem")}
+    """The machine reads no file by name during elaboration."""
+    return {}
 
 
 if __name__ == "__main__":

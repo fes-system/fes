@@ -28,7 +28,7 @@ project:
 fit:
 	mkdir -p "$(BUILD)"
 	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
-	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro --stay \
 		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
 		$(PYTHON) build.py build --output "$(BUILD)/fit" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
@@ -47,7 +47,7 @@ project-cpu-hdmi project-playable:
 synth-cpu-hdmi synth-playable:
 	mkdir -p "$(BUILD)"
 	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
-	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro --stay \
 		--label de25-dreamcast-cpu-hdmi --cap-minutes 35 -- \
 		$(PYTHON) managed.py synth $(CPU_HDMI_ARGS) \
 		--output "$(BUILD)/$@" \
@@ -56,7 +56,7 @@ synth-cpu-hdmi synth-playable:
 
 fit-managed:
 	mkdir -p "$(BUILD)"
-	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro --stay \
 		--label de25-dreamcast-managed --cap-minutes 35 -- \
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \

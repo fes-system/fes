@@ -157,7 +157,8 @@ func validSupportedInterfaces(interfaces []Protocol2Interface) bool {
 func validMediaUnits(response Protocol2Response) bool {
 	active := response.ActivePackage
 	if active == nil || !positive(response.Generation) ||
-		!protocol.ComputerABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
+		(!protocol.ComputerABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) &&
+			!protocol.CoreV2ABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor)) {
 		return false
 	}
 	packageStatus := computerMediaStatus(response).CorePackage
@@ -399,6 +400,11 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.simple-computer", Major: 1, Minor: 0}) ||
 			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.simple-game", Major: 1, Minor: 0})
 		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
+			return false
+		}
+	case "de25-core-v2":
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" ||
+			!corepackage.SupportedCoreV2ABI(active.Descriptor.ABI) {
 			return false
 		}
 	default:

@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace mister {
@@ -40,6 +44,40 @@ struct AtapiCdTrack {
 	bool is_audio = false;
 };
 
+// Reads disc sectors ahead of a sequential reader on its own thread, so that a
+// slow storage read is finished before the core asks for that data. The sectors
+// are only read into the kernel's page cache: every byte a command returns still
+// comes from the command's own read.
+class AtapiCdReadAhead {
+public:
+	explicit AtapiCdReadAhead(std::function<void(std::uint32_t lba)> read);
+	~AtapiCdReadAhead();
+	AtapiCdReadAhead(const AtapiCdReadAhead&) = delete;
+	AtapiCdReadAhead& operator=(const AtapiCdReadAhead&) = delete;
+
+	// Asks for [begin, end). Sectors already read for the previous, overlapping
+	// request are not read again; anything else replaces that request.
+	void Want(std::uint32_t begin, std::uint32_t end);
+
+	// Returns the time in microseconds and the sector of the slowest read since
+	// the last call, or 0. Read-ahead hides a slow read from the command that
+	// needed it, so this is where slow storage shows.
+	std::uint64_t TakeSlowest(std::uint32_t* lba);
+
+private:
+	void ReadLoop();
+
+	std::function<void(std::uint32_t lba)> read_;
+	std::mutex mutex_;
+	std::condition_variable cv_;
+	std::uint32_t next_ = 0;
+	std::uint32_t end_ = 0;
+	bool stop_ = false;
+	std::uint64_t slowest_us_ = 0;
+	std::uint32_t slowest_lba_ = 0;
+	std::thread thread_;
+};
+
 class AtapiCdDisc {
 public:
 	~AtapiCdDisc();
@@ -67,6 +105,15 @@ public:
 	bool ReadUser2048(std::uint32_t lba, std::uint8_t* out2048) const;
 	bool ReadRaw2352(std::uint32_t lba, std::uint8_t* out2352) const;
 
+	// Reads [begin, end), clamped to the disc, ahead of need. Does nothing for a
+	// disc held in memory.
+	void ReadAhead(std::uint32_t begin, std::uint32_t end);
+	bool reading_ahead() const { return read_ahead_ != nullptr; }
+	std::uint64_t TakeSlowestReadAhead(std::uint32_t* lba) const
+	{
+		return read_ahead_ ? read_ahead_->TakeSlowest(lba) : 0;
+	}
+
 private:
 	struct BackingFile {
 		int fd = -1;
@@ -82,6 +129,17 @@ private:
 	std::vector<BackingFile> files_;
 	std::vector<AtapiCdTrack> tracks_;
 	std::uint32_t total_sectors_ = 0;
+	std::unique_ptr<AtapiCdReadAhead> read_ahead_;
+};
+
+// The sectors of a read that are still to come after the bytes in data_in.
+struct AtapiCdReadStream {
+	std::uint32_t next_lba = 0;
+	std::uint32_t remaining = 0;
+	std::uint32_t ahead = 0; // Sectors to read ahead past the command's end.
+	std::uint8_t flags = 0; // Byte 9 of READ CD.
+	bool user_only = false; // READ(10) and READ(12): 2048 bytes a sector.
+	std::uint8_t media_gen = 0; // The disc that the read began on.
 };
 
 struct AtapiCdCommandResult {
@@ -92,7 +150,10 @@ struct AtapiCdCommandResult {
 	std::uint8_t ascq = 0;
 	std::uint8_t error_flags = 0; // Low nibble of ATAPI Error register (bit 2 = ABRT)
 	std::uint32_t total_bytes = 0;
+	// A read holds its first kReadChunkSectors sectors here and the rest in stream:
+	// one command may ask for the whole disc, which does not fit in the kit's memory.
 	std::vector<std::uint8_t> data_in;
+	AtapiCdReadStream stream;
 	bool expects_data_out = false;
 };
 
@@ -112,6 +173,9 @@ public:
 		kAudioNoStatus = 0x15,
 	};
 
+	// Sectors that a read takes from the disc at a time: one second at single speed.
+	static constexpr std::uint32_t kReadChunkSectors = 75;
+
 	AtapiCdDevice();
 
 	void InsertDisc(std::unique_ptr<AtapiCdDisc> disc);
@@ -121,6 +185,10 @@ public:
 	static void FillIdentifyPacket(std::uint16_t words[256]);
 
 	AtapiCdCommandResult ExecutePacket(const std::uint8_t cdb[12]);
+	// Replaces *out with the stream's next sectors. False leaves the sense data set
+	// and a CHECK CONDITION in *err.
+	bool ReadNext(AtapiCdReadStream* stream, std::vector<std::uint8_t>* out,
+		AtapiCdCommandResult* err);
 	AtapiCdCommandResult FinishDataOut(const std::uint8_t cdb[12], const std::uint8_t* data,
 		std::size_t size);
 
@@ -156,6 +224,8 @@ private:
 	AtapiCdCommandResult HandleReadSubChannel(const std::uint8_t cdb[12]);
 	AtapiCdCommandResult HandleReadHeader(const std::uint8_t cdb[12]);
 	AtapiCdCommandResult HandleModeSense(const std::uint8_t cdb[12], bool ten_byte);
+	AtapiCdCommandResult HandleReadUser(std::uint32_t lba, std::uint32_t blocks);
+	AtapiCdCommandResult StartRead(AtapiCdReadStream stream, std::uint64_t total_bytes);
 	AtapiCdCommandResult HandleReadCd(const std::uint8_t cdb[12], std::uint32_t lba,
 		std::uint32_t count);
 	AtapiCdCommandResult HandlePlayAudio(std::uint32_t lba, std::uint32_t len);
@@ -172,6 +242,7 @@ private:
 	std::uint8_t ascq_ = 0;
 
 	std::uint32_t current_lba_ = 0;
+	std::uint32_t read_cd_next_lba_ = 0; // Sector after the last READ CD.
 	AudioStatus audio_status_ = kAudioNoStatus;
 	std::uint32_t audio_start_lba_ = 0;
 	std::uint32_t audio_lba_ = 0;
@@ -198,6 +269,7 @@ public:
 		unsigned timeout_ms = 100);
 
 	std::uint32_t last_seq() const { return last_seq_; }
+	const std::uint8_t* last_cdb() const { return active_cdb_; }
 	bool command_active() const { return active_; }
 	bool cdda_active() const { return cdda_state_ != CddaState::kIdle; }
 
@@ -231,6 +303,7 @@ private:
 	AtapiCdCommandResult active_result_;
 	std::uint32_t produced_ = 0;
 	std::uint32_t ring_pos_ = 0;
+	std::uint32_t chunk_pos_ = 0; // Bytes of active_result_.data_in already in the ring.
 	std::vector<std::uint8_t> data_out_buf_;
 
 	CddaState cdda_state_ = CddaState::kIdle;

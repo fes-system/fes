@@ -227,12 +227,11 @@ func (s *Service) replaceComputerUnitLocked(ctx, owner context.Context, prior pr
 		admitSize = protocol.AdmitSpectrumDiskSize
 		reqErr = protocol.SpectrumDiskRequestError
 		convert = func(desc corepackage.Descriptor, reader io.ReadCloser, sz int64) (int64, io.Reader, error) {
-			system, ok := protocol.SpectrumDiskSystem(desc)
-			if !ok || !system.Admit(name) {
+			if err := s.liveDiskModel(ctx, desc, unit, name); err != nil {
 				_ = reader.Close()
-				return 0, nil, mediaUnchanged(protocol.SpectrumDiskRequestError())
+				return 0, nil, err
 			}
-			image, err := spectrumDiskImage(reader, sz, system, false)
+			image, err := spectrumDiskImage(reader, sz, protocol.SpectrumDiskSystems(desc), false)
 			if err != nil {
 				return 0, nil, err
 			}

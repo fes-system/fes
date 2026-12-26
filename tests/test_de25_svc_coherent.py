@@ -1,3 +1,5 @@
+import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
@@ -30,6 +32,40 @@ class ServiceCoherentDMATests(unittest.TestCase):
                             str(source), "-o", str(binary)], check=True, capture_output=True, timeout=30)
             result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
             self.assertIn("PASS twelve actual-helper", result.stdout)
+
+    def test_coherent_buffer_virt_to_phys_guards(self):
+        patch_path = ROOT / "image/kernel/de25-platform/permanent-suppliers.patch"
+        source_json = json.loads((ROOT / "image/kernel/de25-platform/source.json").read_text())
+        patch_bytes = patch_path.read_bytes()
+        self.assertEqual(hashlib.sha256(patch_bytes).hexdigest(), source_json["patch_sha256"])
+
+        patch = patch_bytes.decode()
+        marker = "+static int svc_check_coherent_buffer_use("
+        self.assertEqual(patch.count(marker), 1)
+        lines = patch[patch.index(marker):].splitlines()
+        body = []
+        for line in lines:
+            self.assertTrue(line.startswith("+"), "guard helper must be wholly source-bound in patch")
+            body.append(line[1:])
+            if line == "+}":
+                break
+        else:
+            self.fail("unterminated coherent buffer guard helper")
+        helper = "\n".join(body) + "\n"
+
+        # Verify both send paths and stratix10_get_physical_address are wired up.
+        self.assertIn("+	ret = svc_check_coherent_buffer_use(ctrl, p_msg, true);", patch)
+        self.assertIn("+	ret = svc_check_coherent_buffer_use(chan ? chan->ctrl : NULL, p_msg,", patch)
+        self.assertIn("+	if (ctrl->use_dma_mem) {", patch)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / "check_guard.c"
+            binary = pathlib.Path(tmp) / "check_guard"
+            source.write_text(GUARD_PRELUDE + helper + GUARD_CASES)
+            subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                            str(source), "-o", str(binary)], check=True, capture_output=True, timeout=30)
+            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
+            self.assertIn("PASS coherent-buffer virt_to_phys guard", result.stdout)
 
 PRELUDE = r'''#include <stdint.h>
 #include <stddef.h>
@@ -71,5 +107,59 @@ int main(void){
  check(4096,UINT64_MAX-4095,false,-ERANGE,1,1);
  check(512*1024,0,true,-ENOMEM,1,0);
  puts("PASS twelve actual-helper allocation/fault/boundary cases; no physical DMA");return 0;
+}
+'''
+
+GUARD_PRELUDE = r'''#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <errno.h>
+#include <assert.h>
+#define COMMAND_MBOX_SEND_CMD 1
+#define COMMAND_RECONFIG_DATA_SUBMIT 2
+#define COMMAND_HWMON_READTEMP 3
+struct stratix10_svc_controller { bool use_dma_mem; };
+struct stratix10_svc_client_msg {
+    int command;
+    void *payload;
+    void *payload_output;
+};
+'''
+
+GUARD_CASES = r'''
+int main(void) {
+    char buf = 0;
+    struct stratix10_svc_controller linear = { .use_dma_mem = false };
+    struct stratix10_svc_controller coherent = { .use_dma_mem = true };
+
+    /* use_dma_mem disabled: existing behavior unchanged */
+    struct stratix10_svc_client_msg msg = { COMMAND_MBOX_SEND_CMD, &buf, &buf };
+    assert(svc_check_coherent_buffer_use(&linear, &msg, true) == 0);
+    assert(svc_check_coherent_buffer_use(&linear, &msg, false) == 0);
+
+    /* NULL arguments pass through */
+    assert(svc_check_coherent_buffer_use(NULL, &msg, true) == 0);
+    assert(svc_check_coherent_buffer_use(&coherent, NULL, true) == 0);
+
+    /* use_dma_mem enabled, async */
+    struct stratix10_svc_client_msg hwmon = { COMMAND_HWMON_READTEMP, NULL, NULL };
+    struct stratix10_svc_client_msg async_in = { COMMAND_HWMON_READTEMP, &buf, NULL };
+    struct stratix10_svc_client_msg async_out = { COMMAND_HWMON_READTEMP, NULL, &buf };
+    struct stratix10_svc_client_msg async_both = { COMMAND_HWMON_READTEMP, &buf, &buf };
+    assert(svc_check_coherent_buffer_use(&coherent, &hwmon, true) == 0);
+    assert(svc_check_coherent_buffer_use(&coherent, &async_in, true) == -EOPNOTSUPP);
+    assert(svc_check_coherent_buffer_use(&coherent, &async_out, true) == -EOPNOTSUPP);
+    assert(svc_check_coherent_buffer_use(&coherent, &async_both, true) == -EOPNOTSUPP);
+
+    /* use_dma_mem enabled, sync */
+    struct stratix10_svc_client_msg reconfig = { COMMAND_RECONFIG_DATA_SUBMIT, &buf, NULL };
+    struct stratix10_svc_client_msg mbox_in = { COMMAND_MBOX_SEND_CMD, &buf, NULL };
+    struct stratix10_svc_client_msg mbox_out = { COMMAND_MBOX_SEND_CMD, NULL, &buf };
+    assert(svc_check_coherent_buffer_use(&coherent, &reconfig, false) == 0);
+    assert(svc_check_coherent_buffer_use(&coherent, &mbox_in, false) == 0);
+    assert(svc_check_coherent_buffer_use(&coherent, &mbox_out, false) == -EOPNOTSUPP);
+
+    puts("PASS coherent-buffer virt_to_phys guard cases");
+    return 0;
 }
 '''

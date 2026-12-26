@@ -128,7 +128,7 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(zx81.producer_module, 'boards.de25nano.producers.build_zx81_package')
         self.assertEqual(zx81.toolchain, 'quartus')
         self.assertEqual(recipes.recipe_for('fes.zx81').board, 'de10-nano')
-        for core, name in (('fes.spectrum', 'spectrum'), ('fes.atari-st', 'atari_st'), ('fes.c64', 'c64'),
+        for core, name in (('fes.atari-st', 'atari_st'), ('fes.c64', 'c64'),
                            ('fes.pcxt-dos', 'pcxt'), ('fes.pc386', 'pc386')):
             machine = recipes.recipe_for(core, board='de25-nano')
             self.assertEqual(machine.producer_module, f'boards.de25nano.producers.build_{name}_package')
@@ -227,56 +227,6 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(env["FES_TOOLCHAIN_CUDA_ARCHITECTURES"], "86")
         self.assertEqual(env["FES_TOOLCHAIN_HIP_ARCHITECTURES"], "unused")
 
-    def test_c64_ntsc_is_an_explicit_de10_package_selection(self):
-        pal = recipes.recipe_for("fes.c64")
-        ntsc = recipes.recipe_for("fes.c64-ntsc")
-        self.assertEqual(pal.producer_arguments, ("--model", "pal"))
-        self.assertEqual(dict(pal.producer_options), {"model": "pal"})
-        self.assertEqual(ntsc.producer_arguments, ("--model", "ntsc"))
-        self.assertEqual(dict(ntsc.producer_options), {"model": "ntsc"})
-        self.assertEqual(ntsc.producer_module, pal.producer_module)
-        self.assertEqual(ntsc.lock_path, pal.lock_path)
-        self.assertEqual(ntsc.selection_filename, "fes-c64-ntsc.package-selection.toml")
-        self.assertEqual(ntsc.package_dir_env, "FES_C64_NTSC_PACKAGE_DIR")
-        self.assertEqual(ntsc.package_selection_env, "FES_C64_NTSC_PACKAGE_SELECTION")
-        with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
-            recipes.recipe_for("fes.c64-ntsc", board="de25-nano")
-
-    def test_c64_early_ntsc_is_an_explicit_package(self):
-        recipe = recipes.recipe_for("fes.c64-early-ntsc")
-        self.assertEqual(recipe.producer_arguments, ("--model", "early-ntsc"))
-        self.assertEqual(recipe.pnr["qsf"], "build/fes-c64-early-ntsc-oss/socket.qsf")
-        self.assertEqual(recipe.package_dir_env, "FES_C64_EARLY_NTSC_PACKAGE_DIR")
-
-    def test_c64_pal_n_is_an_explicit_package(self):
-        recipe = recipes.recipe_for("fes.c64-pal-n")
-        self.assertEqual(recipe.producer_arguments, ("--model", "pal-n"))
-        self.assertEqual(recipe.pnr["qsf"], "build/fes-c64-pal-n-oss/socket.qsf")
-        self.assertEqual(recipe.package_dir_env, "FES_C64_PAL_N_PACKAGE_DIR")
-
-    def test_c64c_regions_select_the_8580_and_distinct_packages(self):
-        for region, core_id, stem, qsf in (
-            ("pal", "fes.c64c", "C64C", "build/fes-c64-oss-8580/socket.qsf"),
-            ("ntsc", "fes.c64c-ntsc", "C64C_NTSC",
-             "build/fes-c64-ntsc-oss-8580/socket.qsf"),
-        ):
-            with self.subTest(region=region):
-                recipe = recipes.recipe_for(core_id)
-                self.assertEqual(recipe.producer_arguments,
-                                 ("--model", region, "--sid-model", "8580"))
-                self.assertEqual(dict(recipe.producer_options),
-                                 {"model": region, "sid_model": "8580"})
-                self.assertEqual(recipe.producer_module, "scripts.build_fes_c64_oss")
-                self.assertEqual(recipe.lock_path, "cores/fes-c64/toolchain.lock")
-                self.assertEqual(recipe.selection_filename,
-                                 f"{core_id.replace('.', '-')}.package-selection.toml")
-                self.assertEqual(recipe.package_dir_env, f"FES_{stem}_PACKAGE_DIR")
-                self.assertEqual(recipe.package_selection_env,
-                                 f"FES_{stem}_PACKAGE_SELECTION")
-                self.assertEqual(recipe.pnr["qsf"], qsf)
-                with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
-                    recipes.recipe_for(core_id, board="de25-nano")
-
     def test_pcxt_diagnostic_package_is_not_registered(self):
         with self.assertRaises(ValueError):
             recipes.recipe_for("fes.pcxt")
@@ -345,7 +295,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.zx81", "fes.coleco", "fes.sms", "fes.sg1000", "fes.apple2", "fes.c64", "fes.spectrum", "fes.pcxt-dos"}
+            {"fes.pong", "fes.zx81", "fes.coleco", "fes.sms", "fes.sg1000", "fes.apple2", "fes.c64", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -402,15 +352,6 @@ class RecipeRegistryTest(unittest.TestCase):
                 "package_dir_env": "FES_C64_PACKAGE_DIR",
                 "package_selection_env": "FES_C64_PACKAGE_SELECTION",
             },
-            "fes.spectrum": {
-                "producer_script": "scripts/build_fes_spectrum_oss.py",
-                "producer_module": "scripts.build_fes_spectrum_oss",
-                "lock_path": "cores/fes-spectrum/toolchain.lock",
-                "selection_filename": "fes-spectrum.package-selection.toml",
-                "authenticate": "_authenticate_spectrum_tools",
-                "package_dir_env": "FES_SPECTRUM_PACKAGE_DIR",
-                "package_selection_env": "FES_SPECTRUM_PACKAGE_SELECTION",
-            },
         }
         for core_id, fields in expected.items():
             recipe = recipes.recipe_for(core_id)
@@ -428,13 +369,12 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipe.quartus_role, {
                 "fes.pong": "check only when a twin exists",
                 "fes.apple2": "no oracle required",
-                "fes.c64": "no oracle required",
-                "fes.spectrum": "no oracle required"}.get(core_id, "bring-up/check oracle"))
+                "fes.c64": "no oracle required"}.get(core_id, "bring-up/check oracle"))
         pong = recipes.recipe_for("fes.pong")
         coleco = recipes.recipe_for("fes.coleco")
         sms = recipes.recipe_for("fes.sms")
         for core_id in ("fes.pong", "fes.coleco", "fes.sms",
-                        "fes.sg1000", "fes.apple2", "fes.c64", "fes.spectrum"):
+                        "fes.sg1000", "fes.apple2", "fes.c64"):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertEqual(len({r.lock_path for r in (pong, coleco, sms)}), 3)
@@ -505,8 +445,11 @@ class RecipeDataTest(unittest.TestCase):
     def test_board_namespaces_keep_defaults_and_reject_invalid_foreign_entries(self):
         document = self.document()
         self.assertEqual(self.load_document(document), recipes.FORMAT2_RECIPES)
-        self.assertEqual(set(self.load_document(document, board='de25-nano')),
-                         {'fes.menu', 'fes.zx81', 'fes.spectrum', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+        # In-tree native families add their own rows (ADR 0013); this list is fes's.
+        families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
+                    if row.get('board') == 'de25-nano'}
+        self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
+                         {'fes.menu', 'fes.zx81', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.

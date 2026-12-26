@@ -304,8 +304,8 @@ func (p *programService) setupStandardCore(
 					return loadErr
 				}
 				words = p.settings.machineWords(canonicalLayoutID, words)
-				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID && program.identity.CoreID == "fes.zx81" {
-					words = p.settings.zx81TapeModel(p.activeMediaPaths[0], words)
+				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
+					words = p.settings.mediaModel(program, p.activeMediaPaths[0], words)
 				}
 				if err := c.RestoreData(ctx, layout, words); err != nil {
 					return fmt.Errorf("restore-data: %w", err)
@@ -556,7 +556,7 @@ func (p *programService) setupStandardCore(
 			if openErr != nil {
 				return openErr
 			}
-			disc, discErr := atapicd.FromISOImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
+			disc, discErr := atapicd.FromImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
 			if discErr != nil {
 				_ = closer.Close()
 				return discErr
@@ -1069,6 +1069,12 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
+		if scoped, _ := p.computer.port.scopedState(); scoped && p.computer.port.coreV2MediaBatch == nil {
+			if err := p.pauseNetwork(ctx); err != nil {
+				return err
+			}
+			defer p.finishNetwork(&result)
+		}
 		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
 				return err

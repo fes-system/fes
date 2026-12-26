@@ -180,10 +180,10 @@ module hdmi_pr_realcore_slot_atari_st (
     wire [18:1] ram_addr;
     wire [15:0] rom_rdata, ram_rdata, ram_wdata;
     wire [1:0]  ram_byte_enable;
-    wire        io_reset    = machine_reset_io    || system.machine.cpu.cpu.oReset;
-    wire        input_reset = machine_reset_input || system.machine.cpu.cpu.oResetInput;
-    wire        sound_reset = machine_reset_sound || system.machine.cpu.cpu.oResetSound;
-    wire        raster_reset = machine_reset_raster || system.machine.cpu.cpu.oResetRaster;
+    wire        io_reset    = machine_reset_io    || system.machine.cpu.cpu.reset_out;
+    wire        input_reset = machine_reset_input || system.machine.cpu.cpu.reset_out_input;
+    wire        sound_reset = machine_reset_sound || system.machine.cpu.cpu.reset_out_sound;
+    wire        raster_reset = machine_reset_raster || system.machine.cpu.cpu.reset_out_raster;
 
     wire        audio_valid, media_req, media_valid;
     wire signed [15:0] core_audio;
@@ -243,7 +243,8 @@ module hdmi_pr_realcore_slot_atari_st (
     st_system #(
         .SYSTEM_CLOCK_HZ(100_000_000),
         .ENABLE_FLOPPY_WRITE(1),
-        .EARLY_RAM_WRITE_COMPLETION(1)
+        .EARLY_RAM_WRITE_COMPLETION(1),
+        .CPU_STEP_RAM(1)
     ) system (
         .clk_sys(clk),
         .reset(machine_reset),

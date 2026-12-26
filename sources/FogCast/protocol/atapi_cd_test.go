@@ -25,7 +25,7 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
     INDEX 01 00:00:07
 `
 	sizes := map[string]int64{"disc.bin": 10 * 2352}
-	tracks, err := ParseCueSheet(cue, func(name string) (int64, error) {
+	tracks, err := ParseCueSheet(cue, func(name string, _ bool) (int64, error) {
 		sz, ok := sizes[name]
 		if !ok {
 			return 0, http.ErrMissingFile
@@ -44,25 +44,25 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
 		t.Fatalf("unexpected tracks: %+v", tracks)
 	}
 
-	if _, err := ParseCueSheet("CATALOG 0123456789012\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
-		t.Fatalf("expected line-numbered CATALOG error, got %v", err)
+	if _, err := ParseCueSheet("POSTGAP 00:02:00\n", func(string, bool) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
+		t.Fatalf("expected line-numbered POSTGAP error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FLAGS DCP\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
+	if _, err := ParseCueSheet("FLAGS DCP\n", func(string, bool) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
 		t.Fatalf("expected line-numbered FLAGS-before-TRACK error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS\nINDEX 01 00:00:00\n", func(string, bool) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
 		t.Fatalf("expected line-numbered empty FLAGS error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS SCMS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS SCMS\nINDEX 01 00:00:00\n", func(string, bool) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
 		t.Fatalf("expected line-numbered unsupported SCMS error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS BOGUS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS BOGUS\nINDEX 01 00:00:00\n", func(string, bool) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
 		t.Fatalf("expected line-numbered unknown FLAGS error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FILE \"missing.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 0, http.ErrMissingFile }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
+	if _, err := ParseCueSheet("FILE \"missing.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", func(string, bool) (int64, error) { return 0, http.ErrMissingFile }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
 		t.Fatalf("expected line-numbered missing file error, got %v", err)
 	}
-	if _, err := ParseCueSheet("FILE \"odd.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2353, nil }); err == nil || !strings.Contains(err.Error(), "cue line 2:") {
+	if _, err := ParseCueSheet("FILE \"odd.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", func(string, bool) (int64, error) { return 2353, nil }); err == nil || !strings.Contains(err.Error(), "cue line 2:") {
 		t.Fatalf("expected line-numbered unaligned audio error, got %v", err)
 	}
 }
@@ -83,6 +83,30 @@ func TestCDHeadersAndBounds(t *testing.T) {
 	}
 	if !AdmitAtapiCdName("DESCENT.ISO") || !AdmitAtapiCdName("disc.cue") || AdmitAtapiCdName("track01.bin") {
 		t.Fatal("AdmitAtapiCdName should admit .iso and .cue")
+	}
+}
+
+// A CD-i disc's CDI/2352 track holds raw Mode 2 sectors, packed as a
+// MODE2/2352 track is.
+func TestPlanCueDiscCdiTrack(t *testing.T) {
+	dir := t.TempDir()
+	bin := bytes.Repeat([]byte{0x33}, 5*2352)
+	if err := os.WriteFile(filepath.Join(dir, "cdi.bin"), bin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cuePath := filepath.Join(dir, "cdi.cue")
+	cue := "FILE \"cdi.bin\" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n"
+	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanCueDisc(cuePath)
+	if err != nil {
+		t.Fatalf("PlanCueDisc: %v", err)
+	}
+	e := plan.Header[32:]
+	if len(plan.Tracks) != 1 || e[1] != 0x14 || binary.LittleEndian.Uint16(e[4:6]) != 2352 ||
+		binary.LittleEndian.Uint16(e[6:8]) != 24 || binary.LittleEndian.Uint32(e[16:20]) != 5 {
+		t.Fatalf("CD-i track entry = % x, tracks %+v", e[:24], plan.Tracks)
 	}
 }
 
@@ -147,5 +171,87 @@ func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 	}
 	if _, err := PlanCueDisc(badCue); err == nil {
 		t.Fatal("PlanCueDisc accepted path traversal")
+	}
+}
+
+// wave makes a WAVE file with a chunk of odd length before its samples.
+func wave(rate uint32, samples []byte) []byte {
+	var b bytes.Buffer
+	b.WriteString("RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00")
+	for _, v := range []any{uint16(1), uint16(2), rate, rate * 4, uint16(4), uint16(16)} {
+		_ = binary.Write(&b, binary.LittleEndian, v)
+	}
+	b.WriteString("LIST\x03\x00\x00\x00abc\x00data")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(len(samples)))
+	b.Write(samples)
+	b.WriteString("LIST\x02\x00\x00\x00zz")
+	return b.Bytes()
+}
+
+func TestCueDiscWithWaveTracks(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	iso := bytes.Repeat([]byte{0x11}, 3*2048)
+	short := bytes.Repeat([]byte{0x22}, 2352+400) // ends inside its second sector
+	whole := bytes.Repeat([]byte{0x33}, 2*2352)
+	write("disc.iso", iso)
+	write("02.wav", wave(44100, short))
+	write("03.wav", wave(44100, whole))
+	sheet := "CATALOG 0000000000000\nTITLE \"A disc\"\nFILE \"disc.iso\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n" +
+		"FILE \"02.wav\" WAV\n  TRACK 02 AUDIO\n    PREGAP 00:02:00\n    INDEX 01 00:00:00\n" +
+		"FILE \"03.wav\" WAVE\n  TRACK 03 AUDIO\n    INDEX 01 00:00:00\n"
+	write("disc.cue", []byte(sheet))
+	plan, err := PlanCueDisc(filepath.Join(dir, "disc.cue"))
+	if err != nil {
+		t.Fatalf("PlanCueDisc: %v", err)
+	}
+	if len(plan.Tracks) != 3 || plan.Tracks[1].StartLBA != 153 || plan.Tracks[1].EndLBA != 155 || plan.Tracks[2].EndLBA != 157 {
+		t.Fatalf("unexpected tracks: %+v", plan.Tracks)
+	}
+	rc, err := OpenCueDiscStream(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Join([][]byte{plan.Header[:], iso, short, make([]byte, 2352-400), whole}, nil)
+	if !bytes.Equal(got, want) || plan.TotalBytes != int64(len(want)) {
+		t.Fatalf("image differs: %d bytes, plan says %d, want %d", len(got), plan.TotalBytes, len(want))
+	}
+
+	// Anything but a CD's own format is refused, and so is a data track in a WAVE file.
+	write("02.wav", wave(48000, short))
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err == nil || !strings.Contains(err.Error(), "44.1 kHz") {
+		t.Fatalf("48 kHz: %v", err)
+	}
+	write("02.wav", short)
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err == nil || !strings.Contains(err.Error(), "44.1 kHz") {
+		t.Fatalf("no RIFF header: %v", err)
+	}
+	extensible := func(subformat string) []byte {
+		plain := wave(44100, short)
+		head := append([]byte("RIFF\x00\x00\x00\x00WAVEfmt \x28\x00\x00\x00\xfe\xff"), plain[22:36]...)
+		head = append(head, "\x16\x00\x10\x00\x03\x00\x00\x00"+subformat...)
+		return append(head, plain[36:]...)
+	}
+	write("02.wav", extensible(waveSubformatPCM))
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err != nil {
+		t.Fatalf("extensible PCM: %v", err)
+	}
+	write("02.wav", extensible("\x03"+waveSubformatPCM[1:])) // floating point
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err == nil || !strings.Contains(err.Error(), "44.1 kHz") {
+		t.Fatalf("extensible float: %v", err)
+	}
+	write("data.cue", []byte("FILE \"03.wav\" WAVE\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n"))
+	if _, err := PlanCueDisc(filepath.Join(dir, "data.cue")); err == nil || !strings.Contains(err.Error(), "data track") {
+		t.Fatalf("data in a WAVE file: %v", err)
 	}
 }

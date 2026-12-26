@@ -78,6 +78,12 @@ class FamilyResultsTest(unittest.TestCase):
         self.assertEqual(results['pc386'], 'failure')
         self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
 
+    def test_github_keeps_every_job_name_whole(self):
+        # GitHub cuts a job name after 100 characters; a cut name matches no target, so it reads as a failure.
+        for family, targets in TARGETS.items():
+            for target in targets:
+                self.assertLessEqual(len(f'regression / fpga-simulation ({family}, {target})'), 100, target)
+
     def test_a_failed_combined_proof_holds_back_only_the_de25_zx81(self):
         proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
         receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),

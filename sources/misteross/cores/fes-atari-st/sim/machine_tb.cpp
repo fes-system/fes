@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Execute the original diagnostic on fx68k, the motherboard and the RTL probe.
+// Execute the original diagnostic on the 68000, the motherboard and the RTL probe.
 #include "Vst_sim_top.h"
 #include "verilated.h"
 
