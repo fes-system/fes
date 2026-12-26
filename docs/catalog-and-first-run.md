@@ -65,7 +65,7 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 DE25-Nano rows (`platform = "de25_nano"`, `fcore/de25_nano/…`) repeat a
 subset of those cores: `fes.zx81`, `fes.spectrum`, `fes.c64`,
 `fes.atari-st`, `fes.pcxt-dos` and `fes.pc386`. `fes.pcp5` (v2) and the
-held-back Amiga models have a DE25 row only. The Amiga has no package yet, so
+held-back Amiga models have a DE25 row only. No Amiga package is published yet, so
 no catalog lists it.
 
 Absent from `official.toml` today:
