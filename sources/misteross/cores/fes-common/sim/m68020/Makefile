@@ -83,6 +83,8 @@ program: $(SIM) $(IMAGES)/random.bin
 timing: $(SIM) $(SIM030) $(IMAGES)/random.bin
 	$(PYTHON) timing.py $(IMAGES)/timing.bin --sim $(SIM)
 	$(PYTHON) timing.py $(IMAGES)/timing.bin --cpu 030 --sim $(SIM030)
+	$(PYTHON) timing.py $(IMAGES)/timing.bin --cpu 030 --sim $(SIM030) --wait 1
+	$(PYTHON) timing.py $(IMAGES)/timing.bin --cpu 030 --sim $(SIM030) --wait 2
 
 # Each line: IMAGE, CACR and the conditions. The memory is compared if the model has worked it out.
 define RUNS030

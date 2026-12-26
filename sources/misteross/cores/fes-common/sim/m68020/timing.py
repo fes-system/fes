@@ -4,6 +4,7 @@
 
   timing.py IMAGE --build [--cross m68k-linux-gnu-]     assembles the program, the same for both
   timing.py IMAGE --sim SIMULATION [--cpu 030] [--all]  runs it and compares
+                            [--wait N]              68030: some of it with N wait states
 
 Each instruction runs from the cache between two NOPs, which wait for its last
 write. The numbers are the cache case of section 8 of the MC68020 User's Manual
@@ -93,7 +94,7 @@ KNOWN = {"020": {"movem.l %d0-%d3,(%a0)": "one step too many",
                  "move.l %d0,-(%a0)\n add.l %d1,%d2": "tail of one clock, not two"}}
 
 p = argparse.ArgumentParser(); p.add_argument("image"); p.add_argument("--sim"); p.add_argument("--build", action="store_true")
-p.add_argument("--cross", default="m68k-linux-gnu-"); p.add_argument("--all", action="store_true"); p.add_argument("--cpu", default="020", choices=("020", "030"))
+p.add_argument("--cross", default="m68k-linux-gnu-"); p.add_argument("--wait", type=int, default=0, choices=(0, 1, 2)); p.add_argument("--all", action="store_true"); p.add_argument("--cpu", default="020", choices=("020", "030"))
 o = p.parse_args()
 src = [" .cpu 68020", " .long 0x700000, start", " .org 0x400", "start: moveq #9,%d0", " movec %d0,%cacr", " moveq #0,%d6", " move.l #0x2700,%d3"]
 for t, _, _ in [("", 0, 0)] + T:
@@ -107,12 +108,16 @@ if o.build:
         subprocess.run([o.cross + "ld", "-Ttext", "0", "-e", "0", "-o", d + "/t.elf", d + "/t.o"], check=True)
         subprocess.run([o.cross + "objcopy", "-O", "binary", d + "/t.elf", o.image], check=True)
 if not o.sim: sys.exit()
-out = subprocess.run([o.sim, o.image, "--max", "1000000"] + (["--steady"] if o.cpu == "030" else []), capture_output=True, text=True).stdout
+out = subprocess.run([o.sim, o.image, "--max", "1000000"] + (["--steady", "--wait", str(o.wait)] if o.cpu == "030" else []), capture_output=True, text=True).stdout
 marks = [int(x) for x in re.findall(r"mark (\d+)", out)]
 if len(marks) != 4 * (len(T) + 1): sys.exit(f"{len(marks)} marks for {len(T)} tests, stopped at or after {[t for t in T][max(0, len(marks) // 4 - 1):][:1]}\n" + out[-300:])
 span = [marks[4 * i + 3] - marks[4 * i + 2] for i in range(len(T) + 1)]
 bad = 0
 known = KNOWN[o.cpu]
+if o.wait:                                      # with wait states only these are checked
+    late = {"move.l (%a0),%d0": o.wait, "add.l 8(%a0),%d0": o.wait, "cmpm.l (%a0)+,(%a2)+": 2 * o.wait,
+            "movem.l (%a0),%d0-%d3": 0, "movem.l (%a0)+,%d0/%d1": 0}      # MOVEM has two clocks to spare
+    T = [(t, c, c3 + late[t] if t in late else None) for t, c, c3 in T]
 checked = 0
 for (t, *wants), s in zip(T, span[1:]):
     got, want = s - span[0], wants[o.cpu == "030"]

@@ -681,7 +681,7 @@ module m680x0
         end
         S_WRI: begin stall = r.budget <= 1; wr(AB_RQ, r.rqn, W_RQ, r.rqfc, r.ret); end
         S_RDW: begin
-            stall = bextra || (d.cls == C_MOVEM && !M68030);
+            stall = d.cls == C_MOVEM ? !M68030 : bextra;          // the 68030's MOVEM has clocks for them
             as = AB_EA;
             // MOVE from memory works out a simple destination during the read.
             if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok && !mvd_bad &&

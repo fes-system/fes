@@ -9,7 +9,7 @@
 // acknowledge takes back; one to FFFFC0 does so 400 clocks later, and checks that the
 // processor then takes the interrupt at once. A write to FFFFD0 prints the clock. E00000 to E0FFFF
 // answers with BERR. --ports answers every bus cycle as a port of random width,
-// --waits adds random wait states, --irq interrupts the program at random,
+// --waits adds random wait states, --wait N the same number to every cycle, --irq interrupts the program at random,
 // --dma takes the bus away at random, --slow-enable varies the spacing of the
 // clock enables. --faults HANDLER puts the bus error handler of faults.S at 600 and answers
 // random cycles of the user program, and of RTE, with BERR.
@@ -35,12 +35,14 @@ int main(int argc, char** argv) {
     uint32_t cacr = 0, ac[2] = {};
     bool ports = false, waits = false, irq = false, slow = false, dma = false;
     uint64_t max = 400000000, seed = 1;
+    int fixed_wait = 0;
     std::vector<std::string> files;
     std::string faults;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--ports") ports = true;
         else if (a == "--waits") waits = true;
+        else if (a == "--wait") fixed_wait = atoi(argv[++i]);
         else if (a == "--irq") irq = true;
         else if (a == "--dma") dma = true;
         else if (a == "--sync") sync = true;
@@ -130,7 +132,7 @@ int main(int argc, char** argv) {
             ci0 = d.ciout_n;
             if (!d.ciout_n && (d.addr & (SIZE - 1)) < 0xE00000 && (d.fc & 3) == 1 && !++mem[INHIBITS + 1]) mem[INHIBITS]++;       // operands that CIOUT marked
 #endif
-            wait = waits ? rnd(4) * rnd(3) : 0;
+            wait = waits ? rnd(4) * rnd(3) : fixed_wait;
             port = ports ? rnd(3) : 0;                        // 0: 32 bits, 1: 16, 2: 8
         } else if (!d.as_n && (d.addr != a0 || d.siz != siz0 || d.fc != fc0)) fail("the address changed during a cycle");
 #ifdef M68030
@@ -142,7 +144,7 @@ int main(int argc, char** argv) {
             d.dsack_n = 3; d.avec_n = d.berr_n = 1;
 #ifdef M68030
             if (synced && more) fail("a burst ended early");
-            if (steady && synced && !waits && low != beat + 1) fail("a synchronous cycle of the wrong length");
+            if (steady && synced && !waits && !fixed_wait && low != beat + 1) fail("a synchronous cycle of the wrong length");
             d.sterm_n = d.cback_n = d.ciin_n = 1; synced = taken = more = bad = false;
 #endif
         }

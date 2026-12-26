@@ -111,6 +111,9 @@ still on the bus.
   the next instruction starts in the last clock of a write. Known differences:
   - `PEA`, and `MOVE` of a register to `-(An)`, have a tail of two clocks in the manual, and one here.
     `MOVES` to memory has none here. `MOVEP.L` from memory takes one clock too many.
+  - `MOVEM` from memory has two spare clocks for each register, as in the manual, but counts them over the
+    whole instruction. With two wait states it runs late after about six registers. With three or
+    more it can be a few clocks early.
   - A read that hits the data cache still counts as a two-clock read.
   - The copy of the manual that was used is hard to read in places. The clocks of an immediate
     followed by an indexed address are worked out from the tables around them. The manual has none
