@@ -137,6 +137,11 @@ def resolve_host_bin(explicit: str | None = None, current_json: Path = DEFAULT_C
     return DEFAULT_HOST_BIN_FALLBACK
 
 
+def should_send_ctrl_b_fallback(uart_text_after_ready: str) -> bool:
+    """Return True when no reboot trampoline, U-Boot banner, or panic appeared after FesOS booted."""
+    return not any(tok in uart_text_after_ready for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:"))
+
+
 def match_boot_cfg_cleared(uart_text: str) -> str | None:
     """Identify which boot stage logged the one-shot BOOT.CFG clear."""
     if BOOT_CFG_CLEARED_UBOOT_RE.search(uart_text):
@@ -1466,6 +1471,7 @@ class Runner:
         results: dict = {"passed": False}
         http_err: Exception | None = None
         boot_off = 0
+        fesos_ready_off = 0
         fesos_base_url: str | None = None
         restore_ok = False
         try:
@@ -1479,6 +1485,7 @@ class Runner:
                 raise RuntimeError("u-boot.itb altered unexpectedly")
 
             boot_off = self.ulen()
+            fesos_ready_off = boot_off
             r = subprocess.run(
                 ["timeout", "-k", "5", "30", self.kssh, self.profile["alias"], "/usr/sbin/fes-os-select select fesos --reboot"],
                 capture_output=True,
@@ -1501,6 +1508,7 @@ class Runner:
             if not fesos_base_url:
                 raise RuntimeError("could not parse FesOS agent addr from UART")
             self.log(f"Discovered FesOS base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
+            fesos_ready_off = self.ulen()
 
             results = self.exercise_fesos_http(
                 fesos_base_url,
@@ -1548,9 +1556,9 @@ class Runner:
                         fesos_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if fesos_base_url:
                         reboot_sent = self.cleanup_return_to_linux(fesos_base_url, fesos_tok)
-                    if not reboot_sent and self.uart is not None:
-                        utext_now = self.uart_text(boot_off)
-                        if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):
+                    if not reboot_sent and self.uart is not None and (fesos_base_url or fesos_ready_off > boot_off):
+                        utext_now = self.uart_text(fesos_ready_off)
+                        if should_send_ctrl_b_fallback(utext_now):
                             try:
                                 os.write(self.uart["fd"], b"\x02")
                             except Exception:  # noqa: BLE001

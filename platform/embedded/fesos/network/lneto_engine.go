@@ -28,7 +28,8 @@ const (
 	lnetoDialTimeout      = 4 * time.Second
 	lnetoEstablishedTO     = 4 * time.Second
 	lnetoClosingTO         = 2 * time.Second
-	lnetoCloseDrainTimeout = 4 * time.Second
+	lnetoCloseDrainTimeout = 8 * time.Second
+	lnetoPoolCheckInterval = 250 * time.Millisecond
 	lnetoRequeueInterval   = 400 * time.Millisecond
 	lnetoMaxPortRetries   = 8
 	lnetoGatewayTimeout   = 4 * time.Second
@@ -63,6 +64,7 @@ type lnetoEngine struct {
 	stack        xnet.StackAsync
 	subnet       netip.Prefix
 	tcpPeers     []tcpPeer
+	pools        map[*tcp.Listener]*pinnedTCPPool
 	plcfg        xnet.TCPPoolConfig
 	ephemeralOff uint32
 	monoEpoch    time.Time
@@ -177,6 +179,7 @@ func (e *lnetoEngine) Configure(mac net.HardwareAddr, ip netip.Prefix, gw netip.
 	if err == nil {
 		e.subnet = ip
 		e.tcpPeers = make([]tcpPeer, e.maxListenerConns)
+		e.pools = make(map[*tcp.Listener]*pinnedTCPPool)
 		e.ephemeralOff = e.stack.Prand32() % 16384
 	}
 	e.plcfg = xnet.TCPPoolConfig{
@@ -318,9 +321,30 @@ func (e *lnetoEngine) routeTCPReply(frame []byte) {
 
 func (e *lnetoEngine) closeListener(inner *tcp.Listener) error {
 	e.mu.Lock()
+	delete(e.pools, inner)
 	err := inner.Close()
 	e.mu.Unlock()
 	return err
+}
+
+func (e *lnetoEngine) checkListenerPoolTimeouts() bool {
+	e.mu.Lock()
+	if len(e.pools) == 0 {
+		e.mu.Unlock()
+		return false
+	}
+	now := e.nanotime()
+	aborted := false
+	for _, pool := range e.pools {
+		if pool.checkTimeouts(now, lnetoEstablishedTO, lnetoClosingTO) {
+			aborted = true
+		}
+	}
+	e.mu.Unlock()
+	if aborted {
+		e.interruptBackoff()
+	}
+	return aborted
 }
 
 func (e *lnetoEngine) abortConnIfID(conn *tcp.Conn, want uint64) {
