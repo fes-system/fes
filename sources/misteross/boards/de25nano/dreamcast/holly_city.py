@@ -507,6 +507,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
+    HOLLY + "fes_holly_bin.sv": "717ba8dd05c8c332203d8271181766f6e63bd019094e1bcc275542617b1daa40",
     HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
     HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
