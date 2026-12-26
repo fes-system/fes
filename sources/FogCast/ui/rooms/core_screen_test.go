@@ -1191,8 +1191,8 @@ func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 }
 
 // A core the kit cannot start from its package alone, but the host can, is
-// set up here like any computer with no library entry. The kit's own reason is
-// shown only while nothing else can start it.
+// set up here like any computer with no library entry. So is one that waits for
+// the user's firmware file, which setup is where to choose.
 func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 	tape := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery"}
 	rom := localcores.Core{CoreID: "fes.atari-st", PackageID: coreZXID, Name: "Atari ST", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware"}
@@ -1207,13 +1207,14 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 		{"writable tape", tape, nil, nil, true, "Set up the "},
 		{"writable tape, host down", tape, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
 		{"firmware the host has", rom, []string{"fes.atari-st"}, nil, true, "Set up the "},
-		{"firmware nobody has", rom, nil, nil, false, "Needs firmware"},
+		{"firmware the user adds", rom, nil, nil, true, "Needs its firmware files before it can start."},
+		{"firmware, host down", rom, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &homeServices{builtIn: tc.builtIn, hardwareErr: tc.hostErr}
 			r := loadCoreScreen(t, svc, "", tc.core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{tc.core}}})
 			f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.want) })
-			if tc.setUp && frameHas(f, tc.core.Block) {
+			if tc.setUp && (frameHas(f, tc.core.Block) || !frameHas(f, "Set up the ")) {
 				t.Fatalf("still blocked:\n%s", frameText(f))
 			}
 			r.Activate("start")
