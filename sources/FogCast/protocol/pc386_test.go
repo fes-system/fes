@@ -157,6 +157,19 @@ func TestInferDiskGeometryPaged2GiB(t *testing.T) {
 			}
 		})
 	}
+	// AmigaVision's disk: no master boot record, 19,914 cylinders, and nothing
+	// past its last one.
+	const large = 19914 * 16 * 63 * 512
+	got, err := InferDiskGeometryFor(mbr(), large, AtaDiskLargeMaxBytes)
+	if err != nil || got.Cylinders != 19914 || got.Heads != 16 || got.SectorsPerTrack != 63 || got.ValidFor(large, AtaDiskPagedMaxBytes) {
+		t.Fatalf("large disk geometry %+v %v", got, err)
+	}
+	if got, err := InferDiskGeometryFor(mbr(), AtaDiskLargeMaxBytes, AtaDiskLargeMaxBytes); err != nil || got.Cylinders != 65535 {
+		t.Fatalf("largest disk geometry %+v %v", got, err)
+	}
+	if AdmitAtaDiskSizeFor(AtaDiskLargeMaxBytes+512, AtaDiskLargeMaxBytes) || AdmitHardDiskImportSize(large) || !AdmitStagedDiskImageSize(large) {
+		t.Fatal("large disk size bounds")
+	}
 	if _, err := InferDiskGeometryFor(mbr(), AtaDiskPagedMaxBytes+512, AtaDiskPagedMaxBytes); err == nil {
 		t.Fatal("accepted > 2 GiB disk")
 	}
