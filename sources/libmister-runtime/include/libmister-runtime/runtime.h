@@ -253,11 +253,14 @@ struct InitialComputerMedia {
     MediaDataBinding binding;
 };
 
-// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a pc386 launch.
+// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a launch.
 struct Pc386CdImage {
     std::string path;
     std::string base_media_id;
     std::uint64_t size = 0;
+    // The media-data root of the machine's save memory, for a package that
+    // declares fes.fabric.de25-save-memory. Empty otherwise.
+    std::string data_root;
 };
 
 // Optional MPU-401 General MIDI synthesizer settings for a pc386 launch.
@@ -962,7 +965,7 @@ public:
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
 	// Optional pc386 ATAPI CD-ROM launch disc (unit 3), attached while held.
-	virtual Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&)
+	virtual Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&)
 	{ return {ErrorCode::unsupported_interface, "pc386 ATAPI CD-ROM unavailable", "admission"}; }
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)

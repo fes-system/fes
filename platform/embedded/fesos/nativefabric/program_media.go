@@ -610,6 +610,18 @@ func (p *programService) setupStandardCore(
 		}
 		p.viewMu.Unlock()
 	}
+	if protocol.DeclaresSaveMemory(program.descriptor) {
+		// The record belongs to the game and the disc it is launched with.
+		id := protocol.MediaRecordIdentity{CoreID: program.identity.CoreID}
+		if p.launchOptions != nil && !p.skipPersistence && cdReq.Format == packagestore.AtapiCdFormat {
+			id.GameID, id.BaseMediaID = p.launchOptions.GameID, cdReq.SHA256
+		}
+		memory, err := restoreSaveMemory(ctx, p.window, p.store, id)
+		if err != nil {
+			return err
+		}
+		p.saveMemory = memory
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity

@@ -318,3 +318,26 @@ func TestWindowReleaseAfterQuiesce(t *testing.T) {
 		t.Fatalf("expected ErrFault, got %v", err)
 	}
 }
+
+// A granted core reads its save memory's control records at once, so those of
+// an earlier session are gone before the grant.
+func TestWindowOpenClearsSaveMemoryControl(t *testing.T) {
+	base, images := int(generated.FesDe25SaveMemoryWindowOffset), int(generated.FesDe25SaveMemoryRestoreImageOffset)
+	mem := newFakeMemory(base + images + 4096)
+	for i := base - 1; i < len(mem.buf); i++ {
+		mem.buf[i] = 0xa5
+	}
+	w, err := Open(newFakeController(), mem, GrantConfig{Base: 0x2000_0000, Span: uint64(len(mem.buf)), Generation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Release()
+	for i := base; i < base+images; i++ {
+		if mem.buf[i] != 0 {
+			t.Fatalf("byte %#x is %#x", i, mem.buf[i])
+		}
+	}
+	if mem.buf[base-1] != 0xa5 || mem.buf[base+images] != 0xa5 {
+		t.Fatal("cleared more than the control page")
+	}
+}

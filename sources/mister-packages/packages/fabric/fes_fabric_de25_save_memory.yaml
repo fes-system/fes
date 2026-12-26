@@ -1,0 +1,30 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.de25-save-memory
+description: >-
+  A core's save memory (battery RAM or an EEPROM), kept by the runtime. The
+  image passes through a 256 KiB region of the DE25 HPS DDR window
+  (fes.fabric.de25-hps-window 1.0): a control page and three image areas. While
+  the machine is held the core offers its size, the runtime writes the saved
+  image and Restore, and the core answers Ready. While it runs, the core copies
+  the whole memory after a write into the area of the next sequence number,
+  even or odd, and then publishes that number in Head, so the image Head names
+  is always complete. The runtime reads it at Stop without a mailbox command.
+  Each control record is one 128-bit little-endian write: magic, value, 0, 0.
+  Manifest-only: no opcode or capability bit.
+major: 1
+minor: 0
+constants:
+  - {name: FesDe25SaveMemoryMagic, value: 0x4d564153}
+  - {name: FesDe25SaveMemoryWindowOffset, value: 0x03000000}
+  - {name: FesDe25SaveMemoryWindowBytes, value: 0x00040000}
+  - {name: FesDe25SaveMemoryOfferOffset, value: 0x0000}
+  - {name: FesDe25SaveMemoryRestoreOffset, value: 0x0010}
+  - {name: FesDe25SaveMemoryReadyOffset, value: 0x0020}
+  - {name: FesDe25SaveMemoryHeadOffset, value: 0x0030}
+  - {name: FesDe25SaveMemoryRestoreImageOffset, value: 0x00010000}
+  - {name: FesDe25SaveMemoryEvenImageOffset, value: 0x00020000}
+  - {name: FesDe25SaveMemoryOddImageOffset, value: 0x00030000}
+  - {name: FesDe25SaveMemoryMaxBytes, value: 0x00010000}
+  - {name: FesDe25SaveMemoryRestoreBlank, value: 1}
+  - {name: FesDe25SaveMemoryRestoreImage, value: 2}

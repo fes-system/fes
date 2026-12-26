@@ -278,7 +278,8 @@ func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding, max
 }
 
 // resolveStagedCD validates the launch CD image on the kit and fills its size.
-func (r *Runtime) resolveStagedCD(machine *protocol.LibraryMachineBinding) (*cdImageRequest, *protocol.APIError) {
+// saveMemory says that the core keeps a save memory per game and disc.
+func (r *Runtime) resolveStagedCD(machine *protocol.LibraryMachineBinding, saveMemory bool) (*cdImageRequest, *protocol.APIError) {
 	if machine == nil || machine.CD == nil {
 		return nil, nil
 	}
@@ -298,5 +299,9 @@ func (r *Runtime) resolveStagedCD(machine *protocol.LibraryMachineBinding) (*cdI
 		return nil, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: protocol.StagedCdCorruptMessage, Phase: "admission"}
 	}
 	machine.CD.Size = info.Size()
-	return &cdImageRequest{Path: path, Size: info.Size(), BaseMediaID: machine.CD.SHA256}, nil
+	cd := &cdImageRequest{Path: path, Size: info.Size(), BaseMediaID: machine.CD.SHA256}
+	if saveMemory {
+		cd.DataRoot = MediaDataRoot
+	}
+	return cd, nil
 }

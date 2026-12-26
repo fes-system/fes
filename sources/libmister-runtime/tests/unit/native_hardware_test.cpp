@@ -21,6 +21,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_pc386_atapi_cd.hpp"
+#include "native/generated/fes_de25_save_memory.hpp"
 #include "native/generated/fes_pc386_mpu401.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
@@ -773,13 +774,15 @@ public:
 // fes-window grants over a memory copy of the window from the ATA disk offset.
 // A grant below it (guest memory) maps a fresh buffer of stale bytes, and its
 // revoke records the span and whether every byte was zeroed by then. When
-// floppy is sized, grants in the pc386 floppy window map it instead.
+// floppy or save is sized, grants in the pc386 floppy window or in the
+// save-memory region map it instead.
 class ScriptedDiskWindow final : public mister::native::MenuWindowOperations {
 public:
 	static constexpr int kGuestFd = 1 << 20;
 	static constexpr int kFloppyFd = 1 << 21;
 	static constexpr int kCdFd = 1 << 22;
 	static constexpr int kMpuFd = 1 << 23;
+	static constexpr int kSaveFd = 1 << 24;
 	struct GuestGrant {
 		std::uint64_t offset, bytes;
 		bool zeroed;
@@ -811,6 +814,12 @@ public:
 		const std::uint64_t base = mister::native::generated::FesComputerAtaDiskWindowOffset;
 		if (offset % 4096 || bytes % 4096)
 			return {mister::ErrorCode::io_failed, "unaligned scripted grant"};
+		const std::uint64_t save_base = mister::native::generated::FesDe25SaveMemoryWindowOffset;
+		if (!save.empty() && offset >= save_base && offset + bytes <= save_base + save.size()) {
+			save_offset = offset - save_base;
+			*fd = kSaveFd;
+			return {};
+		}
 		const std::uint64_t floppy_base = mister::native::generated::FesComputerPcFloppyWindowOffset;
 		if (!floppy.empty() && offset >= floppy_base && offset + bytes <= floppy_base + floppy.size()) {
 			floppy_grants.push_back(offset - floppy_base);
@@ -831,7 +840,8 @@ public:
 	}
 	mister::Error Map(int fd, std::size_t, void** mapping) override
 	{
-		*mapping = fd == kMpuFd ? mpu.data() :
+		*mapping = fd == kSaveFd ? save.data() + save_offset :
+			fd == kMpuFd ? mpu.data() :
 			fd == kCdFd ? cd.data() :
 			fd == kGuestFd ? guest.data() :
 			fd >= kFloppyFd ? floppy.data() + floppy_grants[static_cast<std::size_t>(fd - kFloppyFd)] :
@@ -842,6 +852,7 @@ public:
 	mister::Error Clean(int, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return {}; }
 	mister::Error Revoke(int fd) override
 	{
+		if (fd == kSaveFd) { if (on_save_revoke) on_save_revoke(); return {}; }
 		if (fd == kMpuFd) { mpu_granted = false; return {}; }
 		if (fd == kCdFd) { cd_granted = false; return {}; }
 		if (fd == kGuestFd) {
@@ -857,12 +868,13 @@ public:
 	}
 	mister::Error Duplicate(int, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
 	void Close(int) override { ++closes; }
-	std::vector<std::uint8_t> region, guest, floppy, cd, mpu;
+	std::vector<std::uint8_t> region, guest, floppy, cd, mpu, save;
+	std::uint64_t save_offset = 0;
 	std::vector<std::uint64_t> floppy_grants;
 	std::uint64_t guest_offset = 0;
 	std::vector<std::pair<std::uint64_t, std::uint64_t>> grants;
 	std::vector<GuestGrant> guest_grants;
-	std::function<void()> on_guest_revoke, on_disk_revoke;
+	std::function<void()> on_guest_revoke, on_disk_revoke, on_save_revoke;
 	unsigned revokes = 0, closes = 0;
 	unsigned cd_grant_calls = 0;
 	bool cd_granted = false;
@@ -5062,7 +5074,7 @@ void TestPc386CdLaunchAndLiveSwap()
 	std::string iso1(4096, '\0'), iso2(8192, '\0');
 	iso1[0] = 0x11; iso2[0] = 0x22;
 	Sha256 h1; h1.Update(iso1.data(), iso1.size());
-	mister::Pc386CdImage cd1{images.File("disc1.iso", iso1), Sha256Hex(h1.Final()), static_cast<std::uint64_t>(iso1.size())};
+	mister::Pc386CdImage cd1{images.File("disc1.iso", iso1), Sha256Hex(h1.Final()), static_cast<std::uint64_t>(iso1.size()), ""};
 	// Package without fes.media.atapi-cd refuses cd_image before programming.
 	assert(fixture.runtime.LoadLibraryCore(bare.path, opened_bare.package_id, data.path, "descent",
 		nullptr, nullptr, nullptr, &cd1).code == mister::ErrorCode::unsupported_interface);
@@ -8108,6 +8120,286 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	(void)rmdir(games.c_str());
 }
 
+// The core's side of fes.fabric.de25-save-memory over the scripted region.
+struct SaveMemoryCore {
+	explicit SaveMemoryCore(std::vector<std::uint8_t>& window) : region(window) {}
+	void Put(std::uint32_t offset, std::uint32_t value)
+	{
+		const std::uint32_t beat[4] = {mister::native::generated::FesDe25SaveMemoryMagic, value, 0, 0};
+		std::memcpy(region.data() + offset, beat, sizeof beat);
+	}
+	// The kernel zeroed the window; the core offers its size.
+	void Program()
+	{
+		using namespace mister::native::generated;
+		region.assign(FesDe25SaveMemoryWindowBytes, 0);
+		memory.assign(size, 0xff);
+		sequence = restored = 0;
+		Put(FesDe25SaveMemoryOfferOffset, size);
+	}
+	void TakeRestore()
+	{
+		using namespace mister::native::generated;
+		std::uint32_t beat[4];
+		std::memcpy(beat, region.data() + FesDe25SaveMemoryRestoreOffset, sizeof beat);
+		if (mute || restored || beat[0] != FesDe25SaveMemoryMagic) return;
+		restored = beat[1];
+		if (restored == FesDe25SaveMemoryRestoreImage)
+			std::copy_n(region.begin() + FesDe25SaveMemoryRestoreImageOffset, size, memory.begin());
+		Put(FesDe25SaveMemoryReadyOffset, restored);
+	}
+	void Write(std::size_t at, std::uint8_t value)
+	{
+		using namespace mister::native::generated;
+		memory[at] = value;
+		++sequence;
+		std::copy(memory.begin(), memory.end(), region.begin() +
+			(sequence & 1 ? FesDe25SaveMemoryOddImageOffset : FesDe25SaveMemoryEvenImageOffset));
+		Put(FesDe25SaveMemoryHeadOffset, sequence);
+	}
+	std::vector<std::uint8_t>& region;
+	std::vector<std::uint8_t> memory;
+	std::uint32_t size = 1024, sequence = 0, restored = 0;
+	bool mute = false;
+};
+
+// A machine with an ATAPI drive and save memory, as the Amiga CD32: each
+// library game and disc keeps its own image, restored held and saved at Stop.
+void TestDe25SaveMemory()
+{
+	using namespace mister;
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	namespace dm = mister_test::de25_menu;
+	Fixture base;
+	base.clock.has_local = true;
+	base.clock.local.tm_year = 126;
+	base.clock.local.tm_mday = 1;
+	base.clock.local.tm_wday = 4;
+	dm::Operations operations;
+	dm::SessionControl control(operations);
+	auto d = mister_test::De25Pc386Descriptor();
+	d.interfaces.erase(std::remove_if(d.interfaces.begin(), d.interfaces.end(), [](const CoreInterface& i) {
+		return i.id == FesComputerInterfacePersistenceWordsID || i.id == FesComputerInterfacePc386MachineID ||
+			i.id == FesComputerInterfaceMediaPcFloppyID || i.id == FesComputerInterfaceMediaAtaDiskID ||
+			i.id == "fes.fabric.de25-ata-paged";
+	}), d.interfaces.end());
+	d.interfaces.push_back({FesComputerInterfaceMediaAtapiCdID, 1, 0, true});
+	d.interfaces.push_back({"fes.fabric.de25-save-memory", 1, 0, true});
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityVideoSessionDisplay |
+		FesComputerCapabilityRtcWallClock | FesComputerCapabilityMediaAtapiCd;
+	mister_test::AtomicComputerBridge bridge(caps, d.build.id, {});
+	bridge.endpoint.abi_minor = 1;
+	base.disk_operations.cd.assign(FesComputerAtapiCdWindowBytes, 0);
+	SaveMemoryCore core(base.disk_operations.save);
+	core.Program();
+	base.disk_operations.on_save_revoke = [&] {
+		if (core.mute) base.clock.now_ += 4000;
+		assert(bridge.endpoint.held || core.restored);
+		core.TakeRestore();
+	};
+	De25ComputerMmio registers(bridge);
+	FesGp gp(registers, base.clock, FesGpTransport::de25_computer);
+	FesGpCoreDriver driver(gp);
+	MenuDisplayDriver display(gp, base.clock);
+	LinuxDe25Menu presenter(base.clock, operations, display, 5);
+	De25MenuCoreDriver menu_driver(presenter);
+	De25VideoBringup video;
+	NativeHardware hardware(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {}, &driver, {"/tmp"}, SplashIdle(), &presenter, &presenter,
+		&base.disk_window, NativePlatform::de25_nano, nullptr, &menu_driver);
+	struct WindowOwner final : De25WindowOperations {
+		bool Available() override { return true; }
+		Error Allocate(int* window) override { *window = 40; return {}; }
+		Error Info(int, De25WindowGrant* out) override { if (observed) observed(); *out = grant; return {}; }
+		Error Grant(int, std::uint64_t, std::uint64_t, int*) override { return {ErrorCode::io_failed, "unused"}; }
+		Error Map(int, std::size_t, void**) override { return {ErrorCode::io_failed, "unused"}; }
+		void Unmap(void*, std::size_t) override {}
+		Error Revoke(int) override { return {}; }
+		Error Release(int) override { return {}; }
+		void Close(int) override {}
+		De25WindowGrant grant;
+		std::function<void()> observed;
+	} owner;
+	assert(De25BuildWords(d.build.id, &owner.grant.build_id).ok());
+	owner.grant.generation = 3;
+	owner.grant.version = FesDe25HpsWindowVersion;
+	owner.grant.span = FesDe25HpsWindowSpan;
+	owner.grant.status = FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusHeld | FesDe25HpsWindowStatusDrained;
+	De25HpsWindow window(owner);
+	hardware.SetHpsWindow(&window);
+	bridge.display = [&](unsigned op, unsigned index, unsigned argument) -> std::pair<unsigned, std::uint16_t> {
+		if (op == FesApplicationOpcodeMenuControl && index == 0 && argument == FesApplicationMenuControlQuiesce &&
+			window.IsOpen()) {
+			control.enabled = false;
+			control.quiesced = true;
+			++control.quiesces;
+			return {0u, 0u};
+		}
+		return control.Command(op, index, argument);
+	};
+	const auto payload = ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+	TempDirectory menu, game, data, media, images;
+	auto manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+	ReplaceAll(&manifest, "de10_nano", "de25_nano");
+	ReplaceAll(&manifest, "5CSEBA6U23I7", "A5EB013BB23BE4SCS");
+	ReplaceAll(&manifest, "0123456789abcdef0123456789abcdef", d.build.id);
+	auto menu_manifest = manifest;
+	ReplaceAll(&menu_manifest, "fes.pong", "fes.menu");
+	ReplaceAll(&menu_manifest, "fes-gp-v1", "de25-linux-menu-v1");
+	ReplaceAll(&menu_manifest, "fes.simple-game", "fes.application");
+	ReplaceAll(&menu_manifest, "fes.gamepad", "fes.video.menu-display");
+	menu_manifest += "\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+	ReplaceAll(&manifest, "fes.pong", d.core.id);
+	ReplaceAll(&manifest, "fes-gp-v1", d.target.programming_profile);
+	ReplaceAll(&manifest, "fes.simple-game", d.abi.id);
+	ReplaceAll(&manifest, "minor = 0", "minor = 1");
+	manifest.erase(manifest.find("[[interfaces]]"), manifest.find("[build]") - manifest.find("[[interfaces]]"));
+	for (const auto& interface : d.interfaces)
+		manifest += "\n[[interfaces]]\nid=\"" + interface.id + "\"\nmajor=" + std::to_string(interface.major) +
+			"\nminor=" + std::to_string(interface.minor) + "\nrequired=" + (interface.required ? "true" : "false") + "\n";
+	menu.File("manifest.toml", menu_manifest);
+	menu.File("core.rbf", payload);
+	game.File("manifest.toml", manifest);
+	game.File("core.rbf", payload);
+	OpenedCorePackage menu_package, package;
+	assert(OpenCorePackage(menu.path, "", &menu_package).ok() && OpenCorePackage(game.path, "", &package).ok());
+	Runtime runtime(hardware, base.log);
+	assert(runtime.Start(menu.path, menu_package.package_id).ok());
+	base.fpga.on_program = [&] {
+		bridge.endpoint.Reset();
+		bridge.held = 0;
+		bridge.display_response = false;
+		core.Program();
+	};
+	const auto Disc = [&](const std::string& name, char fill) {
+		const std::string bytes(4096, fill);
+		Sha256 hash;
+		hash.Update(bytes.data(), bytes.size());
+		Pc386CdImage disc;
+		disc.path = images.File(name, bytes);
+		disc.base_media_id = Sha256Hex(hash.Final());
+		disc.size = bytes.size();
+		disc.data_root = media.path;
+		return disc;
+	};
+	const Pc386CdImage disc = Disc("one.iso", 1), other = Disc("two.iso", 2);
+	const auto Load = [&](const Pc386CdImage& cd, const char* title) {
+		return runtime.LoadLibraryCore(game.path, package.package_id, data.path, title, nullptr, nullptr, nullptr, &cd);
+	};
+	const auto Record = [&](const Pc386CdImage& cd, const char* title) {
+		MediaDataInspection seen;
+		assert(InspectMediaData(media.path, {d.core.id, title, cd.base_media_id, 0}, &seen).ok());
+		return seen;
+	};
+	// A launch must say where the saves go.
+	auto rootless = disc;
+	rootless.data_root.clear();
+	assert(Load(rootless, "oscar").code == ErrorCode::invalid_request);
+	// Without a library game the core starts blank and keeps nothing.
+	const Error plain = runtime.LoadCore(game.path, package.package_id);
+	if (!plain.ok()) std::fprintf(stderr, "plain load failed: %s\n", plain.message.c_str());
+	assert(plain.ok() && !bridge.endpoint.held && core.restored == FesDe25SaveMemoryRestoreBlank);
+	core.Write(0, 0x12);
+	assert(runtime.Stop().ok() && Record(disc, "oscar").state == "absent");
+	// A game that never saves leaves no record.
+	auto loaded = Load(disc, "oscar");
+	if (!loaded.ok()) std::fprintf(stderr, "save-memory load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
+	assert(loaded.ok() && !bridge.endpoint.held && core.restored == FesDe25SaveMemoryRestoreBlank);
+	assert(runtime.Stop().ok() && Record(disc, "oscar").state == "absent");
+	// What the machine wrote is there at the next launch, whichever area held it.
+	for (unsigned writes = 1; writes <= 2; ++writes) {
+		assert(Load(disc, "oscar").ok());
+		for (unsigned n = 0; n < writes; ++n) core.Write(16 * n, static_cast<std::uint8_t>(0x40 + writes + n));
+		const auto written = core.memory;
+		assert(runtime.Stop().ok() && Record(disc, "oscar").state == "present");
+		assert(Load(disc, "oscar").ok() && core.restored == FesDe25SaveMemoryRestoreImage && core.memory == written);
+		const auto kept = Record(disc, "oscar").revision;
+		assert(runtime.Stop().ok() && Record(disc, "oscar").revision == kept);
+	}
+	// Relaunching the running game restores what it saved a moment before.
+	assert(Load(disc, "oscar").ok());
+	core.Write(100, 0x99);
+	assert(Load(disc, "oscar").ok() && core.memory[100] == 0x99);
+	// Another game, or another disc, has its own.
+	assert(Load(other, "oscar").ok() && core.restored == FesDe25SaveMemoryRestoreBlank);
+	assert(Load(disc, "diggers").ok() && core.restored == FesDe25SaveMemoryRestoreBlank);
+	// An area rewritten while it is read is read again.
+	core.Write(5, 0x11);
+	const auto quiet = base.disk_operations.on_save_revoke;
+	bool moved = false;
+	base.disk_operations.on_save_revoke = [&] {
+		quiet();
+		if (moved || base.disk_operations.save_offset != FesDe25SaveMemoryOddImageOffset) return;
+		moved = true;
+		core.Write(6, 0x22);
+	};
+	const auto moving = core.memory;
+	assert(runtime.Stop().ok() && moved);
+	base.disk_operations.on_save_revoke = quiet;
+	assert(Load(disc, "diggers").ok() && core.memory != moving && core.memory[5] == 0x11 && core.memory[6] == 0x22);
+	// A save that cannot be published stops nothing; the retry succeeds.
+	core.Write(7, 0x33);
+	const std::string ns = media.path + "/" + MediaDataNamespace({d.core.id, "diggers", disc.base_media_id, 0});
+	assert(rename((ns + "/record.bin").c_str(), (ns + "/held").c_str()) == 0 && mkdir((ns + "/record.bin").c_str(), 0700) == 0);
+	assert(!runtime.Stop().ok() && runtime.status().state == State::running_development && !bridge.endpoint.held);
+	assert(rmdir((ns + "/record.bin").c_str()) == 0 && rename((ns + "/held").c_str(), (ns + "/record.bin").c_str()) == 0);
+	assert(runtime.Stop().ok() && Load(disc, "diggers").ok() && core.memory[7] == 0x33);
+	assert(runtime.Stop().ok());
+	// A save that ends after the flush, just before the machine is held, counts too.
+	assert(Load(disc, "diggers").ok());
+	owner.observed = [&] {
+		if (!bridge.endpoint.held || core.memory[8] == 0x44) return;
+		owner.grant.status &= ~std::uint32_t(FesDe25HpsWindowStatusDrained);
+		core.Write(8, 0x44);
+		owner.grant.status |= FesDe25HpsWindowStatusDrained;
+	};
+	assert(runtime.Stop().ok() && core.memory[8] == 0xff);
+	owner.observed = nullptr;
+	assert(Load(disc, "diggers").ok() && core.memory[7] == 0x33 && core.memory[8] == 0x44);
+	// If that last save cannot be published, the held core keeps it for the retry,
+	// after Stop and after a replacement, and nothing is programmed over it.
+	for (const bool replace : {false, true}) {
+		const std::uint8_t value = replace ? 0x66 : 0x55;
+		owner.observed = [&] {
+			if (!bridge.endpoint.held || core.memory[9] == value) return;
+			core.Write(9, value);
+			assert(rename((ns + "/record.bin").c_str(), (ns + "/held").c_str()) == 0 &&
+				mkdir((ns + "/record.bin").c_str(), 0700) == 0);
+		};
+		const Error failed = replace ? Load(other, "oscar") : runtime.Stop();
+		owner.observed = nullptr;
+		assert(!failed.ok() && runtime.status().state == State::reboot_required && core.memory[9] == value);
+		assert(!runtime.RecoverIdle().ok() && runtime.status().state == State::reboot_required);
+		assert(window.IsOpen() && core.memory[9] == value);
+		assert(rmdir((ns + "/record.bin").c_str()) == 0 && rename((ns + "/held").c_str(), (ns + "/record.bin").c_str()) == 0);
+		assert(runtime.RecoverIdle().ok() && runtime.status().state == State::idle);
+		assert(Load(disc, "diggers").ok() && core.memory[8] == 0x44 && core.memory[9] == value);
+	}
+	// Nothing written since: the record keeps its revision.
+	const auto settled = Record(disc, "diggers").revision;
+	assert(runtime.Stop().ok() && Record(disc, "diggers").revision == settled);
+	// A record of another size is refused and stays; so is a core that never answers.
+	const auto kept = Record(disc, "diggers").revision;
+	core.size = 2048;
+	assert(Load(disc, "diggers").code == ErrorCode::incompatible_data && Record(disc, "diggers").revision == kept);
+	core.size = 1024;
+	core.mute = true;
+	assert(!Load(disc, "diggers").ok() && Record(disc, "diggers").revision == kept);
+	core.mute = false;
+	assert(Load(disc, "diggers").ok() && core.memory[7] == 0x33 && runtime.Stop().ok());
+	const auto rm_dir = [](const std::string& path) {
+		(void)unlink((path + "/record.bin").c_str());
+		(void)rmdir(path.c_str());
+	};
+	for (const auto& cd : {disc, other})
+		for (const char* title : {"oscar", "diggers"})
+			rm_dir(media.path + "/" + MediaDataNamespace({d.core.id, title, cd.base_media_id, 0}));
+	rm_dir(data.path + "/" + CoreDataNamespace(d.core.id));
+}
+
 void TestDe25FirmwareMachines() {
  for(const bool atari_st:{false,true}) {
   TestDe25FirmwareMachineUploadsBeforeRelease(atari_st);
@@ -8924,6 +9216,7 @@ int main(int argc,char** argv)
  TestDe25FirmwareMachines();
  TestDe25Pc386PagedAtaAndFloppyLifecycle();
  TestDe25Pc386PagedAtaAndFloppyLifecycle(true);
+ TestDe25SaveMemory();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer(true);

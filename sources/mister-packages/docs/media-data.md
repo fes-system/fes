@@ -156,6 +156,20 @@ id `fes.zx81-tape.image`, 32-byte checksum).
 The interim host library stores that raw `.p` as core media so the Workshop
 cassette picker can select it. The kit-as-host store is a separate change.
 
+## Save memory
+
+`fes.save-memory.image` 1.0 is the save memory of a core that declares
+[`fes.fabric.de25-save-memory`](computer-io.md#save-memory), such as the Amiga
+CD32's EEPROM. The envelope is the ZX81 tape's with magic `FESSAVM1` and layout
+id `fes.save-memory.image` (21 bytes). The payload is the whole memory,
+1..65,536 bytes, so a record is the payload length plus 169 bytes.
+
+The namespace is the `fes-media-data-v1` one with unit 0 and the SHA-256 of the
+disc the game was launched with. So each library game has its own save memory
+for each disc, where a real machine shares one between all games. A game that
+never saves has no record. A record whose length is not the core's size blocks
+the launch and stays as it is.
+
 ## ATA disk delta
 
 `fes.ata-disk.delta` 1.0 is the durable record of a `fes.media.ata-disk`
