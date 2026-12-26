@@ -2,6 +2,8 @@
 
 **Status:** planning appendix. The [v1 first-boot and setup plan](v1-first-release-first-boot-setup.md) records the chosen systems, product decisions and milestone issues. The [support matrix](../support-matrix.md) describes current core standing; neither a matrix tier nor this plan is hardware acceptance for a particular artifact.
 
+**Changed on 26 December 2026:** the first release leads with the DE25-Nano, and the DE10-Nano is its lite option ([forward plan](forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option)). Read this page as the plan for the DE10-Nano part.
+
 ## Audience and positioning
 
 The proposed first audience is technically confident DE10-Nano owners: existing MiSTer users interested in a focused set of cores, FPGA hobbyists interested in the open build lane, and retro-computing and homebrew users who can supply their own media. A broader plug-and-play promise depends on completing the first-boot, controller, storage and update paths in the v1 plan.

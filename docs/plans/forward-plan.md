@@ -15,6 +15,9 @@ FES is a two-board platform with a catalog on top.
 - **DE10-Nano** is the lite option and stays supported. Nightly
   qualification still builds and kit-tests DE10 cells. The parent `make` default is still the DE10
   package-only image.
+- **The first release leads with the DE25-Nano.** The DE10-Nano ships beside
+  it as the lite option (Deano, 26 December 2026; see
+  [v1](#v1-de25-nano-first-de10-nano-as-the-lite-option)).
 - **Tenfoot on the kit** is the sole interactive UI
   ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
 - **Cores ship as signed catalog entries**
@@ -117,6 +120,8 @@ Tiers apply to a **(core, board) cell**, and to boards.
 
 Board tiers: DE10-Nano is tier 1. DE25-Nano is tier 2 until its shell hosts
 every tier 1 machine and its image passes update and recovery on hardware.
+Those two conditions are v1 work, because v1 leads with the DE25-Nano. A board
+tier says what has been proved; it does not say which board comes first.
 
 A tier is a quality bar. Release scope is a separate choice: a release lists
 a named subset of the tier 1 cells, and nothing below tier 1.
@@ -160,12 +165,28 @@ checker in the same change.
 The product journey is: power on, see the shelf, pick something, play, stop,
 come back. Tenfoot on the kit is the single UI.
 
-### v1: finish and ship (DE10-Nano, four families)
+### v1: DE25-Nano first, DE10-Nano as the lite option
 
-The November v1 scope stays the four families on DE10
-([v1 first-boot and setup](v1-first-release-first-boot-setup.md)):
-ZX81 family, Spectrum family, C64, Atari ST. PC/XT and pc386 are tier 1 by
-quality and scoped after that v1 set.
+On 26 December 2026 Deano chose to plan the first release around the
+DE25-Nano, with the DE10-Nano as the lite option. This replaces the DE10-only
+scope of 1 November
+([v1 first-boot and setup](v1-first-release-first-boot-setup.md)).
+
+- **Both boards** ship the four November families: ZX81 family, Spectrum
+  family, C64 and Atari ST. PC/XT and pc386 stay scoped after v1.
+- **The DE25-Nano leads.** v1 waits until it is board tier 1 and those
+  families are tier 1 on it. The
+  [support matrix](../support-matrix.md#de25-tier-1-progress) has the state of
+  each one.
+- **The DE10-Nano set is the lite option.** It does not ship on its own ahead
+  of the DE25-Nano.
+
+Not decided yet:
+
+- Which MiSTer ports, and whether `fes.pcp5`, join v1. All of them are scoped
+  v2 or held back today, and a release lists nothing below tier 1.
+- Whether v1 waits for FesOS. Until FesOS passes its exit gate the published
+  DE25 image is Linux.
 
 What is already true:
 
@@ -205,7 +226,7 @@ What remains for a tagged public release is recorded on current
 | Split | ADR 0013 + ADR 0015: fes becomes a leaf; families, ports and the ship list leave fes. | A core change needs no fes PR unless it needs a new platform interface. |
 | Catalog | ADR 0014 firmware entries, first-run install of cores and system files. | A fresh kit reaches play from the catalog alone. |
 | FesOS primary | ADR 0004 exit gate. | DE25 FesOS is the DE25 OS; Linux is recovery. |
-| DE25 tier 1 | Shell hosts every tier 1 machine; update and recovery pass on hardware. | A DE25 release from the same catalog generation as DE10. |
+| v1 | The DE25 shell hosts every tier 1 machine; update and recovery pass on hardware; the four families reach tier 1 on the DE25. | A DE25-led release, with the DE10 lite set from the same catalog generation. |
 
 ## Decisions
 

@@ -88,7 +88,9 @@ There is no public SD card image yet. A new card means a
 
 On paper the DE10-Nano is still board tier 1 and the DE25-Nano tier 2
 ([tiers](plans/forward-plan.md#tiers)). A tier says what has been proved, not
-which board comes first.
+which board comes first. The first release
+[leads with the DE25-Nano](plans/forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option),
+so it waits for the DE25-Nano to reach tier 1.
 
 ## Native cores
 
