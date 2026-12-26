@@ -161,7 +161,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
-| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 31 directed tests of the caches and the access control registers in `cache.S` |
+| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
 makes new random tests; about 100,000 have been run without a difference.
