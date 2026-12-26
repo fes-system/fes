@@ -286,7 +286,11 @@ func (p *programService) setupStandardCore(
 						rev = rec.Revision
 					}
 				}
-				if err := c.RestoreData(ctx, layout, p.settings.machineWords(canonicalLayoutID, words)); err != nil {
+				words = p.settings.machineWords(canonicalLayoutID, words)
+				if canonicalLayoutID == cg.FesComputerInterfacePc386MachineID {
+					words = p.settings.autoGameport(p.isGamepadAttached(), words)
+				}
+				if err := c.RestoreData(ctx, layout, words); err != nil {
 					return fmt.Errorf("restore-data: %w", err)
 				}
 				p.dataLayout = layout
@@ -304,6 +308,9 @@ func (p *programService) setupStandardCore(
 					return loadErr
 				}
 				words = p.settings.machineWords(canonicalLayoutID, words)
+				if canonicalLayoutID == cg.FesComputerInterfacePc386MachineID {
+					words = p.settings.autoGameport(p.isGamepadAttached(), words)
+				}
 				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
 					words = p.settings.mediaModel(program, p.activeMediaPaths[0], words)
 				}
@@ -317,6 +324,9 @@ func (p *programService) setupStandardCore(
 				// but no machine save binding. Apply picks without enabling
 				// machine capture or touching any other title's record.
 				words := p.settings.machineWords(canonicalLayoutID, defaults)
+				if canonicalLayoutID == cg.FesComputerInterfacePc386MachineID {
+					words = p.settings.autoGameport(p.isGamepadAttached(), words)
+				}
 				if len(p.settings.originals) != 0 {
 					if err := c.RestoreData(ctx, layout, words); err != nil {
 						return fmt.Errorf("restore-data: %w", err)

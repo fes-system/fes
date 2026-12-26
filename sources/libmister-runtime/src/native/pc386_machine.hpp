@@ -18,7 +18,7 @@ inline bool ValidPc386Machine(const std::vector<std::uint16_t>& w)
 	if (preset >= FesComputerPc386PresetCount ||
 		w[FesComputerPc386CodeProfileIndex] > FesComputerPc386CodeProfileQueue16 ||
 		w[FesComputerPc386TurboIndex] > FesComputerPc386TurboMax ||
-		w[FesComputerPc386ReservedIndex] != 0 || w[FesComputerPc386SbDmaIndex] != FesComputerPc386SbDma)
+		w[FesComputerPc386GameportIndex] > FesComputerPc386GameportMax || w[FesComputerPc386SbDmaIndex] != FesComputerPc386SbDma)
 		return false;
 	if (frequency != 0 && (preset == FesComputerPc386PresetMaxPerformance ||
 		frequency < FesComputerPc386FrequencyMin || frequency > FesComputerPc386FrequencyMax))
@@ -47,6 +47,7 @@ inline Pc386MachineSettings Pc386Settings(const std::vector<std::uint16_t>& w)
 	s.sb_base = w[generated::FesComputerPc386SbBaseIndex];
 	s.sb_irq = w[generated::FesComputerPc386SbIrqIndex];
 	s.sb_dma = w[generated::FesComputerPc386SbDmaIndex];
+	s.gameport = w[generated::FesComputerPc386GameportIndex];
 	return s;
 }
 // The clock the record's CMOS bytes held at its last Stop, in the form its

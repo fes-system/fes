@@ -170,6 +170,13 @@ func TestMachineSettings(t *testing.T) {
 	if parsed, ok := ParseMachineSettings(good.String()); !ok || parsed != good || !good.Valid() {
 		t.Fatalf("round trip %+v %v", parsed, ok)
 	}
+	withGameport := MachineSettings{Preset: 3, Frequency: 250, CodeProfile: 1, Turbo: 1, SBBase: 0x240, SBIRQ: 5, SBDMA: 1, Gameport: 2}
+	if withGameport.String() != "3,250,1,1,576,5,1,2" {
+		t.Fatalf("gameport header %q", withGameport.String())
+	}
+	if parsed, ok := ParseMachineSettings(withGameport.String()); !ok || parsed != withGameport || !withGameport.Valid() {
+		t.Fatalf("gameport round trip %+v %v", parsed, ok)
+	}
 	bad := []MachineSettings{
 		{Preset: 8, SBBase: 0x220, SBIRQ: 7, SBDMA: 1},
 		{Frequency: 250, SBBase: 0x220, SBIRQ: 7, SBDMA: 1},
@@ -181,6 +188,7 @@ func TestMachineSettings(t *testing.T) {
 		{SBBase: 0x220, SBIRQ: 9, SBDMA: 1},
 		{SBBase: 0x220, SBIRQ: 4, SBDMA: 1},
 		{SBBase: 0x220, SBIRQ: 7, SBDMA: 3},
+		{SBBase: 0x220, SBIRQ: 7, SBDMA: 1, Gameport: 3},
 	}
 	for _, m := range bad {
 		if m.Valid() {
@@ -192,7 +200,7 @@ func TestMachineSettings(t *testing.T) {
 			t.Errorf("IRQ %d refused", irq)
 		}
 	}
-	for _, header := range []string{"0,0,0,0,544,7", "0,0,0,0,544,7,1,0", "0,0,0,0,0544,7,1", "0,0,0,0,544,7,-1", "0,0,0,0,544,7,70000"} {
+	for _, header := range []string{"0,0,0,0,544,7", "0,0,0,0,544,7,1,0,0", "0,0,0,0,0544,7,1", "0,0,0,0,544,7,-1", "0,0,0,0,544,7,70000"} {
 		if _, ok := ParseMachineSettings(header); ok {
 			t.Errorf("%q parsed", header)
 		}

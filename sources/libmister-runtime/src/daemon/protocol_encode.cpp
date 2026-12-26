@@ -798,7 +798,8 @@ void AppendCoreData(BoundedOutput* output, const CoreData* core_data)
 			",\"turbo\":" + std::to_string(m.turbo) +
 			",\"sb_base\":" + std::to_string(m.sb_base) +
 			",\"sb_irq\":" + std::to_string(m.sb_irq) +
-			",\"sb_dma\":" + std::to_string(m.sb_dma) + "}");
+			",\"sb_dma\":" + std::to_string(m.sb_dma) +
+			(m.gameport != 0 ? ",\"gameport\":" + std::to_string(m.gameport) : std::string()) + "}");
 	}
 	output->Append("}");
 }
