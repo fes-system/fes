@@ -1048,6 +1048,26 @@ the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.
 
+### Separately built personas
+
+One persona can be built without the others, so a core's own repository can do
+it. `build_hdmi_pr_shell_release.py` and `build_hdmi_pr_persona_package.py` in
+`boards/de25nano/producers/` write three kinds of output, each to a new
+directory the caller names:
+
+| Step | Output | Contents |
+|---|---|---|
+| `build_hdmi_pr_shell_release.py` | shell release | `bundle/` (the sealed idle-only bundle), `root_b2.qdb`, `pr_base_b2.slot0.pmsf`, `pr_base_b2.static.msf`, `pr_base_b2.sof`, `project.tar` and `shell-release.json` |
+| `build_hdmi_pr_persona_package.py build` | persona package | `persona_<id>.rbf`, `build-inputs.json` and `persona.json` with its timing sign-off |
+| `build_hdmi_pr_persona_package.py compose` | shell bundle | an ordinary format 2 bundle: the released one plus the persona packages |
+
+fes owns the static shell and the composition; the core owns its persona. A
+persona package names the static shell it was compiled against, and `compose`
+refuses it for any other. The build applies the bundle build's timing,
+root-partition, integrity and POF0 checks. A shell release holds vendor IP and
+stays on our build hosts. Commands:
+[Build one persona against a released shell](../../../../docs/de25-pr-shell-personas.md#build-one-persona-against-a-released-shell).
+
 ## DE25 `fes.core` 2.0 Format 6 pilot (`de25-core-v2`)
 
 `boards/de25nano/producers/build_core_pilot_package.py` builds the standalone

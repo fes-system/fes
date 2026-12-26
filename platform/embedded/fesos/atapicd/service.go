@@ -213,6 +213,11 @@ func (w *WindowService) pumpDataIn(r regionMem) bool {
 					continue
 				}
 				if w.streamOff >= w.streamLen {
+					// Publish what is there before reading the disc again, so that a
+					// core which aborts long reads never waits for a full ring.
+					if copiedAny {
+						break
+					}
 					n, errRes := w.activeResult.Stream.Fill(w.streamBuf[:])
 					if errRes != nil {
 						// Response already advertised TotalBytes: latch CHECK CONDITION

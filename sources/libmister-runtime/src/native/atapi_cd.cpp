@@ -564,7 +564,7 @@ bool AtapiCdDisc::OpenCue(const std::string& cue_path, std::unique_ptr<AtapiCdDi
 				tr.control = 0x14;
 				tr.sector_size = 2048;
 				tr.user_offset = 0;
-			} else if (mode == "MODE2/2352") {
+			} else if (mode == "MODE2/2352" || mode == "CDI/2352") {  // CD-i: raw Mode 2
 				tr.control = 0x14;
 				tr.sector_size = 2352;
 				tr.user_offset = 24;

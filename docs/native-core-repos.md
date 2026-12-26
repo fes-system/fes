@@ -224,9 +224,10 @@ Each step is its own fes PR:
      Personas move with their family (Deano, 2026-12-19): they live in
      `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
      names each module in `hdmi_pr_personas`, and the shell build reads that
-     list. The shell still builds every persona in one sealed root project, so
-     once families have their own repositories it assembles each family at its
-     pin before building. Shell-provided helpers the personas share
+     list. A family in its own repository compiles its persona alone, against
+     a released shell, and fes composes the persona package into the bundle
+     ([how](de25-pr-shell-personas.md#build-one-persona-against-a-released-shell)).
+     Shell-provided helpers the personas share
      (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
      `hdmi_pr_shell/`.
 2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`

@@ -99,7 +99,7 @@ func CdImageRequestError() *APIError {
 // CueTrack describes one parsed track in a canonical cue sheet table.
 type CueTrack struct {
 	Number     uint8
-	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, AUDIO
+	Type       string // MODE1/2048, MODE1/2352, MODE2/2352, CDI/2352, AUDIO
 	StartLBA   uint32
 	EndLBA     uint32
 	PregapLBA  uint32
@@ -138,7 +138,8 @@ func cueSectorSize(trackType string) (int64, bool, bool) {
 	switch strings.ToUpper(trackType) {
 	case "MODE1/2048":
 		return 2048, false, true
-	case "MODE1/2352", "MODE2/2352":
+	// CDI/2352 is a CD-i disc's track: raw Mode 2 sectors, as MODE2/2352.
+	case "MODE1/2352", "MODE2/2352", "CDI/2352":
 		return 2352, false, true
 	case "AUDIO":
 		return 2352, true, true
@@ -535,7 +536,7 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		switch strings.ToUpper(tr.Type) {
 		case "MODE1/2352":
 			userOffset = 16
-		case "MODE2/2352":
+		case "MODE2/2352", "CDI/2352":
 			userOffset = 24
 		}
 		binary.LittleEndian.PutUint16(e[4:6], uint16(tr.SectorSize))

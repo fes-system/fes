@@ -46,6 +46,7 @@ TARGETS = {
     'de25-ramtest': ('sim-fes-de25-ramtest',),
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
+    'm68070': ('sim-fes-m68070',),
     'sdram': ('sim-fes-sdram',),
     'de25-combined': ('sim-fes-de25-combined-full',),
 }

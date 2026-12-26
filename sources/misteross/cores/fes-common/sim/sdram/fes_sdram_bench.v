@@ -32,6 +32,8 @@ module fes_sdram_bench #(
     parameter integer DQM_ON_ADDR = 0,
     parameter integer SHARED_DQM = 0,
     parameter integer DE25_PHY = 0,
+    parameter integer REFRESH_POSTPONE = 4,
+    parameter integer REFRESH_WINDOW = 0,
     // DE25_PHY=2: fes_sdram_de25_sweep, sampling SWEEP_CLOCK clocks plus
     // SWEEP_PHASE steps (of STEPS) after the clk edge that registers a READ.
     // Benches without the sweep PHY leave both unused.
@@ -92,6 +94,10 @@ module fes_sdram_bench #(
     output wire [127:0]      rd_data,
     output wire              wr_ack,
     input  wire              stop,
+    input  wire              refresh_allow,
+    // Refreshes the controller started on a clock with refresh_allow low and
+    // fewer than REFRESH_POSTPONE owed.
+    output reg  [31:0]       refresh_outside,
     output wire              busy,
     input  wire [3:0]        fault,
     input  wire [1:0]        fault_chip,
@@ -118,6 +124,8 @@ module fes_sdram_bench #(
     assign rd_data = {{(128 - DATA_W){1'b0}}, rdata};
 
     wire chip_clk;
+    wire ref_active;          // the controller's, for refresh_outside below
+    wire [3:0] owed;
     wire [15:0] bus, board_dq;
     generate
         if (DE25_PHY == 2) begin : de25_sweep
@@ -141,6 +149,9 @@ module fes_sdram_bench #(
                 .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
             );
             assign cs_n = phy_cs_n[CS_COUNT-1:0];
+            // No refresh window on the sweep PHY: nothing to check.
+            assign ref_active = 1'b0;
+            assign owed = 4'd0;
         end else if (DE25_PHY) begin : de25
             wire [1:0] phy_cs_n;
             fes_sdram_de25 #(
@@ -148,19 +159,21 @@ module fes_sdram_bench #(
                 .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
                 .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
                 .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
-                .T_INIT_PS(T_INIT_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS)
+                .T_INIT_PS(T_INIT_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS),
+                .REFRESH_POSTPONE(REFRESH_POSTPONE), .REFRESH_WINDOW(REFRESH_WINDOW)
             ) phy (
                 .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
                 .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
                 .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
                 .req_be(req_be[2*BURST-1:0]),
                 .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
-                .stop(stop), .busy(busy),
+                .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(owed), .busy(busy),
                 .dram_clk(chip_clk), .dram_cke(cke), .dram_addr(a), .dram_ba(ba),
                 .dram_cs_n(phy_cs_n), .dram_dqm(dqm), .dram_ras_n(ras_n), .dram_cas_n(cas_n),
                 .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
             );
             assign cs_n = phy_cs_n[CS_COUNT-1:0];
+            assign ref_active = phy.controller.ref_active;
         end else begin : direct
             assign chip_clk = clk;
             fes_sdram #(
@@ -171,20 +184,35 @@ module fes_sdram_bench #(
                 .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
                 .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
                 .T_INIT_PS(T_INIT_PS), .INIT_CKE_LOW(INIT_CKE_LOW),
-                .EMRS(EMRS), .EMRS_BA(EMRS_BA[1:0]), .EMRS_VALUE(EMRS_VALUE[12:0])
+                .EMRS(EMRS), .EMRS_BA(EMRS_BA[1:0]), .EMRS_VALUE(EMRS_VALUE[12:0]),
+                .REFRESH_POSTPONE(REFRESH_POSTPONE), .REFRESH_WINDOW(REFRESH_WINDOW)
             ) dut (
                 .clk(clk), .reset(reset), .ready(ready),
                 .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
                 .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
                 .req_be(req_be[2*BURST-1:0]),
                 .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
-                .stop(stop), .busy(busy),
+                .stop(stop), .refresh_allow(refresh_allow), .refresh_owed(owed), .busy(busy),
                 .sd_cke(cke), .sd_cs_n(cs_n), .sd_ras_n(ras_n), .sd_cas_n(cas_n), .sd_we_n(we_n),
                 .sd_ba(ba), .sd_a(a), .sd_dqm(dqm), .sd_dq_out(dq_out), .sd_dq_oe(dq_oe),
                 .sd_dq_in(dq_in)
             );
+            assign ref_active = dut.ref_active;
         end
     endgenerate
+
+    // A refresh starts on the edge after the clock that decided it: compare
+    // its first clock with refresh_allow and the count owed on that clock.
+    reg ref_active_q = 1'b0, allow_q = 1'b0;
+    reg [3:0] owed_q = 4'd0;
+    initial refresh_outside = 32'd0;
+    always @(posedge clk) begin
+        ref_active_q <= ref_active;
+        allow_q <= refresh_allow;
+        owed_q <= owed;
+        if (ref_active && !ref_active_q && !allow_q && owed_q < REFRESH_POSTPONE)
+            refresh_outside <= refresh_outside + 1'b1;
+    end
 
     // PHY output stages: every pin is delayed alike.
     localparam integer OW = 1 + CS_COUNT + 3 + BANK_W + ROW_W + 2 + 16 + 1;
