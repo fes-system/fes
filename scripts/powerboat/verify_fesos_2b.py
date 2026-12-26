@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime
 import hashlib
 import json
@@ -221,6 +222,19 @@ CONTRACT5_UART_PATTERNS = (
 )
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def decode_keyboard_keys(value: object) -> list[int]:
+    """Decode DevInputStatus.keyboard_keys from Go's []uint8 JSON base64 wire format."""
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        raise AssertionError(f"keyboard_keys must be a base64 string or omitted, got {type(value).__name__}: {value!r}")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError as exc:
+        raise AssertionError(f"invalid base64 keyboard_keys {value!r}: {exc}") from exc
+    return list(raw)
 
 
 def validate_contract5_diagnostics(diag_before: dict, diag_after: dict | None = None) -> dict:
@@ -1209,7 +1223,8 @@ class Runner:
         )
         assert st_kp == 200, f"POST /v1/development/input/keyboard status={st_kp} body={raw_kp[:200]!r}"
         in_kp = json.loads(raw_kp)
-        pressed_seen = in_kp.get("available") is True and 71 in (in_kp.get("keyboard_keys") or [])
+        pressed_keys = decode_keyboard_keys(in_kp.get("keyboard_keys"))
+        pressed_seen = in_kp.get("available") is True and 71 in pressed_keys
         assert pressed_seen, f"pressed usage 71 not observed: {in_kp}"
         st_kr, _, raw_kr = self.http_req(
             base_url,
@@ -1221,9 +1236,10 @@ class Runner:
         )
         assert st_kr == 200, f"POST /v1/development/input/reset status={st_kr} body={raw_kr[:200]!r}"
         in_kr = json.loads(raw_kr)
+        reset_keys = decode_keyboard_keys(in_kr.get("keyboard_keys"))
         reset_cleared = (
             in_kr.get("available") is True
-            and not (in_kr.get("keyboard_keys") or [])
+            and not reset_keys
             and int(in_kr.get("keyboard_modifiers", 0)) == 0
         )
         assert reset_cleared, f"input reset did not clear keyboard state: {in_kr}"

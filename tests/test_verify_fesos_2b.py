@@ -1,6 +1,7 @@
 """Unit tests for scripts/powerboat/verify_fesos_2b.py."""
 from __future__ import annotations
 
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
@@ -139,14 +140,13 @@ def _mock_fesos_server(
                 self.wfile.write(raw)
                 return
             if self.path == "/v1/development/input":
-                self._json(
-                    200,
-                    {
-                        "available": input_available,
-                        "keyboard_modifiers": state["kb_mods"],
-                        "keyboard_keys": list(state["kb_keys"]),
-                    },
-                )
+                payload: dict = {
+                    "available": input_available,
+                    "keyboard_modifiers": state["kb_mods"],
+                }
+                if state["kb_keys"]:
+                    payload["keyboard_keys"] = base64.b64encode(bytes(state["kb_keys"])).decode("ascii")
+                self._json(200, payload)
                 return
             if self.path == "/v1/capabilities":
                 self._json(
@@ -198,27 +198,25 @@ def _mock_fesos_server(
                 req = json.loads(body)
                 if req.get("action") == "press" and req.get("usage"):
                     state["kb_keys"] = [int(req["usage"])]
-                self._json(
-                    200,
-                    {
-                        "available": input_available,
-                        "keyboard_modifiers": state["kb_mods"],
-                        "keyboard_keys": list(state["kb_keys"]),
-                    },
-                )
+                payload = {
+                    "available": input_available,
+                    "keyboard_modifiers": state["kb_mods"],
+                }
+                if state["kb_keys"]:
+                    payload["keyboard_keys"] = base64.b64encode(bytes(state["kb_keys"])).decode("ascii")
+                self._json(200, payload)
                 return
             if self.path == "/v1/development/input/reset":
                 if not input_sticky:
                     state["kb_keys"] = []
                     state["kb_mods"] = 0
-                self._json(
-                    200,
-                    {
-                        "available": input_available,
-                        "keyboard_modifiers": state["kb_mods"],
-                        "keyboard_keys": list(state["kb_keys"]),
-                    },
-                )
+                payload = {
+                    "available": input_available,
+                    "keyboard_modifiers": state["kb_mods"],
+                }
+                if state["kb_keys"]:
+                    payload["keyboard_keys"] = base64.b64encode(bytes(state["kb_keys"])).decode("ascii")
+                self._json(200, payload)
                 return
             if self.path == "/v1/development/core":
                 state["status"] = "active"
@@ -1165,6 +1163,16 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             self._run_mock_exercise(input_available=False)
         with self.assertRaisesRegex(AssertionError, "did not clear keyboard state"):
             self._run_mock_exercise(input_sticky=True)
+
+    def test_decode_keyboard_keys_base64(self) -> None:
+        self.assertEqual(v2b.decode_keyboard_keys(None), [])
+        self.assertEqual(v2b.decode_keyboard_keys(""), [])
+        self.assertEqual(v2b.decode_keyboard_keys("Rw=="), [71])
+        self.assertEqual(v2b.decode_keyboard_keys("BAU="), [4, 5])
+        with self.assertRaisesRegex(AssertionError, "base64 string"):
+            v2b.decode_keyboard_keys([71])
+        with self.assertRaisesRegex(AssertionError, "invalid base64"):
+            v2b.decode_keyboard_keys("not-valid!!!")
 
     def test_contract5_uart_markers_validation(self) -> None:
         full_uart = "\n".join(
