@@ -177,6 +177,28 @@ def validate_boot_cfg_next_cleared(boot_cfg_text: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+CTRL_B_SUPPRESS_TOKENS = ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")
+FESOS_BOOTED_RE = re.compile(r"FES_NATIVE_(?:AGENT_READY|TENFOOT_BEGIN)[^\n]*")
+
+
+def uart_tail_after_fesos_boot(uart_since_boot: str) -> str | None:
+    """Return UART output after FesOS reached agent/menu ready, or None if not reached."""
+    last_end: int | None = None
+    for match in FESOS_BOOTED_RE.finditer(uart_since_boot):
+        last_end = match.end()
+    if last_end is None:
+        return None
+    return uart_since_boot[last_end:]
+
+
+def should_send_ctrl_b_fallback(uart_since_boot: str) -> bool:
+    """Return True when FesOS booted and no subsequent reboot/U-Boot/panic banner appeared."""
+    tail = uart_tail_after_fesos_boot(uart_since_boot)
+    if tail is None:
+        return False
+    return not any(tok in tail for tok in CTRL_B_SUPPRESS_TOKENS)
+
+
 def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
     """Return ordered UART boot markers accepting either U-Boot or FesOS BOOT.CFG clear."""
     return [
@@ -881,6 +903,21 @@ class Runner:
             self.stop_lease_renewal()
             self._lease_token = ""
 
+    def maybe_send_ctrl_b_fallback(self, boot_off: int) -> bool:
+        """Send Ctrl-B over UART if FesOS booted and no reboot/panic banner followed."""
+        if self.uart is None:
+            return False
+        utext_now = self.uart_text(boot_off)
+        if not should_send_ctrl_b_fallback(utext_now):
+            return False
+        try:
+            os.write(self.uart["fd"], b"\x02")
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Ctrl-B UART fallback write failed: {exc!r}")
+            return False
+        self.log("Sent Ctrl-B UART fallback to return to Linux")
+        return True
+
     def exercise_fesos_http(
         self,
         base_url: str,
@@ -1549,12 +1586,7 @@ class Runner:
                     if fesos_base_url:
                         reboot_sent = self.cleanup_return_to_linux(fesos_base_url, fesos_tok)
                     if not reboot_sent and self.uart is not None:
-                        utext_now = self.uart_text(boot_off)
-                        if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):
-                            try:
-                                os.write(self.uart["fd"], b"\x02")
-                            except Exception:  # noqa: BLE001
-                                pass
+                        self.maybe_send_ctrl_b_fallback(boot_off)
                     t_back = time.time() + 240.0
                     while time.time() < t_back:
                         if self.linux_boot_id():

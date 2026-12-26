@@ -19,6 +19,7 @@ import (
 	"github.com/soypat/lneto/ethernet"
 	"github.com/soypat/lneto/ipv4"
 	"github.com/soypat/lneto/tcp"
+	gnet "github.com/usbarmory/go-net"
 )
 
 func TestSocketDialPreservesLocalTCPPort(t *testing.T) {
@@ -302,5 +303,274 @@ func TestDialTCPRetransmitsDroppedSegment(t *testing.T) {
 	}
 	if gotDrops := droppedClient.Load(); gotDrops != 1 {
 		t.Fatalf("droppedClient=%d, want 1", gotDrops)
+	}
+}
+
+type dropFINDev struct {
+	noopDMADev
+	droppedFIN atomic.Int32
+}
+
+func (d *dropFINDev) Transmit(frame []byte) error {
+	if _, ip, ok := tcpIPv4Frame(frame); ok {
+		if tfrm, err := tcp.NewFrame(ip.Payload()); err == nil {
+			_, flags := tfrm.OffsetAndFlags()
+			if flags.HasAny(tcp.FlagFIN) {
+				d.droppedFIN.Add(1)
+				return nil
+			}
+		}
+	}
+	return d.noopDMADev.Transmit(frame)
+}
+
+func TestListenerReclaimsStuckClosingPoolSlots(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	aToB := make(chan []byte, 256)
+	bToA := make(chan []byte, 256)
+	devServer := &dropFINDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x55, 0x01}, in: bToA, out: aToB}}}
+	devClient := &dropFINDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x55, 0x02}, in: aToB, out: bToA}}}
+
+	const poolSize = 4
+	cfgServer := gnet.DefaultLnetoStackConfig()
+	cfgServer.MaxListenerConns = poolSize
+	cfgClient := gnet.DefaultLnetoStackConfig()
+	cfgClient.MaxActiveTCPPorts = 16
+
+	linkServer, err := NewLink(cfgServer, devServer, "192.0.2.10/24", "02:11:22:33:55:01", "")
+	if err != nil {
+		t.Fatalf("NewLink(server): %v", err)
+	}
+	linkClient, err := NewLink(cfgClient, devClient, "192.0.2.20/24", "02:11:22:33:55:02", "")
+	if err != nil {
+		t.Fatalf("NewLink(client): %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkServer.Start(ctx) }()
+	go func() { defer wg.Done(); _ = linkClient.Start(ctx) }()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	const wantBody = `{"ok":true}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, wantBody)
+	})
+
+	srv, err := NewHTTPServer(linkServer, ServerConfig{
+		Port:     8182,
+		Handler:  mux,
+		MaxConns: poolSize,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPServer: %v", err)
+	}
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+	defer func() {
+		_ = srv.Close()
+	}()
+
+	serverPool := func() *pinnedTCPPool {
+		linkServer.engine.mu.Lock()
+		defer linkServer.engine.mu.Unlock()
+		for _, pool := range linkServer.engine.pools {
+			return pool
+		}
+		return nil
+	}()
+	if serverPool == nil {
+		t.Fatal("expected listener pool registered in lnetoEngine.pools")
+	}
+
+	client, err := NewHTTPClient(linkClient, TransportConfig{
+		DialTimeout:   3 * time.Second,
+		ClientTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+
+	doHealth := func() error {
+		reqCtx, reqCancel := context.WithTimeout(ctx, 3*time.Second)
+		defer reqCancel()
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://192.0.2.10:8182/health", nil)
+		if err != nil {
+			return err
+		}
+		req.Close = true
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		got, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusOK || string(got) != wantBody {
+			t.Fatalf("unexpected response status=%d body=%q", resp.StatusCode, string(got))
+		}
+		return nil
+	}
+
+	// Fill all pool slots with connections whose FINs are dropped so they sit in closing state.
+	for i := 0; i < poolSize; i++ {
+		if err := doHealth(); err != nil {
+			t.Fatalf("initial wave req %d failed: %v", i, err)
+		}
+	}
+	waitFIN := time.Now().Add(2 * time.Second)
+	for devServer.droppedFIN.Load() < poolSize && time.Now().Before(waitFIN) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := devServer.droppedFIN.Load(); got < poolSize {
+		t.Fatalf("droppedServerFIN=%d, want >= %d", got, poolSize)
+	}
+
+	// Wait for CheckTimeouts() to abort and reclaim the stuck closing slots, then send a second wave.
+	var fifthErr error
+	reclaimDeadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(reclaimDeadline) {
+		fifthErr = doHealth()
+		if fifthErr == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if fifthErr != nil {
+		t.Fatalf("5th request never succeeded after closing timeout: %v (acquired=%d)", fifthErr, serverPool.inner.NumberOfAcquired())
+	}
+	for i := 1; i < poolSize; i++ {
+		if err := doHealth(); err != nil {
+			t.Fatalf("second wave req %d failed: %v (acquired=%d)", i, err, serverPool.inner.NumberOfAcquired())
+		}
+	}
+
+	// Confirm the pool drains back to zero acquired slots after the second wave times out.
+	drainDeadline := time.Now().Add(5 * time.Second)
+	for serverPool.inner.NumberOfAcquired() != 0 && time.Now().Before(drainDeadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := serverPool.inner.NumberOfAcquired(); got != 0 {
+		t.Fatalf("serverPool NumberOfAcquired = %d, want 0 after closing timeout", got)
+	}
+}
+
+func TestListenerHandlesManySequentialHTTPConns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	aToB := make(chan []byte, 256)
+	bToA := make(chan []byte, 256)
+	devServer := noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x56, 0x01}, in: bToA, out: aToB}}
+	devClient := noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x56, 0x02}, in: aToB, out: bToA}}
+
+	const poolSize = 4
+	cfgServer := gnet.DefaultLnetoStackConfig()
+	cfgServer.MaxListenerConns = poolSize
+
+	linkServer, err := NewLink(cfgServer, devServer, "192.0.2.10/24", "02:11:22:33:56:01", "")
+	if err != nil {
+		t.Fatalf("NewLink(server): %v", err)
+	}
+	linkClient, err := NewLink(nil, devClient, "192.0.2.20/24", "02:11:22:33:56:02", "")
+	if err != nil {
+		t.Fatalf("NewLink(client): %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = linkServer.Start(ctx) }()
+	go func() { defer wg.Done(); _ = linkClient.Start(ctx) }()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	const wantBody = `{"status":"idle"}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, wantBody)
+	})
+
+	srv, err := NewHTTPServer(linkServer, ServerConfig{
+		Port:     8182,
+		Handler:  mux,
+		MaxConns: poolSize,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPServer: %v", err)
+	}
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+
+	serverPool := func() *pinnedTCPPool {
+		linkServer.engine.mu.Lock()
+		defer linkServer.engine.mu.Unlock()
+		for _, pool := range linkServer.engine.pools {
+			return pool
+		}
+		return nil
+	}()
+	if serverPool == nil {
+		t.Fatal("expected listener pool registered in lnetoEngine.pools")
+	}
+
+	client, err := NewHTTPClient(linkClient, TransportConfig{
+		DialTimeout:   3 * time.Second,
+		ClientTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+
+	for i := 0; i < 40; i++ {
+		reqCtx, reqCancel := context.WithTimeout(ctx, 3*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://192.0.2.10:8182/status", nil)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("req %d NewRequest: %v", i, err)
+		}
+		req.Close = true
+		resp, err := client.Do(req)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("req %d client.Do: %v (acquired=%d)", i, err, serverPool.inner.NumberOfAcquired())
+		}
+		got, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		reqCancel()
+		if err != nil || resp.StatusCode != http.StatusOK || string(got) != wantBody {
+			t.Fatalf("req %d unexpected response status=%d body=%q err=%v", i, resp.StatusCode, string(got), err)
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for serverPool.inner.NumberOfAcquired() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := serverPool.inner.NumberOfAcquired(); got != 0 {
+		t.Fatalf("serverPool NumberOfAcquired = %d, want 0", got)
+	}
+
+	if err := srv.Close(); err != nil {
+		t.Fatalf("srv.Close: %v", err)
+	}
+	linkServer.engine.mu.Lock()
+	remainingPools := len(linkServer.engine.pools)
+	linkServer.engine.mu.Unlock()
+	if remainingPools != 0 {
+		t.Fatalf("remaining registered pools after srv.Close = %d, want 0", remainingPools)
 	}
 }

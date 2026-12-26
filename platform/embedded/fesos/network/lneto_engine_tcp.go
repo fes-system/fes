@@ -44,6 +44,12 @@ func (e *lnetoEngine) listenTCP(port uint16) (*tcp.Listener, *pinnedTCPPool, net
 	if err == nil {
 		err = e.stack.RegisterListenerTCP(ln)
 	}
+	if err == nil {
+		if e.pools == nil {
+			e.pools = make(map[*tcp.Listener]*pinnedTCPPool)
+		}
+		e.pools[ln] = pinned
+	}
 	ip4 := netip.AddrFrom4(e.stack.Addr4())
 	e.mu.Unlock()
 	if err != nil {
@@ -341,7 +347,12 @@ func (e *lnetoEngine) waitBackoff(consecutive uint) {
 func (e *lnetoEngine) lifetimeGoroutine(id uint32) {
 	writeBuf := make([]byte, gnet.MTU+gnet.EthernetMaximumSize)
 	var backoffs uint
+	lastPoolCheck := time.Now()
 	for id == e.goroutineID.Load() {
+		if time.Since(lastPoolCheck) >= lnetoPoolCheckInterval {
+			e.checkPoolTimeouts()
+			lastPoolCheck = time.Now()
+		}
 		before := e.totalSent.Load()
 		if cb := e.notify.Load(); cb != nil && *cb != nil && id == e.goroutineID.Load() {
 			(*cb)(writeBuf)
