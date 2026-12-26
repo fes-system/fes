@@ -128,10 +128,12 @@ In development, with no registered recipe and in no published catalog:
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
   development package that plays GDI discs; compatibility testing is under way.
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
-  A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages,
-  and eight have run on kits. The PAL A500 and A1200 have started Workbench, and
-  the PAL A1200 and CD32 have run games. Its
-  [list of kit results](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
+  A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
+  have run games on kits, and those with disks have started Workbench from floppy
+  and hard disk. The
+  [test record](https://github.com/fes-system/fes-amiga/blob/main/cores/fes-amiga/docs/tested-software.md)
+  lists the titles, and the
+  [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
 - **Sega Model 3**: a design study and a PowerPC 603e.
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
