@@ -65,7 +65,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, Menu sounds, TV surround · kit HDMI, PC MIDI synth" || snap.Settings.Rows[0].Value != "1280×720" {
+	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, Menu sounds, TV surround · HDMI, PC MIDI synth" || snap.Settings.Rows[0].Value != "1280×720" {
 		t.Fatalf("display = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
@@ -74,7 +74,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	}
 	focusSettingsRow(t, app, "versions", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "Versions, Kit name, Kit ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "Versions, FES name, FES ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
 	}
 	if got := settingsRowByID(t, app, "versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {

@@ -152,8 +152,8 @@ func TestFirstRunUpdateStepInstallsKitSoftwareFirst(t *testing.T) {
 	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdSelect, time.Now())
 	snap := waitFor(t, app, "kit software offered", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-update" && roomTextHas(s, "LET'S UPDATE YOUR KIT") &&
-			s.Room.Destination.LauncherAction == "setup_update" && s.Room.Destination.Label == "Update kit software"
+		return s.Room.ID == "example.setup-update" && roomTextHas(s, "LET'S UPDATE YOUR FES") &&
+			s.Room.Destination.LauncherAction == "setup_update" && s.Room.Destination.Label == "Update FES software"
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "update-offered")

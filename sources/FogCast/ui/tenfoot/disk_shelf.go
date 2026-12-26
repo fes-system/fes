@@ -86,7 +86,7 @@ func diskShelfError(err error) error {
 	case status.StatusCode == http.StatusConflict:
 		return errors.New("Stop the computer first, then retry.")
 	case status.StatusCode == http.StatusServiceUnavailable:
-		return errors.New("Can't check the kit right now. Please retry.")
+		return errors.New("Can't check your FES right now. Please retry.")
 	case status.StatusCode == http.StatusNotFound && strings.Contains(text, "ROM_NOT_FOUND"):
 		return errors.New("That disk is no longer in the library.")
 	case status.StatusCode == http.StatusNotFound:

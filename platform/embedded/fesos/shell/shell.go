@@ -104,6 +104,7 @@ type Tools struct {
 	NetworkInfo   func() (NetworkStatus, bool)
 	NetConfig     *NetConfigOps
 	NetDiag       *NetDiagOps
+	SMB           *SMBOps
 	Boot          *BootOps
 	FSCheck       *FSCheckOps
 	CaptureScreen func(ctx context.Context) (*image.RGBA, string, error)
@@ -309,6 +310,8 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdStatus(stdout)
 	case "net":
 		return s.cmdNet(ctx, rest, stdout, stderr)
+	case "smb":
+		return s.cmdSMB(ctx, rest, stdout, stderr)
 	case "ping":
 		return s.cmdPing(ctx, rest, stdout, stderr)
 	case "dns":
@@ -392,6 +395,7 @@ var builtinDocs = []builtinDoc{
 	{"dmesg", "dmesg [-n lines]", "Show recent console log ring buffer"},
 	{"status", "status", "Show system diagnostics (alias: diag)"},
 	{"net", "net [status|dhcp|static ...]", "Show or configure wired network"},
+	{"smb", "smb [status|mount|unmount|save|clear]", "Mount or configure a NAS/SMB share at /smb0"},
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},

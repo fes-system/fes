@@ -467,7 +467,7 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		return true
 	case rooms.ConfirmLaunchCore:
 		if !a.kitHost {
-			a.status = "The kit host is required to start this core."
+			a.status = "Play on your FES to start this core."
 		} else {
 			a.startKitHostEntryLocked(dest.PackageID, "", dest.Label)
 		}

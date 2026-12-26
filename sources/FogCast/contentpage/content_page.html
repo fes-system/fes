@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FES kit games</title>
+<title>Games on your FES</title>
 <style>
 :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2a7de1; --bad: #c0392b; }
 * { box-sizing: border-box; }
@@ -34,7 +34,7 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
 </style>
 </head>
 <body>
-<h1>FES kit games</h1>
+<h1>Games on your FES</h1>
 <div id="status" role="status"></div>
 
 <section id="login" class="hidden">
@@ -92,7 +92,7 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
         <button id="shot-capture" class="primary">Capture preview</button>
         <button id="shot-download">Download PNG</button>
       </div>
-      <img id="shot-preview" class="hidden" alt="Kit screenshot">
+      <img id="shot-preview" class="hidden" alt="FES screenshot">
     </section>
 
     <section id="maint-dmesg" class="hidden">
@@ -242,7 +242,7 @@ function render() {
     const cell = row.insertCell();
     cell.colSpan = 5;
     cell.className = "muted";
-    cell.textContent = "No games in the kit's games folders yet.";
+    cell.textContent = "No games in your FES's games folders yet.";
   }
   for (const game of state.games) {
     const row = body.insertRow();
@@ -323,7 +323,7 @@ async function uploadChosen() {
       await upload(file, query.toString());
       done++;
     }
-    say(done + (done === 1 ? " file" : " files") + " added. The kit is scanning them in.");
+    say(done + (done === 1 ? " file" : " files") + " added. Your FES is scanning them in.");
     $("files").value = "";
   } catch (err) {
     say((done ? done + " added, then: " : "") + err.message, true);

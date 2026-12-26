@@ -61,7 +61,7 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 		}
 		return "Another session owns the target; release it from that session before retrying.", phase
 	case protocol.CodeKitLeaseBusy:
-		return "Another session owns the kit; release it from that session before retrying.", phase
+		return "Another session is using this FES; release it from that session before retrying.", phase
 	case protocol.CodeCorruptData:
 		if remote.Message == protocol.StagedDiskCorruptMessage {
 			return remote.Message, phase

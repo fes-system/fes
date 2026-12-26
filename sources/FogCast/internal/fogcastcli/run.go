@@ -840,7 +840,7 @@ func safeCommandError(err error) commandError {
 		case protocol.CodeBusy:
 			return commandError{Code: removal.code, Phase: "core-entry-remove", Message: "A kit may be using this title. Stop the session or finish recovery, then retry."}
 		case protocol.CodeMiSTerUnavailable:
-			return commandError{Code: removal.code, Phase: "core-entry-remove", Message: "Cannot check every configured kit. Connect the kits and retry."}
+			return commandError{Code: removal.code, Phase: "core-entry-remove", Message: "Cannot check every configured FES. Connect them and retry."}
 		}
 	}
 	var apiErr *protocol.APIError
@@ -876,7 +876,7 @@ func publicAPIError(code protocol.ErrorCode) commandError {
 		protocol.CodeDigestMismatch:       "content digest does not match its identity",
 		protocol.CodeContentNotCached:     "content is not present in the verified target cache",
 		protocol.CodeCacheFull:            "target cache has insufficient safe capacity",
-		protocol.CodeKitLeaseBusy:         "Another session owns the kit; release it from that session before retrying.",
+		protocol.CodeKitLeaseBusy:         "Another session is using this FES; release it from that session before retrying.",
 	}
 	message, ok := messages[code]
 	if !ok {

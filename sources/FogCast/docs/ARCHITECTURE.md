@@ -462,6 +462,10 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
   `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
   safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
+  SMB2/SMB3 NAS shares mount at `/smb0` (`SMB0:` desktop icon and
+  `Windows -> Files: SMB0:`, redirecting to `Prefs -> SMB/NAS` when unmounted)
+  via the `smb` shell command and optional `FES/SMB.JSON` persistence, with
+  `Copy` from `/smb0/` pre-filling scanned `/fesdata3/games/<system>/` paths.
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -1881,7 +1885,8 @@ reject a concurrent Stop or Launch with `BUSY`.
 The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
 65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
 DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+`fes.fabric.de25-ata-paged` 1.0, or up to 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0 beside it (served on demand over an 8 KiB shared window
 region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
 `DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
@@ -4772,9 +4777,11 @@ controller-to-ZX81-matrix translation. Packages that still declare
 
 A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
 two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
-have twelve buttons, so X, Y, L and R reach it too; on every other ports core
-those four are unsupported controls. `protocol.ControllerPorts` decides this
-from the shell ABI, never from the core ID.
+have twelve buttons, including X, Y, L and R. The DE25 Dreamcast library
+package uses `fes.gamepad.ports` 1.0. With that interface active and the
+descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
+and Y on the Maple pad and sends them in snapshot bits 8 and 9. L and R
+remain exclusive to the MiSTer shell. Other ports cores reject all four.
 
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
@@ -5927,7 +5934,8 @@ observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
 floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
 plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
 only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
-2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active (also with
+`fes.fabric.de25-ata-paged-large` 1.0, whose core still reports 2 GiB). On DE25 the runtime
 keeps the plane shown while an HPS-window machine such as pc386 runs and
 answers a close (`visible: false`) with `busy`. A pc386 session can return
 input to the machine through the shown surround; with the surround off,

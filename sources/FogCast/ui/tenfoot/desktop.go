@@ -71,6 +71,7 @@ func (a *App) initDesktopLocked(now time.Time) {
 		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/"},
 		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3"},
 		{ID: "usb0", Label: "USB0:", Kind: "drive", Path: "/usb0"},
+		{ID: "smb0", Label: "SMB0:", Kind: "drive", Path: "/smb0"},
 		{ID: "shell", Label: "Shell", Kind: "shell"},
 		{ID: "prefs", Label: "Prefs", Kind: "prefs"},
 		{ID: "packages", Label: "Packages", Kind: "packages"},
@@ -131,7 +132,8 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-files-root", Label: "Files: FES:"},
 				{ID: "win-files-data3", Label: "Files: FESDATA3:"},
 				{ID: "win-files-usb0", Label: "Files: USB0:"},
-				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
+				{ID: "win-files-smb0", Label: "Files: SMB0:"},
+				{ID: "win-prefs", Label: "Prefs (Net/SMB/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
 				{ID: "win-hardware", Label: "Hardware (BT/HDMI/Audio/USB)"},
@@ -377,6 +379,10 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			},
 		}
 	case winPrefs:
+		tab := "network"
+		if arg == "smb" || arg == "ssh" || arg == "boot" || arg == "ntp" || arg == "network" {
+			tab = arg
+		}
 		w = &desktopWindow{
 			ID:    id,
 			Kind:  winPrefs,
@@ -385,7 +391,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			Y:     wbMenuBarH + 32 + off,
 			W:     minInt(780, sw-210),
 			H:     minInt(480, sh-wbMenuBarH-60),
-			Tab:   "network",
+			Tab:   tab,
 		}
 	case winPackages:
 		w = &desktopWindow{
@@ -452,7 +458,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			W:     460,
 			H:     270,
 			Output: []string{
-				"FesOS Workbench  (local on-kit desktop)",
+				"FesOS Workbench  (local desktop)",
 				"Early-era Amiga Workbench 2.0 inspired UI",
 				"",
 				"Mouse:    Click focus · Double-click open",
@@ -1329,7 +1335,7 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 		return
 	}
 	switch tab {
-	case "network", "ssh", "boot", "ntp":
+	case "network", "smb", "ssh", "boot", "ntp":
 		w.Tab = tab
 	default:
 		w.Tab = "network"
@@ -1349,6 +1355,10 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 		case "network":
 			outLines = append(outLines, "$ net status")
 			txt, _ := execFn(ctx, "net status")
+			outLines = append(outLines, splitCleanLines(txt)...)
+		case "smb":
+			outLines = append(outLines, "$ smb status")
+			txt, _ := execFn(ctx, "smb status")
 			outLines = append(outLines, splitCleanLines(txt)...)
 		case "ssh":
 			outLines = append(outLines, "$ ssh status")
@@ -1391,6 +1401,53 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 		})
 		a.mu.Unlock()
 	})
+}
+
+func (a *App) openSMBDriveLocked(now time.Time) {
+	if a.desktopSvc.SMBMounted != nil {
+		if !a.desktopSvc.SMBMounted() {
+			pw := a.openDesktopWindowLocked(winPrefs, "smb")
+			if pw != nil && pw.Tab != "smb" {
+				a.loadPrefsTabLocked(pw.ID, "smb")
+			}
+			a.setDesktopToastLocked("Mount a NAS/SMB share first", now)
+			return
+		}
+		a.openDesktopWindowLocked(winFiles, "/smb0")
+		return
+	}
+	if a.desktopSvc.StatMounts != nil {
+		statFn := a.desktopSvc.StatMounts
+		desktopGen := a.console.gen
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			mounts := statFn(ctx)
+			cancel()
+			mounted := false
+			for _, m := range mounts {
+				if strings.HasPrefix(strings.TrimSpace(m), "/smb0") {
+					mounted = true
+					break
+				}
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if !a.console.open || a.console.gen != desktopGen {
+				return
+			}
+			if !mounted {
+				pw := a.openDesktopWindowLocked(winPrefs, "smb")
+				if pw != nil && pw.Tab != "smb" {
+					a.loadPrefsTabLocked(pw.ID, "smb")
+				}
+				a.setDesktopToastLocked("Mount a NAS/SMB share first", time.Now())
+				return
+			}
+			a.openDesktopWindowLocked(winFiles, "/smb0")
+		}()
+		return
+	}
+	a.openDesktopWindowLocked(winFiles, "/smb0")
 }
 
 func parseKVLine(text, key string) string {

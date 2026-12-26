@@ -667,7 +667,7 @@ local function readiness()
   end
   -- A cartridge console needs no set-up: only games in its folder.
   if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
-  return "Unavailable", "Not set up on this kit yet."
+  return "Unavailable", "Not set up on this FES yet."
 end
 
 local function choose_core(core_id)
