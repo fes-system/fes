@@ -1605,6 +1605,52 @@
       "quality_tier": null
     },
     {
+      "id": "m68020",
+      "label": "`m68020`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/m68020"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party Motorola 68EC020 with the original pins and the clock counts of Motorola's tables. No coprocessor interface.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68020`, checked by `make -C sources/misteross sim-fes-m68020`. No toolchain lock of its own. Used by the Amiga 1200 and CD32 in fes-system/fes-amiga. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/m68020/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "tv80",
       "label": "TV80",
       "tier": "shared",

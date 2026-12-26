@@ -819,6 +819,8 @@ class AffectedTests(unittest.TestCase):
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
             'cores/fes-common/rtl/m68000/m68000.sv': {'m68000', 'atari-st'},
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
+            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1476,7 +1478,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
                    'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
-                   'm68000': ['cores/fes-common/sim/m68000/Makefile']}
+                   'm68000': ['cores/fes-common/sim/m68000/Makefile'],
+                   'm68020': ['cores/fes-common/sim/m68020/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

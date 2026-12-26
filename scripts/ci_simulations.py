@@ -30,6 +30,7 @@ TARGETS = {
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
     'm68000': ('sim-fes-m68000',),
+    'm68020': ('sim-fes-m68020',),
     'atari-st': ('sim-fes-atari-st',),
     'ramtest': ('sim-fes-ramtest',),
     'riscv': ('sim-fes-riscv',),
