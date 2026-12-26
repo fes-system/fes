@@ -5,7 +5,7 @@
 #   random     random instructions against QEMU's 68020, under waits, port sizes, interrupts and DMA
 #   faults     the random instructions again, with bus errors on random cycles (faults.S)
 #   program    exceptions, stacks, traces, bus errors and the cache (program.S)
-#   timing     clock counts against the tables of Motorola's manual (timing.py)
+#   timing     clock counts of both against the tables of Motorola's manuals (timing.py)
 #   m68030     the 68EC030 with its caches on: random, faults and program again, now with synchronous
 #              cycles, bursts and uncached memory, and the rules of the
 #              data cache and the access control registers (cache.S)
@@ -26,7 +26,7 @@ SEEDS ?= 16
 CLOCKS ?= 2000000
 FAULTS ?= 1
 SRCS := $(addprefix $(RTL)/, m68020_pkg.sv m68020_decode.sv m68020_alu.sv m68020_muldiv.sv m68020_bus.sv \
-	m68030_bus.sv m68030_ram.sv m68020_fetch.sv m680x0.sv)
+	m68030_bus.sv m68030_ram.sv m68030_clocks.sv m68020_fetch.sv m680x0.sv)
 WARNINGS := -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY
 SIM := $(BUILD)/sim/Vm68020
 SIM030 := $(BUILD)/sim030/Vm68ec030
@@ -80,8 +80,9 @@ program: $(SIM) $(IMAGES)/random.bin
 	@printf '%s\n' '--seed 1' '--waits --ports --seed 2' '--slow-enable --waits --seed 3' '--ports --waits --dma --seed 9' \
 		| xargs -P $(JOBS) -L 1 $(SIM) $(IMAGES)/program.bin --max 1000000
 
-timing: $(SIM) $(IMAGES)/random.bin
+timing: $(SIM) $(SIM030) $(IMAGES)/random.bin
 	$(PYTHON) timing.py $(IMAGES)/timing.bin --sim $(SIM)
+	$(PYTHON) timing.py $(IMAGES)/timing.bin --cpu 030 --sim $(SIM030)
 
 # Each line: IMAGE, CACR and the conditions. The memory is compared if the model has worked it out.
 define RUNS030

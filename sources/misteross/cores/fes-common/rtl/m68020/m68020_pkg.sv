@@ -41,7 +41,9 @@ package m68020_pkg;
         logic       priv;
         logic [7:0] vec;            // C_EXC, C_TRAP
         logic [6:0] t;              // clocks in the cache case, without the address
+        logic [1:0] early;          // a write at the end starts this many clocks before the end of t
         logic       cea;            // the address costs "calculate", not "fetch"
+        logic       head;           // 68030: can start in the last clock of a write before it
     } dec_t;
 
     typedef enum logic [1:0] {FC_DATA, FC_PROG, FC_CPU, FC_ALT} space_t;
