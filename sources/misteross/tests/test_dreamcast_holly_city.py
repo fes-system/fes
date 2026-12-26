@@ -239,8 +239,9 @@ class HollyCityTest(unittest.TestCase):
         sources = self.burst_sources()
         path = holly_city.BOARD + "fes_dreamcast_frame_export.sv"
         self.assertIs(holly_city.soul_combat_sources(sources), holly_city.BURST_CPU_HDMI_SOURCES)
-        # Each parent on its own lacks part of the combined implementation.
-        for digest in ("6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
+        # Reject the prior buffered exporter and both of its parents.
+        for digest in ("6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
+                       "6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
                        "b6c256305e75d3ca8b76b49676dc2f780961660e8b7c47ed397e8b0d7aead30f"):
             with self.subTest(digest=digest):
                 mixed = sources | {path: digest}

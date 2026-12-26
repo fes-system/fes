@@ -320,6 +320,14 @@ int main()
     // valid until acceptance and let Idle drain outstanding responses.
     struct Scene { unsigned depth, height, base; bool woven, allow239; unsigned width = 640; };
     const Scene scenes[] = {
+        // Contiguous 320x240 rows. Gunbird 2 uses RGB555 and KOF '99
+        // Evolution uses BGR888. Include the last legal base in each format.
+        {0, 240, 0x00200000, false, false, 320},
+        {0, 240, 0x00600000, false, false, 320},
+        {1, 240, 0x007da800, false, false, 320},
+        {2, 240, 0x00200000, false, false, 320},
+        {2, 240, 0x00600000, false, false, 320},
+        {2, 240, 0x007c7c00, false, false, 320},
         // Ready 2 Rumble Boxing uses FB_R_SIZE 0x0f13b8ef.
         {2, 239, 0x00600000, true, true, 320},
         {2, 239, 0x006003c0, true, true, 320},
@@ -368,6 +376,11 @@ int main()
     assert(bus.starts == std::size(scenes) && bus.faults == 0 && bus.guest_replies > 1000);
 
     const unsigned before = bus.writes;
+    bus.Start(0, 240, false, 0x7da810, false, 320);
+    bus.Start(2, 240, false, 0x7c7c10, false, 320);
+    bus.Start(0, 240, true, 0, false, 320);
+    bus.Start(1, 239, false, 0, true, 320);
+    bus.Start(3, 240, false, 0, false, 320);
     bus.Start(2, 239, true, 0, false, 320);
     bus.Start(2, 239, false, 0, true, 320);
     bus.Start(2, 240, true, 0, true, 320);
@@ -380,7 +393,7 @@ int main()
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 12);
+    assert(bus.writes == before && bus.drops == 17);
 
     const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
@@ -397,7 +410,7 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 13);
+    assert(bus.slots[target] == 0 && bus.drops == 18);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();

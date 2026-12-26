@@ -1234,11 +1234,15 @@ packed BGR888 uses `FV24`. The latter keeps the three native bytes per
 pixel and lets the runtime expand them before scaling. The exporter
 copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. It also accepts the 227- and 231-line interleaved
-RGB565 fields used by Street Fighter III 3rd Strike. Ready 2 Rumble Boxing
-uses interleaved 320-by-239 BGR888 fields with a 1920-byte source stride.
-The exporter reports width 320 and keeps the FV24 slot stride of 2400 bytes.
-Short fields are padded
-with black to 240 rows. The PVR's latched field address and source stride
+RGB565 fields used by Street Fighter III 3rd Strike.
+
+For contiguous 320-by-240 images, Gunbird 2 uses RGB555 and The King of
+Fighters '99 Evolution uses BGR888. RGB565 works with the same row geometry
+as RGB555. Ready 2 Rumble Boxing uses interleaved 320-by-239 BGR888 fields
+with a 1920-byte source stride. For all of these the exporter reports width
+320 and keeps the slot stride at 1600 bytes for FV56 or 2400 bytes for FV24.
+Short fields are padded with black to 240 rows.
+The PVR's latched field address and source stride
 determine which lines are copied.
 
 The writer publishes completed slots only. It clears the old sequence before
