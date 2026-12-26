@@ -4,17 +4,26 @@
 // Written from the bus activity the 68000 shows for each instruction, not from
 // Motorola's microcode. In the comments P is a prefetch, r/w are operand
 // cycles, n is an internal step of 2 clocks.
+//
+// s is the current step. s_q is the same one clk later: registers behind the
+// table, or with STEP_RAM = 1 a block RAM of 256 x 68 bits (two M10K or M20K).
+// The table then only takes logic for the few fields the core reads from s.
 module m68000_ucode
     import m68000_pkg::*;
-(
+#(
+    parameter integer STEP_RAM = 0
+) (
+    input  logic   clk,
     input  uaddr_t upc,
-    output ustep_t u
+    output ustep_t s,
+    output ustep_t s_q
 );
-    always_comb begin
+    function automatic ustep_t step(input uaddr_t n);
+        ustep_t u;
         u         = '0;     // every field's zero value means "nothing"
         u.nxt     = U_END;
         u.alt     = U_END;
-        case (upc)
+        case (n)
         // ---------------------------------------------------------- operands
         // Immediates go to I, memory operands to M.
         U_IMW:   begin u.bus=B_FETCH; u.i=TI_IRC;   u.fp=FP_PC; u.nxt=U_EA; end
@@ -251,5 +260,19 @@ module m68000_ucode
         U_HALT:  begin u.nxt=U_HALT; end
         default: begin u.nxt=U_HALT; end
         endcase
-    end
+        step = u;
+    endfunction
+
+    assign s = step(upc);
+
+    generate
+        if (STEP_RAM != 0) begin : g_ram
+            (* ram_style = "block", romstyle = "M20K" *)
+            logic [$bits(ustep_t)-1:0] rom [0:255];
+            initial for (int n = 0; n < 256; n++) rom[n] = step(uaddr_t'(n));
+            always_ff @(posedge clk) s_q <= rom[upc];
+        end else begin : g_ff
+            always_ff @(posedge clk) s_q <= s;
+        end
+    endgenerate
 endmodule
