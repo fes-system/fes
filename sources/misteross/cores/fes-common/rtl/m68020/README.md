@@ -110,11 +110,14 @@ frame that the manual does not describe, or nothing at all.
 
 ## Size
 
-In the DE25's A1200 build it takes 9,488 ALMs, a fifth of the chip, and two block
-RAMs for the cache. That is four times the 68000. The logic is large, because
-nearly every register can be written from nearly every step, and has not been
-optimised.
-
-Built alone for the DE25 its longest path is 17.5 ns. The path from read data
+Built alone for the DE25 it takes about 5,900 ALMs, an eighth of the chip, and two
+block RAMs for the cache. Its longest path is 13.6 ns. The path from read data
 through the ALU to the next instruction has only half a CPU clock and takes
-16.6 ns, so the CPU clock can reach about 30 MHz.
+11.5 ns, so the CPU clock can reach about 43 MHz.
+
+## Changing it without changing its clocks
+
+The tests above compare results and 183 clock counts. To see that a change for size or
+speed leaves every pin the same in every clock, run it beside the version before it:
+`make -C sources/misteross/cores/fes-common/sim/m68020 lockstep OLD=<the old rtl/m68020>`.
+It feeds both the same random programs with waits, bus errors, interrupts and resets.
