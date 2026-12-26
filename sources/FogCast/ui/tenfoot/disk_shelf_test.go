@@ -423,7 +423,7 @@ func TestDiskShelfRenameDeleteAndRefusals(t *testing.T) {
 		{http.StatusConflict, "BUSY", "Stop the computer first"},
 		{http.StatusConflict, "STALE_REVISION", "has changed since it was listed"},
 		{http.StatusBadRequest, "BAD_REQUEST", "name is taken"},
-		{http.StatusServiceUnavailable, "MISTER_UNAVAILABLE", "Can't check the kit"},
+		{http.StatusServiceUnavailable, "MISTER_UNAVAILABLE", "Can't check your FES"},
 	} {
 		h.mu.Lock()
 		h.refuse, h.code = tc.status, tc.code

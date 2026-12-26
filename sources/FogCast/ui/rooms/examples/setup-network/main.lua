@@ -52,10 +52,10 @@ local HEADINGS = {
 }
 
 local LINES = {
-  connected = "The kit has an address. Continue to check for updates.",
-  waiting = "The cable is in, and the kit is asking your router for an address. This usually takes a few seconds.",
-  down = "Connect the kit's network port to your router. FES finds the network by itself once the cable is in.",
-  none = "This kit has no wired network port FES can use.",
+  connected = "Your FES has an address. Continue to check for updates.",
+  waiting = "The cable is in, and your FES is asking your router for an address. This usually takes a few seconds.",
+  down = "Connect the network port on your FES to your router. It finds the network by itself once the cable is in.",
+  none = "This FES has no wired network port it can use.",
 }
 
 local function draw_screen()

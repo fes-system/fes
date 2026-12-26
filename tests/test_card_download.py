@@ -84,7 +84,9 @@ class CardDownloadTest(unittest.TestCase):
 
     def test_refuses_files_that_belong_to_one_card(self):
         for path in ('fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-id',
-                     'fogcast/ssh/dropbear_ed25519_host_key', 'FES/AGENT.JSN', 'FES/BOOTSEED.BIN'):
+                     'fogcast/dev-mode.json', 'fogcast/ssh/dropbear_ed25519_host_key',
+                     'FES/AGENT.JSN', 'FES/AGENT.TOK', 'FES/BOOTSEED.BIN',
+                     'FES/SSH.JSON', 'FES/SSH_HOST.KEY', 'FES/NET.JSON'):
             with self.subTest(path):
                 self.put(path, b'x')
                 self.refused('belongs to one card')

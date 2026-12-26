@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	localCoreCheckingCopy   = "Checking which systems this kit can play."
+	localCoreCheckingCopy   = "Checking which systems this FES can play."
 	localCoreCheckingAction = "Wait — still checking."
 	// localInventoryRecheck spaces inventory reads asked for by a cartridge
 	// whose system has no installed core.

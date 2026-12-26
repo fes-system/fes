@@ -84,7 +84,7 @@ func TestOnlyAKitThatReadsExtensionsGetsAFileOfAnotherType(t *testing.T) {
 		_, err = s.Launch(ctx, entry.GameID, nil)
 		if tc.refused {
 			var apiErr *protocol.APIError
-			if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeUnsupportedOperation || !strings.Contains(apiErr.Message, "update the kit software") || loads != 0 {
+			if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeUnsupportedOperation || !strings.Contains(apiErr.Message, "update the FES software") || loads != 0 {
 				t.Fatalf("%s on an older kit: %v, %d core loads", tc.name, err, loads)
 			}
 			continue

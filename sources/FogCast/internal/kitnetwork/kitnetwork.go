@@ -115,7 +115,7 @@ func Check(s Settings) (Settings, Static, error) {
 		return Settings{}, Static{}, invalid("the gateway must be another address in %s", network)
 	}
 	if gw == addr {
-		return Settings{}, Static{}, invalid("the gateway cannot be the kit's own address")
+		return Settings{}, Static{}, invalid("the gateway cannot be your FES's own address")
 	}
 	st := Static{Prefix: prefix, Gateway: gw}
 	out := Settings{Mode: ModeStatic, Address: prefix.String(), Gateway: gw.String()}

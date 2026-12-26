@@ -32,7 +32,7 @@ func TestKitLeaseBusyCorePackageLaunchRefusesHostSession(t *testing.T) {
 	const (
 		agent                 = "secret"
 		upstreamOwnerText     = "raw-upstream-owner-holds-kit"
-		fixedOwnershipMessage = "Another session owns the kit; release it from that session before retrying."
+		fixedOwnershipMessage = "Another session is using this FES; release it from that session before retrying."
 	)
 	idle, err := json.Marshal(protocol.Status{State: protocol.StateIdle})
 	if err != nil {
