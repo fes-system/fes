@@ -436,7 +436,7 @@ func TestDE25PCXTDisklessMachineRecordStatusDecodesStopsAndPassesTargetClient(t 
 	}
 }
 
-// A hard disk and floppies travel beside the ROM source, bound to the game.
+// A hard disk, floppies and a CD travel beside the ROM source, bound to the game.
 func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 	line, link := de25SpectrumResponse(t, true)
 	active, err := decodeProtocol2Response([]byte(line))
@@ -448,8 +448,13 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 	disk := &ataDiskRequest{Path: image("c"), Size: 64 << 20, BaseMediaID: strings.Repeat("c", 64), DataRoot: MediaDataRoot,
 		Cylinders: 130, Heads: 16, SectorsPerTrack: 63}
 	adf := floppyRequest{Unit: 1, Path: image("d"), Size: 901120, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)}
+	cd := &cdImageRequest{Path: image("e"), Size: 416937360, BaseMediaID: strings.Repeat("e", 64)}
+	loadCD := func(client *Client, game string, cd *cdImageRequest) error {
+		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, nil, nil, cd)
+		return err
+	}
 	load := func(client *Client, game string, disk *ataDiskRequest, floppies ...floppyRequest) error {
-		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, disk, floppies)
+		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, disk, floppies, nil)
 		return err
 	}
 	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
@@ -473,15 +478,29 @@ func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
 		len(request.Floppies) != 1 || request.Floppies[0] != adf {
 		t.Fatalf("request %s", sent)
 	}
+	fixture = newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	if err := loadCD(NewClient(fixture.path), "lemmings", cd); err != nil {
+		t.Fatal(err)
+	}
+	var disc struct {
+		GameID string          `json:"game_id"`
+		CD     *cdImageRequest `json:"cd_image"`
+		Disk   any             `json:"ata_disk"`
+	}
+	sent = fixture.wait(t)[1]
+	if err := json.Unmarshal([]byte(sent), &disc); err != nil || disc.GameID != "lemmings" || disc.CD == nil || *disc.CD != *cd || disc.Disk != nil {
+		t.Fatalf("request %s: %v", sent, err)
+	}
 	// None of these reaches the socket.
 	offline := NewClient("/absent.sock")
 	odd := *disk
 	odd.Size++
 	for name, err := range map[string]error{
-		"no disks":           load(offline, "workbench", nil),
-		"no game":            load(offline, "", disk),
-		"part of a sector":   load(offline, "workbench", &odd),
-		"two disks in a DF0": load(offline, "workbench", nil, adf, adf),
+		"no disks":            load(offline, "workbench", nil),
+		"no game":             load(offline, "", disk),
+		"part of a sector":    load(offline, "workbench", &odd),
+		"a CD without a size": loadCD(offline, "lemmings", &cdImageRequest{Path: cd.Path, BaseMediaID: cd.BaseMediaID}),
+		"two disks in a DF0":  load(offline, "workbench", nil, adf, adf),
 	} {
 		if err != errInvalidRuntimeRequest {
 			t.Errorf("%s: %v", name, err)

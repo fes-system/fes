@@ -59,7 +59,7 @@ Firmware ROM packages activate through `load_rom_core`,
 place of `programmed_path` on the first two: the runtime uploads it over
 opcodes 29..32 while execution is held, before any initial disk and before the
 release. `load_rom_library_core` with `firmware_path` also takes the game's
-`ata_disk` and `floppies` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
+`ata_disk`, `floppies` and `cd_image` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
 adds `fes.persistence.words` for the pc386 machine record. An explicit writable
 Atari ST initial library disk or later library insertion supplies its disk
 persistence and changes the active persistence mode. The PC/XT floppy is
