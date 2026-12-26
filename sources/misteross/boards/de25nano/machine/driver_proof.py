@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Drive a DE25 standard machine's RTL with the kit runtime's own driver.
 
-The Spectrum and Atari ST standard benches issue fes.computer requests from
-the bench. This proof replaces that hand-written host with libmister-runtime:
+The Atari ST standard bench issues fes.computer requests from the bench. This proof replaces that hand-written host with libmister-runtime:
 the real FesGp DE25 transport and FesGpCoreDriver, linked into the Verilated
 model, read and write the machine's computer slave. It shows that the package
 descriptor the runtime admits identifies this RTL, that neither side releases
@@ -28,7 +27,6 @@ from scripts.verilator_waivers import lint_config  # noqa: E402
 RUNTIME = ROOT.parent / "libmister-runtime"
 RUNTIME_SOURCES = ("src/native/fes_gp.cpp", "src/native/artifacts.cpp", "src/native/diagnostic.cpp")
 MACHINES = {
-    "spectrum": ("spectrum", "mister_test::De25SpectrumModelsDescriptor()"),
     "atari-st": ("atari-st", "mister_test::De25AtariStCaptureDescriptor()"),
 }
 
@@ -44,20 +42,11 @@ def run(name, keep):
     directory, descriptor = MACHINES[name]
     bench = BOARD / directory
     sim = load(bench / "sim.py", "de25_driver_proof_" + directory.replace("-", "_"))
-    spectrum = directory == "spectrum"
-    if spectrum:
-        diagnostic = ROOT / "build/diagnostics/fes-spectrum"
-        subprocess.run([sys.executable, str(ROOT / "cores/fes-spectrum/diagnostic/firmware.py"),
-                        "--output-dir", str(diagnostic)], cwd=ROOT, check=True)
-        firmware = diagnostic / "firmware.rom"
-        top, waivers = "fes_de25_spectrum_standard", sim.WAIVERS
-        parameters = ["-GSDRAM_POWERUP_CYCLES=16"]
-    else:
-        diagnostic = ROOT / "build/diagnostics/fes-atari-st"
-        subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
-                        "--out", str(diagnostic)], cwd=ROOT, check=True)
-        firmware = diagnostic / "firmware.rom"
-        top, waivers, parameters = "fes_de25_atari_st_standard", sim.WAIVERS, []
+    diagnostic = ROOT / "build/diagnostics/fes-atari-st"
+    subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
+                    "--out", str(diagnostic)], cwd=ROOT, check=True)
+    firmware = diagnostic / "firmware.rom"
+    top, waivers, parameters = "fes_de25_atari_st_standard", sim.WAIVERS, []
     parent = ROOT / "build/sim/de25-driver-proof"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=name + "-", dir=parent))
@@ -75,7 +64,7 @@ def run(name, keep):
     include = " ".join("-I" + str(path) for path in
                        (RUNTIME / "src", RUNTIME / "include", RUNTIME / "tests/support"))
     subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *(["-Wall"] if spectrum else []), *["-Wno-" + waiver for waiver in waivers],
+                    *["-Wno-" + waiver for waiver in waivers],
                     "--top-module", top, "--Mdir", str(output), *parameters,
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *["-I" + str(path) for path in sim.includes()],

@@ -12,10 +12,9 @@ is [cpu-hdmi-capture-path.md](design/cpu-hdmi-capture-path.md).
 
 `hdmi_pr_shell_personas.py` discovers persona modules from
 `boards/de25nano/producers/hdmi_pr_personas/persona_*.py` and from each
-in-tree family's `hdmi_pr_personas` list. Spectrum's module lives at
-`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py` and is
-named by
-`sources/misteross/cores/fes-spectrum/fes/core.toml`.
+family's `hdmi_pr_personas` list. The Spectrum's module lives in
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) at
+`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
 
 The default `--personas` list is `PERSONA_ORDER`:
 

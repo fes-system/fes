@@ -37,7 +37,7 @@ SOURCES = ({BOARD + "ramtest/managed/" + name for name in LOCAL} |
            {COMMON + name for name in ("fes_sdram.v", "fes_sdram_de25.v", "fes_sdram_de25_sweep.v",
                                         "fes_sdram_de25_avalon.v")} |
            {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py", "signoff_bases.py")} |
-           {BOARD + "spectrum/derive.py", ROOT + "cores/fes-ramtest/rtl/ram_font.v"})
+           {BOARD + "machine/transport.py", ROOT + "cores/fes-ramtest/rtl/ram_font.v"})
 
 
 def load(path, name):
@@ -282,7 +282,7 @@ foreach file {fes_de25_ramtest_sweep.v fes_de25_capture_step.v fes_sdram_de25_sw
 
 def component_files(sources, model=None):
     model = selected(model)
-    derive = board.module(sources, BOARD + "spectrum/derive.py", "ramtest_selected_transport")
+    transport = board.module(sources, BOARD + "machine/transport.py", "ramtest_selected_transport")
     local = BOARD + "ramtest/managed/"
     files = {name: sources[local + name] for name in
              ("fes_de25_ramtest_standard.v", "fes_de25_ramtest_standard_hw.tcl")}
@@ -304,7 +304,7 @@ def component_files(sources, model=None):
         files["fes_de25_ramtest_standard_hw.tcl"] += SWEEP_CONDUIT.encode()
     files["fes_de25_ramtest_sdram.vh"] = sdram_header(model)
     files["ramtest-sdram.sdc"] = sdram_constraints(model)
-    files["fes_de25_computer_transport.v"], record = derive.transport(
+    files["fes_de25_computer_transport.v"], record = transport.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, {"fes_de25_computer_transport.v": record}
 

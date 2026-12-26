@@ -90,7 +90,13 @@ DMA API's IOVA allocator instead of attaching a second allocator to the DMA
 domain. The entire returned range must fit the SDM's 512 MiB address window;
 allocation or range failure returns an error without publishing a buffer.
 The manager orders coherent writes before submission and does not apply a
-second streaming mapping. Buffer return still requires the existing firmware
+second streaming mapping. While `use_dma_mem` is enabled,
+`stratix10_svc_async_send` refuses commands carrying `payload` or
+`payload_output` buffers with `-EOPNOTSUPP`, `stratix10_svc_send` refuses
+`COMMAND_MBOX_SEND_CMD` output buffers with `-EOPNOTSUPP`, and
+`stratix10_get_physical_address` warns and refuses to call `virt_to_phys()` on
+coherent allocations. Buffer-free async commands (such as hwmon reads) and
+synchronous FPGA configuration continue normally. Buffer return still requires the existing firmware
 completion path; uncertain transfers retain their storage. Unknown frees warn
 without corrupting the global buffer list, and teardown leaves the DMA API's
 domain under framework ownership.
