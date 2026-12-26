@@ -480,6 +480,26 @@ r72: want   l, 1, count
     want    w, 0x0038, frame+6
     move.l  #handler,8
 
+    test    73                      | a short frame, format A, with a write to run again
+    move.l  #0x55AA1234,work+8
+    clr.w   -(%sp)
+    move.l  %sp,%a6
+    clr.l   -(%sp)
+    move.l  #0x89ABCDEF,-(%sp)      | the data
+    clr.l   -(%sp)
+    pea     work+8
+    clr.l   -(%sp)
+    move.l  #0x00000125,-(%sp)      | a word
+    move.w  #0xA008,-(%sp)
+    pea     r73
+    move.w  %sr,-(%sp)
+    rte
+    bra     fail
+r73:want    l, 0xCDEF1234, work+8
+    wantr   %sp, %a6
+    addq.l  #2,%sp
+    want    l, 0, count
+
     test    40                      | instruction cache: a stale word, then clears
     lea     patch,%a0
     move.w  #0x7001,(%a0)

@@ -852,10 +852,11 @@ module m68020
                 end
                 4'd1: begin {n.fx, n.ir} = m; n.d = dec; k = 11'sd56; end
                 4'd2: begin jump(J_M); k = 11'sd64; end
-                4'd3: begin 
+                4'd3: begin
                     {n.mask, n.flow, n.mmr, n.bfw} = m[31:5];
-                    if (r.c_wait) begin n.ssw = {8'h01, 1'b0, !r.c_we, m[4:3], 1'b0, m[2:0]}; end
-                    k = 11'sd40; end
+                    if (r.c_wait) n.ssw = {8'h01, 1'b0, !r.c_we, m[4:3], 1'b0, m[2:0]};
+                    k = 11'sd40;
+                end
                 4'd4: begin xis = XI_M; bfo_m = 1'b1; k = 11'sd28; end
                 4'd5: begin ext_m = 1'b1; k = 11'sd60; end
                 4'd6: begin bf2 = 1'b1; k = 11'sd32; end
