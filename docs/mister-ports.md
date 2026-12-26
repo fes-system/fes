@@ -82,6 +82,12 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the pin and reruns the gate. The next nightly builds, qualifies and
    publishes it to nightly; stable promotion needs Deano's OK as for every
    core.
+7. **Record the games.** Every real game a kit test ran goes into the port's
+   tested file, with the result, how far the test went and the package id. The
+   [website documents the format](https://github.com/fes-system/website/blob/main/docs/tested-toml.md)
+   and holds the file (`src/data/tested-seed/<fork>.toml`) until the fork has
+   its own `fes/tested.toml`. The website rebuilds daily from the forks, so a
+   file merged there goes live without a website PR.
 
 Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the

@@ -162,6 +162,11 @@ The scope is what the pin asks for, not proof of a release. On 26 December the
 nightly catalog had every v2 port except the Game Boy Advance and none of the
 held-back ones. The stable catalog had only the NES.
 
+Which games were tested on each core, with the result, is on the
+systems pages of [fes-system.org](https://fes-system.org/cores/). The records
+are `tested.toml` files, in the
+[format the website documents](https://github.com/fes-system/website/blob/main/docs/tested-toml.md).
+
 ## Catalogs
 
 The official catalog is signed and served at
