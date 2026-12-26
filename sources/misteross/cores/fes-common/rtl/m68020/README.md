@@ -186,9 +186,9 @@ Each built alone for the DE25, with its test shell:
 
 | | 68EC020 | 68EC030 |
 | --- | --- | --- |
-| ALMs, of 46,800 | 6,251 | 7,259 |
+| ALMs, of 46,800 | 6,251 | 7,283 |
 | Block RAMs, for the instruction cache | 2 | 2 |
-| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.7 ns |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns |
 | Highest CPU clock from that | about 44 MHz | about 39 MHz |
 
 The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
