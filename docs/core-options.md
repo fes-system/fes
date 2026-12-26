@@ -159,9 +159,10 @@ own stores. PC machine and hard disk profiles currently use FesOS.
 Volatile FesOS development launches bypass preferences. Existing global
 Display and Screen FX overrides remain separate.
 
-Update catalog readers **before** enabling options on a shared feed. Old
-strict v2 readers reject an unknown field. Nightly staging requires
-`stage --core-options`. Direct publishing honours an explicit `options_file`.
+A feed carries the declarations in `core-options.json`, signed beside
+`index.json`. Kit software that predates the file ignores it and shows no
+settings. If the file is missing or its signature fails, the kit uses its cached
+copy or shows no settings; the core list still loads.
 On writable kits the catalog caches exact installed records for offline
 use. An unrelated package for the same platform cannot inherit a binding.
 
