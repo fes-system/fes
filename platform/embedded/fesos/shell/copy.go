@@ -60,7 +60,7 @@ func CopyTree(ctx context.Context, fsys FS, srcFS, dstFS string, maxFileBytes in
 				dstFS = path.Join(dstFS, base)
 			}
 		}
-		if srcFS == dstFS {
+		if same, _ := pathsSameOrInside(fsys, srcFS, dstFS); same {
 			return CopyStats{}, errors.New("source and destination are the same")
 		}
 		n, copyErr := copySingleFile(ctx, fsys, srcFS, dstFS, srcInfo.Size(), maxFileBytes)
@@ -88,13 +88,25 @@ func CopyTree(ctx context.Context, fsys FS, srcFS, dstFS string, maxFileBytes in
 			dstFS = path.Join(dstFS, base)
 		}
 	}
-	if dstFS == srcFS || strings.HasPrefix(dstFS+"/", srcFS+"/") {
+	if _, inside := pathsSameOrInside(fsys, srcFS, dstFS); inside {
 		return CopyStats{}, errors.New("cannot copy directory into itself")
 	}
 	if err := copyDirRecursive(ctx, fsys, srcFS, dstFS, maxFileBytes, 0, &stats); err != nil {
 		return stats, err
 	}
 	return stats, nil
+}
+
+func pathsSameOrInside(fsys FS, srcFS, dstFS string) (same, inside bool) {
+	srcNorm, dstNorm := srcFS, dstFS
+	if ci, ok := fsys.(interface{ IsCaseInsensitivePath(string) bool }); ok && ci.IsCaseInsensitivePath(srcFS) && ci.IsCaseInsensitivePath(dstFS) {
+		srcNorm = strings.ToLower(srcNorm)
+		dstNorm = strings.ToLower(dstNorm)
+	}
+	if srcNorm == dstNorm {
+		return true, true
+	}
+	return false, strings.HasPrefix(dstNorm+"/", srcNorm+"/")
 }
 
 func copySingleFile(ctx context.Context, fsys FS, srcFS, dstFS string, knownSize, maxFileBytes int64) (int64, error) {

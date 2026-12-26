@@ -88,3 +88,56 @@ func TestCopyRecursiveAndGuards(t *testing.T) {
 		t.Fatalf("expected ErrTooLarge, got rc=%d err=%q", rc, errOut)
 	}
 }
+
+type caseAwareMemFS struct {
+	*memFS
+	caseInsensitive func(string) bool
+}
+
+func (c *caseAwareMemFS) IsCaseInsensitivePath(p string) bool {
+	return c.caseInsensitive(p)
+}
+
+func TestCopyRecursiveCaseSensitivitySemantics(t *testing.T) {
+	ctx := context.Background()
+	base := newMemFS(true)
+	if err := base.MkdirAll(ctx, "Games"); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.ReplaceFile(ctx, "Games/a.tzx", []byte("game")); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.MkdirAll(ctx, "fesdata3/Games"); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.ReplaceFile(ctx, "fesdata3/Games/a.tzx", []byte("game")); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.MkdirAll(ctx, "fesdata3/games"); err != nil {
+		t.Fatal(err)
+	}
+
+	fsys := &caseAwareMemFS{
+		memFS: base,
+		caseInsensitive: func(p string) bool {
+			return !strings.HasPrefix(p, "fesdata3/") && p != "fesdata3"
+		},
+	}
+	s := NewSession(Config{FS: fsys})
+
+	// FAT path (/Games -> /games/backup) must be rejected as self/descendant copy.
+	var out, errBuf bytes.Buffer
+	if rc := s.Exec(ctx, "cp -r /Games /games/backup", nil, &out, &errBuf); rc == 0 || !strings.Contains(errBuf.String(), "into itself") {
+		t.Fatalf("expected FAT case-folded self copy error, got rc=%d err=%q", rc, errBuf.String())
+	}
+
+	// ext4 path (/fesdata3/Games -> /fesdata3/games/backup) is case-sensitive and allowed.
+	out.Reset()
+	errBuf.Reset()
+	if rc := s.Exec(ctx, "cp -r /fesdata3/Games /fesdata3/games/backup", nil, &out, &errBuf); rc != 0 {
+		t.Fatalf("expected ext4 case-sensitive copy ok, got rc=%d err=%q", rc, errBuf.String())
+	}
+	if got, err := base.ReadFile("fesdata3/games/backup/a.tzx"); err != nil || string(got) != "game" {
+		t.Fatalf("copied ext4 file = %q err=%v", got, err)
+	}
+}
