@@ -1,6 +1,6 @@
 # Save memory for native cores on the DE25
 
-Status: proposal, 26 December 2026. Nothing here is implemented. First user: the Amiga CD32 (`fes.amiga-cd32`, `fes.amiga-cd32-ntsc`) in [fes-amiga](https://github.com/fes-system/fes-amiga).
+Status: proposal, 26 December 2026, with its first implementation in a pull request of its own. First user: the Amiga CD32 (`fes.amiga-cd32`, `fes.amiga-cd32-ntsc`) in [fes-amiga](https://github.com/fes-system/fes-amiga).
 
 Path convention: `MP/` is `sources/mister-packages/`, `RT/` is `sources/libmister-runtime/`, `FC/` is `sources/FogCast/`.
 
@@ -20,11 +20,11 @@ MiSTer ports already have what is wanted: the PSX memory card and the Mega CD ba
 
 ## Proposal
 
-A manifest-only interface, `fes.fabric.de25-save-memory` 1.0, required when declared, beside `fes.fabric.de25-hps-window`. The image passes through the HPS DDR window that such a core already has. There is no opcode, capability bit or register change, as with `fes.media.pc-floppy-adf`, so the freeze holds.
+A manifest-only interface, `fes.fabric.de25-save-memory` 1.0, required when declared, beside `fes.media.atapi-cd` (whose disc names the record) and `fes.fabric.de25-hps-window`. The image passes through the HPS DDR window that such a core already has. There is no opcode, capability bit or register change, as with `fes.media.pc-floppy-adf`, so the freeze holds.
 
 ### Window layout
 
-`0x03000000..0x0303FFFF` of the window, which nothing uses today. Values are little-endian. The kernel zeroes the window at allocation, so nothing is left over from an earlier session.
+`0x03000000..0x0303FFFF` of the window, which nothing uses today. Values are little-endian. The host clears the control records before it grants the window, so nothing is left over from an earlier session: the kernel zeroes the whole allocation, and FesOS clears the first 64 KiB.
 
 | Offset | Size | Writer | Contents |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ A manifest-only interface, `fes.fabric.de25-save-memory` 1.0, required when decl
 | `0x20000` | 64 KiB | core | Saved image, even sequences |
 | `0x30000` | 64 KiB | core | Saved image, odd sequences |
 
-Each control record is one 128-bit write, so neither side sees half of one.
+The core writes a control record in one 128-bit write. The runtime writes the first eight bytes last, in one store. So neither side acts on half of one.
 
 ### Launch, while the machine is held
 
@@ -51,17 +51,23 @@ When the machine has written to its save memory and the write has ended, the cor
 
 ### Stop, replacement and fault cleanup
 
-The runtime reads `Head`, the slot it names, and `Head` again, and repeats if the number changed. Then it publishes the record with the same atomic replace and revision check as every media record. It needs no mailbox command, so a save also survives a core whose mailbox has failed. A sequence of 0 means that the game never saved: no record is written. An unchanged image is not written again.
+The runtime reads the image twice.
+
+While the machine still runs, it reads `Head`, the slot it names, and `Head` again, and repeats if the number changed. Then it publishes the record with the same atomic replace and revision check as every media record. It needs no mailbox command, so a save also survives a core whose mailbox has failed. A sequence of 0 means that the game never saved: no record is written. An unchanged image is not written again.
 
 If publishing fails, Stop reports `save_failed` and the machine keeps running, as with a disk.
 
+A save can still end between that read and the unload, or its copy can be under way. So the runtime then holds the machine, waits until the window reports itself drained, and reads and publishes once more. A held machine finishes no write. The core reports its window drained only when it has copied the last finished write and written its `Head`; a write that the hold cut off is dropped. A failure of this last step is logged, since the machine cannot run on.
+
+FesOS holds the machine first in any case, and keeps an image that it could not store for a later try. It needs only the second read.
+
 ## Record
 
-A media record ([media data](../../sources/mister-packages/docs/media-data.md)) with magic `FESSAVM1` and layout `fes.save-memory.image` 1.0; the payload is the image. It is bound to core ID, library game ID, unit 3 (the CD drive) and the digest of the disc in the drive at launch. A disc swapped while the game runs keeps the save of the launch.
+A media record ([media data](../../sources/mister-packages/docs/media-data.md)) with magic `FESSAVM1` and layout `fes.save-memory.image` 1.0; the payload is the image. It is bound to core ID, library game ID, unit 0 and the digest of the disc in the drive at launch. A disc swapped while the game runs keeps the save of the launch.
 
 - **One save memory per game.** On a real CD32 all games share the 1 KiB, and it fills up. Here each game has its own, as each PSX game has its own memory card.
 - **PAL and NTSC cores do not share saves**, since their core IDs differ.
-- **A launch without a disc or a library game saves nothing.** That is a development load, or the CD32's own start screen.
+- **A launch without a disc or a library game saves nothing.** The core gets `blank`. That is a development load, or the CD32's own start screen.
 - Inspect, export and discard work as for other media records.
 
 ## Changes
@@ -69,19 +75,19 @@ A media record ([media data](../../sources/mister-packages/docs/media-data.md)) 
 | Where | What |
 | --- | --- |
 | `MP/packages/fabric/` | `fes_fabric_de25_save_memory.yaml` and its generated constants; record layout in `MP/docs/media-data.md` |
-| `RT/` | Admission, restore before Start, save at Stop, `cd_image.data_root` in the launch request, status mode `persistent` |
-| `FC/` | The agent sends `data_root` with the disc for such a package and expects `persistent`; media records of unit 3 |
+| `RT/` | Admission, restore before Start, save at Stop, `cd_image.data_root` in the launch request. Status does not change |
+| `FC/` | The agent sends `data_root` with the disc for such a package |
 | FesOS | The same admission, restore and save over its own save store |
 | fes-amiga | An RTL unit between the EEPROM's second port and the window; the CD32 manifests declare the interface |
 
-Order: fes first (contract, runtime, agent), then FesOS, then fes-amiga with a new `fes_ref`. An older runtime refuses a package that requires the interface, so a core never runs where its saves would be lost silently.
+Order: fes first (contract, runtime, agent, FesOS), then fes-amiga with a new `fes_ref`. An older runtime refuses a package that requires the interface, so a core never runs where its saves would be lost silently.
 
 [#1257](https://github.com/fes-system/fes/pull/1257) changes some of the same runtime and agent files for large hard disks. The two meet in no interface and no window region.
 
 ## Tests
 
-- Runtime: restore, first save, unchanged image, size mismatch, a head that moves during the read, failed publication and retry, all against a scripted core endpoint.
-- RTL: a unit test for the window protocol, and the CD32 board simulation saving, reloading and reading back.
+- Runtime: restore, first save, unchanged image, size mismatch, a head that moves during the read, a save just before the hold, failed publication and retry, all against a scripted core endpoint.
+- RTL: a unit test for the window protocol with a hold during a copy, and the CD32 board simulation saving, reloading and reading back.
 - Kit: a game that saves, Stop, launch again, load. This uses licensed files and needs Deano's approval.
 
 ## Not included
