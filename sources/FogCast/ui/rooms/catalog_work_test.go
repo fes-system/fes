@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 // TestCatalogRoomCopiesWhatDidNotChange holds Get More's draws with a long
@@ -13,6 +15,11 @@ import (
 // longer than the draw budget, and eight of those in a row close the room, so
 // a settled list must copy its rows. The counts do not depend on the machine.
 func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
+	t.Run("list after the first draw", func(t *testing.T) { testCatalogRoomDraws(t, false) })
+	t.Run("list before the first draw", func(t *testing.T) { testCatalogRoomDraws(t, true) })
+}
+
+func testCatalogRoomDraws(t *testing.T, early bool) {
 	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Sources: []CatalogSourceItem{{ID: "official", Label: "FES Official", Channel: "nightly", Official: true}}}}
 	for i := range 40 {
 		svc.snap.Cores = append(svc.snap.Cores, CatalogCoreItem{SourceID: "official", CoreID: fmt.Sprintf("fes.core%d", i), Label: fmt.Sprintf("Computer number %d", i),
@@ -21,13 +28,30 @@ func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
 	}
 	r := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
 	r.work = &workMeter{}
+	svc.mu.Lock() // holds the list back
 	if err := r.Load(); err != nil {
+		svc.mu.Unlock()
 		t.Fatal(err)
+	}
+	if !early {
+		r.Step(time.Unix(999, 0))
+	}
+	svc.mu.Unlock()
+	arrived := func() bool {
+		r.pendingMu.Lock()
+		defer r.pendingMu.Unlock()
+		return len(r.pending) > 0
+	}
+	for deadline := time.Now().Add(testwait.Timeout); !arrived(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the list did not arrive")
+		}
 	}
 	// The largest draw takes about 5,700. A DE10 took about 15 ms for 12,600
 	// instructions, so this is some 7 ms of its 12.
 	const ceiling = 6000
-	draws := func(what string, most int) {
+	// draws runs twelve draws, of which at most busy may prepare or paint.
+	draws := func(what string, busy int) {
 		t.Helper()
 		var got []uint64
 		for range 12 {
@@ -44,20 +68,25 @@ func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
 			t.Errorf("%s: a draw used %d instructions, ceiling %d", what, m, ceiling)
 		}
 		// 1.25 times what a draw that copies every part takes.
-		for i, n := range got[most:] {
-			if n > 1950 {
-				t.Errorf("%s: draw %d still used %d instructions", what, most+i+1, n)
+		const settled = 1950
+		n := 0
+		for _, c := range got {
+			if c > settled {
+				n++
 			}
+		}
+		if n > busy || got[len(got)-1] > settled {
+			t.Errorf("%s: %d draws used more than %d instructions, want at most %d and not the last", what, n, settled, busy)
 		}
 	}
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Computer number 5") })
-	draws("open", 6)
+	draws("open", 3)
 	r.Input("down")
 	draws("next row", 2)
 	for range 20 {
 		r.Input("down")
 	}
-	draws("jump", 5)
+	draws("jump", 2)
 	// Rows and detail never go blank on the way, not even for one frame.
 	for i := range 15 {
 		r.Input("down")
@@ -77,7 +106,7 @@ func TestCatalogRoomCopiesWhatDidNotChange(t *testing.T) {
 	r.Input("filter_next")
 	draws("empty tab", 1)
 	r.Input("filter_prev")
-	draws("back", 2)
+	draws("back", 1)
 	svc.mu.Lock()
 	svc.snap.Jobs = []CatalogJobItem{{ID: "job", Kind: "core", TargetID: "fes.core2", Label: "Computer number 2", Phase: "downloading", Downloaded: 40, Total: 100}}
 	svc.mu.Unlock()
