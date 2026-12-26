@@ -136,6 +136,7 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 			// The verified remote index remains usable even when persistence fails.
 			_ = c.writeCachedIndex(src.ID, src.Channel, raw, sig, cert, certSig)
 		}
+		c.fetchCoreOptions(ctx, src, base, key, &idx)
 		return idx, false, nil
 	}
 
@@ -145,6 +146,33 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 		}
 	}
 	return IndexV2{}, false, fetchErr
+}
+
+// fetchCoreOptions gives idx the settings its cores offer. They only add rows
+// to a settings page, so a missing or refused file never holds back the index:
+// the cached one is tried, and then the cores show no settings.
+func (c *RemoteClient) fetchCoreOptions(ctx context.Context, src Source, base string, key ed25519.PublicKey, idx *IndexV2) {
+	raw, sig, err := c.readRemotePair(ctx, base, CoreOptionsFile, CoreOptionsSigFile, MaxCoreOptionsSize)
+	if err == nil {
+		err = ApplyCoreOptions(idx, raw, string(sig), key)
+	}
+	if c == nil || strings.TrimSpace(c.CacheDir) == "" {
+		return
+	}
+	dir := c.cachedIndexDir(src.ID, src.Channel)
+	if err != nil {
+		applyCachedCoreOptions(dir, key, idx)
+		return
+	}
+	if writeFileAtomic(filepath.Join(dir, CoreOptionsFile), raw, 0o644) == nil {
+		_ = writeFileAtomic(filepath.Join(dir, CoreOptionsSigFile), sig, 0o644)
+	}
+}
+
+func applyCachedCoreOptions(dir string, key ed25519.PublicKey, idx *IndexV2) {
+	if raw, sig, err := readPair(dir, CoreOptionsFile, CoreOptionsSigFile); err == nil {
+		_ = ApplyCoreOptions(idx, raw, string(sig), key)
+	}
 }
 
 // cachedIndex re-verifies the cached index (and, for a delegated channel, its
@@ -167,6 +195,7 @@ func (c *RemoteClient) cachedIndex(src Source) (IndexV2, error) {
 	if err != nil {
 		return IndexV2{}, err
 	}
+	applyCachedCoreOptions(dir, key, &idx)
 	return idx, checkIndexChannel(idx, src.Channel)
 }
 
