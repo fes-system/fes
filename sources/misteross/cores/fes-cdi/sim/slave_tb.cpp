@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // cdi_slave as the CDI 490's system ROM uses it: queries and their replies,
-// pointer packets in Philips' absolute-coordinate format, and the CD drive's
+// pointer packets in Philips' absolute and relative coordinate formats, and the CD drive's
 // channel passed through.
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
@@ -77,6 +77,13 @@ struct Part {
         top.pointer_y = (top.pointer_y & ~(0xffffu << 16 * port)) | y << 16 * port;
         top.pointer_buttons = (top.pointer_buttons & ~(3u << 2 * port)) | buttons << 2 * port;
         top.pointer_offscreen = (top.pointer_offscreen & ~(1u << port)) | unsigned(off) << port;
+    }
+    void move(unsigned port, int dx, int dy) {
+        top.pointer_dx = uint32_t(uint16_t(dx)) << 16 * port;
+        top.pointer_dy = uint32_t(uint16_t(dy)) << 16 * port;
+        top.pointer_move = 1u << port;
+        clock();
+        top.pointer_move = 0;
     }
 };
 
@@ -207,6 +214,75 @@ void pointers() {
     equal("together: port 2", part.four(0), 0x40200080);
 }
 
+// The ROM's own arithmetic on a relative packet (bit 7 of the fourth byte clear).
+struct Moved { int x, y; unsigned buttons; bool relative; };
+Moved as_the_rom_moves(uint32_t packet) {
+    const unsigned b0 = packet >> 24, b1 = packet >> 16 & 0xff, b2 = packet >> 8 & 0xff;
+    return {int8_t((b0 & 3) << 6 | (b1 & 0x3f)), int8_t((b0 & 0xc) << 4 | (b2 & 0x3f)), (b0 >> 5 & 1) | (b0 >> 4 & 1) << 1,
+            (b0 & 0xc0) == 0x40 && !(packet & 0x80)};
+}
+
+void relative() {
+    constexpr unsigned REL = 750000;       // clocks between a relative device's packets
+    for (unsigned port = 0; port < 2; ++port) {
+        const std::string p = port ? "relative, port 2: " : "relative, port 1: ";
+        const unsigned ch = !port, mask = port ? 0x02 : 0x08;
+        Part part;
+        part.top.pointer_relative = 3;
+        part.move(port, 50, 50);
+        part.write(IMR, uint8_t(mask));
+        for (unsigned n = 0; n < 64; ++n) part.clock();
+        equal(p + "a movement before the host listens is lost", part.top.irq, 0);
+        part.move(port, -3, 100);
+        equal(p + "a movement is sent", part.wait_irq(16), 1);
+        const uint64_t from = part.clocks;
+        const uint32_t packet = part.four(ch);
+        equal(p + "its packet, -3 across and 100 down", packet, 0x473d2400);
+        Moved got = as_the_rom_moves(packet);
+        equal(p + "as the ROM reads it", got.relative && got.x == -3 && got.y == 100 && got.buttons == 0, 1);
+
+        // Movements in the rest are added up, and one too long for a packet goes on in the next.
+        for (int n = 0; n < 5; ++n) part.move(port, 60, -40);
+        for (unsigned n = 0; n < 1000; ++n) part.clock();
+        equal(p + "the next packet waits", part.top.irq, 0);
+        int x = 0, y = 0;
+        unsigned packets = 0;
+        uint64_t second = 0;
+        while (part.wait_irq(REL + 64)) {
+            if (!packets++) second = part.clocks;
+            got = as_the_rom_moves(part.four(ch));
+            x += got.x;
+            y += got.y;
+        }
+        equal(p + "40 packets a second", second - from > REL - 64 && second - from < REL + 64, 1);
+        equal(p + "300 across in three packets, nothing lost", packets == 3 && x == 300 && y == -200, 1);
+
+        // A click shorter than the rest: the press and then the release.
+        part.move(port, 1, 0);
+        part.wait_irq(16);
+        part.four(ch);
+        part.top.pointer_buttons = 1u << 2 * port;
+        for (unsigned n = 0; n < 1000; ++n) part.clock();
+        part.top.pointer_buttons = 0;
+        part.wait_irq(REL + 64);
+        got = as_the_rom_moves(part.four(ch));
+        equal(p + "a click within the rest is sent, still", got.buttons == 1 && got.x == 0 && got.y == 0, 1);
+        part.wait_irq(REL + 64);
+        equal(p + "and its release after it", part.four(ch), 0x40000000);
+        for (unsigned n = 0; n < REL + 64; ++n) part.clock();
+        equal(p + "nothing while nothing changes", part.top.irq, 0);
+
+        // Held for several packets' time: one packet for the press, one for the release.
+        part.top.pointer_buttons = 2u << 2 * port;
+        part.wait_irq(16);
+        equal(p + "button 2", part.four(ch), 0x50000000);
+        equal(p + "held, it is sent once", part.wait_irq(2 * REL), 0);
+        part.top.pointer_buttons = 0;
+        part.wait_irq(16);
+        equal(p + "and its release", part.four(ch), 0x40000000);
+    }
+}
+
 void drive() {
     Part part;
     part.write(IMR, 0x80);
@@ -236,6 +312,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     queries();
     pointers();
+    relative();
     drive();
     if (failures) {
         std::printf("cdi_slave: %d failures\n", failures);

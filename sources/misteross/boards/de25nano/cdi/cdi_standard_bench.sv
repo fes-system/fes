@@ -69,6 +69,9 @@ module cdi_standard_bench #(
     output wire [31:0] violations, refreshes,
     // The disc as the player sees it, and the window master's unanswered
     // write bursts, for the bench to check.
+    // The movement given to the player's two pointing devices since the start, and their buttons.
+    output reg  [31:0] moved_x = 32'd0, moved_y = 32'd0,
+    output wire [3:0]  pointer_buttons,
     output wire        disc_present,
     output wire [19:0] disc_frames,
     output wire [23:0] disc_leadout,
@@ -135,6 +138,13 @@ module cdi_standard_bench #(
     assign dram_dq_i = stage[RETURN_STEPS - 1];
     assign violations = chip_violations[0] + chip_violations[1] + bus_violations;
     assign refreshes = chip_refreshes[0];
+    for (genvar n = 0; n < 2; n = n + 1) begin : moved
+        always @(posedge component.core.clk) if (component.core.player.core.machine.pointer_move[n]) begin
+            moved_x[16 * n +: 16] <= moved_x[16 * n +: 16] + component.core.player.core.machine.pointer_dx[16 * n +: 16];
+            moved_y[16 * n +: 16] <= moved_y[16 * n +: 16] + component.core.player.core.machine.pointer_dy[16 * n +: 16];
+        end
+    end
+    assign pointer_buttons = component.core.player.core.machine.pointer_buttons;
     assign disc_present = component.core.disc.disc_present;
     assign disc_frames = component.core.disc.disc_frames;
     assign disc_leadout = component.core.disc.disc_leadout;

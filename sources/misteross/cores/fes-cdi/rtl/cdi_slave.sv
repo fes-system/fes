@@ -13,7 +13,15 @@
 //   - Everything the host writes on A, B and C is taken at once. On C a
 //     byte hF0-hFF is a query and is answered; nothing else is acted on.
 //     The front display and the keys are not here.
-//   - A pointing device is an absolute coordinate device, Philips' format:
+//   - A pointing device is a relative coordinate or an absolute coordinate
+//     device, as `pointer_relative` says for each port. Relative, Philips' format:
+//       1 bt1 bt2 Y7 Y6 X7 X6 | 0 X5-X0 | 0 Y5-Y0
+//     each packet the movement since the last, two's complement, right and
+//     down positive. The ROM's driver reads four bytes of every device and
+//     takes a packet as relative when bit 7 of the fourth is clear, so a zero
+//     follows the three. It adds the movement to its own position, which the
+//     program can set, and keeps it on the picture.
+//   - Absolute, Philips' format:
 //       1 bt1 bt2 X9 X8 X7 X6 | 0 pd 0 Y9 Y8 Y7 Y6 | 0 X5-X0 | 0 Y5-Y0
 //     with pd, pen down, for a pointer that is on the picture. The ROM's
 //     driver takes a packet as absolute when bit 7 of its fourth byte is
@@ -30,9 +38,16 @@
 //     it as the IKAT's release number and the CDI 470 service manual's
 //     example there is "IKAT: 50 = VERSION 5.0". Every other query's value
 //     is zero.
-//   - A port's packet is sent when its state has changed, the host has set
-//     that channel's interrupt mask, and 2^20 clocks have passed since its
-//     last one, about 29 a second at 30 MHz. Off the picture the position
+//   - A relative device's packet is sent when it has moved or a button has
+//     changed, the host has set that channel's interrupt mask, and 750000
+//     clocks have passed since its last one: 40 a second at 30 MHz, the
+//     document's rate at 1200 baud. Movement not yet sent is added up; what
+//     one packet cannot carry (more than 127 either way) goes in the next. A
+//     press shorter than that rest is still sent. Movement while the mask
+//     is clear is lost, as it is to a player not listening.
+//   - An absolute device's is sent when its state has changed, the mask is
+//     set, and 2^20 clocks have passed since its last one, about 29 a second
+//     at 30 MHz. Off the picture the position
 //     sent is the last one that was on it, so only a button or pen-down
 //     change makes a packet, as the document asks of a device. After
 //     reset the host is taken to know a pointer off the picture at the top
@@ -66,6 +81,11 @@ module cdi_slave (
     input  logic [31:0] pointer_x, pointer_y,
     input  logic [3:0]  pointer_buttons,
     input  logic [1:0]  pointer_offscreen,
+    // Or a relative device on port n: its movement for a clock, right and
+    // down positive, [16n +: 16] of dx and dy; the buttons are as above.
+    input  logic [1:0]  pointer_relative,
+    input  logic [1:0]  pointer_move,
+    input  logic signed [31:0] pointer_dx, pointer_dy,
 
     // Channel D, the CD drive's, from the microcontroller's side.
     input  logic        drive_send,
@@ -100,15 +120,31 @@ module cdi_slave (
         logic [9:0] x, y;
     } pointer_t;
     pointer_t        now [2], told [2];    // told: what the host last had
+    logic signed [11:0] left_x [2], left_y [2];   // a relative device's movement not yet sent
+    logic signed [7:0]  step_x [2], step_y [2];   // what of it the next packet carries
+    logic [1:0]      pressed [2];          // its buttons pressed and not yet told
     logic [19:0]     rest [2];             // clocks until the port may send again
     logic [1:0]      due;
     logic            port;                 // the pointer port that sends next, the first before the second
     assign port = !(due[0] && sent[1]);
+    // Movement added up, at most 2047 either way, and what a packet carries of it.
+    function automatic logic signed [11:0] added(input logic signed [11:0] a, input logic signed [15:0] b);
+        logic signed [16:0] sum;
+        sum = 17'(a) + 17'(b);
+        return sum > 17'sd2047 ? 12'sd2047 : sum < -17'sd2047 ? -12'sd2047 : 12'(sum);
+    endfunction
+    function automatic logic signed [7:0] carried(input logic signed [11:0] a);
+        return a > 12'sd127 ? 8'sd127 : a < -12'sd127 ? -8'sd127 : 8'(a);
+    endfunction
     always_comb for (int n = 0; n < 2; ++n) begin
-        now[n] = '{pen: !pointer_offscreen[n], buttons: pointer_buttons[2 * n +: 2],
-                   x: pointer_offscreen[n] ? told[n].x : pointer_x[16 * n + 6 +: 10],
-                   y: pointer_offscreen[n] ? told[n].y : pointer_y[16 * n + 6 +: 10]};
-        due[n] = host_mask[1 - n] && rest[n] == 20'd0 && now[n] != told[n];
+        step_x[n] = carried(left_x[n]);
+        step_y[n] = carried(left_y[n]);
+        if (pointer_relative[n]) now[n] = '{pen: 1'b0, buttons: pointer_buttons[2 * n +: 2] | pressed[n], x: '0, y: '0};
+        else now[n] = '{pen: !pointer_offscreen[n], buttons: pointer_buttons[2 * n +: 2],
+                        x: pointer_offscreen[n] ? told[n].x : pointer_x[16 * n + 6 +: 10],
+                        y: pointer_offscreen[n] ? told[n].y : pointer_y[16 * n + 6 +: 10]};
+        due[n] = host_mask[1 - n] && rest[n] == 20'd0 &&
+                 (now[n] != told[n] || left_x[n] != '0 || left_y[n] != '0);
     end
 
     logic       query_waiting;
@@ -127,7 +163,20 @@ module cdi_slave (
     end
 
     always_ff @(posedge clk) begin
-        for (int n = 0; n < 2; ++n) if (rest[n] != 20'd0) rest[n] <= rest[n] - 20'd1;
+        for (int n = 0; n < 2; ++n) begin
+            if (rest[n] != 20'd0) rest[n] <= rest[n] - 20'd1;
+            if (pointer_relative[n] && host_mask[1 - n]) begin
+                pressed[n] <= (pressed[n] | pointer_buttons[2 * n +: 2]) & ~told[n].buttons;
+                if (pointer_move[n]) begin
+                    left_x[n] <= added(left_x[n], pointer_dx[16 * n +: 16]);
+                    left_y[n] <= added(left_y[n], pointer_dy[16 * n +: 16]);
+                end
+            end else begin
+                pressed[n] <= 2'd0;
+                left_x[n] <= '0;
+                left_y[n] <= '0;
+            end
+        end
 
         reset_request <= ready[2] && from_host[2] == 8'h88;
         if (ready[2] && from_host[2] >= 8'hf0) begin
@@ -145,15 +194,24 @@ module cdi_slave (
             index <= 2'd0;
             sending <= 1'b1;
         end else if (due[port] && sent[{1'b0, !port}]) begin
-            packet <= '{{2'b01, now[port].buttons[0], now[port].buttons[1], now[port].x[9:6]},
-                        {2'b00, now[port].pen, 1'b0, now[port].y[9:6]},
-                        {2'b00, now[port].x[5:0]},
-                        {2'b10, now[port].y[5:0]}};
+            if (pointer_relative[port]) begin
+                packet <= '{{2'b01, now[port].buttons[0], now[port].buttons[1], step_y[port][7:6], step_x[port][7:6]},
+                            {2'b00, step_x[port][5:0]},
+                            {2'b00, step_y[port][5:0]},
+                            8'h00};
+                pressed[port] <= 2'd0;
+                left_x[port] <= added(left_x[port] - 12'(step_x[port]), pointer_move[port] ? pointer_dx[16 * port +: 16] : 16'sd0);
+                left_y[port] <= added(left_y[port] - 12'(step_y[port]), pointer_move[port] ? pointer_dy[16 * port +: 16] : 16'sd0);
+            end else
+                packet <= '{{2'b01, now[port].buttons[0], now[port].buttons[1], now[port].x[9:6]},
+                            {2'b00, now[port].pen, 1'b0, now[port].y[9:6]},
+                            {2'b00, now[port].x[5:0]},
+                            {2'b10, now[port].y[5:0]}};
             channel <= {1'b0, !port};
             index <= 2'd0;
             sending <= 1'b1;
             told[port] <= now[port];
-            rest[port] <= '1;
+            rest[port] <= pointer_relative[port] ? 20'd749999 : '1;
         end
 
         if (reset || cleared) begin
@@ -163,8 +221,12 @@ module cdi_slave (
         if (reset) begin
             told[0] <= '0;
             told[1] <= '0;
-            rest[0] <= 20'd0;
-            rest[1] <= 20'd0;
+            for (int n = 0; n < 2; ++n) begin
+                rest[n] <= 20'd0;
+                pressed[n] <= 2'd0;
+                left_x[n] <= '0;
+                left_y[n] <= '0;
+            end
             index <= 2'd0;
             channel <= 2'd0;
             reset_request <= 1'b0;
