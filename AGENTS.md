@@ -166,6 +166,8 @@ Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, 
    prose against the code and [current boundaries](docs/component-boundaries.md).
    Plans and dated validation records are context, not instructions
    ([documentation index](docs/README.md)).
+   A change that makes [What FES is today](docs/what-fes-is-today.md) wrong
+   (a core, a port, a repository, what is released) updates it in the same PR.
 
 ## Choose the owner
 
