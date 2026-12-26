@@ -272,7 +272,10 @@ module m68000_ucode
             initial for (int n = 0; n < 256; n++) rom[n] = step(uaddr_t'(n));
             always_ff @(posedge clk) s_q <= rom[upc];
         end else begin : g_ff
-            always_ff @(posedge clk) s_q <= s;
+            // Without this Quartus makes a block RAM of the registered table.
+            (* romstyle = "logic" *) ustep_t r;
+            always_ff @(posedge clk) r <= s;
+            assign s_q = r;
         end
     endgenerate
 endmodule
