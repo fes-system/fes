@@ -439,6 +439,10 @@ automatically: the full `src/` checkout and intermediate build products are
 removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
 bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
 to the matching path under `artifacts/src/`.
+No prune (automatic, manual or timer) slims or deletes a run in the first two
+hours after its `result.json` was written, whatever the retention limits. The
+caller copies `result/` itself after `remote` returns, and other jobs finish
+and prune in the meantime. The first prune after the two hours handles the run.
 Pruning skips runs without `result.json`, and a run whose recorded PID is
 live or unverifiable. A lease is per run: another slot being held does not
 stop the pass, and a run that itself holds a lease (or whose lease state
@@ -458,8 +462,9 @@ The host's existing `~/.config/fes/quartus-pool.toml` or
 `max_age_hours = 24`, and `auto_prune = true`. Environment overrides are
 `FES_QUARTUS_PRUNE_KEEP_LAST`, `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h`
 or `off`), and `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Callers that need an
-untrimmed artifact must pull it promptly after `result.json` appears; automatic
-slimming may remove intermediates as soon as the wrapper exits.
+untrimmed artifact must pull it within two hours of `result.json` appearing.
+The prune code comes from the finishing job's own commit, so a job from a
+branch without the two-hour window can still slim a fresh run.
 
 ## Identity
 

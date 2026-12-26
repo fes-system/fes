@@ -76,37 +76,11 @@ class NightlySpecTest(unittest.TestCase):
         (root / "config/core-ownership.toml").write_text('[cores]\n"fes.pong" = ["cores/fes-example"]\n')
         cells = {("de10_nano", "fes.pong"): {"archive": "/x"}}
         with patch.object(nightly_catalog, "ROOT", root):
-            spec, _ = nightly_catalog.nightly_spec(path, cells, core_options=True)
+            spec, _ = nightly_catalog.nightly_spec(path, cells)
             self.assertEqual(spec["cores"][0]["options_file"], str(source))
             other = self.spec(SPEC.replace('core_id = "fes.pong"', 'core_id = "fes.pong"\noptions_file = "family/options.json"'))
-            spec, _ = nightly_catalog.nightly_spec(other, cells, core_options=True)
+            spec, _ = nightly_catalog.nightly_spec(other, cells)
             self.assertEqual(spec["cores"][0]["options_file"], str(other.resolve().parent / "family/options.json"))
-            for source_spec in (path, other):
-                spec, _ = nightly_catalog.nightly_spec(source_spec, cells)
-                self.assertNotIn("options_file", spec["cores"][0])
-
-    def test_stage_core_options_requires_explicit_opt_in(self):
-        path = self.spec(SPEC.replace('core_id = "fes.pong"', 'core_id = "fes.pong"\noptions_file = "family/options.json"'))
-        for filename in nightly_catalog.CHANNEL_KEY_FILES:
-            (path.parent / filename).touch()
-        cells = {("de10_nano", "fes.pong"): {"archive": "/fixture"}}
-
-        def inspect_spec(args, publisher_bin):
-            self.assertEqual(args[0], "publish")
-            spec = json.loads(Path(args[args.index("--spec") + 1]).read_text())
-            self.assertEqual("options_file" in spec["cores"][0], enabled)
-            raise StopIteration  # inspected the actual staged spec, no signing or upload
-
-        args = ["nightly_catalog.py", "stage", "--store", ".", "--key", "fixture", "--spec", str(path),
-                "--channel-key", str(path.parent), "--root-pubkey", "fixture", "--output", str(path.parent / "feed"),
-                "--history", str(path.parent / "history")]
-        for enabled in (False, True):
-            with self.subTest(enabled=enabled), patch.object(sys, "argv", args + (["--core-options"] if enabled else [])), \
-                 patch.object(nightly_catalog, "qualified_cells", return_value=cells), \
-                 patch.object(nightly_catalog, "port_rows", return_value=[]), \
-                 patch.object(nightly_catalog, "read_live", return_value={"cores": []}), \
-                 patch.object(nightly_catalog, "publisher", side_effect=inspect_spec), self.assertRaises(StopIteration):
-                nightly_catalog.main()
 
     def test_refuses_other_publishers_and_empty_feeds(self):
         with self.assertRaises(ValueError):

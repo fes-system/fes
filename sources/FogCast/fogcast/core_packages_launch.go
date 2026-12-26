@@ -116,13 +116,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if err := validateROMMediaContract(inspection.Descriptor); err != nil {
 			return coreLoadSource{}, err
 		}
-		if (protocol.DeclaresAtaDisk(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
+		if (protocol.DeclaresLaunchDisks(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
 			(inspection.Descriptor.ROM != nil || inspection.Descriptor.Format == 4) &&
 			(protocol.DeclaresPc386Machine(inspection.Descriptor) || !corepackage.FirmwareUpload(inspection.Descriptor)) {
 			// Only an uploaded ROM travels with the game's disks; a ROM-linked
 			// launch would send neither the game nor its disks.
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
-				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
+				Message: "a package with a hard disk, a CD drive or a pc386 machine record cannot link a ROM"}
 		}
 		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
@@ -150,7 +150,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// A PC/XT with uploaded firmware starts from its own disk or the
 			// bundled FreeDOS disk, as a format-2 PC/XT does below.
 			disk := entry
-			uploadedROMWithDisks := protocol.DeclaresAtaDisk(inspection.Descriptor)
+			uploadedROMWithDisks := protocol.DeclaresLaunchDisks(inspection.Descriptor)
 			if inspection.Descriptor.Format == 3 {
 				disk = s.pcxtStartDisk(inspection.Descriptor, entry)
 			}
@@ -208,7 +208,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return source, nil
 		}
 		if protocol.DeclaresPc386Machine(inspection.Descriptor) ||
-			(protocol.DeclaresAtaDisk(inspection.Descriptor) && entry.HasMedia()) {
+			(protocol.DeclaresLaunchDisks(inspection.Descriptor) && entry.HasMedia()) {
 			// The game keys the disk delta and any machine record. Every filled
 			// slot is staged on the kit by digest and written by the runtime
 			// before release, so nothing is inserted after the core starts.

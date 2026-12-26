@@ -195,8 +195,8 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 	if (machine) {
 		const auto* settings = Find(root, "machine");
 		const char* const keys[] = {"preset", "frequency", "code_profile", "turbo",
-			"sb_base", "sb_irq", "sb_dma"};
-		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 7, &error))
+			"sb_base", "sb_irq", "sb_dma", "gameport"};
+		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 8, &error))
 			return Invalid("invalid pc386 machine settings");
 		std::uint16_t* destinations[] = {&parsed->settings.machine.preset,
 			&parsed->settings.machine.frequency, &parsed->settings.machine.code_profile,
@@ -207,6 +207,12 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 			if (!BoundedInteger(value, 0, 0xffff))
 				return Invalid("invalid pc386 machine settings");
 			*destinations[i] = static_cast<std::uint16_t>(value->integer_value);
+		}
+		const auto* gameport = Find(*settings, "gameport");
+		if (gameport != nullptr) {
+			if (!BoundedInteger(gameport, 0, 0xffff))
+				return Invalid("invalid pc386 machine settings");
+			parsed->settings.machine.gameport = static_cast<std::uint16_t>(gameport->integer_value);
 		}
 		parsed->settings.pc386 = true;
 	} else if (pcxt_machine) {
@@ -375,7 +381,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		programmed_key, two_sources ? "rom_links" : "rom_link", "initial_media"};
 	const char* with_root[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", programmed_key, two_sources ? "rom_links" : "rom_link",
-		"initial_media", "game_id", "ata_disk", "floppies"};
+		"initial_media", "game_id", "ata_disk", "floppies", "cd_image"};
 	const char* with_cart[] = {"protocol", "operation", "package_path", "package_id",
 		parts ? "parts" : slots ? "expansions" : "expansion_path",
 		"payload_path", "composition", "programmed_path",
@@ -383,19 +389,24 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 	const char* const* fields = plain;
 	unsigned count = 7;
 	// Only an uploaded ROM leaves room for the disks of a library game.
-	if (library) { fields = with_root; count = upload ? 11 : 9; }
+	if (library) { fields = with_root; count = upload ? 12 : 9; }
 	if (composed) { fields = with_cart; count = 10; }
 	if (!HasOnly(root, fields, count, &error)) return error;
 	const auto* disk = Find(root, "ata_disk");
 	const auto* floppies = Find(root, "floppies");
-	if ((disk || floppies) && Find(root, "initial_media"))
-		return Invalid("a firmware load cannot combine initial_media with ata_disk or floppies");
+	const auto* cd = Find(root, "cd_image");
+	if ((disk || floppies || cd) && Find(root, "initial_media"))
+		return Invalid("a firmware load cannot combine initial_media with ata_disk, floppies or cd_image");
 	if (disk) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
 	}
 	if (floppies) {
 		error = ParseLibraryFloppies(root, *floppies, parsed);
+		if (!error.ok()) return error;
+	}
+	if (cd) {
+		error = ParseLibraryCdImage(*cd, parsed);
 		if (!error.ok()) return error;
 	}
 	if (const auto* initial = Find(root, "initial_media")) {

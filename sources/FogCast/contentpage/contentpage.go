@@ -21,5 +21,5 @@ const (
 	ReserveBytes = 64 << 20
 
 	// CSP is the Content-Security-Policy header attached to the content page HTML.
-	CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+	CSP = "default-src 'self'; img-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 )

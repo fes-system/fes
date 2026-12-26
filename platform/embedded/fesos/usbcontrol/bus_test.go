@@ -250,14 +250,20 @@ func TestBusHostNilFactoryAndUnsupportedIRQ(t *testing.T) {
 
 type splitBusTestHost struct {
 	busTestHost
-	inFlightSplit     bool
-	activeSplit       bool
-	serviceSplitsCnt  int
-	serviceSplitsErr  error
+	inFlightSplit    bool
+	activeSplit      bool
+	serviceFastCnt   int
+	serviceFastErr   error
+	serviceSplitsCnt int
+	serviceSplitsErr error
 }
 
 func (b *splitBusTestHost) HasInFlightSplit() bool { return b.inFlightSplit }
 func (b *splitBusTestHost) HasActiveSplit() bool   { return b.activeSplit }
+func (b *splitBusTestHost) ServiceFast() error {
+	b.serviceFastCnt++
+	return b.serviceFastErr
+}
 func (b *splitBusTestHost) ServiceInFlightSplits() error {
 	b.serviceSplitsCnt++
 	return b.serviceSplitsErr
@@ -359,5 +365,67 @@ func TestBusHostActiveSplitDrainForwardsAndRespectsPauseAndClose(t *testing.T) {
 	}
 	if err := bus.ServiceInFlightSplits(); !errors.Is(err, ErrRetired) {
 		t.Fatalf("ServiceInFlightSplits after Close = %v, want ErrRetired", err)
+	}
+}
+
+func TestBusHostServiceFastRespectsLeaseAndPause(t *testing.T) {
+	ctx := context.Background()
+	p := newRPC(t)
+	c, err := New(ctx, p, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := &splitBusTestHost{}
+	bus, err := OpenBus(ctx, c, func() (usb.BusHost, error) {
+		p.model(t, 0)
+		return drv, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast: %v", err)
+	}
+	if drv.serviceFastCnt != 1 || drv.services != 0 {
+		t.Fatalf("ServiceFast counts = (fast=%d, full=%d), want (1, 0)", drv.serviceFastCnt, drv.services)
+	}
+	if err := bus.PausePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast while paused: %v", err)
+	}
+	if drv.serviceFastCnt != 1 {
+		t.Fatalf("ServiceFast incremented while paused: got %d want 1", drv.serviceFastCnt)
+	}
+	if err := bus.ResumePolling(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.ServiceFast(); !errors.Is(err, ErrRetired) {
+		t.Fatalf("ServiceFast after Close = %v, want ErrRetired", err)
+	}
+
+	// Fallback when underlying usb.BusHost does not implement ServiceFast.
+	p2 := newRPC(t)
+	c2, err := New(ctx, p2, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	basicDrv := &busTestHost{}
+	basicBus, err := OpenBus(ctx, c2, func() (usb.BusHost, error) {
+		p2.model(t, 0)
+		return basicDrv, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := basicBus.ServiceFast(); err != nil {
+		t.Fatalf("fallback ServiceFast: %v", err)
+	}
+	if basicDrv.services != 1 {
+		t.Fatalf("fallback ServiceFast called Service %d times, want 1", basicDrv.services)
 	}
 }

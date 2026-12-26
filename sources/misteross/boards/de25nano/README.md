@@ -30,7 +30,7 @@ GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
 
-The [standard ZX Spectrum](spectrum/README.md) reuses the DE10 machine sources
+The [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md) (now in its family repository) reuses the DE10 machine sources
 behind a DE25 shell, apart from the derivations its `derive.py` records:
 launch-time firmware upload, the tape in board SDRAM and its own machine
 clock. It and the [Atari ST](atari-st/README.md)
@@ -65,6 +65,12 @@ shell with the DE10's own clocks: the shared machine builder takes its 100 MHz
 PLL and SDRAM phases from the machine's spec. Its producer is
 `producers/build_pcxt_package.py`; GLaBIOS's window and the CGA font are
 uploaded at launch.
+
+The [CD-i 490](cdi/README.md) is the FES CD-i with its Digital Video board on
+the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
+`producers/build_cdi_package.py`; the 490's ROMs are uploaded at launch, and
+its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
+HPS window. It has no recipe in the release catalog.
 
 DE25-only menu and ZX81 adaptations live under `shared-rtl/`; the DE10 core
 sources remain byte-identical to `origin/main`. The three HDMI board shells

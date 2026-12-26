@@ -40,6 +40,8 @@ class QuartusPruneTests(unittest.TestCase):
         return path
 
     def prune(self, **kwargs):
+        # The retention tests use short ages; the hand-over tests set this.
+        kwargs.setdefault("handover_age", 0)
         return quartus_jobs.prune_runs(self.root, now=self.now, lease_check=self.clear_leases,
                                        pid_check=self.idle_pid, **kwargs)
 
@@ -271,7 +273,8 @@ class QuartusPruneTests(unittest.TestCase):
                 mock.patch.object(quartus_jobs.os, "kill", side_effect=AssertionError("unexpected process probe")):
             result = quartus_jobs.prune_runs(
                 self.root, keep_last=1, max_age=None, now=self.now,
-                lease_check=self.clear_leases, pid_check=process_is_live, slim=True)
+                lease_check=self.clear_leases, pid_check=process_is_live, slim=True,
+                handover_age=0)
 
             self.assertTrue(run.exists())
             self.assertFalse(intermediate.exists())
@@ -279,10 +282,30 @@ class QuartusPruneTests(unittest.TestCase):
             self.assertEqual(quartus_jobs._run_pid_state(run, process_is_live), "idle")
             self.assertEqual(result["slimmed"][0]["path"], str(run))
 
-    def test_auto_slim_leaves_current_run_intact_until_remote_returns(self):
-        returned = self.run_dir("returned", age=0, pid="finished\n")
-        current = self.run_dir("current", age=100)
-        for run in (returned, current):
+    def test_handover_window_overrides_retention_limits(self):
+        window = quartus_jobs.PRUNE_HANDOVER_SECONDS
+        fresh = self.run_dir("fresh", age=window - 1)
+        expired = self.run_dir("expired", age=window)
+        report = self.prune(keep_last=0, max_age=None, slim=True, dry_run=True, handover_age=window)
+        self.assertEqual([Path(item["path"]) for item in report["deleted"]], [expired])
+        result = self.prune(keep_last=0, max_age=None, slim=True, handover_age=window)
+        self.assertTrue(fresh.exists())
+        self.assertFalse(expired.exists())
+        self.assertEqual(result["kept"], [str(fresh)])
+        self.assertIn("finished recently", result["skipped"][0]["reason"])
+
+    def test_auto_prune_leaves_runs_that_finished_close_together_intact(self):
+        # auto_prune_best_effort uses the real clock.
+        self.now = time.time()
+        old = self.run_dir("old", age=quartus_jobs.PRUNE_HANDOVER_SECONDS + 60, pid="finished\n")
+        other = self.run_dir("other", age=13, pid="finished\n")
+        current = self.run_dir("current", age=0)
+        evidence = ("result/package-out/ab12/manifest.toml", "result/package-out/ab12/build-inputs.json",
+                    "result/evidence/signoff-timing.json")
+        for run in (old, other, current):
+            for name in evidence:
+                (run / name).parent.mkdir(parents=True, exist_ok=True)
+                (run / name).write_text(name)
             package = run / "package"
             package.mkdir()
             (package / "manifest.toml").write_text("package metadata")
@@ -296,7 +319,7 @@ class QuartusPruneTests(unittest.TestCase):
         pro_slot = Path(self.temp.name) / "missing-pro.lock"
         lite_slot = Path(self.temp.name) / "missing-lite.lock"
         slots = {"pro": (str(pro_slot),), "lite": (str(lite_slot),)}
-        with mock.patch.object(quartus_jobs, "_prune_settings", return_value=(True, 1, None)), \
+        with mock.patch.object(quartus_jobs, "_prune_settings", return_value=(True, 3, None)), \
                 mock.patch.object(quartus_jobs, "_extra_root_settings", return_value=()), \
                 mock.patch.object(quartus_jobs.quartus_tools, "lease_pool",
                                   side_effect=lambda edition: slots[edition]), \
@@ -306,13 +329,17 @@ class QuartusPruneTests(unittest.TestCase):
                 }):
             quartus_jobs.auto_prune_best_effort()
 
-        self.assertFalse((returned / "src").exists())
-        self.assertTrue((returned / "package" / "manifest.toml").exists())
-        self.assertTrue((returned / "package" / "rom-map.json").exists())
-        self.assertEqual((returned / "package" / "core.rbf").read_bytes(), b"rbf")
-        self.assertTrue((current / "src").is_dir())
-        self.assertTrue((current / "job.json").exists())
-        self.assertTrue((current / "package" / "manifest.toml").exists())
+        self.assertFalse((old / "src").exists())
+        self.assertFalse((old / "result").exists())
+        self.assertTrue((old / "package" / "manifest.toml").exists())
+        self.assertTrue((old / "package" / "rom-map.json").exists())
+        self.assertEqual((old / "package" / "core.rbf").read_bytes(), b"rbf")
+        for run in (other, current):
+            self.assertTrue((run / "src" / "build" / "intermediate.qdb").exists())
+            self.assertTrue((run / "job.json").exists())
+            self.assertTrue((run / "package" / "manifest.toml").exists())
+            for name in evidence:
+                self.assertEqual((run / name).read_text(), name)
         self.assertEqual((current / "run.pid").read_text(), "finished\n")
         self.assertFalse(pro_slot.exists())
         self.assertFalse(lite_slot.exists())

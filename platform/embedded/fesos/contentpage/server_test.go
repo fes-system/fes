@@ -20,6 +20,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
+	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -641,5 +642,160 @@ func TestContentPageStartAndStopLifecycle(t *testing.T) {
 	r2.Body.Close()
 	if r2.StatusCode != http.StatusOK || !bytes.Equal(body2, contentpage.HTML) {
 		t.Fatalf(":8080 status=%d bodyLen=%d", r2.StatusCode, len(body2))
+	}
+}
+
+func TestMaintenanceEndpointsAndAuth(t *testing.T) {
+	ctx := context.Background()
+	srv, err := NewServer(ctx, Config{Storage: newFakeStorage(), FailureDelay: -1})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := &http.Client{Jar: newCookieJar()}
+
+	// Login helper.
+	pin := srv.ContentPageInfo().PIN
+	r := doContentReq(t, client, http.MethodPost, ts.URL+"/api/login", bytes.NewReader([]byte(`{"pin":"`+pin+`"}`)), map[string]string{
+		contentpage.Header: "1",
+		"Content-Type":     "application/json",
+	})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("login = %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	// Without Maintenance configured, /api/state omits maintenance and routes return 501.
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/state", nil, map[string]string{contentpage.Header: "1"})
+	var stRaw map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&stRaw)
+	r.Body.Close()
+	if _, exists := stRaw["maintenance"]; exists {
+		t.Fatalf("expected maintenance omitted when unconfigured, got %+v", stRaw["maintenance"])
+	}
+	for _, ep := range []struct{ method, path string }{
+		{http.MethodGet, "/api/maintenance/screenshot"},
+		{http.MethodGet, "/api/maintenance/dmesg"},
+		{http.MethodGet, "/api/maintenance/backup"},
+		{http.MethodPost, "/api/maintenance/restore"},
+	} {
+		r = doContentReq(t, client, ep.method, ts.URL+ep.path, bytes.NewReader([]byte("x")), map[string]string{contentpage.Header: "1"})
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotImplemented {
+			t.Fatalf("%s %s unconfigured = %d, want 501", ep.method, ep.path, r.StatusCode)
+		}
+	}
+
+	// Register Maintenance callbacks via late-binding SetMaintenance.
+	var gotDmesgLines int
+	var gotDryRun bool
+	var restoreErr error
+	srv.SetMaintenance(&Maintenance{
+		Screenshot: func(context.Context) ([]byte, error) {
+			return []byte("\x89PNG\r\n\x1a\nfake"), nil
+		},
+		Dmesg: func(lines int) string {
+			gotDmesgLines = lines
+			return "line1\nline2\n"
+		},
+		Backup: func(context.Context) ([]byte, string, error) {
+			return []byte("PK\x03\x04fake"), "fes-backup-20261226.zip", nil
+		},
+		Restore: func(_ context.Context, _ []byte, dryRun bool) (RestoreSummary, error) {
+			gotDryRun = dryRun
+			if restoreErr != nil {
+				return RestoreSummary{}, restoreErr
+			}
+			return RestoreSummary{
+				DryRun:     dryRun,
+				TotalBytes: 12,
+				Files:      []RestoreFileSummary{{Path: "FES/PREFS.JSON", Size: 12, SHA256: "abc"}},
+			}, nil
+		},
+	})
+
+	// Missing X-FES-Content -> 403; unauthenticated -> 401.
+	noHdr := &http.Client{Jar: newCookieJar()}
+	r = doContentReq(t, noHdr, http.MethodGet, ts.URL+"/api/maintenance/dmesg", nil, nil)
+	r.Body.Close()
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing header dmesg = %d, want 403", r.StatusCode)
+	}
+	r = doContentReq(t, noHdr, http.MethodGet, ts.URL+"/api/maintenance/dmesg", nil, map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated dmesg = %d, want 401", r.StatusCode)
+	}
+
+	// /api/state exposes all four capabilities.
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/state", nil, map[string]string{contentpage.Header: "1"})
+	var st struct {
+		Maintenance *maintenanceCaps `json:"maintenance"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&st)
+	r.Body.Close()
+	if st.Maintenance == nil || !st.Maintenance.Screenshot || !st.Maintenance.Dmesg || !st.Maintenance.Backup || !st.Maintenance.Restore {
+		t.Fatalf("unexpected state maintenance caps: %+v", st.Maintenance)
+	}
+
+	// Screenshot.
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/screenshot", nil, map[string]string{contentpage.Header: "1"})
+	shotBody, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/png" || r.Header.Get("X-Content-Type-Options") != "nosniff" || !bytes.HasPrefix(shotBody, []byte("\x89PNG")) {
+		t.Fatalf("screenshot status=%d ct=%q nosniff=%q", r.StatusCode, r.Header.Get("Content-Type"), r.Header.Get("X-Content-Type-Options"))
+	}
+
+	// Dmesg clamping and validation.
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/dmesg?lines=99999", nil, map[string]string{contentpage.Header: "1"})
+	dmesgBody, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || gotDmesgLines != maxDmesgLines || string(dmesgBody) != "line1\nline2\n" {
+		t.Fatalf("dmesg clamp status=%d lines=%d body=%q", r.StatusCode, gotDmesgLines, string(dmesgBody))
+	}
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/dmesg?lines=abc", nil, map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid dmesg lines = %d, want 400", r.StatusCode)
+	}
+
+	// Backup download.
+	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/backup", nil, map[string]string{contentpage.Header: "1"})
+	bkBody, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "application/zip" || !strings.Contains(r.Header.Get("Content-Disposition"), "fes-backup-20261226.zip") || !bytes.HasPrefix(bkBody, []byte("PK")) {
+		t.Fatalf("backup status=%d ct=%q cd=%q", r.StatusCode, r.Header.Get("Content-Type"), r.Header.Get("Content-Disposition"))
+	}
+
+	// Restore dry_run, live, empty body, invalid backup error, and oversized body.
+	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/maintenance/restore?dry_run=1", bytes.NewReader([]byte("PK")), map[string]string{contentpage.Header: "1"})
+	var rs RestoreSummary
+	_ = json.NewDecoder(r.Body).Decode(&rs)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || !gotDryRun || !rs.DryRun || len(rs.Files) != 1 {
+		t.Fatalf("restore dry_run status=%d gotDry=%t body=%+v", r.StatusCode, gotDryRun, rs)
+	}
+	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/maintenance/restore", bytes.NewReader([]byte("PK")), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || gotDryRun {
+		t.Fatalf("restore live status=%d gotDry=%t", r.StatusCode, gotDryRun)
+	}
+	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/maintenance/restore", nil, map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("restore empty = %d, want 400", r.StatusCode)
+	}
+	restoreErr = shell.ErrInvalidBackup
+	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/maintenance/restore", bytes.NewReader([]byte("bad")), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("restore invalid = %d, want 400", r.StatusCode)
+	}
+	restoreErr = nil
+	r = doContentReq(t, client, http.MethodPost, ts.URL+"/api/maintenance/restore", bytes.NewReader(make([]byte, shell.MaxBackupArchiveSize+1)), map[string]string{contentpage.Header: "1"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("restore oversized = %d, want 413", r.StatusCode)
 	}
 }
