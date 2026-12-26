@@ -2,7 +2,7 @@
 // Reduced Master System machine for the FES simple-computer Quartus bring-up.
 //
 // Package id is fes.sms (FogCast protocol.SystemSMS = "sms"). This is a Coleco
-// / SG-1000 sibling, not a second console stack: TV80, the bounded
+// / SG-1000 sibling, not a second console stack: fes_z80_nmos, the bounded
 // TMS9918-style VDP fallback, dual-port RAM wrappers and the mailbox blob are the
 // Coleco modules. The SMS first slice maps a 32 KiB fixed cartridge at
 // 0x0000-0x7fff (legacy blob 1.0 still 1-16 KiB), 8 KiB RAM at c000 mirrored
@@ -102,7 +102,7 @@ module sms_machine (
     reg        vdp_write_seen;
     wire       vdp_bus_ce = ce_cpu_n && (nWR || !vdp_write_seen);
 
-    // TV80 holds an OUT bus cycle across more than one negative CPU enable.
+    // The Z80 holds an OUT bus cycle across more than one negative CPU enable.
     // The VDP consumes a byte per strobe, so acknowledge a held write once.
     always @(posedge clk_sys) begin
         if (machine_reset || nIORQ || nWR)
@@ -156,26 +156,20 @@ module sms_machine (
         ce_vdp <= !ce_counter[3:0];
     end
 
-    T80pa cpu (
-        .RESET_n(~machine_reset),
-        .CLK(clk_sys),
-        .CEN_p(ce_cpu_p),
-        .CEN_n(ce_cpu_n),
-        .WAIT_n(1'b1),
-        .INT_n(vdp_irq_n),
-        .NMI_n(1'b1),
-        .BUSRQ_n(1'b1),
-        .M1_n(nM1),
-        .MREQ_n(nMREQ),
-        .IORQ_n(nIORQ),
-        .RD_n(nRD),
-        .WR_n(nWR),
-        .RFSH_n(nRFSH),
-        .HALT_n(nHALT),
-        .BUSAK_n(),
-        .A(cpu_addr),
-        .DO(cpu_dout),
-        .DI(cpu_din)
+    fes_z80_nmos cpu (
+        .reset(machine_reset), .clk(clk_sys),
+        .ce_p(ce_cpu_p), .ce_n(ce_cpu_n),
+        .wait_n(1'b1), .int_n(vdp_irq_n),
+        .nmi_n(1'b1), .busrq_n(1'b1),
+        .m1_n(nM1), .mreq_n(nMREQ), .iorq_n(nIORQ),
+        .rd_n(nRD), .wr_n(nWR), .rfsh_n(nRFSH),
+        .halt_n(nHALT), .busak_n(),
+        .a(cpu_addr), .dout(cpu_dout), .din(cpu_din),
+        .illegal(), .retired(), .retire_pc(),
+        .debug_pc(), .debug_sp(), .debug_af(), .debug_bc(),
+        .debug_de(), .debug_hl(), .debug_ix(), .debug_iy(),
+        .debug_ir(), .debug_iff(),
+        .cycle_present(), .cycle_kind(), .cycle_t()
     );
 
     sms_vdp vdp (

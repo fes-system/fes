@@ -65,7 +65,7 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 DE25-Nano rows (`platform = "de25_nano"`, `fcore/de25_nano/…`) repeat a
 subset of those cores: `fes.zx81`, `fes.spectrum`, `fes.c64`,
 `fes.atari-st`, `fes.pcxt-dos` and `fes.pc386`. `fes.pcp5` (v2) and the
-held-back Amiga models have a DE25 row only. The Amiga has no package yet, so
+held-back Amiga models have a DE25 row only. No Amiga package is published yet, so
 no catalog lists it.
 
 Absent from `official.toml` today:
@@ -124,8 +124,9 @@ What is still pending:
   run a reader, and publishing the first entries needs Deano's OK.
 - Kit software still stages the bundled set
   ([bundled firmware](bundled-firmware.md)): Amstrad Spectrum 48K, 128K
-  and +3 ROMs, EmuTOS 1.4, and the PC/XT FreeDOS boot disk. Those
-  objects stay until kits on every channel read the catalog's.
+  and +3 ROMs, EmuTOS 1.4, the PC/XT FreeDOS boot disk, and the free
+  `TimGM6mb.sf2` General MIDI SoundFont for `fes.pc386`. Those objects
+  stay until kits on every channel read the catalog's.
 - User-supplied in v1, and not bundled: ZX81, ZX80, TS1000 and TS1500
   ROMs, the 48 KiB Pentagon image, and the C64 36 KiB image.
 - FesOS has no catalog firmware store and keeps its bundled files

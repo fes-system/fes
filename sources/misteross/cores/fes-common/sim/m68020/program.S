@@ -29,6 +29,16 @@ handler:
     beq     2f
     move.l  %d0,14(%sp)
     clr.l   resume
+    move.w  18(%sp),%d0             | the PC of a long frame does not count: make it a short one
+    and.w   #0xF000,%d0
+    cmp.w   #0xB000,%d0
+    bne     2f
+    move.w  12(%sp),96(%sp)
+    move.l  14(%sp),98(%sp)
+    clr.w   102(%sp)
+    movem.l (%sp)+,%d0/%a0-%a1
+    lea     84(%sp),%sp
+    rte
 2:  tst.w   clear_t
     beq     3f
     and.w   #0x3FFF,12(%sp)
@@ -321,7 +331,8 @@ t30: move.l (%a0)+,%d0
 r30: framed 0xB008, t30
     want    l, BAD+4, frame+16
     want    w, 0x0145, frame+10
-    want    l, BAD+4, %a0
+    want    l, BAD+8, %a0
+    want    w, 0x1001, frame+54     | the version of the frame, and that the instruction goes on
     test    31                      | on a write
     lea     BAD+0x10,%a0
     move.w  #0x1234,(%a0)
@@ -331,15 +342,15 @@ r30: framed 0xB008, t30
     want    l, BAD+0x10, frame+16
     want    w, 0x0125, frame+10
     want    w, 0x1234, frame+26
-    test    59                      | on the second read of two: both registers go back
+    test    59                      | on the second read of two: both registers have moved
     move.l  #r59,resume
     lea     work+8,%a0
     lea     BAD+0x34,%a1
 t59: addx.l -(%a0),-(%a1)
 r59: framed 0xB008, t59
     want    l, BAD+0x30, frame+16
-    want    l, work+8, %a0
-    want    l, BAD+0x34, %a1
+    want    l, work+4, %a0
+    want    l, BAD+0x30, %a1
     test    60                      | on the second cycle of a read: its own address, two bytes left
     move.l  #r60,resume
 t60: move.l BAD-2,%d0
@@ -355,12 +366,13 @@ r60: framed 0xB008, t60
 t61: movem.l (0,%a0,%d3.l),%d3/%a0-%a1
 r61: framed 0xB008, t61
     want    l, BAD, frame+16
-    want    l, BAD-8, %a0
-    want    l, 0, %d3
+    want    l, 0x22222222, %a0
+    want    l, 0x11111111, %d3
     test    32                      | on a fetch
     move.l  #r32,resume
     jmp     BAD+0x20
 r32: framed 0xB008, BAD+0x20
+    want    l, BAD+0x20, frame+36   | the word that never came is stage B
     .macro  atend n, code           | \code, then a fetch that fails: its last register still arrives
     test    \n
     lea     work,%a1
@@ -400,6 +412,93 @@ r33: want   l, 1, count
     move.l  #handler,8
     clr.w   keep_df
     want    l, 0xCAFEBABE, fixed
+    test    65                      | reads that the handler does itself, one after the other
+    move.l  #giver,8
+    clr.l   gives
+    movem.l BAD+0x50,%d1-%d4
+    want    l, 1, %d1
+    want    l, 2, %d2
+    want    l, 3, %d3
+    want    l, 4, %d4
+    test    66                      | the last two bytes of a long word; the first two are there
+    move.w  #0x5678,BAD-2
+    clr.l   gives
+    move.l  BAD-2,%d1
+    want    l, 0x56780001, %d1
+    test    67                      | a pointer; then the second operand of CMPM
+    move.l  #work-1,gives
+    lea     BAD+0x60,%a0
+    move.l  #0xA5A5A5A5,work
+    move.l  ([%a0]),%d1
+    want    l, 0xA5A5A5A5, %d1
+    move.l  #6,gives
+    lea     work,%a1
+    move.l  #7,(%a1)
+    cmpm.l  (%a1)+,(%a0)+
+    bne     fail
+    want    l, BAD+0x64, %a0
+    want    l, work+4, %a1
+    test    68                      | relative to the PC
+    move.l  #0x70,gives
+    moveq   #1,%d1
+    add.l   (BAD+0x40,%pc,%d1.l*4),%d1
+    want    l, 0x72, %d1
+    test    69                      | locked instructions that the handler has done as a whole
+    move.l  #locker,8
+    moveq   #0,%d1
+    moveq   #5,%d2
+    cas.l   %d1,%d2,BAD+0x70
+    bne     fail
+    want    w, 0x01C5, frame+10
+    want    l, 9, %d1
+    tas     BAD+0x71
+    bne     fail
+    want    w, 0x01D5, frame+10
+    test    70                      | writes of one MOVEM that all fail: none is lost
+    move.l  #taker,8
+    lea     work,%a2
+    movem.l %d1-%d4,BAD+0x80
+    nop
+    want    l, 9, work
+    want    l, 5, work+4
+    want    l, 3, work+8
+    want    l, 4, work+12
+    test    71                      | the next instruction's read waits behind a write that fails
+    lea     work,%a2
+    lea     work+32,%a3
+    move.l  #0x31415926,(%a3)
+    move.l  %d3,BAD+0x90
+    move.l  (%a3)+,%d1
+    want    l, 0x31415926, %d1
+    want    l, work+36, %a3
+    want    l, 3, work
+    test    72                      | a frame of another version
+    move.l  #spoiler,8
+    move.l  #r72,resume
+    move.l  BAD,%d1
+r72: want   l, 1, count
+    want    w, 0x0038, frame+6
+    move.l  #handler,8
+
+    test    73                      | a short frame, format A, with a write to run again
+    move.l  #0x55AA1234,work+8
+    clr.w   -(%sp)
+    move.l  %sp,%a6
+    clr.l   -(%sp)
+    move.l  #0x89ABCDEF,-(%sp)      | the data
+    clr.l   -(%sp)
+    pea     work+8
+    clr.l   -(%sp)
+    move.l  #0x00000125,-(%sp)      | a word
+    move.w  #0xA008,-(%sp)
+    pea     r73
+    move.w  %sr,-(%sp)
+    rte
+    bra     fail
+r73:want    l, 0xCDEF1234, work+8
+    wantr   %sp, %a6
+    addq.l  #2,%sp
+    want    l, 0, count
 
     test    40                      | instruction cache: a stale word, then clears
     lea     patch,%a0
@@ -550,6 +649,26 @@ r33: want   l, 1, count
     move.w  #1,DONE
     bra     .
 
+giver:                              | gives a read one more each time
+    move.l  %d0,-(%sp)
+    addq.l  #1,gives
+    move.l  gives,48(%sp)
+    bclr    #0,14(%sp)
+    move.l  (%sp)+,%d0
+    rte
+locker:                             | does the whole instruction: a register and the flags
+    move.w  10(%sp),frame+10
+    moveq   #9,%d1
+    or.w    #4,(%sp)
+    bclr    #0,10(%sp)
+    rte
+taker:                              | takes a write
+    move.l  24(%sp),(%a2)+
+    bclr    #0,10(%sp)
+    rte
+spoiler:                            | the format error comes on top of this frame
+    move.w  #0xF000,54(%sp)
+    rte
 super:
     addq.l  #1,count
     or.w    #0x2700,(%sp)
@@ -578,5 +697,6 @@ count:  .skip 4
 resume: .skip 4
 frame_at: .skip 4
 fixed:  .skip 4
+gives:  .skip 4
 frame:  .skip 92
 work:   .skip 64

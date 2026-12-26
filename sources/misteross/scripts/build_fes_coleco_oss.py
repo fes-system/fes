@@ -105,11 +105,10 @@ RTL_SOURCES = (
     "cores/fes-common/rtl/coleco_vdp.sv",
     "cores/fes-common/rtl/coleco_video_720p.v",
     "cores/fes-coleco/rtl/coleco_machine.sv",
-    "cores/fes-common/rtl/t80pa.v",
-    "cores/fes-common/rtl/tv80/tv80_core.v",
-    "cores/fes-common/rtl/tv80/tv80_alu.v",
-    "cores/fes-common/rtl/tv80/tv80_mcode.v",
-    "cores/fes-common/rtl/tv80/tv80_reg.v",
+    "cores/fes-common/rtl/z80/fes_z80_alu.sv",
+    "cores/fes-common/rtl/z80/fes_z80_engine.sv",
+    "cores/fes-common/rtl/z80/fes_z80_bus.sv",
+    "cores/fes-common/rtl/z80/fes_z80_nmos.sv",
     "cores/fes-coleco/rtl/top.v",
 )
 PINNED_INPUTS = (
@@ -347,7 +346,7 @@ def build_commands(
     sources = " ".join(RTL_SOURCES)
     bios_define = " -DFES_COLECO_PRIVATE_BIOS=1" if private_bios else ""
     yosys_program = (
-        f"read_verilog -sv -DTV80_REFRESH=1 -DFES_COLECO_OSS=1{bios_define} -I cores/fes-common/generated {sources}; "
+        f"read_verilog -sv -DFES_COLECO_OSS=1{bios_define} -I cores/fes-common/generated {sources}; "
         f"chparam -set BUILD_ID 128'h{build_id} {TOP}; "
         f"synth_intel_alm -nolutram -nodsp -top {TOP}; "
         f"stat; write_json {OUTPUT_RELATIVE.as_posix()}/synth.json"

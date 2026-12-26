@@ -13,6 +13,7 @@ module lockstep (
     output logic        as_n, rw, halt_out,
     output logic [2:0]  fc,
     output logic        bad, insn,
+    output logic        fault,          // a bus or address error, or RTE from one
     output logic [15:0] ir
 );
     typedef struct packed {
@@ -45,6 +46,7 @@ module lockstep (
     always_ff @(posedge clk) begin
         bad  <= !init && !rst && (pins || state || (start && regs));
         insn <= clk_en_p && start;
+        fault <= old.flt || dut.flt || old.r.fmt == 4'hB;
         if (init) for (int i = 0; i < 18; i++) begin
             old.rf[i] <= seed * (2 * i + 3);
             dut.rf[i] <= seed * (2 * i + 3);
