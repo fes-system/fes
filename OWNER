@@ -1,5 +1,0 @@
-owner: antigravity / FES project / thread "Model 3 DE25 productization"
-purpose: PR 2 worktree for fes.fabric.de25-model3-loader, De25Model3Loader runtime, and FogCast launch wiring
-created: 2026-12-26
-expires: 2027-01-09
-keep: branch feat/de25-model3-loader
