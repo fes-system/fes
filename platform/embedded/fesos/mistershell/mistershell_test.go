@@ -56,7 +56,7 @@ type fakeShellIO struct {
 	fileCmds   [][]uint16
 	failChunk  int
 	chunkCount int
-	joyWord    uint32
+	joyWord    [2]uint32
 
 	activeTarget string
 	curCmd       []uint16
@@ -196,8 +196,8 @@ func (f *fakeShellIO) writeGpoLocked(value uint32) error {
 			if f.activeTarget == "user" {
 				cp := append([]uint16(nil), f.curCmd...)
 				f.userCmds = append(f.userCmds, cp)
-				if cp[0] == 0x02 && len(cp) >= 3 {
-					f.joyWord = uint32(cp[1]) | (uint32(cp[2]) << 16)
+				if (cp[0] == 0x02 || cp[0] == 0x03) && len(cp) == 3 {
+					f.joyWord[cp[0]-0x02] = uint32(cp[1]) | (uint32(cp[2]) << 16)
 				}
 			} else {
 				cp := append([]uint16(nil), f.curCmd...)
@@ -386,11 +386,24 @@ func TestDriverLifecycleMediaButtonsAndUart(t *testing.T) {
 		if err := drv.WaitVideoReady(context.Background()); err != nil {
 			t.Fatalf("WaitVideoReady: %v", err)
 		}
-		if err := drv.SetButtons(context.Background(), PadRight|PadA|PadStart); err != nil {
+		if err := drv.SetButtons(context.Background(), 0, PadRight|PadA|PadStart); err != nil {
 			t.Fatalf("SetButtons: %v", err)
 		}
-		if io.joyWord != (1<<0)|(1<<4)|(1<<7) {
-			t.Fatalf("joyWord=%#x want %#x", io.joyWord, (1<<0)|(1<<4)|(1<<7))
+		if err := drv.SetButtons(context.Background(), 1, PadLeft|PadB); err != nil {
+			t.Fatalf("SetButtons P2: %v", err)
+		}
+		want := [2]uint32{1<<0 | 1<<4 | 1<<7, 1<<1 | 1<<5}
+		if io.joyWord != want {
+			t.Fatalf("joyWord=%#x want %#x", io.joyWord, want)
+		}
+		before := len(io.userCmds)
+		for _, invalid := range []uint8{2, 255} {
+			if err := drv.SetButtons(context.Background(), invalid, PadB); !errors.Is(err, computer.ErrArgument) {
+				t.Fatalf("SetButtons port %d: %v", invalid, err)
+			}
+		}
+		if len(io.userCmds) != before {
+			t.Fatal("invalid port issued a UIO command")
 		}
 		rom := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a, 0xab}, 1025) // >4096 bytes and odd length
 		if err := drv.LoadMedia(context.Background(), rom); err != nil {

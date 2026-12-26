@@ -10,7 +10,7 @@ import (
 )
 
 // FES gamepad button bit positions mapped by fes.gamepad 1.0 onto the shell's
-// User I/O joystick command (0x02).
+// User I/O joystick commands (0x02 and 0x03).
 const (
 	PadUp     uint16 = 1 << 0
 	PadDown   uint16 = 1 << 1
@@ -172,7 +172,7 @@ func firstFileEntry(config string, hideMask uint32, extension string) (FileEntry
 	return FileEntry{}, false
 }
 
-// JoystickMap maps FES gamepad bits onto upstream MiSTer joystick 0 bits using
+// JoystickMap maps FES gamepad bits onto upstream MiSTer joystick bits using
 // the configuration string's jn,/J1,/J, definitions.
 func JoystickMap(config string) []JoystickEntry {
 	entries := []JoystickEntry{
