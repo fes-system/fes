@@ -93,6 +93,9 @@ struct Request {
 	std::uint8_t controller_port = 0;
 	std::uint16_t controller_buttons = 0;
 	std::uint16_t controller_keypad = 0;
+	// set_controller's optional axes: a snapshot with sticks (fes.gamepad.analog).
+	bool controller_analog = false;
+	ControllerAxes controller_axes{};
 	std::string media_path;
 	std::string expected_package_id;
 	std::uint64_t expected_generation = 0;

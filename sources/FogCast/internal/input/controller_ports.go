@@ -23,6 +23,9 @@ type ControllerBinding struct {
 	Keypad     bool
 	// Shoulders: the core's pads also have X, Y, L and R.
 	Shoulders bool
+	// Analog: the core declares fes.gamepad.analog. Its pads also have L2, R2,
+	// L3, R3 and both sticks, and the left stick no longer presses the D-pad.
+	Analog bool
 }
 
 // CoreObservation is what mister-agent can learn from the runtime without a
@@ -50,9 +53,14 @@ type CoreObservation struct {
 
 type ControllerPoster func(context.Context, string, uint64, uint8, uint16, uint16) error
 
+// AnalogControllerPoster posts a snapshot with sticks for an Analog binding:
+// sixteen buttons and the axes left X, left Y, right X, right Y.
+type AnalogControllerPoster func(context.Context, string, uint64, uint8, uint16, [4]int16) error
+
 type portLevel struct {
 	buttons uint16
 	keypad  uint16
+	axes    [4]int16
 	known   bool
 }
 
@@ -62,6 +70,7 @@ type controllerPortsSink struct {
 	publish     sync.Cond
 	fallback    bridge.Sink
 	poster      ControllerPoster
+	analog      AnalogControllerPoster
 	binding     *ControllerBinding
 	sources     [sourceCount]remoteinput.State
 	localClaim  [controllerPortCount]bool
@@ -130,7 +139,7 @@ func (s *controllerPortsSink) bind(binding *ControllerBinding) error {
 }
 
 func sameBinding(left, right *ControllerBinding) bool {
-	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad && left.Shoulders == right.Shoulders
+	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad && left.Shoulders == right.Shoulders && left.Analog == right.Analog
 }
 
 func (s *controllerPortsSink) setObservation(obs CoreObservation) {

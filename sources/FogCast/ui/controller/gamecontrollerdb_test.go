@@ -107,6 +107,55 @@ func TestDualSenseFaceButtonsFollowDB(t *testing.T) {
 	}
 }
 
+// A pad's triggers, stick clicks and second stick are read for a core that
+// takes them (fes.gamepad.analog): the DB binds a DualSense's triggers to
+// axes, pressed past half way.
+func TestDualSenseTriggersAndSecondStickFollowDB(t *testing.T) {
+	ranges := map[uint16]Range{16: {Min: -1, Max: 1}, 17: {Min: -1, Max: 1}}
+	for code := uint16(0); code <= 5; code++ {
+		ranges[code] = Range{Min: 0, Max: 255}
+	}
+	m := NewMapper(Device{Name: "Sony Interactive Entertainment DualSense Wireless Controller", Bus: 3,
+		Vendor: 0x054c, Product: 0x0ce6, Version: 0x8111,
+		Keys: bits(96, append([]int{304, 305, 307, 308}, codeRange(310, 318)...)...),
+		Abs:  bits(8, 0, 1, 2, 3, 4, 5, 16, 17), Axes: ranges})
+	if got := mapButton(t, m, 317); got != remoteinput.ButtonL3 {
+		t.Fatalf("left stick click = %v", got)
+	}
+	if got := mapButton(t, m, 318); got != remoteinput.ButtonR3 {
+		t.Fatalf("right stick click = %v", got)
+	}
+	if e, ok := m.Map(3, 3, 255); !ok || e.Code != remoteinput.AxisRightX || e.Value != 32767 {
+		t.Fatalf("right stick right: %+v %v", e, ok)
+	}
+	if e, ok := m.Map(3, 4, 0); !ok || e.Code != remoteinput.AxisRightY || e.Value != -32768 {
+		t.Fatalf("right stick up: %+v %v", e, ok)
+	}
+	if events := m.Events(3, 2, 100); len(events) != 0 {
+		t.Fatalf("left trigger under half way: %+v", events)
+	}
+	events := m.Events(3, 2, 200)
+	if len(events) != 1 || events[0].Code != remoteinput.ButtonL2 || events[0].Action != remoteinput.ActionPress {
+		t.Fatalf("left trigger: %+v", events)
+	}
+	events = m.Events(3, 5, 255)
+	if len(events) != 1 || events[0].Code != remoteinput.ButtonR2 || events[0].Action != remoteinput.ActionPress {
+		t.Fatalf("right trigger: %+v", events)
+	}
+	events = m.Events(3, 2, 0)
+	if len(events) != 1 || events[0].Code != remoteinput.ButtonL2 || events[0].Action != remoteinput.ActionRelease {
+		t.Fatalf("left trigger let go: %+v", events)
+	}
+	// A pad the DB does not list: the Linux gamepad codes.
+	plain := NewMapper(Device{Axes: map[uint16]Range{3: {Min: -32768, Max: 32767}}})
+	if got := mapButton(t, plain, 312); got != remoteinput.ButtonL2 {
+		t.Fatalf("fallback BTN_TL2 = %v", got)
+	}
+	if e, ok := plain.Map(3, 3, -32768); !ok || e.Code != remoteinput.AxisRightX || e.Value != -32768 {
+		t.Fatalf("fallback ABS_RX: %+v %v", e, ok)
+	}
+}
+
 // The early xpad Xbox 360 entry reports its hat upside down and mirrored.
 func TestDBInvertedHat(t *testing.T) {
 	m := NewMapper(Device{Bus: 3, Vendor: 0x045e, Product: 0x028e, Version: 0x0001,

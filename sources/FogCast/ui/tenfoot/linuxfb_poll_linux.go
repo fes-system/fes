@@ -240,6 +240,7 @@ devices:
 					}
 				} else if typ == 3 {
 					if in.mapper != nil {
+						in.sticksMoved = true
 						if ins.padEvents(app, in, in.mapper.Events(typ, code, value), now) {
 							return true, nil
 						}
@@ -260,14 +261,106 @@ devices:
 		if !ins.menuSuppressed {
 			ins.dropMenuEdges(app)
 			ins.menuSuppressed = true
+			// A stick already pushed when play begins is the machine's now.
+			for _, in := range ins.devices {
+				if in != nil {
+					in.sticksMoved = true
+				}
+			}
 		}
+		ins.sendSticks(app, now)
 		return false, nil
 	}
 	if ins.menuSuppressed {
 		ins.dropMenuEdges(app)
 		ins.menuSuppressed = false
 	}
+	ins.restSticks(app, now)
 	return ins.applyButtons(app, now), nil
+}
+
+// sendSticks tells a machine that takes sticks where each pad's sticks are
+// now, once for all the pad reported since the last call. The pad's own dead
+// zone handling is for menus and D-pad cores; the machine gets the whole
+// travel outside a small rest zone.
+func (ins *nativeInputs) sendSticks(app *App, now time.Time) {
+	asked, takes := false, false
+	for _, in := range ins.devices {
+		if in == nil || !in.sticksMoved {
+			continue
+		}
+		in.sticksMoved = false
+		if !asked {
+			asked, takes = true, app.sessionTakesSticks()
+		}
+		if !takes || in.mapper == nil || in.player == noLocalPlayer {
+			continue
+		}
+		stick, _ := in.mapper.Sticks()
+		var at [4]int32
+		at[0], at[1] = stickTravel(stick[0], stick[1])
+		at[2], at[3] = stickTravel(stick[2], stick[3])
+		for i, code := range stickAxes {
+			if at[i] == in.stickSent[i] {
+				continue
+			}
+			in.stickSent[i] = at[i]
+			e := remoteinput.Event{Player: uint8(in.player), Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis,
+				Code: code, Action: remoteinput.ActionAbsolute, Value: at[i]}
+			if in.padHeld == nil {
+				in.padHeld = make(map[padKey]remoteinput.Event)
+			}
+			if at[i] != 0 {
+				in.padHeld[padKey{e.Player, code}] = e
+			} else {
+				delete(in.padHeld, padKey{e.Player, code})
+			}
+			if app.HandleLocalPad(e, now) && at[i] != 0 {
+				app.NoteInput(InputGamepad, in.fd)
+			}
+		}
+	}
+}
+
+// restSticks brings every stick the machine heard pushed back to rest once
+// the launcher has the pad, as a hand leaving the stick would. A stick still
+// pushed when play returns is sent again then.
+func (ins *nativeInputs) restSticks(app *App, now time.Time) {
+	var rest []remoteinput.Event
+	for _, in := range ins.devices {
+		if in == nil || in.stickSent == [4]int32{} {
+			continue
+		}
+		for i, code := range stickAxes {
+			if in.stickSent[i] == 0 {
+				continue
+			}
+			key := padKey{uint8(in.player), code}
+			delete(in.padHeld, key)
+			if in.player != noLocalPlayer {
+				rest = append(rest, remoteinput.Event{Player: key.player, Device: remoteinput.DeviceGamepad,
+					Kind: remoteinput.KindAxis, Code: code, Action: remoteinput.ActionAbsolute})
+			}
+		}
+		in.stickSent = [4]int32{}
+	}
+	if len(rest) == 0 {
+		return
+	}
+	app.mu.Lock()
+	for _, e := range rest {
+		key := padKey{e.Player, e.Code}
+		delete(app.playPadHeld, key)
+		delete(app.playPadSuppressed, key)
+	}
+	feed := app.localFeed
+	forward := localPadForwardLocked(app)
+	app.mu.Unlock()
+	if forward && feed != nil {
+		for _, e := range rest {
+			_ = feed.Send(e, now)
+		}
+	}
 }
 
 // syncLearner starts reading a pad's raw controls once Settings ›
@@ -514,6 +607,9 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		e = in.remap.Apply(e)
 	}
 	if in.player == noLocalPlayer {
+		if remoteinput.SticksOnly(e) {
+			return
+		}
 		// Both controller ports belong to other pads. This pad never reaches
 		// a machine. It presses menu controls only where a pad with a port
 		// would, and its releases always clear them. Keypad Select follows the
@@ -530,6 +626,11 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		return
 	}
 	e.Player = uint8(in.player)
+	if remoteinput.SticksOnly(e) && !app.sessionTakesSticks() {
+		// A trigger or a stick click: no menu reads it, and a machine that
+		// takes no sticks would refuse it.
+		return
+	}
 	key := padKey{e.Player, e.Code}
 	if value != 0 {
 		shared := in.holding(key)
@@ -561,6 +662,10 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		if value != 0 {
 			app.NoteInput(InputGamepad, in.fd)
 		}
+		return
+	}
+	if remoteinput.SticksOnly(e) {
+		// The launcher has the pad over a machine that takes these.
 		return
 	}
 	if in.handleMenuSettingsChord(app, e, value != 0) {
@@ -632,8 +737,23 @@ func (in *nativeInput) hat(app *App, code uint16, value int32, now time.Time) {
 }
 
 func (in *nativeInput) axis(app *App, code remoteinput.Code, value int32, now time.Time) {
+	right := code == remoteinput.AxisRightX || code == remoteinput.AxisRightY
 	if app.coreOwnsPadInput() {
-		in.localAxis(app, code, value, now)
+		if in.mapper != nil && in.player != noLocalPlayer && app.sessionTakesSticks() {
+			// The machine takes the stick as a stick (sendSticks), so only
+			// the pad's D-pad hat presses its D-pad.
+			_, hat := in.mapper.Sticks()
+			in.localHat(app, 16, hat[0], now)
+			in.localHat(app, 17, hat[1], now)
+			return
+		}
+		if !right {
+			in.localAxis(app, code, value, now)
+		}
+		return
+	}
+	if right {
+		// No menu reads the second stick.
 		return
 	}
 	if in.axes == nil {

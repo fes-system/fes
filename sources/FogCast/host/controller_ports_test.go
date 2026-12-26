@@ -67,4 +67,19 @@ func TestControllerPlayerAdmissionBeforeStateMutation(t *testing.T) {
 	if err := r.sendEventModeLocked(context.Background(), e, time.Time{}, true); err != ErrRemoteInputInvalid {
 		t.Fatalf("missing keypad capability: %v", err)
 	}
+	// A trigger, a stick click and the second stick need a core that takes
+	// a pad with its sticks. The left stick does not.
+	for _, e := range []remoteinput.Event{
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonL2},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonR3},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisRightY, Value: 9000},
+	} {
+		if err := r.sendEventModeLocked(context.Background(), e, time.Time{}, true); err != ErrRemoteInputInvalid {
+			t.Fatalf("%+v without sticks: %v", e, err)
+		}
+		snapshot := r.inputState.SnapshotForPlayer(0)
+		if len(snapshot.Pressed) != 0 || len(snapshot.Axes) != 0 {
+			t.Fatalf("rejected event retained: %+v", snapshot)
+		}
+	}
 }

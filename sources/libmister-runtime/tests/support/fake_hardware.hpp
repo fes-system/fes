@@ -254,8 +254,20 @@ public:
 		if (on_controller) on_controller();
 		return controller_result;
 	}
+	mister::Error SetAnalogController(std::uint8_t port, std::uint16_t buttons,
+		const mister::ControllerAxes& axes) override
+	{
+		++controller_calls;
+		controller_snapshot = {port, buttons, 0};
+		controller_axes = axes;
+		controller_analog = true;
+		if (on_controller) on_controller();
+		return controller_result;
+	}
 	int controller_calls = 0;
 	std::vector<std::uint16_t> controller_snapshot;
+	bool controller_analog = false;
+	mister::ControllerAxes controller_axes{};
 	std::function<void()> on_controller;
 	mister::Error controller_result;
 	mister::Error SetKeyboardHid(const mister::KeyboardHidRows& rows) override

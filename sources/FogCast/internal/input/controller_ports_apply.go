@@ -400,11 +400,13 @@ func (s *controllerPortsSink) applyPortsLocked(ctx context.Context, source input
 
 func validControllerEvent(e remoteinput.Event, binding *ControllerBinding) bool {
 	if e.Kind == remoteinput.KindAxis {
-		return e.Action == remoteinput.ActionAbsolute && (e.Code == remoteinput.AxisLeftX || e.Code == remoteinput.AxisLeftY) && e.Value >= -32768 && e.Value <= 32767
+		return e.Action == remoteinput.ActionAbsolute && e.Value >= -32768 && e.Value <= 32767 &&
+			(e.Code == remoteinput.AxisLeftX || e.Code == remoteinput.AxisLeftY ||
+				(binding.Analog && (e.Code == remoteinput.AxisRightX || e.Code == remoteinput.AxisRightY)))
 	}
 	return e.Kind == remoteinput.KindButton && (e.Action == remoteinput.ActionPress || e.Action == remoteinput.ActionRelease) && e.Value == 0 &&
 		((e.Code >= remoteinput.ButtonDPadUp && e.Code <= remoteinput.ButtonSelect) || (binding.Keypad && e.Code >= remoteinput.Keypad0 && e.Code <= remoteinput.KeypadHash) ||
-			(binding.Shoulders && shoulderBit(e.Code) != 0))
+			(binding.Shoulders && shoulderBit(e.Code) != 0) || (binding.Analog && triggerBit(e.Code) != 0))
 }
 
 // Keypad-port cores (Coleco) have no Start or Select on the original
@@ -430,6 +432,40 @@ func shoulderBit(code remoteinput.Code) uint16 {
 		return 1 << 11
 	}
 	return 0
+}
+
+// triggerBit is the snapshot bit of the four buttons only a pad with sticks
+// has (fes.gamepad.analog), or zero.
+func triggerBit(code remoteinput.Code) uint16 {
+	switch code {
+	case remoteinput.ButtonL2:
+		return 1 << 12
+	case remoteinput.ButtonR2:
+		return 1 << 13
+	case remoteinput.ButtonL3:
+		return 1 << 14
+	case remoteinput.ButtonR3:
+		return 1 << 15
+	}
+	return 0
+}
+
+// analogSnapshot is a snapshot with sticks: the buttons as they are held, the
+// left stick as a stick and not as the D-pad, and both sticks' axes. The
+// runtime takes -32767..32767.
+func analogSnapshot(snapshot remoteinput.Snapshot) (buttons uint16, axes [4]int16) {
+	resting := remoteinput.Snapshot{Pressed: snapshot.Pressed}
+	buttons, _ = controllerSnapshot(resting, false)
+	for _, code := range snapshot.Pressed {
+		buttons |= triggerBit(code)
+	}
+	for i, code := range stickAxes {
+		axes[i] = snapshot.Axes[code]
+		if axes[i] == -32768 {
+			axes[i] = -32767
+		}
+	}
+	return
 }
 
 func controllerSnapshot(snapshot remoteinput.Snapshot, keypadPorts bool) (buttons, keypad uint16) {
@@ -505,11 +541,21 @@ func (s *controllerPortsSink) publishPortLocked(ctx context.Context, port uint8,
 		if s.binding == nil || s.poster == nil {
 			return errors.New("controller binding is inactive")
 		}
-		buttons, keypad := controllerSnapshot(s.mergedSnapshotLocked(port), s.binding.Keypad)
-		unchanged := s.level[port].known && s.level[port].buttons == buttons && s.level[port].keypad == keypad
-		if !force && (unchanged || (!s.level[port].known && buttons == 0 && keypad == 0)) {
+		merged := s.mergedSnapshotLocked(port)
+		buttons, keypad := controllerSnapshot(merged, s.binding.Keypad)
+		var axes [4]int16
+		// A core that takes sticks gets them with every snapshot; any other
+		// core gets the left stick as its D-pad, as before.
+		analog := s.binding.Analog && s.analog != nil
+		if analog {
+			buttons, axes = analogSnapshot(merged)
+			keypad = 0
+		}
+		rest := buttons == 0 && keypad == 0 && axes == [4]int16{}
+		unchanged := s.level[port].known && s.level[port].buttons == buttons && s.level[port].keypad == keypad && s.level[port].axes == axes
+		if !force && (unchanged || (!s.level[port].known && rest)) {
 			s.level[port].known = true
-			s.dirty[port] = buttons != 0 || keypad != 0
+			s.dirty[port] = !rest
 			return nil
 		}
 		binding := *s.binding
@@ -518,10 +564,15 @@ func (s *controllerPortsSink) publishPortLocked(ctx context.Context, port uint8,
 		s.inflight[port]++
 		// A failed request can have applied: release must still attempt zero.
 		s.dirty[port] = true
-		poster := s.poster
+		poster, analogPoster := s.poster, s.analog
 		s.mu.Unlock()
 
-		err := poster(ctx, binding.PackageID, binding.Generation, port, buttons, keypad)
+		var err error
+		if analog {
+			err = analogPoster(ctx, binding.PackageID, binding.Generation, port, buttons, axes)
+		} else {
+			err = poster(ctx, binding.PackageID, binding.Generation, port, buttons, keypad)
+		}
 
 		s.mu.Lock()
 		s.inflight[port]--
@@ -537,8 +588,8 @@ func (s *controllerPortsSink) publishPortLocked(ctx context.Context, port uint8,
 			return nil
 		}
 		if seq == s.publishSeq[port] {
-			s.level[port] = portLevel{buttons: buttons, keypad: keypad, known: true}
-			s.dirty[port] = buttons != 0 || keypad != 0
+			s.level[port] = portLevel{buttons: buttons, keypad: keypad, axes: axes, known: true}
+			s.dirty[port] = !rest
 			return nil
 		}
 		// This post is stale. If it was the last in flight for this port, the

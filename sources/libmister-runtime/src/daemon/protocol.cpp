@@ -256,23 +256,37 @@ Error ParseSetController(const json::Value& root, Request* parsed)
 {
 	Error error;
 	const char* const fields[] = {"protocol", "operation", "package_id",
-		"expected_generation", "port", "buttons", "keypad"};
-	if (!HasOnly(root, fields, 7, &error)) return error;
+		"expected_generation", "port", "buttons", "keypad", "axes"};
+	if (!HasOnly(root, fields, 8, &error)) return error;
 	const std::string* package = nullptr;
 	if (!StringMember(root, "package_id", &package, &error)) return error;
 	const auto* generation = Find(root, "expected_generation");
 	const auto* port = Find(root, "port");
 	const auto* buttons = Find(root, "buttons");
 	const auto* keypad = Find(root, "keypad");
+	// axes makes it a snapshot with sticks: four values, buttons up to bit 15.
+	const auto* axes = Find(root, "axes");
 	using namespace native::generated;
 	if (!PackageID(*package) || !generation || generation->type != json::Type::integer ||
 		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
 		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
 		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
-		buttons->integer_value > kControllerButtonMask ||
+		buttons->integer_value > (axes ? kControllerAnalogButtonMask : kControllerButtonMask) ||
 		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
-		keypad->integer_value > FesApplicationControllerKeypadMask)
+		keypad->integer_value > (axes ? 0 : FesApplicationControllerKeypadMask))
 		return Invalid("invalid controller snapshot");
+	if (axes) {
+		if (axes->type != json::Type::array || axes->array.size() != kControllerAxisCount)
+			return Invalid("invalid controller snapshot");
+		for (std::size_t axis = 0; axis < kControllerAxisCount; ++axis) {
+			const auto& value = axes->array[axis];
+			if (value.type != json::Type::integer || value.integer_value < -kControllerAxisMaximum ||
+				value.integer_value > kControllerAxisMaximum)
+				return Invalid("invalid controller snapshot");
+			parsed->controller_axes[axis] = static_cast<std::int16_t>(value.integer_value);
+		}
+		parsed->controller_analog = true;
+	}
 	parsed->operation = Operation::set_controller;
 	parsed->package_id = *package;
 	parsed->expected_generation = static_cast<std::uint64_t>(generation->integer_value);

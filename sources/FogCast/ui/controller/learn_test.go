@@ -134,7 +134,7 @@ func TestLearnedDirectionsOnButtons(t *testing.T) {
 }
 
 func TestLearnedMappingRejectsUnknownControls(t *testing.T) {
-	for _, mapping := range []string{"", "turbo:b0", "a", "rightx:a3"} {
+	for _, mapping := range []string{"", "turbo:b0", "a", "touchpad:b9"} {
 		if _, err := NewLearnedMapper(learnPad(), mapping); err == nil {
 			t.Errorf("%q compiled", mapping)
 		}

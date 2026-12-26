@@ -99,6 +99,23 @@ their worker and wire commands unchanged, except a MiSTer port: behind
 Bits 8 to 11 are X, Y, L and R, and the shell driver sends ports 0 and 1 to the
 core as its joysticks 0 and 1. Opposite directions held together are dropped.
 
+A MiSTer port that declares `fes.gamepad.analog` 1.0 (required) also takes
+the pad's sticks. The request then carries one more field:
+
+```json
+{"protocol":2,"operation":"set_controller","package_id":"<64 lowercase hex>","expected_generation":1,"port":0,"buttons":4112,"keypad":0,"axes":[-32767,0,0,12000]}
+```
+
+`axes` is the left stick across and down, then the right stick across and
+down, each from -32767 to 32767 with right and down positive. With `axes`,
+`buttons` may hold four more bits (12 to 15: L2, R2, L3 and R3) and `keypad`
+is zero. A request with `axes` for any other package is
+`unsupported_interface` and reaches no hardware; one without `axes` is the
+twelve-button snapshot as before and rests both sticks. The shell driver sends
+the left stick as user I/O 0x1a and the right as 0x3d, each as signed bytes
+and only when it has changed. While the launcher has the display, a snapshot
+that holds anything is dropped as for the buttons.
+
 ## HPS DDR
 
 `fes.memory.hps-ddr` 1.0 is required when present and has no GP opcode. The

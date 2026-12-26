@@ -3901,7 +3901,10 @@ product, version and name CRC, and reads it through the matching embedded SDL
 GameControllerDB Linux entry. If the DB does not list the pad, it uses the
 Linux gamepad-API codes plus a generic `BTN_TRIGGER`-range layout. Left stick
 and D-pad share `left-x`/`left-y`, and a held D-pad hat or D-pad axis owns
-that axis until it returns to centre. Logical codes are then remapped with the
+that axis until it returns to centre. The mapper also reads the triggers
+(`l2`, `r2`), the stick clicks (`l3`, `r3`) and the right stick (`right-x`,
+`right-y`); only a core that takes a pad with its sticks gets them, and no
+menu reads them. Logical codes are then remapped with the
 profile `tenfoot.json` saves under the pad's GUID (`ui/inputmap`).
 
 See [kit launcher](kit-launcher.md) and [host connection contract](launcher-host.md)
@@ -4809,6 +4812,14 @@ it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
 bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
 MiSTer port only; keypad bits are 0–9, `*`, `#`.
+For a MiSTer port whose active interfaces include `fes.gamepad.analog` 1.0 the
+snapshot also carries `axes` (left X, left Y, right X, right Y) and the bits
+L2, R2, L3 and R3 (codes 113 to 116; the right stick is axes 202 and 203), and
+the left stick is no longer folded into the direction bits. For every other
+core the agent refuses those codes, so the host API and Tenfoot do not send
+them: Tenfoot keeps pressing the D-pad from the left stick, and sends a
+machine that takes sticks each stick's whole travel outside a small rest zone
+(`stickTravel`), at most once a pad per input poll.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.

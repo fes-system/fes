@@ -517,6 +517,7 @@ func (s *sessionCoordinator) attachInputForStatus(ctx context.Context, status pr
 		err = attacher.AttachInput(ctx, host.RemoteInputAttachment{
 			Core: core, Keyboard: corePackageHasKeyboard(status), Ports: ports, Keypad: keypad,
 			Mouse: protocol.MouseRelativeCapable(status.CorePackage), Matrix: s.declaredMatrix(ctx, status),
+			Sticks: protocol.GamepadAnalog(status.CorePackage),
 		})
 	} else if attacher, ok := s.remoteInput.(interface {
 		AttachWithControllerPorts(context.Context, string, bool, bool, bool) error

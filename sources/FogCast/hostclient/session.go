@@ -57,6 +57,12 @@ func (i SessionCoreInterface) IsKeyboardHID() bool {
 	return (i.ID == "fes.keyboard.hid" || i.ID == "fes.keyboard.events") && i.Major == 1 && i.Minor == 0
 }
 
+// IsGamepadAnalog reports the exact fes.gamepad.analog 1.0 interface: the core
+// takes a pad's sticks as sticks, with L2, R2, L3 and R3.
+func (i SessionCoreInterface) IsGamepadAnalog() bool {
+	return i.ID == protocol.GamepadAnalogInterfaceID && i.Major == 1 && i.Minor == 0
+}
+
 // SessionCoreABI is the versioned ABI object on a session core_package.
 type SessionCoreABI struct {
 	ID    string `json:"id"`

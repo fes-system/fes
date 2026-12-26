@@ -2142,6 +2142,10 @@ void TestApplicationSessionDisplayReleasesControllers()
  assert(hardware.SetSessionDisplay(true,false).ok()&&hardware.menu_display().available);
  script.Reply();auto writes=mmio.writes.size();
  assert(hardware.SetController(0,0x20,0).ok()&&mmio.writes.size()>writes);
+ // Only a MiSTer port that declares fes.gamepad.analog takes a pad's sticks.
+ writes=mmio.writes.size();
+ assert(hardware.SetAnalogController(0,0x1000,mister::ControllerAxes{100,0,0,0}).code==
+  mister::ErrorCode::unsupported_interface&&mmio.writes.size()==writes);
  // Focus releases both ports, then pressed buttons go nowhere.
  script.Reply();script.Reply();writes=mmio.writes.size();
  assert(hardware.SetSessionDisplay(true,true).ok()&&hardware.menu_display().launcher_focus);
@@ -2154,6 +2158,7 @@ void TestApplicationSessionDisplayReleasesControllers()
    ((released[port]>>16)&255)==port&&(released[port]&65535)==0);
  writes=mmio.writes.size();
  assert(hardware.SetController(1,0x20,0).ok()&&mmio.writes.size()==writes);
+ assert(hardware.SetAnalogController(1,0,mister::ControllerAxes{0,-100,0,0}).ok()&&mmio.writes.size()==writes);
  // Returning focus is local; the machine's controllers work again.
  assert(hardware.SetSessionDisplay(true,false).ok()&&mmio.writes.size()==writes);
  script.Reply();assert(hardware.SetController(1,0x20,0).ok()&&mmio.writes.size()>writes);
@@ -8353,6 +8358,13 @@ static void TestMisterShellContractTakesTheFilePair()
  auto optional_turn=turned;optional_turn.interfaces.back().required=false;
  auto newer_turn=turned;newer_turn.interfaces.back().minor=1;
  for(const auto& bad:{optional_turn,newer_turn})
+  assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ // A core that takes a pad's sticks declares fes.gamepad.analog 1.0, required.
+ auto sticks=cap_files;sticks.interfaces.push_back({"fes.gamepad.analog",1,0,true});
+ assert(CheckDe25MisterShellContract(sticks).ok());
+ auto optional_sticks=sticks;optional_sticks.interfaces.back().required=false;
+ auto newer_sticks=sticks;newer_sticks.interfaces.back().minor=1;
+ for(const auto& bad:{optional_sticks,newer_sticks})
   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
  for(auto keyed:{shell,files,cap,cap_files,turned}) {
   keyed.interfaces.push_back({"fes.keyboard.hid",1,0,true});

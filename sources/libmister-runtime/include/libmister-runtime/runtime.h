@@ -666,6 +666,13 @@ struct Status {
 // The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
 // Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
 constexpr std::uint16_t kControllerButtonMask = 0xfff;
+// fes.gamepad.analog 1.0: a snapshot with sticks. It adds L2, R2, L3 and R3
+// from bit 12 and four axes: left X, left Y, right X, right Y, each from
+// -kControllerAxisMaximum to kControllerAxisMaximum, right and down positive.
+constexpr std::uint16_t kControllerAnalogButtonMask = 0xffff;
+constexpr std::size_t kControllerAxisCount = 4;
+constexpr std::int16_t kControllerAxisMaximum = 32767;
+using ControllerAxes = std::array<std::int16_t, kControllerAxisCount>;
 
 struct InputRecipe {
 	std::uint8_t player_count = 0;
@@ -1031,6 +1038,11 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "controller ports are unavailable", "input"};
 	}
+	// A snapshot with sticks, for a core that declares fes.gamepad.analog.
+	virtual Error SetAnalogController(std::uint8_t, std::uint16_t, const ControllerAxes&)
+	{
+		return {ErrorCode::unsupported_interface, "analog controller ports are unavailable", "input"};
+	}
 	virtual Error SetComputerKeyboard(std::uint64_t)
 	{
 		return {ErrorCode::unsupported_interface,
@@ -1295,6 +1307,9 @@ public:
 		std::uint64_t matrix);
 	Error SetController(const std::string& package_id, std::uint64_t generation,
 		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad);
+	// The same with sticks (fes.gamepad.analog): buttons may hold bits 12-15.
+	Error SetController(const std::string& package_id, std::uint64_t generation,
+		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes& axes);
 	// Launch-time hold-reset primary bind (optional package/generation when unbound).
 	Error LoadComputerMedia(const std::string& path);
 	Error LoadComputerMedia(const std::string& path, const std::string& expected_package_id,

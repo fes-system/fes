@@ -204,6 +204,19 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 				return nativeRuntime.SetController(ctx, misterruntime.ControllerRequest{PackageID: packageID, Generation: generation, Port: port, Buttons: buttons, Keypad: keypad})
 			})
 		}
+		if analog, ok := controller.(interface {
+			SetAnalogControllerPoster(input.AnalogControllerPoster)
+		}); ok {
+			analog.SetAnalogControllerPoster(func(ctx context.Context, packageID string, generation uint64, port uint8, buttons uint16, axes [4]int16) error {
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				// The same bound as a snapshot without sticks.
+				ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				return nativeRuntime.SetController(ctx, misterruntime.ControllerRequest{PackageID: packageID, Generation: generation, Port: port, Buttons: buttons, Axes: &axes})
+			})
+		}
 		if mouse, ok := controller.(interface{ SetMousePoster(input.MousePoster) }); ok {
 			mouse.SetMousePoster(func(ctx context.Context, packageID string, generation uint64, dx, dy int16, buttons uint8) error {
 				if ctx == nil {
@@ -284,7 +297,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 	if err != nil {
 		return input.CoreObservation{}, err
 	}
-	var ports, shell, keypad, keyboard, keyboardHID, mouse bool
+	var ports, shell, analog, keypad, keyboard, keyboardHID, mouse bool
 	for _, contract := range status.Capabilities.ActiveInterfaces {
 		if contract.Major != 1 || contract.Minor != 0 {
 			continue
@@ -296,6 +309,9 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 			// The MiSTer shell takes a twelve-button pad on both ports.
 			shell = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
 			ports = ports || shell
+		case protocol.GamepadAnalogInterfaceID:
+			// A MiSTer port that takes the pad's sticks and four more buttons.
+			analog = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
 		case "fes.keypad.ports", "fes.input.keypad":
 			keypad = true
 		case "fes.keyboard":
@@ -345,6 +361,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		Generation: *status.Generation,
 		Keypad:     keypad,
 		Shoulders:  shell,
+		Analog:     shell && analog,
 	}
 	return observation, nil
 }
