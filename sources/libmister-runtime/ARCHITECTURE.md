@@ -1290,6 +1290,11 @@ admission takes it on `fes.computer` 1.1 only with the HPS window
 (`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
 refuses it optional or at another version.
 
+`fes.fabric.de25-save-memory` 1.0 is a CD core's save memory, as in the Amiga
+CD32. It has no unit and no capability bit. The image is restored before release
+and saved at Stop and replacement, in the record of the launched game and disc
+([computer I/O](docs/computer-io.md#save-memory)).
+
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,
 with 512-byte chunks. A changed limit is rejected before MediaBegin. The same
