@@ -12,6 +12,11 @@
 // manual gives the instruction; the last step, S_FIN, waits until they are
 // used up. Clocks that the instruction has to wait for the bus or for its own
 // words come on top.
+// The sequencer does not compute addresses or data itself. It selects what goes
+// into the one address adder and into each register, and the datapath below it
+// does the work. That is what keeps the processor small: a new step should
+// use the selects that are there.
+//
 // The helper functions of the sequencer are called from its always_comb only.
 // verilator lint_off MULTIDRIVEN
 module m68020
@@ -50,26 +55,41 @@ module m68020
         S_J1, S_J0, S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT
     } state_t;
 
+    // The datapath's selects. -------------------------------------------------------
+    typedef enum logic [3:0] {                          // address adder, first operand
+        X_0, X_DA, X_DB, X_EA, X_M, X_M2, X_PC, X_VBR, X_CAAR, X_XPC, X_BFO, X_J0, X_J1
+    } xsel_t;
+    typedef enum logic [2:0] {Y_0, Y_W, Y_L, Y_B, Y_EXT, Y_BFO} ysel_t; // words of the program, bit field offset
+    typedef enum logic [1:0] {Z_K, Z_XV, Z_XI} zsel_t;                  // constant, index
+    typedef enum logic [2:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT} absel_t;   // bus address
+    typedef enum logic [3:0] {                          // write data
+        W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ
+    } wsel_t;
+    typedef enum logic [2:0] {R_AGU, R_RES, R_M, R_M2, R_LO, R_HI, R_HILO, R_SR} rsel_t;    // register write
+    typedef enum logic [1:0] {PW_M2, PW_LO, PW_HI} psel_t;              // second register write
+    typedef enum logic [2:0] {EA_KEEP, EA_AB, EA_AGU, EA_DA, EA_M} easel_t;
+    typedef enum logic [2:0] {M_KEEP, M_BUS, M_DA, M_M2, M_IML, M_IMW, M_BF} msel_t;
+    typedef enum logic [2:0] {M2_KEEP, M2_M, M2_BUS, M2_DB, M2_AGU, M2_RES, M2_BF, M2_SHIFT} m2sel_t;
+    typedef enum logic [1:0] {XI_KEEP, XI_0, XI_XV, XI_AGU} xisel_t;
+    typedef enum logic [1:0] {J_BR, J_M, J_EA, J_PC} jsel_t;            // where to go on
+    typedef enum logic [1:0] {XP_KEEP, XP_IPC, XP_PC, XP_JMP} xpsel_t;              // PC in a frame
+    typedef enum logic [2:0] {FA_KEEP, FA_JMP, FA_BUS, FA_WR, FA_QPC} fasel_t;              // fault address
+
     typedef struct {
         state_t      st, ret;           // ret: where a bus cycle goes on
         logic [15:0] ir;
         dec_t        d;
-        logic [31:0] ipc;               // address of the instruction
-        logic [31:0] ea, m, m2, ext;    // address, operands, words after the opcode
         logic        eapc;              // the operand is in program space
         logic        e2, e2_done;       // working on MOVE's destination
         logic [15:0] fx;                // full format extension word
-        logic [31:0] xi;                // scaled index
         logic signed [8:0] budget;
         // Bus cycle that waits for its turn.
-        logic [31:0] rqa, rqd;
         logic [2:0]  rqn, rqfc;
         logic        lock;
         // Status.
         logic        t1, t0, s, ms;
         logic [2:0]  im;
         logic [4:0]  ccr;
-        logic [31:0] vbr, caar;
         logic [1:0]  cacr;
         logic [2:0]  sfc, dfc;
         // Instruction helpers.
@@ -78,26 +98,29 @@ module m68020
         logic        mmv;               // m holds a word for register mmr
         logic [3:0]  mmr;
         logic [3:0]  index;             // MOVEM's index register
-        logic [31:0] bfo;               // bit field offset
         logic [5:0]  bfw;
-        logic [39:0] bf;
         logic        pw;                // a second register write, done in S_FIN
+        psel_t       pws;
         logic [3:0]  pwr;
-        logic [31:0] pwd;
         // Exceptions.
         logic [7:0]  vec;
         logic [3:0]  fmt;
-        logic [31:0] xpc;
         logic [15:0] srs, ssw;
-        logic [31:0] fa, fd;            // fault address and write data
         logic        intr, g0, trace, trace_flow, flow;
         logic [2:0]  lvl;
         // Address registers changed so far, to undo them after a bus error.
         logic [1:0]  je;
         logic [3:0]  jr0, jr1;
-        logic [31:0] jd0, jd1;
     } reg_t;
     reg_t r, n;
+    logic [31:0] ipc;                   // address of the instruction
+    logic [31:0] ea, m, m2, ext, xi;    // address, operands, words after the opcode, scaled index
+    logic [31:0] rqa, rqd;              // the bus cycle that waits
+    logic [31:0] vbr, caar;
+    logic [31:0] bfo;                   // bit field: offset, bytes
+    logic [39:0] bf;
+    logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data
+    logic [31:0] jd0, jd1;
     localparam dec_t IDLE = '{cls: C_NOP, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0,
         bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, cea: 1'b0};
 
@@ -128,7 +151,7 @@ module m68020
 
     // Prefetch, bus, decoder. -------------------------------------------------------
     logic        flush, cclear, centry;
-    logic [31:0] flush_pc, pcq;
+    logic [31:0] flush_pc, pcq, pcn;
     logic [1:0]  tk, qe;
     logic [15:0] q0, q1;
     logic [2:0]  qn, if_fc;
@@ -136,8 +159,8 @@ module m68020
     logic [31:0] if_addr, rdata;
     logic       fetching;
     m68020_fetch fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(n.s), .take(tk), .q0, .q1, .qe, .qn,
-        .pc(pcq), .busy(fetching), .enable(r.cacr[0] && cdis_n), .freeze(r.cacr[1]), .clear(cclear), .clear_entry(centry),
-        .entry(r.caar[7:2]), .req(if_req), .addr(if_addr), .fc(if_fc), .avail(if_avail), .done(if_done),
+        .pc(pcq), .pc_next(pcn), .busy(fetching), .enable(r.cacr[0] && cdis_n), .freeze(r.cacr[1]), .clear(cclear), .clear_entry(centry),
+        .entry(caar[7:2]), .req(if_req), .addr(if_addr), .fc(if_fc), .avail(if_avail), .done(if_done),
         .err(if_err), .data(rdata));
 
     logic        breq, bwe, block, biack, avail, bdone, berr, bextra, writing, autovec, wr_fault, wr_clear;
@@ -151,7 +174,7 @@ module m68020
         .d_in(data_in), .dsack_n, .berr_n, .halt_n(halt_in_n), .br_n, .avec_n, .bg_n);
 
     dec_t dec;
-    m68020_decode decode (.ir(r.st == S_BKPT ? r.m[15:0] : q0), .d(dec));
+    m68020_decode decode (.ir(r.st == S_BKPT ? m[15:0] : q0), .d(dec));
 
     // Registers. ----------------------------------------------------------------------
     // 0-7 D0-D7, 8-14 A0-A6, 15 USP, 16 ISP, 17 MSP.
@@ -204,28 +227,28 @@ module m68020
             C_EXG: begin pa = phys({r.ir[3], ry}); pb = phys({r.ir[7:6] == 2'd1 && r.ir[3], rx}); end
             C_PEA, C_JSR, C_BSR, C_RTS, C_RTD, C_RTR, C_RTE: pb = phys(4'd15);
             C_MUL, C_DIV: if (d.size == SZ_L) begin
-                pb = {2'b00, r.ext[14:12]};
-                if (first && r.st == S_EA0 && reg_op || r.st == S_EXEC) px = {2'b00, r.ext[2:0]};
+                pb = {2'b00, ext[14:12]};
+                if (first && r.st == S_EA0 && reg_op || r.st == S_EXEC) px = {2'b00, ext[2:0]};
             end
-            C_CHK2: pb = phys(r.ext[15:12]);
+            C_CHK2: pb = phys(ext[15:12]);
             C_CAS: begin
-                pb = {2'b00, r.ext[2:0]};
-                if (r.st == S_CAS1) px = {2'b00, r.ext[8:6]};
+                pb = {2'b00, ext[2:0]};
+                if (r.st == S_CAS1) px = {2'b00, ext[8:6]};
             end
             C_CAS2: begin
-                pb = r.st == S_C2C ? {2'b00, r.ext[18:16]} : {2'b00, r.ext[2:0]};
-                px = phys(first || r.st == S_C2D ? r.ext[31:28] : r.ext[15:12]);
-                pa = r.st == S_C2D ? {2'b00, r.ext[24:22]} : {2'b00, r.ext[8:6]};
+                pb = r.st == S_C2C ? {2'b00, ext[18:16]} : {2'b00, ext[2:0]};
+                px = phys(first || r.st == S_C2D ? ext[31:28] : ext[15:12]);
+                pa = r.st == S_C2D ? {2'b00, ext[24:22]} : {2'b00, ext[8:6]};
             end
             C_MOVEM: begin pb = phys(mm_reg); if (r.st == S_MML) pa = phys(r.mmr); end
             C_BF: begin
-                pb = r.st == S_BF4 ? {2'b00, r.ext[14:12]} : {2'b00, r.ext[8:6]};
-                if (r.st == S_BF0) px = {2'b00, r.ext[2:0]};
+                pb = r.st == S_BF4 ? {2'b00, ext[14:12]} : {2'b00, ext[8:6]};
+                if (r.st == S_BF0) px = {2'b00, ext[2:0]};
                 if (r.st == S_BF0) pa = {2'b00, ry};
             end
             C_MOVEC, C_MOVES: begin
-                pb = phys(r.ext[15:12]);
-                if (d.cls == C_MOVEC) pa = r.ext[2:0] == 3'd0 ? P_USP : r.ext[2:0] == 3'd3 ? P_MSP : P_ISP;
+                pb = phys(ext[15:12]);
+                if (d.cls == C_MOVEC) pa = ext[2:0] == 3'd0 ? P_USP : ext[2:0] == 3'd3 ? P_MSP : P_ISP;
             end
             default: ;
         endcase
@@ -237,13 +260,13 @@ module m68020
     size_t       alu_size, res_size;
     logic [4:0]  nccr;
     logic        cond;
-    assign op_e = first ? da : r.st == S_RDW ? rdata : r.m;
+    assign op_e = first ? da : r.st == S_RDW ? rdata : m;
     wire [31:0] quick = {28'd0, rx == 3'd0, rx};
     always_comb begin
         alu_b = d.bx ? db : op_e;
         case (d.asel)
             O_X:     alu_a = db;
-            O_EXT:   alu_a = r.ext;
+            O_EXT:   alu_a = ext;
             O_Q:     alu_a = r.ir[15:12] == 4'h7 ? {{24{r.ir[7]}}, r.ir[7:0]} : quick;
             O_ONE:   alu_a = 32'd1;
             O_COUNT: alu_a = r.ir[5] ? db : quick;
@@ -252,15 +275,24 @@ module m68020
         alu_size = d.bxa ? SZ_L : d.size;
         res_size = d.op == A_PACK ? SZ_B : d.op == A_UNPK ? SZ_W : alu_size;
         case (d.cls)
-            C_TWOMEM: begin alu_a = r.st == S_TM1 ? r.ext : r.m2; alu_b = r.m; end
-            C_CAS:    begin alu_a = db; alu_b = r.m; end
-            C_CAS2:   begin alu_a = db; alu_b = r.st == S_C2C ? r.m2 : r.m; end
+            C_TWOMEM: begin alu_a = r.st == S_TM1 ? ext : m2; alu_b = m; end
+            C_BF:     begin alu_a = {26'd0, bf_by}; alu_b = r.st == S_BF0 ? da : r.st == S_BF5 ? m : bf_op == 3'd7 ? db : m2; end
+            C_MOVEP:  begin alu_a = {27'd0, r.cnt[1:0], 3'b000}; alu_b = db; end
+            C_CAS:    begin alu_a = db; alu_b = m; end
+            C_CAS2:   begin alu_a = db; alu_b = r.st == S_C2C ? m2 : m; end
             default: ;
         endcase
     end
     aluop_t alu_op;
-    assign alu_op = d.cls == C_CAS2 ? A_CMP : d.op;
-    m68020_alu alu (.op(alu_op), .size(alu_size), .a(alu_a), .b(alu_b), .cond, .ccr(r.ccr), .res, .nccr);
+    always_comb
+        case (d.cls)
+            C_CAS2:  alu_op = A_CMP;
+            C_MOVEP: alu_op = A_LSR;
+            C_BF:    alu_op = r.st == S_BF0 ? A_ROL : r.st == S_BF5 ? A_ROR : bf_op == 3'd7 ? A_LSL :
+                              bf_op == 3'd3 ? A_ASR : A_LSR;
+            default: alu_op = d.op;
+        endcase
+    m68020_alu alu (.op(alu_op), .size(d.cls == C_BF || d.cls == C_MOVEP ? SZ_L : alu_size), .a(alu_a), .b(alu_b), .cond, .ccr(r.ccr), .res, .nccr);
 
     always_comb begin
         logic c, v, z, ng;
@@ -283,10 +315,10 @@ module m68020
     logic [31:0] md_hi, md_lo;
     wire         md_div = d.cls == C_DIV;
     wire         md_long = d.size == SZ_L;
-    wire         md_signed = md_long ? r.ext[11] : r.ir[8];
+    wire         md_signed = md_long ? ext[11] : r.ir[8];
     wire  [31:0] md_b = md_long ? op_e : {{16{md_signed && op_e[15]}}, op_e[15:0]};
     wire  [31:0] md_a = md_long || md_div ? db : {{16{md_signed && db[15]}}, db[15:0]};
-    wire  [31:0] md_h = md_long && r.ext[10] ? dx : {32{md_signed && db[31]}};
+    wire  [31:0] md_h = md_long && ext[10] ? dx : {32{md_signed && db[31]}};
     m68020_muldiv muldiv (.clk, .rst(cpu_rst), .ce, .start(md_start), .div(md_div), .half(!md_long), .is_signed(md_signed),
         .hi_in(md_h), .lo_in(md_a), .b(md_b), .busy(md_busy), .hi(md_hi), .lo(md_lo), .ovf(md_ovf));
 
@@ -315,237 +347,287 @@ module m68020
     // MOVE's destination, if its address takes one step.
     logic        mvd_ok;
     logic [1:0]  mvd_words;
-    logic [31:0] mvd_addr;
+    wire         mvd_inc = r.ir[8:6] == 3'd3, mvd_dec = r.ir[8:6] == 3'd4;
     always_comb begin
-        mvd_ok = 1'b1; mvd_words = 2'd0; mvd_addr = db;
+        mvd_ok = 1'b1; mvd_words = 2'd0;
         case (r.ir[8:6])
-            3'd2, 3'd3: ;
-            3'd4: mvd_addr = db - step(d.size, rx);
-            3'd5: begin mvd_words = 2'd1; mvd_addr = db + sx16(q0); end
-            3'd7: begin
-                mvd_words = r.ir[9] ? 2'd2 : 2'd1; mvd_addr = r.ir[9] ? {q0, q1} : sx16(q0);
-            end
+            3'd2, 3'd3, 3'd4: ;
+            3'd5: mvd_words = 2'd1;
+            3'd7: mvd_words = r.ir[9] ? 2'd2 : 2'd1;
             default: mvd_ok = 1'b0;
         endcase
         if (qn < {1'b0, mvd_words}) mvd_ok = 1'b0;
     end
 
-    // Bit fields. The field is worked on at the top of a long word.
+    // Bit fields. The field is worked on at the top of a long word. The ALU does the long shifts.
+    wire [2:0]  bf_op   = r.ir[10:8];
+    wire [31:0] bfo_in  = ext[11] ? db : {27'd0, ext[10:6]};
+    wire [5:0]  bf_by   = r.st == S_BF0 ? {1'b0, bfo_in[4:0]} : r.st == S_BF5 ? {1'b0, bfo[4:0]} : 6'd32 - r.bfw;
     wire [31:0] bf_mask = ~(32'hFFFF_FFFF >> r.bfw);
     wire        bf_dn   = r.ir[5:3] == 3'd0;
-    wire [2:0]  bf_bo   = r.bfo[2:0];
+    wire [2:0]  bf_bo   = bfo[2:0];
     wire [5:0]  bf_bits = {3'd0, bf_bo} + r.bfw;                 // from the first byte's top
     wire [2:0]  bf_n    = 3'((bf_bits + 6'd7) >> 3);             // bytes, 1 to 5
-    wire [31:0] bf_ins  = db << (6'd32 - r.bfw);
+    wire        bf_5    = bf_n == 3'd5;
+    wire [2:0]  bf_n4   = bf_5 ? 3'd4 : bf_n;
+    wire [4:0]  bf_pad  = {2'(3'd4 - bf_n4), 3'b000};
+    wire [31:0] bf_in   = m2 & bf_mask;
     logic [5:0] bf_lz;
     always_comb begin
         bf_lz = r.bfw;
-        for (int i = 0; i < 32; i++) if (r.m2[i] && 6'(31 - i) < r.bfw) bf_lz = 6'(31 - i);
+        for (int i = 0; i < 32; i++) if (bf_in[i]) bf_lz = 6'(31 - i);
     end
     logic [31:0] bf_new;
     always_comb
-        case (r.ir[10:8])
-            3'd2:    bf_new = r.m2 ^ bf_mask;
-            3'd4:    bf_new = r.m2 & ~bf_mask;
-            3'd6:    bf_new = r.m2 | bf_mask;
-            default: bf_new = (r.m2 & ~bf_mask) | (bf_ins & bf_mask);
+        case (bf_op)
+            3'd2:    bf_new = m2 ^ bf_mask;
+            3'd4:    bf_new = m2 & ~bf_mask;
+            3'd6:    bf_new = m2 | bf_mask;
+            default: bf_new = (m2 & ~bf_mask) | (res & bf_mask);
         endcase
     wire [39:0] bf_put_m = {bf_mask, 8'd0} >> bf_bo;
-    wire [39:0] bf_put   = (r.bf & ~bf_put_m) | (({bf_new, 8'd0} >> bf_bo) & bf_put_m);
+    wire [39:0] bf_put   = (bf & ~bf_put_m) | (({bf_new, 8'd0} >> bf_bo) & bf_put_m);
+    wire [39:0] bf_get   = r.cnt[0] ? {bf[39:8], m[7:0]} : {m, 8'd0} << bf_pad;
 
     // The sequencer. --------------------------------------------------------------------------
     logic ex, stall, starved;
-    logic [31:0] bd, t;
-    logic [15:0] srv;
+    logic [15:0] srv;                   // status register, or a small control register
+    // A bus cycle, a jump, a fault. A fault wins over a bus cycle, and that over n.st.
+    logic        go, flt, jmp;
+    state_t      go_ret;
+    logic        load;                  // a new instruction's clocks
+    logic signed [8:0] dl;              // clocks on top of the instruction's own
+    wire  signed [8:0] base = r.budget == -9'sd256 ? r.budget : r.budget - 9'sd1;    // a long wait must not wrap it
+    logic signed [8:0] left;
+    // Selects.
+    xsel_t       xs;
+    ysel_t       ys;
+    zsel_t       zs;
+    logic signed [10:0] k;
+    absel_t      as;
+    wsel_t       ws;
+    rsel_t       rs;
+    logic        rold, rsx;             // the register's old value is da, not db; sign extend
+    size_t       rsz;
+    easel_t      es;
+    msel_t       mss;
+    m2sel_t      m2s;
+    xisel_t      xis;
+    jsel_t       js;
+    xpsel_t      xps;
+    fasel_t      fas;
+    logic        ext_we, bf0, bf2, bf4, sv, sv_da, vbr_we, caar_we, ipc_we, fd_we;
 
+    // Constants for the address adder.
+    function automatic logic signed [10:0] inc(input size_t s, input logic [2:0] g);
+        return s == SZ_B ? (g == 3'd7 ? 11'sd2 : 11'sd1) : s == SZ_W ? 11'sd2 : 11'sd4;
+    endfunction
+    function automatic void sum(input xsel_t x, input ysel_t y, input logic signed [10:0] c);
+        xs = x; ys = y; zs = Z_K; k = c;
+    endfunction
     // Register write; save remembers an old value in case of a bus error, and w_an does both.
-    function automatic void w_reg(input logic [3:0] g, input logic [31:0] v);
-        rfwe = 1'b1; rfwa = phys(g); rfwd = v;
+    function automatic void w_reg(input logic [3:0] g, input rsel_t v);
+        rfwe = 1'b1; rfwa = phys(g); rs = v;
     endfunction
-    function automatic void save(input logic [3:0] g, input logic [31:0] old);
-        if (r.je[0]) begin n.je[1] = 1'b1; n.jr1 = g; n.jd1 = old; end
-        else begin n.je[0] = 1'b1; n.jr0 = g; n.jd0 = old; end
+    function automatic void w_part(input logic [3:0] g, input rsel_t v, input size_t s, input logic a);
+        w_reg(g, v); rsz = s; rold = a;
     endfunction
-    function automatic void w_an(input logic [2:0] g, input logic [31:0] v, input logic [31:0] old);
-        w_reg({1'b1, g}, v);
-        save({1'b1, g}, old);
+    function automatic void save(input logic [3:0] g, input logic a);
+        sv = 1'b1; sv_da = a;
+        if (r.je[0]) begin n.je[1] = 1'b1; n.jr1 = g; end
+        else begin n.je[0] = 1'b1; n.jr0 = g; end
     endfunction
-    function automatic void rd(input logic [31:0] a, input logic [2:0] cnt, input logic [2:0] f, input state_t ret);
-        breq = 1'b1; bwe = 1'b0; baddr = a; bn = cnt; bfc = f;
-        n.rqa = a; n.rqn = cnt; n.rqfc = f; n.ret = ret;
-        n.st = avail ? S_RDW : S_RDI;
+    function automatic void w_an(input logic [2:0] g, input logic a);       // from the address adder
+        w_reg({1'b1, g}, R_AGU);
+        save({1'b1, g}, a);
     endfunction
-    function automatic void wr(input logic [31:0] a, input logic [2:0] cnt, input logic [31:0] v, input logic [2:0] f,
+    function automatic void rd(input absel_t a, input logic [2:0] cnt, input logic [2:0] f, input state_t ret);
+        go = 1'b1; bwe = 1'b0; as = a; bn = cnt; bfc = f; go_ret = ret;
+    endfunction
+    function automatic void wr(input absel_t a, input logic [2:0] cnt, input wsel_t v, input logic [2:0] f,
                                input state_t ret);
-        // The write that ends an instruction starts when its clocks are used up.
-        breq = ret != S_FIN || n.budget <= 0;
-        bwe = 1'b1; baddr = a; bn = cnt; bfc = f; bdata = v;
-        n.rqa = a; n.rqn = cnt; n.rqfc = f; n.rqd = v; n.ret = ret;
-        n.st = avail && breq ? ret : S_WRI;
+        go = 1'b1; bwe = 1'b1; as = a; bn = cnt; bfc = f; ws = v; go_ret = ret;
     endfunction
-    function automatic void exc(input logic [7:0] v, input logic [3:0] f, input logic [31:0] pc);
-        n.vec = v; n.fmt = f; n.xpc = pc; n.st = S_X0; n.intr = 1'b0;
+    function automatic void exc(input logic [7:0] v, input logic [3:0] f, input xpsel_t pc);
+        n.vec = v; n.fmt = f; xps = pc; n.st = S_X0; n.intr = 1'b0;
     endfunction
     // Bus and address errors.
-    function automatic void fault(input logic [7:0] v, input logic [15:0] w, input logic [31:0] a, input logic [31:0] pc);
+    function automatic void fault(input logic [7:0] v, input logic [15:0] w, input fasel_t a, input xpsel_t pc);
         exc(v, 4'hB, pc);
-        n.ssw = w; n.fa = a; n.g0 = 1'b1; n.trace = 1'b0; n.lock = 1'b0;
-        n.st = r.g0 ? S_HALT : S_J1;
+        n.ssw = w; fas = a; n.g0 = 1'b1; n.trace = 1'b0; n.lock = 1'b0; flt = 1'b1;
     endfunction
-    function automatic void jump(input logic [31:0] a);
-        n.flow = 1'b1;
-        if (a[0]) begin breq = 1'b0; rfwe = 1'b0; fault(8'd3, 16'h5000 | {13'd0, n.s, 2'b10}, a, a); end
-        else begin flush = 1'b1; flush_pc = a; end
+    function automatic void jump(input jsel_t j);
+        n.flow = 1'b1; js = j; jmp = 1'b1;
+        if (j == J_BR ? br_d[0] : j == J_M ? m[0] : j == J_EA && ea[0]) begin
+            rfwe = 1'b0; fault(8'd3, 16'h5000 | {13'd0, n.s, 2'b10}, FA_JMP, XP_JMP);
+        end
     endfunction
     function automatic void set_sr(input logic [15:0] v);
         {n.t1, n.t0, n.s, n.ms} = v[15:12]; n.im = v[10:8]; n.ccr = v[4:0];
     endfunction
-    function automatic void ea_final(input logic [31:0] a);
-        n.ea = a;
-        if (r.e2) wr(a, nb(d.size), r.m, fc_data, S_FIN);
-        else if (d.eam == E_ADDR) n.st = S_EXEC;
-        else rd(a, nb(d.size), n.eapc ? fc_prog : fc_data, S_EXEC);
+    function automatic void ea_final(input absel_t a);
+        es = EA_AB;
+        if (r.e2) wr(a, nb(d.size), W_RES, fc_data, S_FIN);
+        else begin
+            as = a;
+            if (d.eam == E_ADDR) n.st = S_EXEC;
+            else rd(a, nb(d.size), n.eapc ? fc_prog : fc_data, S_EXEC);
+        end
     endfunction
     // Clocks of the address, from the tables for fetching and calculating one.
-    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jmp);
-        n.budget = n.budget + (d.cls == C_JMP || d.cls == C_JSR ? jmp : d.cea ? calc : fea);
+    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jc);
+        dl = d.cls == C_JMP || d.cls == C_JSR ? jc : d.cea ? calc : fea;
     endfunction
+    // The address of MOVE's destination, and its address register afterwards.
+    function automatic absel_t mvd_sel();
+        case (r.ir[8:6])
+            3'd5:    sum(X_DB, Y_W, '0);
+            3'd7:    sum(X_0, r.ir[9] ? Y_L : Y_W, '0);
+            default: sum(X_DB, Y_0, mvd_dec ? -inc(d.size, rx) : inc(d.size, rx));
+        endcase
+        return r.ir[8:7] == 2'd1 ? AB_DB : AB_AGU;
+    endfunction
+
+    // Displacement of a branch.
+    wire        br_w = r.ir[7:0] == 8'h00 || d.cls == C_DBCC, br_l = r.ir[7:0] == 8'hFF && d.cls != C_DBCC;
+    wire [31:0] br_d = br_w ? sx16(q0) : br_l ? {q0, q1} : {{24{r.ir[7]}}, r.ir[7:0]};
+    wire [1:0]  br_len = br_w ? 2'd1 : br_l ? 2'd2 : 2'd0;
 
     always_comb begin
         n = r;
-        {rfwe, rfwa, rfwd} = '0;
-        {breq, bwe, baddr, bn, bfc, bdata, biack} = '0;
+        {rfwe, rfwa, rold, rsx} = '0; rs = R_AGU; rsz = SZ_L;
+        {bwe, bn, bfc, biack} = '0; go = 1'b0; go_ret = S_FIN; flt = 1'b0; jmp = 1'b0;
         block = r.lock; wr_clear = 1'b0; nmi_ack = 1'b0;
-        tk = 2'd0; flush = 1'b0; flush_pc = r.ea; cclear = 1'b0; centry = 1'b0;
-        md_start = 1'b0; ex = 1'b0; stall = 1'b0; starved = 1'b0; bd = '0; t = '0; srv = '0;
-        n.budget = r.budget == -9'sd256 ? r.budget : r.budget - 9'sd1;  // a long wait, as in STOP, must not wrap it
+        tk = 2'd0; cclear = 1'b0; centry = 1'b0;
+        md_start = 1'b0; ex = 1'b0; stall = 1'b0; starved = 1'b0; srv = '0; load = 1'b0; dl = '0;
+        xs = X_DB; ys = Y_0; zs = Z_K; k = '0; as = AB_AGU; ws = W_RES; es = EA_KEEP; mss = M_KEEP; m2s = M2_KEEP;
+        xis = XI_KEEP; js = J_BR; xps = XP_KEEP; fas = FA_KEEP;
+        {ext_we, bf0, bf2, bf4, sv, sv_da, vbr_we, caar_we, ipc_we, fd_we} = '0;
 
         case (r.st)
         S_START, S_EA0:
-            if (r.st == S_START && d.priv && !r.s) begin n.trace = 1'b0; exc(8'd8, 4'd0, r.ipc); end
+            if (r.st == S_START && d.priv && !r.s) begin n.trace = 1'b0; exc(8'd8, 4'd0, XP_IPC); end
             else if (r.st == S_START && d.pre != P_NONE) begin
                 if (qn >= {1'b0, d.pre}) begin
-                    n.ext = d.pre == P_LONG ? {q0, q1} : sx16(q0); tk = d.pre; n.st = S_EA0;
+                    ext_we = 1'b1; tk = d.pre; n.st = S_EA0;
                     if (d.cls == C_ALU && d.asel == O_EXT && !(d.op inside {A_BTST, A_BCHG, A_BCLR, A_BSET, A_PACK, A_UNPK}))
-                        n.budget = n.budget + (d.pre == P_LONG ? 9'sd4 : 9'sd2);
+                        dl = d.pre == P_LONG ? 9'sd4 : 9'sd2;
                 end else starved = 1'b1;
             end else if (d.eam == E_NONE || reg_op || (d.cls == C_MOVEM && (mm_pre || mm_post))) begin
                 ex = 1'b1;
-                if (d.cls == C_MOVEM) n.budget = n.budget + 9'sd2;
+                if (d.cls == C_MOVEM) dl = 9'sd2;
             end else
                 case (r.ir[5:3])
                     3'd2, 3'd3: begin
                         cost(9'd4, 9'd2, 9'd2);
-                        ea_final(da);
-                        if (r.ir[3]) w_an(ry, da + step(d.size, ry), da);
+                        sum(X_DA, Y_0, inc(d.size, ry)); ea_final(AB_DA);
+                        if (r.ir[3]) w_an(ry, 1'b1);
                     end
                     3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4); n.st = S_EA1; end
                     3'd6: n.st = S_EAX;
                     default:
                         case (ry)
                             3'd0:
-                                if (qn != 0) begin cost(9'd4, 9'd2, 9'd2); tk = 2'd1; ea_final(sx16(q0)); end
-                                else starved = 1'b1;
+                                if (qn != 0) begin
+                                    cost(9'd4, 9'd2, 9'd2); tk = 2'd1; sum(X_0, Y_W, '0); ea_final(AB_AGU);
+                                end else starved = 1'b1;
                             3'd1:
-                                if (qn >= 3'd2) begin cost(9'd4, 9'd4, 9'd2); tk = 2'd2; ea_final({q0, q1}); end
-                                else starved = 1'b1;
+                                if (qn >= 3'd2) begin
+                                    cost(9'd4, 9'd4, 9'd2); tk = 2'd2; sum(X_0, Y_L, '0); ea_final(AB_AGU);
+                                end else starved = 1'b1;
                             3'd2: begin cost(9'd5, 9'd2, 9'd4); n.eapc = 1'b1; n.st = S_EA1; end
                             3'd3: begin n.eapc = 1'b1; n.st = S_EAX; end
                             default:                              // immediate
                                 if (qn >= (d.size == SZ_L ? 3'd2 : 3'd1)) begin
                                     cost(d.size == SZ_L ? 9'd4 : 9'd2, 9'd2, 9'd2);
                                     tk = d.size == SZ_L ? 2'd2 : 2'd1;
-                                    n.m = d.size == SZ_L ? {q0, q1} : {16'd0, q0};
+                                    mss = d.size == SZ_L ? M_IML : M_IMW;
                                     n.st = S_EXEC;
                                 end else starved = 1'b1;
                         endcase
                 endcase
         S_EA1:                                                    // -(An), (d16,An), (d16,PC)
             if (r.ir[5:3] == 3'd4) begin
-                t = da - step(d.size, ry);
-                ea_final(t); w_an(ry, t, da);
+                sum(X_DA, Y_0, -inc(d.size, ry));
+                ea_final(AB_AGU); w_an(ry, 1'b1);
             end else if (qn != 0) begin
-                tk = 2'd1; ea_final((r.eapc ? pcq : da) + sx16(q0));
+                tk = 2'd1; sum(r.eapc ? X_PC : X_DA, Y_W, '0); ea_final(AB_AGU);
             end else starved = 1'b1;
         S_EAX:                                                    // extension word with an index
             if (qn != 0) begin
                 tk = 2'd1; n.index = q0[15:12];
-                bd = r.eapc ? pcq : da;
+                xs = r.eapc ? X_PC : X_DA;
                 if (!q0[8]) begin
-                    if (r.e2) n.budget = n.budget + 9'sd2; else cost(9'd7, 9'd4, 9'd6);
-                    ea_final(bd + xval + {{24{q0[7]}}, q0[7:0]});
+                    if (r.e2) dl = 9'sd2; else cost(9'd7, 9'd4, 9'd6);
+                    ys = Y_B; zs = Z_XV; ea_final(AB_AGU);
                 end else begin
                     logic [8:0] c;
                     if (q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd13 : q0[5:4] == 2'd2 && (q0[7] || q0[6]) ? 9'd9 : 9'd7;
                     else c = (q0[5:4] == 2'd3 ? 9'd18 : q0[5:4] == 2'd2 ? 9'd14 : 9'd12) + (q0[1] ? 9'd2 : 9'd0);
-                    if (r.e2) n.budget = n.budget + c - 9'd3; else cost(c, c - 9'd1, c - 9'd1);
-                    n.fx = q0; n.xi = q0[6] ? '0 : xval; n.ea = q0[7] ? '0 : bd; n.st = S_EABD;
+                    if (r.e2) dl = c - 9'd3; else cost(c, c - 9'd1, c - 9'd1);
+                    n.fx = q0; xis = q0[6] ? XI_0 : XI_XV; es = EA_AGU; n.st = S_EABD;
+                    if (q0[7]) xs = X_0;
                 end
             end else starved = 1'b1;
         S_EABD:
             if (qn >= (r.fx[5:4] == 2'd3 ? 3'd2 : r.fx[5:4] == 2'd2 ? 3'd1 : 3'd0)) begin
-                bd = r.fx[5:4] == 2'd3 ? {q0, q1} : r.fx[5:4] == 2'd2 ? sx16(q0) : '0;
                 tk = r.fx[5] ? {1'b0, 1'b1} + {1'b0, r.fx[4]} : 2'd0;
-                t = r.ea + bd + (r.fx[2] ? '0 : r.xi);
-                if (r.fx[2:0] == 3'd0) ea_final(t);
-                else rd(t, 3'd4, fc_ea, S_EAOD);
+                xs = X_EA; ys = r.fx[5:4] == 2'd3 ? Y_L : r.fx[5:4] == 2'd2 ? Y_W : Y_0; zs = r.fx[2] ? Z_K : Z_XI;
+                if (r.fx[2:0] == 3'd0) ea_final(AB_AGU);
+                else rd(AB_AGU, 3'd4, fc_ea, S_EAOD);
             end else starved = 1'b1;
         S_EAOD:
             if (qn >= (r.fx[1:0] == 2'd3 ? 3'd2 : r.fx[1:0] == 2'd2 ? 3'd1 : 3'd0)) begin
-                bd = r.fx[1:0] == 2'd3 ? {q0, q1} : r.fx[1:0] == 2'd2 ? sx16(q0) : '0;
                 tk = r.fx[1] ? {1'b0, 1'b1} + {1'b0, r.fx[0]} : 2'd0;
+                xs = X_M; ys = r.fx[1:0] == 2'd3 ? Y_L : r.fx[1:0] == 2'd2 ? Y_W : Y_0; zs = r.fx[2] ? Z_XI : Z_K;
                 n.st = S_EXEC;
-                if (r.e2) begin                                   // r.m was the pointer, r.m2 is the data
-                    n.m = r.m2; n.ea = r.m + bd + (r.fx[2] ? r.xi : '0);
-                    wr(n.ea, nb(d.size), r.m2, fc_data, S_FIN);
-                end else ea_final(r.m + bd + (r.fx[2] ? r.xi : '0));
+                ea_final(AB_AGU);
+                if (r.e2) begin mss = M_M2; ws = W_M2; end        // m was the pointer, m2 is the data
             end else starved = 1'b1;
         S_EXEC: ex = 1'b1;
 
         // Bus cycles that had to wait, and the end of a read.
-        S_RDI: begin stall = 1'b1; rd(r.rqa, r.rqn, r.rqfc, r.ret); biack = r.ret == S_INT; end
-        S_WRI: begin stall = r.budget <= 1; wr(r.rqa, r.rqn, r.rqd, r.rqfc, r.ret); end
+        S_RDI: begin stall = 1'b1; rd(AB_RQ, r.rqn, r.rqfc, r.ret); biack = r.ret == S_INT; end
+        S_WRI: begin stall = r.budget <= 1; wr(AB_RQ, r.rqn, W_RQ, r.rqfc, r.ret); end
         S_RDW: begin
             stall = bextra || d.cls == C_MOVEM;
+            as = AB_EA;
             // MOVE from memory works out a simple destination during the read.
             if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok &&
                 !(bdone && berr)) begin
-                n.e2_done = 1'b1; n.ea = mvd_addr; tk = mvd_words;
-                if (r.ir[8:6] == 3'd3) w_an(rx, db + step(d.size, rx), db);
-                if (r.ir[8:6] == 3'd4) w_an(rx, mvd_addr, db);
+                n.e2_done = 1'b1; as = mvd_sel(); es = EA_AB; tk = mvd_words;
+                if (mvd_inc || mvd_dec) w_an(rx, 1'b0);
             end
             if (bdone) begin
-                n.m = rdata; n.st = r.ret;
+                mss = M_BUS; n.st = r.ret;
                 if (berr) begin
-                    if (d.cls == C_BKPT && r.ret == S_BKPT) exc(8'd4, 4'd0, r.ipc);
+                    if (d.cls == C_BKPT && r.ret == S_BKPT) exc(8'd4, 4'd0, XP_IPC);
                     else if (r.ret == S_INT) begin n.vec = 8'd24; n.st = S_X0; end          // spurious
-                    else fault(8'd2, {8'h01, r.lock, 1'b1, now_left[1:0], 1'b0, r.rqfc}, now_addr, r.ipc);
+                    else fault(8'd2, {8'h01, r.lock, 1'b1, now_left[1:0], 1'b0, r.rqfc}, FA_BUS, XP_IPC);
                 end else if (r.ret == S_TM1 && d.op == A_CMP) begin
                     // CMPM reads its second operand without a pause.
-                    n.m2 = rdata; w_an(rx, db + step(d.size, rx), db); rd(db, nb(d.size), fc_data, S_TM2);
+                    m2s = M2_BUS; sum(X_DB, Y_0, inc(d.size, rx)); w_an(rx, 1'b0); rd(AB_DB, nb(d.size), fc_data, S_TM2);
                 end else if (n.e2_done && r.ret == S_EXEC) begin
-                    n.ccr = nccr; wr(n.ea, nb(d.size), rdata, fc_data, S_FIN);
+                    n.ccr = nccr; wr(as, nb(d.size), W_RES, fc_data, S_FIN);
                 end
             end
         end
 
         S_MVD:                                                    // MOVE's destination address
-            if (r.ir[8:6] == 3'd6) begin n.e2 = 1'b1; n.m2 = r.m; n.eapc = 1'b0; n.st = S_EAX; end
+            if (r.ir[8:6] == 3'd6) begin n.e2 = 1'b1; m2s = M2_M; n.eapc = 1'b0; n.st = S_EAX; end
             else if (mvd_ok) begin
-                tk = mvd_words; wr(mvd_addr, nb(d.size), r.m, fc_data, S_FIN);
-                if (r.ir[8:6] == 3'd4) w_an(rx, mvd_addr, db);
+                tk = mvd_words; wr(mvd_sel(), nb(d.size), W_RES, fc_data, S_FIN);
+                if (mvd_dec) w_an(rx, 1'b0);
             end else starved = 1'b1;
 
-        S_TM1:                                                    // second address of a memory pair
-            if (d.op == A_PACK || d.op == A_UNPK) begin
-                t = db - step(res_size, rx); w_an(rx, t, db); wr(t, nb(res_size), res, fc_data, S_FIN);
-            end else begin
-                t = db - step(d.size, rx); w_an(rx, t, db);
-                n.m2 = r.m; n.ea = t; rd(t, nb(d.size), fc_data, S_TM2);
-            end
+        S_TM1: begin                                              // second address of a memory pair
+            sum(X_DB, Y_0, -inc(d.op == A_PACK || d.op == A_UNPK ? res_size : d.size, rx)); w_an(rx, 1'b0);
+            if (d.op == A_PACK || d.op == A_UNPK) wr(AB_AGU, nb(res_size), W_RES, fc_data, S_FIN);
+            else begin m2s = M2_M; es = EA_AGU; rd(AB_AGU, nb(d.size), fc_data, S_TM2); end
+        end
         S_TM2: begin
             n.ccr = nccr;
-            if (d.op == A_CMP) n.st = S_FIN; else wr(r.ea, nb(d.size), res, fc_data, S_FIN);
+            if (d.op == A_CMP) n.st = S_FIN; else wr(AB_EA, nb(d.size), W_RES, fc_data, S_FIN);
         end
 
         S_MD:
@@ -557,20 +639,20 @@ module m68020
                     n.ccr[1:0] = {ov, 1'b0};
                     if (!ov) begin
                         n.ccr[3:2] = md_long ? {md_lo[31], md_lo == 0} : {md_lo[15], md_lo[15:0] == 0};
-                        if (!md_long) w_reg({1'b0, rx}, {md_hi[15:0], md_lo[15:0]});
+                        if (!md_long) w_reg({1'b0, rx}, R_HILO);
                         else begin
-                            w_reg({1'b0, r.ext[2:0]}, md_hi);
-                            n.pw = 1'b1; n.pwr = {1'b0, r.ext[14:12]}; n.pwd = md_lo;
+                            w_reg({1'b0, ext[2:0]}, R_HI);
+                            n.pw = 1'b1; n.pwr = {1'b0, ext[14:12]}; n.pws = PW_LO;
                         end
                     end
                 end else begin
                     n.ccr[3:0] = {md_lo[31], md_lo == 0, 2'b00};
-                    if (!md_long) w_reg({1'b0, rx}, md_lo);
+                    if (!md_long) w_reg({1'b0, rx}, R_LO);
                     else begin
-                        w_reg({1'b0, r.ext[14:12]}, md_lo);
-                        if (r.ext[10]) begin
-                            n.pw = 1'b1; n.pwr = {1'b0, r.ext[2:0]}; n.pwd = md_hi;
-                            n.ccr[3:2] = {md_hi[31], {md_hi, md_lo} == 0};
+                        w_reg({1'b0, ext[14:12]}, R_LO);
+                        if (ext[10]) begin
+                            n.pw = 1'b1; n.pwr = {1'b0, ext[2:0]}; n.pws = PW_HI;
+                            n.ccr[3:2] = {md_hi[31], md_lo == 0 && md_hi == 0};
                         end else n.ccr[1] = md_hi != (md_signed ? {32{md_lo[31]}} : 32'd0);
                     end
                 end
@@ -580,199 +662,186 @@ module m68020
             stall = 1'b1;
             // A bus error starts the instruction again, so the old address and index are kept.
             if (r.mmv) begin
-                w_reg(r.mmr, d.size == SZ_W ? sx16(r.m[15:0]) : r.m);
-                if (r.mmr == {1'b1, ry} || (r.ir[5:3] == 3'd6 || r.ir[5:0] == 6'h3B) && r.mmr == r.index) save(r.mmr, da);
+                w_reg(r.mmr, R_M); rsx = 1'b1; rsz = d.size;
+                if (r.mmr == {1'b1, ry} || (r.ir[5:3] == 3'd6 || r.ir[5:0] == 6'h3B) && r.mmr == r.index) save(r.mmr, 1'b1);
             end
             n.mmv = 1'b0;
+            sum(X_EA, Y_0, inc(d.size, 3'd0));
             if (r.mask == 0) n.st = S_MME;
             else begin
-                rd(r.ea, nb(d.size), fc_ea, S_MML);
-                n.mmv = 1'b1; n.mmr = mm_reg; n.mask = r.mask & (r.mask - 16'd1); n.ea = r.ea + {29'd0, nb(d.size)};
+                rd(AB_EA, nb(d.size), fc_ea, S_MML);
+                n.mmv = 1'b1; n.mmr = mm_reg; n.mask = r.mask & (r.mask - 16'd1); es = EA_AGU;
             end
         end
         S_MMS: begin                                              // MOVEM to memory
             stall = r.budget <= 1;
+            sum(X_EA, Y_0, mm_pre ? -inc(d.size, 3'd0) : inc(d.size, 3'd0));
             if (!stall) ;                                         // the first write waits for its clock
             else if (r.mask == 0) n.st = S_MME;
-            else begin
-                t = mm_pre ? r.ea - {29'd0, nb(d.size)} : r.ea;
-                wr(t, nb(d.size), mm_pre && mm_reg == {1'b1, ry} ? db - {29'd0, nb(d.size)} : db, fc_data, S_MMS);
-                n.ea = mm_pre ? t : r.ea + {29'd0, nb(d.size)}; n.mask = r.mask & (r.mask - 16'd1);
+            else begin                                            // xi: the address register less one operand
+                wr(mm_pre ? AB_AGU : AB_EA, nb(d.size), mm_pre && mm_reg == {1'b1, ry} ? W_XI : W_DB, fc_data, S_MMS);
+                es = EA_AGU; n.mask = r.mask & (r.mask - 16'd1);
             end
         end
-        S_MME: begin if (mm_pre || mm_post) w_reg({1'b1, ry}, r.ea); n.st = S_FIN; end
+        S_MME: begin xs = X_EA; if (mm_pre || mm_post) w_reg({1'b1, ry}, R_AGU); n.st = S_FIN; end
 
-        S_MPR: begin                                              // MOVEP, reading
-            n.m2 = {r.m2[23:0], r.m[7:0]};
+        S_MPR: begin                                              // MOVEP, reading; ea is the last address
+            m2s = M2_SHIFT; sum(X_EA, Y_0, 11'sd2);
             if (r.cnt[1:0] == 0) begin
-                w_reg({1'b0, rx}, d.size == SZ_L ? n.m2 : {db[31:16], n.m2[15:0]}); n.st = S_FIN;
+                n.pw = 1'b1; n.pwr = {1'b0, rx}; n.pws = PW_M2; n.st = S_FIN;
             end else begin
-                rd(r.ea, 3'd1, fc_data, S_MPR); n.ea = r.ea + 32'd2; n.cnt = r.cnt - 10'd1;
+                rd(AB_AGU, 3'd1, fc_data, S_MPR); es = EA_AGU; n.cnt = r.cnt - 10'd1;
             end
         end
         S_MPW: begin
-            wr(r.ea, 3'd1, db >> {r.cnt[1:0], 3'b000}, fc_data, r.cnt[1:0] == 0 ? S_FIN : S_MPW);
-            n.ea = r.ea + 32'd2; n.cnt = r.cnt - 10'd1;
+            wr(AB_EA, 3'd1, W_RES, fc_data, r.cnt[1:0] == 0 ? S_FIN : S_MPW);
+            sum(X_EA, Y_0, 11'sd2); es = EA_AGU; n.cnt = r.cnt - 10'd1;
         end
 
-        S_RTR: begin n.ccr = r.m[4:0]; n.cnt = 10'd6; rd(db + 32'd2, 3'd4, fc_data, S_RTS); end
+        S_RTR: begin n.ccr = m[4:0]; n.cnt = 10'd6; k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTS); end
         S_RTS: begin
-            w_reg(4'd15, db + {22'd0, r.cnt} + (d.cls == C_RTD ? r.ext : 32'd0)); n.st = S_FIN; jump(r.m);
+            sum(X_DB, d.cls == C_RTD ? Y_EXT : Y_0, {8'd0, r.cnt[2:0]});
+            w_reg(4'd15, R_AGU); n.st = S_FIN; jump(J_M);
         end
-        S_LINK: begin w_reg(4'd15, r.m2); n.st = S_FIN; end
-        S_UNLK: begin w_reg({1'b1, ry}, r.m); n.st = S_FIN; end
+        S_LINK: begin sum(X_M2, Y_EXT, '0); w_reg(4'd15, R_AGU); n.st = S_FIN; end
+        S_UNLK: begin w_reg({1'b1, ry}, R_M); n.st = S_FIN; end
 
-        S_CK1: begin n.m2 = r.m; rd(r.ea + {29'd0, nb(d.size)}, nb(d.size), fc_ea, S_CK2); end
+        S_CK1: begin
+            m2s = M2_M; sum(X_EA, Y_0, inc(d.size, 3'd0)); rd(AB_AGU, nb(d.size), fc_ea, S_CK2);
+        end
         S_CK2: begin                                              // CMP2, CHK2: m2 to m
-            logic [31:0] lo, hi, v;
+            logic [31:0] lo, hi, v, t;
             size_t cs;
-            cs = r.ext[15] ? SZ_L : d.size;
-            lo = r.ext[15] ? sxs(r.m2, d.size) : r.m2; hi = r.ext[15] ? sxs(r.m, d.size) : r.m;
+            cs = ext[15] ? SZ_L : d.size;
+            lo = ext[15] ? sxs(m2, d.size) : m2; hi = ext[15] ? sxs(m, d.size) : m;
             v = merge('0, db - lo, cs); t = merge('0, hi - lo, cs);
             n.ccr[2] = v == 0 || v == t; n.ccr[0] = v > t;
             n.st = S_FIN;
-            if (n.ccr[0] && r.ext[11]) exc(8'd6, 4'd2, pcq);
+            if (n.ccr[0] && ext[11]) exc(8'd6, 4'd2, XP_PC);
         end
 
         S_CAS1: begin
             n.ccr = {r.ccr[4], nccr[3:0]};
-            if (nccr[2]) wr(r.ea, nb(d.size), dx, fc_data, S_FIN);
-            else begin w_reg({1'b0, r.ext[2:0]}, merge(db, r.m, d.size)); n.st = S_FIN; end
+            if (nccr[2]) wr(AB_EA, nb(d.size), W_DX, fc_data, S_FIN);
+            else begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; end
         end
         // CAS2: m2 and m are the two operands. Both compares must hold.
-        S_C2A: begin n.m2 = r.m; rd(dx, nb(d.size), fc_data, S_C2C); end
+        S_C2A: begin m2s = M2_M; rd(AB_DX, nb(d.size), fc_data, S_C2C); end
         S_C2C: begin
             n.ccr = {r.ccr[4], nccr[3:0]}; n.st = S_C2B;
-            if (!nccr[2]) begin
-                w_reg({1'b0, r.ext[18:16]}, merge(db, r.m2, d.size)); n.cnt = 10'd1; n.st = S_C2W;
-            end
+            if (!nccr[2]) begin w_part({1'b0, ext[18:16]}, R_M2, d.size, 1'b0); n.cnt = 10'd1; n.st = S_C2W; end
         end
         S_C2B: begin
             n.ccr = {r.ccr[4], nccr[3:0]}; n.st = S_C2D;
             if (!nccr[2]) begin n.cnt = 10'd1; n.st = S_C2W; end
         end
-        S_C2D: wr(dx, nb(d.size), da, fc_data, S_C2W);
+        S_C2D: wr(AB_DX, nb(d.size), W_DA, fc_data, S_C2W);
         S_C2W:
-            if (r.cnt[0]) begin w_reg({1'b0, r.ext[2:0]}, merge(db, r.m, d.size)); n.st = S_FIN; end
-            else wr(dx, nb(d.size), da, fc_data, S_FIN);
+            if (r.cnt[0]) begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; end
+            else wr(AB_DX, nb(d.size), W_DA, fc_data, S_FIN);
 
-        S_TAS1: begin n.ccr = nccr; wr(r.ea, 3'd1, res, fc_data, S_FIN); end
+        S_TAS1: begin n.ccr = nccr; wr(AB_EA, 3'd1, W_RES, fc_data, S_FIN); end
 
         S_BF0: begin                                              // offset, width and place
-            n.bfw = r.ext[5] ? {dx[4:0] == 0, dx[4:0]} : {r.ext[4:0] == 0, r.ext[4:0]};
-            n.bfo = r.ext[11] ? db : {27'd0, r.ext[10:6]};
-            if (bf_dn) begin
-                n.bf[39:8] = da; n.m2 = (da << n.bfo[4:0]) | (da >> (6'd32 - {1'b0, n.bfo[4:0]})); n.st = S_BF4;
-            end else begin n.ea = r.ea + {{3{n.bfo[31]}}, n.bfo[31:3]}; n.st = S_BF1; end
+            n.bfw = ext[5] ? {dx[4:0] == 0, dx[4:0]} : {ext[4:0] == 0, ext[4:0]};
+            bf0 = 1'b1; sum(X_EA, Y_BFO, '0);
+            if (bf_dn) begin m2s = M2_RES; n.st = S_BF4; end
+            else begin es = EA_AGU; n.st = S_BF1; end
         end
         S_BF1: begin
-            rd(r.ea, bf_n > 3'd4 ? 3'd4 : bf_n, fc_ea, S_BF2);
-            if (bf_n == 3'd5)                                     // a fifth byte takes longer
-                case (r.ir[10:8])
-                    3'd0:       n.budget = n.budget + 9'sd4;
-                    3'd1, 3'd3: n.budget = n.budget + 9'sd5;
-                    3'd7:       n.budget = n.budget + 9'sd6;
-                    default:    n.budget = n.budget + 9'sd8;
+            rd(AB_EA, bf_n4, fc_ea, S_BF2);
+            if (bf_5)                                             // a fifth byte takes longer
+                case (bf_op)
+                    3'd0:       dl = 9'sd4;
+                    3'd1, 3'd3: dl = 9'sd5;
+                    3'd7:       dl = 9'sd6;
+                    default:    dl = 9'sd8;
                 endcase
         end
         S_BF2: begin
-            if (r.cnt[0]) n.bf[7:0] = r.m[7:0];
-            else n.bf = {r.m, 8'd0} << {3'd4 - (bf_n > 3'd4 ? 3'd4 : bf_n), 3'b000};
-            n.cnt = 10'd1; n.m2 = 32'((n.bf << bf_bo) >> 8);
-            if (bf_n == 3'd5 && !r.cnt[0]) rd(r.ea + 32'd4, 3'd1, fc_ea, S_BF2);
+            bf2 = 1'b1; m2s = M2_BF; n.cnt = 10'd1; sum(X_EA, Y_0, 11'sd4);
+            if (bf_5 && !r.cnt[0]) rd(AB_AGU, 3'd1, fc_ea, S_BF2);
             else n.st = S_BF4;
         end
         S_BF4: begin
-            n.st = S_FIN; n.ccr[3:0] = {r.m2[31], (r.m2 & bf_mask) == 0, 2'b00};
-            case (r.ir[10:8])
+            n.st = S_FIN; n.ccr[3:0] = {m2[31], bf_in == 0, 2'b00};
+            sum(X_BFO, Y_0, {5'd0, bf_lz});
+            case (bf_op)
                 3'd0: ;
-                3'd1: w_reg({1'b0, r.ext[14:12]}, r.m2 >> (6'd32 - r.bfw));
-                3'd3: w_reg({1'b0, r.ext[14:12]}, 32'($signed(r.m2) >>> (6'd32 - r.bfw)));
-                3'd5: w_reg({1'b0, r.ext[14:12]}, r.bfo + {26'd0, bf_lz});
+                3'd1, 3'd3: w_reg({1'b0, ext[14:12]}, R_RES);
+                3'd5: w_reg({1'b0, ext[14:12]}, R_AGU);
                 default: begin
-                    if (r.ir[10:8] == 3'd7) n.ccr[3:2] = {bf_ins[31], (bf_ins & bf_mask) == 0};
-                    n.m = bf_new; n.bf = bf_put; n.st = S_BF5;
+                    if (bf_op == 3'd7) n.ccr[3:2] = {res[31], (res & bf_mask) == 0};
+                    bf4 = 1'b1; mss = M_BF; n.st = S_BF5;
                 end
             endcase
         end
         S_BF5:
-            if (bf_dn) begin
-                w_reg({1'b0, ry}, (r.m >> r.bfo[4:0]) | (r.m << (6'd32 - {1'b0, r.bfo[4:0]}))); n.st = S_FIN;
-            end else
-                wr(r.ea, bf_n > 3'd4 ? 3'd4 : bf_n, r.bf[39:8] >> {3'd4 - (bf_n > 3'd4 ? 3'd4 : bf_n), 3'b000},
-                   fc_data, bf_n == 3'd5 ? S_BF6 : S_FIN);
-        S_BF6: wr(r.ea + 32'd4, 3'd1, {24'd0, r.bf[7:0]}, fc_data, S_FIN);
+            if (bf_dn) begin w_reg({1'b0, ry}, R_RES); n.st = S_FIN; end
+            else wr(AB_EA, bf_n4, W_BF, fc_data, bf_5 ? S_BF6 : S_FIN);
+        S_BF6: begin sum(X_EA, Y_0, 11'sd4); wr(AB_AGU, 3'd1, W_BF, fc_data, S_FIN); end
 
-        S_MVS: begin
-            w_reg(r.ext[15:12], r.ext[15] ? sxs(r.m, d.size) : merge(db, r.m, d.size)); n.st = S_FIN;
-        end
+        S_MVS: begin w_part(ext[15:12], R_M, d.size, 1'b0); rsx = ext[15]; n.st = S_FIN; end
 
         S_STOP: if (r.trace || int_due) n.st = S_FIN;
         S_RSTI: begin n.cnt = r.cnt - 10'd1; if (r.cnt == 0) n.st = S_FIN; end
-        S_BKPT: begin n.ir = r.m[15:0]; n.d = dec; n.budget = {2'b00, dec.t}; n.st = S_START; end
+        S_BKPT: begin n.ir = m[15:0]; n.d = dec; load = 1'b1; n.st = S_START; end
 
         // RTE. ------------------------------------------------------------------------------
-        S_RTE0: rd(db, 3'd2, fc_data, S_RTE1);
-        S_RTE1: begin n.m2 = r.m; rd(db + 32'd6, 3'd2, fc_data, S_RTE2); end
+        S_RTE0: rd(AB_DB, 3'd2, fc_data, S_RTE1);
+        S_RTE1: begin m2s = M2_M; k = 11'sd6; rd(AB_AGU, 3'd2, fc_data, S_RTE2); end
         S_RTE2: begin
-            n.fmt = r.m[15:12];
-            case (r.m[15:12])
-                4'h1: begin w_reg(4'd15, db + 32'd8); set_sr(r.m2[15:0]); n.st = S_RTE0; end
-                4'h0, 4'h2, 4'h9: rd(db + 32'd2, 3'd4, fc_data, S_RTE3);
-                4'hA, 4'hB: rd(db + 32'd10, 3'd2, fc_data, S_RTB0);
-                default: begin n.trace = 1'b0; exc(8'd14, 4'd0, r.ipc); end
+            n.fmt = m[15:12];
+            case (m[15:12])
+                4'h1: begin k = 11'sd8; w_reg(4'd15, R_AGU); set_sr(m2[15:0]); n.st = S_RTE0; end
+                4'h0, 4'h2, 4'h9: begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
+                4'hA, 4'hB: begin k = 11'sd10; rd(AB_AGU, 3'd2, fc_data, S_RTB0); end
+                default: begin n.trace = 1'b0; exc(8'd14, 4'd0, XP_IPC); end
             endcase
         end
         S_RTE3: begin
-            w_reg(4'd15, db + (r.fmt == 4'h0 ? 32'd8 : r.fmt == 4'h2 ? 32'd12 : r.fmt == 4'h9 ? 32'd20 :
-                               r.fmt == 4'hA ? 32'd32 : 32'd92));
-            set_sr(r.m2[15:0]); n.st = S_FIN; jump(r.m);
+            k = r.fmt == 4'h0 ? 11'sd8 : r.fmt == 4'h2 ? 11'sd12 : r.fmt == 4'h9 ? 11'sd20 : r.fmt == 4'hA ? 11'sd32 : 11'sd92;
+            w_reg(4'd15, R_AGU); set_sr(m2[15:0]); n.st = S_FIN; jump(J_M);
         end
         S_RTB0: begin                                             // write again what a bus error stopped
-            n.ssw = r.m[15:0];
-            if (r.m[8] && !r.m[6]) rd(db + 32'd16, 3'd4, fc_data, S_RTB1);
-            else rd(db + 32'd2, 3'd4, fc_data, S_RTE3);
+            n.ssw = m[15:0];
+            if (m[8] && !m[6]) begin k = 11'sd16; rd(AB_AGU, 3'd4, fc_data, S_RTB1); end
+            else begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
         end
-        S_RTB1: begin n.ea = r.m; rd(db + 32'd24, 3'd4, fc_data, S_RTB2); end
-        S_RTB2: wr(r.ea, {r.ssw[5:4] == 0, r.ssw[5:4]}, r.m, r.ssw[2:0], S_RTB3);
-        S_RTB3: rd(db + 32'd2, 3'd4, fc_data, S_RTE3);
+        S_RTB1: begin es = EA_M; k = 11'sd24; rd(AB_AGU, 3'd4, fc_data, S_RTB2); end
+        S_RTB2: wr(AB_EA, {r.ssw[5:4] == 0, r.ssw[5:4]}, W_RES, r.ssw[2:0], S_RTB3);
+        S_RTB3: begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
 
         // Exceptions. ---------------------------------------------------------------------------
         S_J1: begin                                               // undo changed registers
-            if (r.je[1]) w_reg(r.jr1, r.jd1);
+            xs = X_J1;
+            if (r.je[1]) w_reg(r.jr1, R_AGU);
             n.je[1] = 1'b0; n.st = S_J0;
         end
         S_J0: begin
-            if (r.je[0]) w_reg(r.jr0, r.jd0);
+            xs = X_J0;
+            if (r.je[0]) w_reg(r.jr0, R_AGU);
             n.je[0] = 1'b0; n.st = S_X0;
         end
-        S_INT: begin n.vec = autovec ? {5'd3, r.lvl} : r.m[7:0]; n.st = S_X0; end
+        S_INT: begin n.vec = autovec ? {5'd3, r.lvl} : m[7:0]; n.st = S_X0; end
         S_X0: begin
             n.srs = sr; {n.t1, n.t0} = 2'b00; n.s = 1'b1; n.st = S_X1;
+            sum(X_XPC, Y_0, 11'sd4); xis = XI_AGU;                // stage B address of the long frame
             if (r.intr) n.im = r.lvl;
         end
         S_X1: begin
-            n.ea = db - (r.fmt == 4'hB ? 32'd92 : r.fmt == 4'h2 ? 32'd12 : 32'd8);
-            w_reg(4'd15, n.ea); n.cnt = '0; n.st = S_X2;
+            k = r.fmt == 4'hB ? -11'sd92 : r.fmt == 4'h2 ? -11'sd12 : -11'sd8;
+            es = EA_AGU; w_reg(4'd15, R_AGU); n.cnt = '0; n.st = S_X2;
         end
-        S_X2: begin
-            n.cnt = r.cnt + 10'd1;
+        S_X2: begin                                               // the data is in frame, below
+            n.cnt = r.cnt + 10'd1; xs = X_EA;
             case (r.cnt[5:0])
-                6'd0: wr(r.ea + 32'd6, 3'd2, {16'd0, r.fmt, 2'b00, r.vec, 2'b00}, fc_data, S_X2);
-                6'd1: wr(r.ea + 32'd2, 3'd4, r.xpc, fc_data, S_X2);
-                6'd2: wr(r.ea, 3'd2, {16'd0, r.srs}, fc_data, r.fmt[1] ? S_X2 : S_X3);
+                6'd0: begin k = 11'sd6; wr(AB_AGU, 3'd2, W_FR, fc_data, S_X2); end
+                6'd1: begin k = 11'sd2; wr(AB_AGU, 3'd4, W_FR, fc_data, S_X2); end
+                6'd2: wr(AB_AGU, 3'd2, W_FR, fc_data, r.fmt[1] ? S_X2 : S_X3);
                 default: begin
-                    if (r.fmt == 4'h2) t = r.ipc;
-                    else
-                        case (r.cnt[5:0])
-                            6'd3:    t = {16'd0, r.ssw};
-                            6'd5:    t = r.fa;
-                            6'd7:    t = r.fd;
-                            6'd10:   t = r.xpc + 32'd4;           // stage B address
-                            default: t = '0;
-                        endcase
-                    wr(r.ea + {24'd0, r.cnt[5:0], 2'b00} - 32'd4, 3'd4, t, fc_data,
-                       r.fmt == 4'h2 || r.cnt[5:0] == 6'd23 ? S_X3 : S_X2);
+                    k = {3'd0, r.cnt[5:0], 2'b00} - 11'sd4;
+                    wr(AB_AGU, 3'd4, W_FR, fc_data, r.fmt == 4'h2 || r.cnt[5:0] == 6'd23 ? S_X3 : S_X2);
                 end
             endcase
         end
@@ -780,28 +849,28 @@ module m68020
             if (r.intr && r.ms) begin                             // throwaway frame on the interrupt stack
                 n.srs = sr; n.ms = 1'b0; n.fmt = 4'h1; n.st = S_X1;
             end else n.st = S_X4;
-        S_X4: rd(r.vbr + {22'd0, r.vec, 2'b00}, 3'd4, fc_data, S_X5);
-        S_X5: begin n.intr = 1'b0; n.st = S_FIN; jump(r.m); n.flow = 1'b0; end
-        S_RES0: rd(32'd0, 3'd4, 3'd6, S_RES1);
-        S_RES1: begin w_reg(4'd15, r.m); rd(32'd4, 3'd4, 3'd6, S_X5); end
+        S_X4: begin sum(X_VBR, Y_0, {1'b0, r.vec, 2'b00}); rd(AB_AGU, 3'd4, fc_data, S_X5); end
+        S_X5: begin n.intr = 1'b0; n.st = S_FIN; jump(J_M); n.flow = 1'b0; end
+        S_RES0: begin sum(X_0, Y_0, '0); rd(AB_AGU, 3'd4, 3'd6, S_RES1); end
+        S_RES1: begin w_reg(4'd15, R_M); sum(X_0, Y_0, 11'sd4); rd(AB_AGU, 3'd4, 3'd6, S_X5); end
         S_HALT: ;
 
         S_FIN: begin
             n.lock = 1'b0; block = 1'b0;
-            if (r.pw) w_reg(r.pwr, r.pwd);
+            if (r.pw) w_part(r.pwr, r.pws == PW_LO ? R_LO : r.pws == PW_HI ? R_HI : R_M2, d.cls == C_MOVEP ? d.size : SZ_L, 1'b0);
             n.pw = 1'b0;
             if (wr_fault) begin
-                wr_clear = 1'b1; n.fd = f_data;
-                fault(8'd2, {8'h01, 1'b0, 1'b0, f_left[1:0], 1'b0, f_fc}, f_addr, pcq);
+                wr_clear = 1'b1; fd_we = 1'b1;
+                fault(8'd2, {8'h01, 1'b0, 1'b0, f_left[1:0], 1'b0, f_fc}, FA_WR, XP_PC);
                 n.je = 2'b00;
             end else if (r.budget <= 1) begin
                 n.g0 = 1'b0;
-                if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, pcq); end
+                if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, XP_PC); end
                 else if (int_due) begin
-                    exc(8'd0, 4'd0, pcq); n.lvl = level; nmi_ack = level == 3'd7; n.intr = 1'b1;
-                    rd({28'hFFF_FFFF, level, 1'b1}, 3'd1, 3'd7, S_INT); biack = 1'b1;
+                    exc(8'd0, 4'd0, XP_PC); n.lvl = level; nmi_ack = level == 3'd7; n.intr = 1'b1;
+                    rd(AB_INT, 3'd1, 3'd7, S_INT); biack = 1'b1;
                 end else if (qn != 0) begin
-                    n.ir = q0; n.d = dec; n.ipc = pcq; tk = 2'd1; n.st = S_START; n.budget = {2'b00, dec.t};
+                    n.ir = q0; n.d = dec; ipc_we = 1'b1; tk = 2'd1; n.st = S_START; load = 1'b1;
                     n.trace = r.t1; n.trace_flow = r.t0; n.flow = 1'b0; n.je = 2'b00;
                     {n.eapc, n.e2, n.e2_done, n.mmv} = '0; n.cnt = '0;
                 end
@@ -817,160 +886,324 @@ module m68020
             C_ALU: begin
                 n.ccr = nccr;
                 case (d.dst)
-                    D_X:  w_reg({1'b0, rx}, merge(db, res, res_size));
-                    D_XA: w_reg({1'b1, rx}, res);
+                    D_X:  w_part({1'b0, rx}, R_RES, res_size, 1'b0);
+                    D_XA: w_reg({1'b1, rx}, R_RES);
                     D_E:
-                        if (reg_op) w_reg(e_name, merge(da, res, res_size));
-                        else wr(r.ea, nb(d.size), res, fc_data, S_FIN);
+                        if (reg_op) w_part(e_name, R_RES, res_size, 1'b1);
+                        else wr(AB_EA, nb(d.size), W_RES, fc_data, S_FIN);
                     default: ;
                 endcase
             end
             C_MOVE: begin
-                n.m = op_e;
-                if (r.ir[8:6] == 3'd1) w_reg({1'b1, rx}, sxs(op_e, d.size));
+                if (first) mss = M_DA;
+                if (r.ir[8:6] == 3'd1) begin w_part({1'b1, rx}, R_RES, d.size, 1'b0); rsx = 1'b1; end
                 else begin
                     n.ccr = nccr;
-                    if (r.ir[8:6] == 3'd0) w_reg({1'b0, rx}, merge(db, op_e, d.size));
+                    if (r.ir[8:6] == 3'd0) w_part({1'b0, rx}, R_RES, d.size, 1'b0);
                     else if (r.ir[8:7] == 2'd1) begin
-                        wr(db, nb(d.size), op_e, fc_data, S_FIN);
-                        if (r.ir[6]) w_an(rx, db + step(d.size, rx), db);
+                        wr(mvd_sel(), nb(d.size), W_RES, fc_data, S_FIN);
+                        if (mvd_inc) w_an(rx, 1'b0);
                     end else n.st = S_MVD;
                 end
             end
             C_TWOMEM: begin
-                t = d.op == A_CMP ? da : da - step(d.size, ry);
-                w_an(ry, d.op == A_CMP ? da + step(d.size, ry) : t, da);
-                rd(t, nb(d.size), fc_data, S_TM1);
+                sum(X_DA, Y_0, d.op == A_CMP ? inc(d.size, ry) : -inc(d.size, ry)); w_an(ry, 1'b1);
+                rd(d.op == A_CMP ? AB_DA : AB_AGU, nb(d.size), fc_data, S_TM1);
             end
             C_MUL, C_DIV:
-                if (md_div && md_b == 0) exc(8'd5, 4'd2, pcq);
+                if (md_div && md_b == 0) exc(8'd5, 4'd2, XP_PC);
                 else begin
                     md_start = 1'b1; n.st = S_MD;
-                    if (md_div && md_long && md_signed) n.budget = n.budget + 9'sd12;
+                    if (md_div && md_long && md_signed) dl = 9'sd12;
                 end
             C_MOVEM: begin
-                n.mask = r.ext[15:0]; n.ea = mm_pre || mm_post ? da : r.ea;
+                n.mask = ext[15:0]; if (mm_pre || mm_post) es = EA_DA;
+                sum(X_DA, Y_0, -inc(d.size, 3'd0)); xis = XI_AGU;
                 n.st = r.ir[10] ? S_MML : S_MMS;
             end
             C_MOVEP: begin
-                t = da + r.ext; n.ea = t; n.cnt = d.size == SZ_L ? 10'd3 : 10'd1; n.m2 = '0;
+                sum(X_DA, Y_EXT, '0); es = EA_AGU; n.cnt = d.size == SZ_L ? 10'd3 : 10'd1;
                 if (r.ir[7]) n.st = S_MPW;
-                else begin rd(t, 3'd1, fc_data, S_MPR); n.ea = t + 32'd2; end
+                else rd(AB_AGU, 3'd1, fc_data, S_MPR);
             end
-            C_LEA: w_reg({1'b1, rx}, r.ea);
-            C_PEA: begin wr(db - 32'd4, 3'd4, r.ea, fc_data, S_FIN); w_reg(4'd15, db - 32'd4); end
-            C_JMP: jump(r.ea);
-            C_JSR: begin
-                wr(db - 32'd4, 3'd4, pcq, fc_data, S_FIN); w_reg(4'd15, db - 32'd4); jump(r.ea);
-            end
+            C_LEA: begin xs = X_EA; w_reg({1'b1, rx}, R_AGU); end
+            C_PEA: begin k = -11'sd4; wr(AB_AGU, 3'd4, W_EA, fc_data, S_FIN); w_reg(4'd15, R_AGU); end
+            C_JMP: jump(J_EA);
+            C_JSR: begin k = -11'sd4; wr(AB_AGU, 3'd4, W_PC, fc_data, S_FIN); w_reg(4'd15, R_AGU); jump(J_EA); end
             C_BCC, C_BSR:
-                if (qn < (r.ir[7:0] == 8'h00 ? 3'd1 : r.ir[7:0] == 8'hFF ? 3'd2 : 3'd0)) begin
+                if (qn < {1'b0, br_len}) begin
                     starved = 1'b1; n.st = r.st;
                 end else begin
-                    tk = r.ir[7:0] == 8'h00 ? 2'd1 : r.ir[7:0] == 8'hFF ? 2'd2 : 2'd0;
-                    t = pcq + (r.ir[7:0] == 8'h00 ? sx16(q0) : r.ir[7:0] == 8'hFF ? {q0, q1} : {{24{r.ir[7]}}, r.ir[7:0]});
+                    tk = br_len;
                     if (d.cls == C_BSR) begin
-                        wr(db - 32'd4, 3'd4, pcq + {29'd0, tk, 1'b0}, fc_data, S_FIN); w_reg(4'd15, db - 32'd4); jump(t);
-                    end else if (cond) jump(t);
-                    else if (r.ir[7:0] != 8'h00 && r.ir[7:0] != 8'hFF) n.budget = n.budget - 9'sd2;
+                        k = -11'sd4; wr(AB_AGU, 3'd4, W_PC, fc_data, S_FIN); w_reg(4'd15, R_AGU); jump(J_BR);
+                    end else if (cond) jump(J_BR);
+                    else if (br_len == 0) dl = -9'sd2;
                 end
             C_DBCC:
                 if (qn == 0) begin starved = 1'b1; n.st = r.st; end
                 else begin
                     tk = 2'd1;
                     if (!cond) begin
-                        w_reg({1'b0, ry}, {da[31:16], da[15:0] - 16'd1});
-                        if (da[15:0] != 0) jump(pcq + sx16(q0)); else n.budget = n.budget + 9'sd4;
+                        sum(X_DA, Y_0, -11'sd1); w_part({1'b0, ry}, R_AGU, SZ_W, 1'b1);
+                        if (da[15:0] != 0) jump(J_BR); else dl = 9'sd4;
                     end
                 end
-            C_RTS, C_RTD: begin n.cnt = 10'd4; rd(db, 3'd4, fc_data, S_RTS); end
-            C_RTR: rd(db, 3'd2, fc_data, S_RTR);
+            C_RTS, C_RTD: begin n.cnt = 10'd4; rd(AB_DB, 3'd4, fc_data, S_RTS); end
+            C_RTR: rd(AB_DB, 3'd2, fc_data, S_RTR);
             C_RTE: n.st = S_RTE0;
             C_LINK: begin
-                t = db - 32'd4; n.m2 = t + r.ext;
-                wr(t, 3'd4, ry == 3'd7 ? t : da, fc_data, S_LINK);
-                w_reg({1'b1, ry}, t);
+                k = -11'sd4; m2s = M2_AGU;
+                wr(AB_AGU, 3'd4, ry == 3'd7 ? W_AGU : W_DA, fc_data, S_LINK);
+                w_reg({1'b1, ry}, R_AGU);
             end
-            C_UNLK: begin rd(da, 3'd4, fc_data, S_UNLK); w_an(3'd7, da + 32'd4, db); end
+            C_UNLK: begin sum(X_DA, Y_0, 11'sd4); rd(AB_DA, 3'd4, fc_data, S_UNLK); w_an(3'd7, 1'b0); end
             C_EXG: begin
-                w_reg({r.ir[7:6] == 2'd1 && r.ir[3], rx}, da);
-                n.pw = 1'b1; n.pwr = {r.ir[3], ry}; n.pwd = db;
+                xs = X_DA; w_reg({r.ir[7:6] == 2'd1 && r.ir[3], rx}, R_AGU);
+                n.pw = 1'b1; n.pwr = {r.ir[3], ry}; n.pws = PW_M2; m2s = M2_DB;
             end
-            C_TRAP: exc(d.vec, 4'd0, pcq);
-            C_TRAPCC: if (r.ir[15:12] == 4'h4 ? r.ccr[1] : cond) exc(8'd7, 4'd2, pcq);
-            C_CHK: begin
-                logic neg, high;
+            C_TRAP: exc(d.vec, 4'd0, XP_PC);
+            C_TRAPCC: if (r.ir[15:12] == 4'h4 ? r.ccr[1] : cond) exc(8'd7, 4'd2, XP_PC);
+            C_CHK: begin                                          // the ALU compares
+                logic neg;
                 neg = d.size == SZ_W ? db[15] : db[31];
-                high = $signed(sxs(db, d.size)) > $signed(sxs(op_e, d.size));
                 n.ccr[2:0] = 3'b000;
-                if (neg || high) begin n.ccr[3] = neg; exc(8'd6, 4'd2, pcq); end
+                if (neg || (nccr[3] == nccr[1] && !nccr[2])) begin n.ccr[3] = neg; exc(8'd6, 4'd2, XP_PC); end
             end
-            C_CHK2: rd(r.ea, nb(d.size), fc_ea, S_CK1);
-            C_CAS: begin n.lock = 1'b1; block = 1'b1; rd(r.ea, nb(d.size), fc_data, S_CAS1); end
-            C_CAS2: begin n.lock = 1'b1; block = 1'b1; rd(dx, nb(d.size), fc_data, S_C2A); end
-            C_TAS: begin n.lock = 1'b1; block = 1'b1; rd(r.ea, 3'd1, fc_data, S_TAS1); end
+            C_CHK2: rd(AB_EA, nb(d.size), fc_ea, S_CK1);
+            C_CAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, nb(d.size), fc_data, S_CAS1); end
+            C_CAS2: begin n.lock = 1'b1; block = 1'b1; rd(AB_DX, nb(d.size), fc_data, S_C2A); end
+            C_TAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, 3'd1, fc_data, S_TAS1); end
             C_BF: n.st = S_BF0;
-            C_MOVEC:
-                case (r.ext[11:0])
-                    12'h000, 12'h001, 12'h002, 12'h801, 12'h802: begin
-                        if (!r.ir[0])
-                            w_reg(r.ext[15:12], r.ext[11:0] == 12'h000 ? {29'd0, r.sfc} : r.ext[11:0] == 12'h001 ? {29'd0, r.dfc} :
-                                  r.ext[11:0] == 12'h002 ? {30'd0, r.cacr} : r.ext[11:0] == 12'h801 ? r.vbr : r.caar);
-                        else
-                            case (r.ext[11:0])
-                                12'h000: n.sfc = db[2:0];
-                                12'h001: n.dfc = db[2:0];
-                                12'h002: begin n.cacr = db[1:0]; centry = db[2]; cclear = db[3]; end
-                                12'h801: n.vbr = db;
-                                default: n.caar = db;
-                            endcase
+            C_MOVEC: begin
+                case (ext[11:0])
+                    12'h000, 12'h001, 12'h002: begin
+                        srv = {13'd0, ext[1] ? {1'b0, r.cacr} : ext[0] ? r.dfc : r.sfc};
+                        if (!r.ir[0]) w_reg(ext[15:12], R_SR);
+                        else if (ext[1]) begin n.cacr = db[1:0]; centry = db[2]; cclear = db[3]; end
+                        else if (ext[0]) n.dfc = db[2:0];
+                        else n.sfc = db[2:0];
                     end
-                    12'h800, 12'h803, 12'h804:
-                        if (!r.ir[0]) w_reg(r.ext[15:12], da);
-                        else begin rfwe = 1'b1; rfwa = pa; rfwd = db; end
-                    default: begin n.trace = 1'b0; exc(8'd4, 4'd0, r.ipc); end
+                    12'h801, 12'h802:
+                        if (!r.ir[0]) begin xs = ext[0] ? X_VBR : X_CAAR; w_reg(ext[15:12], R_AGU); end
+                        else begin vbr_we = ext[0]; caar_we = ext[1]; end
+                    12'h800, 12'h803, 12'h804: begin
+                        w_reg(ext[15:12], R_AGU); xs = r.ir[0] ? X_DB : X_DA;
+                        if (r.ir[0]) rfwa = pa;
+                    end
+                    default: begin n.trace = 1'b0; exc(8'd4, 4'd0, XP_IPC); end
                 endcase
+            end
             C_MOVES:
-                if (r.ext[11]) wr(r.ea, nb(d.size), db, r.dfc, S_FIN);
-                else rd(r.ea, nb(d.size), r.sfc, S_MVS);
+                if (ext[11]) wr(AB_EA, nb(d.size), W_DB, r.dfc, S_FIN);
+                else rd(AB_EA, nb(d.size), r.sfc, S_MVS);
             C_TOSR: begin
-                srv = r.ir[15:12] != 4'h0 ? op_e[15:0] : r.ir[11:9] == 3'd0 ? sr | r.ext[15:0] :
-                      r.ir[11:9] == 3'd1 ? sr & r.ext[15:0] : sr ^ r.ext[15:0];
-                if (d.priv) begin set_sr(srv); jump(pcq); end
+                srv = r.ir[15:12] != 4'h0 ? op_e[15:0] : r.ir[11:9] == 3'd0 ? sr | ext[15:0] :
+                      r.ir[11:9] == 3'd1 ? sr & ext[15:0] : sr ^ ext[15:0];
+                if (d.priv) begin set_sr(srv); jump(J_PC); end
                 else n.ccr = srv[4:0];
             end
             C_FROMSR: begin
                 srv = r.ir[9] ? {11'd0, r.ccr} : sr;
-                if (reg_op) w_reg({1'b0, ry}, {da[31:16], srv});
-                else wr(r.ea, 3'd2, {16'd0, srv}, fc_data, S_FIN);
+                if (reg_op) w_part({1'b0, ry}, R_SR, SZ_W, 1'b1);
+                else wr(AB_EA, 3'd2, W_SR, fc_data, S_FIN);
             end
-            C_USP: if (r.ir[3]) w_reg({1'b1, ry}, db); else begin rfwe = 1'b1; rfwa = P_USP; rfwd = da; end
-            C_STOP: begin set_sr(r.ext[15:0]); n.st = S_STOP; end
+            C_USP: begin
+                w_reg({1'b1, ry}, R_AGU); xs = r.ir[3] ? X_DB : X_DA;
+                if (!r.ir[3]) rfwa = P_USP;
+            end
+            C_STOP: begin set_sr(ext[15:0]); n.st = S_STOP; end
             C_RESET: begin n.cnt = 10'd511; n.st = S_RSTI; end
             C_NOP: if (writing) begin n.st = r.st; stall = 1'b1; end
-            C_BKPT: rd({27'd0, ry, 2'b00}, 3'd2, 3'd7, S_BKPT);
-            default: begin n.trace = 1'b0; exc(d.vec, 4'd0, r.ipc); end          // C_EXC
+            C_BKPT: begin sum(X_0, Y_0, {6'd0, ry, 2'b00}); rd(AB_AGU, 3'd2, 3'd7, S_BKPT); end
+            default: begin n.trace = 1'b0; exc(d.vec, 4'd0, XP_IPC); end          // C_EXC
             endcase
         end
 
         // Waiting for a word costs extra if it has to come over the bus.
         if (starved && fetching) stall = 1'b1;
-        if (stall) n.budget = r.budget + (n.budget - (r.budget - 9'sd1));
         // A word that never came: the instruction cannot go on.
         if ((tk != 0 && qe[0]) || (tk == 2'd2 && qe[1])) begin
-            breq = 1'b0; rfwe = 1'b0; flush = 1'b0; tk = 2'd0;
-            fault(8'd2, 16'h5000 | {13'd0, r.s, 2'b10}, qe[0] ? pcq : pcq + 32'd2, r.st == S_FIN ? pcq : r.ipc);
+            rfwe = 1'b0; jmp = 1'b0; tk = 2'd0;
+            fault(8'd2, 16'h5000 | {13'd0, r.s, 2'b10}, FA_QPC, r.st == S_FIN ? XP_PC : XP_IPC);
         end
+        left = base + dl;
+        n.budget = load ? {2'b00, dec.t} : stall ? r.budget + dl : left;
+
+        // The bus cycle. The write that ends an instruction starts when its clocks are used up.
+        breq = go && !flt && !(bwe && go_ret == S_FIN && left > 0);
+        flush = jmp && !flt;
+        if (go) begin
+            n.rqn = bn; n.rqfc = bfc; n.ret = go_ret;
+            if (!flt) n.st = avail && breq ? (bwe ? go_ret : S_RDW) : bwe ? S_WRI : S_RDI;
+        end
+        if (flt) n.st = r.g0 ? S_HALT : S_J1;
+    end
+
+    // The datapath. -----------------------------------------------------------------------------
+    logic [31:0] agu, ax, ay, az, jbase, qpc, frame, rv, xd;
+    always_comb begin
+        case (xs)
+            X_DA:    ax = da;
+            X_DB:    ax = db;
+            X_EA:    ax = ea;
+            X_M:     ax = m;
+            X_M2:    ax = m2;
+            X_PC:    ax = pcq;
+            X_VBR:   ax = vbr;
+            X_CAAR:  ax = caar;
+            X_XPC:   ax = xpc;
+            X_BFO:   ax = bfo;
+            X_J0:    ax = jd0;
+            X_J1:    ax = jd1;
+            default: ax = '0;
+        endcase
+        case (ys)
+            Y_W:     ay = sx16(q0);
+            Y_L:     ay = {q0, q1};
+            Y_B:     ay = {{24{q0[7]}}, q0[7:0]};
+            Y_EXT:   ay = ext;
+            Y_BFO:   ay = {{3{bfo_in[31]}}, bfo_in[31:3]};
+            default: ay = '0;
+        endcase
+        case (zs)
+            Z_XV:    az = xval;
+            Z_XI:    az = xi;
+            default: az = {{21{k[10]}}, k};
+        endcase
+        agu = ax + ay + az;
+    end
+
+    always_comb
+        case (as)
+            AB_DA:   baddr = da;
+            AB_DB:   baddr = db;
+            AB_DX:   baddr = dx;
+            AB_EA:   baddr = ea;
+            AB_RQ:   baddr = rqa;
+            AB_INT:  baddr = {28'hFFF_FFFF, level, 1'b1};
+            default: baddr = agu;
+        endcase
+    always_comb begin                                            // exception frames
+        case (r.cnt[5:0])
+            6'd0:    frame = {16'd0, r.fmt, 2'b00, r.vec, 2'b00};
+            6'd1:    frame = xpc;
+            6'd2:    frame = {16'd0, r.srs};
+            6'd3:    frame = r.fmt == 4'h2 ? ipc : {16'd0, r.ssw};
+            6'd5:    frame = fa;
+            6'd7:    frame = fd;
+            6'd10:   frame = xi;
+            default: frame = '0;
+        endcase
+        case (ws)
+            W_M2:    bdata = m2;
+            W_XI:    bdata = xi;
+            W_DA:    bdata = da;
+            W_DB:    bdata = db;
+            W_DX:    bdata = dx;
+            W_EA:    bdata = ea;
+            W_PC:    bdata = pcn;
+            W_AGU:   bdata = agu;
+            W_SR:    bdata = {16'd0, srv};
+            W_FR:    bdata = frame;
+            W_BF:    bdata = r.st == S_BF6 ? {24'd0, bf[7:0]} : bf[39:8] >> bf_pad;
+            W_RQ:    bdata = rqd;
+            default: bdata = res;
+        endcase
+    end
+    always_comb begin                                            // register write
+        case (rs)
+            R_RES:   rv = res;
+            R_M:     rv = m;
+            R_M2:    rv = m2;
+            R_LO:    rv = md_lo;
+            R_HI:    rv = md_hi;
+            R_HILO:  rv = {md_hi[15:0], md_lo[15:0]};
+            R_SR:    rv = {16'd0, srv};
+            default: rv = agu;
+        endcase
+        rfwd = rsx ? sxs(rv, rsz) : merge(rold ? da : db, rv, rsz);
+    end
+    always_comb begin                                            // jumps
+        case (js)
+            J_M:     jbase = m;
+            J_EA:    jbase = ea;
+            default: jbase = pcq;
+        endcase
+        flush_pc = jbase + (js == J_BR ? br_d : '0);
+        qpc = qe[0] ? pcq : pcq + 32'd2;
+        xd = sv_da ? da : db;
     end
 
     always_ff @(posedge clk)
         if (cpu_rst) begin
+            {ipc, ea, m, m2, ext, xi, rqa, rqd, vbr, caar, bfo, bf, xpc, fa, fd, jd0, jd1} <= '0;
+        end else if (ce) begin
+            if (ipc_we) ipc <= pcq;
+            case (es)
+                EA_AB:  ea <= baddr;
+                EA_AGU: ea <= agu;
+                EA_DA:  ea <= da;
+                EA_M:   ea <= m;
+                default: ;
+            endcase
+            case (mss)
+                M_BUS:  m <= rdata;
+                M_DA:   m <= da;
+                M_M2:   m <= m2;
+                M_IML:  m <= {q0, q1};
+                M_IMW:  m <= {16'd0, q0};
+                M_BF:   m <= bf_new;
+                default: ;
+            endcase
+            case (m2s)
+                M2_M:     m2 <= m;
+                M2_BUS:   m2 <= rdata;
+                M2_DB:    m2 <= db;
+                M2_AGU:   m2 <= agu;
+                M2_RES:   m2 <= res;
+                M2_BF:    m2 <= 32'((bf_get << bf_bo) >> 8);
+                M2_SHIFT: m2 <= {m2[23:0], m[7:0]};
+                default: ;
+            endcase
+            if (ext_we) ext <= d.pre == P_LONG ? {q0, q1} : sx16(q0);
+            case (xis)
+                XI_0:   xi <= '0;
+                XI_XV:  xi <= xval;
+                XI_AGU: xi <= agu;
+                default: ;
+            endcase
+            if (go) begin rqa <= baddr; if (bwe) rqd <= bdata; end
+            if (vbr_we) vbr <= db;
+            if (caar_we) caar <= db;
+            if (bf0) bfo <= bfo_in;
+            if (bf2) bf <= bf_get;
+            else if (bf4) bf <= bf_put;
+            case (xps)
+                XP_IPC: xpc <= ipc;
+                XP_PC:  xpc <= pcq;
+                XP_JMP: xpc <= flush_pc;
+                default: ;
+            endcase
+            case (fas)
+                FA_JMP: fa <= flush_pc;
+                FA_BUS: fa <= now_addr;
+                FA_WR:  fa <= f_addr;
+                FA_QPC: fa <= qpc;
+                default: ;
+            endcase
+            if (fd_we) fd <= f_data;
+            if (sv && r.je[0]) jd1 <= xd;
+            if (sv && !r.je[0]) jd0 <= xd;
+        end
+
+    always_ff @(posedge clk)
+        if (cpu_rst) begin
             r.st <= S_RES0; r.ret <= S_FIN; r.d <= IDLE; r.s <= 1'b1; r.im <= 3'd7; r.g0 <= 1'b1;
-            r.ir <= '0; r.ipc <= '0; r.ea <= '0; r.m <= '0; r.m2 <= '0; r.ext <= '0; r.fx <= '0; r.xi <= '0;
-            r.budget <= '0; r.rqa <= '0; r.rqd <= '0; r.ccr <= '0; r.vbr <= '0; r.caar <= '0; r.cacr <= '0;
-            r.sfc <= '0; r.dfc <= '0; r.mask <= '0; r.cnt <= '0; r.mmr <= '0; r.index <= '0; r.bfo <= '0; r.bfw <= '0; r.bf <= '0;
-            r.pwr <= '0; r.pwd <= '0; r.vec <= '0; r.fmt <= '0; r.xpc <= '0; r.srs <= '0; r.ssw <= '0; r.fa <= '0;
-            r.fd <= '0; r.lvl <= '0; r.jr0 <= '0; r.jr1 <= '0; r.jd0 <= '0; r.jd1 <= '0; r.eapc <= '0; r.e2 <= '0;
+            r.ir <= '0; r.fx <= '0; r.budget <= '0; r.ccr <= '0; r.cacr <= '0;
+            r.sfc <= '0; r.dfc <= '0; r.mask <= '0; r.cnt <= '0; r.mmr <= '0; r.index <= '0; r.bfw <= '0;
+            r.pwr <= '0; r.pws <= PW_M2; r.vec <= '0; r.fmt <= '0; r.srs <= '0; r.ssw <= '0;
+            r.lvl <= '0; r.jr0 <= '0; r.jr1 <= '0; r.eapc <= '0; r.e2 <= '0;
             r.e2_done <= '0; r.lock <= '0; r.t1 <= '0; r.t0 <= '0; r.ms <= '0; r.mmv <= '0; r.pw <= '0;
             r.intr <= '0; r.trace <= '0; r.trace_flow <= '0; r.flow <= '0; r.rqn <= '0; r.rqfc <= '0; r.je <= '0;
         end else if (ce) r <= n;
