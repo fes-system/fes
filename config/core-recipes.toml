@@ -4,7 +4,7 @@
 version = 1
 # In-tree native family files (ADR 0013): their recipe rows live beside the
 # family's cores and are read as part of this registry.
-families = ["sources/misteross/cores/fes-spectrum/fes/core.toml"]
+families = []
 
 [[recipes]]
 core_id = "fes.menu"
