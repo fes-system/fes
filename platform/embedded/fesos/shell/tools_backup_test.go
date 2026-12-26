@@ -422,3 +422,45 @@ func TestBackupRoomsCaseSensitivityAndErrors(t *testing.T) {
 		t.Fatalf("expected failing dir in stderr, got %q", errBuf.String())
 	}
 }
+
+func TestBuildAndRestoreBackupArchiveHelpers(t *testing.T) {
+	ctx := context.Background()
+	fsys := newMemFS(true)
+	putMemFile(t, fsys, "FES/PREFS.JSON", []byte(`{"theme":"retro"}`))
+
+	built, err := BuildBackupArchive(ctx, fsys, time.Date(2026, 12, 26, 4, 30, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("BuildBackupArchive: %v", err)
+	}
+	if len(built.Files) != 1 || built.Files[0].Path != "FES/PREFS.JSON" || built.Created != "2026-12-26T04:30:00Z" {
+		t.Fatalf("unexpected BuildBackupArchive result: %+v", built)
+	}
+
+	roFS := newMemFS(false)
+	dry, err := RestoreBackupArchive(ctx, roFS, built.ZipBytes, true, nil)
+	if err != nil || !dry.DryRun || len(dry.Files) != 1 {
+		t.Fatalf("dryRun restore = %+v, err=%v", dry, err)
+	}
+
+	_ = fsys.RemoveFile(ctx, "FES/PREFS.JSON")
+	var synced bool
+	res, err := RestoreBackupArchive(ctx, fsys, built.ZipBytes, false, func(context.Context) error {
+		synced = true
+		return nil
+	})
+	if err != nil || res.DryRun || !synced || len(res.Files) != 1 {
+		t.Fatalf("restore = %+v synced=%t err=%v", res, synced, err)
+	}
+	if got := readMemFileStr(t, fsys, "FES/PREFS.JSON"); got != `{"theme":"retro"}` {
+		t.Fatalf("restored PREFS.JSON = %q", got)
+	}
+
+	for name, bad := range map[string][]byte{
+		"empty":   nil,
+		"corrupt": []byte("not-a-zip"),
+	} {
+		if _, err := RestoreBackupArchive(ctx, fsys, bad, true, nil); !errors.Is(err, ErrInvalidBackup) {
+			t.Fatalf("%s: expected ErrInvalidBackup, got %v", name, err)
+		}
+	}
+}

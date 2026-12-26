@@ -27,7 +27,7 @@
 //   - DiskDirty replies with disk_dirty_word, three clocks after
 //     disk_dirty_index names its word.
 // Persistence. Words 0..7, the settings, are machine_settings (word n in
-// bits 16n+15:16n), held as the 19 bits a valid record can differ in. Words 8..71 hold CMOS 00h..7Fh, two bytes a
+// bits 16n+15:16n), held as the 21 bits a valid record can differ in. Words 8..71 hold CMOS 00h..7Fh, two bytes a
 // word, low byte first, in a RAM the machine writes a byte at a time
 // (cmos_write) and reads while cmos_load is high (the word at cmos_load_pair
 // a clock later). Words 8..14 are the clock's registers 00h..0Dh, which change
@@ -104,11 +104,11 @@ module fes_computer_storage #(
     localparam [31:0] MAX_SECTORS = `FES_COMPUTER_ATA_DISK_MAX_SECTORS;
     localparam [7:0] WORDS = 8'(`FES_COMPUTER_PC386_MACHINE_WORD_COUNT);
     localparam [15:0] SB_IRQ_MASK = 16'(`FES_COMPUTER_PC386_SB_IRQ_MASK);
-    // A valid settings record: {SB IRQ, SB base is 240h, word 3, word 2,
-    // frequency, preset}. Words 6 and 7 and every other bit are constants.
-    localparam [18:0] DEFAULTS = {3'(`FES_COMPUTER_PC386_SB_IRQ_DEFAULT), 16'd0};
-    function automatic [127:0] settings_words(input [18:0] held);
-        settings_words = {16'd0, 16'(`FES_COMPUTER_PC386_SB_DMA), 13'd0, held[18:16],
+    // A valid settings record: {gameport, SB IRQ, SB base is 240h, word 3, word 2,
+    // frequency, preset}. Word 6 and every other bit are constants.
+    localparam [20:0] DEFAULTS = {2'd0, 3'(`FES_COMPUTER_PC386_SB_IRQ_DEFAULT), 16'd0};
+    function automatic [127:0] settings_words(input [20:0] held);
+        settings_words = {14'd0, held[20:19], 16'(`FES_COMPUTER_PC386_SB_DMA), 13'd0, held[18:16],
                           held[15] ? 16'(`FES_COMPUTER_PC386_SB_BASE240) : 16'(`FES_COMPUTER_PC386_SB_BASE220),
                           15'd0, held[14], 15'd0, held[13], 6'd0, held[12:3], 13'd0, held[2:0]};
     endfunction
@@ -183,7 +183,7 @@ module fes_computer_storage #(
     // The staged settings: each word's own check as it is written, and the
     // bits kept of it. Commit needs every word written since Begin, so all
     // eight checks are of this staging.
-    reg [18:0] settings_held, staged_held;
+    reg [20:0] settings_held, staged_held;
     reg [7:0] staged_ok;
     assign machine_settings = settings_words(settings_held);
     // M10K leaves undefined a read of the word being written: when the
@@ -506,7 +506,10 @@ module fes_computer_storage #(
                                     staged_ok[5] <= argument < 16'd8 && SB_IRQ_MASK[argument[3:0]];
                                 end
                                 3'd6: staged_ok[6] <= argument == 16'(`FES_COMPUTER_PC386_SB_DMA);
-                                default: staged_ok[7] <= argument == 16'd0;
+                                default: begin
+                                    staged_held[20:19] <= argument[1:0];
+                                    staged_ok[7] <= argument <= 16'(`FES_COMPUTER_PC386_GAMEPORT_MAX);
+                                end
                             endcase
                             reply(1'b0, 16'd0);
                         end

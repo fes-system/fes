@@ -993,6 +993,24 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 runner.stop_lease_renewal()
                 runner.logf.close()
 
+    def test_should_send_ctrl_b_fallback(self) -> None:
+        self.assertTrue(v2b.should_send_ctrl_b_fallback(""))
+        self.assertTrue(v2b.should_send_ctrl_b_fallback("FES_NATIVE_MENU_STATE frames=42\n"))
+        self.assertFalse(v2b.should_send_ctrl_b_fallback("FES_DUALBOOT_TRAMPOLINE next=linux\n"))
+        self.assertFalse(v2b.should_send_ctrl_b_fallback("U-Boot 2025.01\n"))
+        self.assertFalse(v2b.should_send_ctrl_b_fallback("panic: runtime error\n"))
+
+    def test_ctrl_b_fallback_ignores_initial_uboot_banner(self) -> None:
+        # Simulate UART buffer containing initial U-Boot 2025 banner before FesOS
+        # became ready, and ensure only post-ready output gates Ctrl-B.
+        uart_log = "U-Boot 2025.01 (initial)\nFES_NATIVE_AGENT_READY addr=192.168.10.3:8182\n"
+        ready_off = len(uart_log)
+        after_ready_idle = uart_log + "FES_NATIVE_MENU_STATE frames=5017\n"
+        self.assertFalse(v2b.should_send_ctrl_b_fallback(after_ready_idle))
+        self.assertTrue(v2b.should_send_ctrl_b_fallback(after_ready_idle[ready_off:]))
+        after_ready_panic = uart_log + "panic: oops\n"
+        self.assertFalse(v2b.should_send_ctrl_b_fallback(after_ready_panic[ready_off:]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,12 @@ func DeclaresAtaDisk(descriptor corepackage.Descriptor) bool {
 		declaresRequired(descriptor, AtaDiskInterface())
 }
 
+// DeclaresLaunchDisks reports a package whose hard disk, floppies or CD the kit
+// stages before the core starts.
+func DeclaresLaunchDisks(descriptor corepackage.Descriptor) bool {
+	return DeclaresAtaDisk(descriptor) || DeclaresAtapiCd(descriptor)
+}
+
 // DeclaresDe25AtaPaged reports a DE25 pc386 descriptor whose ATA disk is
 // served on demand over the 8 KiB shared window region (up to 2 GiB).
 func DeclaresDe25AtaPaged(descriptor corepackage.Descriptor) bool {
@@ -425,7 +431,7 @@ func InferDiskGeometryFor(mbr []byte, size, maxBytes int64) (DiskGeometry, error
 	}
 }
 
-// MachineSettings are the settings words 0..6 of the fes.pc386.machine
+// MachineSettings are the settings words 0..7 of the fes.pc386.machine
 // record that FogCast writes for the next launch.
 type MachineSettings struct {
 	Preset      uint16 `json:"preset"`
@@ -435,9 +441,10 @@ type MachineSettings struct {
 	SBBase      uint16 `json:"sb_base"`
 	SBIRQ       uint16 `json:"sb_irq"`
 	SBDMA       uint16 `json:"sb_dma"`
+	Gameport    uint16 `json:"gameport,omitempty"`
 }
 
-// DefaultMachineSettings is a missing record: max, coherent, 220h, IRQ 7, DMA 1.
+// DefaultMachineSettings is a missing record: max, coherent, 220h, IRQ 7, DMA 1, gameport auto.
 func DefaultMachineSettings() MachineSettings {
 	return MachineSettings{SBBase: uint16(generated.FesComputerPc386SbBase220),
 		SBIRQ: uint16(generated.FesComputerPc386SbIrqDefault), SBDMA: uint16(generated.FesComputerPc386SbDma)}
@@ -445,7 +452,8 @@ func DefaultMachineSettings() MachineSettings {
 
 // Valid applies the layout's commit rules (mister-packages computer-io.md).
 func (m MachineSettings) Valid() bool {
-	if uint32(m.Preset) >= generated.FesComputerPc386PresetCount || m.CodeProfile > 1 || m.Turbo > 1 {
+	if uint32(m.Preset) >= generated.FesComputerPc386PresetCount || m.CodeProfile > 1 || m.Turbo > 1 ||
+		uint32(m.Gameport) > generated.FesComputerPc386GameportMax {
 		return false
 	}
 	if m.Frequency != 0 && (uint32(m.Preset) == generated.FesComputerPc386PresetMaxPerformance ||
@@ -459,16 +467,19 @@ func (m MachineSettings) Valid() bool {
 
 // String is the MachineSettingsHeader form.
 func (m MachineSettings) String() string {
+	if m.Gameport != 0 {
+		return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%d,%d", m.Preset, m.Frequency, m.CodeProfile, m.Turbo, m.SBBase, m.SBIRQ, m.SBDMA, m.Gameport)
+	}
 	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%d", m.Preset, m.Frequency, m.CodeProfile, m.Turbo, m.SBBase, m.SBIRQ, m.SBDMA)
 }
 
 // ParseMachineSettings reads the MachineSettingsHeader form; Valid still applies.
 func ParseMachineSettings(value string) (MachineSettings, bool) {
 	parts := strings.Split(value, ",")
-	if len(parts) != 7 {
+	if len(parts) != 7 && len(parts) != 8 {
 		return MachineSettings{}, false
 	}
-	var fields [7]uint16
+	var fields [8]uint16
 	for i, part := range parts {
 		if part == "" || len(part) > 5 || (len(part) > 1 && part[0] == '0') {
 			return MachineSettings{}, false
@@ -480,7 +491,7 @@ func ParseMachineSettings(value string) (MachineSettings, bool) {
 		fields[i] = uint16(n)
 	}
 	return MachineSettings{Preset: fields[0], Frequency: fields[1], CodeProfile: fields[2], Turbo: fields[3],
-		SBBase: fields[4], SBIRQ: fields[5], SBDMA: fields[6]}, true
+		SBBase: fields[4], SBIRQ: fields[5], SBDMA: fields[6], Gameport: fields[7]}, true
 }
 
 // StagedDisk names a hard-disk image the kit holds by digest, with the

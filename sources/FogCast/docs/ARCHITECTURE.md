@@ -318,9 +318,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. A
-machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
-and floppies staged by digest and bound to the game, as an AT does, and the
-agent sends them as `ata_disk` and `floppies` in the same request. The
+machine that declares `fes.media.ata-disk` (an Amiga) or `fes.media.atapi-cd` (a
+CD32) instead has its hard disk, floppies and CD staged by digest and bound to the
+game, as an AT does, and the agent sends them as `ata_disk`, `floppies` and
+`cd_image` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -4043,7 +4044,17 @@ chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
 core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
 `storage.unused_objects` / `unused_bytes`, and remove them through
-`POST /api/cleanup`. An upload needs a
+`POST /api/cleanup`. On bare-metal FesOS, `GET /api/state` may also report
+`maintenance` capability booleans (`screenshot`, `dmesg`, `backup`, `restore`),
+enabling the **Maintenance** tab in `content_page.html` (hidden on Linux
+FogCast where `maintenance` is omitted). All four endpoints require the same
+PIN session cookie and `X-FES-Content: 1` header:
+`GET /api/maintenance/screenshot` (`image/png`, `nosniff`, fetched as a `blob:`
+URL preview), `GET /api/maintenance/dmesg` (`text/plain`, optional `?lines=N`
+default 200 capped at 2000), `GET /api/maintenance/backup` (`application/zip`
+built by `shell.BuildBackupArchive`), and `POST /api/maintenance/restore`
+(optional `?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
+`shell.MaxBackupArchiveSize`). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is
@@ -6418,7 +6429,8 @@ no icons and draws embedded art or marks.
 
 FesOS has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
-index and writes the matched entries of the offered cores
+index, applies a `core-options.json` beside it, and writes the matched entries
+of the offered cores
 (`corecatalog.CoreRecord`, encoded by `corecatalog.EncodeCoreRecords`, at
 most 64 KiB) to `FES/COREINFO.JSN` beside them. The launcher reads that file
 at startup and hands it to `App.SetCoreRecords`, which keeps a read-only
@@ -6487,6 +6499,16 @@ pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
 prior-generation blobs.
+Core settings: a kit decodes the index strictly and refuses all of it over one
+unknown field, so `publish` moves the settings its spec rows name with
+`options_file` out of the index into `core-options.json`
+(`corecatalog.SplitCoreOptions`). `core-options.json.sig` signs its exact bytes
+with the index key under a separate domain. Each entry names a core and its
+exact package id. `RemoteClient.FetchIndex` reads the file after it has verified
+the index, and `corecatalog.ApplyCoreOptions` sets `CoreV2.Options` on the
+matching cores. If the file is missing or refused, the last cached copy that
+verifies is used. Otherwise the cores show no settings, and the index still
+loads. Unknown fields in this file are ignored.
 Catalog firmware (ADR 0014): a spec's `[[firmware]] dir = "..."` rows name
 bundled-firmware object directories (`internal/bundledfirmware.LoadDir`);
 `publish` packs each into a deterministic tar (`bundledfirmware.Archive`:

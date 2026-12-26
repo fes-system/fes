@@ -544,9 +544,9 @@ A DE25 Spectrum or Atari ST package uses the same selection, readiness and
 envelope, but nothing is linked: it requires `fes.fabric.firmware-upload` 1.0,
 the kit stages the selected ROM itself, and the runtime uploads it while the
 machine is held. The returned receipt names the package's unchanged payload as
-the programmed image. When the package also declares `fes.media.ata-disk`, the
-entry's hard disk and floppies launch with the ROM. A package with a linked ROM
-and a hard disk is refused.
+the programmed image. When the package also declares `fes.media.ata-disk` or
+`fes.media.atapi-cd`, the entry's hard disk, floppies and CD launch with the ROM. A
+package with a linked ROM and a hard disk or CD drive is refused.
 
 Format-3 selection is not tied to one machine. A `fes.computer` 1.0 package
 such as `fes.apple2` declares one `firmware` ROM (`apple2-firmware`, 16 KiB)

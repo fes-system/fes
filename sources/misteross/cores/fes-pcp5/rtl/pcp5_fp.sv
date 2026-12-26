@@ -280,6 +280,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue, register_issue,
+    // The head may issue as soon as the unit is ready, and has not changed
+    // since the clock before if this was high then without an issue.
+    input logic head_waiting,
     // The scalar sequencer issues this instruction, behind an empty queue.
     input logic sequenced,
     // The step of a state transfer the sequencer is running, and its layout.
@@ -1280,23 +1283,36 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           arg0[78:64] != 15'h7fff ? 3'b010 : {1'b0,arg0[62:0] == 0,1'b1};
     wire dispatch_stack_fault = empty_arith || empty_copy || empty_extended_store || empty_integer ||
                                 load_fault || exchange_fault || sign_fault || trig_fault;
-    wire [6:0] nonreal_dispatch_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
+    wire [6:0] unrounded_flags = test_invalid || trig_invalid ? 7'h01 : dispatch_stack_fault ? 7'h41 :
                                        log_zero || extract_zero ? 7'h04 :
                                        trig_denormal_trap ? 7'h02 :
                                        axis_answer || below_range ? {1'b0,1'b1,3'd0,trig_denormal_active,1'b0} :
                                        trig_denormal_active ? 7'h02 :
                                        unary_nan ? {6'd0,!arg0[62]} :
-                                       {1'b0,action == STORE_INT ? int_flags :
-                                        action == LOAD && memory ? operand_flags : 6'd0};
-    wire [6:0] dispatch_flags = action == STORE_REAL && !dispatch_stack_fault ?
-                                real_store_flags : nonreal_dispatch_flags;
+                                       {1'b0,action == LOAD && memory ? operand_flags : 6'd0};
+    wire [6:0] dispatch_flags = dispatch_stack_fault ? unrounded_flags : action == STORE_REAL ? real_store_flags :
+                                action == STORE_INT ? {1'b0,int_flags} : unrounded_flags;
     // FISTP m64 still stores and pops for unmasked precision. It reports
     // that exception at the next waiting x87 instruction.
     // Dispatch only suppresses supported instructions for flags they can
     // unmask. Preserve all conversion flags independently for the ROB.
     wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
-    wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
-                             action == STORE_REAL ? (converted_real_invalid && unmasked[0]) || store_trap :
+    // Whether a store traps on its rounded value comes last out of the
+    // rounding, and would decide whether everything behind it moves. It can
+    // trap only with that exception unmasked: then the store waits one clock
+    // at the head and reads the answer from a register.
+    wire store_checks = action == STORE_INT ? unmasked[0] : action == STORE_REAL && |unmasked[4:3];
+    wire store_settled = count < 8 && !trig_active && !exception_hold &&
+                         (!valid[src0] || available(src0)) && (!store_packed || pack_done);
+    wire store_answer = action == STORE_INT ? invalid_integer && unmasked[0] : store_trap;
+    logic store_checked, store_trapped;
+    always_ff @(posedge clk) begin
+        store_checked <= !reset && head_waiting && !issue && store_checks && store_settled;
+        store_trapped <= store_answer;
+    end
+    wire round_trap = store_checks && store_trapped;
+    wire dispatch_unmasked = action == STORE_INT ? round_trap :
+                             action == STORE_REAL ? (converted_real_invalid && unmasked[0]) || round_trap :
                              dispatch_stack_fault ? unmasked[0] : log_zero || extract_zero ? unmasked[2] :
                              trig_denormal_trap ? 1'b1 : unary_nan ? !arg0[62] && unmasked[0] :
                              // A denormal real is loaded whether its exception is masked or not.
@@ -1304,14 +1320,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // The same answer for the three stores whose request it suppresses, from
     // their register operand alone: no store waits on the memory operand's
     // conversion or on the transcendental checks, which name no store.
-    wire store_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
-                          action == STORE_REAL ? (converted_real_invalid && unmasked[0]) || store_trap :
+    wire store_unmasked = action == STORE_INT ? round_trap :
+                          action == STORE_REAL ? (converted_real_invalid && unmasked[0]) || round_trap :
                           empty_extended_store && unmasked[0];
     // Invalid operation and zero divide follow from the operands alone, and
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
     // raise an unmasked exception and overlaps as it does fully masked.
-    // Register, real-store and integer-store dispatch flags are final, so a clean move is
+    // A register move's flags and a store's trap are final at issue, so a clean move is
     // safe too. Classify the bypassed operands; this feeds registers only.
     function automatic logic is_normal(input logic [79:0] x);
         return x[63] && x[78:64] != 0 && x[78:64] != 15'h7fff;
@@ -1333,7 +1349,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     endcase
     wire risky_arithmetic = action == ARITH && !empty_arith && !(masks_supported && arithmetic_safe);
     wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER}) &&
-                      masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
+                      masks_supported && (action inside {STORE_INT,STORE_REAL} ? !store_unmasked :
+                                          !(|(unrounded_flags[5:0] & unmasked & 6'b000101)));
     wire hold_issue = serial && (action == ARITH ? empty_arith || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
     assign issue_holds = hold_issue;
@@ -1390,7 +1407,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 // next instruction that waits; unmasked, the invalid
                 // operation stores nothing and pops nothing.
                 supported = qword_integer_store || action == STORE_REAL || valid[src0] || answer_fault;
-                ready &= (!valid[src0] || available(src0)) && (!store_packed || pack_done);
+                ready &= store_settled && (!store_checks || store_checked);
                 operand_be = format == INT16 ? 4'h3 : 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
@@ -1828,6 +1845,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         assert (action != TRIG || !memory);
         assert (!pair_step || (opcode == 8'hd9 && modrm == 8'hc1));
         assert (!(action inside {STORE_INT,STORE_REAL,STORE_REAL80}) || store_unmasked == dispatch_unmasked);
+        // The registered answer is the one the store's rounding gives now.
+        assert (!(head_waiting && ready && action inside {STORE_INT,STORE_REAL}) ||
+                (store_answer == round_trap && store_unmasked == |(dispatch_flags[5:0] & unmasked & 6'b011101)));
         // A paired FXCH finds both of its registers full once its partner
         // has issued, raises nothing, and follows no other partner.
         if (issue && exchanging) begin

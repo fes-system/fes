@@ -243,7 +243,8 @@ module hdmi_pr_realcore_slot_atari_st (
     st_system #(
         .SYSTEM_CLOCK_HZ(100_000_000),
         .ENABLE_FLOPPY_WRITE(1),
-        .EARLY_RAM_WRITE_COMPLETION(1)
+        .EARLY_RAM_WRITE_COMPLETION(1),
+        .CPU_STEP_RAM(1)
     ) system (
         .clk_sys(clk),
         .reset(machine_reset),
