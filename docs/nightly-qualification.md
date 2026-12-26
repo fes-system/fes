@@ -388,6 +388,31 @@ image under a version already kept, is refused. `stage` publishes the newest thr
 `de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
+For `de25-nano.fesos`, [`scripts/powerboat/nightly-fesos.py`](../scripts/powerboat/nightly-fesos.py)
+automates the build, Contract 5 kit test, descriptor generation, and history
+admission:
+
+```sh
+python3 scripts/powerboat/nightly-fesos.py plan
+python3 scripts/powerboat/nightly-fesos.py run
+```
+
+`plan` inspects `origin/main` against the newest `de25-nano.fesos` entry in
+`~/.local/share/fes-catalog/nightly/os-images/entries.json` and reports
+`qualify` when no entry exists yet or when FesOS-affecting paths changed.
+`run` builds `UPLOAD.BIN` via `build-de25-fesos.sh`, claims a serial-attached
+DE25 kit through `de25_pool.py --needs-video no --needs-serial --wait --run`
+(without `--kit`), requires all 8 Contract 5 surfaces and `restore_verified: true`
+in `verdict.json`, writes the `fes.os-image` descriptor via
+`fes-catalog-publish os-image --fesos-fit`, admits the image via
+`nightly_catalog.add_os_image()`, and removes large build outputs while
+retaining logs, `verdict.json`, descriptor, and evidence. It enforces a
+single-flight lock, `>=30 GiB` free disk, `OWNER` files, and a 2-FAIL latch per
+head. Powerboat adoption requires installing the script beside
+`build-de25-fesos.sh`, `hil-de25-fesos.sh`, `de25_pool.py`, and
+`verify_fesos_2b.py`, staging `FESOS_INPUTS_DIR`, and enabling a periodic
+systemd user timer.
+
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
 cells, firmware, kit software and OS images it published.
