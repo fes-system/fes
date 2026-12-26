@@ -177,7 +177,8 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 	if (h.version != FesDe25Model3LoaderStreamVersion)
 		return {ErrorCode::invalid_request, "unsupported model3 stream version", "admission"};
 	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
-		h.input_mode != FesDe25Model3LoaderInputModeBass)
+		h.input_mode != FesDe25Model3LoaderInputModeBass &&
+		h.input_mode != FesDe25Model3LoaderInputModeBassUpright)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (reserved != 0)
 		return {ErrorCode::invalid_request, "model3 header reserved field must be zero", "admission"};
@@ -305,25 +306,49 @@ Model3InputWords EncodeModel3Input(
 	std::uint8_t p2 = static_cast<std::uint8_t>((base_sys_p1 >> 16) & 0xFFu);
 	const std::uint8_t dsw = static_cast<std::uint8_t>((base_sys_p1 >> 24) & 0xFFu);
 
-	if (input_mode == FesDe25Model3LoaderInputModeBass) {
-		// Verified on DE25 hardware (bassdx):
-		//   in_sys_b0: b0=Coin1, b4=Start1 (opens Lure Select)
-		//   in_p1:     b4=Cast, b5=Select/Confirm
-		//   adc_lo:    ch0=stick X, ch1=stick Y, ch2=reel (R/X=up, L/Y=down)
+	if (input_mode == FesDe25Model3LoaderInputModeBass ||
+		input_mode == FesDe25Model3LoaderInputModeBassUpright) {
+		// Verified against Supermodel Src/Model3/Model3.cpp & Inputs.cpp:
+		//   in_sys_b0: b0=Coin1, b4=Start1 (active-low)
+		//   in_p1:
+		//     Bass (deluxe/std): b4=Cast, b5=Select (active-HIGH, in_p1 idle 0xCF, 0x01FFCFFF)
+		//     Bass Upright:      b0=Cast, b1=Select (active-LOW, idle 0xFF)
+		//   adc_lo: ch0=Rod Y, ch1=Rod X, ch2=Tension (L/Y), ch3=Reel (X=mid, R=fast)
+		//   adc_hi: ch4=Stick Y, ch5=Stick X, ch6..7=base
 		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // Select -> Coin1
 		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // Start -> Start1
-		if (p1_buttons & 0x10u) p1 &= static_cast<std::uint8_t>(~0x10u);     // A -> Cast
-		if (p1_buttons & 0x20u) p1 &= static_cast<std::uint8_t>(~0x20u);     // B -> Select/Confirm
-		const std::uint8_t ch0 = StickToAdc(stick_x);
-		const std::uint8_t ch1 = StickToAdc(stick_y);
-		std::uint8_t ch2 = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
-		if (p1_buttons & (kModel3InputR | kModel3InputX)) ch2 = 0xFFu;
-		else if (p1_buttons & (kModel3InputL | kModel3InputY)) ch2 = 0x00u;
-		const std::uint8_t ch3 = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
-		out.adc_lo = static_cast<std::uint32_t>(ch0) |
-			(static_cast<std::uint32_t>(ch1) << 8) |
+		if (input_mode == FesDe25Model3LoaderInputModeBassUpright) {
+			if (p1_buttons & 0x10u) p1 &= static_cast<std::uint8_t>(~0x01u); // A -> Cast (active-low)
+			if (p1_buttons & 0x20u) p1 &= static_cast<std::uint8_t>(~0x02u); // B -> Select (active-low)
+		} else {
+			if (p1_buttons & 0x10u) p1 |= 0x10u; // A -> Cast (active-high)
+			if (p1_buttons & 0x20u) p1 |= 0x20u; // B -> Select (active-high)
+		}
+		std::uint8_t axis_x = 0x80u;
+		if (stick_x != 0) axis_x = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) axis_x = 0x00u; // Left
+		else if (p1_buttons & 0x08u) axis_x = 0xFFu; // Right
+		std::uint8_t axis_y = 0x80u;
+		if (stick_y != 0) axis_y = StickToAdc(stick_y);
+		else if (p1_buttons & 0x01u) axis_y = 0x00u; // Up
+		else if (p1_buttons & 0x02u) axis_y = 0xFFu; // Down
+
+		const std::uint8_t base_ch2 = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		const std::uint8_t base_ch3 = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		const std::uint8_t ch2 = (p1_buttons & (kModel3InputL | kModel3InputY)) ? 0xFFu : base_ch2;
+		const std::uint8_t ch3 = (p1_buttons & kModel3InputR) ? 0xFFu :
+			((p1_buttons & kModel3InputX) ? 0x80u : base_ch3);
+		out.adc_lo = static_cast<std::uint32_t>(axis_y) |
+			(static_cast<std::uint32_t>(axis_x) << 8) |
 			(static_cast<std::uint32_t>(ch2) << 16) |
 			(static_cast<std::uint32_t>(ch3) << 24);
+
+		const std::uint8_t ch6 = static_cast<std::uint8_t>((base_adc_hi >> 16) & 0xFFu);
+		const std::uint8_t ch7 = static_cast<std::uint8_t>((base_adc_hi >> 24) & 0xFFu);
+		out.adc_hi = static_cast<std::uint32_t>(axis_y) |
+			(static_cast<std::uint32_t>(axis_x) << 8) |
+			(static_cast<std::uint32_t>(ch6) << 16) |
+			(static_cast<std::uint32_t>(ch7) << 24);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2

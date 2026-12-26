@@ -14,8 +14,9 @@ const (
 	MaxRegions    = 16
 	MaxImageBytes = 256 << 20
 
-	InputModeVF3  uint32 = 0
-	InputModeBass uint32 = 1
+	InputModeVF3         uint32 = 0
+	InputModeBass        uint32 = 1
+	InputModeBassUpright uint32 = 2
 
 	BankBFixedCromOffset    uint32 = 0x00800000
 	BankBFixedCromSize      uint32 = 8 << 20
@@ -34,8 +35,10 @@ const (
 	DefaultAdcLo uint32 = 0x80808080
 	DefaultAdcHi uint32 = 0x80808080
 
-	VF3InitSysP1  uint32 = 0xFFFFFFFF
-	BassInitSysP1 uint32 = 0x01FFFFFF
+	VF3InitSysP1         uint32 = 0xFFFFFFFF
+	BassInitSysP1        uint32 = 0x01FFCFFF
+	BassUprightInitSysP1 uint32 = 0x01FFFFFF
+	BassInitAdcLo        uint32 = 0x00008080
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16
@@ -153,7 +156,7 @@ func validateHeader(h Header) error {
 	if h.Version != Version {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
-	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass {
+	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass && h.InputMode != InputModeBassUpright {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
 	if len(h.Regions) == 0 || len(h.Regions) > MaxRegions {

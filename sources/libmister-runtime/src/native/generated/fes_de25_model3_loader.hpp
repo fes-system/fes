@@ -55,6 +55,7 @@ constexpr std::uint32_t FesDe25Model3LoaderStreamMaxRegions = 0x10u;
 constexpr std::uint32_t FesDe25Model3LoaderStreamVersion = 0x1u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeVf3 = 0x0u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeBass = 0x1u;
+constexpr std::uint32_t FesDe25Model3LoaderInputModeBassUpright = 0x2u;
 
 } // namespace generated
 } // namespace native

@@ -52,6 +52,20 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	if err != nil {
 		return ErrScannedGameNotFound
 	}
+	if strings.Contains(relativePath, "#") {
+		return ErrScannedGameShared
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(relativePath)
+	var childCount int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM games
+		WHERE library_id = ? AND relative_path LIKE ? ESCAPE '\'`,
+		root.ID, escaped+"#%").Scan(&childCount); err != nil {
+		return fmt.Errorf("check merged games: %w", err)
+	}
+	if childCount > 0 {
+		return ErrScannedGameShared
+	}
 	directory, err := os.OpenRoot(root.Path)
 	if err != nil {
 		return fmt.Errorf("open library root: %w", err)

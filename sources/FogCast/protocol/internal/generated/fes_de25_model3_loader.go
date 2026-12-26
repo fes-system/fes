@@ -47,4 +47,5 @@ const (
 	FesDe25Model3LoaderStreamVersion           uint32 = 0x1
 	FesDe25Model3LoaderInputModeVf3            uint32 = 0x0
 	FesDe25Model3LoaderInputModeBass           uint32 = 0x1
+	FesDe25Model3LoaderInputModeBassUpright    uint32 = 0x2
 )

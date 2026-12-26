@@ -161,9 +161,9 @@ std::string WriteSyntheticStream(const std::string& dir)
 	std::memcpy(data.data(), "FESM3R1\0", 8);
 	WriteLE32(data.data() + 8, FesDe25Model3LoaderStreamVersion);
 	WriteLE32(data.data() + 12, FesDe25Model3LoaderInputModeBass);
-	WriteLE32(data.data() + 16, 0x01FFFFFFu);
+	WriteLE32(data.data() + 16, 0x01FFCFFFu);
 	WriteLE32(data.data() + 20, 0x000000FFu);
-	WriteLE32(data.data() + 24, 0x80808080u);
+	WriteLE32(data.data() + 24, 0x00008080u);
 	WriteLE32(data.data() + 28, 0x80808080u);
 	WriteLE32(data.data() + 32, 1u);
 	// Region 0: 16 bytes at 0x06200000 mirrored to 0x06300000.
@@ -211,15 +211,48 @@ int main()
 		assert(((vf3.sys_p1 >> 16) & 0xFFu) == 0xFDu); // P2 K(b1) low
 		assert(((vf3.sys_p1 >> 24) & 0xFFu) == 0xFFu); // DSW preserved
 
+		const auto bass_idle = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeBass, 0x01FFCFFFu, 0x00008080u, 0x80808080u,
+			0, 0, 0, 0);
+		assert(bass_idle.sys_p1 == 0x01FFCFFFu);
+		assert(bass_idle.adc_lo == 0x00008080u);
+		assert(bass_idle.adc_hi == 0x80808080u);
+
 		const auto bass = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeBass, 0x01FFFFFFu, 0x80808080u, 0x80808080u,
-			0x80u | 0x10u | kModel3InputR, 0, 127, -128);
-		assert((bass.sys_p1 & 0xFFu) == 0xEFu);        // Start1 low
-		assert(((bass.sys_p1 >> 8) & 0xFFu) == 0xEFu); // Cast(b4) low
+			FesDe25Model3LoaderInputModeBass, 0x01FFCFFFu, 0x00008080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x20u | kModel3InputR | kModel3InputL, 0, 127, -128);
+		assert((bass.sys_p1 & 0xFFu) == 0xEEu);        // Start1 + Coin1 low
+		assert(((bass.sys_p1 >> 8) & 0xFFu) == 0xFFu); // Cast(b4) + Select(b5) active-HIGH
 		assert(((bass.sys_p1 >> 24) & 0xFFu) == 0x01u);// DSW=0x01 preserved
-		assert((bass.adc_lo & 0xFFu) == 255u);         // X = +127 -> 255
-		assert(((bass.adc_lo >> 8) & 0xFFu) == 0u);    // Y = -128 -> 0
-		assert(((bass.adc_lo >> 16) & 0xFFu) == 255u); // R -> reel high
+		assert((bass.adc_lo & 0xFFu) == 0u);           // ch0 = Rod Y (-128 -> 0)
+		assert(((bass.adc_lo >> 8) & 0xFFu) == 255u);  // ch1 = Rod X (+127 -> 255)
+		assert(((bass.adc_lo >> 16) & 0xFFu) == 255u); // ch2 = Tension (L -> 0xFF)
+		assert(((bass.adc_lo >> 24) & 0xFFu) == 255u); // ch3 = Reel fast (R -> 0xFF)
+		assert((bass.adc_hi & 0xFFu) == 0u);           // ch4 = Stick Y (-128 -> 0)
+		assert(((bass.adc_hi >> 8) & 0xFFu) == 255u);  // ch5 = Stick X (+127 -> 255)
+
+		// D-pad fallback when analog stick is centered + X = medium reel speed.
+		const auto bass_dpad = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeBass, 0x01FFCFFFu, 0x00008080u, 0x80808080u,
+			0x01u | 0x08u | kModel3InputX, 0, 0, 0); // Up + Right + X
+		assert((bass_dpad.adc_lo & 0xFFu) == 0u);           // ch0 = Rod Y (Up -> 0)
+		assert(((bass_dpad.adc_lo >> 8) & 0xFFu) == 255u);  // ch1 = Rod X (Right -> 255)
+		assert(((bass_dpad.adc_lo >> 16) & 0xFFu) == 0u);   // ch2 = Tension idle
+		assert(((bass_dpad.adc_lo >> 24) & 0xFFu) == 0x80u);// ch3 = Reel mid (X -> 0x80)
+		assert((bass_dpad.adc_hi & 0xFFu) == 0u);           // ch4 = Stick Y (Up -> 0)
+		assert(((bass_dpad.adc_hi >> 8) & 0xFFu) == 255u);  // ch5 = Stick X (Right -> 255)
+
+		// Upright Bass (getbassur): active-LOW Cast(b0) / Select(b1).
+		const auto bass_ur = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeBassUpright, 0x01FFFFFFu, 0x00008080u, 0x80808080u,
+			0x10u | 0x20u | 0x02u | 0x04u | kModel3InputY, 0, 0, 0); // A + B + Down + Left + Y
+		assert(((bass_ur.sys_p1 >> 8) & 0xFFu) == 0xFCu);    // b0 & b1 low
+		assert((bass_ur.adc_lo & 0xFFu) == 255u);            // ch0 = Rod Y (Down -> 255)
+		assert(((bass_ur.adc_lo >> 8) & 0xFFu) == 0u);       // ch1 = Rod X (Left -> 0)
+		assert(((bass_ur.adc_lo >> 16) & 0xFFu) == 255u);    // ch2 = Tension (Y -> 0xFF)
+		assert(((bass_ur.adc_lo >> 24) & 0xFFu) == 0u);      // ch3 = Reel idle
+		assert((bass_ur.adc_hi & 0xFFu) == 255u);            // ch4 = Stick Y (Down -> 255)
+		assert(((bass_ur.adc_hi >> 8) & 0xFFu) == 0u);       // ch5 = Stick X (Left -> 0)
 	}
 
 	// 3. Full LoadImage -> StartGuest -> Input -> StopAndSave -> Persistence round-trip.
@@ -250,8 +283,8 @@ int main()
 		// Backup RAM restored.
 		assert((bridge.bank_b[FesDe25Model3LoaderBackupRamOffset] & 0xFFu) == 0x5Au);
 		// Defaults seeded from header.
-		assert(bridge.sys_p1 == 0x01FFFFFFu);
-		assert(bridge.adc_lo == 0x80808080u);
+		assert(bridge.sys_p1 == 0x01FFCFFFu);
+		assert(bridge.adc_lo == 0x00008080u);
 
 		// Simulate FesGpCoreDriver::Start releasing exec_hold, then StartGuest.
 		bridge.bridge_status &= ~FesDe25Model3LoaderBridgeStatusExecHold;
@@ -267,9 +300,11 @@ int main()
 		snap.x = 64;
 		snap.y = -64;
 		assert(loader.ApplyInputSnapshot(snap, 500).ok());
-		assert(((bridge.sys_p1 >> 8) & 0xFFu) == 0xEFu);
-		assert((bridge.adc_lo & 0xFFu) == 192u);
-		assert(((bridge.adc_lo >> 8) & 0xFFu) == 64u);
+		assert(((bridge.sys_p1 >> 8) & 0xFFu) == 0xDFu);  // Cast(b4) active-HIGH over 0xCF
+		assert((bridge.adc_lo & 0xFFu) == 64u);           // ch0 = Rod Y (-64 -> 64)
+		assert(((bridge.adc_lo >> 8) & 0xFFu) == 192u);   // ch1 = Rod X (+64 -> 192)
+		assert((bridge.adc_hi & 0xFFu) == 64u);           // ch4 = Stick Y (-64 -> 64)
+		assert(((bridge.adc_hi >> 8) & 0xFFu) == 192u);   // ch5 = Stick X (+64 -> 192)
 
 		// Mutate EEPROM and Backup RAM as guest would, then StopAndSave.
 		bridge.eeprom[1] = 0x5678u;

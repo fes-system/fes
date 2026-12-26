@@ -3,6 +3,7 @@ package catalog
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,12 +14,12 @@ import (
 )
 
 func TestIsModel3Set(t *testing.T) {
-	for _, okName := range []string{"vf3.zip", "VF3TB.ZIP", "bassdx.zip", "getbass.zip"} {
+	for _, okName := range []string{"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip"} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "scud.zip", "unknown.zip"} {
+	for _, badName := range []string{"vf3.bin", "scud.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -95,7 +96,76 @@ func TestOpenModel3RealROM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseHeader: %v", err)
 	}
-	if hdr.InputMode != model3.InputModeBass || hdr.InitSysP1 != model3.BassInitSysP1 {
+	if hdr.InputMode != model3.InputModeBass || hdr.InitSysP1 != model3.BassInitSysP1 || hdr.InitAdcLo != model3.BassInitAdcLo {
 		t.Fatalf("unexpected header: %+v", hdr)
+	}
+}
+
+func TestModel3MergedScanAndOpenAllStep1Sets(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	for _, name := range []string{"vf3.zip", "bassdx.zip"} {
+		if _, err := os.Stat(filepath.Join(romDir, name)); err != nil {
+			t.Skipf("real ROM %s absent: %v", name, err)
+		}
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3", System: protocol.Model3Platform, Path: romDir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	want := []struct {
+		relPath   string
+		mode      uint32
+		initP1    uint32
+		initAdcLo uint32
+	}{
+		{"vf3.zip", model3.InputModeVF3, model3.VF3InitSysP1, model3.DefaultAdcLo},
+		{"vf3.zip#vf3a", model3.InputModeVF3, model3.VF3InitSysP1, model3.DefaultAdcLo},
+		{"vf3.zip#vf3c", model3.InputModeVF3, model3.VF3InitSysP1, model3.DefaultAdcLo},
+		{"vf3.zip#vf3tb", model3.InputModeVF3, model3.VF3InitSysP1, model3.DefaultAdcLo},
+		{"bassdx.zip", model3.InputModeBass, model3.BassInitSysP1, model3.BassInitAdcLo},
+		{"bassdx.zip#getbass", model3.InputModeBass, model3.BassInitSysP1, model3.BassInitAdcLo},
+		{"bassdx.zip#getbassdx", model3.InputModeBass, model3.BassInitSysP1, model3.BassInitAdcLo},
+		{"bassdx.zip#getbassur", model3.InputModeBassUpright, model3.BassUprightInitSysP1, model3.BassInitAdcLo},
+	}
+	for _, tc := range want {
+		g, ok := byPath[tc.relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", tc.relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, tc.relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", tc.relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", tc.relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", tc.relPath, err)
+		}
+		if hdr.InputMode != tc.mode || hdr.InitSysP1 != tc.initP1 || hdr.InitAdcLo != tc.initAdcLo {
+			t.Fatalf("%s header = (%d, 0x%08x, 0x%08x), want (%d, 0x%08x, 0x%08x)",
+				tc.relPath, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo, tc.mode, tc.initP1, tc.initAdcLo)
+		}
+	}
+	// RemoveScannedGame must refuse deleting merged parent or clone entries.
+	if err := store.RemoveScannedGame(ctx, byPath["vf3.zip"].ID, root); !errors.Is(err, ErrScannedGameShared) {
+		t.Fatalf("remove merged parent error = %v, want ErrScannedGameShared", err)
+	}
+	if err := store.RemoveScannedGame(ctx, byPath["vf3.zip#vf3tb"].ID, root); !errors.Is(err, ErrScannedGameShared) {
+		t.Fatalf("remove merged clone error = %v, want ErrScannedGameShared", err)
 	}
 }
