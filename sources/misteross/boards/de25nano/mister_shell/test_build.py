@@ -2017,6 +2017,13 @@ foreach c $::CALLS {puts $c}
         self.assertIn("fes_audio_capture_fifo.v", (HERE / "fes_de25_mister_shell_hw.tcl").read_text())
 
 
+    def test_window_storage_review_binds_the_compiled_sources(self):
+        for path in ("boards/de25nano/mister_shell/fes_mister_window.v",
+                     "cores/fes-common/rtl/fes_hps_ddr_guard.v"):
+            source = "sources/misteross/" + path
+            self.assertIn(source, build.SOURCES)
+            self.assertEqual(hashlib.sha256((ROOT / source).read_bytes()).hexdigest(), signoff_bases.SOURCES[path])
+
     def test_signoff_bases_cover_the_picture_shape(self):
         from boards.de25nano.scanout import machine_findings as mf
         sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()

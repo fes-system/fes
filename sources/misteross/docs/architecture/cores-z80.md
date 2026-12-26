@@ -15,7 +15,7 @@ and the Coleco expansion bus is optional. The RTL and mailbox simulations also
 retain the older media path described below. A/B map to Fire 1/2;
 the twelve keypad bits represent 0..9, *, #. Each active-high full-state write
 addresses port 0 or 1. HOLD neutralizes both controllers. The machine contains
-a TV80 Z80-compatible CPU, Coleco reset/cartridge/RAM map, shared TMS9918-style
+the shared `fes_z80_nmos` CPU, Coleco reset/cartridge/RAM map, shared TMS9918-style
 renderer for Graphics I, Graphics II, Text and Multicolor on the fixed
 256×192 logical raster, two active-low controller views and the FES video path.
 In mailbox diagnostics, a raw 1–32 KiB cartridge image uses the fixed
@@ -111,7 +111,7 @@ marked as path-specific are not requirements of the other lane.
 | Boundary | Current accommodation and ownership |
 | --- | --- |
 | Toolchain selection | Apple II uses nextpnr `5fe55f3d` (#276), Spectrum and C64 use nextpnr main `bd7a1c0d` (#276 merged), and Coleco v2 pins nextpnr `bec82e36` (#296, #299; retains #289, #290 and #292); every lock pins Yosys `a4f4f071`. Each validates its matching F0/F1 boundary `$ROUTETHRU` map. The Coleco development shell uses the repository-level nextpnr `9128800f` and its C/D map. SMS and SG-1000 match the repository-level pins (Yosys `a4f4f071`, nextpnr `9128800f`, Mistral `8fcc4cb4`). Quartus needs neither lock. |
-| Verilog/VHDL frontend | OSS uses Verilog TV80/T80pa with `TV80_REFRESH=1`; Quartus may retain its VHDL T80pa path. This is an OSS frontend choice, not a nextpnr gap. |
+| CPU frontend | OSS and Quartus compile the same `fes_z80_nmos` sources. |
 | Machine RAM | Both lanes use registered-address RAM semantics. OSS selects `coleco_dpram` with registered `ram_style="m10k_tdp"`; Quartus uses `altsyncram`. Default simulation alone keeps asynchronous reads. |
 | Registered media bridge | Both lanes prime the mailbox result, delay the cartridge write address, flush the final byte, and re-arm on `media_ready` falling or reset rising. This is required by the registered memory schedule in both lanes. |
 | VDP multi-read VRAM | A single VRAM with one CPU port and three combinational raster reads fails OSS mapping and leaves Quartus with an oversized direct-memory implementation. Both lanes use four coherent copies, broadcast CPU writes, and pipelined name-to-pattern/color reads; the fourth copy feeds the serial sprite walker. |
@@ -222,7 +222,7 @@ pixel and 12.288 MHz audio timing rows on the exact sealed BUILD_ID.
 
 `cores/fes-sms` is the Coleco / SG-1000 sibling bring-up for package `fes.sms`
 (FogCast `protocol.SystemSMS = "sms"`). Do not use `fes.mastersystem`. It
-reuses Coleco TV80 and the shared legacy TMS9918-style VDP. Graphics I, Graphics
+reuses `fes_z80_nmos` and the shared legacy TMS9918-style VDP. Graphics I, Graphics
 II, Text and Multicolor use its fixed 256×192 logical raster; Text suppresses
 sprites, Multicolor keeps them active, and unsupported selectors render the
 backdrop. Dual-port RAM wrappers, the `fes.simple-computer` mailbox and both
@@ -242,7 +242,7 @@ cartridge lanes. Each lane is a synchronous read (`CFG_ASYNC_READ=0`, live
 `CLK1`, `A1EN` and `B1EN` held high): the address and bank select
 `address[14:10]` register on the system clock, the lane mux is combinational,
 and the output register is the second stage. The CPU sees the byte
-two system clocks after the address. `T80pa` samples `DI` at T3,
+two system clocks after the address. `fes_z80_nmos` samples opcodes at the end of T2,
 several half-cycles later, so that byte is stable. Synthesis and the routed netlist
 reject every asynchronous M10K, and the ROM map requires
 `expected_async_read=0`. The format-3 ROM map authenticates those lanes; the
@@ -263,7 +263,7 @@ this slice.
 from `0x0000` to code at `0x4000` and programs an SN76489 square wave. The sim
 image HALTs after the RAM signature; the HIL image (`--interactive`) keeps the
 controller poll loop with the tone running.
-`make sim-fes-sms` is the default Verilator check (`-DTV80_REFRESH=1` only):
+`make sim-fes-sms` is the default Verilator check:
 the mailbox consumes `cores/fes-sms/generated/stream-exchanges.json`, the VDP
 unit covers legacy Text/Multicolor colors, Mode 4 VRAM buffering, CRAM color,
 tile priority/palette, sprite collision,
@@ -288,7 +288,7 @@ and timing evidence without sealing.
 (`scripts/build_fes_sms_oss.py`). It uses `cores/fes-sms/toolchain.lock`
 (nextpnr `9128800f` with Mistral `8fcc4cb4` and Yosys `a4f4f071`), SMS `constraints-oss.qsf` (Coleco
 video/I2C pins plus ADV7513 I2S), and Coleco `clocks-oss.sdc`. Yosys defines
-`TV80_REFRESH=1`, `FES_SMS_OSS=1`, `FES_SMS_ROM_LINK=1`, and `FES_COLECO_OSS=1`. `--synth-only` runs
+`FES_SMS_OSS=1`, `FES_SMS_ROM_LINK=1`, and `FES_COLECO_OSS=1`. `--synth-only` runs
 Yosys without a clean tree and does not seal. The producer uses `--router gpu`
 and a first-pass HIP seed/weight search (starts at seed 3 / HeAP 1000,
 then the remaining `PLACER_SEEDS` and weight 300). Final structured `clk_sys` and

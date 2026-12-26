@@ -1,0 +1,338 @@
+package model3
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+)
+
+// ROM describes a single MAME ROM entry required by a Model 3 Step 1.0 set.
+type ROM struct {
+	Name string
+	Size int64
+	CRC  uint32
+}
+
+// Set describes a supported Sega Model 3 Step 1.0 MAME ROM set.
+type Set struct {
+	Name         string
+	Title        string
+	Parent       string
+	InputMode    uint32
+	InitSysP1    uint32
+	FixedCrom    [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
+	BankedCrom   [][4]ROM
+	VROM         [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
+	SoundPrg     ROM     // raw .21 (512 KiB)
+	SoundSamples [2]ROM  // raw .22 + .24 (2 x 4 MiB)
+}
+
+// BuiltStream holds the encoded FESM3R1 header and its ordered payload sections.
+type BuiltStream struct {
+	Header   []byte
+	Sections [][]byte
+	Size     int64
+}
+
+func (s *Set) allROMs() []ROM {
+	out := make([]ROM, 0, 4+len(s.BankedCrom)*4+16+1+2)
+	out = append(out, s.FixedCrom[:]...)
+	for _, b := range s.BankedCrom {
+		out = append(out, b[:]...)
+	}
+	out = append(out, s.VROM[:]...)
+	out = append(out, s.SoundPrg)
+	out = append(out, s.SoundSamples[:]...)
+	return out
+}
+
+// LookupSet returns the Model 3 Step 1.0 definition for a set name (case-insensitive).
+func LookupSet(name string) *Set {
+	key := strings.ToLower(strings.TrimSuffix(path.Base(name), path.Ext(name)))
+	if s, ok := setsByName[key]; ok {
+		return s
+	}
+	return nil
+}
+
+var (
+	vf3VROM = [16]ROM{
+		{"mpr-19211.26", 2 << 20, 0x9c8f5df1}, {"mpr-19212.27", 2 << 20, 0x75036234},
+		{"mpr-19213.28", 2 << 20, 0x67b123cf}, {"mpr-19214.29", 2 << 20, 0xa6f5576b},
+		{"mpr-19215.30", 2 << 20, 0xc6fd9f0d}, {"mpr-19216.31", 2 << 20, 0x201bb1ed},
+		{"mpr-19217.32", 2 << 20, 0x4dadd41a}, {"mpr-19218.33", 2 << 20, 0xcff91953},
+		{"mpr-19219.34", 2 << 20, 0xc610d521}, {"mpr-19220.35", 2 << 20, 0xe62924d0},
+		{"mpr-19221.36", 2 << 20, 0x24f83e3c}, {"mpr-19222.37", 2 << 20, 0x61a6aa7d},
+		{"mpr-19223.38", 2 << 20, 0x1a8c1980}, {"mpr-19224.39", 2 << 20, 0x0a79a1bd},
+		{"mpr-19225.40", 2 << 20, 0x91a985eb}, {"mpr-19226.41", 2 << 20, 0x00091722},
+	}
+	vf3Banks = [][4]ROM{
+		{{"mpr-19196.4", 4 << 20, 0xf386b850}, {"mpr-19195.3", 4 << 20, 0xbd5e27a3}, {"mpr-19194.2", 4 << 20, 0x66254702}, {"mpr-19193.1", 4 << 20, 0x7bab33d2}},
+		{{"mpr-19200.8", 4 << 20, 0x74941091}, {"mpr-19199.7", 4 << 20, 0x9f80d6fe}, {"mpr-19198.6", 4 << 20, 0xd8ee5032}, {"mpr-19197.5", 4 << 20, 0xa22d76c9}},
+		{{"mpr-19204.12", 4 << 20, 0x2f93310a}, {"mpr-19203.11", 4 << 20, 0x0afa6334}, {"mpr-19202.10", 4 << 20, 0xaaa086c6}, {"mpr-19201.9", 4 << 20, 0x7c4a8c31}},
+		{{"mpr-19208.16", 4 << 20, 0x08f30f71}, {"mpr-19207.15", 4 << 20, 0x2ce1612d}, {"mpr-19206.14", 4 << 20, 0x71a98d73}, {"mpr-19205.13", 4 << 20, 0x199c328e}},
+	}
+	vf3SoundPrg     = ROM{"epr-19231.21", 512 << 10, 0xb416fe96}
+	vf3SoundSamples = [2]ROM{{"mpr-19209.22", 4 << 20, 0x3715e38c}, {"mpr-19210.24", 4 << 20, 0xc03d6502}}
+
+	bassVROM = [16]ROM{
+		{"mpr-20270.26", 2 << 20, 0xdf68a7a7}, {"mpr-20271.27", 2 << 20, 0x4b01c3a4},
+		{"mpr-20272.28", 2 << 20, 0xa658da23}, {"mpr-20273.29", 2 << 20, 0x577e9ffa},
+		{"mpr-20274.30", 2 << 20, 0x7c7056ae}, {"mpr-20275.31", 2 << 20, 0xe739f77a},
+		{"mpr-20276.32", 2 << 20, 0xcbf966c0}, {"mpr-20277.33", 2 << 20, 0x9c75200b},
+		{"mpr-20278.34", 2 << 20, 0xdb3991ba}, {"mpr-20279.35", 2 << 20, 0x995a11b8},
+		{"mpr-20280.36", 2 << 20, 0xc2c8f9f5}, {"mpr-20281.37", 2 << 20, 0xda84b967},
+		{"mpr-20282.38", 2 << 20, 0x1869ff49}, {"mpr-20283.39", 2 << 20, 0x7d8fb469},
+		{"mpr-20284.40", 2 << 20, 0x5c7f3a6f}, {"mpr-20285.41", 2 << 20, 0x4aadc573},
+	}
+	bassBanks = [][4]ROM{
+		{{"mpr-20259.4", 4 << 20, 0x40052562}, {"mpr-20258.3", 4 << 20, 0x7b78b071}, {"mpr-20257.2", 4 << 20, 0x025bc06d}, {"mpr-20256.1", 4 << 20, 0x115302ac}},
+		{{"mpr-20263.8", 4 << 20, 0x1cf4cba9}, {"mpr-20262.7", 4 << 20, 0x52b0674d}, {"mpr-20261.6", 4 << 20, 0xb1e9d44a}, {"mpr-20260.5", 4 << 20, 0xc56b4c10}},
+		{{"mpr-20267.12", 4 << 20, 0x48989191}, {"mpr-20266.11", 4 << 20, 0xabd2db85}, {"mpr-20265.10", 4 << 20, 0x28f76e3e}, {"mpr-20264.9", 4 << 20, 0x8d995196}},
+	}
+	bassSoundPrg     = ROM{"epr-20313.21", 512 << 10, 0x863a7857}
+	bassSoundSamples = [2]ROM{{"mpr-20268.22", 4 << 20, 0x3631e93e}, {"mpr-20269.24", 4 << 20, 0x105a3181}}
+
+	setsByName = map[string]*Set{
+		"vf3": {
+			Name: "vf3", Title: "Virtua Fighter 3 (Revision D)",
+			InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-19230d.20", 512 << 10, 0x43c08240}, {"epr-19229d.19", 512 << 10, 0x6773f715}, {"epr-19228d.18", 512 << 10, 0xa2470c78}, {"epr-19227d.17", 512 << 10, 0x8b650966}},
+			BankedCrom:   vf3Banks,
+			VROM:         vf3VROM,
+			SoundPrg:     vf3SoundPrg,
+			SoundSamples: vf3SoundSamples,
+		},
+		"vf3a": {
+			Name: "vf3a", Title: "Virtua Fighter 3 (Revision A)", Parent: "vf3",
+			InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-19230a.20", 512 << 10, 0x4dff78ed}, {"epr-19229a.19", 512 << 10, 0x5f1404b8}, {"epr-19228a.18", 512 << 10, 0x82f17ab5}, {"epr-19227a.17", 512 << 10, 0x7139931a}},
+			BankedCrom:   vf3Banks,
+			VROM:         vf3VROM,
+			SoundPrg:     vf3SoundPrg,
+			SoundSamples: vf3SoundSamples,
+		},
+		"vf3c": {
+			Name: "vf3c", Title: "Virtua Fighter 3 (Revision C)", Parent: "vf3",
+			InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-19230c.20", 512 << 10, 0x736a9431}, {"epr-19229c.19", 512 << 10, 0x731b6b78}, {"epr-19228c.18", 512 << 10, 0x9c5727e2}, {"epr-19227c.17", 512 << 10, 0xa7df4d75}},
+			BankedCrom:   vf3Banks,
+			VROM:         vf3VROM,
+			SoundPrg:     vf3SoundPrg,
+			SoundSamples: vf3SoundSamples,
+		},
+		"vf3tb": {
+			Name: "vf3tb", Title: "Virtua Fighter 3 Team Battle", Parent: "vf3",
+			InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom: [4]ROM{{"epr-20129.20", 512 << 10, 0x0db897ce}, {"epr-20128.19", 512 << 10, 0xffbdbdc5}, {"epr-20127.18", 512 << 10, 0x5c0f694b}, {"epr-20126.17", 512 << 10, 0x27ecd3b0}},
+			BankedCrom: [][4]ROM{
+				{{"mpr-20133.4", 4 << 20, 0x3d9b5171}, {"mpr-20132.3", 4 << 20, 0xf7557474}, {"mpr-20131.2", 4 << 20, 0x51fa69f1}, {"mpr-20130.1", 4 << 20, 0x40640446}},
+				vf3Banks[1], vf3Banks[2], vf3Banks[3],
+			},
+			VROM:         vf3VROM,
+			SoundPrg:     vf3SoundPrg,
+			SoundSamples: vf3SoundSamples,
+		},
+		"bassdx": {
+			Name: "bassdx", Title: "Sega Bass Fishing Deluxe (USA)",
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20786.20", 512 << 10, 0xb7c7cffb}, {"epr-20785.19", 512 << 10, 0xf390076d}, {"epr-20784.18", 512 << 10, 0xbe8047d9}, {"epr-20783.17", 512 << 10, 0x3ad976f9}},
+			BankedCrom:   bassBanks,
+			VROM:         bassVROM,
+			SoundPrg:     bassSoundPrg,
+			SoundSamples: bassSoundSamples,
+		},
+		"getbass": {
+			Name: "getbass", Title: "Get Bass (Japan)", Parent: "bassdx",
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20312.20", 512 << 10, 0x9d8b8b58}, {"epr-20311.19", 512 << 10, 0xf721050d}, {"epr-20310.18", 512 << 10, 0x4efcddc9}, {"epr-20309.17", 512 << 10, 0xa42e1033}},
+			BankedCrom:   bassBanks,
+			VROM:         bassVROM,
+			SoundPrg:     bassSoundPrg,
+			SoundSamples: bassSoundSamples,
+		},
+		"getbassdx": {
+			Name: "getbassdx", Title: "Get Bass Deluxe (Japan)", Parent: "bassdx",
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20837.20", 512 << 10, 0x66fc2084}, {"epr-20836.19", 512 << 10, 0xf8e8ef57}, {"epr-20835.18", 512 << 10, 0xf8f19bb2}, {"epr-20834.17", 512 << 10, 0x17f466a6}},
+			BankedCrom:   bassBanks,
+			VROM:         bassVROM,
+			SoundPrg:     bassSoundPrg,
+			SoundSamples: bassSoundSamples,
+		},
+		"getbassur": {
+			Name: "getbassur", Title: "Get Bass: Sega Bass Fishing Upright (Japan)", Parent: "bassdx",
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20646.20", 512 << 10, 0xd740ae06}, {"epr-20645.19", 512 << 10, 0x8eefa2b0}, {"epr-20644.18", 512 << 10, 0xc28db2b6}, {"epr-20643.17", 512 << 10, 0xdaf02716}},
+			BankedCrom:   bassBanks,
+			VROM:         bassVROM,
+			SoundPrg:     bassSoundPrg,
+			SoundSamples: bassSoundSamples,
+		},
+	}
+)
+
+// BuildFromZIPs resolves every ROM required by set across archives (first by
+// CRC32+size, then by basename+size, supporting merged subdirectories) and
+// constructs the validated FESM3R1 header and Bank B payload sections.
+func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*BuiltStream, error) {
+	if s == nil {
+		return nil, fmt.Errorf("nil model3 set")
+	}
+	byCRC := make(map[uint32][]*zip.File)
+	byName := make(map[string][]*zip.File)
+	for _, archive := range archives {
+		for _, f := range archive.File {
+			if f.FileInfo().IsDir() {
+				continue
+			}
+			byCRC[f.CRC32] = append(byCRC[f.CRC32], f)
+			base := strings.ToLower(path.Base(f.Name))
+			byName[base] = append(byName[base], f)
+		}
+	}
+	find := func(r ROM) (*zip.File, error) {
+		for _, f := range byCRC[r.CRC] {
+			if f.UncompressedSize64 == uint64(r.Size) {
+				return f, nil
+			}
+		}
+		for _, f := range byName[strings.ToLower(r.Name)] {
+			if f.UncompressedSize64 == uint64(r.Size) {
+				return f, nil
+			}
+		}
+		return nil, fmt.Errorf("model3 set %s is missing %s (size %d, crc %08x)", s.Name, r.Name, r.Size, r.CRC)
+	}
+	// Pre-validate every ROM exists before allocating large buffers.
+	for _, r := range s.allROMs() {
+		if _, err := find(r); err != nil {
+			return nil, err
+		}
+	}
+
+	readROM := func(r ROM) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := find(r)
+		if err != nil {
+			return nil, err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("open %s: %w", f.Name, err)
+		}
+		defer rc.Close()
+		buf := make([]byte, r.Size)
+		if _, err := io.ReadFull(rc, buf); err != nil {
+			return nil, fmt.Errorf("read %s: %w", f.Name, err)
+		}
+		var tail [1]byte
+		for {
+			n, err := rc.Read(tail[:])
+			if n > 0 {
+				return nil, fmt.Errorf("read %s: extra bytes past expected size %d", f.Name, r.Size)
+			}
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, fmt.Errorf("verify %s: %w", f.Name, err)
+			}
+		}
+		return buf, nil
+	}
+
+	// Build banked_crom (64 MiB: up to 4 x 16 MiB banks, stride=8 chunk=2 byte-swapped).
+	banked := make([]byte, BankBBankedCromSize)
+	for bi, bank := range s.BankedCrom {
+		base := bi * (16 << 20)
+		for ci, rom := range bank {
+			data, err := readROM(rom)
+			if err != nil {
+				return nil, err
+			}
+			for i := 0; i < len(data); i += 2 {
+				off := base + (i/2)*8 + ci*2
+				banked[off] = data[i+1]
+				banked[off+1] = data[i]
+			}
+		}
+	}
+
+	// Build fixed_crom (8 MiB: banked[0:6 MiB] + 4 x 512 KiB boot/CROM chips at 0x600000).
+	fixed := make([]byte, BankBFixedCromSize)
+	copy(fixed[:6<<20], banked[:6<<20])
+	for ci, rom := range s.FixedCrom {
+		data, err := readROM(rom)
+		if err != nil {
+			return nil, err
+		}
+		for i := 0; i < len(data); i += 2 {
+			off := 0x600000 + (i/2)*8 + ci*2
+			fixed[off] = data[i+1]
+			fixed[off+1] = data[i]
+		}
+	}
+
+	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).
+	vrom := make([]byte, BankBVromSize)
+	for ci, rom := range s.VROM {
+		data, err := readROM(rom)
+		if err != nil {
+			return nil, err
+		}
+		for i := 0; i < len(data); i += 2 {
+			off := (i/2)*32 + ci*2
+			vrom[off] = data[i]
+			vrom[off+1] = data[i+1]
+		}
+	}
+
+	// Sound program (512 KiB raw) and samples (8 MiB raw concat).
+	sndPrg, err := readROM(s.SoundPrg)
+	if err != nil {
+		return nil, err
+	}
+	sndSamples := make([]byte, BankBSoundSamplesSize)
+	s0, err := readROM(s.SoundSamples[0])
+	if err != nil {
+		return nil, err
+	}
+	s1, err := readROM(s.SoundSamples[1])
+	if err != nil {
+		return nil, err
+	}
+	copy(sndSamples[:4<<20], s0)
+	copy(sndSamples[4<<20:], s1)
+
+	hdr := Header{
+		Version:   Version,
+		InputMode: s.InputMode,
+		InitSysP1: s.InitSysP1,
+		InitSysB1: DefaultSysB1,
+		InitAdcLo: DefaultAdcLo,
+		InitAdcHi: DefaultAdcHi,
+		Regions: []Region{
+			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},
+			{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize},
+			{BankBOffset: BankBSoundPrgOffset, ByteLen: BankBSoundPrgSize},
+			{BankBOffset: BankBSoundSamplesOffset, ByteLen: BankBSoundSamplesSize, MirrorOffset: BankBSoundSamplesMirror},
+			{BankBOffset: BankBBankedCromOffset, ByteLen: BankBBankedCromSize, MirrorOffset: BankBBankedCromMirror},
+		},
+	}
+	enc, err := EncodeHeader(hdr)
+	if err != nil {
+		return nil, err
+	}
+	return &BuiltStream{
+		Header:   enc,
+		Sections: [][]byte{fixed, vrom, sndPrg, sndSamples, banked},
+		Size:     int64(len(enc)) + hdr.PayloadSize(),
+	}, nil
+}

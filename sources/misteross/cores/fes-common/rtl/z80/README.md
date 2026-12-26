@@ -2,10 +2,8 @@
 
 Two synthesizable Z80 variants written from published behavior specifications.
 The new RTL does not instantiate, translate or include T80, TV80 or an emulator.
-SG-1000, ZX81 and the Spectrum models select the NMOS variant at native
-cadence. No product core selects `fes_z80_fast`. Coleco and SMS still
-instantiate TV80/T80. That is the remaining divergence, not a second product
-CPU. The retirement order is
+Coleco, SMS, SG-1000, ZX81 and Spectrum select the NMOS variant at native
+cadence. No product core selects `fes_z80_fast`. See
 [core alignment](../../../../../../docs/core-alignment.md). Each consumer
 requires its own full-system timing and hardware qualification.
 

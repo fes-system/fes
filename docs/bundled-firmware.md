@@ -62,6 +62,23 @@ source, and they go on the release page beside the bundle as EmuTOS's
 tarball does. The object
 carries the GPL v2 text from `kernel.zip` (`DOC/KERNEL/COPYING`).
 
+## The PC386 General MIDI SoundFont
+
+`fes.pc386` pairs MPU-401 hardware with TinySoundFont in `mister-runtime`. To
+give players working General MIDI music out of the box without a manual upload,
+FES ships Debian main's compact `TimGM6mb.sf2` bank as a bundled/catalog object
+(`kind = "soundfont"`). FogCast stages it onto the kit automatically on
+`pc386` launch when `[midi].soundfont` is not explicitly configured.
+
+| Object | Core | File | SHA-256 | Licence |
+| --- | --- | --- | --- | --- |
+| `timgm6mb` | `fes.pc386` | `TimGM6mb.sf2` (5,969,788 bytes) | `c5378b62…c854` | GPL-2.0-only |
+
+Its pinned origin archive is Debian main's
+[`timgm6mb-soundfont_1.3.orig.tar.gz`](https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz)
+(SHA-256 `af8f3a00…df99b`), which also serves as its corresponding source. The
+object carries the GPL-2.0 text from `sources/FogCast/licenses/spdx/GPL-2.0.txt`.
+
 Not bundled, and user-supplied in v1: the ZX81, ZX80, TS1000 and TS1500 ROMs,
 the whole 48 KiB Pentagon ROM (its TR-DOS half has no permission), and the
 C64's 36 KiB image. Nothing is preinstalled on sold hardware.
@@ -85,10 +102,12 @@ firmware/
   amstrad-spectrum/       manifest.json  spectrum-family.rom
   emutos-192us/           manifest.json  etos192us.img  LICENSE.txt
   freedos-xt-360/         manifest.json  freedos-xt-360.img  LICENSE.txt
+  timgm6mb/               manifest.json  TimGM6mb.sf2  LICENSE.txt
   …
 ```
 
-`manifest.json` (format 2) names the object `kind` (`firmware` or `disk`),
+`manifest.json` (format 2) names the object `kind` (`firmware`, `disk`, or
+`soundfont`),
 `id` (its directory), `name`, `version`, `core_id`, for firmware its
 `rom_id`, `file`, `size`, `sha256`, `licence` (SPDX, or
 `LicenseRef-Amstrad-ROM-permission`), `licence_name`, `notice`, the optional
@@ -99,7 +118,8 @@ FreeDOS disk, made from two packages, joined; a host reads only its own
 format, so roll a host back with the objects staged for it. FogCast's
 [`internal/bundledfirmware`](../sources/FogCast/internal/bundledfirmware/bundledfirmware.go)
 reads it strictly: unknown fields, a missing field, a bad digest or size, a
-symlink, a second firmware object for the same core and ROM, or a second disk
+bad RIFF/sfbk header on a SoundFont, a symlink, a second firmware object for
+the same core and ROM, a second disk for the same core, or a second SoundFont
 for the same core skips that object, and the rest still load.
 
 ```sh
