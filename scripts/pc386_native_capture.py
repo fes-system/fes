@@ -28,7 +28,7 @@ SOURCE_CLOCKS = {
     "de25-486sx": Fraction(4_700_000_000, 39),
     "de25-486dx": Fraction(376_000_000, 3),
     # Keep in sync with pcp5/clocks.py's package profile (C0=48).
-    "de25-pcp5": Fraction(9_400_000_000, 135),
+    "de25-pcp5": Fraction(9_400_000_000, 129),
 }
 
 

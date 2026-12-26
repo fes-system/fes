@@ -534,7 +534,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         cases = [
             ('de25-486sx', 390, 47),
             ('de25-486dx', 375, 47),
-            ('de25-pcp5', 675, 47),
+            ('de25-pcp5', 645, 47),
         ]
         for index, (name, num, den) in enumerate(cases, start=1):
             with self.subTest(clock=name):
