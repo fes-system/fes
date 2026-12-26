@@ -8,7 +8,7 @@
     },
     "drivers/firmware/stratix10-svc.c": {
       "before_sha256": "493301f526657473b05700ba54bea38d1b63d43a99a341e78c338e0908ca9f4a",
-      "after_sha256": "cb7eac545f32cac67fea4b16d4552154c397f445a5d5dd68e22f5add6aea5f4e"
+      "after_sha256": "00f2ace4def711bda3f484a1a9613f9bbf544c8e733076331d6680a26f31a174"
     },
     "drivers/fpga/of-fpga-region.c": {
       "before_sha256": "5dbc8e9bf7a2eb30fdd9db3491455cdbf4ec95a93feec4ca73665e8dc702da52",
@@ -35,7 +35,7 @@
       "after_sha256": "942f2d64f85e51a07f35125d799aeade06a25df8b8d6a64b5b2e3f596fb7c9a5"
     }
   },
-  "patch_sha256": "da2ef1912f0dce07fb95f7614a1889da606eda18fde30e1a60a1e36148f98417",
+  "patch_sha256": "d6dbef7dcba8963cee51406b66e031ed3dbc56f877c4b284c05ab67faa653618",
   "unchanged_supplier_sources": {
     "drivers/clk/socfpga/clk-agilex5.c": "65b805f28a29d342eb9076415f3f0ab4668ddd88cb0686139161cb4e9d7aeb41"
   }

@@ -832,7 +832,16 @@ void TestInitialMediaGameIDMismatchRejectedBeforeHardwareMutation()
 	auto same_game = other_game;
 	same_game[0].binding.game_id = "game-a";
 
+	mister::Pc386CdImage cd;
+	cd.path = "/tmp/disc.img";
+	cd.size = 4096;
+	cd.base_media_id = digest;
+	auto short_cd = cd;
+	short_cd.size = 2047;
+
 	for (const auto& error : {
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, nullptr, &short_cd),
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, nullptr, &cd),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, &other_game),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, &same_game),
 		fixture.runtime.LoadLibraryCore("/package", digest, "/tmp/fes-data", "game-a", nullptr, &initial),

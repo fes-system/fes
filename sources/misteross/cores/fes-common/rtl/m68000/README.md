@@ -116,8 +116,19 @@ a time. Six of them could not have any effect. The other 132 all make `test` fai
 
 ## Size
 
-Yosys maps it to about 3,700 LUTs and 1,000 flip-flops, with the registers in LUT
+Yosys maps it to about 3,500 LUTs and 1,550 flip-flops for Cyclone V, or to about
+2,900 LUTs, 1,000 flip-flops and 64 MLAB cells when it may put the registers in LUT
 RAM. It uses no block RAM and no DSP, and has no latches or combinational loops.
-That is roughly 2,000 to 2,700 ALMs, or 5% of the DE25's 46,800. The mapping is
-for Cyclone V, because Yosys has none for Agilex 5; only a Quartus fit will give
-the real size and speed.
+The mapping is for Cyclone V, because Yosys has none for Agilex 5.
+
+What keeps it small, and what a change should keep:
+
+- The register file has two read ports. The address unit takes its base register
+  from the port of ALU input B and its index register from the port of input A, so
+  no step may need both uses of a port. `corner` and `sst` fail if one does.
+- The multiplier and divider have one adder between them. It also takes the signs
+  off and puts them back, in microcycles in which the real part is busy anyway.
+- The ALU has one adder. Logic and bit operations go through it, and decimal
+  results are corrected one clk after it.
+- Operand selects are coded as the select inputs of the multiplexers they drive
+  (`mload_t`, `iload_t`, `asel_t`, `bsel_t`).

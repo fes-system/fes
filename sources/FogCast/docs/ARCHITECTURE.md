@@ -318,9 +318,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. A
-machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
-and floppies staged by digest and bound to the game, as an AT does, and the
-agent sends them as `ata_disk` and `floppies` in the same request. The
+machine that declares `fes.media.ata-disk` (an Amiga) or `fes.media.atapi-cd` (a
+CD32) instead has its hard disk, floppies and CD staged by digest and bound to the
+game, as an AT does, and the agent sends them as `ata_disk`, `floppies` and
+`cd_image` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -4043,7 +4044,17 @@ chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
 core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
 `storage.unused_objects` / `unused_bytes`, and remove them through
-`POST /api/cleanup`. An upload needs a
+`POST /api/cleanup`. On bare-metal FesOS, `GET /api/state` may also report
+`maintenance` capability booleans (`screenshot`, `dmesg`, `backup`, `restore`),
+enabling the **Maintenance** tab in `content_page.html` (hidden on Linux
+FogCast where `maintenance` is omitted). All four endpoints require the same
+PIN session cookie and `X-FES-Content: 1` header:
+`GET /api/maintenance/screenshot` (`image/png`, `nosniff`, fetched as a `blob:`
+URL preview), `GET /api/maintenance/dmesg` (`text/plain`, optional `?lines=N`
+default 200 capped at 2000), `GET /api/maintenance/backup` (`application/zip`
+built by `shell.BuildBackupArchive`), and `POST /api/maintenance/restore`
+(optional `?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
+`shell.MaxBackupArchiveSize`). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is

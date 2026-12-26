@@ -11,6 +11,9 @@ package pcp5_fp_geometry_pkg;
         logic [2:0] displacement_bytes;
         pcp5_fp_format_pkg::format_t memory_format;
         logic qword_integer_store;
+        // The bytes past a 66h control-word prefix, and the base register.
+        logic [7:0] opcode, modrm, sib;
+        logic [2:0] base;
     } geometry_t;
 endpackage
 
@@ -149,9 +152,9 @@ module pcp5_exec #(
     end
     wire [55:0] fp_bytes = fp_geometry.cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode :
-                        scalar_x87_active ? scalar_x87.opcode : fp_bytes[7:0];
+                        scalar_x87_active ? scalar_x87.opcode : fp_geometry.opcode;
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm :
-                       scalar_x87_active ? scalar_x87.modrm : fp_bytes[15:8];
+                       scalar_x87_active ? scalar_x87.modrm : fp_geometry.modrm;
     // The issue queue: instructions that have left the head and not yet
     // issued. The oldest, in issue_*, has its operand and waits only for
     // the unit. Behind it the operand ring holds up to OPERAND_SLOTS more,
@@ -241,7 +244,7 @@ module pcp5_exec #(
                                 scalar_x87_active ? scalar_format : fp_geometry.memory_format;
     wire fp_selected_qword_store = wide_operand_active ? fp_latched_qword_store :
                                    scalar_x87_active ? scalar_qword_store : fp_geometry.qword_integer_store;
-    wire [7:0] sib = fp_bytes[23:16];
+    wire [7:0] sib = fp_geometry.sib;
     // Only a memory operand can reach the latched continuation state.
     wire is_wait = !wide_operand_active && (scalar_x87_active ? opcode==8'h9b : fp_geometry.is_wait);
     // The integer execute stage drains before an x87 head reads the
@@ -263,7 +266,10 @@ module pcp5_exec #(
     // On a continuation the address and segment are already latched. These
     // geometry fields only feed live effective-address generation.
     wire has_sib = fp_geometry.has_sib;
-    wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
+    // The saved base register starts the address path, without waiting for
+    // the prefix to pick the ModR/M byte.
+    wire [2:0] base = wide_operand_active && !has_sib ? fp_latched_modrm[2:0] :
+                      scalar_x87_active && !has_sib ? scalar_x87.modrm[2:0] : fp_geometry.base;
     wire no_base = fp_geometry.no_base;
     wire [2:0] disp_len = fp_geometry.displacement_bytes;
     wire [3:0] length = wide_operand_active ? fp_latched_length : fp_geometry.length;
@@ -309,7 +315,10 @@ module pcp5_exec #(
     // reversed reads can wrap the effective offset on the first beat.
     // The wrapper consumes this registered range only for a bounded request.
     // FLDENV checks the complete image; FNSTENV checks individual fields.
-    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address : fp_beat_offset;
+    // By then the operand is prepared, so the check starts from the latched
+    // address and never waits for live address generation.
+    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address :
+                            fp_latched_address + {27'd0,fp_beat,2'd0};
     assign bounded_size = fp_latched_span == SPAN_ENV ? 7'd28 :
                          fp_latched_span == SPAN_QWORD && fp_word == 0 ? 7'd8 :
                          fp_latched_span == SPAN_WORD || (fp_latched_span == SPAN_QWORD && fp_word == 2) ? 7'd2 : 7'd4;
@@ -804,7 +813,9 @@ module pcp5_exec #(
                            fp_head ? fp_handshake || queue_enter || (fp_mem_valid && fp_reply && fp_reply_fault) :
                            uv_finish;
     assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
-    assign packet_fp = fp_head || movs_active;
+    // Read only as a packet finishes. An x87 candidate finishes only once
+    // admitted, so the length need not wait for the admission.
+    assign packet_fp = fp_candidate || movs_active;
     assign packet_fp_length = movs_active ? 4'd2 : length;
     assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
@@ -1097,7 +1108,7 @@ module pcp5_exec #(
         .predecoded_qword_store(!issue_valid && fp_selected_qword_store),
         .mem_rdata(issue_valid ? issue_data[31:0] : fp_operand_low),
         .mem_upper(issue_valid ? {16'd0,issue_data[63:32]} : fp_operand_upper),
-        .issue(fp_handshake || issue_queued),
+        .issue(fp_handshake || issue_queued), .head_waiting(fp_active && !queue_busy),
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
         .sequenced(scalar_x87_active),.step(scalar_x87.step),.step_real(scalar_x87.real_layout),
@@ -1135,6 +1146,13 @@ module pcp5_exec #(
         assert (!(uv_early && store_send));
         assert (!(x87_early && store_send));
         assert (!store_send || fp_geometry.complete);
+        assert (!(bounded_x87 && fp_mem_valid) || (wide_operand_active && fp_operand_address == fp_latched_address));
+        assert (reset || !packet_finish || movs_active || fp_candidate == fp_head);
+        // The saved bytes are the ones the head still holds.
+        assert (!fp_head || !fp_geometry.complete || (fp_geometry.opcode == fp_bytes[7:0] &&
+                (fp_geometry.is_wait || fp_geometry.modrm == fp_bytes[15:8]) &&
+                (!fp_geometry.has_sib || fp_geometry.sib == fp_bytes[23:16]) &&
+                (!fp_geometry.has_operand || fp_geometry.base == (has_sib ? fp_bytes[18:16] : fp_bytes[10:8]))));
         // An announced store requests on the next clock and is committed or answered.
         assert (!store_announced || (fp_mem_valid && fp_write));
         // No early answer is due while the ring's request owns the reply.
@@ -1181,6 +1199,10 @@ module pcp5_fp_geometry (
     assign geometry.has_operand = has_operand;
     assign geometry.has_sib = has_sib;
     assign geometry.no_base = no_base;
+    assign geometry.opcode = cw_prefix ? bytes[15:8] : bytes[7:0];
+    assign geometry.modrm = modrm;
+    assign geometry.sib = sib;
+    assign geometry.base = base;
     assign geometry.length = length;
     assign geometry.required = !is_wait && (count < header || room < header) ? header :
                                has_sib && (count == header || room == header) ? header + 5'd1 : {1'b0,length};
