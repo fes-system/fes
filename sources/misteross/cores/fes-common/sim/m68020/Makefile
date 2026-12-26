@@ -6,6 +6,8 @@
 #   program    exceptions, stacks, traces, bus errors and the cache (program.S)
 #   timing     clock counts against the tables of Motorola's manual (timing.py)
 #   fresh      new random instructions: make fresh SEED=7 COUNT=9000 (needs pip install unicorn)
+#   lockstep   an older version beside this one on random programs, every clock compared:
+#              make lockstep OLD=<its rtl/m68020> [SEEDS=16] [CLOCKS=2000000]
 #   images     builds images.tar.xz again; also needs an m68k assembler (CROSS=prefix)
 VERILATOR ?= verilator
 RTL := ../../rtl/m68020
@@ -15,13 +17,15 @@ CROSS ?= m68k-linux-gnu-
 PYTHON ?= python3
 SEED ?= 1
 COUNT ?= 9000
+SEEDS ?= 16
+CLOCKS ?= 2000000
 SRCS := $(addprefix $(RTL)/, m68020_pkg.sv m68020_decode.sv m68020_alu.sv m68020_muldiv.sv m68020_bus.sv \
 	m68020_fetch.sv m68020.sv)
 WARNINGS := -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY
 SIM := $(BUILD)/sim/Vm68020
 IMAGES := $(BUILD)/images
 
-.PHONY: test lint random program timing fresh images
+.PHONY: test lint random program timing fresh lockstep images
 test: lint random program timing
 
 lint:
@@ -59,6 +63,18 @@ timing: $(SIM) $(IMAGES)/random.bin
 fresh: $(SIM)
 	$(PYTHON) gen.py $(BUILD)/fresh.bin $(BUILD)/fresh.expected --count $(COUNT) --seed $(SEED)
 	$(call vectors,$(BUILD)/fresh)
+
+lockstep:
+	@test -f "$(OLD)/m68020.sv" || { echo "make lockstep OLD=<an older rtl/m68020>"; exit 1; }
+	@mkdir -p $(BUILD)/old
+	@for f in $(notdir $(SRCS)); do \
+		sed 's/m68020/ref68k/g' "$(OLD)/$$f" > $(BUILD)/old/$$(echo $$f | sed 's/m68020/ref68k/'); done
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal \
+		-Wno-lint -Wno-style -Wno-MULTIDRIVEN --top-module lockstep -CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2" \
+		--Mdir $(BUILD)/lockstep $(patsubst $(RTL)/m68020%, $(BUILD)/old/ref68k%, $(SRCS)) $(SRCS) lockstep.sv \
+		$(abspath lockstep_main.cpp) > $(BUILD)/lockstep.log || { tail -40 $(BUILD)/lockstep.log; exit 1; }
+	@for i in $$(seq $(SEEDS)); do echo "$$i $(CLOCKS) $$(( i % 4 - 1 ))"; done \
+		| xargs -P $(JOBS) -L 1 $(BUILD)/lockstep/Vlockstep
 
 images:
 	@mkdir -p $(BUILD)/new
