@@ -101,6 +101,10 @@ class BundleTest(unittest.TestCase):
         recipe = module.recipe_for("fes.pc386")
         cuda_env = {"FES_GPU_ROUTER": "CUDA", "PATH": "/usr/bin"}
         self.assertEqual(module._yosys_quartus_gpu_router(cuda_env, recipe), "CUDA")
+        self.assertEqual(module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "OFF", "PATH": "/usr/bin"}, recipe), "OFF")
+        with patch.object(module.shutil, "which", return_value=None), \
+                patch.object(module.Path, "is_file", return_value=False):
+            self.assertEqual(module._yosys_quartus_gpu_router({"PATH": "/usr/bin"}, recipe), "OFF")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             for selection_only in (True, False):
