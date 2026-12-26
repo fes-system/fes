@@ -58,7 +58,8 @@ struct Rig {
         expect("reset T",cpu.thumb,entry & 1);
         expect("reset fetch",cpu.valid && cpu.fetch,1);
         expect("CP15 reset",cpu.cp15_control,v5 ? 0x78 : 0);
-        expect("CP15 TCM reset",cpu.cp15_itcm | cpu.cp15_dtcm,0);
+        expect("DTCM reset",cpu.cp15_dtcm,v5 ? 0x0a : 0);
+        expect("ITCM reset",cpu.cp15_itcm,v5 ? 0x0c : 0);
         mem.fill(0);
         faults = 0;
     }
@@ -452,16 +453,41 @@ static void control(Rig &r) {
     if (!v5) {
         r.step(0xee100f10,true); // no CP15 on v4
         expect("CP15 vector",r.cpu.pc,4);
+        r.set(0,0x027c000a);
+        r.step(0xee090f11,true); // MCR p15,0,r0,c9,c1,0
+        r.step(0xee191f30,true); // MRC p15,0,r1,c9,c0,1
+        expect("v4 has no TCM",r.cpu.cp15_dtcm | r.cpu.cp15_itcm,0);
         return;
     }
     r.step(0xee100f10);
     expect("CPU ID",r.get(0),0x41059461);
-    r.set(0,0x027c000a);
-    r.step(0xee090f11); // MCR p15,0,r0,c9,c1,0
+    r.step(0xee100f50); // MRC p15,0,r0,c0,c0,2
+    expect("physical TCM sizes",r.get(0),0x00140180);
+    auto read9 = [&](unsigned cm, unsigned op2) {
+        r.step(0xee191f10 | (op2 << 5) | cm); // MRC p15,0,r1,c9,cm,op2
+        return r.get(1);
+    };
+    auto write9 = [&](unsigned cm, unsigned op2, u32 value) {
+        r.set(0,value);
+        r.step(0xee090f10 | (op2 << 5) | cm); // MCR p15,0,r0,c9,cm,op2
+    };
+    expect("DTCM reset readback",read9(1,0),0x0a);
+    expect("ITCM reset readback",read9(1,1),0x0c);
+    // Exercise independent load/segment fields and reserved bit masks.
+    write9(0,0,0xfffffffd);
+    write9(0,1,0x7ffffffe);
+    expect("data lockdown",read9(0,0),0x80000001);
+    expect("instruction lockdown",read9(0,1),2);
+    write9(0,0,1);
+    write9(0,1,0x80000003);
+    write9(1,0,0x027c0fcb);
+    write9(1,1,0xffffffe1);
     expect("DTCM",r.cpu.cp15_dtcm,0x027c000a);
-    r.set(0,0x20);
-    r.step(0xee090f31); // MCR p15,0,r0,c9,c1,1
     expect("ITCM",r.cpu.cp15_itcm,0x20);
+    expect("DTCM readback",read9(1,0),0x027c000a);
+    expect("ITCM readback",read9(1,1),0x20);
+    expect("data segment retained",read9(0,0),1);
+    expect("instruction load retained",read9(0,1),0x80000003);
     r.set(0,0x52078);
     r.step(0xee010f10); // enable TCM and high vectors
     expect("control",r.cpu.cp15_control,0x52078);
@@ -482,6 +508,9 @@ static void control(Rig &r) {
     expect("high vectors",r.cpu.pc,0xffff0008);
     r.step(0xe1200070); // BKPT
     expect("prefetch abort",r.cpu.pc,0xffff000c);
+    r.reset();
+    expect("reset data lockdown",read9(0,0),0);
+    expect("reset instruction lockdown",read9(0,1),0);
 }
 
 int main() {

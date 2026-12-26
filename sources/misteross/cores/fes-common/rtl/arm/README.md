@@ -42,9 +42,25 @@ access, IRQ, FIQ, software interrupts and exception return.
 signed DSP multiplies, doubleword transfers and BKPT. The CP15 subset
 provides ARM946E-S identification values, control and configuration
 storage, high vectors and wait for interrupt. `cp15_control` starts at
-`0x78` with low vectors. `cp15_dtcm` and `cp15_itcm` start at zero and
-expose c9,c1,0 and c9,c1,1. The wrapper owns TCM storage and mapping.
-The three outputs stay zero on the default profile.
+`0x78` with low vectors and both TCMs disabled. The default ARMv4T
+profile has no CP15 and holds all three configuration outputs at zero.
+
+On ARMv5TE, privileged MRC and MCR instructions access these c9 registers.
+Writes retain the masked bits. Reserved bits read as zero.
+
+| CRn, CRm, opcode 2 | Register | Reset | Write mask |
+| --- | --- | --- | --- |
+| `c9,c0,0` | Data cache lockdown | 0 | `0x80000003` |
+| `c9,c0,1` | Instruction cache lockdown | 0 | `0x80000003` |
+| `c9,c1,0` | `cp15_dtcm` | `0x0a` | `0xfffff03e` |
+| `c9,c1,1` | `cp15_itcm` | `0x0c` | `0x0000003e` |
+
+TCM sizes reset to the 16 KiB data and 32 KiB instruction capacities
+reported by `c0,c0,2`. Bits 5 through 1 encode the shift count for a
+512-byte base size. ITCM has a fixed base of zero. The wrapper owns
+storage and mapping. Software must align the DTCM base and choose a
+valid size. The core does not check these constraints. Cache lockdown
+only stores the load flag and segment index for readback.
 
 There are no caches, protection checks, external abort inputs, debug port,
 floating point or big-endian operation. Cache maintenance has no data

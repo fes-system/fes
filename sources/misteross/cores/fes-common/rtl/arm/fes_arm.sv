@@ -353,8 +353,11 @@ module fes_arm #(
 
     // CP15 configuration. The containing system decodes TCM addresses.
     // Caches are absent, so maintenance operations complete immediately.
+    // c0,c0,2 gives each physical size as 512 bytes shifted by its field.
+    localparam logic [31:0] TCM_ID = 32'h00140180; // 16 KiB data, 32 KiB code
     logic [31:0] regions [0:7];
     logic [31:0] attributes [0:6];
+    logic [1:0][31:0] lockdown;
     logic [31:0] cp_read;
     wire [2:0] cp_op = op[7:5];
     wire [2:0] attrib = rn == 2 ? {2'd0,cp_op[0]} :
@@ -363,13 +366,18 @@ module fes_arm #(
         case (rn)
             0: case (cp_op)
                 1: cp_read = 32'h0f0d2112;
-                2: cp_read = 32'h00140180;
+                2: cp_read = TCM_ID;
                 default: cp_read = 32'h41059461;
             endcase
             1: cp_read = cp15_control;
             2,3,5: cp_read = attributes[attrib];
             6: cp_read = regions[rm[2:0]];
-            9: cp_read = rm == 1 ? (cp_op[0] ? cp15_itcm : cp15_dtcm) : 0;
+            9: case ({rm,cp_op})
+                7'b0000_000,7'b0000_001: cp_read = lockdown[cp_op[0]];
+                7'b0001_000: cp_read = cp15_dtcm;
+                7'b0001_001: cp_read = cp15_itcm;
+                default: cp_read = 0;
+            endcase
             default: cp_read = 0;
         endcase
     end
@@ -418,8 +426,9 @@ module fes_arm #(
             cpsr <= {24'd0,2'b11,reset_pc[0],SVC};
             fault_op <= 0;
             cp15_control <= ARMV5 ? 32'h78 : 0;
-            cp15_dtcm <= 0;
-            cp15_itcm <= 0;
+            cp15_dtcm <= ARMV5 ? {27'd0,TCM_ID[21:18],1'b0} : 0;
+            cp15_itcm <= ARMV5 ? {27'd0,TCM_ID[9:6],1'b0} : 0;
+            lockdown <= 0;
             for (integer k = 0; k < 30; k = k+1) regs[k] <= 0;
             for (integer k = 0; k < 5; k = k+1) spsr[k] <= 0;
             for (integer k = 0; k < 8; k = k+1) regions[k] <= 0;
@@ -576,10 +585,13 @@ module fes_arm #(
                             6: regions[rm[2:0]] <= rd_value;
                             7: if (rm == 0 && cp_op == 4) state <= SLEEP;
                             15: if (rm == 8 && cp_op == 2) state <= SLEEP;
-                            9: if (rm == 1) begin
-                                if (cp_op[0]) cp15_itcm <= rd_value;
-                                else cp15_dtcm <= rd_value;
-                            end
+                            9: case ({rm,cp_op})
+                                7'b0000_000,7'b0000_001:
+                                    lockdown[cp_op[0]] <= rd_value & 32'h8000_0003;
+                                7'b0001_000: cp15_dtcm <= rd_value & 32'hffff_f03e;
+                                7'b0001_001: cp15_itcm <= rd_value & 32'h0000_003e;
+                                default: ;
+                            endcase
                             default: ;
                         endcase
                     end else undefined_op();
