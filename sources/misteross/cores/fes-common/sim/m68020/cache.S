@@ -7,6 +7,7 @@
 DONE = 0xFFFFF0
 CDIS = 0xFFFFA0                         | the pin: 0 disables the caches
 STEADY = 0xFFFFA4                        | not 0: every read is synchronous and every burst complete
+INHIBITS = 0xFFFFA8                      | counts the operands that went out with CIOUT
 EDC = 0x0100                            | bits of CACR: enable, freeze, clear entry, clear, burst, write allocate
 FDC = 0x0200
 CED = 0x0400
@@ -33,6 +34,11 @@ NEW = 0x89ABCDEF
     .macro  behind at               | memory becomes NEW, the cache does not notice (without write allocation)
     move.l  #NEW,%d1
     moves.l %d1,\at
+    .endm
+    .macro  ac n, value             | PMOVE to an access control register
+    move.l  #\value,-(%sp)
+    .short  0xF017, 0x0800+0x400*\n
+    addq.l  #4,%sp
     .endm
     .macro  want value, at
     cmp.l   #\value,\at
@@ -232,6 +238,160 @@ start:
     cmp.l   %a2,%a3
     bne     fail
 
+    test    18                      | the access control registers: which bits they have
+    .short  0xF028, 0x0A00, 0x0040  | PMOVE AC0,64(A0): clear after a reset, at least the enable
+    btst    #7,66(%a0)
+    bne     fail
+    ac      0, 0xFFFFFFFF
+    ac      1, 0x12345678
+    .short  0xF028, 0x0A00, 0x0040
+    .short  0xF028, 0x0E00, 0x0044
+    ac      0, 0
+    ac      1, 0
+    want    0xFFFF8777, 64(%a0)
+    want    0x12340670, 68(%a0)
+    test    19                      | a block that is not for the caches
+    cacr    EDC
+    ac      0, 0x00008550           | supervisor data
+    move.w  INHIBITS,%d2
+    want    OLD, (%a0)
+    sub.w   INHIBITS,%d2
+    beq     fail
+    behind  (%a0)
+    want    NEW, (%a0)
+    ac      0, 0x00000550           | not enabled
+    want    NEW, (%a0)
+    move.l  #OLD,%d1
+    moves.l %d1,(%a0)
+    want    NEW, (%a0)              | a hit
+    test    23                      | base and mask of the address, the other register
+    cacr    EDC
+    ac      1, 0x01008550
+    want    OLD, (%a0)
+    behind  (%a0)
+    want    OLD, (%a0)
+    cacr    EDC+CDC
+    ac      1, 0x01018550
+    want    NEW, (%a0)
+    move.l  #OLD,%d1
+    moves.l %d1,(%a0)
+    want    OLD, (%a0)
+    ac      1, 0
+    test    24                      | base and mask of the function code
+    cacr    EDC
+    ac      0, 0x00008510
+    want    OLD, (%a0)
+    behind  (%a0)
+    want    OLD, (%a0)
+    cacr    EDC+CDC
+    ac      0, 0x00008514
+    want    NEW, (%a0)
+    move.l  #OLD,%d1
+    moves.l %d1,(%a0)
+    want    OLD, (%a0)
+    test    25                      | reads only, writes only
+    cacr    EDC
+    ac      0, 0x00008450           | writes
+    want    OLD, (%a0)
+    behind  (%a0)
+    want    OLD, (%a0)
+    cacr    EDC+CDC+WAL
+    move.l  #OLD,(%a0)              | must not allocate
+    cacr    EDC
+    behind  (%a0)
+    want    NEW, (%a0)
+    cacr    EDC+CDC+WAL
+    ac      0, 0x00008650           | reads
+    move.l  #OLD,(%a0)              | allocates
+    cacr    EDC
+    ac      0, 0
+    behind  (%a0)
+    want    OLD, (%a0)
+    test    26                      | a locked cycle needs both
+    ac      0, 0x00008650
+    move.w  INHIBITS,%d2
+    tas     (%a0)
+    cmp.w   INHIBITS,%d2
+    bne     fail
+    ac      0, 0x00008550
+    move.w  INHIBITS,%d2
+    tas     (%a0)
+    addq.w  #1,%d2
+    cmp.w   INHIBITS,%d2
+    bcc     fail
+    ac      0, 0
+    test    27                      | PTEST
+    ac      0, 0x00008150           | without cache inhibit
+    .short  0xF010, 0x8215          | PTESTR #5,(A0)
+    bsr     status
+    cmp.w   #0x40,%d1
+    bne     fail
+    .short  0xF010, 0x8211          | PTESTR #1
+    bsr     status
+    bne     fail
+    moveq   #5,%d1
+    .short  0xF010, 0x8209          | PTESTR D1
+    bsr     status
+    beq     fail
+    .short  0xF010, 0x8200          | PTESTR SFC, which is 1
+    bsr     status
+    bne     fail
+    ac      1, 0x00008010           | user data, writes
+    .short  0xF010, 0x8001          | PTESTW DFC
+    bsr     status
+    beq     fail
+    moveq   #5,%d1
+    movec   %d1,%sfc
+    .short  0xF010, 0x8201          | PTESTR DFC
+    moveq   #1,%d1
+    movec   %d1,%sfc
+    bsr     status
+    bne     fail
+    ac      0, 0
+    ac      1, 0
+    test    28                      | PFLUSHA, PFLUSH and PLOAD do nothing; the MMU's registers are not there
+    move.l  #linef,0x2C
+    moveq   #0,%d3
+    .short  0xF000, 0x2400
+    .short  0xF000, 0x30F5          | PFLUSH #5,#7
+    .short  0xF010, 0x38F5          | PFLUSH #5,#7,(A0)
+    .short  0xF010, 0x2215          | PLOADR #5,(A0)
+    tst.l   %d3
+    bne     fail
+    .short  0xF010, 0x4000          | PMOVE (A0),TC
+    .short  0xF010, 0x4C00          | PMOVE (A0),CRP
+    .short  0xF000, 0x0800          | PMOVE D0,AC0
+    .short  0xF018, 0x0800          | PMOVE (A0)+,AC0
+    cmp.l   #4,%d3
+    bne     fail
+    test    29                      | privileged
+    move.l  #privileged,0x20
+    moveq   #0,%d3
+    move.w  #0,%sr
+    .short  0xF010, 0x0A00
+    tst.l   %d3
+    beq     fail
+    test    30                      | program that must not be cached
+    move.l  #0x70014E75,(%a0)       | MOVEQ #1,D0 and RTS
+    bra     1f
+    .balign 256                     | keeps this code out of the cache line of (A0)
+    .skip   16
+1:
+    cacr    0x19
+    jsr     (%a0)
+    move.w  #0x7002,(%a0)
+    jsr     (%a0)
+    cmp.w   #1,%d0
+    bne     fail
+    ac      0, 0x00008560
+    cacr    0x19
+    jsr     (%a0)
+    move.w  #0x7003,(%a0)
+    jsr     (%a0)
+    cmp.w   #3,%d0
+    bne     fail
+    ac      0, 0
+
     tst.w   STEADY
     beq     end
     test    20                      | a burst brings the whole line, wherever it starts
@@ -290,6 +450,19 @@ fault:                              | leave the read out: DF clear
     addq.l  #1,%d3
     bclr    #0,10(%sp)
     rte
+linef:                              | goes on after the instruction, which is two words long
+    addq.l  #1,%d3
+    addq.l  #4,2(%sp)
+    rte
+privileged:                         | stays in supervisor mode
+    addq.l  #1,%d3
+    addq.l  #4,2(%sp)
+    or.w    #0x2000,(%sp)
+    rte
+status:                             | D1 and Z: what the last PTEST found
+    .short  0xF028, 0x6200, 0x0048  | PMOVE ACUSR,72(A0)
+    move.w  72(%a0),%d1
+    rts
 other:
     moveq   #99,%d7
     bra     fail

@@ -7,7 +7,7 @@ package m68020_pkg;
     typedef enum logic [5:0] {
         C_ALU, C_MOVE, C_TWOMEM, C_MUL, C_DIV, C_MOVEM, C_MOVEP, C_LEA, C_PEA, C_JMP, C_JSR, C_BCC, C_BSR,
         C_DBCC, C_RTS, C_RTD, C_RTR, C_RTE, C_LINK, C_UNLK, C_EXG, C_TRAP, C_TRAPCC, C_CHK, C_CHK2, C_CAS,
-        C_CAS2, C_TAS, C_BF, C_MOVEC, C_MOVES, C_TOSR, C_FROMSR, C_USP, C_STOP, C_RESET, C_NOP, C_BKPT, C_EXC
+        C_CAS2, C_TAS, C_BF, C_MOVEC, C_MOVES, C_TOSR, C_FROMSR, C_USP, C_STOP, C_RESET, C_NOP, C_BKPT, C_EXC, C_MMU
     } class_t;
 
     typedef enum logic [5:0] {
@@ -45,4 +45,21 @@ package m68020_pkg;
     } dec_t;
 
     typedef enum logic [1:0] {FC_DATA, FC_PROG, FC_CPU, FC_ALT} space_t;
+
+    // An access control register of the 68030. Bits that are set in the masks are not compared.
+    typedef struct packed {
+        logic [7:0] base, mask;     // A31 to A24
+        logic       on;
+        logic [3:0] unused_a;
+        logic       ci;             // the block is not for the caches
+        logic       rd, rdm;        // reads or writes; both
+        logic       unused_b;
+        logic [2:0] fc;
+        logic       unused_c;
+        logic [2:0] fcm;
+    } ac_t;
+    // A locked cycle only belongs to a block for reads and writes.
+    function automatic logic ac_match(input ac_t ac, input logic [7:0] top, input logic [2:0] fc, input logic rd, input logic lock);
+        return ac.on && ((top ^ ac.base) & ~ac.mask) == 0 && ((fc ^ ac.fc) & ~ac.fcm) == 0 && (ac.rdm || (ac.rd == rd && !lock));
+    endfunction
 endpackage

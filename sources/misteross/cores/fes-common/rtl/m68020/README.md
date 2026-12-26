@@ -7,8 +7,7 @@ microcode from another core. Both use the same execution unit.
 - **68EC020**, `m68020.sv`: the Amiga 1200 and CD32 cores run on it on the DE25. The
   A1200 has passed a kit test there with an open diagnostic ROM.
 - **68EC030**, `m68ec030.sv`: being built. It has both caches and the 68030's bus, and
-  has only run in simulation. The access control registers with their `PMOVE`, and the
-  68030's own clock counts, are still missing.
+  has only run in simulation. The 68030's own clock counts are still missing.
 
 ## Using it
 
@@ -50,6 +49,9 @@ gets the 68020's bus cycles. Both caches are off after reset, as on the real par
 - **Cache inhibit.** Hold `ciin_n` low in every cycle that reads chip registers or memory
   that others write to. The processor then uses the data but does not keep it. It is
   sampled with STERM, or with DSACK. It has no effect on writes.
+- **Access control registers.** `ciout_n` is low, from the start of the cycle, if `AC0` or
+  `AC1` keeps its block out of the caches. An external cache has to leave such a cycle out,
+  too. It comes with the address, and nothing else needs it.
 - **Port width.** A read that may go into a cache fetches the whole long word. So a
   cacheable port has to drive its full width whatever SIZ says, and a narrow port gets
   extra cycles for the bytes that nobody asked for.
@@ -63,6 +65,10 @@ another master has it.
 
 `CACR` has the 68030's bits: enable, freeze, clear entry, clear and burst enable for each
 cache, and write allocate.
+
+`AC0` and `AC1` are the 68030's `TT0` and `TT1`: `PMOVE` reaches them with the same opcodes.
+Reset clears them. `PTEST` sets bit 6 of `ACUSR` if one of them has the address, and
+`PFLUSH` and `PLOAD` do nothing.
 
 ## How it works
 
@@ -101,9 +107,13 @@ still on the bus.
   `MOVEM` to memory and `MOVEP` from memory take one clock too many.
 - **68EC030 clock counts.** They are still the 68020's. Data cache hits, synchronous cycles
   and bursts only take away time spent waiting for the bus.
+- **68EC030 without an MMU.** `PMOVE` with `TC`, `CRP` or `SRP` takes the line F exception. What
+  the real part does with them is not documented. `ACUSR` has bit 6 only.
+- **A block that `AC0` or `AC1` has just closed to the caches** can still hit what the data cache
+  holds from before. Clear the cache with it.
 - **`CALLM` and `RTM`** are illegal instructions, as on the 68030 and later. No
   Amiga software is known to use them.
-- **Coprocessors.** There is no coprocessor interface. Every line F opcode takes
+- **Coprocessors.** There is no coprocessor interface. Every other line F opcode takes
   the line F exception, which is what software sees on an A1200 without an FPU.
 - **Bus errors.** All of them build the long frame, format B, and the instruction goes on
   from there. The documented fields are as in the manual: the status word, the fault
@@ -151,7 +161,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
-| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 20 directed tests of the data cache in `cache.S` |
+| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
 makes new random tests; about 100,000 have been run without a difference.
@@ -167,10 +177,10 @@ Each built alone for the DE25, with its test shell:
 
 | | 68EC020 | 68EC030 |
 | --- | --- | --- |
-| ALMs, of 46,800 | 6,251 | 7,061 |
+| ALMs, of 46,800 | 6,251 | 7,209 |
 | Block RAMs, for the instruction cache | 2 | 2 |
-| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.2 ns |
-| Highest CPU clock from that | about 44 MHz | about 41 MHz |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.7 ns |
+| Highest CPU clock from that | about 44 MHz | about 39 MHz |
 
 The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
 
