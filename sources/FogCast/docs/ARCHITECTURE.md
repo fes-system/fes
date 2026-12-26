@@ -434,9 +434,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
-    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
-    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
+    `Sync`, and `Screenshot` (`Storage` runs `df` and `storage status`, plus
+    confirmation-gated `Expand` (`storage expand`) and `Cleanup`
+    (`storage cleanup`) when writable), plus FAT32/ext4 checks,
+    confirmation-gated FAT32 repair (`fsck -y fat`), and confirmation-gated
+    offline boot repair (`fsck schedule fat --reboot`) with `Status`, `Log`,
+    and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -465,7 +468,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   SMB2/SMB3 NAS shares mount at `/smb0` (`SMB0:` desktop icon and
   `Windows -> Files: SMB0:`, redirecting to `Prefs -> SMB/NAS` when unmounted)
   via the `smb` shell command and optional `FES/SMB.JSON` persistence, with
-  `Copy` from `/smb0/` pre-filling scanned `/fesdata3/games/<system>/` paths.
+  `Copy` from `/usb0/` or `/smb0/` supporting both single files (pre-filling
+  scanned `/fesdata3/games/<system>/` paths) and recursive folder copies (`cp -r`
+  / `shell.CopyTree`, pre-filling `/fesdata3/games/<folder>`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.

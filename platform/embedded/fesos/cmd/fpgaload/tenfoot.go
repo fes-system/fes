@@ -521,10 +521,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
 	var cpStorage *contentPageStorage
+	var storageHandler nativefabric.ProgramStorageHandler
 	if programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
 		cpStorage = newContentPageStorage(programStorageCtrl, store, nativeProgramBackend)
+		storageHandler = cpStorage
 		nativeProgramBackend.SetStorageHandler(cpStorage)
 	} else if programStorageCtrl != nil {
+		storageHandler = programStorageCtrl
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
 	stopContentPage := func() {}
@@ -585,6 +588,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		runtime:        shellRuntime,
 		devMode:        devCtrl,
 		smbClient:      smbMgr,
+		storageHandler: storageHandler,
 	}
 	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
 	if devCtrl != nil {

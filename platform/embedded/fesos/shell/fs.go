@@ -155,6 +155,14 @@ func (v *volumeFS) IsProtectedRoot(fsPath string) bool {
 	return v.isProtectedRoot(fsPath)
 }
 
+func (v *volumeFS) IsCaseInsensitivePath(fsPath string) bool {
+	if ci, ok := v.vol.(interface{ IsCaseInsensitivePath(string) bool }); ok {
+		return ci.IsCaseInsensitivePath(fsPath)
+	}
+	fsType := strings.ToLower(v.opts.RootFSType)
+	return fsType == "" || strings.HasPrefix(fsType, "fat") || fsType == "exfat" || fsType == "vfat"
+}
+
 func (v *volumeFS) isProtectedRoot(fsPath string) bool {
 	if fsPath == "." || fsPath == "" {
 		return true
