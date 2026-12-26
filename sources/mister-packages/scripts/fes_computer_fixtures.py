@@ -503,8 +503,8 @@ def mouse_session() -> Session:
 
 def pc386_machine_valid(words: list[int]) -> bool:
     """Commit-time check of fes.pc386.machine 1.0 (docs/computer-io.md)."""
-    preset, frequency, profile, turbo, base, irq, dma, reserved = words[:8]
-    if preset >= 8 or profile > 1 or turbo > 1 or reserved:
+    preset, frequency, profile, turbo, base, irq, dma, gameport = words[:8]
+    if preset >= 8 or profile > 1 or turbo > 1 or gameport > 2:
         return False
     if frequency and (preset == 0 or not 10 <= frequency <= 1000):
         return False
@@ -1054,7 +1054,7 @@ def persistence_session() -> Session11:
     s.send(f"data-write-{PC386_WORDS - 1}", OP_DATA_WRITE, PC386_WORDS - 1, record[-1])
     # Words are opaque to the transfer; the layout is checked at commit.
     for name, index, bad in (("sb-base", 4, 0x230), ("sb-irq", 5, 9), ("sb-dma", 6, 3),
-                             ("preset", 0, 8), ("profile", 2, 2), ("turbo", 3, 2), ("reserved", 7, 1),
+                             ("preset", 0, 8), ("profile", 2, 2), ("turbo", 3, 2), ("gameport", 7, 3),
                              ("frequency-low", 1, 9), ("frequency-high", 1, 1001)):
         s.send(f"stage-invalid-{name}", OP_DATA_WRITE, index, bad)
         s.send(f"commit-invalid-{name}", OP_DATA_CONTROL, 0, DATA_COMMIT)

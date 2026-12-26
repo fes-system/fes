@@ -1284,7 +1284,7 @@ Error NativeHardware::UpdateCoreSettings(const std::string& path, const std::str
 		// Settings for the next launch; the machine's CMOS words stay.
 		const Pc386MachineSettings& m = update.machine;
 		const std::uint16_t settings[] = {m.preset, m.frequency, m.code_profile, m.turbo,
-			m.sb_base, m.sb_irq, m.sb_dma, 0};
+			m.sb_base, m.sb_irq, m.sb_dma, m.gameport};
 		std::copy(std::begin(settings), std::end(settings), data.words.begin());
 		if (!ValidPc386Machine(data.words))
 			return {ErrorCode::invalid_request, "invalid pc386 machine settings", "request"};

@@ -95,6 +95,7 @@ module pc386_machine #(
     input wire [1:0] mouse_buttons,
     output wire mouse_ready,
     input wire [15:0] controller_buttons,
+    input wire [1:0] gameport_mode,
     input wire [15:0] base_kib, extended_kib, above16m_64k,
     input wire [7:0] sb_base_high, sb_irq, sb_dma,
     input wire [7:0] ems_pages,             // EMS board size in 16 KiB pages, 0 when not fitted
@@ -273,6 +274,7 @@ module pc386_machine #(
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
         .mouse_ready(mouse_ready),
         .controller_buttons(controller_buttons),
+        .gameport_mode(gameport_mode),
         .base_kib(base_kib), .extended_kib(extended_kib), .above16m_64k(above16m_64k),
         .sb_base_high(sb_base_high), .sb_irq(sb_irq), .sb_dma(sb_dma), .ems_pages(ems_pages),
         .ems_reg_write(ems_reg_write), .ems_reg_index(ems_reg_index), .ems_reg_wdata(ems_reg_wdata),
