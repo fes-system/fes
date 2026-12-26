@@ -115,27 +115,43 @@ func (s *smbFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	openOnce := func(target ShareSession) (fs.File, error) {
-		opCtx, cancel := context.WithTimeout(context.Background(), s.opTimeout())
+		opCtx, cancel := context.WithCancel(context.Background())
 		bounded := target.WithContext(opCtx)
-		info, sErr := bounded.Stat(p)
-		if sErr != nil {
+		timeout := s.opTimeout()
+		tf := &smbTimedFile{cancel: cancel, timeout: timeout}
+		var info fs.FileInfo
+		if sErr := tf.runOp(func() error {
+			var err error
+			info, err = bounded.Stat(p)
+			return err
+		}); sErr != nil {
 			cancel()
 			return nil, sErr
 		}
 		if info.IsDir() {
-			entries, rErr := s.readDirOn(bounded, p)
-			cancel()
-			if rErr != nil {
+			var entries []fs.DirEntry
+			if rErr := tf.runOp(func() error {
+				var err error
+				entries, err = s.readDirOn(bounded, p)
+				return err
+			}); rErr != nil {
+				cancel()
 				return nil, rErr
 			}
+			cancel()
 			return &smbDirHandle{info: info, entries: entries}, nil
 		}
-		f, oErr := bounded.OpenFile(p, os.O_RDONLY, 0)
-		if oErr != nil {
+		var f ShareFile
+		if oErr := tf.runOp(func() error {
+			var err error
+			f, err = bounded.OpenFile(p, os.O_RDONLY, 0)
+			return err
+		}); oErr != nil {
 			cancel()
 			return nil, oErr
 		}
-		return &smbTimedFile{File: f, cancel: cancel}, nil
+		tf.inner = f
+		return tf, nil
 	}
 	out, err := openOnce(sess)
 	if !isTransportErr(err) {
@@ -149,13 +165,54 @@ func (s *smbFS) Open(name string) (fs.File, error) {
 }
 
 type smbTimedFile struct {
-	fs.File
-	cancel context.CancelFunc
-	once   sync.Once
+	inner   fs.File
+	cancel  context.CancelFunc
+	timeout time.Duration
+	once    sync.Once
+}
+
+func (f *smbTimedFile) runOp(fn func() error) error {
+	var opMu sync.Mutex
+	finished := false
+	t := time.AfterFunc(f.timeout, func() {
+		opMu.Lock()
+		if !finished {
+			f.cancel()
+		}
+		opMu.Unlock()
+	})
+	err := fn()
+	opMu.Lock()
+	finished = true
+	t.Stop()
+	opMu.Unlock()
+	return err
+}
+
+func (f *smbTimedFile) Stat() (fs.FileInfo, error) {
+	var info fs.FileInfo
+	err := f.runOp(func() error {
+		var sErr error
+		info, sErr = f.inner.Stat()
+		return sErr
+	})
+	return info, err
+}
+
+func (f *smbTimedFile) Read(p []byte) (int, error) {
+	var n int
+	err := f.runOp(func() error {
+		var rErr error
+		n, rErr = f.inner.Read(p)
+		return rErr
+	})
+	return n, err
 }
 
 func (f *smbTimedFile) Close() error {
-	err := f.File.Close()
+	err := f.runOp(func() error {
+		return f.inner.Close()
+	})
 	f.once.Do(f.cancel)
 	return err
 }

@@ -374,13 +374,19 @@ func TestRemoveDirNonRecursiveAndOpTimeouts(t *testing.T) {
 		t.Fatal("expected OpTimeout deadline attached to SMB operations")
 	}
 
-	// Open handle carries deadline and cancels cleanly on Close.
+	// Open handle uses per-operation timeout (not lifetime timeout), so idle gaps > OpTimeout succeed.
 	f, err := fsys.Open("a.txt")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := io.ReadAll(f); err != nil {
-		t.Fatalf("ReadAll: %v", err)
+	buf1 := make([]byte, 2)
+	if n, err := f.Read(buf1); err != nil || n != 2 || string(buf1) != "he" {
+		t.Fatalf("first Read: n=%d buf=%q err=%v", n, buf1, err)
+	}
+	time.Sleep(130 * time.Millisecond)
+	rest, err := io.ReadAll(f)
+	if err != nil || string(rest) != "llo" {
+		t.Fatalf("second Read after idle gap > OpTimeout: rest=%q err=%v", rest, err)
 	}
 	_ = f.Close()
 
