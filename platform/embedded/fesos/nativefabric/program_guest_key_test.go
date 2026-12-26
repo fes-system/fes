@@ -72,6 +72,8 @@ func TestGuestKeyRequiresBoundFocusedHIDAndReleases(t *testing.T) {
 	reject(pkg, gen, 0, 0)
 	reject(pkg, gen, 3, 1)
 	reject(pkg, gen, 0x80, 0)
+	src.keys([8]byte{0, 0, 0x14}, [8]byte{})
+	multiNext(t, p, "physical q must not quit a focused game")
 	src.keys([8]byte{0, 0, 0x1b}, [8]byte{})
 	multiNext(t, p, "physical x", tenfoot.CmdSortCycle)
 	if err := p.TapGuestKey(ctx, pkg, gen, 0x1f, 2); err != nil {

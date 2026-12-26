@@ -416,6 +416,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				continue
 			}
 			if ev, ok := input.USBKeyPress(edge); ok {
+				// RunPlatform exits on Quit before the app can stop the guest.
+				// The focused overlay still has a live session behind it.
+				if focused && tenfoot.CommandFromKey(ev.Key) == tenfoot.CmdQuit {
+					continue
+				}
 				if p.cfg.App != nil {
 					p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
 				}
