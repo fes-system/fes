@@ -143,12 +143,12 @@ class Derivations(unittest.TestCase):
                 self.assertNotIn(b'"M10K"', data, name)
                 self.assertNotIn(b"altddio", data, name)
 
-    def test_transport_slice_matches_the_c64_lane(self):
-        other = importlib.util.spec_from_file_location("de25_c64_derive", HERE.parent / "c64/derive.py")
-        c64 = importlib.util.module_from_spec(other)
-        other.loader.exec_module(c64)
+    def test_transport_slice_matches_the_shared_slice(self):
+        other = importlib.util.spec_from_file_location("de25_machine_transport", HERE.parent / "machine/transport.py")
+        shared = importlib.util.module_from_spec(other)
+        other.loader.exec_module(shared)
         source = (HERE.parent / "zx81-hps/fes_de25_computer.v").read_bytes()
-        self.assertEqual(derive.transport(source)[0], c64.transport(source)[0])
+        self.assertEqual(derive.transport(source)[0], shared.transport(source)[0])
 
 
 if __name__ == "__main__":

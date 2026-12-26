@@ -119,14 +119,14 @@ class SpectrumMachineTest(unittest.TestCase):
         self.assertNotIn("RESPONSE_FIFO_STORAGE", source)
         self.assertTrue(board.has_window(board.load(BOARD / "spectrum/build.py", "de25_spectrum_window"), "48"))
 
-    def test_transport_slice_matches_the_atari_st_lane(self):
+    def test_transport_slice_matches_the_shared_slice(self):
         lanes = {}
-        for name in ("spectrum", "atari-st"):
-            spec = importlib.util.spec_from_file_location(f"de25_{name}_derive", BOARD / name / "derive.py")
+        for name, path in (("spectrum", "spectrum/derive.py"), ("shared", "machine/transport.py")):
+            spec = importlib.util.spec_from_file_location(f"de25_{name}_transport", BOARD / path)
             lanes[name] = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(lanes[name])
         source = (BOARD / "zx81-hps/fes_de25_computer.v").read_bytes()
-        self.assertEqual(lanes["spectrum"].transport(source)[0], lanes["atari-st"].transport(source)[0])
+        self.assertEqual(lanes["spectrum"].transport(source), lanes["shared"].transport(source))
 
     @unittest.skipUnless(test_de25nano_machines.TOOLS, "requires Verilator and C++")
     def test_models_on_the_standard_shell(self):
