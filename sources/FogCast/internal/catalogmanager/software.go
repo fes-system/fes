@@ -226,7 +226,7 @@ func (m *Manager) EnqueueKitSoftware(offer SoftwareOffer, requester string) (Job
 	if !ok || !src.Official {
 		return JobSnapshot{}, fmt.Errorf("catalog manager: kit software source %q is not an official source", offer.SourceID)
 	}
-	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "Kit software "+entry.Version, func(ctx context.Context, id string) error {
+	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "FES software "+entry.Version, func(ctx context.Context, id string) error {
 		tmpDir, releaseStage, err := m.acquireStagingDir(JobSoftware, offer.SourceID, entry.ID, entry.SHA256)
 		if err != nil {
 			return err
