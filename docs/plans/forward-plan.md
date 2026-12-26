@@ -12,8 +12,8 @@ FES is a two-board platform with a catalog on top.
 - **DE25-Nano** is the primary board. Bare-metal FesOS is the intended
   primary OS; DE25 Linux is the backup until the ADR 0004 exit gate
   ([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
-- **DE10-Nano** stays supported. Nightly qualification still builds and
-  kit-tests DE10 cells. The parent `make` default is still the DE10
+- **DE10-Nano** is the lite option and stays supported. Nightly
+  qualification still builds and kit-tests DE10 cells. The parent `make` default is still the DE10
   package-only image.
 - **Tenfoot on the kit** is the sole interactive UI
   ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
@@ -34,17 +34,20 @@ are not restated here as unfinished November measurements.
 
 ## Where the tree is now
 
-Verified against this repository on 20 December 2026:
+Verified against this repository on 26 December 2026.
+[What FES is today](../what-fes-is-today.md) lists every core and port.
 
 | Area | Current state |
 | --- | --- |
 | Organization | Live work is `fes-system/fes` ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). `LICENSE` is GPL-3.0-or-later. |
 | DE25 OS | FesOS lives in `platform/embedded/`. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Linux remains for recovery and HIL. Dual-boot images exist. |
 | DE25 shells | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes still exist beside those shells. |
-| Native cores | Most families still live in this tree. The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum). |
-| MiSTer ports | `config/cores.toml` pins Template, NES, SNES and GBA. Runtime and FogCast launch PSX discs on the MiSTer shell. |
+| Native cores | Most families still live in this tree. The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum), and the Amiga started in its own repository. The ZX81, Spectrum and C64 are one core per family, with the model as a setting. |
+| Core ABI | [ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md) is accepted and its pilot core is on `main`. The shipping cores still use the older native ABIs. |
+| Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) pins fes and the cores and runs its own nightly. This tree still has its own pins, catalog spec and qualification until the cut-over. |
+| MiSTer ports | Pinned forks on the DE25 MiSTer shell, ten of them in scope for v2 and the rest held back ([list](../what-fes-is-today.md#mister-ports)). |
 | x86 | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. |
-| Catalog | Default images install MENU only. Playable cores come from the catalog. Catalog firmware readers exist; published firmware entries wait on ADR 0014's kit-reader gate. |
+| Catalog | Default images install MENU only. Playable cores come from the catalog. Catalog firmware readers exist; published firmware entries wait on ADR 0014's kit-reader gate. The nightly catalog also has kit software and Linux OS images for both boards. |
 | FogCast | Host, Tenfoot, catalog, first-run and kit software paths are in `sources/FogCast`. |
 | Nightly | The farm rebuilds a cell when that core's owned inputs or a declared major interface change. DE10 and DE25 cells both qualify. Shared RTL reaches a core at its next build. |
 | Toolchains | DE10 OSS is Yosys + nextpnr. DE10 ZX81 family, PC/XT and pc386 use Quartus Lite. DE25 uses Quartus Pro 26.3. GPU fits go through `gpu-run`. |
@@ -183,14 +186,12 @@ What remains for a tagged public release is recorded on current
 1. **Catalog firmware and first-run.** Finish ADR 0014: kits read catalog
    firmware, then bundled objects leave kit software. FesOS keeps bundled
    files until it has a catalog store.
-2. **Family split.** Finish ADR 0013 Phase 1 in fes (`config/cores.toml`,
-   tagged core workflows, external checkouts, reference computer), then
-   ADR 0015's distribution repository, then the Spectrum pilot. Later
-   families follow the ADR 0013 order. Each new repository needs Deano's
-   word.
-3. **MiSTer ports.** Keep pinning working ports on the DE25 shell. Widen
-   media launch (PSX is in runtime; Neo Geo and further ports land as their
-   own PRs).
+2. **Family split.** Pin the Spectrum in fes-distribution, then finish the
+   ADR 0015 cut-over: fes drops its pins, catalog spec and qualification.
+   Later families follow the ADR 0013 order. Each new repository needs
+   Deano's word.
+3. **MiSTer ports.** Keep pinning working ports on the DE25 shell, and
+   bring the held-back ones up to release.
 4. **FesOS exit gate.** OS-contract conformance plus automated DE25 kit
    HIL, then narrow DE25 Linux.
 5. **Product finish.** In-play layer, input profiles, library quality, save
