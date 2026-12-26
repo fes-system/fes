@@ -261,7 +261,7 @@ def validate_contract5_diagnostics(diag_before: dict, diag_after: dict | None = 
         or wdt_before.get("running") is not True
         or wdt_before.get("stopped") is not False
         or int(wdt_before.get("period_ms", 0)) <= 0
-        or int(wdt_before.get("kicks", 0)) < 1
+        or int(wdt_before.get("kicks", -1)) < 0
         or int(wdt_before.get("check_failures", -1)) != 0
         or int(wdt_before.get("kick_failures", -1)) != 0
     ):

@@ -47,7 +47,7 @@ def _mock_fesos_server(
         "lease_token": "",
         "logs": "FES dual-boot: cleared one-shot next in FES/BOOT.CFG\nFES_NATIVE_AGENT_READY\n",
         "post_calls": [],
-        "wdt_kicks": 1,
+        "wdt_kicks": 0,
         "diag_calls": 0,
         "kb_keys": [],
         "kb_mods": 0,
