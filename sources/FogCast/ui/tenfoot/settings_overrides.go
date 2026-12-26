@@ -855,13 +855,13 @@ func settingsRowDescription(id string) string {
 	case "safe-area":
 		return "Pulls menu chrome inward for TV overscan · applies immediately."
 	case "theme":
-		return "Kit-wide front-end look (Retro, Paper, Arcade, Night) · applies immediately."
+		return "Front-end look for all systems (Retro, Paper, Arcade, Night) · applies immediately."
 	case "reduced-motion":
 		return "Freezes blinking cursor and screen transitions · applies immediately."
 	case "menu-sounds":
 		return "Plays short move, confirm, and back blips through HDMI menu audio · applies immediately."
 	case "surround":
-		return "Draws the TV bezel surround around a running machine on kit HDMI · next start."
+		return "Draws the TV bezel surround around a running machine on HDMI · next start."
 	case "pc-midi-synth":
 		return "Enables the built-in pc386 MPU-401 General MIDI SoundFont synth · next launch."
 	case "video-profile":
@@ -896,11 +896,11 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionStorage:
 		return "SD card free space, partition expansion and unused media cleanup."
 	case settingsSectionNetwork:
-		return "Kit Ethernet link status and optional computer pairing / targets."
+		return "Ethernet link status and optional computer pairing / targets."
 	case settingsSectionUpdates:
 		return "Get More catalog, OS image channel, FES software bundles and core updates."
 	case settingsSectionAbout:
-		return "Versions, Kit name, Kit ID, Run setup again, Diagnostics and Factory reset."
+		return "Versions, FES name, FES ID, Run setup again, Diagnostics and Factory reset."
 	case settingsSectionBrowse:
 		return "Library layout, Home room, attract mode and preferred regions."
 	default:
@@ -943,7 +943,7 @@ func settingsSectionShortBadge(id, summary string) string {
 		}
 		return "Catalog"
 	case settingsSectionAbout:
-		return "Kit & help"
+		return "FES & help"
 	default:
 		if head, _, ok := strings.Cut(summary, "  ·  "); ok && strings.TrimSpace(head) != "" {
 			return strings.TrimSpace(head)

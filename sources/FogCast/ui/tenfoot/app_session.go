@@ -22,7 +22,7 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	// Release kit may already have read an idle session and still be about
 	// to post an empty-body Stop. That Stop would end this game.
 	if a.leaseReleaseBusy {
-		a.status = "Releasing the kit"
+		a.status = "Releasing FES"
 		return
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {

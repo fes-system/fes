@@ -406,7 +406,9 @@ func validControllerEvent(e remoteinput.Event, binding *ControllerBinding) bool 
 	}
 	return e.Kind == remoteinput.KindButton && (e.Action == remoteinput.ActionPress || e.Action == remoteinput.ActionRelease) && e.Value == 0 &&
 		((e.Code >= remoteinput.ButtonDPadUp && e.Code <= remoteinput.ButtonSelect) || (binding.Keypad && e.Code >= remoteinput.Keypad0 && e.Code <= remoteinput.KeypadHash) ||
-			(binding.Shoulders && shoulderBit(e.Code) != 0) || (binding.Analog && triggerBit(e.Code) != 0))
+			(binding.XY && (e.Code == remoteinput.ButtonX || e.Code == remoteinput.ButtonY)) ||
+			(binding.Shoulders && (e.Code == remoteinput.ButtonL || e.Code == remoteinput.ButtonR)) ||
+			(binding.Analog && triggerBit(e.Code) != 0))
 }
 
 // Keypad-port cores (Coleco) have no Start or Select on the original
@@ -418,9 +420,7 @@ const (
 	keypadAliasSelect = uint16(1) << (remoteinput.KeypadStar - remoteinput.Keypad0)
 )
 
-// shoulderBit is the snapshot bit of the four buttons only a twelve-button
-// pad has, or zero.
-func shoulderBit(code remoteinput.Code) uint16 {
+func extraButtonBit(code remoteinput.Code) uint16 {
 	switch code {
 	case remoteinput.ButtonX:
 		return 1 << 8
@@ -472,7 +472,7 @@ func controllerSnapshot(snapshot remoteinput.Snapshot, keypadPorts bool) (button
 	// Shared bitmap is Up,Down,Left,Right,A,B,Select,Start,X,Y,L,R. Events for
 	// controls the core's pads lack never reach a source.
 	for _, code := range snapshot.Pressed {
-		buttons |= shoulderBit(code)
+		buttons |= extraButtonBit(code)
 		if code >= remoteinput.ButtonDPadUp && code <= remoteinput.ButtonB {
 			buttons |= 1 << (code - remoteinput.ButtonDPadUp)
 		}

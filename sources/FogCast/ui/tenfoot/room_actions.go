@@ -100,7 +100,7 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 		return
 	}
 	if a.leaseReleaseBusy {
-		a.status = "Releasing the kit"
+		a.status = "Releasing FES"
 		return
 	}
 	if a.sessionStopOfferedLocked() {
@@ -133,7 +133,7 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 // does with the system's default core.
 func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 	if a.leaseReleaseBusy {
-		a.status = "Releasing the kit"
+		a.status = "Releasing FES"
 		return
 	}
 	if a.sessionStopOfferedLocked() {
@@ -146,7 +146,7 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 		return
 	}
 	if !a.kitHost {
-		a.status = "The kit host is required to start this cartridge."
+		a.status = "Play on your FES to start this cartridge."
 		return
 	}
 	packageID, ok := a.cartridgePackageLocked(strings.TrimSpace(coreID), game.System)
@@ -161,7 +161,7 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 // entry names (an arcade core with its game built in) from its package.
 func (a *App) launchCoreFromRoomLocked(packageID, label string) {
 	if a.leaseReleaseBusy {
-		a.status = "Releasing the kit"
+		a.status = "Releasing FES"
 		return
 	}
 	if a.sessionStopOfferedLocked() {
@@ -169,7 +169,7 @@ func (a *App) launchCoreFromRoomLocked(packageID, label string) {
 		return
 	}
 	if !a.kitHost {
-		a.status = "The kit host is required to start this core."
+		a.status = "Play on your FES to start this core."
 		return
 	}
 	if label == "" {

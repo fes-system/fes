@@ -81,7 +81,7 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 	// update, Update focuses Continue.
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Update", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-update" && roomTextHas(s, "YOUR KIT IS UP TO DATE") && roomTextHas(s, "3 UPDATE")
+		return s.Room.ID == "example.setup-update" && roomTextHas(s, "YOUR FES IS UP TO DATE") && roomTextHas(s, "3 UPDATE")
 	})
 	if d := snap.Room.Destination; d.LauncherAction != "setup_continue" {
 		t.Fatalf("Update with nothing to do opens on %+v", d)
@@ -426,7 +426,7 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 	app.HandleCommand(CmdLeft, time.Now())
 	app.HandleCommand(CmdSelect, time.Now())
 	for _, step := range []struct{ id, text string }{
-		{"example.setup-update", "YOUR KIT IS UP TO DATE"},
+		{"example.setup-update", "YOUR FES IS UP TO DATE"},
 		{"example.setup-start", "HOW DO YOU WANT TO START?"},
 		{"example.setup-systems", "Can't reach the catalog"},
 		{"example.setup-folders", "WHERE ARE YOUR GAMES?"},
@@ -462,7 +462,7 @@ func TestFirstRunIntermediateSafeAreaRender(t *testing.T) {
 			app.SetSafeAreaPct(tc.pct)
 			for _, step := range []struct{ id, text string }{
 				{"example.setup-controllers", "PICK UP A CONTROLLER"},
-				{"example.setup-update", "YOUR KIT IS UP TO DATE"},
+				{"example.setup-update", "YOUR FES IS UP TO DATE"},
 				{"example.setup-start", "HOW DO YOU WANT TO START?"},
 				{"example.setup-systems", "Can't reach the catalog"},
 				{"example.setup-folders", "WHERE ARE YOUR GAMES?"},
@@ -513,7 +513,7 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 		}
 		switch op.Text {
 		case "Continue", "Skip setup", "Skip for now", "Choose folders", "Finish", "Back", "Continue with keyboard", "▶",
-			"Continue offline", "Get me playing", "Set up myself", "Lane: Stable", "Lane: Nightly", "Update kit software",
+			"Continue offline", "Get me playing", "Set up myself", "Lane: Stable", "Lane: Nightly", "Update FES software",
 			"Try again", "Skip", "Carry on", "Installing…":
 			continue
 		}
@@ -560,7 +560,7 @@ func TestFirstRunNativeRender(t *testing.T) {
 			waitFor(t, app, "Controllers waiting again", func(s Snapshot) bool { return roomTextHas(s, "PICK UP A CONTROLLER") })
 			app.HandleCommand(CmdSelect, time.Now())
 			writeHomeScreenshot(t, waitFor(t, app, "Update", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-update" && roomTextHas(s, "YOUR KIT IS UP TO DATE")
+				return s.Room.ID == "example.setup-update" && roomTextHas(s, "YOUR FES IS UP TO DATE")
 			}), "update")
 			app.HandleCommand(CmdSelect, time.Now())
 			writeHomeScreenshot(t, waitRoom(t, app, "example.setup-start"), "start")

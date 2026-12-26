@@ -1206,7 +1206,7 @@ local function draw_systems(grid)
   end
   local L = wall_layout(grid)
   if #shown == 0 then
-    retro.text(grid, F.settled() and "No machines of this kind on this kit." or "Checking what's on this kit…", WALL_X, WALL_Y + 8, { color = t.secondary, on = "background", dim = true })
+    retro.text(grid, F.settled() and "No machines of this kind on this FES." or "Checking what's on this FES…", WALL_X, WALL_Y + 8, { color = t.secondary, on = "background", dim = true })
   end
   local top, bottom = WALL_Y, grid.h - 22
   local accent = t.classes[CLASSES[class_i].theme] or t.accent

@@ -342,7 +342,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 		System: string(protocol.SystemColecoVision),
 		State:  "active",
 		Progress: &hostclient.SessionProgress{
-			Message: "kit not ready · lease held · gen 7",
+			Message: "FES not ready · lease held · gen 7",
 		},
 		CorePackage: &hostclient.SessionCorePackage{
 			PackageID:        strings.Repeat("a", 64),

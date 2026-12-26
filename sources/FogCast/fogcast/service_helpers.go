@@ -75,13 +75,13 @@ func canonicalError(code protocol.ErrorCode, cause error) error {
 	case protocol.CodeKitQuiet:
 		message = "streams are paused for a performance test"
 	case protocol.CodeKitStarting:
-		message = "streams wait until the kit's software has started"
+		message = "streams wait until the FES software has started"
 	case protocol.CodeUnavailable:
 		message = "configured software emulator core is unavailable"
 	case protocol.CodeKitLeaseDenied:
 		message = "Another session owns the target; release it from that session before retrying."
 	case protocol.CodeKitLeaseBusy:
-		message = "Another session owns the kit; release it from that session before retrying."
+		message = "Another session is using this FES; release it from that session before retrying."
 	case protocol.CodeUnsupportedSystem:
 		message = "game system is unsupported"
 	case protocol.CodeUnsupportedOperation:

@@ -94,7 +94,7 @@ func GameDetail(game Game, p Presentation) FocusDetail {
 	}
 	if game.ROMCached != nil {
 		if *game.ROMCached {
-			d.Cached = "ON KIT"
+			d.Cached = "ON FES"
 		} else {
 			d.Cached = "NEEDS ROM"
 		}

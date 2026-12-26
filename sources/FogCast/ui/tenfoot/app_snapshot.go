@@ -174,9 +174,9 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
 		case settingsOSKKitName:
-			snap.Prompt = "Kit name"
+			snap.Prompt = "FES name"
 			if fallback := kitDefaultName(); fallback != "" {
-				snap.Prompt = "Kit name (empty for " + fallback + ")"
+				snap.Prompt = "FES name (empty for " + fallback + ")"
 			}
 		case settingsOSKTargetAddress:
 			snap.Prompt = "Target address"

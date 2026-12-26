@@ -21,8 +21,8 @@ type ControllerBinding struct {
 	PackageID  string
 	Generation uint64
 	Keypad     bool
-	// Shoulders: the core's pads also have X, Y, L and R.
-	Shoulders bool
+	XY         bool // X and Y face buttons
+	Shoulders  bool // L and R
 	// Analog: the core declares fes.gamepad.analog. Its pads also have L2, R2,
 	// L3, R3 and both sticks, and the left stick no longer presses the D-pad.
 	Analog bool
@@ -139,7 +139,7 @@ func (s *controllerPortsSink) bind(binding *ControllerBinding) error {
 }
 
 func sameBinding(left, right *ControllerBinding) bool {
-	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad && left.Shoulders == right.Shoulders && left.Analog == right.Analog
+	return *left == *right
 }
 
 func (s *controllerPortsSink) setObservation(obs CoreObservation) {

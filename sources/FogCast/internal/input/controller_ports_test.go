@@ -145,7 +145,41 @@ func TestControllerPortsIndependentMasksOverlapAndRelease(t *testing.T) {
 	}
 }
 
-// A MiSTer port's pads have X, Y, L and R; other ports cores refuse them.
+func TestControllerPortsDreamcastFaceButtons(t *testing.T) {
+	var writes []portWrite
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
+		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
+		return nil
+	}}
+	if err := sink.bind(&ControllerBinding{PackageID: "dreamcast", Generation: 3, XY: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []remoteinput.Code{remoteinput.ButtonC, remoteinput.ButtonL, remoteinput.ButtonR} {
+		if err := sink.Apply(protocol.InputFrame{Device: 1, Kind: 1, Action: 1, Code: uint16(code)}); err == nil || len(writes) != 0 {
+			t.Fatalf("unexpected Dreamcast control %d: %v %+v", code, err, writes)
+		}
+	}
+	for i, step := range []struct {
+		code   remoteinput.Code
+		action uint8
+		want   uint16
+	}{
+		{remoteinput.ButtonA, 1, 0x010},
+		{remoteinput.ButtonX, 1, 0x110},
+		{remoteinput.ButtonY, 1, 0x310},
+		{remoteinput.ButtonX, 0, 0x210},
+		{remoteinput.ButtonY, 0, 0x010},
+		{remoteinput.ButtonA, 0, 0},
+	} {
+		if err := sink.Apply(protocol.InputFrame{Device: 1, Kind: 1, Action: step.action, Code: uint16(step.code)}); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		if len(writes) != i+1 || writes[i] != (portWrite{"dreamcast", 3, 0, step.want, 0}) {
+			t.Fatalf("step %d: writes %+v", i, writes)
+		}
+	}
+}
+
 func TestControllerPortsTwelveButtonPads(t *testing.T) {
 	var writes []portWrite
 	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
@@ -159,7 +193,7 @@ func TestControllerPortsTwelveButtonPads(t *testing.T) {
 	if err := press(0, remoteinput.ButtonX); err == nil || len(writes) != 0 {
 		t.Fatalf("an eight-button pad took X: %v %+v", err, writes)
 	}
-	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, Shoulders: true})
+	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, XY: true, Shoulders: true})
 	for _, code := range []remoteinput.Code{remoteinput.ButtonA, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
 		if err := press(1, code); err != nil {
 			t.Fatal(err)
