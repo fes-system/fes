@@ -24,7 +24,7 @@ module fes_arm #(
     state_t state;
     // One write port, four asynchronous reads. Reset invalidates all
     // slots in one cycle without placing a reset on the memory itself.
-    (* ramstyle = "MLAB" *) logic [31:0] regs [0:31];
+    logic [31:0] regs [0:31];
     logic [31:0] written;
     typedef struct packed {
         logic valid;
