@@ -167,9 +167,9 @@ func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 	})
 	defer rErr.Close()
 	stepUntil(t, rErr, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Can't check this kit") && rErr.Destination().Availability != AvailChecking
+		return strings.Contains(frameText(f), "Can't check this FES") && rErr.Destination().Availability != AvailChecking
 	})
-	if d := rErr.Destination(); d.Availability != AvailUnavailable || d.Status != "Can't check this kit" || d.Action == "" {
+	if d := rErr.Destination(); d.Availability != AvailUnavailable || d.Status != "Can't check this FES" || d.Action == "" {
 		t.Fatalf("kit error copy = %+v", d)
 	}
 }

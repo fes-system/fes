@@ -225,7 +225,7 @@ func (a *App) applyKitNetworkLocked() {
 		}
 		a.network.editing = false
 		if err != nil {
-			a.settingsStatus = "Couldn't use that address. The kit is back on DHCP."
+			a.settingsStatus = "Couldn't use that address. Your FES is back on DHCP."
 			a.status = a.settingsStatus
 			a.refreshKitNetworkLocked()
 			a.refreshSettingsWiredLocked()
@@ -234,9 +234,9 @@ func (a *App) applyKitNetworkLocked() {
 		a.setKitNetworkStateLocked(st)
 		a.refreshSettingsWiredLocked()
 		if st.Trial {
-			a.settingsStatus = "Using " + st.Address + ". Keep it, or the kit goes back to DHCP in 2 minutes."
+			a.settingsStatus = "Using " + st.Address + ". Keep it, or your FES goes back to DHCP in 2 minutes."
 		} else {
-			a.settingsStatus = "The kit asks your router for an address again."
+			a.settingsStatus = "Your FES asks your router for an address again."
 		}
 		a.status = a.settingsStatus
 	}()

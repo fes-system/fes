@@ -174,7 +174,7 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 		d.Confirm() != ConfirmEnterRoom {
 		t.Fatalf("opening family %+v confirm %v", d, d.Confirm())
 	}
-	if len(d.Details) != 3 || d.Details[0] != "Ready: ZX81" || d.Details[1] != "Not on this kit: ZX80, TS1000, TS1500" || d.Details[2] != "In your library: 2 games" {
+	if len(d.Details) != 3 || d.Details[0] != "Ready: ZX81" || d.Details[1] != "Not on this FES: ZX80, TS1000, TS1500" || d.Details[2] != "In your library: 2 games" {
 		t.Fatalf("ZX81 details %q", d.Details)
 	}
 
@@ -193,7 +193,7 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.core"}} {
 		r.Input("right")
 		f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), pc.label+"\n") })
-		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this kit" {
+		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this FES" {
 			t.Fatalf("PC family %+v", d)
 		}
 	}
@@ -224,7 +224,7 @@ func TestHomeFallsBackToTheKitWhenTheLibraryFails(t *testing.T) {
 		t.Fatalf("kit fallback ready %+v", d)
 	}
 	r.Input("right")
-	if d := r.Destination(); d.Label != "Atari ST" || d.Status != "Not installed on this kit" || d.Availability != AvailUnavailable {
+	if d := r.Destination(); d.Label != "Atari ST" || d.Status != "Not installed on this FES" || d.Availability != AvailUnavailable {
 		t.Fatalf("missing family %+v", d)
 	}
 }
@@ -382,7 +382,7 @@ func TestHomeUsesAdmittedComputerWithSelectedCassetteAndIndependentLocalShelf(t 
 	}{
 		{name: "selected cassette", computers: []hostclient.ShelfComputer{{GameID: gameID, CoreID: "fes.zx81", PackageID: packageID, Ready: true}}, want: AvailReady, game: gameID, status: "1 game"},
 		{name: "independent package block", computers: []hostclient.ShelfComputer{{GameID: gameID, CoreID: "fes.zx81", PackageID: packageID, UnavailableReason: "Needs a software update"}}, want: AvailUnavailable, game: gameID, status: "Needs a software update"},
-		{name: "title alone is not a machine", want: AvailUnavailable, status: "Not installed on this kit"},
+		{name: "title alone is not a machine", want: AvailUnavailable, status: "Not installed on this FES"},
 		{name: "independent local shelf", local: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Launchable: true, Needs: "none"}}, want: AvailReady, status: "1 game"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

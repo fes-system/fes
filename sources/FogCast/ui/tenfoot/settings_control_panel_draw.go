@@ -539,7 +539,7 @@ func drawSettingsControlGrid(dev gfx.Device, snap Snapshot, lay settingsControlL
 	}
 	if lay.Group1LabelY > 0 {
 		drawRetroLine(dev, labels, used, "", lay.Body.X, lay.Group1LabelY, lay.Body.W/2, titleSize, pal.titleFace, pal.textCyan, "LIBRARY & SYSTEM")
-		sub1 := "Shared across this kit"
+		sub1 := "Shared by all systems"
 		sub1W := retroMeasure(sub1, bodySize, pal.bodyFace)
 		drawRetroLine(dev, labels, used, "", lay.Body.X+lay.Body.W-sub1W, lay.Group1LabelY-2*s, sub1W+4, bodySize, pal.bodyFace, pal.textCyan, sub1)
 	}
@@ -586,7 +586,7 @@ func drawSettingsControlGrid(dev gfx.Device, snap Snapshot, lay settingsControlL
 			var badgeBG, badgeFG gfx.Color
 			switch {
 			case dimmed:
-				badgeText = "KIT"
+				badgeText = "ALL"
 				badgeBG = pal.bevelDark
 				badgeFG = pal.bevelLight
 			case row.Alert:
@@ -666,7 +666,7 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 	} else if snap.Settings.Section == settingsSectionOverrides {
 		scopeTag = fmt.Sprintf("%d active scope(s)", snap.Settings.OverrideCount)
 	} else if !settingsSectionOverridable(snap.Settings.Section) {
-		scopeTag = "Kit-wide setting"
+		scopeTag = "Setting for all systems"
 	} else if snap.Settings.ScopeKind != SettingsScopeDefault {
 		scopeTag = "Custom scope: " + snap.Settings.ScopeLabel
 	}

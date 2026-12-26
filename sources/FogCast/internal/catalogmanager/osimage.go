@@ -104,7 +104,7 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 		return offer
 	}
 	if len(candidates) == 0 {
-		offer.Reason = "no OS image published for this kit"
+		offer.Reason = "no OS image published for this FES"
 		return offer
 	}
 	newest := candidates[0]
@@ -116,13 +116,13 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 		return offer
 	case tried[image] && status.Pending != image && !stored[image]:
 		offer.State = OSImageFailed
-		offer.Reason = "the kit tried this image and went back to the one it had; download it from Settings to retry"
+		offer.Reason = "your FES tried this image and went back to the one it had; download it from Settings to retry"
 		return offer
 	case tried[image] && status.Pending != image:
 		// Staged again after a fallback: Settings may restart into it, the
 		// idle rule does not.
 		offer.State = OSImageStaged
-		offer.Reason = "the kit went back from this image once; restart into it from Settings to retry"
+		offer.Reason = "your FES went back from this image once; restart into it from Settings to retry"
 		return offer
 	}
 	if selected != nil {
@@ -146,7 +146,7 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 			return offer
 		}
 	}
-	offer.Reason = "the kit does not boot its factory image or an older image of this channel"
+	offer.Reason = "your FES does not boot its factory image or an older image of this channel"
 	return offer
 }
 
@@ -164,7 +164,7 @@ func softwareBlocksImage(d corecatalog.OSImageDescriptor, selected software.Rele
 		return ""
 	}
 	if err := m.Accepts(base.Requires); err != nil {
-		return "the kit's software must be updated before this image: " + err.Error()
+		return "the FES software must be updated before this image: " + err.Error()
 	}
 	return ""
 }

@@ -1652,7 +1652,7 @@ func TestSettingsReleaseKitDoesNotStopAMenuLaunchAfterIdleObservation(t *testing
 	mu.Lock()
 	launchCount := launches
 	mu.Unlock()
-	if !busy || phase == "launching" || launchCount != 1 || !strings.Contains(status, "Releasing the kit") {
+	if !busy || phase == "launching" || launchCount != 1 || !strings.Contains(status, "Releasing FES") {
 		t.Fatalf("launch during release busy=%v phase=%s launches=%d status=%q", busy, phase, launchCount, status)
 	}
 	unblockRelease()
