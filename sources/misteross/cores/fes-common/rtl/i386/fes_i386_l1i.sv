@@ -16,7 +16,7 @@
 // F1 loads mem_block into the M10K address registers; every array also
 // re-reads the block F2 holds on every other edge, so a fill shows up there
 // a cycle after it is written. F2 compares the four tags with the block's
-// physical page in eight replicated hit sets, one per two bytes, and selects
+// physical page and uses one hit vector per four bytes to select
 // the hitting way. Valid bits are flip-flops, read by F2's block, so a reset,
 // FLUSH, a DMA write or a store clears them at once. A block in MMIO or a
 // hole is not cached: it reads FFh bytes.
@@ -127,8 +127,9 @@ module fes_i386_l1i import fes_i386_pkg::*; (
         else if (mem_load) req <= 1'b1;
     end
     // The block's physical page, registered with the arrays' read: the next
-    // block's when F1 loads one, else F2's kept. Eight copies, one per hit set
-    // (kept apart: DeanoC/yosys#51).
+    // block's when F1 loads one, else F2's kept. Four copies limit the
+    // load on the late fetch enable while keeping the way selects local
+    // to each 32-bit word (keep the copies apart: DeanoC/yosys#51).
     // With paging on, the ITLB's entry for the block's page, or a hole and
     // the mark when it has none.
     logic [PA:0]   p_new;
@@ -146,10 +147,10 @@ module fes_i386_l1i import fes_i386_pkg::*; (
     assign itlb_use = itlb_hit && !itlb_off;
     assign page_new = pg ? itlb_q.pp[TW-1:0] : p_new[PA-1:12];
     assign at_new = !pg ? attr(p_new, attr_upper, ram_top, lfb) : itlb_use ? itlb_q.at : ATTR_HOLE;
-    (* keep *) logic [7:0][TW-1:0] page;
+    (* keep *) logic [3:0][TW-1:0] page;
     always_ff @(posedge clk) begin
         if (mem_load) begin
-            page <= {8{page_new}};
+            page <= {4{page_new}};
             at <= at_new;
             mem_tag.tm <= pg && !itlb_use;
             mem_tag.ts <= pg && itlb_use && !itlb_q.u;
@@ -192,12 +193,12 @@ module fes_i386_l1i import fes_i386_pkg::*; (
     assign vf2 = valid[blk[7:1]];
     logic cached;
     assign cached = at == ATTR_RAM || at == ATTR_ROM;
-    logic [7:0][3:0] hit;  // hit[s][w] selects way w for bytes 2s and 2s + 1
-    for (genvar s = 0; s < 8; s++) begin : g_set
+    logic [3:0][3:0] hit;  // hit[s][w] selects way w for word s
+    for (genvar s = 0; s < 4; s++) begin : g_set
         for (genvar w = 0; w < 4; w++) begin : g_way
             assign hit[s][w] = vf2[w] && tag[w] == page[s];
         end
-        for (genvar i = 16 * s; i < 16 * s + 16; i++) begin : g_bit
+        for (genvar i = 32 * s; i < 32 * s + 32; i++) begin : g_bit
             assign mem_data[i / 8][i % 8] = (way[0][i] & hit[s][0]) | (way[1][i] & hit[s][1])
                                           | (way[2][i] & hit[s][2]) | (way[3][i] & hit[s][3]) | !cached;
         end
