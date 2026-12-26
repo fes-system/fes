@@ -127,6 +127,13 @@ strips skip that saturated tile and continue binning other tiles. This
 models the object-list memory behavior in Dreamcast System Architecture
 §3.7.3.4.3. It does not generate an overflow interrupt.
 
+Mars Matrix configures descending allocation with the limit inside the
+initial blocks. The tutorial fills a tile before it can allocate even
+one extra block. A shared marker would overwrite a live tile in this
+layout. Keep the existing end word in the full block and continue with
+the next tile. The allocator does not advance. Address wrap and other
+unhandled limit layouts still fault.
+
 A 2,048-entry on-chip table records the end position for a
 tile and list only after VRAM acknowledges the marker write. On a tag hit the
 TA rechecks ownership of the 1 MiB page on the next clock. If the page is
