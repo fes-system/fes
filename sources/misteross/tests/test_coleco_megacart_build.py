@@ -60,7 +60,7 @@ class ColecoMegacartYosysM10kTests(unittest.TestCase):
         assert yosys is not None
         sources = " ".join(producer.RTL_SOURCES)
         program = (
-            "read_verilog -sv -DTV80_REFRESH=1 -DFES_COLECO_OSS=1 "
+            "read_verilog -sv -DFES_COLECO_OSS=1 "
             "-DFES_COLECO_EXPANSION_V2_DEV=1 -DFES_COLECO_MEGACART_LINK=1 "
             "-I cores/fes-common/generated -I cores/fes-coleco/rtl "
             f"{sources}; "

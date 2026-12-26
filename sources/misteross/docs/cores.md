@@ -274,7 +274,7 @@ zero-build-ID synthesis does not qualify a handoff.
    required on the SMS and SG-1000 OSS sims. `FES_SMS_OSS` or
    `FES_SG1000_OSS` alone does not select the Coleco M10K and VDP wrappers.
 2. Edit that core's RTL, constraints and tests. `cores/fes-common/rtl` is
-   shared. The CPU wrapper, TV80, PLLs, RAMs, TMS9918 path and
+   shared. The CPU enables, NMOS Z80, PLLs, RAMs, TMS9918 path and
    simple-computer mailbox there are used by more than one of Coleco, SMS
    and SG-1000. `fes_video_720p.v` is also on the Pong path. A
    change in `fes-common` is not local to the core directory you opened.

@@ -233,6 +233,39 @@ def flp_report(rows):
             f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(PIPELINE) + ' ;\n' + body)
 
 
+class WindowStorageTests(unittest.TestCase):
+    def test_only_the_reviewed_mappings_and_counts_match(self):
+        shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_window_storage')
+        bases = [b for b in shell.BASES if b["rule"] == "FLP-10000"]
+        prefix = E + "window|"
+        suffix = "_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM"
+
+        def report(rows):
+            return (f"; FLP-10000 - RAM usage ; Low ; {len(rows)} ; 0 ; area ;\n"
+                    "Status: Failed\n"
+                    "; FLP-10000 - RAM usage ;\n"
+                    "; Physical RAM Location ; Physical RAM Usage Bits ; Physical RAM Usage Percentage ; "
+                    "Logical RAM Name ; Waived ;\n" +
+                    "".join(f"; M20K_X65_Y{44+i}_N0 ; {bits} ; {percent} ; {prefix}{node}{suffix} ; ;\n"
+                            for i, (bits, percent, node) in enumerate(rows)))
+
+        wide = (80, "0.4", "port0|command_writedata")
+        tail = (16, "0.1", "port0|command_writedata")
+        tag = (128, "0.6", "tag_beats")
+        mapped = [tail, wide, wide, wide, tag]
+        entries = m.review(report(mapped), "", bases, m.PORT_POLICY)
+        self.assertEqual(entries[0]["violations"], 5)
+        self.assertEqual([g["rows"] for g in entries[0]["groups"] if g["name"].startswith("window-")], [3, 1, 1])
+        m.review(report([tag]), "", bases, m.PORT_POLICY)
+        for extra in (wide, tail, tag, (80, "0.4", "port1|command_writedata"),
+                      (80, "0.4", "tag_beats"), (128, "0.6", "other")):
+            with self.subTest(extra=extra), self.assertRaises(m.BuildError):
+                m.review(report(mapped + [extra]), "", bases, m.PORT_POLICY)
+        for changed in (report(mapped).replace(prefix, prefix + "emu|"),
+                        report(mapped).replace("M20K", "MLAB"), report(mapped).replace("0.4", "0.5")):
+            with self.assertRaises(m.BuildError):
+                m.review(changed, "", bases, m.PORT_POLICY)
+
 class MenuReplyHoldTests(unittest.TestCase):
     def setUp(self):
         self.shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_menu_reply')
@@ -305,9 +338,17 @@ class FrameStatusTests(unittest.TestCase):
     # the FPGA memory's reference pin (signoff_bases.AUDIO_NO_MIN), one row in every other.
     AUDIO = {'audio-sample-max-delay-no-min': 'TMC-20021'}
 
-    def test_only_the_frame_status_crop_gp_request_ddram_pointer_and_audio_rows_may_be_absent(self):
+    # The window queues may use logic. If placed in M20Ks they occupy at
+    # most three 80-bit fragments, one 16-bit fragment and one 128-bit block.
+    WINDOW = {'window-command-wide': 3, 'window-command-tail': 1, 'window-tag-beats': 1}
+
+    def test_only_these_reviewed_rows_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
-                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR) | set(self.AUDIO))
+                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR)
+                         | set(self.AUDIO) | set(self.WINDOW))
+        for name, count in self.WINDOW.items():
+            basis = self.by_name[name]
+            self.assertEqual((basis['rule'], basis['minimum'], basis['count']), ('FLP-10000', 0, count))
         for name, rule in (self.FPGA_DDR | self.AUDIO).items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))

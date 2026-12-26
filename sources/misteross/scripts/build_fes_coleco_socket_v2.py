@@ -219,7 +219,7 @@ def build_commands(root: Path, output: Path, build_id: str,
     if set(tools) != {"yosys", "nextpnr-mistral"}:
         raise BuildError("Coleco socket commands require authenticated compiler paths")
     program = (
-        "read_verilog -sv -DTV80_REFRESH=1 -DFES_COLECO_OSS=1 "
+        "read_verilog -sv -DFES_COLECO_OSS=1 "
         "-DFES_COLECO_ROM_LINK=1 "
         "-DFES_COLECO_EXPANSION_V2_DEV=1 "
         f"{video_define}-I cores/fes-common/generated -I cores/fes-coleco/rtl {' '.join(sources)}; "

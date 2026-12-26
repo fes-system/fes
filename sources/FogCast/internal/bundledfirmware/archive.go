@@ -17,8 +17,8 @@ import (
 // checks.
 
 // MaxArchiveBytes bounds an object's archive: the largest manifest, image
-// and licence text plus tar headers.
-const MaxArchiveBytes = maxManifestBytes + maxImageBytes + maxLicenceBytes + 8<<10
+// (or SoundFont bank) and licence text plus tar headers.
+const MaxArchiveBytes = maxManifestBytes + maxSoundFontBytes + maxLicenceBytes + 8<<10
 
 // LoadDir reads one object directory, named by its id.
 func LoadDir(dir string) (Firmware, error) {
@@ -53,7 +53,7 @@ func Extract(data []byte, dir string) (fw Firmware, err error) {
 			if name == ManifestName {
 				return maxManifestBytes
 			}
-			return maxImageBytes
+			return maxSoundFontBytes
 		},
 	})
 	if err != nil {

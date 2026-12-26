@@ -60,34 +60,44 @@ module m68020_alu
         end
     end
 
-    // Shifts and rotates by 0 to 63.
+    // Shifts and rotates by 0 to 63. One shifter to the right does all of them: it takes
+    // 33 bits out of {hi, lo}. A shift to the left by n is one to the right by 33 - n.
     wire  [5:0]  n = a[5:0];
     wire  [31:0] v = trim(b);
-    logic [32:0] shl, shr, sar, rx, rxv;
-    logic [31:0] sx, rep, rol, ror, top;
-    logic [4:0]  nr;
-    logic [5:0]  k;
-    logic        asl_v;
+    wire  [31:0] sx  = size == SZ_B ? {{24{b[7]}}, b[7:0]} : size == SZ_W ? {{16{b[15]}}, b[15:0]} : b;
+    wire  [31:0] rep = size == SZ_B ? {4{b[7:0]}} : size == SZ_W ? {2{b[15:0]}} : b;
+    wire  [31:0] top = size == SZ_B ? {b[7:0], 24'd0} : size == SZ_W ? {b[15:0], 16'd0} : b;
+    // Rotate through X works on 9, 17 or 33 bits: the count modulo that number.
+    function automatic logic [383:0] modulo(input int m);
+        for (int i = 0; i < 64; i++) modulo[6 * i +: 6] = 6'(i % m);
+    endfunction
+    localparam logic [383:0] MOD9 = modulo(9), MOD17 = modulo(17), MOD33 = modulo(33);
+    wire  [5:0]  k = size == SZ_B ? MOD9[6 * n +: 6] : size == SZ_W ? MOD17[6 * n +: 6] : MOD33[6 * n +: 6];
+    logic [32:0] hi33, lo33, sh;
+    logic [5:0]  by;
     always_comb begin
-        sx  = size == SZ_B ? {{24{b[7]}}, b[7:0]} : size == SZ_W ? {{16{b[15]}}, b[15:0]} : b;
-        shl = {1'b0, v} << n;
-        shr = {v, 1'b0} >> n;
-        sar = 33'($signed({sx, 1'b0}) >>> n);
-        rep = size == SZ_B ? {4{b[7:0]}} : size == SZ_W ? {2{b[15:0]}} : b;
-        nr  = n[4:0];
-        rol = (rep << nr) | (rep >> (6'd32 - {1'b0, nr}));
-        ror = (rep >> nr) | (rep << (6'd32 - {1'b0, nr}));
-        // Rotate through X: 9, 17 or 33 bits.
-        k = n;
-        for (int i = 0; i < 6; i++) if (k > width) k = k - width - 6'd1;
-        if (op == A_ROXR && k != 0) k = width + 6'd1 - k;
-        rxv = {1'b0, v} | (33'(x) << width);
-        rx  = (rxv << k) | (rxv >> (width + 6'd1 - k));
-        // ASL overflows if the sign was ever different on the way.
-        top = b << (6'd32 - width);
-        asl_v = n >= width ? v != 0 : n == 0 ? 1'b0 :
-                !((top >> (6'd31 - n)) == 0 || (~top >> (6'd31 - n)) == 0);
+        hi33 = '0; lo33 = '0; by = n > 6'd33 ? 6'd33 : n;
+        case (op)
+            A_ASL, A_LSL: begin hi33 = {1'b0, v}; by = n > 6'd33 ? 6'd0 : 6'd33 - n; end
+            A_ASR:        begin hi33 = {33{sx[31]}}; lo33 = {sx, 1'b0}; end
+            A_ROL, A_ROR: begin
+                {hi33, lo33} = {rep[1:0], rep, rep};
+                by = op == A_ROR ? {1'b0, n[4:0]} : 6'd32 - {1'b0, n[4:0]};
+            end
+            A_ROXL, A_ROXR: begin
+                case (size)
+                    SZ_B:    {hi33, lo33} = {48'd0, x, v[7:0], x, v[7:0]};
+                    SZ_W:    {hi33, lo33} = {32'd0, x, v[15:0], x, v[15:0]};
+                    default: {hi33, lo33} = {x, v, x, v};
+                endcase
+                by = op == A_ROXR ? k : width + 6'd1 - k;
+            end
+            default:      lo33 = {v, 1'b0};
+        endcase
+        sh = 33'({hi33, lo33} >> by);
     end
+    // ASL overflows if the sign was ever different on the way.
+    wire asl_v = n >= width ? v != 0 : ((top ^ {32{top[31]}}) & ~(32'h7FFF_FFFF >> n[4:0])) != 0;
 
     // Bits. The number is modulo 32 in a register and modulo 8 in memory.
     wire [4:0]  bit_n = size == SZ_L ? a[4:0] : {2'b00, a[2:0]};
@@ -125,15 +135,14 @@ module m68020_alu
             A_PACK:  begin res = {24'd0, packed_sum[11:8], packed_sum[3:0]}; nccr = ccr; nz_from_res = 1'b0; end
             A_UNPK:  begin res = {16'd0, packed_sum}; nccr = ccr; nz_from_res = 1'b0; end
             A_ASL, A_LSL: begin
-                res = shl[31:0]; nccr[0] = 33'(shl >> width) != 0 && shl[width];
+                res = sh[31:0]; nccr[0] = sh[width];
                 if (n != 0) nccr[4] = nccr[0];
                 nccr[1] = op == A_ASL && asl_v;
             end
-            A_LSR:   begin res = shr[32:1]; nccr[0] = shr[0]; if (n != 0) nccr[4] = shr[0]; end
-            A_ASR:   begin res = sar[32:1]; nccr[0] = sar[0]; if (n != 0) nccr[4] = sar[0]; end
-            A_ROL:   begin res = rol; nccr[0] = n != 0 && rol[0]; end
-            A_ROR:   begin res = ror; nccr[0] = n != 0 && msb(ror); end
-            A_ROXL, A_ROXR: begin res = rx[31:0]; nccr[4] = rx[width]; nccr[0] = rx[width]; end
+            A_LSR, A_ASR: begin res = sh[32:1]; nccr[0] = sh[0]; if (n != 0) nccr[4] = sh[0]; end
+            A_ROL:   begin res = sh[31:0]; nccr[0] = n != 0 && sh[0]; end
+            A_ROR:   begin res = sh[31:0]; nccr[0] = n != 0 && msb(sh[31:0]); end
+            A_ROXL, A_ROXR: begin res = sh[31:0]; nccr[4] = sh[width]; nccr[0] = sh[width]; end
             default: ;
         endcase
         if (nz_from_res) begin

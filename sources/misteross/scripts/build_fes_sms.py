@@ -39,7 +39,7 @@ ABI_DEFINITION = "cores/fes-sms/generated/fes_simple_computer.vh"
 QSF_PINS = "cores/fes-sms/constraints.qsf"
 SDC = "cores/fes-sms/clocks.sdc"
 # Shared Coleco sibling modules. SMS owns Mode 4, six-bit video, SN76489 and
-# shared PCM/I2S while retaining the Coleco legacy VDP, TV80, GP and RAM modules.
+# shared PCM/I2S while retaining the Coleco legacy VDP, NMOS Z80, GP and RAM modules.
 VERILOG_SOURCES = (
     "cores/fes-coleco/rtl/coleco_system_pll.v",
     "cores/fes-common/rtl/pixel_pll.v",
@@ -50,11 +50,10 @@ VERILOG_SOURCES = (
     "cores/fes-common/rtl/coleco_video_dpram.v",
     "cores/fes-common/rtl/coleco_vdp.sv",
     "cores/fes-sms/rtl/sms_video_720p.v",
-    "cores/fes-common/rtl/t80pa.v",
-    "cores/fes-common/rtl/tv80/tv80_core.v",
-    "cores/fes-common/rtl/tv80/tv80_alu.v",
-    "cores/fes-common/rtl/tv80/tv80_mcode.v",
-    "cores/fes-common/rtl/tv80/tv80_reg.v",
+    "cores/fes-common/rtl/z80/fes_z80_alu.sv",
+    "cores/fes-common/rtl/z80/fes_z80_engine.sv",
+    "cores/fes-common/rtl/z80/fes_z80_bus.sv",
+    "cores/fes-common/rtl/z80/fes_z80_nmos.sv",
     "cores/fes-sms/rtl/top.v",
 )
 SYSTEMVERILOG_SOURCES = (

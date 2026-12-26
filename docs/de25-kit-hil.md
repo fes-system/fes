@@ -282,8 +282,8 @@ It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
 Several MiSTer ports show and play nothing without a game: the Neo Geo,
-PlayStation, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time Pilot and
-Arkanoid boards. Their conformance steps play one from this host's own files,
+PlayStation, Nintendo 64, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time
+Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
 named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
 name other folders). An arcade game's MRA file comes from the port's fork at a
 fixed commit. The Game Boy shows its own boot logo without a game, but plays two
