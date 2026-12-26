@@ -241,6 +241,10 @@ Each built alone for the DE25, with its test shell:
 | Block RAMs, for the instruction cache | 2 | 2 | 2 |
 | Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns | 12.8 ns |
 | Highest CPU clock from that | about 44 MHz | about 39 MHz | about 39 MHz |
+| ALMs with `COPROCESSOR` | 7,255 | not built | 9,580 |
+| The same path with it | 12.8 ns | not built | 13.3 ns |
+
+One Quartus fit each, so a few percent is noise.
 
 The MMU is 1,130 of the 68030's ALMs. Its lookup shares the first half of S0 with that of the data
 cache, and both are done well before AS falls.
