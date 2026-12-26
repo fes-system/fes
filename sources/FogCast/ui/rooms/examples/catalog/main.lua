@@ -16,6 +16,8 @@ local CORE_FILTERS = {
 
 local retro = require "retro"
 
+local ROW_H = 24
+
 local function th() return room.theme or {} end
 
 local tab_i = 1
@@ -24,6 +26,10 @@ local focus = "list" -- "tabs", "filters", "list"
 local selected_i = 1
 local scroll_i = 1
 
+-- Counts the snapshots taken, for the drawing keys below.
+local generation = 0
+-- Each listed item's words, cut to the list's width, kept for one snapshot.
+local row_words = {}
 local snap = { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
 local loading = true
 local load_err = nil
@@ -169,6 +175,8 @@ local function refresh(force)
     end
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
+    generation = generation + 1
+    row_words = {}
     local next_phases = {}
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
@@ -619,57 +627,117 @@ local function onboarding_box(g, t)
   retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
 end
 
-function draw()
-  local g = retro.grid()
+-- A full draw is about 12,000 instructions, more than a DE10 finishes within
+-- the draw budget, and a draw over the budget is not shown. So each part is a
+-- gfx.segment run, a draw copies the parts that did not change, and a new
+-- picture takes up to three draws: the chrome, the list, then the detail.
+-- Focus blinks, so it is drawn outside the runs.
+local function chrome(g, top, bottom, lw, dx, dw)
   local t = th()
-  gfx.clear(t.background)
   retro.background(g)
   retro.rect(g, 0, 0, g.w, 20, t.header_bar)
   retro.rect(g, 0, 20, g.w, 1, t.secondary)
   retro.text(g, "FES", 8, 6, { face = "pixel", color = t.highlight, on = "header_bar" })
   retro.text(g, "GET MORE", 8 + retro.measure(g, "FES", 8, "pixel") + 12, 6, { face = "pixel", color = t.secondary, on = "header_bar", dim = true })
+  local ph = bottom - top
+  retro.bevel(g, 8, top, lw, ph, { fill = t.surface, inset = true })
+  retro.bevel(g, dx, top, dw, ph, { fill = t.surface, inset = true })
+end
 
-  -- Tabs: LB/RB move between them from anywhere.
+-- Tabs: LB/RB move between them from anywhere.
+local function tab_width(g, tab)
+  return retro.measure(g, string.upper(tab.label), 8, "pixel") + 16
+end
+
+local function draw_tabs(g)
+  local t = th()
   local tx = 8
-  local ty = 26
   for i, tab in ipairs(TABS) do
-    local label = string.upper(tab.label)
-    local bw = retro.measure(g, label, 8, "pixel") + 16
+    local bw = tab_width(g, tab)
     local on = i == tab_i
     if on then
-      retro.select_bar(g, tx, ty, bw, 14)
+      retro.select_bar(g, tx, 26, bw, 14)
     else
-      retro.bevel(g, tx, ty, bw, 14)
+      retro.bevel(g, tx, 26, bw, 14)
     end
-    retro.text(g, label, tx + 8, ty + 3, { face = "pixel", color = t.on_accent, on = on and "highlight" or "raised" })
-    retro.hit(g, "tab:" .. i, tx, ty, bw, 14)
-    if focus == "tabs" and on then retro.focus(g, tx, ty, bw, 14) end
+    retro.text(g, string.upper(tab.label), tx + 8, 29, { face = "pixel", color = t.on_accent, on = on and "highlight" or "raised" })
+    retro.hit(g, "tab:" .. i, tx, 26, bw, 14)
     tx = tx + bw + 6
   end
+end
 
-  local tab = TABS[tab_i].id
-  local top = 48
-  if tab == "cores" then
-    local fx = 8
-    for i, f in ipairs(CORE_FILTERS) do
-      local fw = retro.measure(g, f.label) + 12
-      local on = i == filter_i
-      retro.bevel(g, fx, top, fw, 16, { fill = on and t.surface or t.raised, inset = on })
-      retro.text(g, f.label, fx + 6, top + 1, { color = on and t.highlight or t.on_accent, on = on and "surface" or "raised" })
-      retro.hit(g, "filter:" .. i, fx, top, fw, 16)
-      if focus == "filters" and on then retro.focus(g, fx, top, fw, 16) end
-      fx = fx + fw + 6
-    end
-    top = top + 22
+local function filter_width(g, f)
+  return retro.measure(g, f.label) + 12
+end
+
+local function draw_filters(g)
+  local t = th()
+  local fx = 8
+  for i, f in ipairs(CORE_FILTERS) do
+    local fw = filter_width(g, f)
+    local on = i == filter_i
+    retro.bevel(g, fx, 48, fw, 16, { fill = on and t.surface or t.raised, inset = on })
+    retro.text(g, f.label, fx + 6, 49, { color = on and t.highlight or t.on_accent, on = on and "surface" or "raised" })
+    retro.hit(g, "filter:" .. i, fx, 48, fw, 16)
+    fx = fx + fw + 6
   end
+end
 
+-- Focus on the i-th of a row of buttons.
+local function button_focus(g, buttons, width, i, y, h)
+  local x = 8
+  for k = 1, i - 1 do x = x + width(g, buttons[k]) + 6 end
+  retro.focus(g, x, y, width(g, buttons[i]), h)
+end
+
+local function words(g, tab, item, rw)
+  local w = row_words[item]
+  if not w or w.width ~= rw then
+    local tag, sub = row_text(tab, item)
+    w = {
+      width = rw,
+      title = retro.fit(g, item_title(item), rw - retro.measure(g, tag) - 16),
+      tag = tag,
+      sub = retro.fit(g, sub, rw - 8),
+    }
+    w.key = w.title .. "|" .. tag .. "|" .. w.sub
+    row_words[item] = w
+  end
+  return w
+end
+
+local function draw_row(g, w, idx, ry, rw, chosen)
+  local t = th()
+  local under = "surface"
+  if chosen then
+    retro.select_bar(g, 14, ry, rw, ROW_H - 2)
+    under = "highlight"
+  end
+  local ink = chosen and t.on_accent or t.text
+  retro.text(g, w.title, 18, ry, { color = ink, on = under })
+  retro.text(g, w.tag, 14 + rw - 4, ry, { color = ink, on = under, align = "right" })
+  retro.text(g, w.sub, 18, ry + 10, { color = chosen and t.on_accent or t.secondary, on = under, dim = true })
+  retro.hit(g, "row:" .. idx, 14, ry, rw, ROW_H - 2)
+end
+
+function draw()
+  local g = retro.grid()
+  local t = th()
+  gfx.clear(t.background)
+  local tab = TABS[tab_i].id
+  local top = tab == "cores" and 70 or 48
   local bottom = g.h - 17 - 14
   local lw = math.floor(g.w * 0.55) - 12
   local dx = 8 + lw + 8
   local dw = g.w - 8 - dx
   local ph = bottom - top
-  retro.bevel(g, 8, top, lw, ph, { fill = t.surface, inset = true })
-  retro.bevel(g, dx, top, dw, ph, { fill = t.surface, inset = true })
+  local framed = gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
+  gfx.segment("tabs|" .. tab_i, draw_tabs, g)
+  if focus == "tabs" then button_focus(g, TABS, tab_width, tab_i, 26, 14) end
+  if tab == "cores" then
+    gfx.segment("filters|" .. filter_i, draw_filters, g)
+    if focus == "filters" then button_focus(g, CORE_FILTERS, filter_width, filter_i, 48, 16) end
+  end
 
   local items = clamp_selection()
   local empty
@@ -684,35 +752,29 @@ function draw()
     for i, line in ipairs(retro.wrap(g, empty, lw - 16, nil, 3)) do
       retro.text(g, line, 16, top + 8 + (i - 1) * 10, { color = t.secondary, on = "surface", dim = true })
     end
-  else
-    local row_h = 24
-    local visible = math.max(1, math.floor((ph - 8) / row_h))
+  elseif framed then
+    local visible = math.max(1, math.floor((ph - 8) / ROW_H))
     if selected_i >= scroll_i + visible then scroll_i = selected_i - visible + 1 end
     if selected_i < scroll_i then scroll_i = selected_i end
     local rw = lw - 12
+    local fresh = 0
     for idx = scroll_i, math.min(#items, scroll_i + visible - 1) do
-      local item = items[idx]
-      local ry = top + 4 + (idx - scroll_i) * row_h
+      local ry = top + 4 + (idx - scroll_i) * ROW_H
       local chosen = idx == selected_i
-      local under = "surface"
-      if chosen then
-        retro.select_bar(g, 14, ry, rw, row_h - 2)
-        under = "highlight"
+      local w = words(g, tab, items[idx], rw)
+      if not gfx.segment("row|" .. idx .. "|" .. ry .. (chosen and "|on|" or "|") .. w.key, draw_row, g, w, idx, ry, rw, chosen) then
+        fresh = fresh + 1
       end
-      local tag, sub = row_text(tab, item)
-      local tag_w = retro.measure(g, tag) + 4
-      local ink = chosen and t.on_accent or t.text
-      retro.text(g, retro.fit(g, item_title(item), rw - tag_w - 12), 18, ry, { color = ink, on = under })
-      retro.text(g, tag, 14 + rw - 4, ry, { color = ink, on = under, align = "right" })
-      retro.text(g, retro.fit(g, sub, rw - 8), 18, ry + 10, { color = chosen and t.on_accent or t.secondary, on = under, dim = true })
-      retro.hit(g, "row:" .. idx, 14, ry, rw, row_h - 2)
-      if chosen and focus == "list" then retro.focus(g, 14, ry, rw, row_h - 2) end
+      if chosen and focus == "list" then retro.focus(g, 14, ry, rw, ROW_H - 2) end
     end
     if #items > visible then
       retro.text(g, string.format("%d-%d of %d", scroll_i, math.min(#items, scroll_i + visible - 1), #items), 8 + lw - 6, bottom - 12, { color = t.secondary, on = "surface", dim = true, align = "right" })
     end
     local sel = items[selected_i]
-    if sel then detail(g, t, tab, sel, dx, top, dw, ph) end
+    -- Moving the selection redraws two rows; a scroll or a new list, all of them.
+    if sel and fresh <= 3 then
+      gfx.segment("detail|" .. generation .. "|" .. tab_i .. "|" .. filter_i .. "|" .. selected_i, detail, g, t, tab, sel, dx, top, dw, ph)
+    end
   end
 
   -- Status line above the footer: the last action's result.
@@ -721,6 +783,7 @@ function draw()
   if status ~= "" then
     retro.text(g, retro.fit(g, status, g.w - 16), 8, bottom + 1, { color = t.text, on = "background" })
   end
-  retro.footer(g, legend(tab, items[selected_i]))
+  local keys = legend(tab, items[selected_i])
+  gfx.segment("footer|" .. keys, retro.footer, g, keys)
   if onboarding ~= nil then onboarding_box(g, t) end
 end
