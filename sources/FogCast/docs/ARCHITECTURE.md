@@ -4044,7 +4044,17 @@ chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
 core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
 `storage.unused_objects` / `unused_bytes`, and remove them through
-`POST /api/cleanup`. An upload needs a
+`POST /api/cleanup`. On bare-metal FesOS, `GET /api/state` may also report
+`maintenance` capability booleans (`screenshot`, `dmesg`, `backup`, `restore`),
+enabling the **Maintenance** tab in `content_page.html` (hidden on Linux
+FogCast where `maintenance` is omitted). All four endpoints require the same
+PIN session cookie and `X-FES-Content: 1` header:
+`GET /api/maintenance/screenshot` (`image/png`, `nosniff`, fetched as a `blob:`
+URL preview), `GET /api/maintenance/dmesg` (`text/plain`, optional `?lines=N`
+default 200 capped at 2000), `GET /api/maintenance/backup` (`application/zip`
+built by `shell.BuildBackupArchive`), and `POST /api/maintenance/restore`
+(optional `?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
+`shell.MaxBackupArchiveSize`). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is
