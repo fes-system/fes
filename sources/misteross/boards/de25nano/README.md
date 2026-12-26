@@ -30,7 +30,7 @@ GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
 
-The [standard ZX Spectrum](spectrum/README.md) reuses the DE10 machine sources
+The [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md) (now in its family repository) reuses the DE10 machine sources
 behind a DE25 shell, apart from the derivations its `derive.py` records:
 launch-time firmware upload, the tape in board SDRAM and its own machine
 clock. It and the [Atari ST](atari-st/README.md)

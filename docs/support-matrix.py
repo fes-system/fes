@@ -64,7 +64,6 @@ HIGHLIGHTS = {
     'fes.sg1000': 'cart, pad, HDMI',
     'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
-    'fes.spectrum': 'tape, disk, keys, HDMI',
     'fes.atari-st': 'disk, keys, mouse, HDMI',
     'fes.atari-ste': '—',
     'fes.riscv': 'pad, HDMI',
@@ -98,7 +97,6 @@ DETAILS = {
     'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
     'fes.apple2': ('sources/misteross/cores/fes-apple2/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.spectrum': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
     'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
@@ -137,7 +135,7 @@ LADDER_HEADING = '## Tiers'
 LADDER_CONDITIONS = ('once they meet the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.zx81', 'fes.spectrum',
+        'fes.zx81',
         'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
@@ -158,7 +156,7 @@ OVERRIDE_REASON = 'Deano 2026-10-29'
 # matrix. A row added later takes its tier from its role and signals; it cannot
 # cite a decision that did not name it.
 OVERRIDE_IDS = frozenset({
-    'fes.coleco', 'fes.spectrum',
+    'fes.coleco',
     'fes.atari-st', 'fes.atari-ste',
 })
 VARIANT_KINDS = frozenset({'model', 'rom'})
@@ -491,7 +489,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml` and the Spectrum family file `sources/misteross/cores/fes-spectrum/fes/core.toml`. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
         '',
         'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
         '',
@@ -499,7 +497,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         f'Tiers are derived from role and media signals in the JSON and an owned-RTL activity snapshot as of {AS_OF}. Role, media and dated kit notes may be updated after that snapshot. Catalog standing is recorded and is not a tier. Owned RTL is a commit that changes that core\'s `rtl/` and names the core, or that core holds at least half of the commit\'s RTL files and at least two files. A one-file edit inside another core\'s commit does not count. A recorded override from {OVERRIDE_REASON} replaces the derived tier.',
         '',
-        'Coleco is Aging: work toward Current is in progress and still needs work. Spectrum and Atari ST stay Current; their kit HIL pass on the latest RTL is pending and expected soon. Atari STE is Bring-up (queued).',
+        'Coleco is Aging: work toward Current is in progress and still needs work. Atari ST stays Current; its kit HIL pass on the latest RTL is pending and expected soon. Atari STE is Bring-up (queued).',
         '',
         '| Tier | Meaning |',
         '| --- | --- |',
@@ -1103,21 +1101,12 @@ def validate(root: Path, data: dict) -> list[str]:
             POLICY_CITE,
             'empty-library status',
             'Bring-up (queued)',
-            'Spectrum (48K, 128K, +2, +2A/+3, Pentagon)',
             'Atari ST (STE)',
         ):
             if phrase not in rendered:
                 errors.append(f'human page is missing {phrase!r}')
         if 'Unresolved' in rendered:
             errors.append('human page still shows the Unresolved tier')
-    if any(row['id'] == 'fes.spectrum-plus2' for row in rows):
-        errors.append('fes.spectrum-plus2 is not a separate core')
-    plus2 = next((
-        item for item in (by_id.get('fes.spectrum') or {}).get('variants') or []
-        if item.get('name') == '+2'
-    ), None)
-    if not plus2 or plus2.get('kind') != 'rom':
-        errors.append('fes.spectrum must record +2 as a ROM variant')
     matrix_text = json.dumps(data)
     for phrase in ('no distinct model', 'no plus2 model', 'has no model', 'Distinct model', 'lacks a model'):
         if (rendered is not None and phrase in rendered) or phrase in matrix_text:

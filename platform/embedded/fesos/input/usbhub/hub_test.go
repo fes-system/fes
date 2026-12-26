@@ -2311,6 +2311,55 @@ func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
 	}
 }
 
+type fastServiceFakeBus struct {
+	*fakeBus
+	serviceCount     int
+	serviceFastCount int
+}
+
+func (b *fastServiceFakeBus) Service() error {
+	b.serviceCount++
+	return b.fakeBus.Service()
+}
+
+func (b *fastServiceFakeBus) ServiceFast() error {
+	b.serviceFastCount++
+	return b.fakeBus.Service()
+}
+
+func TestHubServiceFastUsesBusServiceFast(t *testing.T) {
+	base := newFakeBus()
+	bus := &fastServiceFakeBus{fakeBus: base}
+	kbd := makeKeyboardDev(2)
+	base.attach(kbd)
+
+	hub, err := NewHub(bus, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if bus.serviceCount != 1 || bus.serviceFastCount != 0 {
+		t.Fatalf("after Service(): full=%d fast=%d, want (1, 0)", bus.serviceCount, bus.serviceFastCount)
+	}
+
+	kbdPipe := base.pipes[key32(2, 0x81)]
+	want := [8]byte{0, 0, 0x05, 0, 0, 0, 0, 0}
+	kbdPipe.inQueue = append(kbdPipe.inQueue, want[:])
+	if err := hub.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast: %v", err)
+	}
+	if bus.serviceCount != 1 || bus.serviceFastCount != 1 {
+		t.Fatalf("after ServiceFast(): full=%d fast=%d, want (1, 1)", bus.serviceCount, bus.serviceFastCount)
+	}
+	got, ok := hub.NextKeyboardReport()
+	if !ok || got != want {
+		t.Fatalf("NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
+	}
+}
+
 func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
 	var nilHub *Hub
 	if err := nilHub.SetPlayerPort(1, 1); err == nil {

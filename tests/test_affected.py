@@ -345,6 +345,11 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(set(result['cores']), set(CORES))
         self.assertIn('ramtest', result['cores'])
 
+    def test_persona_of_a_family_outside_fes_selects_only_the_shell_consumers(self):
+        # A family repository's persona, or one fes just deleted, names no core here.
+        persona = 'sources/misteross/boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py'
+        self.assertEqual(plan([persona])['cores'], ['pc386', 'zx81'])
+
     def test_de25_board_metadata_and_diagnostic_have_no_existing_core_consumer(self):
         definition = 'sources/mister-packages/packages/board/de25_nano.yaml'
         board = 'sources/misteross/boards/de25nano/'
@@ -362,7 +367,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('spectrum/derive.py', ['spectrum']), ('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
+        for path, cores in (('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5']),
                             ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
@@ -372,37 +377,36 @@ class AffectedTests(unittest.TestCase):
                             ('pc386/derive.py', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
                             ('producers/build_cdi_package.py', ['cdi']),
-                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('machine/board.py', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),
+                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/board.py', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
-                            ('spectrum/fes_spectrum_core.v', ['spectrum']),
                             ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
-                            ('shared-rtl/fes_media_sdram.v', ['atari-st', 'spectrum']),
-                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'cdi', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_media_sdram.v', ['atari-st']),
+                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'cdi', 'menu', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
-                            ('scanout/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('scanout/fes_de25_min_scanout.v', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
-                            ('producers/__init__.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('zx81-hps/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('display/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('combined/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('hps/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
-                            ('quartus.lock', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81'])):
+                            ('scanout/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('scanout/fes_de25_min_scanout.v', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('producers/__init__.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('zx81-hps/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('display/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('combined/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('hps/build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('build.py', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('quartus.lock', ['atari-st', 'c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81'])):
             with self.subTest(path=path):
                 self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
@@ -716,10 +720,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
@@ -735,35 +739,33 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
-            'cores/fes-menu/sim/ddr_model.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco'},
+            'cores/fes-menu/sim/ddr_model.v': {'menu', 'zx81', 'c64', 'coleco'},
             'scripts/sim_fes_menu.py': {'menu'},
             'scripts/sim_fes_zx81_session.py': {'zx81'},
             'scripts/sim_fes_display_plane.py': {'zx81'},
             'scripts/build_zx81_openrom.py': {'zx81'},
             'scripts/z80asm.py': {'zx81'},
             'cores/fes-zx81/openrom/core.asm': {'zx81'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'zx81'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-apple2/rtl/apple2_machine.sv': {'apple2'},
             'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'apple2', 'c64'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'cores/fes-common/rtl/t80pa.v': {'coleco', 'sms'},
             'scripts/apple2_slots.py': {'apple2'},
             'scripts/build_apple2_slot_card.py': {'apple2'},
             'scripts/c64_slots.py': {'c64'},
             'scripts/build_c64_slot_card.py': {'c64'},
-            'cores/fes-spectrum/rtl/spectrum_machine.sv': {'spectrum'},
-            'scripts/spectrum_slots.py': {'spectrum'},
-            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'sg1000', 'spectrum', 'zx81'},
-            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'sg1000', 'spectrum', 'zx81'},
-            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'sg1000', 'spectrum', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'sg1000', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'sg1000', 'zx81'},
+            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'sg1000', 'zx81'},
             'cores/fes-common/sim/z80/cpu_tb.cpp': {'z80'},
             'cores/fes-common/sim/z80/new_fixture.bin': {'z80'},
             'scripts/sim_fes_z80.py': {'z80'},
@@ -772,12 +774,12 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-atari-st/rtl/st_machine.sv': {'atari-st'},
             'cores/fes-atari-st/sim/machine_tb.cpp': {'atari-st'},
             'cores/fes-c64/rtl/c64_system_pll.v': {'c64', 'atari-st'},
-            'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st', 'spectrum'},
+            'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'atari-st', 'pcxt'},
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
-            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'spectrum', 'c64', 'pc386'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'c64', 'pc386'},
             'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},
@@ -822,7 +824,6 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
-            'scripts/sim_fes_spectrum.py': {'spectrum'},
         }
         for path, consumers in cases.items():
             with self.subTest(path=path):
@@ -848,7 +849,7 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual(result['cores'], [])
 
     def test_de25_local_producers_select_only_their_package_consumers(self):
-        standard = {'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
+        standard = {'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
         cases = {
             'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/producers/build_zx81_package.py': {'zx81'},
@@ -1435,7 +1436,6 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_core_change_selects_only_that_core(self):
         self.assertEqual(self.cores('cores/fes-coleco/rtl/coleco_machine.sv'), ['coleco'])
         self.assertEqual(self.cores('cores/fes-pong/rtl/pixel_pll.v'), ['pong'])
-        self.assertEqual(self.cores('boards/de25nano/spectrum/derive.py'), ['spectrum'])
         self.assertEqual(self.cores('boards/de25nano/atari-st/derive.py'), ['atari-st'])
 
     def test_shared_unit_a_bench_compiles_selects_the_bench(self):
