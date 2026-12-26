@@ -325,7 +325,7 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 
 | call | callback |
 | --- | --- |
-| `library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `platforms` is a list and keeps the games of any system in it. `core_ids` restricts results to prepared core-package entries with those core IDs; `core_entry_kind` (`machine` or `title`) to machine entries or titles of them. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
+| `library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family, count_only}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `platforms` is a list and keeps the games of any system in it. `core_ids` restricts results to prepared core-package entries with those core IDs; `core_entry_kind` (`machine` or `title`) to machine entries or titles of them. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
 | `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `favorites_only`, `played_only`). `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. `editions` lists each edition of a title as its own row instead of one row per title. |
 | `library.set_favorite(game_id, on[, fn(ok, err)])` | marks or clears one game as a favourite (the `favorites` collection) |
 | `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
@@ -338,8 +338,9 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 | `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. |
 
 Home-family response conversion runs in batches; the callback still receives
-one complete result. Home and setup reduce its title counts across bounded
-updates, while machine readiness comes from `hardware.computers` independently.
+one complete result. With `home_family` and `count_only` set, the worker
+returns the number of matching top-level titles in place of the array.
+Home and setup use this form. Machine readiness comes from `hardware.computers` independently.
 
 Game tables: `id, title, system, game_key, core_id, package_id, media_id, media_role, genre, year, region, state, series,
 launchable, launch_block, favorite, play_count, last_played_at,
@@ -726,6 +727,15 @@ bin/fogcast-tenfoot -api http://127.0.0.1:8787
 | decoded image pixels per room | 16 M |
 | games per `library.query` | 2000 |
 
+On Linux, recurring callbacks in the embedded rooms use the pinned thread's
+CPU time for both limits. A wait that takes the callback past its hard wall
+time target is logged with elapsed time and thread usage. A background
+read of the pinned thread’s `wchan` at that target adds the kernel wait
+function when available, so a storage wait can be distinguished from a
+futex wait. The menu can still
+pause during the wait. Installed and loose packs, loading, platforms without
+thread CPU measurements and failed samples use wall time.
+
 Exceeding a deadline or the op cap fails the room with a message naming the
 budget; deadline errors also name the callback that missed it, such as
 `draw callback`, `on_input callback` or `async library.query callback` (the API
@@ -749,8 +759,8 @@ over that run, the callback thread's CPU time, voluntary/involuntary switches,
 major/minor page faults and the KiB it read from storage (`ru_inblock`,
 counted by the kernel in 512-byte units). Faults and KiB read appear only when
 non-zero. These come from one `clock_gettime` and one `getrusage` before and
-after the script, the only usage reads inside the callback's elapsed time, so
-the budget pays for nothing more than it did before.
+after the script, plus a thread clock check when a built-in callback
+runs long enough to reach its CPU limit.
 
 The second part, `since step start` (or `since callback start` for a callback
 outside a frame, such as `on_input`), runs from a baseline read before the

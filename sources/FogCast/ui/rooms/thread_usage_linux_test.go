@@ -3,6 +3,8 @@
 package rooms
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,5 +227,55 @@ func BenchmarkReadRunDelay(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s.runDelay()
+	}
+}
+
+func TestHomeSurvivesBlockedUpdate(t *testing.T) {
+	opts := homeWorkOptions("")
+	opts.Budget = DefaultBudget()
+	wait := true
+	opts.DevMode = func() DevMode {
+		if wait {
+			wait = false
+			time.Sleep(725 * time.Millisecond)
+		}
+		return DevMode{}
+	}
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	r.Step(time.Now())
+	if r.Err() != nil || wait {
+		t.Fatalf("blocked Home update: %v", r.Err())
+	}
+	if log := r.opts.Stderr.(*bytes.Buffer).String(); !strings.Contains(log, "update callback") || !strings.Contains(log, "thread cpu") {
+		t.Fatalf("lost stall diagnostics: %s", log)
+	}
+	r.Input("filter_next")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Open") })
+}
+
+func TestBuiltinCPUDeadlineStopsLoopAndLateGoReturn(t *testing.T) {
+	for _, src := range []string{"function update() while true do end end", "update = burn"} {
+		p := memPack(t, "builtin", src, nil)
+		p.embeddedExample = true
+		r := newRoom(t, p, Options{Budget: Budget{Frame: time.Millisecond}})
+		r.L.SetGlobal("burn", r.L.NewFunction(func(*lua.LState) int {
+			_, start, _ := currentThread()
+			for {
+				_, now, ok := currentThread()
+				if !ok || now-start > 6*time.Millisecond {
+					return 0
+				}
+			}
+		}))
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		r.Step(time.Now())
+		if !errors.Is(r.Err(), ErrBudget) {
+			t.Fatalf("%s escaped: %v", src, r.Err())
+		}
 	}
 }
