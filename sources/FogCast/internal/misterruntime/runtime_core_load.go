@@ -315,6 +315,22 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.DreamcastCore {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Dreamcast needs a BIOS and optional disc", Phase: "admission"}
 	}
+	m3 := machine != nil && machine.Model3Image != ""
+	var m3Path string
+	if m3 {
+		if !machine.Valid() || !protocol.DeclaresModel3(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "Model 3 image needs a matching DE25 library package", Phase: "admission"}
+		}
+		if _, ok := r.control.(model3Control); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+		m3Path, apiErr = r.resolveModel3Image(machine.Model3Image)
+		if apiErr != nil {
+			return CoreActivation{}, false, apiErr
+		}
+	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.Model3Core {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 needs a supported Step 1.0 ROM set", Phase: "admission"}
+	}
 	// A machine without a settings record binds the game to its disks alone.
 	// Only a machine with a settings record uses it for core data too.
 	pc386 := protocol.DeclaresPc386Machine(staged.Descriptor)
@@ -323,7 +339,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	perGame := pc386 || pcxt || model
 	disksOnly := machine != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil) &&
 		protocol.DeclaresLaunchDisks(staged.Descriptor) && !perGame && staged.InitialMedia == nil
-	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd) ||
+	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -558,6 +574,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	} else if gd {
 		response, callErr = r.control.(dreamcastControl).LoadDreamcastCore(operationOwner, staged.Directory, staged.PackageID, gdPath)
 		r.noteDispatch("load_dreamcast_core", callErr == nil)
+	} else if m3 {
+		response, callErr = r.control.(model3Control).LoadModel3Core(operationOwner, staged.Directory, staged.PackageID, m3Path, CoreDataRoot, machine.GameID)
+		r.noteDispatch("load_model3_core", callErr == nil)
 	} else if machine != nil {
 		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi)
 		r.noteDispatch("load_library_core", callErr == nil)

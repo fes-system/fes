@@ -486,6 +486,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
+			if m3 := selected.model3; m3 != nil {
+				if err := stageDiskImage(ctx, machine, m3.Digest, m3.Size, m3); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			if selected.hardDisk != nil {
 				if err := stageHardDisk(ctx, machine, selected.hardDisk); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
