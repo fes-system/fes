@@ -41,6 +41,12 @@ type ReleaseRetention struct {
 	settled    bool
 	generation uint64
 	retryAt    time.Time
+	// helpers are the releases that retained catalog snapshots need, read at
+	// the first step and after each new selection. A record written in between
+	// names Factory. Reading the journal for every removal would be slow on a
+	// kit with a long one.
+	helpers           map[string]bool
+	helpersGeneration uint64
 }
 
 // Step removes at most one release, so a long backlog never holds the
@@ -89,23 +95,33 @@ func (r *ReleaseRetention) victim(ctx context.Context, state State) (string, err
 	for i := 0; i < len(installed) && i < retainedInstalls; i++ {
 		keep[installed[i]] = true
 	}
-	if r.Catalogs != nil {
-		// A retained catalog snapshot is read and restored by the factory
-		// release that wrote it, which may belong to an earlier image.
-		records, err := r.Catalogs.records()
-		if err != nil {
-			return "", err
-		}
-		for _, record := range records {
-			keep[record.Helper] = true
-		}
+	if err := r.loadHelpers(state.Generation); err != nil {
+		return "", err
 	}
 	for _, id := range slices.Backward(installed) {
-		if !keep[id] {
+		if !keep[id] && !r.helpers[id] {
 			return id, nil
 		}
 	}
 	return "", nil
+}
+
+// loadHelpers finds the factory releases that wrote the retained catalog
+// snapshots. Reading or restoring a snapshot runs that release, which may
+// belong to an earlier image.
+func (r *ReleaseRetention) loadHelpers(generation uint64) error {
+	if r.Catalogs == nil || (r.helpers != nil && r.helpersGeneration == generation) {
+		return nil
+	}
+	records, err := r.Catalogs.records()
+	if err != nil {
+		return err
+	}
+	r.helpers, r.helpersGeneration = map[string]bool{}, generation
+	for _, record := range records {
+		r.helpers[record.Helper] = true
+	}
+	return nil
 }
 
 // recentSelections returns the current and previous selections and the newest
