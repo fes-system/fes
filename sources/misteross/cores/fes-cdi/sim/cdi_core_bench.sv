@@ -129,7 +129,7 @@ module cdi_core_bench #(
         .media_req, .media_frame, .media_valid, .media_data, .tray_open,
         .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce,
         .audio_ce, .audio_left, .audio_right,
-        .slot_fitted(dv_fitted), .slot_req(dv_req), .slot_iack(dv_iack), .slot_we(dv_we), .slot_word(dv_word),
+        .slot_fitted(dv_fitted), .slot_reset(), .slot_req(dv_req), .slot_iack(dv_iack), .slot_we(dv_we), .slot_word(dv_word),
         .slot_addr(dv_addr), .slot_wdata(dv_wdata), .slot_ack(dv_ack), .slot_err(dv_err), .slot_rdata(dv_rdata),
         .slot_irq(dv_irq), .slot_dreq(dv_dreq), .slot_done(dv_done),
         .slot_dack(dv_dack), .slot_dtc(dv_dtc), .slot_dlast(dv_dlast), .slot_ddata(dv_ddata),

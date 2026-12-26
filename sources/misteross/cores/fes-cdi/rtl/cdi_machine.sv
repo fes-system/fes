@@ -38,7 +38,8 @@
 //
 // The slave's reset request resets the player as `reset` does, for 16
 // clocks, all but the DRAM and the non-volatile RAM, which keep their
-// contents. CHOICE: how long the real reset lasts is not known; 16 clocks
+// contents. `player_reset` is that reset and `reset` together, for a board
+// in the digital-video slot. CHOICE: how long the real reset lasts is not known; 16 clocks
 // is more than any part here needs.
 //
 // CHOICE: the processor's RESET instruction does not reset the MCD212. An
@@ -138,9 +139,10 @@ module cdi_machine #(
     output logic        hsync, vsync, hblank, vblank,
     output logic        ext_video,         // the MCD212's VSD: the slot's picture shows here
     output logic        pixel_ce,
+    output logic        player_reset,
     output logic        halted, stopped
 );
-    logic       reset_request, player_reset;
+    logic       reset_request;
     logic [4:0] reset_left;                // clocks of the slave's reset still to come
     assign player_reset = reset || reset_left != 5'd0;
     always_ff @(posedge clk)

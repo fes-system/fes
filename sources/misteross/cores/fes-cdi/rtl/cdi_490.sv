@@ -73,7 +73,9 @@ module cdi_490 #(
     output logic        halted, stopped,
     output logic        fmv_late, fmv_overrun, fmv_gave_up, fmv_error
 );
-    // The slot.
+    // The slot. Its reset is the processor's, the slave's reset of the player among them; the board's
+    // memories, in the SDRAM, keep their contents.
+    logic        board_reset;
     logic        slot_req, slot_iack, slot_we, slot_word, slot_ack, slot_err, slot_irq, slot_dreq, slot_done;
     logic        slot_dack, slot_dtc, slot_dlast;
     logic [23:0] slot_addr;
@@ -95,15 +97,13 @@ module cdi_490 #(
         .disc_present, .disc_frames, .disc_leadout, .media_req, .media_frame, .media_valid, .media_data, .tray_open,
         .red(mcd_red), .green(mcd_green), .blue(mcd_blue), .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce,
         .audio_ce(base_ce), .audio_left(base_left), .audio_right(base_right),
-        .slot_fitted(1'b1), .slot_req, .slot_iack, .slot_we, .slot_word, .slot_addr, .slot_wdata,
+        .slot_fitted(1'b1), .slot_reset(board_reset), .slot_req, .slot_iack, .slot_we, .slot_word, .slot_addr, .slot_wdata,
         .slot_ack, .slot_err, .slot_rdata, .slot_irq, .slot_dreq, .slot_done,
         .slot_dack, .slot_dtc, .slot_dlast, .slot_ddata,
         .brd_valid, .brd_ready, .brd_we, .brd_addr, .brd_be, .brd_wdata, .brd_rvalid, .brd_rdata,
         .ram_late, .queue_full, .ram_wait, .rom_wait, .halted, .stopped
     );
 
-    // The board, held with the machine (cdi_core holds it while the SDRAM is not ready).
-    wire board_reset = reset || !mem_ready;
     logic        mem_req, mem_we, mem_word, mem_ack;
     logic [23:0] mem_addr;
     logic [15:0] mem_wdata, mem_rdata;

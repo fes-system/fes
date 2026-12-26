@@ -430,6 +430,25 @@ void late_frames() {
 
 // Selection by file and channel, as the ROM plays a file: the registers,
 // the start, and CCR h0008 once the drive is there.
+// A seek given while a frame asked for before it still waits on storage, for
+// longer than the seek takes: the arrival waits for that frame, and the first
+// frame read is the one the seek names.
+void seek_past_a_late_frame() {
+    Part part;
+    part.late = 6 * FRAME;
+    part.start(0xe1000216);
+    equal("late seek: the first place is arrived at", part.packet(4 * FRAME), 0xb000020e);
+    for (unsigned n = 0; n < 2 * FRAME && part.asked == 0; ++n) part.clock();
+    equal("late seek: a frame is asked for there", uint64_t(part.asked) << 32 | part.feed_frame, 1ull << 32 | 16);
+    part.start(0xe1000300);
+    equal("late seek: the seek arrives", part.packet(12 * FRAME), 0xb000020e);
+    equal("late seek: after the frame before it is all in, and before another is asked for", uint64_t(part.feed + 1) << 32 | part.asked, 1);
+    for (unsigned n = 0; n < 2 * FRAME && part.asked == 1; ++n) part.clock();
+    equal("late seek: the frame read is the one named", part.feed_frame, 75);
+    for (unsigned n = 0; n < 2 * FRAME && part.asked == 2; ++n) part.clock();
+    equal("late seek: and then the next", part.feed_frame, 76);
+}
+
 void selection() {
     Part part;
     part.write(IER, 0x060b);                   // the ROM's for a play: not Q's
@@ -726,6 +745,7 @@ int main(int argc, char **argv) {
     reading();
     sending_while_reading();
     late_frames();
+    seek_past_a_late_frame();
     selection();
     contents();
     sound();

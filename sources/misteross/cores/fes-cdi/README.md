@@ -88,7 +88,8 @@ What is still not known:
   only from what the ROM's drivers expect, and `cdi_slave` is no more
   than that: of its replies only the one to `hF6` has a value the ROM is
   seen to use (2 for 50 Hz), and the rest are zero;
-- what `h88` to the slave does beyond resetting the player, and how long
+- what `h88` to the slave does beyond resetting the player and the board in
+  its digital-video slot, and how long
   the reset lasts. The ROM's reboot path sends it and then branches to
   itself, and the CDI 605's technical document says the routine the
   kernel runs when the last process ends resets the player; the reset
@@ -686,7 +687,9 @@ and kind packets, the tray, a seek with its two status packets, a sector
 in the data buffer without its sync and whole, its Q, the flags, the
 interrupt and its clearing, 1024 words taken by DMA as the ROM takes a
 sector, the next frame a frame time later in the other buffers, hold and
-go on, decoding off, stop, words into the chip by DMA, the table of
+go on, decoding off, stop, a seek given while storage still owes a frame asked
+for before it (the arrival waits for that frame, and the first sector read is
+the one named), words into the chip by DMA, the table of
 contents' four Q frames, the track's last sector and the lead-out after
 it, and the audio processor's answer. Its disc also has seven regions of
 audio sectors with random sound groups, stereo and mono at 37.8 and
@@ -715,6 +718,11 @@ instruction in the ICA, takes the interrupt as level 5 through vector 61,
 and the machine's picture is that colour. A third sends h88 on the
 slave's channel C and boots twice, with the vectors from the ROM again
 and the slave's mask cleared; on channel A the same byte does nothing.
+
+`player` runs `cdi_490` on the same SDRAM: the board's memories and ROM through
+the slot, its timer's period, the 490's switch between the MCD212's picture and
+the board's border, and h88 on the slave's channel C, which stops the board's
+timer and keeps its memory.
 
 `core` runs `cdi_core` on the DE25's board SDRAM: the shared `fes_sdram`
 bench with the real DE25 PHY and two timing-checking chips at 90 MHz, CAS 3,

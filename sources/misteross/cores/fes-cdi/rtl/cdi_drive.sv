@@ -30,7 +30,9 @@
 //   - A status packet is also sent, unasked, on arriving, when the tray
 //     has moved, and when a disc comes or goes with the tray shut (the
 //     runtime's live insert; the shell starts a disc only on that report).
-//   - Going somewhere takes SEEK_FRAMES frame times, wherever it is.
+//   - Going somewhere takes SEEK_FRAMES frame times, wherever it is, and
+//     longer while the media port still owes a frame asked for before: that
+//     frame comes out before the arrival and does not move the new place on.
 //   - The lead-in repeats four Q frames: points A0 (first track 1, disc
 //     type h10, CD-i), A1 (last track 1), A2 (the lead-out, from
 //     `disc_leadout`) and 01 (00:02:00), each with control and ADR h41.
@@ -150,8 +152,8 @@ module cdi_drive #(
         if (timer == 32'(FRAME_CLOCKS - 1)) begin
             timer <= 32'd0;
             if (mode == GOING) begin
-                frames_left <= frames_left - 8'd1;
-                if (frames_left == 8'd1) begin
+                if (frames_left != 8'd1) frames_left <= frames_left - 8'd1;
+                else if (!frame_busy) begin
                     mode <= loaded ? target : IDLE;
                     arrived <= 1'b1;
                     wanted[0] <= 1'b1;

@@ -31,7 +31,9 @@
 // `slot_dtc` is up only in the clock the board acknowledges that read, and
 // `slot_ddata` is then the board's own `slot_rdata`: a board must take the
 // operand there, and must not make `slot_ack` wait on `slot_dtc`.
-// CHOICE: RDYN stays low, as for the CD block.
+// CHOICE: RDYN stays low, as for the CD block. `slot_reset` is up whenever
+// the processor is held in reset, by `reset`, by the SDRAM not yet ready or
+// by the slave's reset of the player.
 //
 // The clock and calendar is given a pulse each CLOCK_HZ clocks; 0 stops it.
 module cdi_core #(
@@ -83,6 +85,7 @@ module cdi_core #(
     output logic signed [15:0] audio_left, audio_right,
 
     input  logic        slot_fitted,
+    output logic        slot_reset,
     output logic        slot_req, slot_iack, slot_we, slot_word,
     output logic [23:0] slot_addr,
     output logic [15:0] slot_wdata,
@@ -168,7 +171,7 @@ module cdi_core #(
         .video_irq(), .da(), .pa(),
         .instr1_valid(), .instr2_valid(), .instr1(), .instr2(), .instr1_dca(), .instr2_dca(),
         .red, .green, .blue, .hsync, .vsync, .hblank, .vblank, .ext_video, .pixel_ce,
-        .halted, .stopped
+        .player_reset(slot_reset), .halted, .stopped
     );
     /* verilator lint_on PINCONNECTEMPTY */
 

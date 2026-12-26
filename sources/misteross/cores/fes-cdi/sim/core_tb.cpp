@@ -563,6 +563,35 @@ void player() {
     equal("player: and no refresh had to start outside the windows", m.top.refresh_forced, 0);
     equal("player: refreshes came in display time: never more than five owed", m.top.owed_most <= 5, 1);
 }
+
+// The slave's reset of the player (h88 on its channel C) resets the board
+// too: its VTIM timer, left running, no longer sets VISR bit 8 after the
+// second boot. Its memories keep their contents.
+void player_slave_reset() {
+    Core m;
+    std::vector<uint8_t> rom(0x10000, 0xff);
+    auto put = [&](uint32_t at, const Words &words) {
+        for (uint16_t w : words) {
+            rom[at - ROM] = uint8_t(w >> 8);
+            rom[at - ROM + 1] = uint8_t(w);
+            at += 2;
+        }
+    };
+    constexpr uint32_t EXT = 0xd00000, VISR = 0xe04062, VTIM = 0xe04064;
+    const Words a_while = {0x323c, 0x3fff, 0x51c9, 0xfffe};    // MOVE.W #n,D1; DBF D1,*
+    const Words second = a_while + copy_word(VISR, 0x002082) + copy_word(EXT + 0x100, 0x002084) + STOP;
+    const Words first = word_to(0x1234, EXT + 0x100) + word_to(0x0001, VTIM) + a_while + copy_word(VISR, 0x002080) +
+                        byte_to(0x8f, 0x31001d) + byte_to(0x88, 0x310005) + a_while + STOP;
+    put(ROM, address(0x00008000) + address(ENTRY));
+    put(ENTRY, count(0x002070) + Words{0x0c79, 0x0002} + address(0x002070) +                  // CMPI.W #2,$2070
+               Words{0x6600, uint16_t(2 + 2 * second.size())} + second + first);              // BNE first
+    equal("player reset: the ROM went in", m.load(rom), 1);
+    equal("player reset: the program ran to its STOP", m.run_to_stop(3000000), 1);
+    equal("player reset: h88 booted it a second time", m.wrote[0x2070], 2);
+    equal("player reset: VTIM ran before it", m.wrote[0x2080] & 0x100, 0x100);
+    equal("player reset: and does not after it", m.wrote.count(0x2082) ? m.wrote[0x2082] : 0xffff, 0);
+    equal("player reset: the extension RAM is kept", m.wrote[0x2084], 0x1234);
+}
 #endif
 
 }  // namespace
@@ -571,6 +600,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
 #ifdef PLAYER
     player();
+    player_slave_reset();
     std::printf(failures ? "cdi_490: %d failures\n" : "cdi_490: PASS\n", failures);
     return failures ? 1 : 0;
 #endif
