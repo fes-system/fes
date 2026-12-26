@@ -30,14 +30,18 @@ struct Rig {
     unsigned faults = 0;
 
     void tick(bool enable, bool ready, u32 value) {
+        const bool lock = cpu.lock_next;
         cpu.ce = enable;
         cpu.ready = ready;
         cpu.rdata = value;
+        cpu.eval();
+        expect("lock independent of ce and ready",cpu.lock_next,lock);
         cpu.clk = 1;
         cpu.eval();
         cpu.clk = 0;
         cpu.eval();
         faults += cpu.fault;
+        if (!cpu.valid || cpu.fetch || cpu.wstrb) expect("no read lock",cpu.lock_next,0);
     }
 
     void reset(u32 entry = 0x100) {
@@ -46,6 +50,7 @@ struct Rig {
         cpu.reset = 1;
         cpu.clk = 0;
         cpu.eval();
+        expect("reset clears lock",cpu.lock_next,0);
         tick(false, false, 0);
         cpu.reset = 0;
         cpu.eval();
@@ -60,14 +65,16 @@ struct Rig {
 
     // Alternate CPU pauses and memory stalls. Poison read data while the
     // request is pending, including when ready is high but ce is low.
-    void wait_bus() {
+    void wait_bus(bool lock = false, bool force_stalls = false) {
         const u32 addr = cpu.addr, data = cpu.wdata, lanes = cpu.wstrb, fetch = cpu.fetch;
         expect("aligned bus",addr & 3,0);
-        for (unsigned n = random() % 4; n; --n) {
+        expect("read lock",cpu.lock_next,lock);
+        for (unsigned n = force_stalls ? 3 : random() % 4; n; --n) {
             tick(n == 1, n == 2, random());
             ++stalls;
             expect("held valid",cpu.valid,1);
             expect("held fetch",cpu.fetch,fetch);
+            expect("held lock",cpu.lock_next,lock);
             expect("held address",cpu.addr,addr);
             expect("held lanes",cpu.wstrb,lanes);
             expect("held data",cpu.wdata,data);
@@ -84,8 +91,9 @@ struct Rig {
         tick(true, true, opcode);
     }
 
-    void step(u32 opcode, bool fault = false) {
+    void step(u32 opcode, bool fault = false, unsigned swap_lanes = 0) {
         unsigned old_faults = faults;
+        unsigned beats = 0;
         issue(opcode);
         for (unsigned n = 0; !cpu.fetch; ++n) {
             if (n > 40) expect("timeout",n,0);
@@ -94,7 +102,9 @@ struct Rig {
                 tick(true,false,random());
                 continue;
             }
-            wait_bus();
+            const bool lock = swap_lanes && beats == 0;
+            wait_bus(lock,swap_lanes != 0);
+            ++beats;
             if (cpu.addr >= mem.size()*4) expect("bad data address",cpu.addr,0);
             u32 &data = mem[cpu.addr/4];
             u32 before = data;
@@ -104,8 +114,15 @@ struct Rig {
                     data = (data & ~mask) | (cpu.wdata & mask);
                 }
             }
+            const u32 addr = cpu.addr;
             tick(true,true,before);
+            if (lock) {
+                expect("paired swap write",cpu.valid && !cpu.fetch,1);
+                expect("swap address",cpu.addr,addr);
+                expect("swap lanes",cpu.wstrb,swap_lanes);
+            }
         }
+        if (swap_lanes) expect("swap beats",beats,2);
         expect("undefined",faults-old_faults,fault);
         if (fault) expect("fault opcode",cpu.fault_op,opcode);
     }
@@ -220,11 +237,11 @@ static void memory(Rig &r) {
     r.step(0xe7901102); // LDR r1,[r0,r2,LSL #2]
     expect("register offset",r.get(1),0x80e756e7);
     r.set(0,0x201);
-    r.step(0xe1402091);
+    r.step(0xe1402091,false,2); // SWPB r2,r1,[r0]
     expect("SWPB load",r.get(2),0x56);
     expect("SWPB store",r.mem[128],0x80e7e7e7);
     r.set(0,0x200);
-    r.step(0xe1002091);
+    r.step(0xe1002091,false,15); // SWP r2,r1,[r0]
     expect("SWP load",r.get(2),0x80e7e7e7);
     expect("SWP store",r.mem[128],0x80e756e7);
 
@@ -258,6 +275,10 @@ static void memory(Rig &r) {
     r.issue(0xe5801000);
     r.tick(true,false,0);
     expect("write pending",r.cpu.wstrb,15);
+    r.reset();
+    r.issue(0xe1002091);
+    r.tick(true,false,0);
+    expect("swap read pending",r.cpu.lock_next,1);
     r.reset();
 }
 

@@ -7,7 +7,7 @@ module fes_arm #(
     input  logic         clk, reset, ce,
     input  logic [31:0]  reset_pc,
     input  logic         irq, fiq,
-    output logic         valid, fetch,
+    output logic         valid, fetch, lock_next,
     output logic [31:0]  addr, wdata,
     output logic [3:0]   wstrb,
     input  logic         ready,
@@ -291,6 +291,8 @@ module fes_arm #(
     always_comb begin
         fetch = !reset && state == FETCH;
         valid = fetch || (!reset && (state == MEMORY || state == MULTIPLE));
+        // An accepted SWP/SWPB read reserves this port for its paired write.
+        lock_next = !reset && state == MEMORY && swap && load;
         addr = (fetch ? pc : address) & 32'hffff_fffc;
         store_bus = store_value;
         if (state == MULTIPLE) begin

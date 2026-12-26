@@ -19,6 +19,11 @@ timings of a particular ARM chip.
   `fetch` marks instruction requests. Reads use `wstrb == 0` and take the
   full `rdata` word, including for a single Thumb halfword. Writes use byte
   enables, with bit 0 selecting `wdata[7:0]` at the lowest address.
+- `lock_next` is high only during the read request of SWP or SWPB, including
+  any waits or pauses. On accepting that read, the arbiter must keep the port
+  for the following write to the same aligned address. The write has
+  `lock_next` low. Release the reservation when the write completes or on
+  reset. Other masters, including DMA, must not interleave these transfers.
 - `irq` and `fiq` are synchronous active-high levels. Hold the request
   through the next fetch. FIQ takes priority. An interrupted fetch is
   discarded after it completes. Interrupts cannot split a block transfer.
@@ -31,9 +36,7 @@ timings of a particular ARM chip.
 Both profiles implement ARMv4T integer data processing, shifts, conditions,
 multiply and long multiply, single and block transfers, signed loads, swap,
 branches and Thumb interworking. They include banked registers, CPSR/SPSR
-access, IRQ, FIQ, software interrupts and exception return. SWP uses two
-bus transactions. A system with other masters must prevent interleaving
-if it needs atomic swap.
+access, IRQ, FIQ, software interrupts and exception return.
 
 `ARMV5=1` adds BLX, load-to-PC interworking, CLZ, saturating arithmetic,
 signed DSP multiplies, doubleword transfers and BKPT. The CP15 subset
