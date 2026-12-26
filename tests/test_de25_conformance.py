@@ -872,6 +872,7 @@ class Spec(unittest.TestCase):
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.megacd": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (

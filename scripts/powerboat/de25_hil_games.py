@@ -37,7 +37,17 @@ def load(path: Path = SPEC) -> dict:
         if not re.fullmatch(r"mister\.[a-z0-9]+", core) or set(entry) - KEYS or not entry.get("files"):
             raise ValueError(f"{core}: unknown setting or no files")
         names = [Path(f["to"]) for f in entry["files"]] + [Path(f["from"]) for f in entry["files"]]
-        names += [Path(p) for key in ("firmware", "mister") for p in entry.get(key, {}).values()]
+        for key in ("firmware", "mister"):
+            for name, value in entry.get(key, {}).items():
+                if isinstance(value, str):
+                    names.append(Path(value))
+                elif (isinstance(value, dict) and set(value) == {"zip", "bytes"}
+                      and isinstance(value["zip"], str) and value["zip"]
+                      and type(value["bytes"]) is int and value["bytes"] > 0
+                      and re.fullmatch(r"[a-z0-9_]+", name)):
+                    names.append(Path(value["zip"]))
+                else:
+                    raise ValueError(f"{core}: invalid firmware file for {name}")
         names += map(Path, entry.get("needs", []))
         if any(p.is_absolute() or ".." in p.parts for p in names):
             raise ValueError(f"{core}: a path leaves its folder")
@@ -66,6 +76,17 @@ def fetch_mra(mra: dict) -> bytes:
     return data
 
 
+def unpack_one(source: Path, dest: Path, size: int | None = None) -> None:
+    with zipfile.ZipFile(source) as archive:
+        members = [m for m in archive.infolist() if not m.is_dir()]
+        if len(members) != 1:
+            raise GameError(f"{source} holds {len(members)} files, not one")
+        if size is not None and members[0].file_size != size:
+            raise GameError(f"{source} must contain a {size}-byte image")
+        # Never use the archive member's name as a path.
+        dest.write_bytes(archive.read(members[0]))
+
+
 def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> dict:
     config = {"firmware": {}, "mister": {}, "libraries": []}
     for core in cores:
@@ -75,18 +96,21 @@ def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> d
         for name in entry.get("needs", []):
             present(bios / name)
         for key in ("firmware", "mister"):
-            config[key].update({k: str(present(bios / p)) for k, p in entry.get(key, {}).items()})
+            for name, value in entry.get(key, {}).items():
+                if isinstance(value, str):
+                    path = present(bios / value)
+                else:
+                    path = out / "firmware" / core / key / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    unpack_one(present(bios / value["zip"]), path, value["bytes"])
+                config[key][name] = str(path)
         library = out / core
         library.mkdir(parents=True)
         for item in entry["files"]:
             source, dest = present(games / item["from"]), library / item["to"]
             dest.parent.mkdir(parents=True, exist_ok=True)
             if item.get("unzip"):
-                with zipfile.ZipFile(source) as archive:
-                    members = [m for m in archive.infolist() if not m.is_dir()]
-                    if len(members) != 1:
-                        raise GameError(f"{source} holds {len(members)} files, not one")
-                    dest.write_bytes(archive.read(members[0]))
+                unpack_one(source, dest)
             else:
                 shutil.copyfile(source, dest)
         if "mra" in entry:
