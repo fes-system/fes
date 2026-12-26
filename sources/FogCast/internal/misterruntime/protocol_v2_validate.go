@@ -171,7 +171,7 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.Zx81TapeInterface() && int64(unit.MaxBytes) != protocol.Zx81TapeMaxBytesFor(active.Descriptor) {
 			return false
 		}
-		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskMaxBytesFor(active.Descriptor) {
+		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskStatusMaxBytesFor(active.Descriptor) {
 			return false
 		}
 		if (unit.Interface == protocol.PcxtFloppyInterface() || unit.Interface == protocol.AtapiCdInterface()) && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {

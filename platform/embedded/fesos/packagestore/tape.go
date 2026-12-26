@@ -42,7 +42,10 @@ const MaxRetainedPcFloppyBytes = int(cg.FesComputerPcFloppyMaxBytes)
 
 const AtaDiskFormat = "ata-disk"
 const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
-const MaxAtaDiskBytes = int64(cg.FesDe25AtaPagedMaxBytes)
+
+// MaxAtaDiskBytes bounds any staged hard disk. Each package's own limit is
+// protocol.AtaDiskMaxBytesFor.
+const MaxAtaDiskBytes = protocol.AtaDiskLargeMaxBytes
 
 const AtapiCdFormat = "atapi-cd"
 const MinAtapiCdBytes = int64(cg.FesComputerAtapiCdMinBytes)

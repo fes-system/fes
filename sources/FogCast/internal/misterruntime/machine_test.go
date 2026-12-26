@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -282,15 +283,61 @@ func TestDiskImageStoreVerifiesReusesAndEvicts(t *testing.T) {
 		old := time.Now().Add(-time.Duration(10-fill) * time.Minute)
 		_ = os.Chtimes(filepath.Join(root, sha+".img"), old, old)
 	}
-	entries, _ := os.ReadDir(root)
-	if len(entries) != diskImagesKept {
-		t.Fatalf("kept %d images", len(entries))
+	for _, suffix := range []string{".img", ".img.chunks"} {
+		if kept, _ := filepath.Glob(filepath.Join(root, "*"+suffix)); len(kept) != diskImagesKept {
+			t.Fatalf("kept %d files *%s", len(kept), suffix)
+		}
 	}
 	if _, ok := r.stagedDiskImage(names[len(names)-1]); !ok {
 		t.Fatal("the image just staged was evicted")
 	}
 	if _, ok := r.stagedDiskImage(sha); ok {
 		t.Fatal("the least recently used image was kept")
+	}
+}
+
+// The runtime's de25_ata_paged_test has the same image and list.
+func TestDiskImageStoreWritesTheChunkList(t *testing.T) {
+	root := t.TempDir()
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(root))
+	data := make([]byte, 1<<20+512)
+	for i := range data {
+		data[i] = byte(i*7 + i>>9)
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	orphan := filepath.Join(root, strings.Repeat("a", 64)+".img.chunks")
+	if err := os.WriteFile(orphan, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StageDiskImage(t.Context(), sha, int64(len(data)), iotest.OneByteReader(bytes.NewReader(data))); err != nil {
+		t.Fatal(err)
+	}
+	list, err := os.ReadFile(chunkListPath(r.diskImagePath(sha)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256.Sum256(list); hex.EncodeToString(got[:]) != "d933af04a1a100803f134dfa9f37504b4961bbd7ad60fb3e8554c14739a980c8" {
+		t.Fatalf("chunk list %x", got)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatal("a chunk list without its image was kept")
+	}
+	r.removeCorruptStagedDisk(&ataDiskRequest{Path: r.diskImagePath(sha), BaseMediaID: sha})
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
+func TestDiskImagesMakeRoomByAge(t *testing.T) {
+	images := []stagedImage{{size: 10}, {size: 20}, {size: 40}}
+	for _, tc := range []struct {
+		free, need int64
+		want       int
+	}{{50, 50, 3}, {50, 51, 2}, {50, 90, 2}, {50, 91, 1}, {50, 120, 0}, {50, 121, -1}} {
+		if got := imagesThatFit(images, tc.free, tc.need); got != tc.want {
+			t.Fatalf("free %d need %d keeps %d, want %d", tc.free, tc.need, got, tc.want)
+		}
 	}
 }
 

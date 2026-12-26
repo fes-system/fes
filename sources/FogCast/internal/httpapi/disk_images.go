@@ -11,7 +11,7 @@ import (
 
 // diskImageUploadBudget allows at least mister-agent's default 6-minute
 // request timeout and scales at 128 KiB/s plus one minute so staging up to
-// 2 GiB onto kit SD storage is not cut off by Server.ReadTimeout.
+// many gigabytes onto kit SD storage is not cut off by Server.ReadTimeout.
 func diskImageUploadBudget(size int64) time.Duration {
 	budget := time.Minute + time.Duration(size/(128*1024))*time.Second
 	if budget < 6*time.Minute {
@@ -46,7 +46,7 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 			var apiErr *protocol.APIError
 			if upload {
 				if !exactContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-					writeBadRequest(w, r, "disk image upload requires a raw image of 1 to 2048 MiB in whole sectors")
+					writeBadRequest(w, r, "disk image upload requires a raw image of at least 1 MiB in whole sectors")
 					return
 				}
 				deadline := time.Now().Add(diskImageUploadBudget(r.ContentLength))

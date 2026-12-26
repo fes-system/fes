@@ -292,6 +292,27 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.fabric.de25-ata-paged-large raises the paged disk's limit. It is
+	// optional, adds no capability and needs the paged disk.
+	large := pcp5
+	large.Interfaces = append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.De25AtaPagedLargeInterfaceID, Major: 1})
+	if err := CheckDE25StandardComputerContract(large); err != nil {
+		t.Fatalf("de25-ata-paged-large: %v", err)
+	}
+	if _, largeCaps, ok := DE25StandardCoreDescriptorCapabilities(large); !ok || largeCaps != caps {
+		t.Fatalf("de25-ata-paged-large capabilities %#x, want %#x", largeCaps, caps)
+	}
+	if protocol.AtaDiskMaxBytesFor(pcp5) != protocol.AtaDiskPagedMaxBytes || protocol.AtaDiskMaxBytesFor(large) != protocol.AtaDiskLargeMaxBytes ||
+		protocol.AtaDiskStatusMaxBytesFor(large) != protocol.AtaDiskPagedMaxBytes {
+		t.Fatal("hard-disk limits")
+	}
+	required := large
+	required.Interfaces = slices.Clone(large.Interfaces)
+	required.Interfaces[len(required.Interfaces)-1].Required = true
+	if got := ErrorCode(CheckDE25StandardComputerContract(required)); got != "unsupported_interface" {
+		t.Fatalf("required de25-ata-paged-large got %s want unsupported_interface", got)
+	}
+
 	// fes.media.pc-floppy requires fes.fabric.de25-hps-window and ABI minor >= 1.
 	pcxt, _ := FindDE25StandardCore("fes.pcxt-dos")
 	noWinFloppy := standardDescriptorFor(t, pcxt, int64(pcxt.FirmwareBytes[0]))

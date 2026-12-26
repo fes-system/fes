@@ -612,7 +612,24 @@ request word and transitions to `ready` without scanning the image in DDR.
 The runtime service thread answers every sector request on demand against the
 staged base image and active 64 KiB delta chunks, tracking modified chunks in
 software; `Freeze` waits for any in-flight write RPC to complete before
-publishing `fes.ata-disk.delta` 1.0 and sending `Saved`.
+publishing `fes.ata-disk.delta` and sending `Saved`.
+
+### Images past 2 GiB (`fes.fabric.de25-ata-paged-large` 1.0)
+
+A core whose drive takes larger images also declares
+`fes.fabric.de25-ata-paged-large` 1.0, as an optional interface
+(`required = false`) beside `fes.fabric.de25-ata-paged` 1.0. It adds no
+opcode, capability bit or register, so an older runtime ignores it and still
+serves the core images of up to 2 GiB. It raises two limits:
+
+- `DiskCommit` accepts up to `FesDe25AtaPagedLargeMaxSectors` (`0x0FFFFFFF`,
+  what the request word's 28-bit LBA addresses, 128 GiB less one sector);
+- its geometry may have up to `FesDe25AtaPagedLargeMaxCylinders` (65,535)
+  cylinders, since a driver that only uses CHS reaches no further than
+  cylinders × heads × sectors per track.
+
+`DiskInfo` still reports 2 GiB as the maximum, because its words hold 32 bits.
+Software takes the limit from the manifest.
 
 ## PC floppy
 

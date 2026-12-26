@@ -362,7 +362,7 @@ private:
     bool media_image_uncertain_ = false;
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
-		const AtaDiskImage&, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
+		const AtaDiskImage&, std::uint64_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
 	Error StopPagedAtaServer();
@@ -371,7 +371,7 @@ private:
 	std::unique_ptr<AtaDeltaFile> ata_delta_file_;
 	AtaDiskDelta ata_delta_;
 	MediaDataIdentity ata_identity_;
-	std::uint32_t ata_size_ = 0;
+	std::uint64_t ata_size_ = 0;
 	bool ata_ready_ = false;
 	bool ata_flushed_ = false;
 	// fes.media.pc-floppy's drives A: and B: (units 1 and 2). Each holds a
