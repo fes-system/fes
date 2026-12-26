@@ -993,6 +993,57 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 runner.stop_lease_renewal()
                 runner.logf.close()
 
+    def test_ctrl_b_fallback_ignores_initial_uboot_banner(self) -> None:
+        initial_uboot = "U-Boot 2025.07\nFES dual-boot: attempting fesos\n"
+        self.assertIsNone(v2b.uart_tail_after_fesos_boot(initial_uboot))
+        self.assertFalse(v2b.should_send_ctrl_b_fallback(initial_uboot))
+
+        after_agent_ready = (
+            initial_uboot
+            + "FES_NATIVE_AGENT_READY addr=192.168.10.3:8182 target_id=abc\n"
+            + "FES_NATIVE_MENU_STATE frame=100\n"
+        )
+        self.assertEqual(v2b.uart_tail_after_fesos_boot(after_agent_ready), "\nFES_NATIVE_MENU_STATE frame=100\n")
+        self.assertTrue(v2b.should_send_ctrl_b_fallback(after_agent_ready))
+
+        after_tenfoot_only = (
+            initial_uboot
+            + "FES_NATIVE_TENFOOT_BEGIN display=fpga-menu\n"
+            + "FES_NATIVE_MENU_STATE frame=200\n"
+        )
+        self.assertTrue(v2b.should_send_ctrl_b_fallback(after_tenfoot_only))
+
+        for token in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:"):
+            with self.subTest(token=token):
+                utext = after_agent_ready + f"{token} seen after boot\n"
+                self.assertFalse(v2b.should_send_ctrl_b_fallback(utext))
+
+    def test_runner_maybe_send_ctrl_b_fallback_writes_once_per_condition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            art = tmp_path / "u-boot.itb"
+            fcore = tmp_path / "core.fcore"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"fcore")
+            runner = v2b.Runner(tmp_path / "run-ctrlb", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"))
+            try:
+                buf = bytearray(
+                    b"U-Boot 2025.07\n"
+                    b"FES_NATIVE_AGENT_READY addr=192.168.10.3:8182 target_id=abc\n"
+                    b"FES_NATIVE_MENU_STATE frame=5017\n"
+                )
+                runner.uart = {"fd": 99, "buf": buf, "lock": threading.Lock()}
+                with mock.patch.object(v2b.os, "write") as write_mock:
+                    self.assertTrue(runner.maybe_send_ctrl_b_fallback(0))
+                    write_mock.assert_called_once_with(99, b"\x02")
+
+                buf.extend(b"FES_DUALBOOT_TRAMPOLINE\n")
+                with mock.patch.object(v2b.os, "write") as write_mock:
+                    self.assertFalse(runner.maybe_send_ctrl_b_fallback(0))
+                    write_mock.assert_not_called()
+            finally:
+                runner.logf.close()
+
 
 if __name__ == "__main__":
     unittest.main()
