@@ -57,7 +57,9 @@ While the machine still runs, it reads `Head`, the slot it names, and `Head` aga
 
 If publishing fails, Stop reports `save_failed` and the machine keeps running, as with a disk.
 
-A save can still end between that read and the unload, or its copy can be under way. So the runtime then holds the machine, waits until the window reports itself drained, and reads and publishes once more. A held machine finishes no write. The core reports its window drained only when it has copied the last finished write and written its `Head`; a write that the hold cut off is dropped. A failure of this last step is logged, since the machine cannot run on.
+A save can still end between that read and the unload, or its copy can be under way. So the runtime then holds the machine, waits until the window reports itself drained, and reads and publishes once more. A held machine finishes no write. The core reports its window drained only when it has copied the last finished write and written its `Head`; a write that the hold cut off is dropped.
+
+If this last step cannot store the image, the machine cannot run on, but nothing is lost: the runtime programs nothing over the core. The image stays in the window with its record's binding, and Stop or the replacement reports that recovery is needed. Recovering to idle first stores the image again, and goes on only when that works.
 
 FesOS holds the machine first in any case, and keeps an image that it could not store for a later try. It needs only the second read.
 
