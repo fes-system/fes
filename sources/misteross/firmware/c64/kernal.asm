@@ -126,21 +126,21 @@ irq_service:
 
 ; TI is a 24-bit big-endian counter, 60 ticks/second. Wrap at midnight.
 udtim:  inc jiffy+2
-        bne tick_done
+        bne sample_stop
         inc jiffy+1
         bne tick_day
         inc jiffy
 tick_day:
         lda jiffy
         cmp #$4f
-        bne tick_done
+        bne sample_stop
         lda jiffy+1
         cmp #$1a
-        bne tick_done
+        bne sample_stop
         lda #0
         sta jiffy
         sta jiffy+1
-tick_done:
+sample_stop:
         lda #$7f
         sta cia1
         lda cia1+1

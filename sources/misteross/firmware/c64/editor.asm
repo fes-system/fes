@@ -493,8 +493,13 @@ shortcut_char:
         tax
         jmp shortcut_char
 queue_run:
-        ; The same RUN/STOP press must not cancel the LOAD when Shift
-        ; comes up first. A new press during the transfer can stop it.
+        ; UDTIM can sample STOP before SCNKEY sees the shortcut in
+        ; the same IRQ. Read the hardware again until STOP comes up.
+        ; Keep the IRQ scanner off the CIA ports during each sample.
+        php
+        sei
+        jsr sample_stop
+        plp
         bit stop_row
         bpl queue_run
         ldx #3

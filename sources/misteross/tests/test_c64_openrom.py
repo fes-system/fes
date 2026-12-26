@@ -14,6 +14,19 @@ with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scrip
     from c64_gcr import offset
 
 
+class Matrix(bytearray):
+    def __getitem__(self, address):
+        if address != 0xdc01:
+            return super().__getitem__(address)
+        chord = self.before if self.sample < self.edge else self.after
+        self.sample += 1
+        rows = 0xff
+        for index in chord:
+            if not self[0xdc00] & (1 << (index // 8)):
+                rows &= ~(1 << (index % 8))
+        return rows
+
+
 class OpenC64Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -86,21 +99,62 @@ class OpenC64Tests(unittest.TestCase):
             self.assertNotEqual(upper, chars[start:start+8])
             self.assertEqual(upper, chars[start+512:start+520])
 
+    def keyboard_memory(self):
+        base = Matrix(65536)
+        base[0xe000:] = self.parts['kernal']
+        struct.pack_into('<H', base, 0x028f, self.cpu['translate'])
+        base[0x0289], base[0xc5] = 10, 64
+        return base
+
+    def run_until(self, cpu, pc):
+        for _ in range(5000):
+            if cpu.pc == pc:
+                return
+            cpu.step()
+        self.fail(f'expected ${pc:04x}, stopped at ${cpu.pc:04x}')
+
+    @unittest.skipUnless(find_spec('py65'), 'install py65 to time the RUN/STOP shortcut')
+    def test_shortcut_arrives_after_clock_sample(self):
+        from py65.devices.mpu6502 import MPU
+
+        memory = self.keyboard_memory()
+        memory[0xcc] = 1  # cursor disabled
+        # The clock sees STOP up. SCNKEY sees the full chord in the same IRQ.
+        memory.sample, memory.edge = 0, 1
+        memory.before, memory.after = (), (15, 63)
+        cpu = MPU(memory=memory, pc=self.cpu['irq_service'])
+        cpu.p |= cpu.INTERRUPT
+        self.run_until(cpu, self.cpu['irq_ack'])
+        self.assertEqual((memory[0x91], memory[0xc6], memory[0x277]), (255, 1, 131))
+
+        cpu.p &= ~cpu.INTERRUPT
+        cpu.pc = self.cpu['dequeue']
+        cpu.stPushWord(0xc000 - 1)
+        self.run_until(cpu, 0xc000)
+        self.assertEqual(cpu.a, 131)
+        cpu.pc = self.cpu['queue_run']
+        for held in ((15, 63), (63,)):
+            memory.after = held
+            for _ in range(250):
+                self.assertNotEqual(cpu.pc, self.cpu['accept'])
+                cpu.step()
+            self.assertEqual(memory[0xc6], 0)
+        memory.after = ()
+        self.run_until(cpu, self.cpu['accept'])
+        self.assertEqual((memory[0x91], memory[0xdc00], cpu.sp), (255, 0, 255))
+        self.assertFalse(cpu.p & cpu.INTERRUPT)
+        self.assertEqual((memory[0xc6], memory[0x277:0x27b]), (4, b'RUN\r'))
+
+        # A separate STOP press can interrupt the transfer.
+        memory.after = (63,)
+        cpu.pc = self.cpu['irq_service']
+        cpu.p |= cpu.INTERRUPT
+        self.run_until(cpu, self.cpu['irq_ack'])
+        self.assertEqual(memory[0x91] & 0x80, 0)
+
     @unittest.skipUnless(find_spec('py65'), 'install py65 to exercise SCNKEY at every sample')
     def test_key_chords_across_matrix_reads(self):
         from py65.devices.mpu6502 import MPU
-
-        class Matrix(bytearray):
-            def __getitem__(self, address):
-                if address != 0xdc01:
-                    return super().__getitem__(address)
-                chord = self.before if self.sample < self.edge else self.after
-                self.sample += 1
-                rows = 0xff
-                for index in chord:
-                    if not self[0xdc00] & (1 << (index // 8)):
-                        rows &= ~(1 << (index % 8))
-                return rows
 
         def scan(memory, before, after, edge, interrupts):
             memory.before, memory.after = before, after
@@ -111,17 +165,11 @@ class OpenC64Tests(unittest.TestCase):
             else:
                 cpu.p |= cpu.INTERRUPT
             cpu.stPushWord(0xc000 - 1)
-            for _ in range(5000):
-                if cpu.pc == 0xc000:
-                    break
-                cpu.step()
-            self.assertEqual((cpu.pc, cpu.sp, memory[0xdc00]), (0xc000, 255, 0))
+            self.run_until(cpu, 0xc000)
+            self.assertEqual((cpu.sp, memory[0xdc00]), (255, 0))
             self.assertEqual(bool(cpu.p & cpu.INTERRUPT), not interrupts)
 
-        base = Matrix(65536)
-        base[0xe000:] = self.parts['kernal']
-        struct.pack_into('<H', base, 0x028f, self.cpu['translate'])
-        base[0x0289], base[0xc5] = 10, 64
+        base = self.keyboard_memory()
         # Both shifts, STOP, quotes, CTRL and logo colours, A, cursor keys,
         # insert and a shifted digit. One idle check and two passes of 8.
         chords = [((15, 55), 63), ((52, 55), 63), ((15, 63), 131), ((15, 59), 34),
