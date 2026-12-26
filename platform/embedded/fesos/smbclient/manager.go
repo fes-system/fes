@@ -49,10 +49,10 @@ type ShareSession interface {
 	ReadFile(name string) ([]byte, error)
 	WriteFile(name string, data []byte, perm os.FileMode) error
 	Remove(name string) error
-	RemoveAll(name string) error
 	MkdirAll(name string, perm os.FileMode) error
 	Rename(oldName, newName string) error
 	StatFS() (ShareFSStats, error)
+	WithContext(ctx context.Context) ShareSession
 	Close() error
 }
 
@@ -186,7 +186,7 @@ func (m *Manager) Mount(ctx context.Context, raw ShareConfig) (Status, error) {
 		m.mu.Unlock()
 		return st, err
 	}
-	if _, err := sess.Stat(""); err != nil {
+	if _, err := sess.WithContext(dialCtx).Stat(""); err != nil {
 		_ = sess.Close()
 		wrap := fmt.Errorf("smbclient: share %s root inaccessible: %w", canonical, err)
 		m.mu.Lock()
@@ -413,10 +413,6 @@ func (s *smb2ShareSession) Remove(name string) error {
 	return s.share.Remove(name)
 }
 
-func (s *smb2ShareSession) RemoveAll(name string) error {
-	return s.share.RemoveAll(name)
-}
-
 func (s *smb2ShareSession) MkdirAll(name string, perm os.FileMode) error {
 	return s.share.MkdirAll(name, perm)
 }
@@ -435,6 +431,17 @@ func (s *smb2ShareSession) StatFS() (ShareFSStats, error) {
 		TotalBytes: info.TotalBlockCount() * block,
 		FreeBytes:  info.AvailableBlockCount() * block,
 	}, nil
+}
+
+func (s *smb2ShareSession) WithContext(ctx context.Context) ShareSession {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &smb2ShareSession{
+		conn:    s.conn,
+		session: s.session,
+		share:   s.share.WithContext(ctx),
+	}
 }
 
 func (s *smb2ShareSession) Close() error {

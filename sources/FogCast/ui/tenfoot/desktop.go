@@ -1404,15 +1404,8 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 }
 
 func (a *App) openSMBDriveLocked(now time.Time) {
-	if a.desktopSvc.StatMounts != nil {
-		mounted := false
-		for _, m := range a.desktopSvc.StatMounts(context.Background()) {
-			if strings.HasPrefix(strings.TrimSpace(m), "/smb0") {
-				mounted = true
-				break
-			}
-		}
-		if !mounted {
+	if a.desktopSvc.SMBMounted != nil {
+		if !a.desktopSvc.SMBMounted() {
 			pw := a.openDesktopWindowLocked(winPrefs, "smb")
 			if pw != nil && pw.Tab != "smb" {
 				a.loadPrefsTabLocked(pw.ID, "smb")
@@ -1420,6 +1413,39 @@ func (a *App) openSMBDriveLocked(now time.Time) {
 			a.setDesktopToastLocked("Mount a NAS/SMB share first", now)
 			return
 		}
+		a.openDesktopWindowLocked(winFiles, "/smb0")
+		return
+	}
+	if a.desktopSvc.StatMounts != nil {
+		statFn := a.desktopSvc.StatMounts
+		desktopGen := a.console.gen
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			mounts := statFn(ctx)
+			cancel()
+			mounted := false
+			for _, m := range mounts {
+				if strings.HasPrefix(strings.TrimSpace(m), "/smb0") {
+					mounted = true
+					break
+				}
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if !a.console.open || a.console.gen != desktopGen {
+				return
+			}
+			if !mounted {
+				pw := a.openDesktopWindowLocked(winPrefs, "smb")
+				if pw != nil && pw.Tab != "smb" {
+					a.loadPrefsTabLocked(pw.ID, "smb")
+				}
+				a.setDesktopToastLocked("Mount a NAS/SMB share first", time.Now())
+				return
+			}
+			a.openDesktopWindowLocked(winFiles, "/smb0")
+		}()
+		return
 	}
 	a.openDesktopWindowLocked(winFiles, "/smb0")
 }

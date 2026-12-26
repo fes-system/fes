@@ -1737,13 +1737,13 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 		app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 			return shell.NewSession(cfg).RunInteractive(shellCtx, rw, true)
 		})
-		app.SetDesktopServices(buildDesktopServices(cfg, vfs))
+		app.SetDesktopServices(buildDesktopServices(cfg, vfs, deps.smbClient))
 	}
 	fmt.Printf("FES_NATIVE_LOCAL_SHELL_READY trigger=ctrl-] writable=%t\n", vfs != nil && vfs.Writable())
 	return vfs
 }
 
-func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopServices {
+func buildDesktopServices(cfg shell.Config, vfs shell.FS, smbMgr *smbclient.Manager) tenfoot.DesktopServices {
 	svc := tenfoot.DesktopServices{
 		Exec: func(ctx context.Context, cmdLine string) (string, int) {
 			var out, errBuf bytes.Buffer
@@ -1891,6 +1891,9 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopService
 			out = append(out, st.Mount)
 		}
 		return out
+	}
+	svc.SMBMounted = func() bool {
+		return smbMgr != nil && smbMgr.Status().Mounted
 	}
 	return svc
 }

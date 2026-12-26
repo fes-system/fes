@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+	"github.com/hirochachacha/go-smb2"
 )
 
 func TestParseShareURLAndConfig(t *testing.T) {
@@ -177,13 +178,42 @@ func TestLoopbackSMB2MountReadAndStatFS(t *testing.T) {
 }
 
 type fakeShareSession struct {
-	failOnce atomic.Bool
-	files    map[string][]byte
-	closed   atomic.Bool
+	failOnce  atomic.Bool
+	failErr   atomic.Value
+	files     map[string][]byte
+	closed    atomic.Bool
+	removeErr error
+	parent    *fakeShareSession
+	ctx       context.Context
+	sawDL     atomic.Bool
+	removed   []string
+	deadlines atomic.Int32
+}
+
+func (f *fakeShareSession) root() *fakeShareSession {
+	if f.parent != nil {
+		return f.parent
+	}
+	return f
+}
+
+func (f *fakeShareSession) recordCtx() {
+	if f.ctx != nil {
+		if _, ok := f.ctx.Deadline(); ok {
+			f.root().sawDL.Store(true)
+			f.root().deadlines.Add(1)
+		}
+	}
 }
 
 func (f *fakeShareSession) Stat(name string) (fs.FileInfo, error) {
-	if f.failOnce.Swap(false) {
+	f.recordCtx()
+	if f.root().failOnce.Swap(false) {
+		if v := f.root().failErr.Load(); v != nil {
+			if err, ok := v.(error); ok && err != nil {
+				return nil, err
+			}
+		}
 		return nil, net.ErrClosed
 	}
 	if name == "" {
@@ -194,15 +224,20 @@ func (f *fakeShareSession) Stat(name string) (fs.FileInfo, error) {
 	}
 	return nil, fs.ErrNotExist
 }
-func (f *fakeShareSession) ReadDir(string) ([]fs.FileInfo, error) { return nil, nil }
+func (f *fakeShareSession) ReadDir(string) ([]fs.FileInfo, error) {
+	f.recordCtx()
+	return nil, nil
+}
 func (f *fakeShareSession) OpenFile(name string, _ int, _ os.FileMode) (ShareFile, error) {
+	f.recordCtx()
 	b, ok := f.files[name]
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
-	return &fakeShareFile{info: fakeFileInfo{name: filepath.Base(name), size: int64(len(b))}, r: bytes.NewReader(b)}, nil
+	return &fakeShareFile{info: fakeFileInfo{name: filepath.Base(name), size: int64(len(b))}, r: bytes.NewReader(b), ctx: f.ctx}, nil
 }
 func (f *fakeShareSession) ReadFile(name string) ([]byte, error) {
+	f.recordCtx()
 	b, ok := f.files[name]
 	if !ok {
 		return nil, fs.ErrNotExist
@@ -210,19 +245,46 @@ func (f *fakeShareSession) ReadFile(name string) ([]byte, error) {
 	return append([]byte(nil), b...), nil
 }
 func (f *fakeShareSession) WriteFile(name string, data []byte, _ os.FileMode) error {
+	f.recordCtx()
 	f.files[name] = append([]byte(nil), data...)
 	return nil
 }
-func (f *fakeShareSession) Remove(name string) error         { delete(f.files, name); return nil }
-func (f *fakeShareSession) RemoveAll(name string) error      { delete(f.files, name); return nil }
-func (f *fakeShareSession) MkdirAll(string, os.FileMode) error { return nil }
+func (f *fakeShareSession) Remove(name string) error {
+	f.recordCtx()
+	r := f.root()
+	if r.removeErr != nil {
+		return r.removeErr
+	}
+	r.removed = append(r.removed, name)
+	delete(r.files, name)
+	return nil
+}
+func (f *fakeShareSession) MkdirAll(string, os.FileMode) error {
+	f.recordCtx()
+	return nil
+}
 func (f *fakeShareSession) Rename(o, n string) error {
+	f.recordCtx()
 	f.files[n] = f.files[o]
 	delete(f.files, o)
 	return nil
 }
 func (f *fakeShareSession) StatFS() (ShareFSStats, error) {
+	f.recordCtx()
+	if f.ctx != nil && f.ctx.Err() != nil {
+		return ShareFSStats{}, f.ctx.Err()
+	}
+	if f.root().failOnce.Swap(false) {
+		return ShareFSStats{}, net.ErrClosed
+	}
 	return ShareFSStats{TotalBytes: 1000, FreeBytes: 500}, nil
+}
+func (f *fakeShareSession) WithContext(ctx context.Context) ShareSession {
+	return &fakeShareSession{
+		files:  f.files,
+		parent: f.root(),
+		ctx:    ctx,
+	}
 }
 func (f *fakeShareSession) Close() error { f.closed.Store(true); return nil }
 
@@ -242,10 +304,16 @@ func (i fakeFileInfo) Sys() any           { return nil }
 type fakeShareFile struct {
 	info fs.FileInfo
 	r    *bytes.Reader
+	ctx  context.Context
 }
 
 func (f *fakeShareFile) Stat() (fs.FileInfo, error) { return f.info, nil }
-func (f *fakeShareFile) Read(p []byte) (int, error) { return f.r.Read(p) }
+func (f *fakeShareFile) Read(p []byte) (int, error) {
+	if f.ctx != nil && f.ctx.Err() != nil {
+		return 0, f.ctx.Err()
+	}
+	return f.r.Read(p)
+}
 func (f *fakeShareFile) Write([]byte) (int, error)  { return 0, errors.New("ro") }
 func (f *fakeShareFile) Close() error               { return nil }
 
@@ -276,5 +344,64 @@ func TestManagerReconnectsAfterTransportDrop(t *testing.T) {
 	}
 	if _, err := mgr.MountedFS().Stat("../escape"); err == nil {
 		t.Fatal("expected path traversal rejection")
+	}
+}
+
+func TestRemoveDirNonRecursiveAndOpTimeouts(t *testing.T) {
+	nonEmptyErr := errors.New("directory not empty")
+	sess := &fakeShareSession{
+		files:     map[string][]byte{"a.txt": []byte("hello")},
+		removeErr: nonEmptyErr,
+	}
+	var opens atomic.Int32
+	mgr := NewManager(Config{
+		OpTimeout: 100 * time.Millisecond,
+		OpenShare: func(context.Context, ShareConfig, string, uint16, string) (ShareSession, error) {
+			opens.Add(1)
+			return sess, nil
+		},
+	})
+	defer func() { _ = mgr.Close() }()
+	if _, err := mgr.Mount(context.Background(), ShareConfig{Share: "//nas/roms"}); err != nil {
+		t.Fatalf("Mount: %v", err)
+	}
+	fsys := mgr.MountedFS()
+
+	if err := fsys.RemoveDir(context.Background(), "nonempty"); !errors.Is(err, nonEmptyErr) {
+		t.Fatalf("expected non-recursive Remove error, got %v", err)
+	}
+	if !sess.sawDL.Load() {
+		t.Fatal("expected OpTimeout deadline attached to SMB operations")
+	}
+
+	// Open handle carries deadline and cancels cleanly on Close.
+	f, err := fsys.Open("a.txt")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := io.ReadAll(f); err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	_ = f.Close()
+
+	// Caller cancellation must not trigger reconnect.
+	cCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sess.failOnce.Store(true)
+	if _, err := fsys.StatFS(cCtx); err == nil {
+		t.Fatal("expected error with canceled caller ctx")
+	}
+	if opens.Load() != 1 {
+		t.Fatalf("expected no reconnect on canceled caller ctx, got opens=%d", opens.Load())
+	}
+
+	// Per-op SMB2 ContextError timeout must trigger reconnect when caller ctx is live.
+	sess.failErr.Store(error(&smb2.ContextError{Err: context.DeadlineExceeded}))
+	sess.failOnce.Store(true)
+	if _, err := fsys.Stat("a.txt"); err != nil {
+		t.Fatalf("expected reconnect after smb2.ContextError deadline exceeded, got %v", err)
+	}
+	if opens.Load() != 2 {
+		t.Fatalf("expected reconnect on smb2.ContextError deadline exceeded, got opens=%d", opens.Load())
 	}
 }

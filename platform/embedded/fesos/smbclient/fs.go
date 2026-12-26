@@ -12,9 +12,12 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+	"github.com/hirochachacha/go-smb2"
 )
 
 type smbFS struct {
@@ -44,6 +47,16 @@ func isTransportErr(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var smbCtxErr *smb2.ContextError
+	if errors.As(err, &smbCtxErr) && errors.Is(smbCtxErr.Err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (smbCtxErr != nil && errors.Is(smbCtxErr.Err, context.DeadlineExceeded)) {
+		return true
+	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
 		return true
 	}
@@ -58,6 +71,13 @@ func isTransportErr(err error) bool {
 		strings.Contains(msg, "connection error")
 }
 
+func (s *smbFS) opTimeout() time.Duration {
+	if s.mgr != nil && s.mgr.cfg.OpTimeout > 0 {
+		return s.mgr.cfg.OpTimeout
+	}
+	return defaultOpTimeout
+}
+
 func (s *smbFS) withSession(ctx context.Context, fn func(ShareSession) error) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -66,15 +86,19 @@ func (s *smbFS) withSession(ctx context.Context, fn func(ShareSession) error) er
 	if err != nil {
 		return err
 	}
-	err = fn(sess)
-	if !isTransportErr(err) {
+	opCtx, cancel := context.WithTimeout(ctx, s.opTimeout())
+	err = fn(sess.WithContext(opCtx))
+	cancel()
+	if ctx.Err() != nil || !isTransportErr(err) {
 		return err
 	}
 	fresh, recErr := s.mgr.reconnect(ctx, sess)
 	if recErr != nil {
 		return err
 	}
-	return fn(fresh)
+	opCtx2, cancel2 := context.WithTimeout(ctx, s.opTimeout())
+	defer cancel2()
+	return fn(fresh.WithContext(opCtx2))
 }
 
 func (s *smbFS) Writable() bool {
@@ -86,31 +110,54 @@ func (s *smbFS) Open(name string) (fs.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out fs.File
-	err = s.withSession(context.Background(), func(sess ShareSession) error {
-		info, sErr := sess.Stat(p)
-		if sErr != nil {
-			return sErr
-		}
-		if info.IsDir() {
-			entries, rErr := s.readDirOn(sess, p)
-			if rErr != nil {
-				return rErr
-			}
-			out = &smbDirHandle{info: info, entries: entries}
-			return nil
-		}
-		f, oErr := sess.OpenFile(p, os.O_RDONLY, 0)
-		if oErr != nil {
-			return oErr
-		}
-		out = f
-		return nil
-	})
+	sess, err := s.mgr.currentSession()
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	openOnce := func(target ShareSession) (fs.File, error) {
+		opCtx, cancel := context.WithTimeout(context.Background(), s.opTimeout())
+		bounded := target.WithContext(opCtx)
+		info, sErr := bounded.Stat(p)
+		if sErr != nil {
+			cancel()
+			return nil, sErr
+		}
+		if info.IsDir() {
+			entries, rErr := s.readDirOn(bounded, p)
+			cancel()
+			if rErr != nil {
+				return nil, rErr
+			}
+			return &smbDirHandle{info: info, entries: entries}, nil
+		}
+		f, oErr := bounded.OpenFile(p, os.O_RDONLY, 0)
+		if oErr != nil {
+			cancel()
+			return nil, oErr
+		}
+		return &smbTimedFile{File: f, cancel: cancel}, nil
+	}
+	out, err := openOnce(sess)
+	if !isTransportErr(err) {
+		return out, err
+	}
+	fresh, recErr := s.mgr.reconnect(context.Background(), sess)
+	if recErr != nil {
+		return nil, err
+	}
+	return openOnce(fresh)
+}
+
+type smbTimedFile struct {
+	fs.File
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (f *smbTimedFile) Close() error {
+	err := f.File.Close()
+	f.once.Do(f.cancel)
+	return err
 }
 
 func (s *smbFS) Stat(name string) (fs.FileInfo, error) {
@@ -273,7 +320,7 @@ func (s *smbFS) RemoveDir(ctx context.Context, name string) error {
 		return &fs.PathError{Op: "rmdir", Path: name, Err: fs.ErrPermission}
 	}
 	return s.withSession(ctx, func(sess ShareSession) error {
-		return sess.RemoveAll(p)
+		return sess.Remove(p)
 	})
 }
 
