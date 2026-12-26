@@ -294,3 +294,46 @@ type BootRollbackResult struct {
 	TrialCleared bool
 	Rebooting    bool
 }
+
+// SMBMountRequest specifies one SMB2/SMB3 share mount or saved config request.
+type SMBMountRequest struct {
+	Share     string
+	Username  string
+	Password  string
+	Domain    string
+	ReadOnly  bool
+	AutoMount bool
+	Save      bool
+}
+
+// SMBSavedConfig summarizes saved FES/SMB.JSON without exposing the password.
+type SMBSavedConfig struct {
+	Share       string
+	Username    string
+	Domain      string
+	HasPassword bool
+	ReadOnly    bool
+	AutoMount   bool
+}
+
+// SMBStatus summarizes the active /smb0 mount and optional saved config.
+type SMBStatus struct {
+	Mounted     bool
+	MountPath   string
+	Share       string
+	Username    string
+	Domain      string
+	HasPassword bool
+	ReadOnly    bool
+	LastError   string
+	Saved       *SMBSavedConfig
+}
+
+// SMBOps holds optional /smb0 mount/unmount and FES/SMB.JSON persistence callbacks.
+type SMBOps struct {
+	Status  func(ctx context.Context) (SMBStatus, error)
+	Mount   func(ctx context.Context, req SMBMountRequest) (SMBStatus, error)
+	Unmount func(ctx context.Context) error
+	Save    func(ctx context.Context, req SMBMountRequest) (SMBSavedConfig, error)
+	Clear   func(ctx context.Context) error
+}

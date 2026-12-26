@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package smbclient
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+)
+
+func TestParseShareURLAndConfig(t *testing.T) {
+	cases := []struct {
+		raw       string
+		host      string
+		port      uint16
+		share     string
+		canonical string
+		wantErr   bool
+	}{
+		{raw: "//nas/roms", host: "nas", port: 445, share: "roms", canonical: "//nas/roms"},
+		{raw: "smb://192.168.10.50:1445/Games/", host: "192.168.10.50", port: 1445, share: "Games", canonical: "//192.168.10.50:1445/Games"},
+		{raw: `\\server\share`, host: "server", port: 445, share: "share", canonical: "//server/share"},
+		{raw: "nas/roms", wantErr: true},
+		{raw: "//nas/roms/sub", wantErr: true},
+		{raw: "//nas:0/roms", wantErr: true},
+		{raw: "//nas/..", wantErr: true},
+		{raw: "//nas/\x00bad", wantErr: true},
+	}
+	for _, tc := range cases {
+		h, p, sh, canon, err := ParseShareURL(tc.raw)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ParseShareURL(%q) succeeded, want error", tc.raw)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ParseShareURL(%q) unexpected error: %v", tc.raw, err)
+			continue
+		}
+		if h != tc.host || p != tc.port || sh != tc.share || canon != tc.canonical {
+			t.Errorf("ParseShareURL(%q) = (%q,%d,%q,%q), want (%q,%d,%q,%q)",
+				tc.raw, h, p, sh, canon, tc.host, tc.port, tc.share, tc.canonical)
+		}
+	}
+
+	rawJSON, err := EncodeConfig(ShareConfig{
+		Share:     "smb://nas.local/roms",
+		Username:  "player",
+		Password:  "secret",
+		Domain:    "WORKGROUP",
+		ReadOnly:  true,
+		AutoMount: true,
+	})
+	if err != nil {
+		t.Fatalf("EncodeConfig: %v", err)
+	}
+	mem := fstest.MapFS{ConfigPath: &fstest.MapFile{Data: rawJSON}}
+	loaded, ok, err := LoadConfig(mem)
+	if err != nil || !ok {
+		t.Fatalf("LoadConfig: ok=%t err=%v", ok, err)
+	}
+	if loaded.Share != "//nas.local/roms" || loaded.Username != "player" || loaded.Password != "secret" || !loaded.ReadOnly || !loaded.AutoMount {
+		t.Fatalf("unexpected loaded config: %+v", loaded)
+	}
+	if _, ok, err := LoadConfig(fstest.MapFS{}); err != nil || ok {
+		t.Fatalf("missing config should return (false, nil), got (%t, %v)", ok, err)
+	}
+}
+
+func TestLoopbackSMB2MountReadAndStatFS(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hello from nas\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "games"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	demoData := []byte("cassette-demo-payload-1234567890")
+	if err := os.WriteFile(filepath.Join(dir, "games", "demo.p"), demoData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := startMiniSMBServer("roms", dir)
+	if err != nil {
+		t.Fatalf("startMiniSMBServer: %v", err)
+	}
+	defer srv.Close()
+
+	var bulkCalls atomic.Int32
+	mgr := NewManager(Config{
+		DialTCP: func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr.String())
+		},
+		BeginBulkTransfer: func() func() {
+			bulkCalls.Add(1)
+			return func() {}
+		},
+	})
+	defer func() { _ = mgr.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	st, err := mgr.Mount(ctx, ShareConfig{
+		Share:    "//" + srv.Addr() + "/roms",
+		Username: "guest",
+		ReadOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("Mount: %v", err)
+	}
+	if !st.Mounted || st.ShareName != "roms" || !st.ReadOnly || st.HasPassword {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+
+	fsys := mgr.MountedFS()
+	if fsys == nil {
+		t.Fatal("MountedFS returned nil")
+	}
+	if fsys.Writable() {
+		t.Fatal("expected read-only mounted FS")
+	}
+	if err := fsys.ReplaceFile(ctx, "blocked.txt", []byte("nope")); !errors.Is(err, shell.ErrReadOnly) {
+		t.Fatalf("expected ErrReadOnly on ReplaceFile, got %v", err)
+	}
+
+	entries, err := fsys.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir root: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Name() != "games" || !entries[0].IsDir() || entries[1].Name() != "hello.txt" {
+		t.Fatalf("unexpected root entries: %+v", entries)
+	}
+
+	gotHello, err := fsys.ReadFile("hello.txt")
+	if err != nil || string(gotHello) != "hello from nas\n" {
+		t.Fatalf("ReadFile hello.txt: data=%q err=%v", gotHello, err)
+	}
+
+	f, err := fsys.Open("games/demo.p")
+	if err != nil {
+		t.Fatalf("Open games/demo.p: %v", err)
+	}
+	gotDemo, err := io.ReadAll(f)
+	_ = f.Close()
+	if err != nil || !bytes.Equal(gotDemo, demoData) {
+		t.Fatalf("Open/Read demo.p: data=%q err=%v", gotDemo, err)
+	}
+
+	df, err := fsys.StatFS(ctx)
+	if err != nil || len(df) != 1 || df[0].Mount != "/smb0" || df[0].FSType != "smb" || df[0].TotalBytes == 0 {
+		t.Fatalf("StatFS: %+v err=%v", df, err)
+	}
+
+	if err := mgr.Unmount(); err != nil {
+		t.Fatalf("Unmount: %v", err)
+	}
+	if mgr.MountedFS() != nil || mgr.Status().Mounted {
+		t.Fatal("expected unmounted state after Unmount")
+	}
+	if bulkCalls.Load() < 2 {
+		t.Fatalf("expected BeginBulkTransfer called on Mount and ReadFile, got %d", bulkCalls.Load())
+	}
+}
+
+type fakeShareSession struct {
+	failOnce atomic.Bool
+	files    map[string][]byte
+	closed   atomic.Bool
+}
+
+func (f *fakeShareSession) Stat(name string) (fs.FileInfo, error) {
+	if f.failOnce.Swap(false) {
+		return nil, net.ErrClosed
+	}
+	if name == "" {
+		return fakeFileInfo{name: "", dir: true}, nil
+	}
+	if b, ok := f.files[name]; ok {
+		return fakeFileInfo{name: filepath.Base(name), size: int64(len(b))}, nil
+	}
+	return nil, fs.ErrNotExist
+}
+func (f *fakeShareSession) ReadDir(string) ([]fs.FileInfo, error) { return nil, nil }
+func (f *fakeShareSession) OpenFile(name string, _ int, _ os.FileMode) (ShareFile, error) {
+	b, ok := f.files[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return &fakeShareFile{info: fakeFileInfo{name: filepath.Base(name), size: int64(len(b))}, r: bytes.NewReader(b)}, nil
+}
+func (f *fakeShareSession) ReadFile(name string) ([]byte, error) {
+	b, ok := f.files[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return append([]byte(nil), b...), nil
+}
+func (f *fakeShareSession) WriteFile(name string, data []byte, _ os.FileMode) error {
+	f.files[name] = append([]byte(nil), data...)
+	return nil
+}
+func (f *fakeShareSession) Remove(name string) error         { delete(f.files, name); return nil }
+func (f *fakeShareSession) RemoveAll(name string) error      { delete(f.files, name); return nil }
+func (f *fakeShareSession) MkdirAll(string, os.FileMode) error { return nil }
+func (f *fakeShareSession) Rename(o, n string) error {
+	f.files[n] = f.files[o]
+	delete(f.files, o)
+	return nil
+}
+func (f *fakeShareSession) StatFS() (ShareFSStats, error) {
+	return ShareFSStats{TotalBytes: 1000, FreeBytes: 500}, nil
+}
+func (f *fakeShareSession) Close() error { f.closed.Store(true); return nil }
+
+type fakeFileInfo struct {
+	name string
+	size int64
+	dir  bool
+}
+
+func (i fakeFileInfo) Name() string       { return i.name }
+func (i fakeFileInfo) Size() int64        { return i.size }
+func (i fakeFileInfo) Mode() fs.FileMode  { if i.dir { return fs.ModeDir | 0o755 }; return 0o644 }
+func (i fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (i fakeFileInfo) IsDir() bool        { return i.dir }
+func (i fakeFileInfo) Sys() any           { return nil }
+
+type fakeShareFile struct {
+	info fs.FileInfo
+	r    *bytes.Reader
+}
+
+func (f *fakeShareFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *fakeShareFile) Read(p []byte) (int, error) { return f.r.Read(p) }
+func (f *fakeShareFile) Write([]byte) (int, error)  { return 0, errors.New("ro") }
+func (f *fakeShareFile) Close() error               { return nil }
+
+func TestManagerReconnectsAfterTransportDrop(t *testing.T) {
+	first := &fakeShareSession{files: map[string][]byte{"a.txt": []byte("ok")}}
+	second := &fakeShareSession{files: map[string][]byte{"a.txt": []byte("ok-after-reconnect")}}
+	var opens atomic.Int32
+	mgr := NewManager(Config{
+		OpenShare: func(context.Context, ShareConfig, string, uint16, string) (ShareSession, error) {
+			if opens.Add(1) == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	defer func() { _ = mgr.Close() }()
+
+	if _, err := mgr.Mount(context.Background(), ShareConfig{Share: "//nas/roms"}); err != nil {
+		t.Fatalf("Mount: %v", err)
+	}
+	first.failOnce.Store(true)
+	got, err := mgr.MountedFS().ReadFile("a.txt")
+	if err != nil || string(got) != "ok-after-reconnect" {
+		t.Fatalf("expected reconnect read, got %q err=%v", got, err)
+	}
+	if !first.closed.Load() || opens.Load() != 2 {
+		t.Fatalf("expected stale session closed and reopened (closed=%t opens=%d)", first.closed.Load(), opens.Load())
+	}
+	if _, err := mgr.MountedFS().Stat("../escape"); err == nil {
+		t.Fatal("expected path traversal rejection")
+	}
+}
