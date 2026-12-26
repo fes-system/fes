@@ -704,7 +704,9 @@ def fpga_cores(path):
             return ('menu', 'zx81', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
         if len(parts) >= 4 and parts[3] == 'hdmi_pr_persona':
             # A family's HDMI+PR persona (ADR 0013); the shell producer suites stage it.
-            return (parts[2], 'zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
+            # A family that has left fes (or never lived here) owns no core here.
+            owner = DE25_BOARD_OWNERS.get(parts[2])
+            return ((owner,) if owner else ()) + ('zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
             if parts[3:] == ('derive.py',):

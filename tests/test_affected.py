@@ -345,6 +345,11 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(set(result['cores']), set(CORES))
         self.assertIn('ramtest', result['cores'])
 
+    def test_persona_of_a_family_outside_fes_selects_only_the_shell_consumers(self):
+        # A family repository's persona, or one fes just deleted, names no core here.
+        persona = 'sources/misteross/boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py'
+        self.assertEqual(plan([persona])['cores'], ['pc386', 'zx81'])
+
     def test_de25_board_metadata_and_diagnostic_have_no_existing_core_consumer(self):
         definition = 'sources/mister-packages/packages/board/de25_nano.yaml'
         board = 'sources/misteross/boards/de25nano/'
