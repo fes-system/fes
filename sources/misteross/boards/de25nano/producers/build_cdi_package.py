@@ -7,7 +7,7 @@ uploaded at launch as one 640 KiB image. The disc is the runtime's CD
 service on unit 3 (fes.media.atapi-cd, with no ATA disk), so the endpoint
 answers fes.computer 1.1. The player has no keyboard, but the runtime's
 standard shell requires one, so the mailbox reports it and the core ignores
-it. Until the pointer interface exists there are no gamepad ports.
+it. The mouse and the two pads are its pointing devices.
 """
 from __future__ import annotations
 
@@ -28,9 +28,7 @@ MACHINE = Machine(
     descriptions={
         'cdi490': 'Standard DE25 Philips CD-i 490 with its Digital Video board, uploaded 640 KiB '
                   'system and FMV firmware, board SDRAM and a CD drive served from HPS DDR'},
-    shell=('fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
-           'fes.fabric.video.display-plane'),
-    interfaces=(('fes.memory.hps-ddr', 1, 0), ('fes.media.atapi-cd', 1, 0),
+    interfaces=(('fes.mouse.relative', 1, 0), ('fes.memory.hps-ddr', 1, 0), ('fes.media.atapi-cd', 1, 0),
                 ('fes.capture.de25-native', 1, 0, False)),
     abi_minor=1)
 
