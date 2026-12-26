@@ -1914,6 +1914,19 @@ class Main(unittest.TestCase):
                 self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
                 self.assertEqual(report["verdict"], verdict)
 
+    def test_a_pad_step_attaches_input_without_a_launch_or_keys(self):
+        for session, pressed, verdict in (("s1", ["left", "up"], "PASS"), ("", [], "FAIL")):
+            with self.subTest(session=session), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = session
+                host.press.return_value = {}
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.cdi", [{"name": "moves", "pad": ["left", "up"]}], [], host,
+                                      "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual([call.args[0] for call in host.press.call_args_list], pressed)
+                self.assertEqual(report["verdict"], verdict)
+
     def test_game_missing_from_the_library_fails(self) -> None:
         self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")
         for reply in ({"games": []}, {"games": None}, {}):
