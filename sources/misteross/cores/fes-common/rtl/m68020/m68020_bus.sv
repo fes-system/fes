@@ -17,8 +17,10 @@ module m68020_bus
     input  logic [31:0] addr,
     input  logic [2:0]  nbytes,         // 1 to 4
     input  logic [31:0] wdata,          // right aligned
+    input  logic [31:0] part,           // bytes that a read has already, right aligned
     input  logic [2:0]  fc,
     output logic        avail,
+    input  logic        keep_going,     // also after a write that failed; otherwise nothing follows it
     output logic        done, err,      // a read ends at this clk_en_p
     output logic        extra,          // the read runs longer than three clocks
     output logic [31:0] rdata,          // right aligned
@@ -26,6 +28,7 @@ module m68020_bus
     output logic        writing,        // a write is still on its way
     output logic [31:0] now_addr,       // the cycle that ends with done: its address and the bytes that were left
     output logic [2:0]  now_left,
+    output logic [31:0] now_part,       // and those that it had read
     output logic        wr_fault,
     input  logic        wr_fault_clear,
     output logic [31:0] f_addr, f_data,
@@ -87,17 +90,18 @@ module m68020_bus
     // The next cycle may follow at once, unless HALT or another master is in the way.
     wire open = (state == B_IDLE || (state == B_DATA && last && !retry)) && halt_n && !granted &&
                 (br_n || hold_lock);
-    assign avail    = open;
+    assign avail    = open && (keep_going || !(wr_fault || (state == B_DATA && fault && is_we)));
     assign if_avail = open && !req && !hold_lock;
     assign done     = finish && !is_if && !is_we;
     assign err      = fault;
     assign now_addr = a;
     assign now_left = left;
+    assign now_part = acc;
     assign if_done  = finish && is_if;
     assign if_err   = fault;
     assign rdata    = merged;
     assign extra    = clocks > 3'd3;
-    assign writing  = state != B_IDLE && is_we && !finish;
+    assign writing  = state != B_IDLE && is_we && !(finish && !fault);    // then wr_fault takes over
     assign bg_n     = !granted;
     assign bus_oe   = !granted;
     assign siz      = left[1:0];                        // 4 bytes: 00
@@ -160,14 +164,14 @@ module m68020_bus
                     end
                     default: ;
                 endcase
-                if (open && (req || (if_req && !hold_lock))) begin
+                if (open && (req ? avail : if_req && !hold_lock)) begin
                     state <= B_ADDR; is_if <= !req; is_we <= req && we; is_iack <= req && iack; fault <= 1'b0; clocks <= 3'd1;
-                    a <= req ? addr : if_addr; left <= req ? nbytes : 3'd4; w <= wdata; acc <= '0;
+                    a <= req ? addr : if_addr; left <= req ? nbytes : 3'd4; w <= wdata; acc <= part;
                     pin_fc <= req ? fc : if_fc; rw <= !(req && we);
                     rmc_n <= !(req && lock);
                 end else if (open && !hold_lock) begin rmc_n <= 1'b1; rw <= 1'b1; end
                 // Between the read and the write of a locked pair nobody else gets in.
-                hold_lock <= lock && (hold_lock || (open && req));
+                hold_lock <= lock && (hold_lock || (avail && req));
             end
         end
 endmodule

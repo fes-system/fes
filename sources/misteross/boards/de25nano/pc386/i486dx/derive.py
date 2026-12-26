@@ -35,7 +35,7 @@ QUEUE_DEPTH = 4
 # Each fork records its upstream path and the upstream bytes at the fork point.
 FORKS = {
     I386 + "fes_i386_l1i.sv": (BOARD + "fes_i486dx_l1i.sv",
-                               "b82ff2f84f0dd8ea2a35b084e3a900e899114480c49ded5516181a1e19307957"),
+                               "916c7137e56a6d21f35694374857a8e598490a65f478b401a13cfad18be238ab"),
     I386 + "fes_i386_x87.sv": (BOARD + "fes_i486dx_x87.sv",
                               "c9b17cbd482eff442e32bf33b3e109151924109cba053e48599a6d99db2623ca"),
     I386 + "fes_x87_trans.sv": (BOARD + "fes_i486dx_x87_trans.sv",

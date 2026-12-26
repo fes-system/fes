@@ -53,6 +53,11 @@ ARCHIVES = {
         'url': 'https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/freecom.zip',
         'sha256': '3a7cfa03cce242031926cd67b69e1fd030d1c27127885d927629945f3137b6f0',
     },
+    # Debian main's TimGM6mb General MIDI SoundFont (GPL-2.0-only, DFSG-free).
+    'timgm6mb': {
+        'url': 'https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz',
+        'sha256': 'af8f3a00e416dfb262bcaa904a1c84df04a51b72bbc1313aed012bc754bdf99b',
+    },
 }
 
 # The sentence Amstrad asked emulator authors to show (Cliff Lawson, 1999).
@@ -129,6 +134,20 @@ FIRMWARE = (
                  'complete source is in the FreeDOS 1.4 kernel and FreeCOM packages, '
                  'published beside this image.'),
          origin_archives=('freedos-kernel', 'freedos-freecom')),
+    # Free General MIDI SoundFont for pc386 MPU-401 (TinySoundFont).
+    # Compact (~5.7 MiB) GPL-2.0-only bank from Debian main; FogCast stages it
+    # automatically when [midi].soundfont is not explicitly configured.
+    dict(kind='soundfont', id='timgm6mb', name='TimGM6mb GM SoundFont',
+         version='1.3 (Tim Brechbill, Debian timgm6mb-soundfont 1.3-5)',
+         core_id='fes.pc386', file='TimGM6mb.sf2',
+         archive='timgm6mb', members=('timgm6mb-soundfont_1.3/TimGM6mb.sf2',),
+         size=5969788,
+         sha256='c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854',
+         licence='GPL-2.0-only', licence_name='GNU General Public License v2',
+         licence_path='sources/FogCast/licenses/spdx/GPL-2.0.txt',
+         notice=('TimGM6mb General MIDI SoundFont (Copyright 2004 Tim Brechbill, '
+                 '2010 David Bolton). Free software under GPL-2.0-only; the SoundFont '
+                 'archive is its corresponding source.')),
 )
 
 
@@ -221,6 +240,8 @@ def build(entry, fetched, archives=ARCHIVES, root=ROOT):
     licence = None
     if entry.get('licence_member'):
         licence = member(entry.get('licence_archive', entry.get('archive')), entry['licence_member'])
+    elif entry.get('licence_path'):
+        licence = (Path(root) / entry['licence_path']).read_bytes()
     return image, licence
 
 
@@ -306,7 +327,7 @@ def manifest(entry, archives):
         keys.insert(5, 'rom_id')
     out = {key: entry[key] for key in keys}
     out['format'] = 2
-    if entry.get('licence_member'):
+    if entry.get('licence_member') or entry.get('licence_path'):
         out['licence_file'] = 'LICENSE.txt'
     out['origins'] = [{'url': archives[n]['url'], 'sha256': archives[n]['sha256']} for n in origin_names(entry)]
     sources = entry_sources(entry, archives)
@@ -321,7 +342,7 @@ def entry_sources(entry, archives):
         return []  # exact source is supplied by the stage_catalog manifest
     if entry.get('sources'):
         return [dict(s) for s in entry['sources']]
-    if entry['kind'] == 'disk':
+    if entry['kind'] in ('disk', 'soundfont'):
         return [{'url': archives[n]['url'], 'sha256': archives[n]['sha256']} for n in origin_names(entry)]
     return []
 

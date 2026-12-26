@@ -90,11 +90,10 @@ RTL_SOURCES = (
     "cores/fes-sms/rtl/sms_video_720p.v",
     "cores/fes-sms/rtl/sms_machine.sv",
     "cores/fes-sms/rtl/sms_rom_link.v",
-    "cores/fes-common/rtl/t80pa.v",
-    "cores/fes-common/rtl/tv80/tv80_core.v",
-    "cores/fes-common/rtl/tv80/tv80_alu.v",
-    "cores/fes-common/rtl/tv80/tv80_mcode.v",
-    "cores/fes-common/rtl/tv80/tv80_reg.v",
+    "cores/fes-common/rtl/z80/fes_z80_alu.sv",
+    "cores/fes-common/rtl/z80/fes_z80_engine.sv",
+    "cores/fes-common/rtl/z80/fes_z80_bus.sv",
+    "cores/fes-common/rtl/z80/fes_z80_nmos.sv",
     "cores/fes-sms/rtl/top.v",
 )
 PINNED_INPUTS = (
@@ -259,7 +258,7 @@ def build_commands(
         raise BuildError("build commands require authenticated Yosys and nextpnr-mistral paths")
     sources = " ".join(RTL_SOURCES)
     yosys_program = (
-        f"read_verilog -sv -DTV80_REFRESH=1 -DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 "
+        f"read_verilog -sv -DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 "
         f"-I cores/fes-sms/generated {sources}; "
         f"chparam -set BUILD_ID 128'h{build_id} {TOP}; "
         f"synth_intel_alm -nolutram -nodsp -top {TOP}; "

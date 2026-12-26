@@ -42,6 +42,13 @@ is the same part with 24 address pins, so leave the upper lines open.
 | `m68020_muldiv.sv` | Multiply and divide, one bit per clock |
 | `m68020.sv` | Registers, addressing, instruction sequence, exceptions |
 
+In `m68020.sv` the state machine only chooses. For each step it names what goes into
+the one address adder, onto the bus and into each register, and the multiplexers
+below it do the work. So a new step should pick from the existing choices: an
+expression written into the state machine becomes another adder. The ALU has one adder
+and one shifter, which bit fields, `CHK` and `MOVEP` use too. Multiply, divide and
+their signs share one adder.
+
 A state machine does one step per clock. Each instruction also has a budget: the
 clocks that Motorola's tables give it when it comes from the cache. Its last step
 waits until they are used up. Waits for the bus and for instruction words come on
@@ -59,11 +66,22 @@ still on the bus.
   Amiga software is known to use them.
 - **Coprocessors.** There is no coprocessor interface. Every line F opcode takes
   the line F exception, which is what software sees on an A1200 without an FPU.
-- **Bus errors.** All of them build the long frame, format B. The documented fields
-  are there: the status word, the fault address and the data. The undocumented ones
-  hold this processor's own state, so a handler must not build such a frame itself.
-  `RTE` runs a faulted write again if the handler left the rerun bit set, and
-  repeats a faulted read by running the instruction again from the start.
+- **Bus errors.** All of them build the long frame, format B, and the instruction goes on
+  from there. The documented fields are as in the manual: the status word, the fault
+  address, stage B's address and the two data buffers. The others hold this processor's
+  own state, with its own version number, which `RTE` checks. So a handler may change the
+  documented fields, but must not make up such a frame.
+  - `RTE` runs the failed cycle again if the handler left DF set. If the handler has cleared
+    it, `RTE` takes a read's bytes from the data input buffer, at its right-hand end.
+    SIZE says how many bytes were missing, and the fault address is that of the first of them.
+  - `TAS`, `CAS` and `CAS2` run again as a whole, or, with DF clear, count as done by the
+    handler, registers and flags included.
+  - An instruction word that failed is always fetched again, also when the handler has
+    cleared the rerun bit. It has to repair the memory.
+  - A bus error while `RTE` reads the frame starts `RTE` again. There is one gap: if the read
+    of the data input buffer fails after the rest of the frame was read, the new frame
+    overwrites the old one. An access that an MMU refuses cannot cause this, because the
+    words around the buffer were read just before.
 - **`BFFFO`** with an offset in a data register returns the full 32-bit offset plus
   the position, as the manual says, also when the field itself is in a register.
 - **Undefined flags** (after `CHK`, `DIVU` with overflow and the like) are this
@@ -83,14 +101,15 @@ still on the bus.
 
 ## Tests
 
-`make -C sources/misteross sim-fes-m68020` runs everything below in well under a
+`make -C sources/misteross sim-fes-m68020` runs everything below in about a
 minute. It needs Verilator, a C++ compiler and Python.
 
 | Target | What it checks |
 | --- | --- |
 | `lint` | Verilator with all warnings |
 | `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
-| `program` | 61 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
+| `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
+| `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
@@ -103,11 +122,16 @@ frame that the manual does not describe, or nothing at all.
 
 ## Size
 
-In the DE25's A1200 build it takes 9,488 ALMs, a fifth of the chip, and two block
-RAMs for the cache. That is four times the 68000. The logic is large, because
-nearly every register can be written from nearly every step, and has not been
-optimised.
+Built alone for the DE25, with its test shell, it takes 6,201 ALMs, an eighth of the chip,
+and two block RAMs for the cache. 289 of the ALMs came with bus fault recovery; without
+them it took 5,746 in a whole A1200. Its longest path is 13.7 ns. The path from read data
+through the ALU to the next instruction has only half a CPU clock and takes 11.7 ns, so
+the CPU clock can reach about 42 MHz.
 
-Built alone for the DE25 its longest path is 17.5 ns. The path from read data
-through the ALU to the next instruction has only half a CPU clock and takes
-16.6 ns, so the CPU clock can reach about 30 MHz.
+## Changing it without changing its clocks
+
+The tests above compare results and 183 clock counts. To see that a change for size or
+speed leaves every pin the same in every clock, run it beside the version before it:
+`make -C sources/misteross/cores/fes-common/sim/m68020 lockstep OLD=<the old rtl/m68020>`.
+It feeds both the same random programs with waits, bus errors, interrupts and resets.
+`FAULTS=0` leaves out the bus errors, for a change to how they are handled.

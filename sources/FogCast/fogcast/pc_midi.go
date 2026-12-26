@@ -96,8 +96,11 @@ func (s *Service) prepareLaunchMidi(ctx context.Context, client any, binding *pr
 	enabled, sfPath := s.midiLaunchConfig()
 	binding.MidiEnabled = &enabled
 	binding.SoundFont = nil
-	if !enabled || sfPath == "" {
+	if !enabled {
 		return nil
+	}
+	if sfPath == "" {
+		return s.prepareBundledLaunchMidi(ctx, client, binding)
 	}
 	sfClient, ok := client.(soundFontClient)
 	if !ok {
@@ -118,5 +121,36 @@ func (s *Service) prepareLaunchMidi(ctx context.Context, client any, binding *pr
 		}
 	}
 	binding.SoundFont = &protocol.StagedSoundFont{SHA256: sha, Size: size}
+	return nil
+}
+
+func (s *Service) prepareBundledLaunchMidi(ctx context.Context, client any, binding *protocol.LibraryMachineBinding) error {
+	sf, ok := s.bundledSoundFont("fes.pc386")
+	if !ok {
+		return nil
+	}
+	sfClient, ok := client.(soundFontClient)
+	if !ok {
+		return nil
+	}
+	store, ok := s.catalog.(coreMediaCatalog)
+	if !ok {
+		return nil
+	}
+	status, err := sfClient.SoundFont(ctx, sf.MediaID)
+	if err != nil {
+		return err
+	}
+	if !status.Staged {
+		_, reader, err := store.OpenCoreMedia(ctx, sf.MediaID)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+		if _, err := sfClient.StageSoundFont(ctx, sf.MediaID, sf.Size, reader); err != nil {
+			return err
+		}
+	}
+	binding.SoundFont = &protocol.StagedSoundFont{SHA256: sf.MediaID, Size: sf.Size}
 	return nil
 }

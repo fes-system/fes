@@ -144,6 +144,11 @@ func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error)
 			out[d.ID] = d.Version
 		}
 	}
+	for _, sf := range list.SoundFonts {
+		if sf.Catalog {
+			out[sf.ID] = sf.Version
+		}
+	}
 	return out, nil
 }
 

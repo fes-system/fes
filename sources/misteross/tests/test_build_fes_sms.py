@@ -193,14 +193,14 @@ class BuildFesSmsTests(unittest.TestCase):
         self.assertNotIn("sms_hdmi_i2s.v", program)
         self.assertIn("sms_video_720p.v", program)
         self.assertIn("cores/fes-sms/rtl/top.v", program)
-        self.assertIn("tv80_core.v", program)
+        self.assertIn("fes_z80_nmos.sv", program)
         self.assertIn("coleco_vdp.sv", program)
         self.assertIn("coleco_dpram.v", program)
         self.assertIn("-DFES_SMS_OSS=1", program)
         self.assertIn("-DFES_SMS_ROM_LINK=1", program)
         self.assertIn("sms_rom_link.v", program)
         self.assertIn("-DFES_COLECO_OSS=1", program)
-        self.assertIn("-DTV80_REFRESH=1", program)
+        self.assertNotIn("-DTV80_REFRESH=1", program)
         self.assertIn("synth_intel_alm -nolutram -nodsp -top top", program)
         self.assertNotIn("coleco_machine.sv", program)
         self.assertNotIn("sg1000_machine.sv", program)
@@ -277,7 +277,7 @@ class BuildFesSmsTests(unittest.TestCase):
         self.assertNotIn("cores/fes-sms/rtl/sms_hdmi_i2s.v", qsf)
         self.assertIn("cores/fes-sms/rtl/sms_video_720p.v", qsf)
         self.assertIn("cores/fes-sms/rtl/top.v", qsf)
-        self.assertIn("cores/fes-common/rtl/tv80/tv80_core.v", qsf)
+        self.assertIn("cores/fes-common/rtl/z80/fes_z80_nmos.sv", qsf)
         self.assertIn("cores/fes-common/rtl/coleco_vdp.sv", qsf)
         self.assertIn("cores/fes-common/rtl/fes_computer_gp.v", qsf)
         self.assertNotIn("VHDL_FILE", qsf)
@@ -316,8 +316,8 @@ class BuildFesSmsTests(unittest.TestCase):
         self.assertIn("2'b11", machine)
         self.assertIn("port_dc", machine)
         self.assertIn("port_dd", machine)
-        self.assertIn(".INT_n(vdp_irq_n)", machine)
-        self.assertIn(".NMI_n(1'b1)", machine)
+        self.assertIn(".int_n(vdp_irq_n)", machine)
+        self.assertIn(".nmi_n(1'b1)", machine)
         self.assertNotIn("coleco_reset_rom", machine)
         self.assertNotIn("JP 0x8000", machine)
         self.assertNotIn("fes.mastersystem", machine)
@@ -635,7 +635,7 @@ class SmsYosysM10kTests(unittest.TestCase):
         assert yosys is not None
         sources = " ".join(sms_oss.RTL_SOURCES)
         program = (
-            "read_verilog -sv -DTV80_REFRESH=1 -DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 "
+            "read_verilog -sv -DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 "
             "-I cores/fes-sms/generated "
             f"{sources}; "
             "chparam -set BUILD_ID 128'h" + "0" * 32 + " top; "

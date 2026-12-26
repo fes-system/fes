@@ -316,6 +316,17 @@ class BootScreenTests(unittest.TestCase):
             raw[i:i + 3] = b"\0\0\0"
         self.assertFalse(boot.spectrum_48k(bytes(raw))[0])
 
+    def test_c64_accepts_the_ntsc_palette_as_a_capture_reads_it(self):
+        def ntsc(x, y, p):
+            if p[2] < 100:
+                return p
+            # Field $212E78 and border $5665B3 (c64_vic.v), a few levels low.
+            return (32, 44, 114) if boot.luma(p) < 70 else (84, 98, 174)
+        raw = edit(frame("c64-basic-ready"), ntsc)
+        ok, detail = boot.c64_basic_ready(raw)
+        self.assertTrue(ok, detail)
+        self.assertFalse(boot.c64_basic_ready(edit(raw, lambda x, y, p: tuple(c // 2 for c in p)))[0])
+
     def test_c64_refuses_text_lower_down_the_field(self):
         def text(x, y, p):
             return (112, 112, 255) if 180 <= y <= 184 and 120 <= x <= 300 and x % 3 else p

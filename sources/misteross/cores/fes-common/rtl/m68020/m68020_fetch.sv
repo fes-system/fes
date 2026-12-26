@@ -19,6 +19,7 @@ module m68020_fetch (
     output logic [1:0]  qe,             // the word came with a bus error
     output logic [2:0]  qn,             // words in the queue
     output logic [31:0] pc,             // address of q0
+    output logic [31:0] pc_next,        // and after the words that are taken now
     output logic        busy,           // on the bus
     // Cache control: enable and freeze stay, the clears last one clock.
     input  logic        enable, freeze, clear, clear_entry,
@@ -46,6 +47,7 @@ module m68020_fetch (
     wire [5:0]  ix  = fa[7:2];
     wire        hit = enable && valid[ix] && tag[ix] == {sup, fa[31:8]};
     wire [2:0]  after = qn - {1'b0, take};
+    assign pc_next = pc + {29'd0, take, 1'b0};
     wire        room = after <= 3'd2;
     assign {q0, q1} = {q[0], q[1]};
     assign qe = e[1:0];
@@ -68,7 +70,7 @@ module m68020_fetch (
             qn <= '0; e <= '0; pc <= '0;
             for (int i = 0; i < 4; i++) q[i] <= '0;
         end else if (ce) begin
-            pc <= pc + {29'd0, take, 1'b0};
+            pc <= pc_next;
             for (int i = 0; i < 4; i++)
                 if (i + int'(take) < 4) begin q[i] <= q[i + int'(take)]; e[i] <= e[i + int'(take)]; end
             qn <= after;
