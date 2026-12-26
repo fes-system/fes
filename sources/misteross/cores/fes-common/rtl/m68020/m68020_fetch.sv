@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FES 68EC020: instruction cache and prefetch queue.
+// FES 68EC020 and 68EC030: instruction cache and prefetch queue.
 //
 // The cache holds 64 long words, direct mapped, each with its own tag and valid
 // bit. The tag has the address and FC2, so user and supervisor code are apart.
@@ -9,7 +9,10 @@
 //
 // The queue is the pipe of the real part: a store to one of the words that are
 // already in it, or in the cache, does not change what is executed.
-module m68020_fetch (
+//
+// LINES = 1 is the cache of the 68030: 16 tags for four long words each, and burst
+// fills. The rest of a line comes in on fill while filling is high.
+module m68020_fetch #(parameter bit LINES = 1'b0) (
     input  logic        clk, rst, ce,
     input  logic        flush,
     input  logic [31:0] flush_pc,
@@ -29,15 +32,23 @@ module m68020_fetch (
     output logic [31:0] addr,
     output logic [2:0]  fc,
     input  logic        avail, done, err,
-    input  logic [31:0] data
+    input  logic [31:0] data,
+    // Bursts.
+    input  logic        burst,          // allowed
+    output logic        want_line,      // with req
+    input  logic        inhibit,        // with done: not for the cache
+    input  logic        filling, fill,
+    input  logic [1:0]  fill_index
 );
     logic [31:0] line [64];
-    logic [24:0] tag [64];
+    localparam int TAGS = LINES ? 16 : 64;
+    logic [24:0] tag [TAGS];
     logic [63:0] valid;
 
     typedef enum logic [1:0] {F_IDLE, F_LOOK, F_BUS} state_t;
     state_t      state;
     logic        drop;                  // the queue was flushed since the bus cycle began
+    logic        dropped;               // the cache was cleared since the bus cycle began
     logic        half;                  // the program enters at the second word
     logic        sup, bus_sup;
     logic [31:2] fa, bus_a;
@@ -45,14 +56,19 @@ module m68020_fetch (
     logic [3:0]  e;
 
     wire [5:0]  ix  = fa[7:2];
-    wire        hit = enable && valid[ix] && tag[ix] == {sup, fa[31:8]};
+    function automatic logic [$clog2(TAGS)-1:0] tx(input logic [5:0] i);
+        return ($clog2(TAGS))'(LINES ? i >> 2 : i);
+    endfunction
+    wire        match = tag[tx(ix)] == {sup, fa[31:8]};
+    wire        hit = enable && valid[ix] && match && !(LINES && filling);
+    assign want_line = LINES && enable && !freeze && burst && (!match || valid[{ix[5:2], 2'b00} +: 4] == 0);
     wire [2:0]  after = qn - {1'b0, take};
     assign pc_next = pc + {29'd0, take, 1'b0};
     wire        room = after <= 3'd2;
     assign {q0, q1} = {q[0], q[1]};
     assign qe = e[1:0];
     assign busy = state == F_BUS || (state == F_LOOK && !hit);
-    assign req  = state == F_LOOK && !hit && !flush;
+    assign req  = state == F_LOOK && !hit && !flush && !(LINES && filling);
     assign addr = {fa, 2'b00};
     assign fc   = {sup, 2'b10};
 
@@ -66,7 +82,7 @@ module m68020_fetch (
 
     always_ff @(posedge clk)
         if (rst) begin
-            state <= F_IDLE; {drop, half, sup, bus_sup} <= '0; {fa, bus_a} <= '0; valid <= '0;
+            state <= F_IDLE; {drop, dropped, half, sup, bus_sup} <= '0; {fa, bus_a} <= '0; valid <= '0;
             qn <= '0; e <= '0; pc <= '0;
             for (int i = 0; i < 4; i++) q[i] <= '0;
         end else if (ce) begin
@@ -87,14 +103,20 @@ module m68020_fetch (
                 F_IDLE: if (room) state <= F_LOOK;
                 F_LOOK:
                     if (hit) state <= F_IDLE;
-                    else if (avail) begin state <= F_BUS; bus_a <= fa; bus_sup <= sup; drop <= 1'b0; end
+                    else if (avail && !(LINES && filling)) begin state <= F_BUS; bus_a <= fa; bus_sup <= sup; {drop, dropped} <= '0; end
                 default: if (done) begin
                     state <= drop || after == 3'd0 ? F_LOOK : F_IDLE;
                 end
             endcase
-            if (state == F_BUS && done && !err && enable && !freeze) begin
-                line[bus_a[7:2]] <= data; tag[bus_a[7:2]] <= {bus_sup, bus_a[31:8]}; valid[bus_a[7:2]] <= 1'b1;
+            if (LINES && state == F_BUS && done && (err || (enable && !freeze && !inhibit && tag[tx(bus_a[7:2])] != {bus_sup, bus_a[31:8]})))
+                valid[{bus_a[7:4], 2'b00} +: 4] <= '0;
+            if (state == F_BUS && done && !err && enable && !freeze && !(LINES && (inhibit || dropped))) begin
+                line[bus_a[7:2]] <= data; tag[tx(bus_a[7:2])] <= {bus_sup, bus_a[31:8]}; valid[bus_a[7:2]] <= 1'b1;
             end
+            if (LINES && fill && enable && !freeze && !dropped) begin
+                line[{bus_a[7:4], fill_index}] <= data; valid[{bus_a[7:4], fill_index}] <= 1'b1;
+            end
+            if (LINES && (clear || clear_entry)) dropped <= 1'b1;
             if (clear) valid <= '0;
             else if (clear_entry) valid[entry] <= 1'b0;
             if (flush) begin

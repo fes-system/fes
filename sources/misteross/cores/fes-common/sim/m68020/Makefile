@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Simulations of the FES 68EC020. Run from anywhere: make -C <this directory> TARGET
-#   test       all of the next five; needs only Verilator, a C++ compiler and Python
+# Simulations of the FES 68EC020 and 68EC030. Run from anywhere: make -C <this directory> TARGET
+#   test       all of the next six; needs only Verilator, a C++ compiler and Python
 #   lint       Verilator lint
 #   random     random instructions against QEMU's 68020, under waits, port sizes, interrupts and DMA
 #   faults     the random instructions again, with bus errors on random cycles (faults.S)
 #   program    exceptions, stacks, traces, bus errors and the cache (program.S)
 #   timing     clock counts against the tables of Motorola's manual (timing.py)
+#   m68030     the 68EC030 with its caches on: random, faults and program again, now with synchronous
+#              cycles, bursts and uncached memory, and the rules of the data cache (cache.S)
 #   fresh      new random instructions: make fresh SEED=7 COUNT=9000 (needs pip install unicorn)
 #   lockstep   an older version beside this one on random programs, every clock compared:
 #              make lockstep OLD=<its rtl/m68020> [SEEDS=16] [CLOCKS=2000000] [FAULTS=0]
@@ -23,23 +25,33 @@ SEEDS ?= 16
 CLOCKS ?= 2000000
 FAULTS ?= 1
 SRCS := $(addprefix $(RTL)/, m68020_pkg.sv m68020_decode.sv m68020_alu.sv m68020_muldiv.sv m68020_bus.sv \
-	m68020_fetch.sv m68020.sv)
+	m68030_bus.sv m68020_fetch.sv m680x0.sv)
 WARNINGS := -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY
 SIM := $(BUILD)/sim/Vm68020
+SIM030 := $(BUILD)/sim030/Vm68ec030
 IMAGES := $(BUILD)/images
 
-.PHONY: test lint random faults program timing fresh lockstep images
-test: lint random faults program timing
+.PHONY: test lint random faults program timing m68030 fresh lockstep images
+test: lint random faults program timing m68030
 
 lint:
-	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68020 $(SRCS)
+	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68020 $(SRCS) $(RTL)/m68020.sv
+	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68ec030 $(SRCS) $(RTL)/m68ec030.sv
 
 # Registers without a reset start with random values.
-$(SIM): $(SRCS) image_main.cpp
+# $(call simulation,TOP,DIRECTORY,FLAGS)
+define simulation
 	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal \
-		-Wno-lint -Wno-style --top-module m68020 -CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2" \
-		--Mdir $(BUILD)/sim $(SRCS) $(abspath image_main.cpp) > $(BUILD)/sim.log || { tail -40 $(BUILD)/sim.log; exit 1; }
+		-Wno-lint -Wno-style --top-module $(1) -CFLAGS '-std=c++17 -DCPU=V$(1) -DCPU_HEADER=\"V$(1).h\" $(3)' -MAKEFLAGS "OPT_FAST=-O2" \
+		--Mdir $(BUILD)/$(2) $(SRCS) $(RTL)/$(1).sv $(abspath image_main.cpp) > $(BUILD)/$(2).log || { tail -40 $(BUILD)/$(2).log; exit 1; }
+endef
+
+$(SIM): $(SRCS) $(RTL)/m68020.sv image_main.cpp
+	$(call simulation,m68020,sim)
+
+$(SIM030): $(SRCS) $(RTL)/m68ec030.sv image_main.cpp
+	$(call simulation,m68ec030,sim030,-DM68030)
 
 $(IMAGES)/random.bin: images.tar.xz
 	@mkdir -p $(IMAGES)
@@ -70,6 +82,27 @@ program: $(SIM) $(IMAGES)/random.bin
 timing: $(SIM) $(IMAGES)/random.bin
 	$(PYTHON) timing.py $(IMAGES)/timing.bin --sim $(SIM)
 
+# Each line: IMAGE, CACR and the conditions. The memory is compared if the model has worked it out.
+define RUNS030
+random 0x3111 --sync --burst --seed 1
+random 0x3111 --sync --burst --ports --inhibit --seed 2
+random 0x2101 --sync --waits --irq --dma --seed 3
+random 0x3313 --sync --burst --inhibit --slow-enable --ports --waits --irq --dma --seed 4
+random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --seed 5
+random 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --ports --inhibit --waits --irq --dma --seed 6
+program 0 --sync --seed 1
+program 0 --sync --burst --ports --waits --dma --slow-enable --seed 2
+cache 0 --steady --seed 1
+cache 0 --steady --waits --seed 2
+cache 0 --ports --seed 3
+cache 0 --sync --burst --ports --waits --dma --slow-enable --seed 4
+endef
+export RUNS030
+m68030: $(SIM030) $(IMAGES)/random.bin
+	@echo "$$RUNS030" | nl -w1 | xargs -P $(JOBS) -L 1 sh -c 'o=$(IMAGES)/m68030.$$0; i=$(IMAGES)/$$1; c=$$2; shift 2; \
+		$(SIM030) $$i.bin $$o.out --cacr $$c --max 60000000 "$$@" > $$o.log || { echo "$$i $$*"; cat $$o.log; exit 255; }; \
+		if [ -f $$i.expected ]; then $(PYTHON) compare.py $$o.out $$i.expected || exit 255; else tail -n 1 $$o.log; fi'
+
 fresh: $(SIM)
 	$(PYTHON) gen.py $(BUILD)/fresh.bin $(BUILD)/fresh.expected --count $(COUNT) --seed $(SEED)
 	$(call vectors,$(BUILD)/fresh)
@@ -77,11 +110,11 @@ fresh: $(SIM)
 lockstep:
 	@test -f "$(OLD)/m68020.sv" || { echo "make lockstep OLD=<an older rtl/m68020>"; exit 1; }
 	@mkdir -p $(BUILD)/old
-	@for f in $(notdir $(SRCS)); do \
-		sed 's/m68020/ref68k/g' "$(OLD)/$$f" > $(BUILD)/old/$$(echo $$f | sed 's/m68020/ref68k/'); done
+	@for f in "$(OLD)"/*.sv; do sed 's/m68020/ref68k/g; s/m680x0/ref680x0/g; s/m68030_bus/ref68030_bus/g' "$$f" \
+		> $(BUILD)/old/$$(basename $$f | sed 's/m68020/ref68k/; s/m68/ref68/'); done
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal \
-		-Wno-lint -Wno-style -Wno-MULTIDRIVEN --top-module lockstep -CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2" \
-		--Mdir $(BUILD)/lockstep $(patsubst $(RTL)/m68020%, $(BUILD)/old/ref68k%, $(SRCS)) $(SRCS) lockstep.sv \
+		-Wno-lint -Wno-style -Wno-MULTIDRIVEN --top-module lockstep +define+OLD=$(if $(wildcard $(OLD)/m680x0.sv),old.cpu,old) -CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2" \
+		--Mdir $(BUILD)/lockstep $(BUILD)/old/ref68k_pkg.sv -y $(BUILD)/old $(SRCS) $(RTL)/m68020.sv lockstep.sv \
 		$(abspath lockstep_main.cpp) > $(BUILD)/lockstep.log || { tail -40 $(BUILD)/lockstep.log; exit 1; }
 	@for i in $$(seq $(SEEDS)); do echo "$$i $(CLOCKS) $$(( i % 4 - 1 )) $(FAULTS)"; done \
 		| xargs -P $(JOBS) -L 1 $(BUILD)/lockstep/Vlockstep
@@ -92,6 +125,9 @@ images:
 	$(CROSS)as -m68020 -o $(BUILD)/program.o program.S
 	$(CROSS)ld -Ttext 0 -Tbss 0x400000 -e 0 -o $(BUILD)/program.elf $(BUILD)/program.o
 	$(CROSS)objcopy -O binary $(BUILD)/program.elf $(BUILD)/new/program.bin
+	$(CROSS)as -m68020 -o $(BUILD)/cache.o cache.S
+	$(CROSS)ld -Ttext 0 -e 0 -o $(BUILD)/cache.elf $(BUILD)/cache.o
+	$(CROSS)objcopy -O binary $(BUILD)/cache.elf $(BUILD)/new/cache.bin
 	$(CROSS)as -m68020 -o $(BUILD)/faults.o faults.S
 	$(CROSS)objcopy -O binary $(BUILD)/faults.o $(BUILD)/new/faults.bin
 	$(PYTHON) timing.py $(BUILD)/new/timing.bin --build --cross $(CROSS)
