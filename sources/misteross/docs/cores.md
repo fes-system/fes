@@ -242,13 +242,14 @@ pins and a program under wait states, interrupts and DMA. It takes about a
 minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
 how to connect it and what each test covers. Atari ST uses it.
 
-## Shared 68EC020
+## Shared 68EC020 and 68EC030
 
-`make sim-fes-m68020` tests the 68EC020 in `cores/fes-common/rtl/m68020`: random
+`make sim-fes-m68020` tests the 68EC020 and 68EC030 in `cores/fes-common/rtl/m68020`: random
 instructions against QEMU's 68020, directed programs and Motorola's clock counts.
-It takes under a minute. The [CPU README](../cores/fes-common/rtl/m68020/README.md)
-explains how to connect it and how it differs from the real part. The Amiga 1200
-and CD32 in [fes-amiga](https://github.com/fes-system/fes-amiga) use it.
+It takes one to two minutes. The [CPU README](../cores/fes-common/rtl/m68020/README.md)
+explains how to connect them and how they differ from the real parts. The Amiga 1200
+and CD32 in [fes-amiga](https://github.com/fes-system/fes-amiga) use the 68EC020.
+The 68EC030 is not finished and no core uses it yet.
 
 ## Original Z80
 

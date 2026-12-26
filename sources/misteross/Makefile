@@ -104,7 +104,7 @@ help:
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
-		"  sim-fes-m68020  Test the shared 68EC020" \
+		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \

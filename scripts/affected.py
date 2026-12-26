@@ -872,7 +872,7 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
             return ('arm',), 'shared ARM processor and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68020':
-            return ('m68020',), 'shared 68EC020 and its bench'
+            return ('m68020',), 'shared 68EC020 and 68EC030 and their bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
             if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
@@ -1000,7 +1000,8 @@ BENCH_INPUTS = {
     'arm': frozenset({COMMON + 'rtl/arm/fes_arm.sv'}),
     'm68020': frozenset(COMMON + 'rtl/m68020/' + name for name in (
         'm68020.sv', 'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv',
-        'm68020_muldiv.sv', 'm68020_pkg.sv')),
+        'm68020_muldiv.sv', 'm68020_pkg.sv', 'm68030_bus.sv', 'm68030_ram.sv', 'm680x0.sv',
+        'm68ec030.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (

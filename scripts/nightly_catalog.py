@@ -447,7 +447,20 @@ def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
     if not rows:
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
-    return dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows), unlisted
+    nightly = dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows)
+    # ADR 0014 lists staged objects independently of a core's platform
+    # rows. Pass each declaration once, with its path based at official.toml.
+    firmware = spec.get("firmware", [])
+    if not isinstance(firmware, list):
+        raise ValueError("firmware must be an array of tables")
+    for number, item in enumerate(firmware):
+        directory = item.get("dir") if isinstance(item, dict) else None
+        if not isinstance(directory, str) or not directory.strip():
+            raise ValueError(f"firmware[{number}].dir must name a staged directory")
+        item["dir"] = str(spec_dir / directory)
+    if firmware:
+        nightly["firmware"] = firmware
+    return nightly, unlisted
 
 
 def publisher(args, publisher_bin):
@@ -484,7 +497,11 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         shutil.copyfile(Path(channel_key_dir) / name, feed / name)
     verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
                           "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+    firmware = verified["index"].get("firmware", [])
     try:
+        # check_live_rows cannot catch a missed first publication.
+        if len(firmware) != len(spec.get("firmware", [])):
+            raise ValueError("verified firmware count differs from the nightly spec")
         check_live_rows(live_index, verified["index"], drop)
     except ValueError:
         # Leave no signed feed behind that must not go live.
@@ -497,17 +514,21 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
                      staged=after[name]["artifact"].get("package_id"))
                 for name in sorted(set(before) & set(after)) if name.startswith("cores/")
                 and before[name]["artifact"]["sha256"] != after[name]["artifact"]["sha256"]]
-    return dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
-                channel_key_serial=verified["channel_key"]["serial"],
-                channel_key=verified["channel_key"]["public_key_hex"],
-                blobs_checked=verified["blobs_checked"],
-                cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
-                       for p, c in sorted(published)],
-                kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
-                                   published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
-                os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
-                                published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
-                replaced=replaced, unlisted=unlisted)
+    report = dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
+                  channel_key_serial=verified["channel_key"]["serial"],
+                  channel_key=verified["channel_key"]["public_key_hex"],
+                  blobs_checked=verified["blobs_checked"],
+                  cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
+                         for p, c in sorted(published)],
+                  kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
+                                     published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
+                  os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
+                                  published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
+                  replaced=replaced, unlisted=unlisted)
+    if firmware:
+        report["firmware"] = [dict(id=f["id"], core_id=f["core_id"], version=f["version"], sha256=f["sha256"])
+                              for f in firmware]
+    return report
 
 
 def mirror(remote, local):
