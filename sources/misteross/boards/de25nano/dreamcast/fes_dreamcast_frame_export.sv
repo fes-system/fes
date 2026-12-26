@@ -59,21 +59,27 @@ module fes_dreamcast_frame_export (
                       last_source_row == 10'd239 ||
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
-    wire packed16 = !fb_depth[1] && fb_size[9:0] == 10'd319;
+    // Gunbird 2 and KOF '99 Evolution use contiguous 320x240 rows.
+    // The modulus is one word for both 16-bit and 24-bit pixels.
+    wire linear_320 = fb_size[29:10] == {10'd1, 10'd239};
+    wire narrow16 = !fb_depth[1] && linear_320 && fb_size[9:0] == 10'd159;
     // Ready 2 Rumble Boxing alternates 960-byte lines of a 320x478 image.
-    // Keep FV24's fixed destination pitch and publish the native width.
-    wire narrow = fb_depth == 2'd2 && fb_size == {10'd241, 10'd238, 10'd239};
-    wire bgr888 = (fb_depth == 2'd2 && fb_size[9:0] == 10'd479) || narrow;
+    wire woven_320 = fb_depth == 2'd2 && fb_size == {10'd241, 10'd238, 10'd239};
+    wire narrow24 = woven_320 || (fb_depth == 2'd2 && linear_320 && fb_size[9:0] == 10'd239);
+    wire packed16 = (!fb_depth[1] && fb_size[9:0] == 10'd319) || narrow16;
+    wire bgr888 = (fb_depth == 2'd2 && fb_size[9:0] == 10'd479) || narrow24;
     wire bgrx8888 = fb_depth == 2'd3 && fb_size[9:0] == 10'd639;
     wire [9:0] woven_modulus = packed16 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
-    wire woven = field_mode && (narrow || fb_size[29:20] == woven_modulus);
-    wire [7:0] native_beats = narrow ? 8'd60 : packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
+    wire woven = field_mode && (woven_320 || fb_size[29:20] == woven_modulus);
+    wire [7:0] native_beats = narrow16 ? 8'd40 : narrow24 ? 8'd60 :
+                              packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
     // Conservative bound at 240 source rows even for short fields.
     wire [23:0] linear_limit = packed16 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
-    wire [23:0] field_limit = packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
+    wire [23:0] field_limit = narrow16 ? 24'h7da800 : narrow24 ? 24'h7c7c00 :
+                              packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
     // The full-width woven modes may start one line later. For narrow
     // BGR888 the last active byte is at base + 238 * 1920 + 960 - 1.
-    wire [23:0] woven_limit = narrow ? 24'h790340 :
+    wire [23:0] woven_limit = woven_320 ? 24'h790340 :
                               packed16 ? 24'h76a500 : bgr888 ? 24'h71f780 : 24'h6d4a00;
     wire supported = fb_enable && (packed16 || bgr888 || bgrx8888) &&
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
@@ -94,10 +100,11 @@ module fes_dreamcast_frame_export (
     wire [3:0] group_count = destination_space < source_count ? destination_space : source_count;
     // At a row boundary the last accepted group completes row_beats.
     // The source skips one more row for a woven field. The destination
-    // pitch is fixed per format. Only the 60-beat row has bit 2 set.
-    // Narrow FV24 skips 90 beats to keep the 150-beat full-width pitch.
-    wire narrow_row = row_beats[2];
-    wire [6:0] row_padding = narrow_row ? 7'd90 : {1'b0, row_beats[7:2]};
+    // pitch is fixed per format. The 40- and 60-beat rows still occupy
+    // 100 beats in FV56 and 150 beats in FV24, respectively.
+    wire narrow_row = row_beats < 8'd64;
+    wire [6:0] row_padding = narrow_row ? (row_beats[2] ? 7'd90 : 7'd60) :
+                             {1'b0, row_beats[7:2]};
     wire end_row = {4'd0, burst_length} == row_remaining;
     wire [7:0] source_step = (end_row && double_stride ? row_beats : 8'd0) + {4'd0, burst_length};
     wire [6:0] destination_step = (end_row ? row_padding : 7'd0) + {3'd0, burst_length};
