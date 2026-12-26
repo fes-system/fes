@@ -1,195 +1,238 @@
 # What FES is today
 
-This page is the public overview of FPGA Emulation System (FES) as the
-live tree actually stands. Use it for the website, videos and social posts.
-Every claim below was checked against this repository on 20 December 2026:
-the product [README](../README.md), [config/cores.toml](../config/cores.toml),
-[config/catalog-v2/](../config/catalog-v2/), the [ADRs](adr/README.md),
-[core status](core-status.md), the [support matrix](support-matrix.md) and
-recent `main` commits. If a later commit changes a fact, update this page
-in the same change.
+This page is the public overview of FPGA Emulation System (FES) as it
+actually stands. Use it for the website, videos and social posts. It was
+checked on 26 December 2026 against `main`, the pins and catalog spec in
+[fes-distribution](https://github.com/fes-system/fes-distribution), and the
+live catalogs.
 
-FES is unfinished in public. A machine that builds, a persona that loads,
-and a catalog row are three different results. Copy that treats any of
-them as a finished consumer product overclaims.
+This is the only overview page that lists cores and ports. The
+[README](../README.md), the [documentation index](README.md) and the
+[project map](project-map.md) link here instead of keeping their own lists.
+CI (`scripts/check_doc_links.py`) fails when a core in
+[config/core-recipes.toml](../config/core-recipes.toml) or a port in
+[config/cores.toml](../config/cores.toml) is missing from this page, or a
+port's release scope here is wrong. The rest is prose: a change that makes a
+sentence wrong updates it in the same PR.
+
+FES is unfinished in public. A core that builds, a core that passes a kit
+test and a core in a catalog are three different results. Copy that treats
+any of them as a finished consumer product overclaims.
 
 ## What FES is
 
-FES is an open FPGA retro-computing platform descended from MiSTer. It is
-meant to be a kit that boots its own living-room UI, installs machines
-from a catalog, and plays without a second computer.
+FES is an open FPGA platform for classic computers, consoles and arcade
+machines, descended from MiSTer. A kit boots its own living-room UI, installs
+machines from a signed catalog, and plays without a second computer. Cores,
+kit software and operating-system images update independently.
 
-The live repository is [fes-system/fes](https://github.com/fes-system/fes).
-First-party source is GPL-3.0-or-later ([LICENSE](../LICENSE)).
+First-party source is GPL-3.0-or-later ([LICENSE](../LICENSE)). Cores come
+from two places:
 
-It exists so a household can run classic computers and consoles as FPGA
-cores, with a catalog, first-run setup and kit software that update
-independently of the operating-system image. Cores are applications on
-that OS: a built package stays in use until something the core owns
-changes, a declared interface moves to a new major version, or someone
-asks for a rebuild.
+- **Native cores** (`fes.*`) are written for FES.
+- **MiSTer ports** (`mister.*`) are MiSTer cores rebuilt from source for the
+  DE25-Nano. Each keeps its own licence in its own fork.
 
-Builds use an open toolchain (Yosys + nextpnr) where that route closes
-timing, and Quartus where the accepted policy records Quartus as the
-product lane. On DE25-Nano, registered recipes select Quartus Pro 26.3.
-See [Quartus-built cores](design/quartus-cores.md).
+## Repositories
 
-## Hardware today
-
-**DE25-Nano is the primary board.** Two interchangeable Quartus Pro 26.3
-kits are in use: J8G (`TRWU8J8G`) and CBL (`TRWU8CBL`). See
-[DE25 kit HIL](de25-kit-hil.md).
-
-**Bare-metal FesOS is the intended primary DE25 OS**
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-stays the backup path for recovery and hardware validation until FesOS
-passes the OS-contract exit gate: OS-contract conformance plus automated
-DE25 kit HIL. FesOS image builds still require the Makefile gate
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1`. That flag is a build interlock. It
-does not mean FesOS has already replaced Linux.
-
-**DE10-Nano remains supported.** Nightly qualification still builds and
-kit-tests DE10 cells ([nightly qualification](nightly-qualification.md)).
-The parent `make` default is still the DE10 `native-integration-dev`
-package-only image. That default is a build convenience. DE10 is no
-longer the only supported board. DE10-Nano is board tier 1. DE25-Nano
-stays board tier 2 until its shell hosts every tier 1 machine and its
-image passes update and recovery on hardware
-([forward plan](plans/forward-plan.md#tiers)).
-
-## What runs today
-
-### DE25 HDMI+PR personas
-
-`de25-hdmi-pr-shell-v1` keeps a persistent HDMI static shell and
-hot-swaps core personas. The shell currently builds idle/MENU, ZX81,
-486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II,
-PC/286, SG-1000, Coleco and SMS. Linux runtime and FesOS both drive
-persona switches. See the
-[HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
-
-A persona in that list means the shell can build and load that machine.
-It does not by itself mean the matching catalog row, kit-acceptance
-receipt, or public release exists.
-
-### MiSTer ports on the DE25 MiSTer shell
-
-Ports are pinned forks
-([ADR 0011](adr/0011-mister-ports-as-forks.md),
-[config/cores.toml](../config/cores.toml),
-[porter guide](mister-ports.md)). Main currently pins:
-
-| Core id | Fork | Release scope in `cores.toml` |
-| --- | --- | --- |
-| `mister.template` | `fes-system/Template_MiSTer` | held-back |
-| `mister.nes` | `fes-system/NES_MiSTer` | v2 |
-| `mister.snes` | `fes-system/SNES_MiSTer` | v2 |
-| `mister.gba` | `fes-system/GBA_MiSTer` | v2 |
-
-Those four pins are the ports the farm is told to build. Runtime and
-FogCast also launch PSX discs (`mister.psx`) and Neo Geo `.neo`
-cartridges and MAME set zips (`mister.neogeo`) on the DE25 MiSTer shell. Neither of those
-two cores is pinned in `config/cores.toml`. The runtime support matrix
-records no PSX kit run yet.
-
-The 29 November 2026 DE10 Kit A NES record used an unmodified upstream
-NES RBF. That record is DE10 evidence for that artifact. The current
-DE25 `mister.nes` pin is a separate cell.
-
-### Native cores
-
-Native machines still live mostly in this tree under
-`sources/misteross/cores/`. The Spectrum has moved to its family
-repository [fes-spectrum](https://github.com/fes-system/fes-spectrum).
-[ADR 0013](adr/0013-native-cores-in-family-repositories.md) moves each
-family to `fes-system/fes-<family>`. No native family repository is
-pinned in `config/cores.toml` yet. After the split,
-[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) makes fes a
-leaf and puts the ship list in `fes-system/fes-distribution`. That
-distribution repository is the accepted destination; this tree still
-holds the pins, catalog spec and in-tree families.
-
-The default image carries the OS, kit software and MENU display
-firmware. Playable cores install from the catalog.
-
-Registered DE25 Quartus Pro recipes currently include `fes.menu`,
-`fes.zx81` (the ZX81, ZX80, TS1000 and TS1500 in one core),
-`fes.spectrum` (the 48K, 128K, +3 and Pentagon in one core), `fes.atari-st`, `fes.c64`,
-`fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`. Use the
-[recipe registry](../config/core-recipes.toml) and the Spectrum family
-file for the exact set.
-
-DE25 tier 1 progress on the [support matrix](support-matrix.md) is
-uneven. Kit-accepted cells today are `fes.atari-st`, `fes.pcxt-dos`
-and `fes.pc386`. Sealed cells include `fes.c64`. The one-core `fes.zx81`
-and `fes.spectrum` have no kit evidence yet.
-Update and recovery on DE25 hardware is still open.
-
-### PCP5 and the pc386 x86 cores
-
-The PC family in this tree is:
-
-- `fes.pcxt-dos` — PC/XT FreeDOS, DE10 Quartus Lite and DE25 Quartus Pro
-- `fes.pc286` — experimental DE10 286; HDMI+PR also builds a PC/286 persona
-- `fes.pc386` — 386 AT machine, DE10 Quartus Lite and DE25 Quartus Pro;
-  the HDMI+PR persona is 486SX
-- `fes.pcp5` — DE25-only Pentium-class PC, registered Quartus Pro recipe,
-  development only, with no first-party catalog entry
-
-`fes.pc386` is registered on both boards. DE25 `486dx` kit smoke and
-acceptance remain pending. PCP5 is bring-up work, not a catalog machine.
-
-## User experience and software stack
-
-**FogCast** is the host, game library, host services and network-facing
-target agent. **Tenfoot on the kit is the sole interactive UI**
-([ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md)). The host still
-serves a versioned JSON API and a minimal zero-JS status page at `/`.
-The old browser SPA is retired.
-
-A new kit with no first-run marker opens Tenfoot setup: controllers,
-network when needed, update, then either a guided path or Ready. The
-guided path includes **Pick your systems** when the kit has a network.
-The practical guide is [Catalog and first-run](catalog-and-first-run.md).
-
-Catalog v2 is the official signed catalog
-(`org.fes.official`, `https://catalog.fes-system.org/v2/{channel}`).
-[ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md) makes a
-release a signed catalog entry. [ADR 0014](adr/0014-firmware-from-the-catalog.md)
-moves free firmware and disks onto catalog entries. Kit software still
-stages the current bundled set (Amstrad Spectrum ROMs, EmuTOS, the PC/XT
-FreeDOS disk) until every channel can read those entries.
-`config/catalog-v2/official.toml` currently lists native `fes.*` cores
-only. It has no `[[firmware]]`, `[[starter_games]]` or `[[os_images]]`
-entries.
-
-FesOS still has no catalog firmware store
-([ADR 0014](adr/0014-firmware-from-the-catalog.md)) and keeps bundled
-files until it does.
-
-## What works now vs what is still in active development
-
-Use the left column for public copy. Treat the right column as in
-progress, even when a demo, persona or host path already exists.
-
-| Works now | Still in active development |
+| Repository | Holds |
 | --- | --- |
-| Two-board tree: DE25-Nano primary, DE10-Nano still built and kit-tested in nightly gates | DE25-Nano remains board tier 2; DE25 update and recovery on hardware is still open |
-| DE25 Linux images, dual-boot cards, and FesOS as the intended primary DE25 OS | FesOS has not passed the ADR 0004 exit gate; image builds still need `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; DE25 Linux is still required for recovery and HIL |
-| HDMI+PR shell builds the personas listed above; Linux and FesOS can switch them | Persona presence is not kit-acceptance or a public release; ADR 0015's per-family persona contract waits for a working proof |
-| Native cores registered for DE10 and, where listed, DE25; default images ship MENU only | Most native families are still in this tree; no `fes-<family>` repository is pinned; `fes-distribution` is decided and not yet the live ship list |
-| MiSTer port pins for Template, NES, SNES and GBA on DE25 | Template is held-back; NES, SNES and GBA are v2 scope (GBA: occasional white start, fes-system/fes#697); PSX and Neo Geo launch paths exist without pins; PSX has no kit run recorded |
-| Tenfoot first-run, Home, Systems, catalog install, and kit software updates | Catalog firmware and starter-game readers exist; the official spec still publishes neither; bundled firmware still ships in kit software |
-| PCP5 and pc386 recipes exist; pc386 is kit-accepted on DE25 for the recorded `486sx` package | PCP5 is development-only and absent from the catalog; DE25 `486dx` acceptance is pending; `fes.pc286` is experimental and held back |
-| Signed catalog v2, channels, and Tenfoot as the kit UI | A tagged public release is still tracked on current `fes-system/fes` issues and milestones |
+| [fes](https://github.com/fes-system/fes) | The platform: UI, host, runtime, both boards' shells, FesOS, image builds, shared core parts, and the native cores that have not moved out yet |
+| [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the pinned fes commit, the core pins and the catalog spec |
+| `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
+| `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
+| [website](https://github.com/fes-system/website) | fes-system.org |
 
-Public posts can say FES is an open FPGA platform with a DE25-Nano
-focus, a catalog, and a living-room UI. They should name specific
-machines only with the standing on this page, [core status](core-status.md)
-and the [support matrix](support-matrix.md). They should not say that
-FesOS has replaced Linux, that every HDMI+PR persona is a released
-product, that NES/SNES/GBA/PSX are finished catalog systems, or that
-firmware already comes from the published catalog.
+The move out of fes is under way, not finished:
+
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum) is the first
+  family to move. fes no longer has a copy of the Spectrum. Its pin in
+  fes-distribution waits for the fes pin there to pass the removal.
+- [fes-amiga](https://github.com/fes-system/fes-amiga) and
+  [fes-model3](https://github.com/fes-system/fes-model3) started in their own
+  repositories.
+- The other families are still under `sources/misteross/cores/`.
+- fes still has its own `config/cores.toml`, catalog spec and nightly
+  qualification. They are deleted here once fes-distribution's nightly has
+  proved itself ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
+  Until then the fes-distribution copy of the catalog spec is the current one.
+
+CPUs and other parts that several cores use live in
+`sources/misteross/cores/fes-common`, and a new general-purpose CPU starts
+there. The shared 68000 already serves the Atari ST and the Amiga.
+
+## Boards and operating systems
+
+**DE25-Nano is the primary board** and the one for the bigger machines. Every
+MiSTer port, the Pentium-class PC, and the CD-i, Dreamcast, Amiga and Model 3
+work target it alone.
+
+**DE10-Nano is the lite option.** It stays supported, and the nightly still
+builds and kit-tests its cores: the home computers, the PCs up to the 386, and
+the older consoles. It is also still what a plain `make` builds.
+
+There are three operating-system images:
+
+| Image | State |
+| --- | --- |
+| DE10-Nano Linux | Published on nightly |
+| DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
+| DE25-Nano FesOS | FES's own bare-metal OS, and the intended primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). It runs on kits but is not published. Builds need `FES_EXPERIMENTAL_DE25_EMBEDDED=1` |
+
+FesOS takes over when it passes the OS contract and automated kit tests
+([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
+that it has already replaced Linux.
+
+There is no public SD card image yet. A new card means a
+[source build](bootable-media.md).
+
+On paper the DE10-Nano is still board tier 1 and the DE25-Nano tier 2
+([tiers](plans/forward-plan.md#tiers)). A tier says what has been proved, not
+which board comes first. The first release
+[leads with the DE25-Nano](plans/forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option),
+so it waits for the DE25-Nano to reach tier 1.
+
+## Native cores
+
+| Core | Machine | Boards | State |
+| --- | --- | --- | --- |
+| `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
+| `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
+| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
+| `fes.atari-st` | Atari 520ST | both | Catalog |
+| `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
+| `fes.pc386` | 386 and 486-class PC | both | Catalog |
+| `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
+| `fes.pc286` | 286 PC | DE10 | Held back, experimental |
+| `fes.coleco` | ColecoVision | DE10 | Held back |
+| `fes.apple2` | Apple II | DE10 | Held back |
+| `fes.sms` | Master System | DE10 | Early; not in a catalog |
+| `fes.sg1000` | SG-1000 | DE10 | Early; not in a catalog |
+| `fes.pong` | Pong | DE10 | Held back; demo |
+| `fes.riscv` | RISC-V computer | DE10 | Held back; demo |
+| `fes.ramtest` | RAM tester | both | Held back; tool |
+| `fes.menu` | The kit's own menu display | both | Part of the image |
+
+Boards are the ones with a registered recipe. "Held back" means the kit lists
+the core only under Show all cores.
+
+**One core per family.** The ZX81, Spectrum and C64 families are one core
+each, with the model as a setting. Nightly has them. Stable still has the older
+packages, one per model.
+
+In development, with no registered recipe and in no published catalog:
+
+- **CD-i 490** (`sources/misteross/cores/fes-cdi`) has a DE25 development
+  package that has run on kits.
+- **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
+  development package that plays GDI discs; compatibility testing is under way.
+- **Amiga**: simulation only, with no bitstream yet.
+- **Sega Model 3**: a design study and a PowerPC 603e.
+
+The [support matrix](support-matrix.md) has each core's toolchain, tier and
+DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
+kit evidence names one exact package at a time, so a rebuilt core, such as the
+three family cores, starts again there.
+
+## MiSTer ports
+
+All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
+says how one is made.
+
+| Core id | Machine | Release scope |
+| --- | --- | --- |
+| `mister.nes` | NES | v2 |
+| `mister.snes` | SNES | v2 |
+| `mister.gba` | Game Boy Advance | v2 |
+| `mister.megadrive` | Mega Drive | v2 |
+| `mister.neogeo` | Neo Geo | v2 |
+| `mister.pengo` | Pengo | v2 |
+| `mister.taitosj` | Taito SJ arcade | v2 |
+| `mister.timepilot` | Time Pilot | v2 |
+| `mister.ladybug` | Lady Bug | v2 |
+| `mister.arkanoid` | Arkanoid | v2 |
+| `mister.gameboy` | Game Boy and Game Boy Color | held-back |
+| `mister.psx` | PlayStation | held-back |
+| `mister.n64` | Nintendo 64 | held-back |
+| `mister.svi328` | Spectravideo SVI-328 | held-back |
+| `mister.pacman` | Pac-Man arcade | held-back |
+| `mister.template` | MiSTer's template core | held-back |
+
+The scope is what the pin asks for, not proof of a release. On 26 December the
+nightly catalog had every v2 port except the Game Boy Advance and none of the
+held-back ones. The stable catalog had only the NES.
+
+## Catalogs
+
+The official catalog is signed and served at
+`https://catalog.fes-system.org/v2/{channel}`
+([ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md)). For a live
+list per board, read the
+[systems page](https://fes-system.org/cores/). On 26 December 2026:
+
+| | Stable | Nightly |
+| --- | --- | --- |
+| Native cores | One package per model for the ZX81, Spectrum and C64 families | One core per family, plus the Pentium-class PC and the 286 |
+| MiSTer ports | NES | Nine ports |
+| Kit software and OS images | None | DE10 and DE25 kit software, DE10 and DE25 Linux images |
+| Firmware and starter games | None | None |
+
+A merge to fes or fes-distribution never changes stable. Moving something
+there is a separate step.
+
+Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
+kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
+catalog. Kits can already read such entries, and none are published. FesOS
+keeps bundled files.
+
+## Living-room software
+
+**Tenfoot** on the kit is the only interactive UI
+([ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md)). Home has a GAMES and a
+SYSTEMS tab, a retro theme, and one page per system. The old browser app is
+gone; the host serves a JSON API and a plain status page.
+
+A new kit opens setup: controllers, network if needed, update, then either a
+guided path with **Pick your systems** or straight to Ready. See
+[Catalog and first-run](catalog-and-first-run.md).
+
+**FogCast** is the rest of the software around it: the game library, host
+services and the target agent. It can also show a kit's picture and sound over
+the network. A kit's games and media can be managed from its storage screen or
+from a web page on the local network.
+
+## How cores reach the screen on the DE25
+
+Three shells exist side by side:
+
+- The **MiSTer shell** runs the ports.
+- The **[HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md)**
+  keeps HDMI running and swaps native cores ("personas") behind it. A persona
+  shows that the shell can load that machine. It is not a kit pass or a catalog
+  entry.
+- **Full-chip builds** of native cores. These are what the catalog has today.
+
+[ADR 0016](adr/0016-unified-core-abi-and-declarative-slots.md) replaces the
+two older native core interfaces with one, `fes.core` 2.0. A pilot core is on
+`main`; the shipping cores still use the older ones.
+
+Builds use the open toolchain (Yosys and nextpnr) for most DE10 cores. The
+DE10 ZX81, PC/XT, 286 and 386, and every DE25 core, use Quartus
+([policy](design/quartus-cores.md)).
+
+## Public copy
+
+Say that FES is an open FPGA platform with a DE25-Nano focus, a catalog and a
+living-room UI, and name machines with the state this page gives them.
+
+Do not say that:
+
+- FesOS has replaced Linux.
+- An SD card image can be downloaded.
+- Every HDMI+PR persona is a released product.
+- The held-back ports, CD-i, Dreamcast, Amiga or Model 3 are in the catalog.
+- A nightly core is a stable release.
+- Firmware comes from the published catalog.
 
 ## Where to read more
 
@@ -199,5 +242,6 @@ firmware already comes from the published catalog.
 | Developer setup | [Getting started](getting-started.md) |
 | Core ABI and standing | [Core status](core-status.md) |
 | Boards, toolchains and tiers | [Core support matrix](support-matrix.md) |
+| Family repositories | [Native core repositories](native-core-repos.md) |
 | Roadmap | [Forward plan](plans/forward-plan.md) |
 | Decisions | [ADRs](adr/README.md) |

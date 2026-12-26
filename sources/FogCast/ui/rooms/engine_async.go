@@ -20,10 +20,20 @@ func (r *Instance) drainResults() {
 	// contain 2,000 rows, so convert at most one batch per Step even when
 	// several family responses arrive together. Other results may still run.
 	converted := false
+	counts := 0
 	var deferred []asyncResult
 	for _, res := range queued {
 		if res.cancelled != nil && res.cancelled.Load() {
 			continue
+		}
+		// Count callbacks have no rows to convert. Still bound the number
+		// that can publish changes together after a burst of responses.
+		if res.titleCount != nil {
+			if counts == familyCountsPerStep {
+				deferred = append(deferred, res)
+				continue
+			}
+			counts++
 		}
 		if res.homeFamily && res.err == nil && res.games != nil {
 			if converted {
@@ -61,6 +71,7 @@ func (r *Instance) drainResults() {
 }
 
 const familyResultBatch = 128
+const familyCountsPerStep = 4
 
 // Build at most familyResultBatch rows or nested editions per Step. Keep the
 // partially built table private until every row is ready for the callback.
@@ -121,6 +132,8 @@ func (r *Instance) applyResult(res asyncResult) {
 		t.RawSetString("game_id", lua.LString(res.selection.GameID))
 		t.RawSetString("expansion_id", lua.LString(res.selection.ExpansionID))
 		payload = t
+	case res.titleCount != nil:
+		payload = lua.LNumber(*res.titleCount)
 	case res.games != nil:
 		if res.gameTable != nil {
 			payload = res.gameTable

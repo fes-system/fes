@@ -4,12 +4,16 @@ Inline link destinations (including balanced parentheses) and reference
 definitions are checked when they are relative file targets; URLs and in-page
 anchors are not. Fenced code blocks are ignored. CI runs this for every change,
 including documentation-only changes that select no test lane.
+
+It also fails when the public overview, docs/what-fes-is-today.md, does not
+list exactly the registered native cores and pinned MiSTer ports.
 """
 import argparse
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 # One level of balanced parentheses is allowed inside a destination.
 LINK = re.compile(r'\[[^\]]*\]\(\s*((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\s*\)')
@@ -88,6 +92,47 @@ def broken_links(root):
     return broken
 
 
+OVERVIEW = Path('docs/what-fes-is-today.md')
+CORE_ROW = re.compile(r'^\| `((?:fes|mister)\.[a-z0-9-]+)` \|(.*)\|\s*$', re.M)
+
+
+def overview_errors(root):
+    """Compare the overview's core tables with the recipe registry and the port pins."""
+    overview = root / OVERVIEW
+    if not overview.is_file():
+        return []
+    rows = {}
+    moved = set()
+    errors = []
+    for core_id, rest in CORE_ROW.findall(without_fences(overview.read_text())):
+        if core_id in rows:
+            errors.append(f'{core_id} is listed twice')
+        rows[core_id] = rest.rsplit('|', 1)[-1].strip()
+        # A family that left the tree has no recipe here, but the page still lists it.
+        if 'built from fes-' in rest:
+            moved.add(core_id)
+
+    def compare(prefix, expected, source):
+        listed = {core_id for core_id in rows if core_id.startswith(prefix)}
+        errors.extend(f'{core_id} is in {source} but not listed' for core_id in sorted(expected - listed))
+        errors.extend(f'{core_id} is listed but not in {source}' for core_id in sorted(listed - expected))
+
+    recipes = root / 'config' / 'core-recipes.toml'
+    if recipes.is_file():
+        native = {row['core_id'] for row in tomllib.loads(recipes.read_text())['recipes']}
+        compare('fes.', native | moved, 'config/core-recipes.toml')
+    pins = root / 'config' / 'cores.toml'
+    if pins.is_file():
+        ports = {row['core_id']: row['release_scope']
+                 for row in tomllib.loads(pins.read_text()).get('cores', [])
+                 if row['origin'] == 'mister-port'}
+        compare('mister.', set(ports), 'config/cores.toml')
+        errors.extend(f'{core_id} is {scope} in config/cores.toml but listed as {rows[core_id]}'
+                      for core_id, scope in sorted(ports.items())
+                      if core_id in rows and rows[core_id] != scope)
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
@@ -96,6 +141,9 @@ def main():
     if broken:
         parser.exit(1, 'broken relative Markdown links:\n' + '\n'.join(broken) + '\n')
     root = args.root.resolve()
+    outdated = overview_errors(root)
+    if outdated:
+        parser.exit(1, f'{OVERVIEW} is out of date:\n' + '\n'.join(outdated) + '\n')
     data = root / 'docs' / 'support-matrix.json'
     if data.is_file():
         completed = subprocess.run(

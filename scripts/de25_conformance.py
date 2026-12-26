@@ -1596,6 +1596,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         time.sleep(key_gap)
                     detail.append("keys " + " ".join(step["keys"]))
                 elif "pad" in step:
+                    session_id = session_id or host.input_session()   # none yet when no step before typed or launched
                     ok = bool(session_id)
                     for button in step["pad"] if ok else []:
                         reply = host.press(button)

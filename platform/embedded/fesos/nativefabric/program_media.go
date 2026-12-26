@@ -142,6 +142,17 @@ func (p *programService) machineSaveKey(id fabricmodel.PackageIdentity) string {
 	return fmt.Sprintf("W_%s_%s", core, pkg)
 }
 
+func (p *programService) coreV2PersistSaveKey(coreID string, layout computer.DataLayout) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("fes.core|persist|v1|%s|%d|%d|%d", coreID, layout.Tag, layout.Major, layout.Minor)))
+	return fmt.Sprintf("W_%s_%x", p.sanitizeSaveID(coreID), sum[:8])
+}
+
+func (p *programService) coreV2MediaSaveKey(coreID string, unit uint8, baseSHA256 string) string {
+	core := p.sanitizeSaveID(coreID)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("fes.core|v1|%d|%s|%s", unit, coreID, baseSHA256)))
+	return fmt.Sprintf("M%d_%s_%x", unit, core, sum[:8])
+}
+
 func (p *programService) mediaSaveKey(id fabricmodel.PackageIdentity, unit uint8, baseSHA256 string) string {
 	core := p.sanitizeSaveID(id.CoreID)
 	sum := sha256.Sum256([]byte(fmt.Sprintf("v1|%d|%s|%s|%s", unit, id.CoreID, id.PackageID, baseSHA256)))
@@ -1085,25 +1096,57 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 			}
 			defer p.finishNetwork(&result)
 		}
-		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
+		p.viewMu.Lock()
+		mounted := p.mediaUnits[unit].mounted
+		p.viewMu.Unlock()
+		var frozen bool
+		if mounted && !p.skipPersistence && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			var saveErr error
+			if _, _, frozen, saveErr = saveMountedMediaLocked(ctx, p, v2, &view, unit, true, true, false); saveErr != nil {
+				return saveErr
+			}
+		}
+		baseSHA := sha256HexBytes(data)
+		payload := data
+		if !p.skipPersistence && p.store != nil && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			if info, infoErr := v2.MediaInfo(ctx, unit); infoErr == nil && uint32(info.Flags)&cg.FesCoreMediaFlagWritableMask != 0 {
+				saveKey := p.coreV2MediaSaveKey(view.Identity.CoreID, unit, baseSHA)
+				saved, found, loadErr := p.store.LoadSavedMedia(ctx, saveKey, packagestore.MaxSavedMediaBytes)
+				if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+					if frozen {
+						_ = v2.ResumeMedia(ctx, unit)
+					}
+					return loadErr
+				}
+				if found {
+					payload = saved
+				}
+			}
+		}
+		if err := v2.InsertMedia(ctx, unit, payload, time.Time{}); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				if frozen {
+					if rErr := v2.ResumeMedia(ctx, unit); rErr != nil {
+						return p.fail(errors.Join(err, rErr))
+					}
+				}
 				return err
 			}
 			return p.fail(err)
 		}
-		sumHex := sha256HexBytes(data)
+		sumHex := sha256HexBytes(payload)
 		p.viewMu.Lock()
 		p.mediaUnits[unit] = programMediaUnitState{
 			mounted:    true,
 			format:     format,
-			bytes:      len(data),
+			bytes:      len(payload),
 			sha256:     sumHex,
-			baseSHA256: sumHex,
+			baseSHA256: baseSHA,
 		}
 		if unit == 0 {
-			view.TapeSHA256, view.TapeBytes = sumHex, len(data)
+			view.TapeSHA256, view.TapeBytes = sumHex, len(payload)
 		} else if unit == 1 {
-			view.DiskSHA256, view.DiskBytes = sumHex, len(data)
+			view.DiskSHA256, view.DiskBytes = sumHex, len(payload)
 		}
 		p.view = view
 		p.viewMu.Unlock()
@@ -1286,8 +1329,23 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
+		p.viewMu.Lock()
+		mounted := p.mediaUnits[unit].mounted
+		p.viewMu.Unlock()
+		var frozen bool
+		if mounted && !p.skipPersistence && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			var saveErr error
+			if _, _, frozen, saveErr = saveMountedMediaLocked(ctx, p, v2, &view, unit, true, true, false); saveErr != nil {
+				return saveErr
+			}
+		}
 		if err := v2.EjectMedia(ctx, unit); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				if frozen {
+					if rErr := v2.ResumeMedia(ctx, unit); rErr != nil {
+						return p.fail(errors.Join(err, rErr))
+					}
+				}
 				return err
 			}
 			return p.fail(err)
@@ -1379,7 +1437,7 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 // SaveMedia captures dirty writable media for unit (if modified) and persists
 // it to packagestore when storage is active and writable.
 func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) (saved []byte, dirty bool, result error) {
-	if unit > 2 {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) {
 		return nil, false, computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -1389,6 +1447,22 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	defer p.operation.Unlock()
 	if !p.session(view, session) {
 		return nil, false, ErrProgramSession
+	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if p.skipPersistence {
+			return nil, false, block.ErrReadOnly
+		}
+		if err := p.pauseNetwork(ctx); err != nil {
+			return nil, false, err
+		}
+		defer p.finishNetwork(&result)
+		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		saved, dirty, _, err = saveMountedMediaLocked(bounded, p, v2, &view, unit, false, false, true)
+		return saved, dirty, err
+	}
+	if unit > 2 {
+		return nil, false, computer.ErrArgument
 	}
 	c := p.computer.Computer()
 	if c == nil {
@@ -1414,10 +1488,17 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	return saved, dirty, err
 }
 
+type writableMediaEndpoint interface {
+	CaptureWritableMedia(ctx context.Context, unit uint8) ([]byte, bool, error)
+	CaptureWritableMediaFrozen(ctx context.Context, unit uint8) ([]byte, bool, bool, error)
+	MarkMediaSaved(ctx context.Context, unit uint8) error
+	ResumeMedia(ctx context.Context, unit uint8) error
+}
+
 func saveMountedMediaLocked(
 	bounded context.Context,
 	p *programService,
-	c *computer.Computer,
+	c writableMediaEndpoint,
 	view *ProgramServiceStatus,
 	unit uint8,
 	ignoreUnsupported bool,
@@ -1497,6 +1578,9 @@ func saveMountedMediaLocked(
 		}
 	} else {
 		saveKey := p.mediaSaveKey(view.Identity, unit, unitState.baseSHA256)
+		if _, isCoreV2 := c.(*computer.CoreV2); isCoreV2 {
+			saveKey = p.coreV2MediaSaveKey(view.Identity.CoreID, unit, unitState.baseSHA256)
+		}
 		unlockStorage := p.lockSharedStorage()
 		saveErr = p.store.SaveMedia(bounded, saveKey, data)
 		if saveErr != nil {

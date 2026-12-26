@@ -55,13 +55,11 @@ out.
 
 The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
 SMS and SG-1000 retain development recipes but are outside the first-party
 catalog. Spectrum and Atari ST have sealed packages for independent installation.
-`config/cores.toml` currently pins the MiSTer ports `mister.template`,
-`mister.nes`, `mister.snes` and `mister.gba` for `de25-nano`. Runtime and
-FogCast also launch PSX discs on the DE25 MiSTer shell. No native family
-repository is pinned yet ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)).
+The MiSTer ports and their release scopes are listed in
+[What FES is today](what-fes-is-today.md#mister-ports).
 C64 remains registered and package-only. Its shared-pin retirement
 is complete on the recorded CUDA seal, package `1d599353eaef5502…` (build
 `6f865fddebe62184…`). The current 0.5.0 native-drive core is sealed as HIP
@@ -669,9 +667,9 @@ Native described cores remain the `fes.*` rows above. Two other core kinds
 now sit beside them:
 
 - **MiSTer ports.** [ADR 0011](adr/0011-mister-ports-as-forks.md) pins each
-  fork in `config/cores.toml`. Main currently pins Template, NES, SNES and
-  GBA for DE25-Nano. The porter procedure is [MiSTer ports](mister-ports.md).
-  Runtime and FogCast also launch PSX discs on the DE25 MiSTer shell.
+  fork in `config/cores.toml`. All are DE25-Nano cores
+  ([list](what-fes-is-today.md#mister-ports)). The porter procedure is
+  [MiSTer ports](mister-ports.md).
 - **Native family repositories.** [ADR 0013](adr/0013-native-cores-in-family-repositories.md)
   moves each family to `fes-system/fes-<family>`. The Spectrum's recipes,
   simulations and HDMI+PR persona now live in

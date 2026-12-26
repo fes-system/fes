@@ -44,7 +44,7 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 ASSIGNMENTS = (("ALLOW_SYNCH_CTRL_USAGE", "OFF", "record|crc_shift[*]"),
                ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "record|bit_index[*]"))
 MACHINE_FILES = ("cdi_490.sv", "cdi_core.sv", "cdi_memory.sv", "cdi_machine.sv", "cdi_mcd212.sv", "cdi_mcd212_control.sv",
-                 "cdi_mcd212_picture.sv", "cdi_slave.sv", "cdi_hc05i8_host.sv", "cdi_m48t08.sv",
+                 "cdi_mcd212_picture.sv", "cdi_slave.sv", "cdi_pointer.sv", "cdi_hc05i8_host.sv", "cdi_m48t08.sv",
                  "cdi_drive.sv", "cdi_mcd221.sv", "cdi_adpcm.sv",
                  "cdi_fmv_memory.sv", "cdi_fmv_board.sv", "cdi_fmv_regs.sv", "cdi_fmv_wordq.sv", "cdi_fmv_video.sv",
                  "cdi_fmv_demux.sv", "cdi_fmv_ctrl.sv", "cdi_fmv_fifo.sv", "cdi_fmv_parse.sv", "cdi_fmv_recon.sv",

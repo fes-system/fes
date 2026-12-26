@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
-- **Links:** [Forward plan: v1 legal blockers](../plans/forward-plan.md#v1-finish-and-ship-de10-nano-four-families), [v1 firmware licensing](../plans/v1-firmware-licensing.md), DeanoC/fes#387, DeanoC/fes#1381, DeanoC/fes#1799, DeanoC/fes#1808
+- **Links:** [Forward plan: v1 legal blockers](../plans/forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option), [v1 firmware licensing](../plans/v1-firmware-licensing.md), DeanoC/fes#387, DeanoC/fes#1381, DeanoC/fes#1799, DeanoC/fes#1808
 
 ## Context
 

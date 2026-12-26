@@ -29,6 +29,7 @@ module fes_core_mailbox #(
     parameter [15:0] VIDEO_ROTATION = 16'd0,
     parameter [31:0] VIDEO_REFRESH_MHZ = 32'd60000,
     parameter [15:0] KEYBOARD_MODE = 16'd3,
+    parameter bit    AUX_KEYBOARD_EVENTS = 0,
     parameter [7:0]  ROM_LOAD_UNIT_MASK = 8'h00,
     parameter [7:0]  REMOVABLE_UNIT_MASK = 8'h00,
     parameter [7:0]  WRITABLE_UNIT_MASK = 8'h00,
@@ -45,13 +46,22 @@ module fes_core_mailbox #(
     output wire [31:0]  gpi,
     output reg          exec_reset,
     output reg  [63:0]  gamepad_buttons,
+    output reg  [255:0] gamepad_analog,
     output reg  [63:0]  keypad_state,
     output reg  [143:0] keyboard_rows,
+    output wire         keyboard_event_valid,
+    output wire [7:0]   keyboard_event_usage,
+    output wire         keyboard_event_pressed,
     output wire         pointer_valid,
     output wire         pointer_port,
     output wire [3:0]   pointer_buttons,
     output wire signed [15:0] pointer_dx,
     output wire signed [15:0] pointer_dy,
+    output wire         pointer_abs_valid,
+    output wire         pointer_abs_port,
+    output wire [15:0]  pointer_abs_x,
+    output wire [15:0]  pointer_abs_y,
+    output wire [3:0]   pointer_abs_buttons,
     input  wire         video_ready,
     input  wire         video_interlaced,
     output wire [MEDIA_AW-1:0] media_write_addr,
@@ -235,14 +245,35 @@ module fes_core_mailbox #(
         end
     end
 
+    reg [15:0] p_abs_x [0:1];
+    reg [15:0] p_abs_y [0:1];
+
     wire pointer_ok = request && ENABLE_POINTER &&
                       opcode == 7'(`FES_CORE_OPCODE_POINTER_RELATIVE) &&
                       index[7:6] == 2'd0 && index[5:4] < 2'd2;
-    assign pointer_valid   = !reset && pointer_ok;
+    assign pointer_valid   = !reset && !aux_request && pointer_ok;
     assign pointer_port    = index[4];
     assign pointer_buttons = index[3:0];
     assign pointer_dx      = {{8{argument[7]}}, argument[7:0]};
     assign pointer_dy      = {{8{argument[15]}}, argument[15:8]};
+
+    wire pointer_abs_commit = request && ENABLE_POINTER &&
+                              opcode == 7'(`FES_CORE_OPCODE_POINTER_ABSOLUTE) &&
+                              index < 8'(`FES_CORE_POINTER_PORT_COUNT * `FES_CORE_POINTER_ABS_STRIDE) &&
+                              index[1:0] == 2'(`FES_CORE_POINTER_ABS_COMMIT_FIELD) &&
+                              (argument & ~16'(`FES_CORE_POINTER_BUTTON_MASK)) == 16'd0;
+    assign pointer_abs_valid   = !reset && !aux_request && pointer_abs_commit;
+    assign pointer_abs_port    = index[2];
+    assign pointer_abs_x       = p_abs_x[index[2]];
+    assign pointer_abs_y       = p_abs_y[index[2]];
+    assign pointer_abs_buttons = argument[3:0];
+
+    wire kbd_event_ok = request && ENABLE_KEYBOARD && KEYBOARD_MODE[1] && !AUX_KEYBOARD_EVENTS &&
+                        opcode == 7'(`FES_CORE_OPCODE_KEYBOARD_EVENT) &&
+                        index >= 8'd4 && index <= 8'he7 && argument <= 16'd1;
+    assign keyboard_event_valid   = !reset && !aux_request && kbd_event_ok;
+    assign keyboard_event_usage   = index;
+    assign keyboard_event_pressed = argument[0];
 
     wire data_op = request && (ENABLE_ROM_LOAD || ENABLE_REMOVABLE) &&
                    opcode == 7'(`FES_CORE_OPCODE_MEDIA_DATA) &&
@@ -297,6 +328,11 @@ module fes_core_mailbox #(
         (ENABLE_OVERLAY    && opcode >= 7'(`FES_CORE_OPCODE_OVERLAY_INFO) && opcode <= 7'(`FES_CORE_OPCODE_OVERLAY_SUBMIT)) ||
         (ENABLE_BLITTER    && opcode == 7'(`FES_CORE_OPCODE_BLIT_CONTROL)) ||
         (ENABLE_HOST_AUDIO && opcode == 7'(`FES_CORE_OPCODE_HOST_AUDIO)) ||
+        (ENABLE_KEYBOARD   && AUX_KEYBOARD_EVENTS && KEYBOARD_MODE[1] &&
+            ((opcode == 7'(`FES_CORE_OPCODE_KEYBOARD_EVENT) && index >= 8'd4 && index <= 8'he7 && argument <= 16'd1) ||
+             (opcode == 7'(`FES_CORE_OPCODE_KEYBOARD_STATUS) && index == 8'd0 && argument == 16'd0))) ||
+        (ENABLE_REMOVABLE  && (WRITABLE_UNIT_MASK != 8'h00) &&
+            opcode >= 7'(`FES_CORE_OPCODE_MEDIA_SNAPSHOT_INFO) && opcode <= 7'(`FES_CORE_OPCODE_MEDIA_SNAPSHOT_DATA)) ||
         (ENABLE_BLOCK      && opcode >= 7'(`FES_CORE_OPCODE_BLOCK_INFO) && opcode <= 7'(`FES_CORE_OPCODE_BLOCK_DIRTY)) ||
         (ENABLE_PERSIST    && opcode >= 7'(`FES_CORE_OPCODE_PERSIST_INFO) && opcode <= 7'(`FES_CORE_OPCODE_PERSIST_WRITE)) ||
         (ENABLE_WALL_CLOCK && opcode == 7'(`FES_CORE_OPCODE_WALL_CLOCK));
@@ -328,8 +364,13 @@ module fes_core_mailbox #(
             response_data       <= 16'd0;
             exec_reset          <= 1'b1;
             gamepad_buttons     <= 64'd0;
+            gamepad_analog      <= 256'd0;
             keypad_state        <= 64'd0;
             keyboard_rows       <= 144'd0;
+            p_abs_x[0]          <= 16'd0;
+            p_abs_x[1]          <= 16'd0;
+            p_abs_y[0]          <= 16'd0;
+            p_abs_y[1]          <= 16'd0;
             aux_request         <= 1'b0;
             aux_opcode          <= 7'd0;
             aux_index           <= 8'd0;
@@ -371,8 +412,13 @@ module fes_core_mailbox #(
                                 if (argument == 16'd0) begin
                                     exec_reset      <= 1'b1;
                                     gamepad_buttons <= 64'd0;
+                                    gamepad_analog  <= 256'd0;
                                     keypad_state    <= 64'd0;
                                     keyboard_rows   <= 144'd0;
+                                    p_abs_x[0]      <= 16'd0;
+                                    p_abs_x[1]      <= 16'd0;
+                                    p_abs_y[0]      <= 16'd0;
+                                    p_abs_y[1]      <= 16'd0;
                                     for (j = 0; j < 8; j = j + 1)
                                         clear_unit_transfer(j[2:0]);
                                 end else begin
@@ -405,6 +451,14 @@ module fes_core_mailbox #(
                                 accept(16'd0);
                             end
                         end
+                        7'(`FES_CORE_OPCODE_GAMEPAD_ANALOG): begin
+                            if (!ENABLE_GAMEPAD) reject(E_OPCODE);
+                            else if (index >= 8'(`FES_CORE_GAMEPAD_PORT_COUNT * `FES_CORE_GAMEPAD_AXIS_COUNT)) reject(E_INDEX);
+                            else begin
+                                gamepad_analog[index[3:0]*16 +: 16] <= argument;
+                                accept(16'd0);
+                            end
+                        end
                         7'(`FES_CORE_OPCODE_KEYPAD_STATE): begin
                             if (!ENABLE_KEYPAD) reject(E_OPCODE);
                             else if (index >= 8'(`FES_CORE_KEYPAD_PORT_COUNT)) reject(E_INDEX);
@@ -414,7 +468,7 @@ module fes_core_mailbox #(
                             end
                         end
                         7'(`FES_CORE_OPCODE_KEYBOARD_HID): begin
-                            if (!ENABLE_KEYBOARD) reject(E_OPCODE);
+                            if (!ENABLE_KEYBOARD || !KEYBOARD_MODE[0]) reject(E_OPCODE);
                             else if (index > 8'd8) reject(E_INDEX);
                             else if ((index == 8'd0 && (argument & 16'(`FES_CORE_KEYBOARD_RESERVED_ROW0_MASK)) != 16'd0) ||
                                      (index == 8'd8 && (argument & ~16'(`FES_CORE_KEYBOARD_MODIFIER_MASK)) != 16'd0))
@@ -425,7 +479,7 @@ module fes_core_mailbox #(
                             end
                         end
                         7'(`FES_CORE_OPCODE_KEYBOARD_EVENT): begin
-                            if (!ENABLE_KEYBOARD) reject(E_OPCODE);
+                            if (!ENABLE_KEYBOARD || !KEYBOARD_MODE[1]) reject(E_OPCODE);
                             else if (index < 8'd4 || index > 8'he7) reject(E_INDEX);
                             else if (argument > 16'd1) reject(E_ARGUMENT);
                             else accept(16'(`FES_CORE_KEYBOARD_STATUS_ACCEPTED_MASK));
@@ -441,6 +495,21 @@ module fes_core_mailbox #(
                             if (!ENABLE_POINTER) reject(E_OPCODE);
                             else if (index[7:6] != 2'd0 || index[5:4] >= 2'd2) reject(E_INDEX);
                             else accept(16'd0);
+                        end
+                        7'(`FES_CORE_OPCODE_POINTER_ABSOLUTE): begin
+                            if (!ENABLE_POINTER) reject(E_OPCODE);
+                            else if (index >= 8'(`FES_CORE_POINTER_PORT_COUNT * `FES_CORE_POINTER_ABS_STRIDE)) reject(E_INDEX);
+                            else begin
+                                case (index[1:0])
+                                    2'd0: begin p_abs_x[index[2]] <= argument; accept(16'd0); end
+                                    2'd1: begin p_abs_y[index[2]] <= argument; accept(16'd0); end
+                                    2'd2: begin
+                                        if ((argument & ~16'(`FES_CORE_POINTER_BUTTON_MASK)) != 16'd0) reject(E_ARGUMENT);
+                                        else accept(16'd0);
+                                    end
+                                    default: reject(E_INDEX);
+                                endcase
+                            end
                         end
                         7'(`FES_CORE_OPCODE_MEDIA_INFO): begin
                             if (!ENABLE_ROM_LOAD && !ENABLE_REMOVABLE) reject(E_OPCODE);
