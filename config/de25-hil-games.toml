@@ -35,6 +35,14 @@ system = "psx"
 files = [{ from = "PSX/Point Blank (USA).chd", to = "Point Blank (USA).chd" }]
 firmware = { psx_bios = "PSX/PSX - SCPH7001.BIN" }
 
+# The cartridge starts its title with sound by itself. The boot ROMs are a
+# folder as MiSTer names them: boot.rom for NTSC, boot1.rom for PAL.
+[cores."mister.n64"]
+system = "n64"
+files = [{ from = "Nintendo 64/Super Mario 64 (U) [!].z64", to = "Super Mario 64 (U) [!].z64" }]
+firmware = { n64_boot = "N64" }
+needs = ["N64/boot.rom"]
+
 [cores."mister.megadrive"]
 files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md", unzip = true }]
 
