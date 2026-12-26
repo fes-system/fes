@@ -151,7 +151,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
-| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 19 directed tests of the data cache in `cache.S` |
+| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 20 directed tests of the data cache in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
 makes new random tests; about 100,000 have been run without a difference.
@@ -163,11 +163,16 @@ frame that the manual does not describe, or nothing at all.
 
 ## Size
 
-Built alone for the DE25, with its test shell, it takes 6,201 ALMs, an eighth of the chip,
-and two block RAMs for the cache. 289 of the ALMs came with bus fault recovery; without
-them it took 5,746 in a whole A1200. Its longest path is 13.7 ns. The path from read data
-through the ALU to the next instruction has only half a CPU clock and takes 11.7 ns, so
-the CPU clock can reach about 42 MHz.
+Each built alone for the DE25, with its test shell:
+
+| | 68EC020 | 68EC030 |
+| --- | --- | --- |
+| ALMs, of 46,800 | 6,251 | 7,061 |
+| Block RAMs, for the instruction cache | 2 | 2 |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.2 ns |
+| Highest CPU clock from that | about 44 MHz | about 41 MHz |
+
+The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
 
 ## Changing it without changing its clocks
 

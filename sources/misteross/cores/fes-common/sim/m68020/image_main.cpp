@@ -139,6 +139,7 @@ int main(int argc, char** argv) {
         if (!d.as_n && prev_as) low = 0;
         if (!d.as_n && p) low++;
         if (d.as_n && !d.cbreq_n) fail("CBREQ without AS");
+        if (cacr && !d.cbreq_n && !(cacr & (d.fc & 2 ? 0x10 : 0x1000))) fail("CBREQ although CACR has bursts off");
         if (synced && !d.as_n) {
             if (taken && n_edge) {                            // it has taken this long word
                 if (!more) fail("a burst that nobody offered");
