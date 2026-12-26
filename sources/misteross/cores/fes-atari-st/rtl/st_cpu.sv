@@ -3,7 +3,8 @@
 // The fractional clock enables keep all logic in the system clock domain.
 module st_cpu #(
     parameter integer SYSTEM_CLOCK_HZ = 52224000,
-    parameter integer CPU_CLOCK_HZ = 8000000
+    parameter integer CPU_CLOCK_HZ = 8000000,
+    parameter integer CPU_STEP_RAM = 0
 ) (
     input  wire         clk,
     input  wire         reset,
@@ -71,7 +72,7 @@ module st_cpu #(
     wire reset_instruction, double_fault;
     // The enables are three clocks apart or more (see the check below), which
     // leaves the two idle clocks that ADDR_REG needs.
-    m68000 #(.ADDR_REG(1)) cpu (
+    m68000 #(.ADDR_REG(1), .STEP_RAM(CPU_STEP_RAM)) cpu (
         .clk(clk),
         .rst(reset),
         .clk_en_p(phi1_enable),
