@@ -888,11 +888,11 @@ video result or hardware-support claim.
 
 ## FES ZX Spectrum
 
-`cores/fes-spectrum` builds one described core, `fes.spectrum` 1.0.0, on the
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) (`cores/fes-spectrum`, moved out of fes) builds one described core, `fes.spectrum` 1.0.0, on the
 `fes.computer` 1.1 mailbox. It is the 48K, the 128K/+2, the +2A/+3 with its
 uPD765A disk drive and the Pentagon 128 with a Beta 128 TR-DOS drive, and loads
 tapes in turbo, about three times faster. `fes_machine_model` holds the model
-setting while the machine is in reset; [its README](../../cores/fes-spectrum/README.md) lists each model's
+setting while the machine is in reset; [its README](https://github.com/fes-system/fes-spectrum/blob/main/cores/fes-spectrum/README.md) lists each model's
 memory map, timing and firmware. The machine runs `fes_z80_nmos` on clock
 enables from `spectrum_ula.sv`, which owns the model's T-state rate, frame
 interrupt, contention, screen fetch, floating bus and rendering. Contention

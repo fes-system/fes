@@ -868,7 +868,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		return device.Framebuffer(), "tenfoot"
 	})
 	platform = capturePlatform{inner: platform, capture: frameCapture, fb: device.Framebuffer}
-	startProgramLocalShell(app, shellDeps, uartIRQ)
+	localVFS := startProgramLocalShell(app, shellDeps, uartIRQ)
+	if srv := activeContentPage.Load(); srv != nil {
+		srv.SetMaintenance(buildProgramContentMaintenance(shellDeps, localVFS))
+	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHomeRoom, len(startup.Entries))
 	stopPrefsCheckpoint := func() {}
 	if store != nil && store.Shared() && startup.Preferences != nil {

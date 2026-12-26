@@ -69,6 +69,7 @@ type Storage interface {
 // Config configures a TamaGo LAN content page server.
 type Config struct {
 	Storage      Storage
+	Maintenance  *Maintenance
 	Now          func() time.Time
 	FailureDelay time.Duration // Override wrong-PIN delay in tests; <=0 uses default 1s.
 }
@@ -85,9 +86,11 @@ type Server struct {
 	failures int
 	sessions map[string]time.Time
 	httpSrv  *network.HTTPServer
+	maint    *Maintenance
 
 	tries     sync.Mutex
 	publishMu sync.Mutex
+	maintMu   sync.Mutex
 
 	scanMu                sync.Mutex
 	scannedOnce           bool
@@ -131,6 +134,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 		pin:          pin,
 		sessions:     make(map[string]time.Time),
 		folders:      make(map[string]string),
+		maint:        cloneMaintenance(cfg.Maintenance),
 		scanCtx:      scanCtx,
 		scanCancel:   scanCancel,
 	}, nil
@@ -246,6 +250,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/upload", s.authorized(s.upload))
 	mux.HandleFunc("DELETE /api/games/{id}", s.authorized(s.deleteGame))
 	mux.HandleFunc("POST /api/cleanup", s.authorized(s.cleanup))
+	mux.HandleFunc("GET /api/maintenance/screenshot", s.authorized(s.maintenanceScreenshot))
+	mux.HandleFunc("GET /api/maintenance/dmesg", s.authorized(s.maintenanceDmesg))
+	mux.HandleFunc("GET /api/maintenance/backup", s.authorized(s.maintenanceBackup))
+	mux.HandleFunc("POST /api/maintenance/restore", s.authorized(s.maintenanceRestore))
 	return noStore(mux)
 }
 
@@ -413,10 +421,11 @@ type stateGame struct {
 }
 
 type statePayload struct {
-	Storage  hostclient.LibraryStorage `json:"storage"`
-	Systems  []stateSystem             `json:"systems"`
-	Games    []stateGame               `json:"games"`
-	Scanning bool                      `json:"scanning"`
+	Storage     hostclient.LibraryStorage `json:"storage"`
+	Systems     []stateSystem             `json:"systems"`
+	Games       []stateGame               `json:"games"`
+	Scanning    bool                      `json:"scanning"`
+	Maintenance *maintenanceCaps          `json:"maintenance,omitempty"`
 }
 
 func (s *Server) refreshOnce(ctx context.Context, refreshBackend bool) error {
@@ -474,10 +483,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 
 	specs := nativefabric.FESData3Systems()
 	out := statePayload{
-		Storage:  storage,
-		Systems:  make([]stateSystem, 0, len(specs)),
-		Games:    make([]stateGame, 0, len(gamesSnap)),
-		Scanning: scanning,
+		Storage:     storage,
+		Systems:     make([]stateSystem, 0, len(specs)),
+		Games:       make([]stateGame, 0, len(gamesSnap)),
+		Scanning:    scanning,
+		Maintenance: s.maintenanceCaps(),
 	}
 	for _, spec := range specs {
 		out.Systems = append(out.Systems, stateSystem{

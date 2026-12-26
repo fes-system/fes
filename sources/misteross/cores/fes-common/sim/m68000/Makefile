@@ -25,6 +25,7 @@ test: lint sst corner pins prog
 lint:
 	$(VERILATOR) --lint-only $(VFLAGS) $(SRCS)
 	$(VERILATOR) --lint-only $(VFLAGS) -GADDR_REG=1 $(SRCS)
+	$(VERILATOR) --lint-only $(VFLAGS) -GSTEP_RAM=1 $(SRCS)
 
 $(BUILD)/steps.h: $(RTL)/m68000_pkg.sv
 	@mkdir -p $(BUILD)
@@ -56,15 +57,18 @@ PINFLAGS := -O3 --x-assign unique --x-initial unique $(VFLAGS) -CFLAGS "-O2 -std
 # The models in *-ar have ADDR_REG = 1 and at least two clks between enables.
 ARFLAGS := -GADDR_REG=1 -CFLAGS -DMIN_GAP=2
 $(BUILD)/pins-ar/Vm68000 $(BUILD)/prog-ar/Vm68000: PINFLAGS += $(ARFLAGS)
+# The model in *-sr has STEP_RAM = 1.
+$(BUILD)/pins-sr/Vm68000: PINFLAGS += -GSTEP_RAM=1 -CFLAGS -DSTEP_RAM
 
-$(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000: $(SRCS) pins_main.cpp rig.h opcodes.h
+$(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000 $(BUILD)/pins-sr/Vm68000: $(SRCS) pins_main.cpp rig.h opcodes.h
 	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j $(JOBS) $(PINFLAGS) --Mdir $(@D) $(SRCS) $(abspath pins_main.cpp) \
 		> $(@D).log || { tail -40 $(@D).log; exit 1; }
 
-pins: $(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000
+pins: $(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000 $(BUILD)/pins-sr/Vm68000
 	@printf '%s\n' '-g 0' '-g 1' '-g -5' '-o 0/3' '-o 1/3' '-o 2/3' | xargs -P $(JOBS) -L 1 $<
 	@printf '%s\n' '-g 0' '-g 1' '-g -5' '-o 0/3' '-o 1/3' '-o 2/3' | xargs -P $(JOBS) -L 1 $(word 2,$^)
+	@printf '%s\n' '-g 0' '-g 1' '-g -5' | xargs -P $(JOBS) -L 1 $(word 3,$^)
 
 $(BUILD)/prog/Vm68000 $(BUILD)/prog-ar/Vm68000: $(SRCS) prog_main.cpp rig.h prog/torture.c
 	@mkdir -p $(BUILD)

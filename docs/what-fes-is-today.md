@@ -99,9 +99,8 @@ DE25 `mister.nes` pin is a separate cell.
 ### Native cores
 
 Native machines still live mostly in this tree under
-`sources/misteross/cores/`. Spectrum already reads recipes from its
-in-tree family file
-`sources/misteross/cores/fes-spectrum/fes/core.toml`.
+`sources/misteross/cores/`. The Spectrum has moved to its family
+repository [fes-spectrum](https://github.com/fes-system/fes-spectrum).
 [ADR 0013](adr/0013-native-cores-in-family-repositories.md) moves each
 family to `fes-system/fes-<family>`. No native family repository is
 pinned in `config/cores.toml` yet. After the split,

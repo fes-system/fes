@@ -375,7 +375,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		programmed_key, two_sources ? "rom_links" : "rom_link", "initial_media"};
 	const char* with_root[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", programmed_key, two_sources ? "rom_links" : "rom_link",
-		"initial_media", "game_id", "ata_disk", "floppies"};
+		"initial_media", "game_id", "ata_disk", "floppies", "cd_image"};
 	const char* with_cart[] = {"protocol", "operation", "package_path", "package_id",
 		parts ? "parts" : slots ? "expansions" : "expansion_path",
 		"payload_path", "composition", "programmed_path",
@@ -383,19 +383,24 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 	const char* const* fields = plain;
 	unsigned count = 7;
 	// Only an uploaded ROM leaves room for the disks of a library game.
-	if (library) { fields = with_root; count = upload ? 11 : 9; }
+	if (library) { fields = with_root; count = upload ? 12 : 9; }
 	if (composed) { fields = with_cart; count = 10; }
 	if (!HasOnly(root, fields, count, &error)) return error;
 	const auto* disk = Find(root, "ata_disk");
 	const auto* floppies = Find(root, "floppies");
-	if ((disk || floppies) && Find(root, "initial_media"))
-		return Invalid("a firmware load cannot combine initial_media with ata_disk or floppies");
+	const auto* cd = Find(root, "cd_image");
+	if ((disk || floppies || cd) && Find(root, "initial_media"))
+		return Invalid("a firmware load cannot combine initial_media with ata_disk, floppies or cd_image");
 	if (disk) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
 	}
 	if (floppies) {
 		error = ParseLibraryFloppies(root, *floppies, parsed);
+		if (!error.ok()) return error;
+	}
+	if (cd) {
+		error = ParseLibraryCdImage(*cd, parsed);
 		if (!error.ok()) return error;
 	}
 	if (const auto* initial = Find(root, "initial_media")) {

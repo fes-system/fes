@@ -25,7 +25,6 @@ version = 1
 "fes.sg1000" = ["cores/fes-sg1000"]
 "fes.apple2" = ["cores/fes-apple2"]
 "fes.c64" = ["cores/fes-c64"]
-"fes.spectrum" = ["cores/fes-spectrum"]
 "fes.riscv" = ["cores/fes-riscv"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]
@@ -38,7 +37,6 @@ version = 1
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
 "fes.zx81" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
-"fes.spectrum" = ["boards/de25nano/spectrum"]
 "fes.atari-st" = ["boards/de25nano/atari-st"]
 "fes.c64" = ["boards/de25nano/c64"]
 "fes.pcxt-dos" = ["boards/de25nano/pcxt"]
