@@ -398,7 +398,25 @@ def native_options(root):
     return paths
 
 
-def nightly_spec(spec_path, cells, extra_rows=()):
+def family_options(scratch, registry=cores.REGISTRY):
+    """Declarations of the pinned native families, copied from each repository at its pin into scratch.
+
+    The family's cores share the file in cores/fes-<family>, as an in-tree family's do.
+    """
+    import native_core
+    paths = {}
+    for native in cores.natives(registry):
+        work = Path(scratch) / native.family
+        family = cores.check_native(native, work)
+        name = f"cores/fes-{native.family}/fes/options.json"
+        if name in family["files"]:
+            path = Path(scratch) / (native.family + "-options.json")
+            path.write_bytes(native_core.blob(work, native.commit, name))
+            paths.update(dict.fromkeys(family["cores"], path))
+    return paths
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
     """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
@@ -406,7 +424,7 @@ def nightly_spec(spec_path, cells, extra_rows=()):
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
-    options = native_options(ROOT)
+    options = {**native_options(ROOT), **(pinned_options or {})}
     official = spec.get("cores", [])
     for row in official:
         for field in ("icon", "options_file"):
@@ -449,13 +467,14 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     live_index = read_live(live, root_pubkey, publisher_bin)
     check_drops(live_index, drop)
     cells = {(p, c): cell for (p, c), cell in qualified_cells(store).items() if f"cores/{p}/{c}" not in drop}
-    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
-    keep_live(live_index, live, history)
-    drop_kept(history, drop)
-    spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
-    spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
+        # The spec names files in tmp until the publisher has read them.
+        spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), family_options(tmp))
+        keep_live(live_index, live, history)
+        drop_kept(history, drop)
+        spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
+        spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
         spec_file = Path(tmp) / "nightly-spec.json"
         spec_file.write_text(json.dumps(spec, indent=2) + "\n")
         # The publisher makes output a link to a fresh generation directory.
