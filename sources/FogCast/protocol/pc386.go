@@ -81,6 +81,12 @@ func DeclaresAtaDisk(descriptor corepackage.Descriptor) bool {
 		declaresRequired(descriptor, AtaDiskInterface())
 }
 
+// DeclaresLaunchDisks reports a package whose hard disk, floppies or CD the kit
+// stages before the core starts.
+func DeclaresLaunchDisks(descriptor corepackage.Descriptor) bool {
+	return DeclaresAtaDisk(descriptor) || DeclaresAtapiCd(descriptor)
+}
+
 // DeclaresDe25AtaPaged reports a DE25 pc386 descriptor whose ATA disk is
 // served on demand over the 8 KiB shared window region (up to 2 GiB).
 func DeclaresDe25AtaPaged(descriptor corepackage.Descriptor) bool {

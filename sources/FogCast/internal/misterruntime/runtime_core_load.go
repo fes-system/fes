@@ -321,8 +321,8 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	pcxt := protocol.DeclaresPcxtMachine(staged.Descriptor)
 	model := protocol.DeclaresMachineModel(staged.Descriptor)
 	perGame := pc386 || pcxt || model
-	disksOnly := machine != nil && (machine.Disk != nil || len(machine.Floppies) != 0) && protocol.DeclaresAtaDisk(staged.Descriptor) &&
-		!perGame && machine.CD == nil && staged.InitialMedia == nil
+	disksOnly := machine != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil) &&
+		protocol.DeclaresLaunchDisks(staged.Descriptor) && !perGame && staged.InitialMedia == nil
 	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
@@ -516,8 +516,8 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if machine != nil {
 			gameID = machine.GameID
 		}
-		if disk != nil || len(floppies) != 0 {
-			response, callErr = r.control.(protocol2FirmwareDisksControl).LoadFirmwareDisksCore(operationOwner, staged.Directory, staged.PackageID, dataRoot, staged.FirmwarePath, *staged.ROMLink, gameID, disk, floppies)
+		if disk != nil || len(floppies) != 0 || cd != nil {
+			response, callErr = r.control.(protocol2FirmwareDisksControl).LoadFirmwareDisksCore(operationOwner, staged.Directory, staged.PackageID, dataRoot, staged.FirmwarePath, *staged.ROMLink, gameID, disk, floppies, cd)
 		} else {
 			response, callErr = r.control.(protocol2FirmwareControl).LoadFirmwareCore(operationOwner, staged.Directory, staged.PackageID, dataRoot, staged.FirmwarePath, *staged.ROMLink, nil, gameID)
 		}
