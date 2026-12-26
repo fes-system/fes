@@ -561,8 +561,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `endif
     logic [63:0] load_magnitude;
     always_comb begin
+        // Without a memory operand only a transcendental uses the shifter, so
+        // the choice need not wait for the instruction's decode.
         if (trig_y_load) load_magnitude = argi_reg[63:0];
-        else if (action == TRIG && !memory) load_magnitude = arg0[63:0];
+        else if (!memory) load_magnitude = arg0[63:0];
         else case (format)
             INT16: load_magnitude = {48'd0,mem_rdata[15] ? negated_raw64[15:0] : mem_rdata[15:0]};
             INT32: load_magnitude = {32'd0,mem_rdata[31] ? negated_raw64[31:0] : mem_rdata};
@@ -1338,8 +1340,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                        real_operand && exponent_real == 0 && fraction_real == 0;
     wire first_normal = valid[src0] && is_normal(arg0);
     wire first_zero = valid[src0] && is_zero(arg0);
-    wire second_normal = memory ? memory_normal : valid[srci] && is_normal(argi);
-    wire second_zero = memory ? memory_zero : test_zero || (valid[srci] && is_zero(argi));
+    // A register operand is classified from the register itself, without
+    // waiting for the converted memory operand.
+    wire second_normal = memory ? memory_normal : !test_zero && valid[srci] && is_normal(argi_reg);
+    wire second_zero = memory ? memory_zero : test_zero || (valid[srci] && is_zero(argi_reg));
     logic arithmetic_safe;
     always_comb case (operation)
         OP_ADD, OP_SUB, OP_MUL, OP_CMP, OP_UCMP:
@@ -1530,35 +1534,40 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire registers_live = !(reset || (register_issue && action == INIT));
     wire issue_write = registers_live && issue && !dispatch_unmasked;
     wire trig_result = registers_live && result_valid && trig_active;
-    wire trig_constant = issue_write && action == TRIG && !trig_calculate && (!trig_range || trig_underflow);
+    wire constant_form = action == TRIG && !trig_calculate && (!trig_range || trig_underflow);
+    wire trig_constant = issue_write && constant_form;
     wire write_result = trig_result || (registers_live && result_valid && commit_forward);
     wire [2:0] result_reg = !trig_active ? returned : trig_pop ? srci : src0;
     wire load_write = issue_write && (action == LOAD || action == IMAGE_LOAD);
     wire write_pushed = (trig_result && trig_push) || load_write || (trig_constant && trig_wants_push);
     // A load copies ST(i) or converts its memory operand, either of which
     // is argi; a NaN pushed back quiet is ST(0) with its quiet bit set.
-    wire [79:0] pushed_value = load_write ? (load_fault ? INDEFINITE : load_one ? loaded_constant :
-                                             load_zero ? 80'd0 : argi) :
-                               trig_constant ? (trig_fault ? INDEFINITE :
-                                                unary_nan || extract_zero || extract_inf ? arg0 | {17'd0,unary_nan,62'd0} : ONE) :
-                               trig_cosine ? trig_second : ONE;
-    wire write_first = issue_write && (fill_first ||
-                                       (trig_constant && ((trig_fault && !pop_step) || modrm == 8'hff || special_write)));
+    // Whether the instruction issues comes last, so it only enables a write.
+    // What is written, and where, follows from the instruction alone.
+    wire [79:0] pushed_value = trig_active ? (trig_cosine ? trig_second : ONE) :
+                               action == TRIG ? (trig_fault ? INDEFINITE :
+                                                 unary_nan || extract_zero || extract_inf ? arg0 | {17'd0,unary_nan,62'd0} : ONE) :
+                               load_fault ? INDEFINITE : load_one ? loaded_constant : load_zero ? 80'd0 : argi;
+    wire choose_first = !trig_active &&
+                        (fill_first || (constant_form && ((trig_fault && !pop_step) || modrm == 8'hff || special_write)));
+    wire choose_second = !trig_active && fill_second;
+    wire choose_pushed = action == LOAD || action == IMAGE_LOAD || (constant_form && trig_wants_push);
+    wire write_first = issue_write && choose_first;
     wire [79:0] first_value = fill_first ? (action == SIGN_CHANGE && valid[src0] ?
                                             {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]} : INDEFINITE) :
                               trig_fault ? INDEFINITE :
                               special_write ? special_value : ONE;
-    wire write_second = issue_write && fill_second;
+    wire write_second = issue_write && choose_second;
     wire [79:0] second_value = (action == STORE_REGISTER && valid[src0]) || below_range ? arg0 :
                                trig_answer ? answer_value : INDEFINITE;
     wire pushed_on_a = !write_result && write_pushed && (write_first || write_second);
     wire first_on_a  = !write_result && !write_pushed && write_first && write_second;
     wire we_a = write_result || pushed_on_a || first_on_a;
-    wire [2:0] waddr_a = write_result ? result_reg : pushed_on_a ? push_reg : src0;
-    wire [79:0] wdata_a = write_result ? result.value : pushed_on_a ? pushed_value : first_value;
+    wire [2:0] waddr_a = write_result ? result_reg : choose_pushed ? push_reg : src0;
+    wire [79:0] wdata_a = write_result ? result.value : choose_pushed ? pushed_value : first_value;
     wire we_b = write_second || (write_first && !first_on_a) || (write_pushed && !pushed_on_a);
-    wire [2:0] waddr_b = write_second ? srci : (write_first && !first_on_a) ? src0 : push_reg;
-    wire [79:0] wdata_b = write_second ? second_value : (write_first && !first_on_a) ? first_value : pushed_value;
+    wire [2:0] waddr_b = choose_second ? srci : choose_first ? src0 : push_reg;
+    wire [79:0] wdata_b = choose_second ? second_value : choose_first ? first_value : pushed_value;
     always_ff @(posedge clk) begin
         if (we_a) bank_a[waddr_a] <= wdata_a;
         if (we_b) bank_b[waddr_b] <= wdata_b;
@@ -1580,6 +1589,14 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (!reset)
         assert (3'(write_result) + 3'(write_pushed) + 3'(write_first) + 3'(write_second) <= 3'd2);
+    // The early choice of what to write is the one the writes themselves make.
+    always_ff @(posedge clk) if (!reset) begin
+        if (we_a && !write_result) assert (choose_pushed == pushed_on_a);
+        if (we_b) assert (choose_second == write_second &&
+                          (choose_second || choose_first == (write_first && !first_on_a)));
+        if (load_write) assert (pushed_value == (load_fault ? INDEFINITE : load_one ? loaded_constant :
+                                                 load_zero ? 80'd0 : argi));
+    end
 `endif
 
     always_ff @(posedge clk) begin
