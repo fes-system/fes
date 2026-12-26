@@ -134,11 +134,15 @@ func AdmitAtaDiskSizeFor(size, maxBytes int64) bool {
 }
 
 // AdmitHardDiskImportSize reports a raw image length any FogCast hard-disk
-// target admits (1 MiB to 2 GiB in whole 512-byte sectors). Launch admission
-// still enforces each package's exact limit via AtaDiskMaxBytesFor.
+// target admits (1 MiB to 128 GiB less a sector, in whole 512-byte sectors).
+// Launch admission still enforces each package's exact limit via
+// AtaDiskMaxBytesFor.
 func AdmitHardDiskImportSize(size int64) bool {
-	return AdmitAtaDiskSizeFor(size, AtaDiskPagedMaxBytes)
+	return AdmitAtaDiskSizeFor(size, AtaDiskLargeMaxBytes)
 }
+
+// HardDiskImportSizeMessage says what AdmitHardDiskImportSize takes.
+const HardDiskImportSizeMessage = "hard-disk image must be at least 1 MiB and under 128 GiB, in whole 512-byte sectors"
 
 // AtaDiskStatusMaxBytesFor is the limit descriptor's live disk unit reports.
 // The core's DiskInfo has 32 bits for it, so a disk that takes large images
