@@ -42,6 +42,13 @@ is the same part with 24 address pins, so leave the upper lines open.
 | `m68020_muldiv.sv` | Multiply and divide, one bit per clock |
 | `m68020.sv` | Registers, addressing, instruction sequence, exceptions |
 
+In `m68020.sv` the state machine only chooses. For each step it names what goes into
+the one address adder, onto the bus and into each register, and the multiplexers
+below it do the work. So a new step should pick from the existing choices: an
+expression written into the state machine becomes another adder. The ALU has one adder
+and one shifter, which bit fields, `CHK` and `MOVEP` use too. Multiply, divide and
+their signs share one adder.
+
 A state machine does one step per clock. Each instruction also has a budget: the
 clocks that Motorola's tables give it when it comes from the cache. Its last step
 waits until they are used up. Waits for the bus and for instruction words come on
@@ -90,7 +97,7 @@ minute. It needs Verilator, a C++ compiler and Python.
 | --- | --- |
 | `lint` | Verilator with all warnings |
 | `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
-| `program` | 61 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
+| `program` | 64 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`

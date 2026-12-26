@@ -1024,7 +1024,8 @@ module m68020
         if (starved && fetching) stall = 1'b1;
         // A word that never came: the instruction cannot go on.
         if ((tk != 0 && qe[0]) || (tk == 2'd2 && qe[1])) begin
-            rfwe = 1'b0; jmp = 1'b0; tk = 2'd0;
+            if (r.st != S_FIN) rfwe = 1'b0;     // there it is the last instruction's
+            jmp = 1'b0; tk = 2'd0;
             fault(8'd2, 16'h5000 | {13'd0, r.s, 2'b10}, FA_QPC, r.st == S_FIN ? XP_PC : XP_IPC);
         end
         left = base + dl;
