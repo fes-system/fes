@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -106,7 +107,7 @@ func (r *Instance) callRetSoft(name string, fn *lua.LFunction, budget time.Durat
 	}
 	v := r.L.Get(-1)
 	r.L.Pop(1)
-	if err := r.checkElapsed(budget, timing); err != nil {
+	if err := r.checkElapsed(name, budget, timing); err != nil {
 		if !errors.Is(err, errSoftOverrun) {
 			v = lua.LNil
 		}
@@ -120,7 +121,7 @@ func (r *Instance) callRetSoft(name string, fn *lua.LFunction, budget time.Durat
 func (r *Instance) callSoft(name string, fn *lua.LFunction, budget time.Duration, nret int, args ...lua.LValue) error {
 	timing, err := r.callBudgets(fn, budget, budget*callbackHardLimitFactor, nret, args...)
 	if err == nil {
-		err = r.checkElapsed(budget, timing)
+		err = r.checkElapsed(name, budget, timing)
 	}
 	if err != nil {
 		return callbackError(name, err)
@@ -131,12 +132,19 @@ func (r *Instance) callSoft(name string, fn *lua.LFunction, budget time.Duration
 // checkElapsed compares a callback that returned against its soft budget and
 // its hard deadline. gopher-lua checks cancellation only between Lua
 // instructions, so a Go call can return after the deadline has passed.
-func (r *Instance) checkElapsed(budget time.Duration, timing callTiming) error {
+func (r *Instance) checkElapsed(name string, budget time.Duration, timing callTiming) error {
 	hard := budget * callbackHardLimitFactor
-	if timing.elapsed > hard {
+	charged := timing.elapsed
+	if timing.cpuBudget && timing.measured {
+		charged = timing.thread.cpu
+		if timing.elapsed > hard && charged <= hard {
+			fmt.Fprintf(r.opts.Stderr, "rooms: room %s: %s callback stalled past %s (%s)\n", r.pack.ID, name, hard, timing)
+		}
+	}
+	if charged > hard {
 		return r.deadlineMiss(budgetErrorf("script exceeded %s hard callback budget (%s)", hard, timing), timing)
 	}
-	if timing.elapsed > budget {
+	if charged > budget {
 		return softOverrun{budget: budget, timing: timing}
 	}
 	return nil
@@ -426,10 +434,9 @@ func (r *Instance) callRet(fn *lua.LFunction, budget time.Duration, args ...lua.
 // script ran slowly or waited, and for what.
 //
 // elapsed is the wall time of the whole call: pinning the OS thread, both
-// thread samples, the script and the deferred cleanup. The callback deadline
-// starts with it and the soft and hard checks compare it, so a stall
-// anywhere in the call counts against the room. The only usage reads inside
-// it are the two thread samples (one clock_gettime and one getrusage each).
+// thread samples, the script and the deferred cleanup. Wall deadlines
+// start with it. For recurring built-in callbacks on Linux, cpuBudget
+// charges thread CPU instead and keeps wall time for stall reporting.
 //
 // Where the OS reports it (measured), thread covers the script run alone,
 // between samples taken just before and just after the script: the script
@@ -449,12 +456,14 @@ func (r *Instance) callRet(fn *lua.LFunction, budget time.Duration, args ...lua.
 // run-queue wait, process-wide GC and Go scheduler wait, with the same
 // thread's CPU time over it and what those do not explain.
 type callTiming struct {
-	elapsed    time.Duration
-	script     time.Duration
-	thread     threadUsage
-	measured   bool
-	window     sinceBaseline
-	haveWindow bool
+	elapsed     time.Duration
+	script      time.Duration
+	thread      threadUsage
+	measured    bool
+	cpuBudget   bool
+	waitChannel string
+	window      sinceBaseline
+	haveWindow  bool
 }
 
 func (t callTiming) String() string {
@@ -471,6 +480,9 @@ func (t callTiming) detail() string {
 	var parts []string
 	if t.measured {
 		parts = append(parts, t.scriptRun())
+	}
+	if t.waitChannel != "" {
+		parts = append(parts, "kernel wait "+t.waitChannel)
 	}
 	if t.haveWindow {
 		parts = append(parts, t.window.String())
@@ -505,7 +517,7 @@ func (r *Instance) callBudgets(fn *lua.LFunction, soft, hard time.Duration, nret
 	defer runtime.UnlockOSThread()
 	r.noteCallbackBaseline()
 	start := time.Now()
-	timing, expired, err := r.runPinned(fn, start.Add(hard), nret, args...)
+	timing, expired, err := r.runPinned(fn, start.Add(hard), hard, soft > 0, nret, args...)
 	timing.elapsed = time.Since(start)
 	if expired || (err == nil && soft > 0 && timing.elapsed > soft) {
 		r.noteOverrunWindow(&timing)
@@ -522,12 +534,22 @@ func (r *Instance) callBudgets(fn *lua.LFunction, soft, hard time.Duration, nret
 // runPinned runs fn locked to its OS thread, so both thread samples read the
 // thread that ran the script. expired reports that fn failed because the
 // deadline passed.
-func (r *Instance) runPinned(fn *lua.LFunction, deadline time.Time, nret int, args ...lua.LValue) (timing callTiming, expired bool, err error) {
+func (r *Instance) runPinned(fn *lua.LFunction, deadline time.Time, hard time.Duration, recurring bool, nret int, args ...lua.LValue) (timing callTiming, expired bool, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	L := r.L
 	top := L.GetTop()
-	ctx, cancel := context.WithDeadline(r.ctx, deadline)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	var guard *cpuGuard
+	if recurring && threadCPUSupported && r.pack.embeddedExample && r.pack.Revision == "" {
+		ctx, cancel = context.WithCancel(r.ctx)
+		guard = &cpuGuard{Context: ctx, cancel: cancel, next: deadline}
+		ctx = guard
+		defer guard.watchWait().Stop()
+	} else {
+		ctx, cancel = context.WithDeadline(r.ctx, deadline)
+	}
 	defer cancel()
 	if r.work != nil {
 		L.SetContext(r.work.count(ctx))
@@ -542,15 +564,54 @@ func (r *Instance) runPinned(fn *lua.LFunction, deadline time.Time, nret int, ar
 	}
 	scriptStart := time.Now()
 	before, measured := r.sampleThread()
+	if guard != nil && measured {
+		guard.limit = before.cpu + hard
+		timing.cpuBudget = true
+	}
 	err = L.PCall(len(args), nret, nil)
 	after, ok := r.sampleThread()
+	if guard != nil {
+		if w := guard.wait.Load(); w != nil {
+			timing.waitChannel = *w
+		}
+	}
 	timing.script = time.Since(scriptStart)
 	if ok && measured {
 		timing.thread, timing.measured = after.since(before), true
 	}
 	if err != nil {
 		L.SetTop(top)
-		return timing, errors.Is(ctx.Err(), context.DeadlineExceeded), err
+		return timing, errors.Is(ctx.Err(), context.DeadlineExceeded) || (guard != nil && guard.expired), err
 	}
 	return timing, false, nil
+}
+
+// gopher-lua calls Done on the pinned thread before every instruction.
+// Check the clock every 256 instructions and only sample CPU once enough
+// wall time has passed to exhaust the remaining CPU budget. A zero limit
+// or a failed clock read falls back to the original wall deadline.
+type cpuGuard struct {
+	context.Context
+	cancel  context.CancelFunc
+	next    time.Time
+	limit   time.Duration
+	steps   uint8
+	expired bool
+	wait    atomic.Pointer[string]
+}
+
+func (g *cpuGuard) Done() <-chan struct{} {
+	g.steps++
+	if g.steps == 0 && !g.expired {
+		if now := time.Now(); !now.Before(g.next) {
+			_, cpu, ok := currentThread()
+			if !ok || cpu >= g.limit {
+				g.expired = true
+				g.cancel()
+			} else {
+				g.next = now.Add(g.limit - cpu)
+			}
+		}
+	}
+	return g.Context.Done()
 }

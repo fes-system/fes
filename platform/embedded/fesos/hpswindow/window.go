@@ -141,6 +141,16 @@ func Open(io IO, mem Memory, cfg GrantConfig) (*Window, error) {
 	genLo := uint32(cfg.Generation)
 	genHi := uint32(cfg.Generation >> 32)
 
+	// The save memory's control records of an earlier session would be taken for
+	// this one's, and a granted core may read them at once.
+	if offset, bytes := uint64(generated.FesDe25SaveMemoryWindowOffset), uint64(generated.FesDe25SaveMemoryRestoreImageOffset); cfg.Span >= offset+bytes {
+		page, err := mem.Slice(offset, bytes)
+		if err != nil {
+			return nil, err
+		}
+		clear(page)
+	}
+
 	io.Write32(generated.FesDe25HpsWindowGrantLoOffset, grantLo)
 	io.Write32(generated.FesDe25HpsWindowGrantHiOffset, grantHi)
 	io.Write32(generated.FesDe25HpsWindowGrantSpanOffset, grantSpan)

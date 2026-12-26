@@ -111,6 +111,12 @@ defines the shared-window control page and data ring layout for pc386 ATAPI
 CD-ROM transport (`0x02000000`–`0x024FFFFF`). It supplies matching Verilog and
 C++ constants shared between the RTL transport and the runtime MMC-1 library.
 
+[`fes.fabric.de25-save-memory`](packages/fabric/fes_fabric_de25_save_memory.yaml)
+defines how a core's [save memory](docs/computer-io.md#save-memory) passes
+through the shared window (`0x03000000`–`0x0303FFFF`). It supplies matching
+Verilog, C++ and Go constants; a package declares it as a required manifest
+interface alongside `fes.media.atapi-cd` 1.0.
+
 [`fes.fabric.pc386-mpu401`](packages/fabric/fes_fabric_pc386_mpu401.yaml)
 defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
 (UART mode, `330h`–`331h`, IRQ 2/9) TX/RX byte rings and 48 kHz stereo PCM audio

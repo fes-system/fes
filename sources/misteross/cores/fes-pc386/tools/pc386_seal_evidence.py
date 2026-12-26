@@ -177,7 +177,7 @@ def validate(root, package, record_path, evidence_dir):
         report = json.loads(files['lockstep-report.json'])
         parameters = fields['parameters']
         router = report['netlist']['yosys']['gpu_router']
-        if router not in ('HIP', 'CUDA'):
+        if router not in ('OFF', 'HIP', 'CUDA'):
             raise ValueError('invalid lockstep toolchain slot')
         if parameters['gpu_backend'] != router.lower():
             raise ValueError('lockstep slot differs from the original record')
@@ -272,8 +272,8 @@ def _require_selected_tree(root, selected):
 
 def _router(original):
     router = original['parameters'].get('gpu_backend', '').upper()
-    if router not in ('HIP', 'CUDA'):
-        raise ValueError('sealed record names no HIP or CUDA toolchain slot')
+    if router not in ('OFF', 'HIP', 'CUDA'):
+        raise ValueError('sealed record names no OFF, HIP or CUDA toolchain slot')
     return router
 
 

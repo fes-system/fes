@@ -350,7 +350,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if floppyErr != nil {
 		return CoreActivation{}, false, floppyErr
 	}
-	cd, cdErr := r.resolveStagedCD(machine)
+	cd, cdErr := r.resolveStagedCD(machine, protocol.DeclaresSaveMemory(staged.Descriptor))
 	if cdErr != nil {
 		return CoreActivation{}, false, cdErr
 	}

@@ -7,6 +7,10 @@ SD card, updating Linux or FesOS, promoting a HIL baseline, and rolling
 back. Commands, paths and environment variables below were checked against
 the current tree.
 
+Nothing here is needed to run a core. A new or changed core is loaded over the
+network on a kit that is already running:
+[Run a core on a kit](../run-a-core.md).
+
 Kits of the same type are equivalent. DE10-Nano kits A and B are
 interchangeable. DE25-Nano kits are discovered from
 `~/kit-status/de25-<SERIAL>-STATUS.md` (J8G `TRWU8J8G` / `de25-j8g`, CBL

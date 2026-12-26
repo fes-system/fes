@@ -126,7 +126,9 @@ constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-di
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
-constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
+// The machine's save memory, kept per library game and disc over the window.
+constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
+constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -173,6 +175,8 @@ constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
+	// A record is bound to the disc in the drive at launch.
+	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
 // runtime-negotiated capture interfaces a DE25 machine may add.
