@@ -125,7 +125,9 @@ func (r *ReleaseRetention) loadHelpers(generation uint64) error {
 }
 
 // recentSelections returns the current and previous selections and the newest
-// other accepted ones, retainedSelections in all.
+// other accepted ones, retainedSelections in all. The receipt ledger bounds how
+// far back that reaches: a kit that alternated between two releases for
+// retainedGenerations activations has no use for one it left before that.
 func recentSelections(state State) map[string]bool {
 	keep := map[string]bool{state.Selected: true}
 	if state.Previous != "" {

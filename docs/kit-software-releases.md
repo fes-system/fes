@@ -237,7 +237,8 @@ does not answer reports that it is not ready.
 The supervisor deletes installed releases that nothing can return to. It keeps:
 
 - the running release, the current selection and the previous one;
-- the last five different releases that were accepted, counting those two;
+- the last five different releases that were accepted, counting those two, as
+  far back as the receipt ledger goes (about 64 activations);
 - the factory release of the running image;
 - the three newest installs, so a bundle can be installed now and activated
   later;
