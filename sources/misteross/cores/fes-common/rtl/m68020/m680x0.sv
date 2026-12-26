@@ -192,7 +192,8 @@ module m680x0
             .rdata, .autovec, .writing, .now_addr, .now_left, .now_part,
             .part(bpart), .wr_fault, .wr_fault_clear(wr_clear), .f_addr, .f_data, .f_fc, .f_left,
             .if_req, .if_addr, .if_fc, .if_avail, .if_done, .if_err, .if_burst(if_line), .if_inhibit, .if_filling, .if_fill, .if_index, .if_data,
-            .look(r.st == S_RDI && !r.lock), .look_addr(rqa), .look_left(r.rqn), .look_fc(r.rqfc), .look_hit,
+            .look(r.st == S_RDI && !r.lock && !(r.ret == S_TM1 && d.op == A_CMP)),      // CMPM uses this clock for its other operand
+            .look_addr(rqa), .look_left(r.rqn), .look_fc(r.rqfc), .look_hit,
             .d_enable(r.cacr[8] && cdis_n), .d_freeze(r.cacr[9]), .d_burst(r.cacr[12]), .d_allocate(r.cacr[13]), .d_clear(dclear), .d_clear_entry(dentry),
             .d_entry(caar[7:2]),
             .a(addr), .pin_fc(fc), .siz, .as_n, .ds_n, .rw, .rmc_n, .d_out(data_out), .d_oe(data_oe), .bus_oe,

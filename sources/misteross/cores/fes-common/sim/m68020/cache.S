@@ -215,6 +215,22 @@ start:
     cmp.l   #1,%d3
     bne     fail
     want    NEW, (%a0)
+    test    17                      | CMPM steps both pointers, also if a hit ends its wait for the bus
+    cacr    EDC
+    lea     8(%a0),%a1
+    lea     16(%a0),%a2
+    want    OLD, (%a1)
+    want    OLD, (%a2)
+    move.l  %d1,64(%a0)             | the bus is busy with these
+    move.l  %d1,68(%a0)
+    cmpm.l  (%a1)+,(%a2)+
+    bne     fail
+    lea     12(%a0),%a3
+    cmp.l   %a1,%a3
+    bne     fail
+    lea     20(%a0),%a3
+    cmp.l   %a2,%a3
+    bne     fail
 
     tst.w   STEADY
     beq     end
