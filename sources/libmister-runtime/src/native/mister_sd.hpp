@@ -29,6 +29,9 @@ public:
 
 // Announces an image on a slot: its size, then the mount itself.
 Error MisterSdMount(Spi&, unsigned slot, std::uint64_t size, bool read_only, std::uint64_t deadline);
+// A fixed-size cartridge backup uses slot zero, in ascending 512-byte sectors.
+// Reject wrong directions, skipped sectors and incomplete replies.
+Error MisterFixedBackup(Spi&, bool wide, bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline);
 // Serves the request the core has pending, if any. A WIDE core's words carry
 // two bytes, low byte first.
 Error MisterSdServe(Spi&, bool wide, MisterSdBackend&, bool* served, std::uint64_t deadline);

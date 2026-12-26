@@ -516,7 +516,13 @@ See the [library and System Card setup](core-package-library.md#pc-engine-cd-bin
 The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
-The runtime selects the Mega-CD drive and backup protocol for this package.
+A launch can see one `mister-megacd-v1` package for DE10 and one
+`de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
+The launch snapshot keeps the installed IDs. With both packages present,
+FogCast queries the kit bound after placement and requires one matching
+programming profile. The target receives the same bound `FESMCD1` stream
+on either board. The runtime selects the Mega-CD drive and internal
+backup protocol for that package. An unbound stream is rejected.
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.

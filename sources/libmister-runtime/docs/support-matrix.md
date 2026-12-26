@@ -345,6 +345,13 @@ drive status, data sectors, CDDA, one gamepad and internal backup RAM.
 records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
 backup RAM save/load on the identified development bundle.
 
+The DE25 Linux port uses `de25-mister-shell-v1` with a wide MegaCD core
+and shell 1.6 or newer. Host tests exercise a synthetic disc, BIOS upload,
+drive commands, data and audio sector delivery, the 8 KiB internal save
+and rejection of incomplete reads. DE25 hardware launch, CD audio, play,
+save after relaunch and return to MENU still require a qualified package.
+External RAM, 32X-CD and a bare-metal FesOS drive service are out of scope.
+
 ### MiSTer Game Boy Advance
 
 The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.

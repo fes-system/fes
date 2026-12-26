@@ -170,13 +170,15 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 	}
 	entry, entryErr := store.CoreEntry(ctx, gameID)
+	var disc directCDSelection
 	directDisc := false
 	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
 		game, err := s.catalog.Game(ctx, gameID)
 		if err != nil || !protocol.IsDirectMediaPlatform(game.System) {
 			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 		}
-		entry, entryErr = s.directCDEntry(ctx, game)
+		disc, entryErr = s.directCDEntry(ctx, game)
+		entry = disc.CoreEntry
 		directDisc = true
 	}
 	if entryErr != nil {
@@ -202,7 +204,7 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, err
 	}
 	if directDisc {
-		snap.directCD = &entry
+		snap.directCD = &disc
 	} else if err := s.prepareRemoteLibraryLaunch(ctx, gameID, &snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}

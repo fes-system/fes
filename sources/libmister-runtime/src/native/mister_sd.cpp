@@ -36,6 +36,48 @@ Error MisterSdMount(Spi& spi, unsigned slot, std::uint64_t size, bool read_only,
 	return error;
 }
 
+Error MisterFixedBackup(Spi& spi, bool wide, bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
+{
+	if (image.empty() || image.size() % 512)
+		return {ErrorCode::invalid_request, "cartridge backup needs complete sectors"};
+	const unsigned words_per_sector = wide ? 256 : 512;
+	for (unsigned sector = 0; sector < image.size() / 512; ++sector) {
+		std::vector<std::uint16_t> status;
+		Error error;
+		do {
+			error = spi.Exchange(kUserIoTarget, {kSdStatus, 0, 0, 0}, &status, deadline);
+			if (!error.ok()) return error;
+			if (status.size() != 4 || !(status[0] & 0x8000))
+				return {ErrorCode::io_failed, "invalid cartridge backup status"};
+		} while (!(status[0] & 3));
+		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
+			return {ErrorCode::io_failed, "unexpected cartridge backup sector"};
+
+		std::vector<std::uint16_t> words(1 + words_per_sector), reply;
+		words[0] = load ? kSectorRead : kSectorWrite;
+		const unsigned base = sector * 512;
+		if (load) {
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				words[w + 1] = image[offset];
+				if (wide) words[w + 1] |= std::uint16_t(image[offset + 1]) << 8;
+			}
+		}
+		error = spi.Exchange(kUserIoTarget, words, load ? nullptr : &reply, deadline);
+		if (!error.ok()) return error;
+		if (!load) {
+			if (reply.size() != words.size())
+				return {ErrorCode::io_failed, "incomplete cartridge backup sector"};
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				image[offset] = reply[w + 1];
+				if (wide) image[offset + 1] = reply[w + 1] >> 8;
+			}
+		}
+	}
+	return {};
+}
+
 Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served, std::uint64_t deadline)
 {
 	*served = false;

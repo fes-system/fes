@@ -8,6 +8,7 @@
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
 #include "native/mister_keyboard.hpp"
+#include "native/mister_megacd.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
 
@@ -259,6 +260,9 @@ public:
 	// runs the game; a worker serves it until the core is held.
 	Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* backup,
 		std::uint64_t deadline) override;
+	// Mount the CD BIOS and internal backup RAM, then serve CDD and CDDA.
+	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
 	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
 	// psx_mount_cd does, then serves its SD and heartbeat requests from a
 	// worker until the core is held or the session ends.
@@ -354,6 +358,7 @@ private:
 	bool uart_skip_ = false;
 	// What the core's SD slots reach, at most one of them, and its worker.
 	std::unique_ptr<MisterPsxDisc> psx_;
+	std::unique_ptr<MisterMegaCd> megacd_;
 	std::unique_ptr<MisterSaveImage> save_;
 	// A core reads its save before it runs the game. That load is over at the
 	// first pause after a read, or at a write.

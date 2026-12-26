@@ -18,6 +18,7 @@ const MaxMisterBootOverheadBytes int64 = 4 << 20
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
+const MisterMegaCDCore = "mister.megacd"
 
 // NeoGeoPlatform games are .neo cartridges. The host joins each one with the
 // user's own BIOS into one FESNEO1 stream for the MiSTer port's runtime.
@@ -124,7 +125,8 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 		b.GameID != "" {
 		declaredMax = PceCDMaxBytes
 	}
-	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
+	if b.GameID == "" && (s.CorePackage.ProgrammingProfile == MegaCDProfile ||
+		(MisterShellActive(s.CorePackage) && s.CorePackage.CoreID == MisterMegaCDCore)) {
 		return false
 	}
 	if s.CorePackage.ProgrammingProfile == "mister-gba-v1" {
