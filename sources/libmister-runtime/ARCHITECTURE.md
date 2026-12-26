@@ -1253,15 +1253,18 @@ the core recomputes, and saved at Stop as content-addressed dirty chunks under
 a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
 1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
 window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
-against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+against the staged base image (up to 2 GiB, or 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
 staging files until Stop freezes the guest and publishes the merged manifest;
 when a pending spill is replaced, its old file is removed once no pending or
 committed chunk references its content hash. A per-digest shared staging lease
 keeps an unpublished spill alive across concurrent manifest collection; a
 successful publication or explicit removal releases the writer's lease.
-The server verifies the staged base image against its media identity before
-granting the window. It passes optional BIOS CMOS `39h` translation mode in
+Before granting the window the server loads the base image's chunk list
+(`<image>.chunks`), or without a valid one hashes the whole image against its
+media identity and writes the list; it then checks each base chunk as it reads
+it. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window. Host coverage only.
 

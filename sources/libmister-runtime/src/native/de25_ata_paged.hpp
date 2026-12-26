@@ -6,6 +6,7 @@
 #include "native/linux/menu_window.hpp"
 #include <atomic>
 #include <cstdint>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -42,10 +43,10 @@ public:
 	De25PagedAtaServer(const De25PagedAtaServer&) = delete;
 	De25PagedAtaServer& operator=(const De25PagedAtaServer&) = delete;
 
-	// Verifies the opened base image against its media identity before mapping
-	// the shared window or serving disk requests.
+	// Binds the opened base image to its media identity (AtaBaseImage::Verify)
+	// before mapping the shared window or serving disk requests.
 	Error Start(MenuWindowOperations& window, std::unique_ptr<AtaBaseImage> base,
-		AtaDeltaFile* delta_file, const AtaDiskDelta& initial_delta, std::uint32_t base_size,
+		AtaDeltaFile* delta_file, const AtaDiskDelta& initial_delta, std::uint64_t base_size,
 		const std::string& base_sha256);
 
 	// Returns every uncommitted dirty 64 KiB chunk, writing resident chunks as
@@ -68,13 +69,15 @@ public:
 private:
 	void RunLoop();
 	std::uint32_t HandleRequest(std::uint32_t op, std::uint32_t reserved, std::uint32_t lba);
+	// A base image chunk from the read cache, filled with a checked copy.
+	Error BaseChunkLocked(std::uint32_t chunk_index, const std::vector<unsigned char>** out);
 	Error LoadChunkLocked(std::uint32_t chunk_index, std::vector<unsigned char>* out);
 	Error StageDirtyChunkLocked(std::uint32_t chunk_index);
 
 	MenuWindowOperations* window_ = nullptr;
 	std::unique_ptr<AtaBaseImage> base_;
 	AtaDeltaFile* delta_file_ = nullptr;
-	std::uint32_t base_size_ = 0;
+	std::uint64_t base_size_ = 0;
 	std::uint32_t total_sectors_ = 0;
 	int grant_ = -1;
 	unsigned char* mapping_ = nullptr;
@@ -87,6 +90,11 @@ private:
 	std::map<std::uint32_t, std::string> pending_chunks_;
 	std::set<std::string> cleanup_chunks_;
 	std::map<std::uint32_t, std::vector<unsigned char>> dirty_chunks_;
+	struct BaseChunk {
+		std::uint32_t index = 0;
+		std::vector<unsigned char> bytes;
+	};
+	std::list<BaseChunk> base_chunks_;  // most recently used first
 	bool has_cached_delta_chunk_ = false;
 	std::uint32_t cached_delta_chunk_index_ = 0;
 	std::string cached_delta_chunk_sha256_;

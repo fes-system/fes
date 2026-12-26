@@ -1,16 +1,20 @@
-# FES 68EC020
+# FES 68EC020 and 68EC030
 
-The shared Motorola 68020 with a 32-bit bus. It was written from Motorola's
-manuals for the FES Amiga 1200 and moved here so that other cores can use it. It
-contains no RTL or microcode from another core.
+The shared Motorola 68020 and 68030 with a 32-bit bus. They were written from
+Motorola's manuals, the 68020 first, for the FES Amiga 1200. They contain no RTL or
+microcode from another core. Both use the same execution unit.
 
-The Amiga 1200 and CD32 cores run on it on the DE25. The A1200 has passed a kit
-test there with an open diagnostic ROM.
+- **68EC020**, `m68020.sv`: the Amiga 1200 and CD32 cores run on it on the DE25. The
+  A1200 has passed a kit test there with an open diagnostic ROM.
+- **68EC030**, `m68ec030.sv`: being built. It has both caches and the 68030's bus, and
+  has only run in simulation. The access control registers with their `PMOVE`, and the
+  68030's own clock counts, are still missing.
 
 ## Using it
 
-`m68020.sv` is the top level. Its ports are the pins of an MC68020; an MC68EC020
-is the same part with 24 address pins, so leave the upper lines open.
+The ports of `m68020.sv` are the pins of an MC68020; an MC68EC020 is the same part
+with 24 address pins, so leave the upper lines open. `m68ec030.sv` has the same ports
+and those in [the next section](#the-68ec030s-bus-and-caches).
 
 - **Clock.** One `clk` and two enables, as for the
   [FES 68000](../m68000/README.md). `clk_en_p` marks the rising edges of the CPU
@@ -30,19 +34,52 @@ is the same part with 24 address pins, so leave the upper lines open.
 - **Reset.** `rst` is the power-on reset of the logic. Registers that a real
   68020 leaves undefined are not cleared.
 
+## The 68EC030's bus and caches
+
+Everything above holds, and a machine that ties `sterm_n`, `ciin_n` and `cback_n` high
+gets the 68020's bus cycles. Both caches are off after reset, as on the real part.
+
+- **Synchronous cycles.** `sterm_n` ends a cycle on a 32-bit port. It is sampled by
+  `clk_en_p`, first by the one that ends S1, and `data_in` and `berr_n` by the
+  `clk_en_n` after it. So the shortest cycle takes two clocks. A write that ends this
+  early never drives DS low. Use either `sterm_n` or `dsack_n` in one cycle, not both.
+- **Bursts.** `cbreq_n` goes low with AS when a cache wants the whole line. Answer STERM
+  with `cback_n` low to say that another long word can follow. The address pins stay as
+  they are: count A3 and A2 up yourself, wrapping within the 16 bytes. Each STERM gives
+  the next long word, at best one per clock.
+- **Cache inhibit.** Hold `ciin_n` low in every cycle that reads chip registers or memory
+  that others write to. The processor then uses the data but does not keep it. It is
+  sampled with STERM, or with DSACK. It has no effect on writes.
+- **Port width.** A read that may go into a cache fetches the whole long word. So a
+  cacheable port has to drive its full width whatever SIZ says, and a narrow port gets
+  extra cycles for the bytes that nobody asked for.
+- **Other masters.** Nothing watches the bus. If another master writes to cacheable
+  memory, software has to clear the data cache.
+
+Both caches have 16 lines of four long words, and a valid bit for each long word. The data
+cache is written through. Its tag has the whole function code, and it leaves out CPU space.
+A read that hits takes no bus cycle, and can finish while a write is still on the bus or
+another master has it.
+
+`CACR` has the 68030's bits: enable, freeze, clear entry, clear and burst enable for each
+cache, and write allocate.
+
 ## How it works
 
 | File | Contents |
 | --- | --- |
 | `m68020_pkg.sv` | Types shared by the others |
 | `m68020_decode.sv` | What an opcode does, which opcodes are legal, and their clocks |
-| `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words |
-| `m68020_bus.sv` | Bus cycles, port sizes, misalignment, bus errors, retries, arbitration |
+| `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words, for both |
+| `m68020_bus.sv` | 68EC020: bus cycles, port sizes, misalignment, bus errors, retries, arbitration |
+| `m68030_bus.sv` | 68EC030: the same with synchronous cycles, bursts and the data cache |
+| `m68030_ram.sv` | 68EC030: the memory of the data cache |
 | `m68020_alu.sv` | Arithmetic, logic, decimal, shifts and flags |
 | `m68020_muldiv.sv` | Multiply and divide, one bit per clock |
-| `m68020.sv` | Registers, addressing, instruction sequence, exceptions |
+| `m680x0.sv` | Registers, addressing, instruction sequence, exceptions, for both |
+| `m68020.sv`, `m68ec030.sv` | The two processors with their pins |
 
-In `m68020.sv` the state machine only chooses. For each step it names what goes into
+In `m680x0.sv` the state machine only chooses. For each step it names what goes into
 the one address adder, onto the bus and into each register, and the multiplexers
 below it do the work. So a new step should pick from the existing choices: an
 expression written into the state machine becomes another adder. The ALU has one adder
@@ -62,6 +99,8 @@ still on the bus.
   Without the cache the order of prefetches and operands on the bus is not that of
   the real part either. It is not cycle-accurate the way the 68000 is.
   `MOVEM` to memory and `MOVEP` from memory take one clock too many.
+- **68EC030 clock counts.** They are still the 68020's. Data cache hits, synchronous cycles
+  and bursts only take away time spent waiting for the bus.
 - **`CALLM` and `RTM`** are illegal instructions, as on the 68030 and later. No
   Amiga software is known to use them.
 - **Coprocessors.** There is no coprocessor interface. Every line F opcode takes
@@ -91,6 +130,7 @@ still on the bus.
 
 - Instructions and flags: M68000 Family Programmer's Reference Manual.
 - Bus, cache, exceptions and clock counts: MC68020 User's Manual, sections 5 to 8.
+- The 68030's bus and caches: MC68030 User's Manual, sections 6 and 7.
 - An independent model: QEMU's 68020, through
   [Unicorn](https://github.com/unicorn-engine/unicorn) 2.1.4. It is run as a
   program and its source was not opened. It does not model time or the bus. Where it
@@ -101,8 +141,8 @@ still on the bus.
 
 ## Tests
 
-`make -C sources/misteross sim-fes-m68020` runs everything below in about a
-minute. It needs Verilator, a C++ compiler and Python.
+`make -C sources/misteross sim-fes-m68020` runs everything below in one to
+two minutes. It needs Verilator, a C++ compiler and Python.
 
 | Target | What it checks |
 | --- | --- |
@@ -111,6 +151,7 @@ minute. It needs Verilator, a C++ compiler and Python.
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | 183 instructions and addressing modes against the manual's clock counts |
+| `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 20 directed tests of the data cache in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
 makes new random tests; about 100,000 have been run without a difference.
@@ -122,11 +163,16 @@ frame that the manual does not describe, or nothing at all.
 
 ## Size
 
-Built alone for the DE25, with its test shell, it takes 6,201 ALMs, an eighth of the chip,
-and two block RAMs for the cache. 289 of the ALMs came with bus fault recovery; without
-them it took 5,746 in a whole A1200. Its longest path is 13.7 ns. The path from read data
-through the ALU to the next instruction has only half a CPU clock and takes 11.7 ns, so
-the CPU clock can reach about 42 MHz.
+Each built alone for the DE25, with its test shell:
+
+| | 68EC020 | 68EC030 |
+| --- | --- | --- |
+| ALMs, of 46,800 | 6,251 | 7,061 |
+| Block RAMs, for the instruction cache | 2 | 2 |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.2 ns |
+| Highest CPU clock from that | about 44 MHz | about 41 MHz |
+
+The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
 
 ## Changing it without changing its clocks
 
