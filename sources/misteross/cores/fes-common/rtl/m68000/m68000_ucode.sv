@@ -6,7 +6,7 @@
 // cycles, n is an internal step of 2 clocks.
 //
 // s is the current step. s_q is the same one clk later: registers behind the
-// table, or with STEP_RAM = 1 a block RAM of 256 x 68 bits (two M10K or M20K).
+// table, or with STEP_RAM = 1 a block RAM of 256 x 69 bits (two M10K or M20K).
 // The table then only takes logic for the few fields the core reads from s.
 module m68000_ucode
     import m68000_pkg::*;

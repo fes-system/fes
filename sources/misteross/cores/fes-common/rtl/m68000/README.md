@@ -24,8 +24,8 @@ other CPU with a 68000 bus can take its place.
   always have registers in them, because a step leaves them the clocks at any
   spacing. The Atari ST runs it with `ADDR_REG = 1` at 52.224 MHz.
 - **Block RAM or LUTs.** By default the step table is logic. `STEP_RAM = 1` puts it
-  in two block RAMs (M10K or M20K, 256 x 68 bits) and saves about 530 LUTs on
-  Cyclone V. It changes no clock at any enable spacing. Each core chooses with its
+  in two block RAMs (M10K or M20K, 256 x 69 bits) and saves about 530 LUTs on
+  Cyclone V, or 160 ALMs in the DE25 Atari ST. It changes no clock at any enable spacing. Each core chooses with its
   own instance.
 - **Bus states.** S0, S2, S4 and S6 start at `clk_en_p`; S1, S3, S5 and S7 at
   `clk_en_n`. Outputs are registered, so they change on the `clk` edge that ends
