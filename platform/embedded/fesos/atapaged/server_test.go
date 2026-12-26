@@ -295,6 +295,60 @@ type failingReaderAt struct{ size int64 }
 func (f failingReaderAt) ReadAt([]byte, int64) (int, error) { return 0, io.ErrUnexpectedEOF }
 func (f failingReaderAt) Size() int64                       { return f.size }
 
+// lbaImage is a disk whose every sector starts with its own number.
+type lbaImage struct{ size int64 }
+
+func (l lbaImage) Size() int64 { return l.size }
+func (l lbaImage) ReadAt(p []byte, off int64) (int, error) {
+	clear(p)
+	for at := 0; at < len(p); at += SectorBytes {
+		binary.LittleEndian.PutUint32(p[at:], uint32((off+int64(at))/int64(SectorBytes)))
+	}
+	return len(p), nil
+}
+
+// A disk past 4 GiB (fes.fabric.de25-ata-paged-large): 19,914 cylinders of 16 x 63.
+func TestServerLargeDisk(t *testing.T) {
+	const sectors = 19914 * 16 * 63
+	store, err := NewFATDeltaStore(newMemDeltaVolume(), "FES/SAVES/LARGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := make([]byte, generated.FesDe25AtaPagedWindowBytes)
+	srv, err := Open(reg, nil, lbaImage{sectors * int64(SectorBytes)}, sectors, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := uint32(0)
+	request := func(op uint32, lba uint64) (uint32, uint32) {
+		seq++
+		binary.LittleEndian.PutUint64(reg[generated.FesDe25AtaPagedRequestOffset:], issueRequest(seq, op, lba))
+		if handled, err := srv.ServiceOnce(t.Context()); !handled || err != nil {
+			t.Fatalf("lba %d: %v %v", lba, handled, err)
+		}
+		return uint32(binary.LittleEndian.Uint64(reg[generated.FesDe25AtaPagedResponseOffset:]) >> 32),
+			binary.LittleEndian.Uint32(reg[generated.FesDe25AtaPagedDataOffset:])
+	}
+	for _, lba := range []uint64{0, 8388608, sectors - 1} {
+		if status, got := request(generated.FesDe25AtaPagedOpRead, lba); status != generated.FesDe25AtaPagedStatusOk || uint64(got) != lba {
+			t.Fatalf("lba %d: status %d data %d", lba, status, got)
+		}
+	}
+	if status, _ := request(generated.FesDe25AtaPagedOpRead, sectors); status != generated.FesDe25AtaPagedStatusOutOfRange {
+		t.Fatalf("past the end: status %d", status)
+	}
+	binary.LittleEndian.PutUint32(reg[generated.FesDe25AtaPagedDataOffset:], 0xfeedface)
+	if status, _ := request(generated.FesDe25AtaPagedOpWrite, sectors-1); status != generated.FesDe25AtaPagedStatusOk {
+		t.Fatalf("write status %d", status)
+	}
+	if err := srv.FlushDirty(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if saved, ok, err := store.LoadChunk(t.Context(), (sectors-1)/uint32(ChunkSectors)); err != nil || !ok || len(saved) != ChunkBytes {
+		t.Fatalf("saved chunk %v %v", ok, err)
+	}
+}
+
 func TestServerIOErrorsAndValidation(t *testing.T) {
 	if _, err := Open(make([]byte, 128), nil, BytesBaseImage{Data: make([]byte, 1<<20)}, generated.FesDe25AtaPagedMinSectors, nil); !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("expected ErrInvalidImage for short region, got %v", err)
