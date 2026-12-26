@@ -118,6 +118,14 @@ type SessionComposition struct {
 	ExpansionID string `json:"expansion_id"`
 }
 
+// MountedMedium is the native launcher's top-level media observation. It is
+// presentation only. Only CorePackage.MediaUnits can grant live media actions.
+type MountedMedium struct {
+	Unit    uint8  `json:"unit"`
+	Mounted bool   `json:"mounted"`
+	Format  string `json:"format"`
+}
+
 // SessionResult is the common host response for session reads and mutations.
 type SessionResult struct {
 	NoticeCode              protocol.ErrorCode
@@ -132,6 +140,7 @@ type SessionResult struct {
 	Media                   string
 	MediaName               string
 	MediaNames              map[uint8]string
+	MountedMedia            []MountedMedium
 	MediaEjected            bool
 	Progress                *SessionProgress
 	Input                   *SessionInput
@@ -243,6 +252,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		Media                   string                         `json:"media"`
 		MediaName               string                         `json:"media_name"`
 		MediaNames              map[uint8]string               `json:"media_names"`
+		MountedMedia            []MountedMedium                `json:"media_units"`
 		MediaEjected            bool                           `json:"media_ejected"`
 		Progress                *SessionProgress               `json:"progress"`
 		Input                   *SessionInput                  `json:"input"`
@@ -279,6 +289,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	result.Execution = strings.TrimSpace(wire.Execution)
 	result.Media = strings.TrimSpace(wire.Media)
 	result.MediaName = wire.MediaName
+	result.MountedMedia = wire.MountedMedia
 	if len(wire.MediaNames) > 0 {
 		result.MediaNames = wire.MediaNames
 	}

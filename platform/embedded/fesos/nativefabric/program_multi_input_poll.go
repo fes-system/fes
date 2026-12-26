@@ -244,6 +244,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	var edgeBuf [28]usb.KeyEvent
 
 	focused := gameplay && (!p.prActive || p.sessionDisplayCapable) && b.service.SessionDisplayFocused()
+	if boundaryChanged || focused != p.overlayFocused {
+		for _, pad := range p.pads {
+			pad.selectSince = time.Time{}
+		}
+	}
 	if focused != p.overlayFocused {
 		if focused {
 			if err := p.neutralizeCore(ctx); err != nil {
@@ -517,7 +522,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 
-		// ProgramReady menu gamepad handling.
+		// Launcher menu or focused gameplay overlay (including a PR persona).
 		if p.cfg.App != nil && upd.PadCount > 0 {
 			usedQueuedPads = true
 			p.processPadStates(upd.Pads[:upd.PadCount], pollNow)
@@ -529,7 +534,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 		if upd.HomePressed && !p.prevHome {
-			if v.State == ProgramRunning {
+			if gameplay {
 				events = append(events, input.Event{Key: "home"})
 			} else {
 				events = append(events, input.Event{Key: "o"})
@@ -593,6 +598,28 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				b.inputFault = errors.New("native input: menu event queue exhausted")
 				return nil, b.inputFault
 			}
+		}
+	}
+
+	// Only act once the whole pad queue has drained. A late release, Home
+	// or Select+Start in this poll must win over the hold.
+	if gameplay && p.sessionDisplayCapable && !p.overlayFocused && !p.returnRequested && p.padArmed && padDrained {
+		for _, pad := range p.pads {
+			if pad.selectSince.IsZero() || pollNow.Sub(pad.selectSince) < time.Second {
+				continue
+			}
+			if err := p.neutralizeCore(ctx); err != nil {
+				if isTransientPRShellInputErr(p.prActive, err) {
+					return events, nil
+				}
+				b.inputFault = err
+				return nil, err
+			}
+			p.padRows = [9]uint16{}
+			p.padArmed = false
+			pad.selectSince = time.Time{}
+			events = append(events, input.Event{Key: "home"})
+			break
 		}
 	}
 

@@ -377,6 +377,7 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 }
 
 func (a *App) invalidateSessionDisplayLocked() {
+	a.closeGuestKeyboardLocked()
 	a.sessionDisplayEpoch++
 	a.sessionDisplayBusy = false
 	a.sessionDisplayNonHandoff = false

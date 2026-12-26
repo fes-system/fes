@@ -17,6 +17,9 @@ type SurroundSnapshot struct {
 	// It is empty until the runtime reports it, and the frame is then fully
 	// transparent.
 	Picture image.Rectangle
+	// Machine selects case art. Medium identifies inserted media, not drive activity.
+	Machine string
+	Medium  string
 }
 
 // surroundShownLocked draws the surround while the machine has input on a
@@ -53,7 +56,7 @@ func drawSurround(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture) {
 	dev.SetBlend(gfx.BlendNone)
 	// Every frame starts with a clear so FrameCache can reuse an unchanged one.
 	dev.Clear(gfx.RGBA(0, 0, 0, 0))
-	if !picture.Empty() && picture.In(frame) && picture != frame {
+	if !picture.Empty() && picture.In(frame) && picture != frame && !drawMachineSurround(dev, snap) {
 		drawSurroundCabinet(dev, frame, picture, drawTheme(snap).SofaBackground)
 		drawSurroundLabels(dev, snap, labels, used, frame, picture)
 	}

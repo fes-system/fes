@@ -254,6 +254,7 @@ func (a *App) startStopModeLocked(releaseLease bool) {
 		}
 		a.stopCaptured = false
 	}
+	a.closeGuestKeyboardLocked()
 	a.roomDuringPlay = false
 	// Stop can fail while the core still owns this display generation. Keep
 	// its binding and any pending display reply until idle is confirmed;

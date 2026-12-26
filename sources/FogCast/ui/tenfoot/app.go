@@ -345,6 +345,10 @@ type App struct {
 	menuDisplay              *gfx.MenuDisplay
 	nativeSessionDisplay     bool
 	nativeSessionPicture     func() image.Rectangle
+	guestKeyboard            GuestKeyboard
+	guestKeyTap              func(context.Context, string, uint64, uint8, uint8) error
+	guestKeyCancel           context.CancelFunc
+	guestKeyWait             <-chan struct{}
 	sessionDisplayBusy       bool
 	sessionDisplayNonHandoff bool
 	sessionDisplay           protocol.SessionDisplay
@@ -952,10 +956,15 @@ func (a *App) Stop() {
 	}
 	a.mu.Lock()
 	a.displayShuttingDown = true
+	keyDone := a.guestKeyWait
+	a.closeGuestKeyboardLocked()
 	done := a.stopWait
 	displayDone := a.sessionDisplayWait
 	outboundDone := a.displayOutboundWait
 	a.mu.Unlock()
+	if keyDone != nil {
+		<-keyDone
+	}
 	if done != nil {
 		<-done
 	}

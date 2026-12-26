@@ -101,29 +101,24 @@ func (a *App) Snapshot() Snapshot {
 		status = health.Line
 	}
 	snap := Snapshot{
-		Screen:      a.screen,
-		Status:      status,
-		Covers:      covers,
-		Launch:      a.launch,
-		Gamepads:    a.gamepads,
-		Keyboards:   a.keyboards,
-		Mice:        a.mice,
-		Affinity:    a.affinity.current.Kind,
-		AffinityID:  a.affinity.current.ID,
-		Prompts:     a.affinityPromptsLocked(),
-		FocusDetail: a.focusDetailLocked(),
-		DetailPlay:  a.detailPlayLocked(),
-		KitPlay:     a.kitPlayStateLocked(),
-		Controllers: a.controllersSnapshotLocked(),
-		Session:     session,
-		GPUParked:   a.gpuParked,
-		Surround: func() SurroundSnapshot {
-			surround := SurroundSnapshot{Active: a.surroundShownLocked()}
-			if surround.Active && a.nativeSessionPicture != nil {
-				surround.Picture = a.nativeSessionPicture()
-			}
-			return surround
-		}(),
+		Screen:              a.screen,
+		Status:              status,
+		Covers:              covers,
+		Launch:              a.launch,
+		Gamepads:            a.gamepads,
+		Keyboards:           a.keyboards,
+		Mice:                a.mice,
+		Affinity:            a.affinity.current.Kind,
+		AffinityID:          a.affinity.current.ID,
+		Prompts:             a.affinityPromptsLocked(),
+		FocusDetail:         a.focusDetailLocked(),
+		DetailPlay:          a.detailPlayLocked(),
+		KitPlay:             a.kitPlayStateLocked(),
+		Controllers:         a.controllersSnapshotLocked(),
+		Session:             session,
+		GPUParked:           a.gpuParked,
+		Surround:            a.surroundSnapshotLocked(),
+		GuestKeyboard:       a.guestKeyboard,
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
