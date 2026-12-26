@@ -550,6 +550,17 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
+`model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
+`model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
+encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
+mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
+region descriptors with optional mirror offsets). At scan time `scanner.go`
+recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
+table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
+(with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
 console's byte order and joins it with the user's own console boot ROMs from
@@ -1870,7 +1881,8 @@ reject a concurrent Stop or Launch with `BUSY`.
 The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
 65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
 DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+`fes.fabric.de25-ata-paged` 1.0, or up to 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0 beside it (served on demand over an 8 KiB shared window
 region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
 `DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
@@ -2160,7 +2172,8 @@ with the observed session for a running machine; while a disk set runs,
 Next disk changes to the set's next disk. An empty model offers
 `hardware.setup`, also when its installed core is one the kit cannot start
 from the package alone but the host can (`families.host_starts`, the rule
-Home's readiness uses). LB/RB step the model. Y opens the view's menu: About (the
+Home's readiness uses), or one that waits for the user's firmware file, which
+setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
@@ -5926,7 +5939,8 @@ observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
 floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
 plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
 only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
-2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active (also with
+`fes.fabric.de25-ata-paged-large` 1.0, whose core still reports 2 GiB). On DE25 the runtime
 keeps the plane shown while an HPS-window machine such as pc386 runs and
 answers a close (`visible: false`) with `busy`. A pc386 session can return
 input to the machine through the shown surround; with the surround off,
@@ -6910,13 +6924,18 @@ tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, d
        32-voice cap, ch 10 drum bank 128, GM/GS/XG SysEx resets)
 ```
 
-No SoundFont binary is bundled in the repository or OS image. When `[midi]`
-`soundfont` is empty, `mister-runtime` auto-discovers
+No SoundFont binary is committed to the repository or OS rootfs image. When
+`[midi]` `soundfont` is empty and MIDI is enabled, FogCast stages the
+bundled/catalog free `TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main,
+`kind = "soundfont"` under ADR 0014) for `fes.pc386` before launch (a catalog
+SoundFont overrides a bundled copy). If the host has no bundled/catalog
+SoundFont, `mister-runtime` falls back to auto-discovering
 `/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
 `*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,
 it logs the error and falls back silently to a no-audio sink. An explicitly
-configured `soundfont_path` fails closed during `PreparePc386Midi` admission
-before quiescing or reprogramming any running core. Hardware validation status:
+configured `[midi].soundfont` overrides bundled/catalog objects and fails closed
+during `PreparePc386Midi` admission before quiescing or reprogramming any
+running core. Hardware validation status:
 unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).

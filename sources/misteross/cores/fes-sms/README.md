@@ -11,8 +11,8 @@ The package id is `fes.sms` (FogCast `protocol.SystemSMS = "sms"` / library
 SMS). Do not use `fes.mastersystem`.
 
 Master System is a Coleco / SG-1000 sibling, not a second console stack.
-TV80, the legacy TMS9918-style VDP, dual-port RAM wrappers, the GP mailbox and
-both PLL wrappers remain Coleco modules. This tree supplies the SMS memory map,
+`fes_z80_nmos`, the legacy TMS9918-style VDP, dual-port RAM wrappers, the GP mailbox and
+both PLL wrappers are shared. This tree supplies the SMS memory map,
 Mode 4 VDP and six-bit video shell, the SN76489 on ports `0x7E`/`0x7F`, shared
 PCM-to-I2S into the ADV7513, the 8255 joystick ports, VDP-to-INT wiring, the board
 top, Quartus pins and the oracle recipe.
@@ -25,9 +25,9 @@ image route is package-only. `fes.sms` is outside the first-party catalog.
 
 ## Implemented slice
 
-- Verilog TV80 Z80-compatible CPU, clock-enabled from the 52.224 MHz FES system
+- shared `fes_z80_nmos` CPU, clock-enabled from the 52.224 MHz FES system
   domain at exactly 3,579,545 Hz on average, with alternating fractional
-  half-cycle enables (Coleco `t80pa` / `tv80`).
+  half-cycle enables.
 - The OSS package seals a blank 32 KiB ROM map at `0x0000–0x7fff`.
   Library launch selects `cartridge-rom` as an exact 32 KiB binary; the target
   patches its bytes into the RBF before FPGA download. Pad shorter fixed-map
@@ -86,8 +86,8 @@ Cartridge lanes are synchronous M10K reads (`CFG_ASYNC_READ=0`, live `CLK1`,
 `A1EN` and `B1EN` held high). Each lane registers its address on the system
 clock, the bank select `address[14:10]` registers on that same edge, the lane
 mux is combinational, and the output register is the second stage. The CPU
-sees the byte two system clocks after the address. `T80pa` samples `DI` on
-`CEN_n` at T3. Half-cycles are about seven 52.224 MHz clocks apart, and the
+sees the byte two system clocks after the address. `fes_z80_nmos` samples opcodes on
+`ce_p` at the end of T2. Half-cycles are about seven 52.224 MHz clocks apart, and the
 address is driven at the start of T1 and held through that sample, so the
 two-clock byte is stable then. The Verilator CPU path uses the same two
 stages. The OSS recipe rejects every asynchronous M10K.
@@ -207,7 +207,7 @@ It copies Coleco `clocks-oss.sdc`, selects
 `cores/fes-sms/toolchain.lock` (nextpnr `9128800f`, Mistral `8fcc4cb4`, Yosys
 `a4f4f071`), and uses the SMS
 `constraints-oss.qsf` (Coleco video/I2C pins plus ADV7513 I2S). Yosys defines
-`TV80_REFRESH=1`, `FES_SMS_OSS=1`, and `FES_COLECO_OSS=1`. `--synth-only` runs
+`FES_SMS_OSS=1`, and `FES_COLECO_OSS=1`. `--synth-only` runs
 Yosys on a dirty tree and does not seal. The producer uses `--router gpu` and
 a first-pass HIP seed/weight search (starts at seed 3 / HeAP 1000, then
 the remaining `PLACER_SEEDS` and weight 300). Final structured `clk_sys` and

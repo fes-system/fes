@@ -105,6 +105,9 @@ cores (up to 2 GiB, 4,194,304 512-byte sectors, with BIOS CHS translation modes
 in `DiskCommit` word 7 bits 1:0). It supplies matching Verilog, C++ and Go
 constants; a DE25 486 package declares it as a required manifest interface
 alongside `fes.media.ata-disk` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+The optional `fes.fabric.de25-ata-paged-large` 1.0 beside it raises the limit
+to 128 GiB less one sector, and 65,535 cylinders
+([computer I/O](docs/computer-io.md#images-past-2-gib-fesfabricde25-ata-paged-large-10)).
 
 [`fes.fabric.pc386-atapi-cd`](packages/fabric/fes_fabric_pc386_atapi_cd.yaml)
 defines the shared-window control page and data ring layout for pc386 ATAPI

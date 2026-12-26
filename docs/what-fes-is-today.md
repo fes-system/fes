@@ -48,8 +48,9 @@ The move out of fes is under way, not finished:
 - [fes-spectrum](https://github.com/fes-system/fes-spectrum) is the first
   family to move. fes no longer has a copy of the Spectrum. Its pin in
   fes-distribution waits for the fes pin there to pass the removal.
-- [fes-amiga](https://github.com/fes-system/fes-amiga) and
-  [fes-model3](https://github.com/fes-system/fes-model3) started in their own
+- [fes-amiga](https://github.com/fes-system/fes-amiga),
+  [fes-model3](https://github.com/fes-system/fes-model3) and
+  [fes-nds](https://github.com/fes-system/fes-nds) started in their own
   repositories.
 - The other families are still under `sources/misteross/cores/`.
 - fes still has its own `config/cores.toml`, catalog spec and nightly
@@ -126,8 +127,18 @@ In development, with no registered recipe and in no published catalog:
   package that has run on kits.
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
   development package that plays GDI discs; compatibility testing is under way.
-- **Amiga**: simulation only, with no bitstream yet.
+- **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
+  A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages,
+  and eight have run on kits. The PAL A500 and A1200 have started Workbench, and
+  the PAL A1200 and CD32 have run games. Its
+  [list of kit results](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
+  says what is untried.
 - **Sega Model 3**: a design study and a PowerPC 603e.
+- **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
+  DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
+  one ARM program reads the buttons and pen state. The other receives the
+  sample through the simulated FIFO and draws it on both screens. Both CPUs
+  run in software. There is no board build yet.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -236,7 +247,8 @@ Do not say that:
 - FesOS has replaced Linux.
 - An SD card image can be downloaded.
 - Every HDMI+PR persona is a released product.
-- The held-back ports, CD-i, Dreamcast, Amiga or Model 3 are in the catalog.
+- The held-back ports, CD-i, Dreamcast, Amiga, Model 3 or Nintendo DS are in
+  the catalog.
 - A nightly core is a stable release.
 - Firmware comes from the published catalog.
 

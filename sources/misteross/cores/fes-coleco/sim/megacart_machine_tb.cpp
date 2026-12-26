@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Exercise linked BIOS, MegaCart and an installed SGM through real T80 cycles.
+// Exercise linked BIOS, MegaCart and an installed SGM through real Z80 cycles.
 #include "Vsgm_shell_machine.h"
 #include "verilated.h"
 
@@ -19,7 +19,7 @@ static void write_rom() {
     std::array<uint8_t, 139264> rom{};
     rom.fill(0xff);
     rom[0] = 0xc3; rom[1] = 0x00; rom[2] = 0x80; // JP 8000h
-    // Distinct values force the T80 to sample each new address at its read edge.
+    // Distinct values force the Z80 to sample each new address at its read edge.
     rom[8192] = 0x10;                         // bank 0, C000h
     rom[8192 + 3 * 16384] = 0x30;             // bank 3, C000h
     rom[8192 + 3 * 16384 + 0x3fc3] = 0x33;    // select bank 3, FFC3h
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         core.peek_addr = 0x6000 + i;
         tick(core);
         constexpr uint8_t expected[] = {0x10, 0x33, 0x30, 0x55, 0x50, 0x3a, 0x3a};
-        require(core.peek_data == expected[i], "T80 sampled wrong MegaCart byte");
+        require(core.peek_data == expected[i], "Z80 sampled wrong MegaCart byte");
     }
     std::printf("Coleco linked MegaCart CPU/SGM probe passed after %u cycles\n", cycles);
 }

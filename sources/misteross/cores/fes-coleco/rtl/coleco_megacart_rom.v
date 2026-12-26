@@ -9,7 +9,7 @@
 // more clock so the combinational group mux lines up with those bytes.
 // CPU-facing data is valid two system clocks after the address, which is
 // the latency the previous async-Q plus group-register plus data-register
-// path already had. T80pa samples DI on CEN_n at T3, several ~7-clock
+// path already had. fes_z80_nmos samples opcodes at the end of T2, several ~7-clock
 // half-cycles after the address is driven, so those two clocks are stable
 // at the sample.
 module coleco_megacart_rom (

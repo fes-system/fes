@@ -122,16 +122,18 @@ def zx81_text(text: str) -> bytes:
 
 
 def zx81_p(message: str) -> bytes:
-    """A program-less ZX81 .p whose saved display holds `message` on line 0.
+    """A ZX81 .p whose one line, 10 PRINT "message", runs when LOAD ends.
 
-    LOAD restores the display file, so the message is on screen once the
-    tape has loaded.  The file is memory 0x4009..E_LINE-1.  It carries the full
-    793-byte display a 16 KiB machine saves.
+    The text comes from the program, not from a saved display: with 1 or 2 KiB
+    of RAM the Sinclair ROM clears the screen after LOAD.  The display is the
+    collapsed one such a machine saves, which also loads on 16 KiB.  The file
+    is memory 0x4009..E_LINE-1.
     """
-    d_file = 0x407D
-    display = bytearray([0x76])
-    for row in range(24):
-        display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
+    program_at = 0x407D
+    line = b"\xf5\x0b" + zx81_text(message) + b"\x0b\x76"  # PRINT "message"
+    program = struct.pack(">H", 10) + struct.pack("<H", len(line)) + line
+    d_file = program_at + len(program)
+    display = b"\x76" * 25
     vars_ = d_file + len(display)
     e_line = vars_ + 1
     sv = bytearray()
@@ -144,14 +146,14 @@ def zx81_p(message: str) -> bytes:
     sv += bytes([0]) + struct.pack("<H", 0x405D)       # BERG, MEM
     sv += bytes([0, 2]) + struct.pack("<H", 0)         # unused, DF_SZ, S_TOP
     sv += struct.pack("<H", 0xFFFF) + bytes([0x00, 55])  # LAST_K, DB_ST, MARGIN
-    sv += struct.pack("<HH", d_file, 0) + bytes([0])   # NXTLIN (no autorun), OLDPPC, FLAGX
+    sv += struct.pack("<HH", program_at, 0) + bytes([0])  # NXTLIN (autorun), OLDPPC, FLAGX
     sv += struct.pack("<HH", 0, 0x0C8D)                # STRLEN, T_ADDR
     sv += struct.pack("<HHH", 0, 0xFFFF, 0)            # SEED, FRAMES, COORDS
     sv += bytes([0xBC, 0x21, 0x18, 0x40])              # PR_CC, S_POSN, CDFLAG
     sv += bytes(32) + b"\x76"                          # PRBUFF
     sv += bytes(30) + bytes(2)                         # MEMBOT, unused
-    assert 0x4009 + len(sv) == d_file, hex(0x4009 + len(sv))
-    return bytes(sv + display + b"\x80")
+    assert 0x4009 + len(sv) == program_at, hex(0x4009 + len(sv))
+    return bytes(sv + program + display + b"\x80")
 
 
 def zx80_o(message: str) -> bytes:

@@ -459,9 +459,7 @@ class MachineProducerTests(MachineProducerFixture):
                 'Copyright 2012 Paulo Simoes',
             )),
             (c64, 'c64', (
-                'verilog-6502 (Arlet Ottens)',
-                '(C) Arlet Ottens, <arlet@c-scape.nl>',
-                'keep this message, and the copyright notice',
+                'FES NMOS 6502 (GPL-2.0-or-later)',
                 'reSID-derived SID RTL',
                 'VICE 3.10-derived CIA RTL',
             )),

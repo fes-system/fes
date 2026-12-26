@@ -20,7 +20,8 @@ options_file = "../../sources/misteross/cores/fes-pcxt/fes/options.json"
 ```
 
 Nightly also finds this file under each in-tree family's owned core directory
-when the distribution omits `options_file`. An explicit path takes precedence.
+when the distribution omits `options_file`, and in each pinned family
+repository at its pin. An explicit path takes precedence.
 
 The publisher writes the declarations to `core-options.json`, a file beside
 `index.json` with its own signature by the same key. Kits reject a whole index

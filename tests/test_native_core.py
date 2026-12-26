@@ -213,6 +213,24 @@ class NativeCoreTest(unittest.TestCase):
             self.smoke_rom(repo, commit, core="fes.other")
         self.assemble(repo, commit)
 
+    def test_nightly_takes_core_settings_from_the_family_at_its_pin(self):
+        import nightly_catalog
+        with_options = self.family({"cores/fes-demo/fes/options.json": '{"layout": "demo"}\n'})
+        without = self.family()
+        spec = self.root / "official.toml"
+        spec.write_text('publisher_id = "org.fes.official"\n[[cores]]\ncore_id = "fes.demo"\n')
+        cells = {("de10_nano", "fes.demo"): {"archive": "/x"}}
+        for (repo, commit), expected in ((with_options, '{"layout": "demo"}\n'), (without, None)):
+            registry = self.root / "cores.toml"
+            registry.write_text(f'version = 3\n[[cores]]\nfamily = "demo"\norigin = "native"\n'
+                                f'repo = "{repo}"\ncommit = "{commit}"\n')
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as scratch, \
+                    mock.patch.object(native_core.cores, "NATIVE_REPOSITORY", str(repo)):
+                pinned = nightly_catalog.family_options(scratch, registry)
+                row = nightly_catalog.nightly_spec(spec, cells, pinned_options=pinned)[0]["cores"][0]
+                path = row.get("options_file")
+                self.assertEqual(path and Path(path).read_text(), expected)
+
     def test_no_smoke_rom_without_a_file_a_rom_or_a_family(self):
         repo, commit = self.family()
         self.assertIsNone(self.smoke_rom(repo, commit))

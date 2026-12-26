@@ -15,9 +15,17 @@ namespace mister { namespace native { namespace {
 const std::string kLayout = "fes.ata-disk.delta";
 constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
 // 174 + 36 entries for every chunk of a base image bounded by max_bytes.
-std::size_t MaximumManifestBytes(std::uint32_t max_bytes)
+std::size_t MaximumManifestBytes(std::uint64_t max_bytes)
 {
     return 174 + 36 * std::size_t(AtaDiskChunkCount(max_bytes));
+}
+// Layout 1.0 states the base size in bytes. Past 2 GiB the record is 1.1,
+// which states it in sectors.
+unsigned LayoutMinor(std::uint64_t base_size) { return base_size > generated::FesDe25AtaPagedMaxBytes ? 1 : 0; }
+std::uint32_t SizeField(std::uint64_t base_size)
+{
+    return static_cast<std::uint32_t>(LayoutMinor(base_size) ?
+        base_size / generated::FesComputerAtaDiskSectorBytes : base_size);
 }
 Error Bad(const char* text) { return {ErrorCode::corrupt_data, text, "media_data"}; }
 Error Incompatible(const char* text) { return {ErrorCode::incompatible_data, text, "media_data"}; }
@@ -123,8 +131,8 @@ bool ChunkName(const std::string& name) {
 } // namespace
 
 AtaBaseImage::~AtaBaseImage() { close(fd_); }
-Error AtaBaseImage::Open(const std::string& path, std::uint32_t size, std::unique_ptr<AtaBaseImage>* output,
-    std::uint32_t max_bytes)
+Error AtaBaseImage::Open(const std::string& path, std::uint64_t size, std::unique_ptr<AtaBaseImage>* output,
+    std::uint64_t max_bytes)
 {
     if (!output || path.empty() || path[0] != '/' || !ValidAtaDiskSize(size, max_bytes))
         return {ErrorCode::invalid_request, "invalid ATA disk image path or size", "admission"};
@@ -133,7 +141,7 @@ Error AtaBaseImage::Open(const std::string& path, std::uint32_t size, std::uniqu
     struct stat st {};
     if (fstat(file.value, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || std::uint64_t(st.st_size) != size)
         return {ErrorCode::invalid_request, "ATA disk image size differs from the request", "admission"};
-    output->reset(new AtaBaseImage(file.value));
+    output->reset(new AtaBaseImage(file.value, path, size));
     file.value = -1;
     return {};
 }
@@ -148,7 +156,87 @@ Error AtaBaseImage::Read(std::uint64_t offset, unsigned char* bytes, std::size_t
     }
     return {};
 }
-Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* output, std::uint32_t max_bytes)
+namespace {
+const char kChunkListMagic[] = "FESCHNK1";
+std::string ChunkListPath(const std::string& image) { return image + ".chunks"; }
+std::vector<unsigned char> EncodeChunkList(const std::string& sha256, std::uint64_t size,
+    const std::vector<std::array<std::uint8_t, 32>>& chunks)
+{
+    std::vector<unsigned char> bytes(kChunkListMagic, kChunkListMagic + 8);
+    PutDigest(&bytes, sha256);
+    Put32(&bytes, static_cast<std::uint32_t>(size));
+    Put32(&bytes, static_cast<std::uint32_t>(size >> 32));
+    Put32(&bytes, kChunk);
+    Put32(&bytes, static_cast<std::uint32_t>(chunks.size()));
+    for (const auto& chunk : chunks) bytes.insert(bytes.end(), chunk.begin(), chunk.end());
+    const auto checksum = Hash(bytes.data(), bytes.size());
+    bytes.insert(bytes.end(), checksum.begin(), checksum.end());
+    return bytes;
+}
+// False for a missing, damaged or foreign list: the image is then hashed.
+bool ReadChunkList(const std::string& path, const std::string& sha256, std::uint64_t size,
+    std::vector<std::array<std::uint8_t, 32>>* output)
+{
+    std::vector<unsigned char> bytes;
+    bool missing = false;
+    const std::size_t count = AtaDiskChunkCount(size);
+    if (!ReadFile(AT_FDCWD, path.c_str(), 88 + 32 * count, &bytes, &missing).ok() || missing ||
+        bytes.size() != 88 + 32 * count)
+        return false;
+    std::vector<std::array<std::uint8_t, 32>> chunks(count);
+    for (std::size_t i = 0; i < count; ++i)
+        std::copy_n(bytes.begin() + 56 + 32 * i, 32, chunks[i].begin());
+    // Encoding is canonical, so equal bytes check every field and the sum.
+    if (EncodeChunkList(sha256, size, chunks) != bytes) return false;
+    *output = std::move(chunks);
+    return true;
+}
+// Best effort: without a list the next launch hashes the image again.
+void WriteChunkList(const std::string& path, const std::vector<unsigned char>& bytes)
+{
+    const std::size_t slash = path.rfind('/');
+    FD directory(open(slash == 0 ? "/" : path.substr(0, slash).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    // The agent removes unfinished .stage- files from its image store.
+    if (directory.value >= 0)
+        (void)Replace(directory.value, ".stage-chunks-", path.substr(slash + 1), bytes.data(), bytes.size());
+}
+} // namespace
+Error AtaBaseImage::Verify(const std::string& sha256)
+{
+    if (!Digest(sha256)) return {ErrorCode::invalid_request, "invalid ATA disk image identity", "admission"};
+    const std::string list = ChunkListPath(path_);
+    if (ReadChunkList(list, sha256, size_, &chunks_)) return {};
+    std::vector<std::array<std::uint8_t, 32>> chunks;
+    std::vector<unsigned char> chunk(kChunk);
+    Sha256 whole;
+    for (std::uint32_t index = 0; index < AtaDiskChunkCount(size_); ++index) {
+        const std::uint32_t length = AtaDiskChunkLength(size_, index);
+        const Error error = Read(std::uint64_t(index) * kChunk, chunk.data(), length);
+        if (!error.ok()) return error;
+        whole.Update(chunk.data(), length);
+        chunks.push_back(Hash(chunk.data(), length));
+    }
+    if (Sha256Hex(whole.Final()) != sha256)
+        return {ErrorCode::corrupt_data, "ATA disk image differs from its base identity", "identity"};
+    WriteChunkList(list, EncodeChunkList(sha256, size_, chunks));
+    chunks_ = std::move(chunks);
+    return {};
+}
+Error AtaBaseImage::ReadChunk(std::uint32_t index, std::vector<unsigned char>* output) const
+{
+    if (!output || index >= chunks_.size())
+        return {ErrorCode::io_failed, "ATA disk image chunk is out of range or not verified", "input"};
+    std::vector<unsigned char> bytes(AtaDiskChunkLength(size_, index));
+    const Error error = Read(std::uint64_t(index) * kChunk, bytes.data(), bytes.size());
+    if (!error.ok()) return error;
+    if (Hash(bytes.data(), bytes.size()) != chunks_[index]) {
+        (void)unlink(ChunkListPath(path_).c_str());
+        return {ErrorCode::corrupt_data, "ATA disk image chunk differs from its base identity", "identity"};
+    }
+    *output = std::move(bytes);
+    return {};
+}
+Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* output, std::uint64_t max_bytes)
 {
     if (!output || !ValidMediaDataIdentity(delta.identity) || !ValidAtaDiskSize(delta.base_size, max_bytes))
         return Bad("invalid ATA disk delta identity or size");
@@ -166,9 +254,9 @@ Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* outp
     PutDigest(&bytes, delta.identity.base_media_id);
     Put16(&bytes, delta.identity.unit);
     Put16(&bytes, 1);
-    Put16(&bytes, 0);
+    Put16(&bytes, LayoutMinor(delta.base_size));
     Put16(&bytes, static_cast<unsigned>(kLayout.size()));
-    Put32(&bytes, delta.base_size);
+    Put32(&bytes, SizeField(delta.base_size));
     Put32(&bytes, kChunk);
     Put32(&bytes, static_cast<std::uint32_t>(delta.chunks.size()));
     bytes.insert(bytes.end(), kLayout.begin(), kLayout.end());
@@ -182,7 +270,7 @@ Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* outp
     return {};
 }
 Error DecodeAtaDelta(const std::vector<unsigned char>& bytes, const MediaDataIdentity& identity,
-    std::uint32_t base_size, AtaDiskDelta* output, std::uint32_t max_bytes)
+    std::uint64_t base_size, AtaDiskDelta* output, std::uint64_t max_bytes)
 {
     if (!output || !ValidMediaDataIdentity(identity) || !ValidAtaDiskSize(base_size, max_bytes))
         return Bad("invalid ATA disk delta identity or size");
@@ -208,9 +296,9 @@ Error DecodeAtaDelta(const std::vector<unsigned char>& bytes, const MediaDataIde
         !std::equal(game.begin(), game.end(), bytes.begin() + 40) ||
         !std::equal(base.begin(), base.end(), bytes.begin() + 72) || Get16(bytes, 104) != identity.unit)
         return Incompatible("ATA disk delta identity mismatch");
-    if (Get16(bytes, 106) != 1 || Get16(bytes, 108) != 0 || Get32(bytes, 116) != kChunk)
+    if (Get16(bytes, 106) != 1 || Get16(bytes, 108) > 1 || Get32(bytes, 116) != kChunk)
         return Incompatible("unsupported ATA disk delta layout");
-    if (Get32(bytes, 112) != base_size)
+    if (Get16(bytes, 108) != LayoutMinor(base_size) || Get32(bytes, 112) != SizeField(base_size))
         return Incompatible("ATA disk delta base size differs from the image");
     AtaDiskDelta delta;
     delta.identity = identity;
@@ -239,15 +327,15 @@ AtaDiskDelta MergeAtaDelta(const AtaDiskDelta& existing, const std::vector<AtaDe
     return merged;
 }
 
-AtaDeltaFile::AtaDeltaFile(int directory, MediaDataIdentity identity, std::uint32_t base_size, std::uint32_t max_bytes)
+AtaDeltaFile::AtaDeltaFile(int directory, MediaDataIdentity identity, std::uint64_t base_size, std::uint64_t max_bytes)
     : directory_(directory), identity_(std::move(identity)), base_size_(base_size), max_bytes_(max_bytes) {}
 AtaDeltaFile::~AtaDeltaFile()
 {
     for (const auto& staged : staged_chunks_) close(staged.second);
     close(directory_);
 }
-Error AtaDeltaFile::Open(const std::string& root, const MediaDataIdentity& identity, std::uint32_t base_size,
-    std::unique_ptr<AtaDeltaFile>* output, std::uint32_t max_bytes)
+Error AtaDeltaFile::Open(const std::string& root, const MediaDataIdentity& identity, std::uint64_t base_size,
+    std::unique_ptr<AtaDeltaFile>* output, std::uint64_t max_bytes)
 {
     if (!output || !ValidAtaDiskSize(base_size, max_bytes)) return Bad("invalid ATA disk delta identity or size");
     int directory = -1;

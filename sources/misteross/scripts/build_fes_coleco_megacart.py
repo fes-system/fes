@@ -91,7 +91,7 @@ def build_commands(root: Path, output: Path, build_id: str,
     if set(tools) != {"yosys", "nextpnr-mistral"}:
         raise BuildError("Coleco MegaCart commands require authenticated tools")
     program = (
-        "read_verilog -sv -DTV80_REFRESH=1 -DFES_COLECO_OSS=1 "
+        "read_verilog -sv -DFES_COLECO_OSS=1 "
         "-DFES_COLECO_EXPANSION_V2_DEV=1 -DFES_COLECO_MEGACART_LINK=1 "
         f"-I cores/fes-common/generated -I cores/fes-coleco/rtl {' '.join(RTL_SOURCES)}; "
         f"chparam -set BUILD_ID 128'h{build_id} top; "

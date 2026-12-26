@@ -90,6 +90,7 @@ func TestLoadRefusesBadObjectsAndKeepsGoodOnes(t *testing.T) {
 		{name: "kind", change: func(m *Manifest) { m.Kind = "rom" }, want: "kind"},
 		{name: "firmware rom", change: func(m *Manifest) { m.ROMID = "" }, want: "missing rom_id"},
 		{name: "disk rom", change: func(m *Manifest) { m.Kind = KindDisk }, want: "a disk names no rom_id"},
+		{name: "soundfont rom", change: func(m *Manifest) { m.Kind = KindSoundFont }, want: "a soundfont names no rom_id"},
 		{name: "no origins", change: func(m *Manifest) { m.Origins = nil }, want: "missing origins"},
 		{name: "file", change: func(m *Manifest) { m.File = "../escape.rom" }, want: "image file"},
 		{name: "origin", change: func(m *Manifest) { m.Origins[0].URL = "http://example.invalid/x" }, want: "origin url"},
@@ -173,6 +174,31 @@ func TestLoadKeepsOneDiskPerCoreBesideItsFirmware(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	if len(problems) != 1 || !strings.Contains(problems[0].Error(), "a disk for fes.test is already bundled by b-disk") {
+		t.Fatalf("problems %v", problems)
+	}
+}
+
+func TestLoadValidatesSoundFontHeaderAndOnePerCore(t *testing.T) {
+	sfData := append([]byte("RIFF\x10\x00\x00\x00sfbk"), bytes.Repeat([]byte{0x11}, 16)...)
+	makeSF := func(id string, data []byte) Manifest {
+		return Manifest{
+			Format: Format, Kind: KindSoundFont, ID: id, Name: "Test SoundFont", Version: "1.0",
+			CoreID: "fes.pc386", File: id + ".sf2", Size: int64(len(data)),
+			SHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+			Licence: "GPL-2.0-only", LicenceName: "GNU General Public License v2", Notice: "Free.",
+			Origins: []Location{{URL: "https://example.invalid/sf.tar.gz", SHA256: strings.Repeat("a", 64)}},
+		}
+	}
+	root := t.TempDir()
+	writeObject(t, root, makeSF("a-sf", sfData), sfData)
+	writeObject(t, root, makeSF("b-sf", sfData), sfData)
+	badData := []byte("NOT_A_RIFF_SFBK_FILE")
+	writeObject(t, root, makeSF("c-bad", badData), badData)
+	got, problems := Load(root)
+	if len(got) != 1 || got[0].ID != "a-sf" || got[0].Kind != KindSoundFont {
+		t.Fatalf("got %+v", got)
+	}
+	if len(problems) != 2 || !strings.Contains(problems[0].Error(), "a soundfont for fes.pc386 is already bundled by a-sf") || !strings.Contains(problems[1].Error(), "RIFF sfbk") {
 		t.Fatalf("problems %v", problems)
 	}
 }

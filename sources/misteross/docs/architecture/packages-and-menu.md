@@ -125,11 +125,9 @@ explicitly name their output directory. `scripts/fes_de10nano_evidence.py`
 validates the fixed video/audio board profile with resource expectations supplied
 by each producer; those policies are not universal core limits.
 
-`cores/fes-common/rtl` owns the CPU wrapper and TV80 implementation used by
+`cores/fes-common/rtl` owns the clock enables and NMOS Z80 implementation used by
 Coleco, SMS and SG-1000, their shared PLLs, RAMs, TMS9918 video path and legacy
-simple-computer mailbox. Existing HDL module names remain unchanged. TV80 retains
-its embedded MIT notices and pinned upstream attribution; other moved files
-retain their original SPDX notices. Core-specific machines, reset ROMs, diagnostics,
+simple-computer mailbox. Core-specific machines, reset ROMs, diagnostics,
 and constraints remain in their existing directories. The old Coleco producer
 selects the repository-level `toolchain.lock`. Registered Coleco, SMS and
 SG-1000 producers select per-core locks. SMS and SG-1000 match the repository
@@ -153,7 +151,7 @@ The contained `scripts/benchmark_fes_z80.py` diagnostic targets Cyclone V and
 records routed timing from exact source/tool snapshots without producing an
 RBF. Its optional `--require-target` timing gate fails if any selected seed
 misses the requested clock, after preserving the reports.
-SG-1000, ZX81 and the Spectrum models select the NMOS variant. Coleco and SMS retain TV80. The synthetic raw-pin replay self-test is included in
+Coleco, SMS, SG-1000, ZX81 and the Spectrum models select the NMOS variant. The synthetic raw-pin replay self-test is included in
 `make sim-fes-z80`; operator-supplied genuine-chip captures use the same
 strict half-edge comparator. No physical-chip equivalence is inferred from
 software vectors, synthetic waveforms or a timing-passing FPGA build.
@@ -166,9 +164,7 @@ their original manifests and source provenance; this organization does not confe
 routed-RBF or hardware acceptance on newly built packages.
 
 Simulation Makefile targets probe whether Verilator recognizes the optional
-PROCASSINIT warning category before suppressing it. CPU simulations narrowly
-suppress BLKSEQ for the existing TV80 implementation, consistent with SMS and
-SG-1000; other warnings remain fatal.
+PROCASSINIT warning category before suppressing it.
 
 Pong, ZX81, Coleco, SMS and SG-1000 board tops name their endpoint instance `gp_mailbox`
 to avoid the SystemVerilog `mailbox` keyword collision in Verilator 5.032.

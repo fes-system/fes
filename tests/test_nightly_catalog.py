@@ -59,6 +59,31 @@ class NightlySpecTest(unittest.TestCase):
         # A qualified cell with no official row is reported, MENU excepted.
         self.assertEqual(unlisted, ["de10_nano/fes.sms"])
 
+    def test_only_declared_firmware_reaches_the_nightly_spec(self):
+        cells = {("de10_nano", "fes.zx81"): {"archive": "/a"},
+                 ("de25_nano", "fes.zx81"): {"archive": "/b"}}
+        spec, _ = nightly_catalog.nightly_spec(self.spec(), cells)
+        self.assertNotIn("firmware", spec)
+        path = self.spec(SPEC + """
+[[firmware]]
+dir = "staged-firmware/fes-open-zx81"
+[[firmware]]
+dir = "/store/extra"
+""")
+        spec, _ = nightly_catalog.nightly_spec(path, cells)
+        # One object serves both board variants. The publisher reads a
+        # temporary JSON file outside the distribution checkout.
+        self.assertEqual(spec["firmware"], [
+            {"dir": str(path.resolve().parent / "staged-firmware/fes-open-zx81")},
+            {"dir": "/store/extra"}])
+
+    def test_malformed_firmware_declarations_fail_before_path_resolution(self):
+        cells = {("de10_nano", "fes.zx81"): {"archive": "/a"}}
+        for declaration in ('firmware = {}', 'firmware = [2]', 'firmware = [{}]',
+                            'firmware = [{dir=42}]', 'firmware = [{dir="  "}]'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, "firmware"):
+                nightly_catalog.nightly_spec(self.spec(declaration + "\n" + SPEC), cells)
+
     def test_icon_paths_resolve_against_the_official_spec(self):
         # The publisher reads the nightly spec from a temporary directory, so an
         # icon named relative to official.toml must reach it as an absolute path.
@@ -251,13 +276,14 @@ class LiveChannelTest(unittest.TestCase):
         return dict(core_id=core_id, compatibility=dict(platform=platform),
                     artifact=dict(sha256=package, package_id=package))
 
-    def stage(self, cells, drop=()):
+    def stage(self, cells, drop=(), *, firmware=(), omit_firmware=False):
         """Run stage with a stand-in for the Go publisher."""
         for name in nightly_catalog.CHANNEL_KEY_FILES:
             (self.work / name).touch()
         spec_file = self.work / "official.toml"
         spec_file.write_text('publisher_id = "org.fes.official"\n' + "".join(
-            f'[[cores]]\ncore_id = "{c}"\n[cores.compatibility]\nplatform = "{p}"\n' for p, c in cells))
+            f'[[cores]]\ncore_id = "{c}"\n[cores.compatibility]\nplatform = "{p}"\n' for p, c in cells)
+            + "".join(f'[[firmware]]\ndir = "{path}"\n' for path in firmware))
         staged = {}
 
         def publisher(args, _bin):
@@ -267,6 +293,9 @@ class LiveChannelTest(unittest.TestCase):
                     cores=[self.core(r["compatibility"]["platform"], r["core_id"], "new") for r in spec["cores"]],
                     kit_software=[dict(r, version="v") for r in spec["kit_software"]],
                     os_images=[dict(r, platform=r["id"].rsplit("-", 1)[0], version="v") for r in spec["os_images"]])
+                if spec.get("firmware") and not omit_firmware:
+                    staged["firmware"] = [json.loads((Path(f["dir"]) / "manifest.json").read_text())
+                                          for f in spec["firmware"]]
                 output = Path(args[args.index("--output") + 1])
                 (self.work / "generation").mkdir()
                 output.symlink_to(self.work / "generation")
@@ -295,6 +324,31 @@ class LiveChannelTest(unittest.TestCase):
         before = (self.history / "os-images/entries.json").read_bytes()
         nightly_catalog.keep_live(self.index, self.url, self.history)
         self.assertEqual((self.history / "os-images/entries.json").read_bytes(), before)
+
+    def test_stage_reports_verified_firmware_once_for_both_boards(self):
+        folder = self.work / "staged" / "fes-open-c64"
+        folder.mkdir(parents=True)
+        record = dict(id="fes-open-c64", core_id="fes.c64", version="1.0", sha256="d" * 64)
+        (folder / "manifest.json").write_text(json.dumps(record))
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
+                 ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
+        result = self.stage(cells, firmware=["staged/fes-open-c64"])
+        self.assertEqual(result["firmware"], [record])
+
+    def test_refuses_a_feed_missing_the_first_declared_firmware(self):
+        with self.assertRaisesRegex(ValueError, "firmware"):
+            self.stage([("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")],
+                       firmware=["staged/fes-open-zx81"], omit_firmware=True)
+        self.assertFalse((self.work / "feed").is_symlink())
+        self.assertFalse((self.work / "generation").exists())
+
+    def test_live_firmware_requires_explicit_removal(self):
+        self.index["firmware"] = [dict(id="fes-open-zx81", core_id="fes.zx81")]
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
+        with self.assertRaisesRegex(ValueError, "firmware/fes-open-zx81"):
+            self.stage(cells)
+        result = self.stage(cells, drop=["firmware/fes-open-zx81"])
+        self.assertNotIn("firmware", result)
 
     def test_refuses_to_lose_a_live_core_and_leaves_no_feed(self):
         with self.assertRaisesRegex(ValueError, "cores/de25_nano/mister.snes"):
