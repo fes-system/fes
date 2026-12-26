@@ -43,11 +43,12 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # 15/16-bpp VBE direct-color scanout runs synchronously in clk with zero new CDC crossings.
 # OPL3 (YMF262, 388h-38Bh, SB base+0..3/8..9, stereo L/R into pc386_mixer) runs synchronously in clk with zero new CDC crossings.
 # pc386_mpu401 (UART mode, 330h-331h, IRQ 2/9) and pc386_mpu401_bridge (HPS DDR MIDI/PCM transport, 2 M10Ks) run synchronously in clk and add zero new CDC crossings.
+# gameport_mode[1:0] (fes.pc386.machine word 7) is synchronous in clk and adds zero new CDC crossings.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '7ae8209a56903bbc70023d1a7bbffdf843db230bec712a48f95964f54a0aa384',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '2f7380a2f8fe68012e3e7f180d29eb4103b30ffa57d220215ba35fa1f34c5eb9',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'b362710ccd0c20b836c29f702e1f41be86225bab1337f18641d84fe1ecdcd304',
-    'cores/fes-pc386/rtl/pc386_machine.sv': '51e6c4a19cfb56cefbd56c333fc7c085ed7714a1fe963e7d107227987c41fc24',
+    'cores/fes-pc386/rtl/pc386_machine.sv': 'c95ece1a48f018c7fb5005741bb70878ca517174a2fdeccf11dffd058d85c282',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': 'f248e38aac9674fb0ce7436aa295654733287b3696685135e23de30f4eca84ab',
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':

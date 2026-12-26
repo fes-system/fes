@@ -32,7 +32,7 @@ func validMachineOptions(s coreoptions.Schema) bool {
 	case cg.FesComputerInterfacePc386MachineID:
 		words, valid = computer.Pc386MachineDefaults(), computer.ValidPc386Machine
 		// Preset and frequency are interdependent. They're not scalar options.
-		first, end = int(cg.FesComputerPc386CodeProfileIndex), int(cg.FesComputerPc386SbDmaIndex)
+		first, end = int(cg.FesComputerPc386CodeProfileIndex), int(cg.FesComputerPc386CmosStartIndex)
 	case cg.FesComputerInterfacePcxtMachineID:
 		words, valid = computer.PcxtMachineDefaults(), computer.ValidPcxtMachine
 		end = int(cg.FesComputerPcxtReserved0Index)
@@ -205,6 +205,42 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 		s.originals[o.Word] = words[o.Word]
 		words[o.Word] = choice.Value
 	}
+	return words
+}
+
+func (s *launchSettings) supportsGameportAuto() bool {
+	if s.target.Schema.Layout != cg.FesComputerInterfacePc386MachineID {
+		return false
+	}
+	for _, o := range s.target.Schema.Options {
+		if o.Word == int(cg.FesComputerPc386GameportIndex) {
+			return slices.ContainsFunc(o.Choices, func(c coreoptions.Choice) bool {
+				return c.Value == uint16(cg.FesComputerPc386GameportOn)
+			})
+		}
+	}
+	return false
+}
+
+// autoGameport resolves gameport mode 0 (auto) to 1 (on) at launch when a
+// gamepad is attached and the active package's PackageID-bound options schema
+// declares word-7 gameport support, while keeping the original word for Stop.
+// Pre-change fes.pc386 and fes.pcp5 packages and explicit on/off choices are
+// left untouched.
+func (s *launchSettings) autoGameport(gamepadAttached bool, words []uint16) []uint16 {
+	index := int(cg.FesComputerPc386GameportIndex)
+	if !gamepadAttached || !s.supportsGameportAuto() || len(words) != int(cg.FesComputerPc386MachineWordCount) ||
+		words[index] != uint16(cg.FesComputerPc386GameportAuto) {
+		return words
+	}
+	words = slices.Clone(words)
+	if s.originals == nil {
+		s.originals = make(map[int]uint16)
+	}
+	if _, kept := s.originals[index]; !kept {
+		s.originals[index] = words[index]
+	}
+	words[index] = uint16(cg.FesComputerPc386GameportOn)
 	return words
 }
 

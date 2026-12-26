@@ -399,7 +399,7 @@ struct ActiveCorePackage {
 	CoreStaticComposition static_composition;
 };
 
-// fes.pc386.machine 1.0 settings, words 0..6 of its record.
+// fes.pc386.machine 1.0 settings, words 0..7 of its record.
 struct Pc386MachineSettings {
 	std::uint16_t preset = 0;
 	std::uint16_t frequency = 0;
@@ -408,6 +408,7 @@ struct Pc386MachineSettings {
 	std::uint16_t sb_base = 0x220;
 	std::uint16_t sb_irq = 7;
 	std::uint16_t sb_dma = 1;
+	std::uint16_t gameport = 0;
 };
 
 // fes.pcxt.machine 1.0 settings, words 0..1 of its record.

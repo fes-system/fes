@@ -102,6 +102,7 @@ Use these when the start-here page names the job and you need the steps.
 | See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
 | See who may drive a running session's input | [Session input rules](design/session-input-rules.md) |
+| Read how native cores will keep game saves on the DE25 (proposal) | [Save memory](design/save-memory.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
 | Use the DE25-Nano board SDRAM | [DE25 board SDRAM](de25-sdram.md) |
 | See when nightly qualification rebuilds a core | [Nightly qualification](nightly-qualification.md) |
