@@ -43,8 +43,9 @@ those trees (#668).
 - `report` treats a `native-plan` or `native-simulation` failure as a
   nightly regression.
 
-No native family is pinned in `config/cores.toml` yet. Spectrum remains
-in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+No native family is pinned in this repository's `config/cores.toml`. The
+Spectrum has left the tree and is pinned in fes-distribution instead, once its
+fes pin has passed the removal. Without a pinned family,
 `native-plan` writes `matrix=[]` and the `native-simulation` jobs are
 skipped.
 

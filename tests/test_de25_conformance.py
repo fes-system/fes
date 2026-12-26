@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -828,6 +829,12 @@ class Spec(unittest.TestCase):
             with self.assertRaises(ValueError):
                 conf.key_tap(bad)
 
+    def test_local_names_are_plain_file_names(self):
+        for name in ("../disc.cue", "a/b.cue", "", ".hidden"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"fes.x": {"steps": [{"name": "s", "cli": ["core-cd-install", f"local:{name}"]}]}}))
+        conf.load_spec(self.write({"fes.x": {"steps": [{"name": "s", "cli": ["core-cd-install", "local:disc-1.cue"]}]}}))
+
     def test_rejects_bad_steps(self):
         bad = [
             [{"name": "a", "keys": ["p"], "mouse": [1, 1, 0]}],
@@ -866,6 +873,7 @@ class Spec(unittest.TestCase):
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
                 "neogeo", "psx", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
         }
@@ -1300,6 +1308,25 @@ class Run(unittest.TestCase):
             report = self.run_steps(steps, FakeHost(), [])
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_cli_local_argument(self):
+        steps = [{"name": "disc", "cli": ["core-cd-install", "local:disc.cue"], "bind": {"disc": "media_id"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "disc.cue").write_text("FILE")
+            host = FakeHost()
+            host.replies = {"core-cd-install": {"media_id": "c" * 64}}
+            with mock.patch.dict(os.environ, {conf.LOCAL_MEDIA_ENV: tmp}):
+                report = self.run_steps(steps, host, [])
+            self.assertEqual(report["verdict"], "PASS", report)
+            self.assertIn(("core-cd-install", str(Path(tmp) / "disc.cue")), host.calls)
+            # Not supplied, or not there: the step fails and runs no command.
+            for root in ("", str(Path(tmp) / "none")):
+                with self.subTest(root=root), mock.patch.dict(os.environ, {conf.LOCAL_MEDIA_ENV: root}):
+                    host = FakeHost()
+                    report = self.run_steps(steps, host, [])
+                    self.assertFalse(report["checks"]["disc"]["ok"])
+                    self.assertIn("not supplied", report["checks"]["disc"]["detail"])
+                    self.assertEqual([c for c in host.calls if c[0] == "core-cd-install"], [])
 
     def test_put_sends_the_filled_body(self):
         steps = [{"name": "read", "api": "/api/v1/x", "bind": {"revision": "revision"}},
@@ -1885,6 +1912,19 @@ class Main(unittest.TestCase):
                 cli.assert_called_once_with("launch", "/games/a.bin")
                 events = [call.args[1]["event"] for call in req.call_args_list]
                 self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
+                self.assertEqual(report["verdict"], verdict)
+
+    def test_a_pad_step_attaches_input_without_a_launch_or_keys(self):
+        for session, pressed, verdict in (("s1", ["left", "up"], "PASS"), ("", [], "FAIL")):
+            with self.subTest(session=session), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = session
+                host.press.return_value = {}
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.cdi", [{"name": "moves", "pad": ["left", "up"]}], [], host,
+                                      "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual([call.args[0] for call in host.press.call_args_list], pressed)
                 self.assertEqual(report["verdict"], verdict)
 
     def test_game_missing_from_the_library_fails(self) -> None:

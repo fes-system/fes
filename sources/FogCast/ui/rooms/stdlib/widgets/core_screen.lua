@@ -128,6 +128,8 @@ local games = {}
 --     (kit.cores `cartridge`), read with the machine rows; nil off a kit
 --   kit_cores: core id -> installed kit core row (kit.cores), read with
 --     the machine rows; a core with no library entry starts from its package
+--   built_in: core id -> true when the host fills its firmware; nil until
+--     the host answers a hardware read
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
 -- cart_systems is the systems whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
@@ -139,10 +141,12 @@ lst.cart_systems = function()
   return (played and played[1]) and played or nil
 end
 -- package_core is the selected model's installed kit core when it starts
--- on its own: no library entry names it and it boots no cartridge.
+-- on its own: no library entry names it, it boots no cartridge, and it is
+-- not one the host starts from an entry still to be set up.
 lst.package_core = function()
   local k = lst.kit_cores and lst.kit_cores[selected_core]
   if not k or k.cartridge or (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
+  if lst.built_in and families.host_starts(k, lst.built_in) then return nil end
   return k
 end
 local game_i, scroll, scroll_pending = 1, 0, true
@@ -581,7 +585,9 @@ local function read_hardware()
       return
     end
     computers, machine_media, packages, start_disks = {}, {}, {}, {}
+    lst.built_in = nil
     if value and not err then
+      lst.built_in = value.built_in_firmware or {}
       live = value.session
       hardware_unavailable = false
       packages = value.packages or {}
@@ -1389,7 +1395,7 @@ local function upper_sig()
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    room.width, room.height, icon_state(),
+    tostring(lst.package_core()), room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)
