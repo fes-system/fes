@@ -232,6 +232,30 @@ network failure up to three times, and each of those reads fails within
 30 seconds. Install, activate, and cancel are not retried. A kit that still
 does not answer reports that it is not ready.
 
+## Old releases
+
+The supervisor deletes installed releases that nothing can return to. It keeps:
+
+- the running release, the current selection and the previous one;
+- the last five different releases that were accepted, counting those two;
+- the factory release of the running image;
+- the three newest installs, so a bundle can be installed now and activated
+  later;
+- the factory release that wrote each retained catalog snapshot, because
+  restoring that snapshot needs its helper.
+
+It deletes one release per second, and only while no core runs and no
+activation is pending or unreleased. It starts after the supervisor starts and
+again after each accepted activation. An error is logged, and the cleanup waits
+for the next of those two moments. A deleted release can be installed again
+from its bundle.
+
+A script that returns a kit to a release must read that release from the kit's
+selection when it starts, or install the bundle again before it activates it.
+
+The cleanup is part of the OS-owned supervisor, so a kit gets it with an OS
+image, not with a kit software bundle.
+
 ## Install from the catalog
 
 A kit whose software the supervisor manages also follows its update channel
