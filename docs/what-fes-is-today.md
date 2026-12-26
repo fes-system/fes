@@ -11,7 +11,7 @@ This is the only overview page that lists cores and ports. The
 [project map](project-map.md) link here instead of keeping their own lists.
 CI (`scripts/check_doc_links.py`) fails when a core in
 [config/core-recipes.toml](../config/core-recipes.toml) or a port in
-[config/cores.toml](../config/cores.toml) is missing from this page, or a
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) is missing from this page, or a
 port's release scope here is wrong. The rest is prose: a change that makes a
 sentence wrong updates it in the same PR.
 
@@ -52,10 +52,8 @@ The move out of fes is under way, not finished:
   [fes-model3](https://github.com/fes-system/fes-model3) started in their own
   repositories.
 - The other families are still under `sources/misteross/cores/`.
-- fes still has its own `config/cores.toml`, catalog spec and nightly
-  qualification. They are deleted here once fes-distribution's nightly has
-  proved itself ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
-  Until then the fes-distribution copy of the catalog spec is the current one.
+- The pins, catalog spec and nightly qualification live only in
+  fes-distribution ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 CPUs and other parts that several cores use live in
 `sources/misteross/cores/fes-common`, and a new general-purpose CPU starts

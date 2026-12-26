@@ -6,7 +6,7 @@ records what the live tree wires up, and which catalog lists are still
 empty. The catalog lists were checked on 26 December 2026.
 
 Related: [What FES is today](what-fes-is-today.md),
-[catalog spec](../config/catalog-v2/README.md),
+[catalog spec](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md),
 [bundled firmware](bundled-firmware.md),
 [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md),
 [ADR 0014](adr/0014-firmware-from-the-catalog.md),
@@ -24,10 +24,8 @@ root key; nightly uses a delegated channel key
 
 The current publisher spec is
 [`config/catalog-v2/official.toml` in fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
-This tree still has an older copy, which goes when
-[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)'s cut-over is
-done. The older copy still lists one row per ZX81, Spectrum and C64 model;
-those recipes are deleted, and the nightly skips the rows.
+fes no longer keeps a copy
+([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 The spec records, per core, only what a sealed `.fcore` does not carry:
 `release_scope`, `standing`, `core_class`, licence and media hints.
@@ -72,7 +70,7 @@ Absent from `official.toml` today:
 
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
-  [config/cores.toml](../config/cores.toml), never from this spec.
+  [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), never from this spec.
 - `fes.sms` and `fes.sg1000`. Their development recipes remain; they are
   outside the first-party catalog.
 - `fes.menu`. MENU is factory display firmware, installed with the

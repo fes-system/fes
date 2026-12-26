@@ -1,8 +1,10 @@
 # Nightly core qualification
 
-The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
-takes the event's main SHA after the full-tier plan and FPGA producer checks
-pass. It uses the protected main runner environment. A missed night leaves the
+The qualification job runs in the distribution repository's nightly
+(fes-system/fes-distribution, `.github/workflows/nightly.yml`). It takes the
+fes commit the distribution pins once fes's own
+[nightly workflow](../.github/workflows/nightly.yml) at that commit has passed
+the full-tier plan and FPGA producer checks. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
 ## From the distribution repository
@@ -73,7 +75,7 @@ one of these holds (`scripts/core_ownership.py`):
   `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
-whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
+whose recipe comes from its row in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml):
 the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
@@ -278,7 +280,7 @@ Every cell's current qualified object is the official `nightly` channel
 `scripts/nightly_catalog.py` takes each cell with an `object` in
 `state.json`, re-checks its tree identity, PASS evidence and package
 identity, and publishes the rows of
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
+[`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. So is
 the cell of a core whose recipe was deleted: while the live index still lists
@@ -299,7 +301,7 @@ API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
-([catalog README](../config/catalog-v2/README.md#nightly-channel-key)).
+([catalog README](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#nightly-channel-key)).
 The key and certificate live on Powerboat in `~/.config/fes-catalog/`
 (`nightly-signing.pem`, `nightly-channel-key/`), backed up on wizball at the
 same path. The store lives on chip, so Powerboat mirrors the current objects

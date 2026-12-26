@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Close a port's older bot pin PRs when another one opens.
 
-Every push to a port's fork opens a pin PR here from the branch
+Every push to a port's fork opens a pin PR in fes-distribution from the branch
 `port-pin/<fork>-<commit>` (.github/workflows/port-pin.yml). The PR before it
-is then replaced, but nothing closed it. This does, called by
+is then replaced, but nothing closed it. This does, called by fes-distribution's
 .github/workflows/replaced-pins.yml with the number of the new PR.
 
 Two pushes close together can open their PRs in the wrong order, so the fork's

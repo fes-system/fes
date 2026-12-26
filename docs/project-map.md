@@ -68,7 +68,7 @@ Both Linux profiles bootstrap with board-specific MENU firmware. Playable cores
 come through the catalog. The [support matrix](support-matrix.md) records
 release scope, quality, freshness and check level. The [forward plan](plans/forward-plan.md#tiers)
 assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml)
-and [config/cores.toml](../config/cores.toml) to establish which board variants
+and [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) to establish which board variants
 and pinned ports can actually be built.
 
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap

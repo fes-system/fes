@@ -4,9 +4,9 @@
 
 Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.
 
-Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.
+Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.
 
-Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).
+Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).
 
 ## Legend
 
