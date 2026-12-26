@@ -8292,6 +8292,12 @@ void TestDe25SaveMemory()
 	auto rootless = disc;
 	rootless.data_root.clear();
 	assert(Load(rootless, "oscar").code == ErrorCode::invalid_request);
+	// Without a library game the core starts blank and keeps nothing.
+	const Error plain = runtime.LoadCore(game.path, package.package_id);
+	if (!plain.ok()) std::fprintf(stderr, "plain load failed: %s\n", plain.message.c_str());
+	assert(plain.ok() && !bridge.endpoint.held && core.restored == FesDe25SaveMemoryRestoreBlank);
+	core.Write(0, 0x12);
+	assert(runtime.Stop().ok() && Record(disc, "oscar").state == "absent");
 	// A game that never saves leaves no record.
 	auto loaded = Load(disc, "oscar");
 	if (!loaded.ok()) std::fprintf(stderr, "save-memory load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
@@ -8347,6 +8353,25 @@ void TestDe25SaveMemory()
 	assert(runtime.Stop().ok() && core.memory[8] == 0xff);
 	owner.observed = nullptr;
 	assert(Load(disc, "diggers").ok() && core.memory[7] == 0x33 && core.memory[8] == 0x44);
+	// If that last save cannot be published, the held core keeps it for the retry,
+	// after Stop and after a replacement, and nothing is programmed over it.
+	for (const bool replace : {false, true}) {
+		const std::uint8_t value = replace ? 0x66 : 0x55;
+		owner.observed = [&] {
+			if (!bridge.endpoint.held || core.memory[9] == value) return;
+			core.Write(9, value);
+			assert(rename((ns + "/record.bin").c_str(), (ns + "/held").c_str()) == 0 &&
+				mkdir((ns + "/record.bin").c_str(), 0700) == 0);
+		};
+		const Error failed = replace ? Load(other, "oscar") : runtime.Stop();
+		owner.observed = nullptr;
+		assert(!failed.ok() && runtime.status().state == State::reboot_required && core.memory[9] == value);
+		assert(!runtime.RecoverIdle().ok() && runtime.status().state == State::reboot_required);
+		assert(window.IsOpen() && core.memory[9] == value);
+		assert(rmdir((ns + "/record.bin").c_str()) == 0 && rename((ns + "/held").c_str(), (ns + "/record.bin").c_str()) == 0);
+		assert(runtime.RecoverIdle().ok() && runtime.status().state == State::idle);
+		assert(Load(disc, "diggers").ok() && core.memory[8] == 0x44 && core.memory[9] == value);
+	}
 	// Nothing written since: the record keeps its revision.
 	const auto settled = Record(disc, "diggers").revision;
 	assert(runtime.Stop().ok() && Record(disc, "diggers").revision == settled);

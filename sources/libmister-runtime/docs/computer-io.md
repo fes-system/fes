@@ -263,8 +263,10 @@ Stop and replacement publish the newest image against the revision it was read
 at, and skip an unchanged one. A failure there returns `save_failed` and the
 machine runs on. The runtime then holds the machine, waits for the window to
 drain and reads the image again, for a save that ended in between. The log phase
-of that last step is `save_memory`; a failure of it is only logged, as the machine
-is already stopped. A disc swapped while the machine runs keeps the record of the
+of that last step is `save_memory`. The machine cannot run on after it, so a failure
+to store that image leaves the held core and its window in place: Stop or the
+replacement reports recovery, nothing is programmed, and `recover_idle` tries to
+store the image again before it loads idle. A disc swapped while the machine runs keeps the record of the
 launch. Status does not list the save memory, and the persistence mode is that of
 a launch without it.
 

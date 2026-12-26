@@ -971,9 +971,15 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			if (early.error.ok() && save_memory_) {
 				// The machine ran on after its save was flushed. Held and drained,
 				// it can change its save memory no more: this is the last word.
-				Error last = hps_window_->WaitForQuiesce(clock_, deadline);
-				if (last.ok()) last = FlushBackup();
+				const Error drained = hps_window_->WaitForQuiesce(clock_, deadline);
+				Error last = drained.ok() ? FlushBackup() : drained;
 				log_.Write({operation, system, core, "save_memory", last});
+				if (drained.ok() && !last.ok()) {
+					// The image stays in the window of the held core, with its record's
+					// binding: idle recovery comes here again and retries.
+					last.code = ErrorCode::save_failed;
+					return {WithPhase(last, "quiesce"), true, early.observed_core};
+				}
 			}
 			StopAtapiCdService();
 			StopMpu401Service();
@@ -4116,11 +4122,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			identified.observed_core, "atapi_cd", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
-	if (admitted->save_memory_file_) {
-		// Read again: the core that just stopped may have been this same game.
+	if (De25Declares(admitted->opened_.descriptor, kDe25SaveMemoryInterfaceID)) {
 		MediaDiskRecord& record = admitted->save_memory_record_;
-		error = admitted->save_memory_file_->Read(&record);
-		if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::save_memory);
+		error = disk_window_ ? Error{} :
+			Error{ErrorCode::unsupported_interface, "save memory window is unavailable", "input"};
+		if (error.ok() && admitted->save_memory_file_) {
+			// Read again: the core that just stopped may have been this same game.
+			error = admitted->save_memory_file_->Read(&record);
+			if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::save_memory);
+		}
+		// Without a library game and a disc the record is empty: a blank memory.
 		if (error.ok()) error = RestoreSaveMemory(&record);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "save_memory", error});
@@ -4404,7 +4415,8 @@ HardwareResult NativeHardware::LoadIdle()
   HardwareResult result;
   if(error.ok())error=CheckMenu(package->info().descriptor,platform_);
   if(error.ok())result=LoadCoreInternal(std::move(package),0,true);else result={error,false,""};
-  if(result.error.ok())return result;
+  // A save that could not be stored keeps its core; the menu is for the retry.
+  if(result.error.ok()||result.error.code==ErrorCode::save_failed)return result;
   menu_directory_.clear();menu_package_id_.clear();
   const auto fallback=LoadSplashIdle();menu_status_.available=false;menu_status_.error=result.error;
   return fallback;
