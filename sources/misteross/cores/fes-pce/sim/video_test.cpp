@@ -22,6 +22,7 @@ void require(bool ok, const char* message) {
 
 struct Video {
     Vpce_video dut;
+    bool pixel_ce = false;
 
     explicit Video(bool super = false) {
         dut.sgx = super;
@@ -31,11 +32,29 @@ struct Video {
         edge();
         dut.reset = 0;
     }
-    void edge() {
+    void clock_edge() {
         dut.clk = 0;
         dut.eval();
         dut.clk = 1;
         dut.eval();
+    }
+    void edge() {
+        clock_edge();
+        pixel_ce = dut.pixel_ce;
+#ifdef PCE_SINGLE_READ_VRAM
+        // Preserve the pixel strobe sampled on the logical edge. Leave
+        // the next physical edge free for a deferred VRAM access, even
+        // when this was a CPU-only cycle.
+        const bool selected = dut.sel, enabled = dut.ce;
+        const bool active = dut.de, hs = dut.hsync, vs = dut.vsync;
+        const unsigned color = dut.grb;
+        dut.sel = dut.ce = 0;
+        clock_edge();
+        require(!dut.pixel_ce && dut.de == active && dut.hsync == hs &&
+                dut.vsync == vs && dut.grb == color, "spare VRAM clock changed video");
+        dut.sel = selected;
+        dut.ce = enabled;
+#endif
     }
     void run(unsigned ticks) {
         dut.ce = 1;
@@ -135,13 +154,13 @@ struct Video {
                     const bool active = dut.de;
                     dut.ce = 0;
                     edge();
-                    require(!dut.pixel_ce && dut.grb == last && dut.de == active,
+                    require(!pixel_ce && dut.grb == last && dut.de == active,
                             "pause between master ticks");
                     dut.ce = 1;
                 }
                 edge();
                 bool draw = (t + 1) % div == 0;
-                require(dut.pixel_ce == draw, "dot divider or line period");
+                require(pixel_ce == draw, "dot divider or line period");
                 if (!draw)
                     continue;
                 require(dut.hsync == (t < 96), "horizontal sync");
@@ -222,6 +241,38 @@ void bus_and_dma() {
         require(v.peek(0x3008-i) == 0x9900+i, "decreasing destination");
 }
 
+void active_bus() {
+    Video v;
+    v.write(0x400, 2); // two master ticks per dot
+    v.screen(32,8);
+    v.reg(5, 0x80);
+    v.palette(5, 0x1b7);
+    v.palette(12, 0x074);
+    v.tile(128, [](unsigned, unsigned) { return 5; });
+    v.tile(129, [](unsigned, unsigned) { return 12; });
+    v.seek(0);
+    for (unsigned i = 0; i < 4; i++)
+        v.word(128 + (i & 1));
+    v.seek(0x6000);
+    v.run(first_line * line_ticks + first_dot * 2);
+
+    // Every CPU transfer below also clocks the display. Align MARR high
+    // with the BAT fetch for the second tile (dot 4 of the active line).
+    v.dut.ce = 1;
+    v.word(0x1468);
+    v.word(0xa35f);
+    v.word(0x91bd);
+    v.edge();
+    v.reg(1, 0x6000);
+    require(v.pixel_ce && v.dut.de && v.dut.grb == 0x1b7, "MARR during display");
+    v.write(0, 2);
+    require(v.read_word() == 0x1468 && v.read_word() == 0xa35f &&
+            v.read_word() == 0x91bd, "VRR prefetch during display");
+    v.edge();
+    require(v.pixel_ce && v.dut.de && v.dut.grb == 0x074, "tile after CPU fetches");
+    v.dut.ce = 0;
+}
+
 unsigned pattern(unsigned code, unsigned x, unsigned y) {
     return (5*code + 3*x + 7*y) & 15;
 }
@@ -266,10 +317,10 @@ void backgrounds() {
     v.reg(7, 0);
     v.reg(8, 7);
     v.run(line_ticks - 1 + (first_dot+1)*4);
-    require(v.dut.pixel_ce && v.dut.de && v.dut.grb == pattern(0,0,7),
+    require(v.pixel_ce && v.dut.de && v.dut.grb == pattern(0,0,7),
             "scroll reload");
     v.edge();
-    require(!v.dut.pixel_ce && v.dut.de && v.dut.grb == pattern(0,0,7),
+    require(!v.pixel_ce && v.dut.de && v.dut.grb == pattern(0,0,7),
             "clock enable hold");
 }
 
@@ -443,6 +494,7 @@ void supergrafx() {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     bus_and_dma();
+    active_bus();
     backgrounds();
     palette_modes();
     sprites();

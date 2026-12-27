@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // PC Engine family. One clock domain. ce marks a 21.47727 MHz master tick.
 // All external memory and disc handshakes run on clk, independently of ce.
-module pce_console (
+module pce_console #(parameter bit SINGLE_READ_VRAM = 0) (
     input  logic clk, reset, ce, sgx, cd, usa,
     // Button order, MSB first: Left Down Right Up Run Select II I.
     input  logic [7:0] pad,
@@ -188,7 +188,7 @@ module pce_console (
         .clk, .reset, .ce(cpu_ce), .ready(ready), .irq1(irq[1]), .irq2(irq[0]),
         .irq_timer(irq[2]), .nmi(1'b0), .addr, .rdata, .wdata, .we, .valid, .fast, .vdc_direct, .block_read
     );
-    pce_video video (
+    pce_video #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) video (
         .clk, .reset, .ce(step), .sgx, .st_imm(vdc_direct),
         .sel(transfer && io && port_id < 2), .we, .addr(addr[10:0]), .wdata,
         .rdata(video_q), .irq(video_irq), .pixel_ce, .hsync, .vsync, .de, .grb

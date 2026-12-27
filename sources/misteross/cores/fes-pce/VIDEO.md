@@ -7,6 +7,22 @@ and [bus test](sim/video_test.cpp) are original work released under the
 [GNU GPL version 2](COPYING) or any later version. The two RTL files have
 no board, CPU, PLL or vendor library dependencies.
 
+## Selecting the VRAM implementation
+
+By default each display controller has two synchronous read ports.
+A board with a spare cycle per master tick can instead set
+`SINGLE_READ_VRAM` to 1 on the console or the video top. This keeps
+both 64 KiB banks and avoids duplicating the memory to serve a second
+read. The DE25 adapter uses this option.
+
+In that mode follow **every** cycle with `ce=1` by at least one rising
+edge with `ce=0` and `sel=0`. CPU and DMA reads own the first cycle.
+If a display read coincides with them, the VDC saves its address and
+fetches the display word on the spare cycle. A simultaneous write and
+display read use separate ports with old-data semantics. The test
+suite exercises both implementations, including a CPU prefetch during
+a tile fetch.
+
 ## Connecting the video top
 
 Use one rising-edge clock and active-high synchronous reset. Drive `ce`

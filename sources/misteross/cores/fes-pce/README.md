@@ -44,7 +44,9 @@ still requires a target memory mapper, placement and routing.
 
 Use the seven files in `PCE` in the Makefile. All state uses the rising
 edge of `clk`. Assert synchronous `reset` for at least one edge. Supply
-`ce` at 21.47727 MHz. The DE25 adapter uses every other clock. Keep
+`ce` at 21.47727 MHz. The DE25 adapter uses every other clock
+and sets `SINGLE_READ_VRAM=1` to share a VRAM port. Leave the parameter
+at its default of 0 for consecutive master ticks. Keep
 `sgx`, `usa`, `cd` and the ROM size stable while running. The ROM request
 uses a byte address. Supply the selected byte while `rom_ready` is high,
 or leave ready low until available. A miss stalls the CPU. Video and sound

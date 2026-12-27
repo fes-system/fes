@@ -106,7 +106,7 @@ module emu (
     );
 
     wire [8:0] grb;
-    pce_console machine (
+    pce_console #(.SINGLE_READ_VRAM(1'b1)) machine (
         .clk, .reset, .ce(tick), .sgx(mode[1]), .cd(sectors != 0),
         .usa(mode[0]), .pad, .rom_addr, .rom_data, .rom_size, .rom_req, .rom_ready,
         .save_addr(clear_addr[10:0]), .save_we(!clear_addr[11]), .save_in(8'd0),

@@ -2,7 +2,7 @@
 // HuC6260 timing and palette, plus the SuperGrafx dual-VDC pixel selector.
 // All state is clocked at clk. ce ticks the NTSC master clock. A selected
 // CPU transaction completes on one rising edge, including when ce is low.
-module pce_video (
+module pce_video #(parameter bit SINGLE_READ_VRAM = 0) (
     input  logic clk, reset, ce, sgx, sel, we, st_imm,
     input  logic [10:0] addr,
     input  logic [7:0] wdata,
@@ -94,13 +94,13 @@ module pce_video (
     logic [7:0] data1, data2;
     logic active1, active2, irq1, irq2;
     logic [9:0] xpos1, xpos2;
-    pce_vdc first (
+    pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) first (
         .clk, .reset, .ce, .draw, .start_line, .end_line, .dot, .line,
         .sel(sel && !addr[10] && device == 0), .we, .addr(addr[1:0]),
         .wdata, .rdata(data1), .irq(irq1), .color(color1), .active(active1),
         .xpos(xpos1)
     );
-    pce_vdc second (
+    pce_vdc #(.SINGLE_READ_VRAM(SINGLE_READ_VRAM)) second (
         .clk, .reset, .ce, .draw, .start_line, .end_line, .dot, .line,
         .sel(sel && !addr[10] && device == 2), .we, .addr(addr[1:0]),
         .wdata, .rdata(data2), .irq(irq2), .color(color2), .active(active2),

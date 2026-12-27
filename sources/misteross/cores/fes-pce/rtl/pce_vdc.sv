@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // HuC6270-compatible display controller. Both ports of VRAM are synchronous.
 // Port A serves the CPU and DMA, port B fetches tiles and sprite patterns.
-module pce_vdc (
+module pce_vdc #(parameter bit SINGLE_READ_VRAM = 0) (
     input  logic clk, reset, ce, draw, start_line, end_line,
     input  logic [9:0] dot,
     input  logic [8:0] line,
@@ -82,7 +82,6 @@ module pce_vdc (
 
     // CPU has priority. If a prefetch displaced the DMA's read result,
     // the sequencer retries that source before committing the destination.
-    logic [15:0] vram [0:32767];
     logic [14:0] port_a, port_b;
     logic [15:0] a_data, b_data, read_buffer;
     logic cpu_result;
@@ -98,13 +97,43 @@ module pce_vdc (
         else
             port_a = store_phase ? dest[14:0] : source[14:0];
     end
-    always_ff @(posedge clk) begin
+    wire read_a = prefetch || (dma_slot && !store_phase);
+    logic [15:0] vram [0:32767];
+    always_ff @(posedge clk)
         if (!reset && vram_write)
             vram[port_a] <= put ? {wdata,write_lo} : a_data;
-        if (prefetch || (dma_slot && !store_phase))
-            a_data <= vram[port_a];
-        if (ce)
-            b_data <= vram[port_b];
+
+    // In the single-read configuration, follow each ce with a clock
+    // without ce or sel. When the two clients read together the CPU or
+    // DMA gets the first cycle. Retain the display address for the spare
+    // cycle. Both clients have their original result at the next ce.
+    // A write does not use the read port, so a simultaneous display
+    // fetch still sees the old word at the original address.
+    if (SINGLE_READ_VRAM) begin : shared_read
+        logic pending_b, last_a;
+        logic [14:0] pending_addr;
+        logic [15:0] q, hold_a, hold_b;
+        wire [14:0] fetch = read_a ? port_a : pending_b ? pending_addr : port_b;
+        always_ff @(posedge clk) begin
+            pending_b <= !reset && ce && read_a;
+            if (ce && read_a)
+                pending_addr <= port_b;
+            if (ce || read_a || pending_b) begin
+                q <= vram[fetch];
+                last_a <= read_a;
+            end
+            if (last_a) hold_a <= q;
+            else hold_b <= q;
+        end
+        assign a_data = last_a ? q : hold_a;
+        assign b_data = last_a ? hold_b : q;
+    end else begin : parallel_reads
+        always_ff @(posedge clk) begin
+            if (read_a)
+                a_data <= vram[port_a];
+            if (ce)
+                b_data <= vram[port_b];
+        end
     end
     always_ff @(posedge clk) begin
         if (reset) begin

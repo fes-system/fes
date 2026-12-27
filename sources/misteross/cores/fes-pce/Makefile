@@ -29,6 +29,11 @@ endef
 
 $(eval $(call bench,cpu,pce_cpu,rtl/pce_cpu.sv,-Wall))
 $(eval $(call bench,video,pce_video,rtl/pce_vdc.sv rtl/pce_video.sv,-Wall))
+$(OUT)/staggered/Vpce_video: rtl/pce_vdc.sv rtl/pce_video.sv sim/video_test.cpp Makefile | $(OUT)
+	mkdir -p "$(@D)"
+	cp "$(OUT)/OWNER" "$(@D)/OWNER"
+	$(VERILATOR) -Wall --cc --exe --build -j $(JOBS) --Mdir "$(@D)" --top-module pce_video \
+	    -GSINGLE_READ_VRAM="1'b1" -CFLAGS -DPCE_SINGLE_READ_VRAM rtl/pce_vdc.sv rtl/pce_video.sv "$(CURDIR)/sim/video_test.cpp"
 $(eval $(call bench,cd,pce_cd,rtl/pce_adpcm.sv rtl/pce_cd.sv,-Wall))
 $(eval $(call bench,psg,pce_psg,rtl/pce_psg.sv,-Wall))
 $(eval $(call bench,cart,pce_cart,rtl/pce_cart.sv,-Wall))
@@ -43,7 +48,7 @@ lint:
 	$(VERILATOR) --lint-only -Wall --top-module pce_cart rtl/pce_cart.sv
 	$(VERILATOR) --lint-only -Wall --top-module pce_iso rtl/pce_iso.sv
 
-test: lint $(foreach t,cpu video cd psg iso cart console,$(OUT)/$(t)/Vpce_$(t))
+test: lint $(OUT)/staggered/Vpce_video $(foreach t,cpu video cd psg iso cart console,$(OUT)/$(t)/Vpce_$(t))
 	@set -e; for bench in $(filter-out lint,$^); do "$$bench"; done
 
 vectors: rtl/pce_cpu.sv sim/cpu_test.cpp | $(OUT)
