@@ -46,7 +46,7 @@ flowchart LR
 | Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
 | Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
 | Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD ISO, CUE and CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -530,12 +530,14 @@ Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
 
-For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
-games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
-game ID through the ordinary session launch API. The host resolves a
-transient library entry against the single installed format-2 `mister.pce`
-package. The entry carries the raw game's ID and uses the installed package's
-normal compatibility and launch checks.
+For a `pcecd` library, the scanner lists CUE, CHD and ISO images as raw
+catalog games. A CUE's BIN or IMG files stay with the sheet. Tenfoot sends
+the disc's game ID through the ordinary session launch API. The host resolves
+a transient library entry for the bound kit. DE10 uses `mister.pce` for CUE
+and CHD. DE25 uses `mister.fes-pce` for all three formats. When both packages
+are installed, the kit's programming profile selects both the core ID and the
+package ID. The entry retains the scanned game's ID and uses the installed
+package's normal compatibility and launch checks.
 
 `catalog.OpenPceCD` opens the disc within the configured library root.
 For standalone version 5 CD CHDs on any platform, `internal/chd` decodes hunks
@@ -548,7 +550,18 @@ stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
+extension `pcd`. Its digest covers the track table, System Card and sectors.
+For a single data track, `catalog.OpenPceISO` reads whole 2048-byte sectors.
+The host sends the System Card to slot 0 as a `FESBOOT1` prefix before the
+ISO and sets the extension to `iso`. As for a cartridge with boot firmware,
+the binding digest covers the ISO alone. Both transports require the kit's
+`media_extension` capability and the active port's 900 MiB stream limit,
+including on small discs. This prevents older software from mounting the
+disc as a writable save. The DE25 drive is read-only.
+
+See the [library and System Card setup](core-package-library.md#pc-engine-cd).
 
 The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
