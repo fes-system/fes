@@ -167,7 +167,9 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	a.publishSnapshot()
 	if !dev.Connected {
 		a.act(ctx, dev)
+		return
 	}
+	a.endPairingAfterPair(ctx)
 }
 
 func (a *agent) applyPairOutcome(result pairResult) {

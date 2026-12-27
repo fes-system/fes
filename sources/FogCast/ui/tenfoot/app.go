@@ -600,6 +600,9 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// bluetoothPairing is set while a pairing window opened in Settings runs:
+	// which known devices were connected when it opened, by address.
+	bluetoothPairing map[string]bool
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.

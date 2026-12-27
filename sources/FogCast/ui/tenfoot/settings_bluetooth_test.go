@@ -231,3 +231,40 @@ func TestSettingsBluetoothPairingAndForgetLifecycle(t *testing.T) {
 		t.Fatalf("stop error status = %q", got)
 	}
 }
+
+// The status line follows a pairing window to its end.
+func TestSettingsBluetoothPairingEndsOnAResult(t *testing.T) {
+	paired := BluetoothDevice{Address: "AA:BB:CC:DD:EE:01", Name: "DualSense Wireless Controller", Connected: true}
+	for _, tc := range []struct {
+		end  func(*BluetoothStatus)
+		want string
+	}{
+		{func(st *BluetoothStatus) { st.Devices = append(st.Devices, paired) }, "DualSense Wireless Controller is paired and connected"},
+		{func(st *BluetoothStatus) {}, "No new device paired. Select Pair a device to try again."},
+		{func(st *BluetoothStatus) { *st = BluetoothStatus{} }, "The Bluetooth adapter was unplugged"},
+	} {
+		app := pairedKitSettingsApp(t)
+		bt := &fakeBluetoothController{status: BluetoothStatus{
+			DongleConnected: true,
+			Devices:         []BluetoothDevice{{Address: "AA:BB:CC:DD:EE:02", Name: "Pro Controller", Connected: true}},
+		}}
+		if err := app.SetBluetooth(bt); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		app.HandleCommand(CmdSettings, now)
+		focusSettingsRow(t, app, "bt-pair", now)
+		app.HandleCommand(CmdSelect, now)
+		app.HandleCommand(CmdSelect, now)
+		app.Tick(now)
+		if got := app.Snapshot().Settings.Status; got != bluetoothPairPrompt {
+			t.Fatalf("status while pairing = %q", got)
+		}
+		bt.status.PairingActive = false
+		tc.end(&bt.status)
+		app.Tick(now)
+		if got := app.Snapshot().Settings.Status; got != tc.want {
+			t.Fatalf("status after pairing = %q, want %q", got, tc.want)
+		}
+	}
+}
