@@ -667,9 +667,11 @@ def component_files(sources, model=None):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     machine_files, cpu, derived = elaboration(sources, model)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
+    machine_files["pc386_ram.sv"], derived["pc386_ram.sv"] = derive.retarget_ram(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ram.sv"])
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(
-        sources[MISTEROSS + "cores/fes-common/rtl/" + guard])
+        sources[MISTEROSS + "cores/fes-common/rtl/" + guard], writedata_m20k=True)
     files["pc386_system.v"], prepared = machine_netlist(
         sources, machine_files, model, cpu, **({"fes_bios": True} if FES_BIOS else {}))
     derived["pc386_system.v"] = {"front_end": "yosys-seal-netlist", "guest_rates": guest_rates(model),

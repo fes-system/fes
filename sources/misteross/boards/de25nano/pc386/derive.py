@@ -599,7 +599,18 @@ def retarget_rtc(source):
     return _apply_replacements(source, RTC_PAGED, "DE25 pc386 RTC")
 
 
-def retarget_window_guard(source):
+RAM_M20K = (
+    (b'            (* ramstyle = "MLAB, no_rw_check" *) reg [WIDTH-1:0] memory [0:DEPTH-1];\n',
+     b'            (* ramstyle = "M10K" *) reg [WIDTH-1:0] memory [0:DEPTH-1];\n', 1),
+)
+
+
+def retarget_ram(source):
+    """DE25 pc386: place pc386_ram MLAB instances in M20K (via M10K->M20K) to free LABs."""
+    return _apply_replacements(source, RAM_M20K, "DE25 pc386 RAM")
+
+
+def retarget_window_guard(source, *, writedata_m20k=False):
     """Discard an old bus epoch when the DE25 response path is reset."""
     pinned = "583572b89a4b4a645981e57e7af3c7ae7e29fe7386814452a1dab150523d8ebf"
     if sha(source) != pinned:
@@ -630,6 +641,11 @@ def retarget_window_guard(source):
          b"            returned <= 1'b0; readdatavalid <= 1'b0;\n"
          b"        end\n"),
     )
+    if writedata_m20k:
+        changes += (
+            (b"    reg [DATA_W-1:0] command_writedata [0:1];\n",
+             b'    (* ramstyle = "M20K" *) reg [DATA_W-1:0] command_writedata [0:1];\n'),
+        )
     result = source
     for before, after in changes:
         if result.count(before) != 1:
