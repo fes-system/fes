@@ -433,10 +433,14 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     (live cursor, mouse button, last gamepad command, attached pad list, and
     gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
-    (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot` (`Storage` runs `df` and `storage status`, plus
-    confirmation-gated `Expand` (`storage expand`) and `Cleanup`
-    (`storage cleanup`) when writable), plus FAT32/ext4 checks,
+    (`System`, `Storage`, `BIOS`, `Network`, `Hardware`, `Boot/SSH`) with
+    `Refresh`, `Sync`, and `Screenshot` (`Storage` runs `df` and
+    `storage status`, plus confirmation-gated `Expand` (`storage expand`) and
+    `Cleanup` (`storage cleanup`) when writable; `BIOS` runs `bios status` with
+    `Scan`, `Verify`, and writable `Import...` for path-loaded firmware
+    (`dc_boot.bin` / `dc_flash.bin` into `/fesdata3/firmware/dc/` from `/usb0`
+    or `/smb0`; receipt-linked `/FES/*.ROM` images are check/verify only), also
+    accessible from `Tools -> BIOS / Firmware Check`), plus FAT32/ext4 checks,
     confirmation-gated FAT32 repair (`fsck -y fat`), and confirmation-gated
     offline boot repair (`fsck schedule fat --reboot`) with `Status`, `Log`,
     and `Cancel`.

@@ -96,6 +96,9 @@ PRs as `de25-fesos`, builds `UPLOAD.BIN` with
 Mixed PRs that change `platform/embedded/` alongside other kit-facing
 subsystems are classified `mixed-fesos` and held on the board until per-cell
 dispositions or overrides are recorded, so FesOS HIL is never silently skipped.
+Nightly `de25-nano.fesos` qualification and catalog history admission run via
+[scripts/powerboat/nightly-fesos.py](../scripts/powerboat/nightly-fesos.py)
+([nightly qualification](nightly-qualification.md)).
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.

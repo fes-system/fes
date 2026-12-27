@@ -315,6 +315,8 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdSMB(ctx, rest, stdout, stderr)
 	case "storage":
 		return s.cmdStorage(ctx, rest, stdout, stderr)
+	case "bios":
+		return s.cmdBIOS(ctx, rest, stdout, stderr)
 	case "ping":
 		return s.cmdPing(ctx, rest, stdout, stderr)
 	case "dns":
@@ -400,6 +402,7 @@ var builtinDocs = []builtinDoc{
 	{"net", "net [status|dhcp|static ...]", "Show or configure wired network"},
 	{"smb", "smb [status|mount|unmount|save|clear]", "Mount or configure a NAS/SMB share at /smb0"},
 	{"storage", "storage [status|expand|cleanup]", "Inspect FESDATA3 partition, expand free SD space, or clean staged temp files"},
+	{"bios", "bios [status|verify|scan|import]", "Check, verify, scan, or import system BIOS/firmware from USB0:/SMB0:"},
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
