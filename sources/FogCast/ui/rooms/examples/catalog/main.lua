@@ -39,6 +39,8 @@ local initialized_jobs = false
 -- the one whose progress it shows.
 local followed = {}
 local shown_job = nil
+-- An install that failed stays on the status line until the next one starts.
+local failure = nil
 local ready_queue = {}
 local queued_ready_ids = {}
 local detecting_folders = false
@@ -84,13 +86,13 @@ end
 local function follow_job(job)
   followed[job.id] = true
   shown_job = job.id
+  failure = nil
   status_msg = job_label(job) .. ": " .. job_progress(job)
 end
 
 -- report_jobs moves the status line on: progress of the shown install, then
 -- how each followed one ended. A failure stays over another's success.
 local function report_jobs()
-  local failure = nil
   for _, j in ipairs(snap.jobs or {}) do
     if followed[j.id] then
       if is_active_phase(j.phase) then
@@ -101,6 +103,10 @@ local function report_jobs()
         if j.phase == "failed" then
           local why = (j.error and j.error ~= "") and j.error or "no reason given"
           failure = job_label(j) .. " didn't install: " .. why
+          status_msg = failure
+          shown_job = nil
+        elseif failure then
+          -- keep it
         elseif j.phase == "canceled" then
           status_msg = job_label(j) .. " canceled"
         else
@@ -108,10 +114,6 @@ local function report_jobs()
         end
       end
     end
-  end
-  if failure then
-    status_msg = failure
-    shown_job = nil
   end
 end
 
