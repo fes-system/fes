@@ -57,15 +57,18 @@ type TapePickerRow struct {
 
 // TapePickerSnapshot is renderer-facing state for the running media selector.
 type TapePickerSnapshot struct {
-	Open    bool
-	Title   string
-	Current string
-	Path    string
-	Index   int
-	Rows    []TapePickerRow
-	Status  string
-	Busy    bool
-	Hint    string
+	Open     bool
+	Title    string
+	Current  string
+	Path     string
+	Index    int
+	Rows     []TapePickerRow
+	Status   string
+	Busy     bool
+	Hint     string
+	Medium   string // artwork for the particular drive under the cursor
+	Device   string // catalog model and optional drive name
+	Keyboard bool
 }
 
 func tapePickerHint(kind InputKind) string {
@@ -244,7 +247,7 @@ func slotRowLabel(s hostclient.SessionResult, u protocol.MediaUnitStatus) string
 }
 
 func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
-	if !a.tapePickerOpen {
+	if !a.tapePickerOpen || a.guestKeyboard.Machine != "" {
 		return TapePickerSnapshot{}
 	}
 	status := a.tapePickerStatus
@@ -252,24 +255,47 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		status += " · " + a.roomSessionNotice
 	}
 	title := tapePickerTitle
+	unit := a.tapePickerUnit
 	current := currentUnitMediaLabel(a.session, a.tapePickerUnit)
 	if a.tapePickerAtSlots {
 		current = "Choose a drive or slot"
+		if row, ok := a.tapePickerRowLocked(); ok {
+			unit = row.Unit
+		}
 	} else if len(hostclient.LiveMediaUnits(a.tapePickerSession.CorePackage)) > 1 {
 		if u, ok := sessionMediaUnit(a.tapePickerSession.CorePackage, a.tapePickerUnit); ok {
 			title = tapePickerTitle + " · " + hostclient.LiveMediaUnitLabel(u)
 		}
 	}
+	var medium, device string
+	keys := false
+	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
+		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
+			medium = mediumArt(u.Interface)
+			if medium != "" {
+				current = currentUnitMediaLabel(a.session, unit)
+				core := a.overlayCoreLocked()
+				device = strings.TrimSpace(core.Label)
+				if p := core.Presentation; p != nil && medium != "tape" && p.Drive != "" && device != "" {
+					device += " · " + p.Drive
+				}
+			}
+		}
+		keys = a.guestKeyboardMachineLocked() != ""
+	}
 	return TapePickerSnapshot{
-		Open:    true,
-		Title:   title,
-		Current: current,
-		Path:    a.pickerDisplayPathLocked(a.tapePickerPath),
-		Index:   a.tapePickerIndex,
-		Rows:    append([]TapePickerRow(nil), a.tapePickerRows...),
-		Status:  status,
-		Busy:    a.tapePickerBusy,
-		Hint:    tapePickerHint(a.affinity.current.Kind),
+		Medium:   medium,
+		Device:   device,
+		Keyboard: keys,
+		Open:     true,
+		Title:    title,
+		Current:  current,
+		Path:     a.pickerDisplayPathLocked(a.tapePickerPath),
+		Index:    a.tapePickerIndex,
+		Rows:     append([]TapePickerRow(nil), a.tapePickerRows...),
+		Status:   status,
+		Busy:     a.tapePickerBusy,
+		Hint:     tapePickerHint(a.affinity.current.Kind),
 	}
 }
 

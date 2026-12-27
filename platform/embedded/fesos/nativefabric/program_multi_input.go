@@ -78,6 +78,8 @@ type trackedMultiPad struct {
 	profile       *multiPadProfile
 	profileGen    uint64
 	settingsCombo bool
+	selectHeld    bool
+	selectSince   time.Time
 	learning      bool
 	seen          bool
 }

@@ -5912,13 +5912,35 @@ With the **TV surround** setting on (`surround` in `tenfoot.json`, the
 default), tenfoot opens a capable session's plane with machine focus as soon as
 the session is active. The parked frame becomes `drawSurround`:
 
-- an opaque cabinet and bezel;
-- the title, system and room hint;
+- a machine case or the generic cabinet with title, system and room hint;
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
 
-Until the picture is known, the frame is fully clear. While the hardware
-room holds launcher focus on that plane, tenfoot sets `room.overlay`. The room
+Until the picture is known, the frame is fully clear. The C64 and Spectrum
+profiles in `machine_overlay.go` use the active media interfaces or the
+catalog family and share case art between play and focused controls.
+For a variant, set `family_id` to `fes.c64` or `spectrum` and supply the
+core's `label`, `presentation.model` and optional `presentation.drive`
+in its catalog entry. The keyboard uses the model and the picker shows
+the machine label and drive. This requires no new package resources.
+The surround badge follows ready media units. FesOS can also report its
+mounted formats separately in top-level `media_units`. Those observations
+only supply artwork. Live swaps still require the existing package contracts.
+The focused picker uses the selected slot's interface to choose its illustration.
+
+The X shortcut switches between media and the machine keyboard within
+one focused plane. The picker retains its unit and navigation state.
+`guest_keyboard.go` describes physical keys, USB usages, geometry and
+modifiers. A focused `fes.computer` HID keyboard can send taps through
+`SetGuestKeyTap` on DE25 FesOS multi-input. With that service, a machine
+without live media opens the keyboard directly. X leads to its setup room
+when available. Other kits show the layout as a reference in the picker.
+Taps join the play input queue and carry the bound package and generation.
+A focus handoff or Stop waits for release. No guest key stays pressed between
+taps. The C64 RESTORE switch has no HID mapping and is disabled.
+
+While the hardware room holds launcher focus on that plane, tenfoot sets
+`room.overlay`. The room
 then clears to a premultiplied dark scrim and switches to light text on dark
 surfaces, so the machine stays visible behind it. `gfx.Color` is straight
 alpha, and `Software.Clear` and replacing fills store the premultiplied form

@@ -48,6 +48,10 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 		return
 	}
+	if a.guestKeyboard.Machine != "" {
+		a.handleGuestKeyboardLocked(cmd)
+		return
+	}
 	if a.mediaControlsDirect && a.roomDuringPlay {
 		if cmd == CmdSettings {
 			return
