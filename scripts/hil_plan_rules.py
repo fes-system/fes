@@ -169,7 +169,8 @@ RULES = [
     ('sources/misteross/boards/de25nano/ramtest/sdram.v', 'overlay', 'core:de25-ALL'),
     ('sources/misteross/boards/de25nano/ramtest_managed/**', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/boards/de25nano/producers/build_ramtest_package.py', 'overlay', 'core:de25-ramtest'),
-    ('sources/misteross/boards/de25nano/zx81-hps/**', 'overlay', 'core:de25-zx81'),
+    ('sources/misteross/boards/de25nano/zx81/hps/**', 'overlay', 'core:de25-zx81'),
+    ('sources/misteross/boards/de25nano/zx81/rtl/**', 'overlay', 'core:de25-zx81'),
     # The packaged ZX81 loads both.
     ('sources/misteross/boards/de25nano/zx81/build.py', 'overlay', 'core:de25-zx81'),
     ('sources/misteross/boards/de25nano/zx81/firmware.py', 'overlay', 'core:de25-zx81'),
@@ -365,8 +366,7 @@ def classify_path(path):
         if name in ('fes_menu_control.v', 'fes_menu_ddr.v',
                     'fes_menu_endpoint.v', 'fes_menu_top.v'):
             local = ('core:de25-menu', ())
-        elif name in ('fes_computer_mailbox.v', 'fes_display_plane.v',
-                      'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine_clock.v'):
+        elif name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
             local = ('core:de25-zx81', ())
     if (local is None
             and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')

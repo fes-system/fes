@@ -152,8 +152,8 @@ def _bind_compiled_sources(directory, record, *, nds=False):
     elif params.get('standard_core') is True:
         pairs.append((
             'standard-clocks.sdc',
-            'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
-            HERE.parent / 'zx81-hps/standard-min-clocks.sdc',
+            'boards/de25nano/zx81/hps/standard-min-clocks.sdc',
+            HERE.parent / 'zx81/hps/standard-min-clocks.sdc',
         ))
     sdc_text = None
     for compiled_name, input_key, reference_path in pairs:

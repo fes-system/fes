@@ -745,9 +745,7 @@ def fpga_cores(path):
                 return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 computer mailbox consumers'
             if name == 'fes_display_plane.v':
                 return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 display-plane consumers'
-            if name in ('fes_zx81_core.v', 'zx81_machine_clock.v', 'zx81_top.v'):
-                return ('zx81',), 'DE25 local ZX81 computer consumer'
-        if parts[2] in ('zx81', 'zx81-hps'):
+        if parts[2] == 'zx81':
             return ('zx81',), 'DE25 ZX81 integration and its derivations'
         if (parts[2] in ('scanout', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
@@ -1005,7 +1003,7 @@ BENCH_INPUTS = {
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
     'dreamcast': 'sh4', 'x87': 'de25-x87',
-    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81', 'cdi': 'cdi',
+    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'cdi': 'cdi',
 }
 
 

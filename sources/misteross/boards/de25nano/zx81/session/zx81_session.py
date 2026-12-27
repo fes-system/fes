@@ -47,9 +47,9 @@ def run(verilator, standard_core, bounded_reader):
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         waivers.append('PROCASSINIT')
     sources = (
-        'boards/de25nano/sim/session_harness.v', 'cores/fes-zx81/rtl/fes_computer_gp.v',
+        'boards/de25nano/zx81/session/session_harness.v', 'cores/fes-zx81/rtl/fes_computer_gp.v',
         'cores/fes-common/rtl/fes_display_cdc.v', 'boards/de25nano/shared-rtl/fes_display_plane.v',
-        'boards/de25nano/shared-rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
+        'boards/de25nano/zx81/rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
         'cores/fes-zx81/rtl/zx81_video_720p.v', 'cores/fes-zx81/rtl/zx81_dpram.v',
         'cores/fes-common/rtl/z80/fes_z80_alu.sv', 'cores/fes-common/rtl/z80/fes_z80_engine.sv',
         'cores/fes-common/rtl/z80/fes_z80_bus.sv', 'cores/fes-common/rtl/z80/fes_z80_nmos.sv',
@@ -58,7 +58,7 @@ def run(verilator, standard_core, bounded_reader):
         'cores/fes-common/rtl/fes_hps_ddr.v', 'cores/fes-common/rtl/fes_hps_ddr_guard.v',
         'cores/fes-menu/sim/ddr_model.v')
     if standard_core:
-        sources += ('boards/de25nano/shared-rtl/fes_zx81_core.v', 'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+        sources += ('boards/de25nano/zx81/rtl/fes_zx81_core.v', 'boards/de25nano/shared-rtl/fes_computer_mailbox.v',
                     'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v')
     names = (['FES_ZX81_STANDARD_CORE'] if standard_core else []) + (['FES_ZX81_BOUNDED_READER'] if bounded_reader else [])
     defines = [flag for name in names for flag in ('-D'+name, '-CFLAGS', '-D'+name)]
@@ -69,7 +69,7 @@ def run(verilator, standard_core, bounded_reader):
         '-I'+str(ROOT/'cores/fes-zx81/rtl'),
         '-I'+str(ROOT/'cores/fes-common/rtl/z80'),
         '--Mdir', str(output), *(str(ROOT / p) for p in sources),
-        str(ROOT / 'boards/de25nano/sim/session_tb.cpp')], cwd=ROOT, check=True)
+        str(ROOT / 'boards/de25nano/zx81/session/session_tb.cpp')], cwd=ROOT, check=True)
     subprocess.run([str(output / 'Vzx81_session_harness')], cwd=ROOT, check=True)
 
 

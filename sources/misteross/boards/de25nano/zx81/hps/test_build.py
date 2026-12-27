@@ -17,7 +17,7 @@ SPEC.loader.exec_module(B)
 MIN_SPEC = importlib.util.spec_from_file_location("de25_hps_zx81_min_builder", HERE / "min_build.py")
 MB = importlib.util.module_from_spec(MIN_SPEC)
 MIN_SPEC.loader.exec_module(MB)
-HPS = B.load(HERE.parent / "hps/build.py", "de25_hps_zx81_test_helpers")
+HPS = B.load(HERE.parents[1] / "hps/build.py", "de25_hps_zx81_test_helpers")
 
 
 class HpsZX81BuildTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class HpsZX81BuildTests(unittest.TestCase):
 
     def test_standard_firmware_uses_captured_openrom_and_guards_reachable_window(self):
         output = MB.prepare_standard_component(self.root / "component")
-        audit = B.load(B.HERE.parent / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
+        audit = B.load(B.HERE.parents[1] / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
         mif = (output / "zx8x.mif").read_bytes()
         assembled = output.parent / "firmware/assembled"
         zx81 = (assembled / "zx81-openrom.bin").read_bytes()
@@ -63,9 +63,9 @@ class HpsZX81BuildTests(unittest.TestCase):
 
     def test_capture_selects_only_the_owned_board_renderer(self):
         sources = B.capture()
-        self.assertIn(B.BOARD + "zx81-hps/video.v", sources)
+        self.assertIn(B.BOARD + "zx81/hps/video.v", sources)
         self.assertNotIn("sources/misteross/cores/fes-zx81/rtl/zx81_video_720p.v", sources)
-        definition = sources[B.BOARD + "zx81-hps/fes_de25_computer_hw.tcl"].decode()
+        definition = sources[B.BOARD + "zx81/hps/fes_de25_computer_hw.tcl"].decode()
         self.assertIn("add_fileset_file video.v VERILOG PATH video.v", definition)
         self.assertNotIn("zx81_video_720p_de25", definition)
 
@@ -82,7 +82,7 @@ class HpsZX81BuildTests(unittest.TestCase):
             *["sources/misteross/cores/fes-zx81/rtl/" + name for name in
               ("zx81_keyboard.v", "zx81_tape_store.v")],
             *[B.core_source_path(name) for name in B.SHARED_CORE_FILES],
-            *[B.BOARD + "zx81-hps/generated/" + name for name in
+            *[B.BOARD + "zx81/hps/generated/" + name for name in
               ("fes_de25_computer.hpp", "fes_computer.vh")],
             *[B.BOARD + "shared-rtl/" + name for name in B.SHARED],
         }
@@ -93,8 +93,8 @@ class HpsZX81BuildTests(unittest.TestCase):
 
     def test_hdmi_readiness_has_registered_sources_and_only_first_stage_cuts(self):
         files = B.capture()
-        sdc = files[B.BOARD + "zx81-hps/clocks.sdc"].decode()
-        board = files[B.BOARD + "zx81-hps/board.v"].decode()
+        sdc = files[B.BOARD + "zx81/hps/clocks.sdc"].decode()
+        board = files[B.BOARD + "zx81/hps/board.v"].decode()
         self.assertIn("reg video_ready_source", board)
         self.assertIn("assign video_ready = video_ready_source;", board)
         self.assertIn("{fes_video_inst|hdmi_config|READY} {fes_video_inst|hdmi_ready_sync[0]} {fes_video_inst|hdmi_ready_sync[1]}", sdc)
@@ -106,13 +106,13 @@ class HpsZX81BuildTests(unittest.TestCase):
         self.assertNotIn("set_clock_groups", sdc)
 
     def test_readiness_and_visibility_cut_only_registered_first_stage_data(self):
-        sdc = B.capture()[B.BOARD + "zx81-hps/clocks.sdc"].decode()
+        sdc = B.capture()[B.BOARD + "zx81/hps/clocks.sdc"].decode()
         self.assertIn("{soc_inst|subsys_periph|fes_computer|fes_computer|pixel_transport_ready_sync[0]|D}", sdc)
         self.assertIn("set_false_path -to $computer_pixel_ready_stage0_d", sdc)
         self.assertNotIn("pixel_transport_reset_release", sdc)
         self.assertIn("shared renderer reset release", sdc)
-        computer = B.capture()[B.BOARD + "zx81-hps/fes_de25_computer.v"].decode()
-        video = B.capture()[B.BOARD + "zx81-hps/video.v"].decode()
+        computer = B.capture()[B.BOARD + "zx81/hps/fes_de25_computer.v"].decode()
+        video = B.capture()[B.BOARD + "zx81/hps/video.v"].decode()
         self.assertNotIn("pixel_transport_reset_release", computer)
         self.assertIn(".pixel_reset_n(pixel_transport_reset_n)", computer)
         self.assertIn("posedge pixel_clk or negedge pixel_transport_reset_n", computer)
@@ -134,13 +134,13 @@ class HpsZX81BuildTests(unittest.TestCase):
 
     def test_hdmi_video_outputs_are_registered_and_constrained(self):
         sources = B.capture()
-        board = sources[B.BOARD + "zx81-hps/board.v"].decode()
+        board = sources[B.BOARD + "zx81/hps/board.v"].decode()
         self.assertIn("output reg HDMI_TX_DE, HDMI_TX_HS, HDMI_TX_VS", board)
         self.assertIn("output reg [23:0] HDMI_TX_D", board)
         for signal in ("HDMI_TX_D", "HDMI_TX_DE", "HDMI_TX_HS", "HDMI_TX_VS"):
             self.assertIn(signal + " <=", board)
             self.assertNotIn("assign " + signal + " =", board)
-        sdc = sources[B.BOARD + "zx81-hps/clocks.sdc"].decode()
+        sdc = sources[B.BOARD + "zx81/hps/clocks.sdc"].decode()
         self.assertIn("create_generated_clock -name HDMI_TX_CLK", sdc)
         self.assertIn("-master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1", sdc)
         self.assertIn("if {[get_collection_size $hdmi_pixel_clock_source] != 1}", sdc)
@@ -149,7 +149,7 @@ class HpsZX81BuildTests(unittest.TestCase):
         self.assertIn("setup tVSU >= 1.0 ns and hold tVHLD >= 0.7 ns", sdc)
 
     def test_frame_ownership_constraints_and_reset_pin_counts_match_rtl(self):
-        sdc = B.capture()[B.BOARD + "zx81-hps/clocks.sdc"].decode()
+        sdc = B.capture()[B.BOARD + "zx81/hps/clocks.sdc"].decode()
         self.assertIn("if {$computer_clear_count != 2}", sdc)
         self.assertIn("request {*|video|request} {*|video|request_sync[0]}", sdc)
         self.assertIn("acknowledge {*|video|acknowledge} {*|video|acknowledge_sync[0]}", sdc)
@@ -169,9 +169,9 @@ class HpsZX81BuildTests(unittest.TestCase):
             hashlib.sha256((B.ROOT / name).read_bytes()).hexdigest() != recorded
         }
         self.assertTrue({
-            B.BOARD + "zx81-hps/board.v",
-            B.BOARD + "zx81-hps/clocks.sdc",
-            B.BOARD + "zx81-hps/fes_de25_computer.v",
+            B.BOARD + "zx81/hps/board.v",
+            B.BOARD + "zx81/hps/clocks.sdc",
+            B.BOARD + "zx81/hps/fes_de25_computer.v",
         } <= drifted)
         report = " ".join((record / "README.md").read_text().split())
         self.assertIn("**Evidence status:** historical producer", report)
@@ -189,7 +189,7 @@ class HpsZX81BuildTests(unittest.TestCase):
         source_head = "d715651b4171da7a69fa0d896dc1bd67168dd064"
         reference = "786e6383b32617af8baeb32e9de6cf99231a19f9"
         reference_leaf = "26ce1e51454000f2762045cc442fbbae881404a98b94334eea8ba11e43a9ad0a"
-        leaf_path = B.BOARD + "zx81-hps/fes_de25_computer.v"
+        leaf_path = B.BOARD + "zx81/hps/fes_de25_computer.v"
         self.assertNotEqual(hashlib.sha256((B.ROOT / leaf_path).read_bytes()).hexdigest(), reference_leaf)
 
         inputs = json.loads((record / "input-hashes.json").read_text())
@@ -205,9 +205,9 @@ class HpsZX81BuildTests(unittest.TestCase):
         }
         self.assertTrue({
             leaf_path,
-            B.BOARD + "zx81-hps/computer_tb.cpp",
-            B.BOARD + "zx81-hps/sim.py",
-            B.BOARD + "zx81-hps/build.py",
+            B.BOARD + "zx81/hps/computer_tb.cpp",
+            B.BOARD + "zx81/hps/sim.py",
+            B.BOARD + "zx81/hps/build.py",
         } <= drifted)
 
         report = " ".join((record / "README.md").read_text().split())
@@ -402,7 +402,7 @@ class HpsZX81BuildTests(unittest.TestCase):
         handoff.parent.mkdir(parents=True, exist_ok=True)
         definition_path = project / "fes_mailbox/generated/fes_de25_computer.vh"
         definition_path.parent.mkdir(parents=True, exist_ok=True)
-        definition_path.write_bytes((HERE.parent / "shared-rtl/generated/fes_de25_computer.vh").read_bytes())
+        definition_path.write_bytes((HERE.parents[1] / "shared-rtl/generated/fes_de25_computer.vh").read_bytes())
         root = ET.Element("Ensemble")
         module = ET.SubElement(root, "module", {"path": "subsys_periph.fes_computer", "kind": "fes_de25_computer", "version": "1.1"})
         definition = ET.Element("component")
@@ -524,12 +524,12 @@ class HpsZX81BuildTests(unittest.TestCase):
     def test_min_build_component_and_board_guards(self):
         sources = MB.capture_standard_board()
         for required in (
-            MB.BOARD + "zx81-hps/min_build.py",
-            MB.BOARD + "zx81-hps/fes_de25_zx81_min_standard.v",
-            MB.BOARD + "zx81-hps/fes_de25_zx81_min_standard_hw.tcl",
-            MB.BOARD + "zx81-hps/standard-min-clocks.sdc",
-            MB.BOARD + "shared-rtl/fes_zx81_min_core.v",
-            MB.BOARD + "shared-rtl/fes_zx81_raw_capture.v",
+            MB.BOARD + "zx81/hps/min_build.py",
+            MB.BOARD + "zx81/hps/fes_de25_zx81_min_standard.v",
+            MB.BOARD + "zx81/hps/fes_de25_zx81_min_standard_hw.tcl",
+            MB.BOARD + "zx81/hps/standard-min-clocks.sdc",
+            MB.BOARD + "zx81/rtl/fes_zx81_min_core.v",
+            MB.BOARD + "zx81/rtl/fes_zx81_raw_capture.v",
             MB.BOARD + "shared-rtl/fes_de25_raw_capture_dyn.v",
             MB.BOARD + "shared-rtl/fes_de25_hps_window_capture.v",
             MB.BOARD + "scanout/fes_de25_min_scanout.v",

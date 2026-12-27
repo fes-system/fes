@@ -18,7 +18,7 @@ import tempfile
 import time
 
 BOARD = Path(__file__).resolve().parent
-ROOT = BOARD.parents[4]
+ROOT = BOARD.parents[5]
 SCENARIOS = ("session", "tape-bounds", "wrong-build", "bad-signature", "missing-ack",
              "late-ack", "post-write-reset", "ambiguous-write", "held-word-change", "late-reset")
 
@@ -79,7 +79,7 @@ def upload_writes(length: int, chunk: int = 127) -> int:
 
 
 def tape_maximum() -> int:
-    text = (BOARD.parent / "shared-rtl/generated/fes_de25_computer.vh").read_text()
+    text = (BOARD.parents[1] / "shared-rtl/generated/fes_de25_computer.vh").read_text()
     values = re.findall(r"^`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h([0-9a-fA-F]{8})$", text, re.M)
     if len(values) != 1: raise ValueError("missing or duplicate generated DE25 tape limit")
     return int(values[0], 16)

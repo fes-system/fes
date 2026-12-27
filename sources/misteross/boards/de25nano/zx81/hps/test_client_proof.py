@@ -47,10 +47,10 @@ class NativeClientProofTests(unittest.TestCase):
     def test_source_capture_contains_real_client_and_machine(self):
         receipt, sources = PROOF.capture()
         expected = {"sources/libmister-runtime/src/native/de25_computer.cpp",
-                    "sources/misteross/boards/de25nano/zx81-hps/fes_de25_computer.v",
-                    "sources/misteross/boards/de25nano/zx81-hps/computer_sim.hpp",
-                    "sources/misteross/boards/de25nano/zx81-hps/cosim/client.cpp",
-                    "sources/misteross/boards/de25nano/zx81-hps/cosim/server.cpp",
+                    "sources/misteross/boards/de25nano/zx81/hps/fes_de25_computer.v",
+                    "sources/misteross/boards/de25nano/zx81/hps/computer_sim.hpp",
+                    "sources/misteross/boards/de25nano/zx81/hps/cosim/client.cpp",
+                    "sources/misteross/boards/de25nano/zx81/hps/cosim/server.cpp",
                     "sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v",
                     "sources/misteross/boards/de25nano/shared-rtl/fes_de25_computer_transport.v",
                     "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
