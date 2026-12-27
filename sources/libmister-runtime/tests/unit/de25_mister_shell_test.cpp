@@ -1555,6 +1555,37 @@ void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
 	assert(fake.joystick == (0x10 | 0x40 | 0x80));
 }
 
+void TestCps15SettingsAndTwoButtons()
+{
+	FakeShell fake;
+	fake.config = "JTCPS15;;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterCps15CoreId;
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+
+	// JTFRAME leaves four unused slots between the game buttons and Start.
+	auto stream = ArcadeStream("Attack,Jump,-,-,-,-,Start,Coin,Core credits,Test,Service",
+		"A,B,Start,Select,L2,R2,L3", {{0, {1, 2}}, {2, std::vector<std::uint8_t>(128, 7)}, {1, {3, 4}}});
+	PutLe32(&stream, 20, 2);
+	PutLe32(&stream, 24, 128);
+	std::vector<std::uint8_t> saved(128, 9);
+	assert(driver.KeepsSave(stream) && driver.LoadCartridge(stream, &saved, 100).ok());
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	// The saved EEPROM follows the MRA defaults and mod, both in reset.
+	assert(fake.files.size() == 16);
+	assert((fake.files[4] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[6].size() == 129 && fake.files[6].back() == 7);
+	assert((fake.files[12] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[14].size() == 129 && fake.files[14].back() == 9);
+	assert(driver.SetController(0, kMisterShellPadA | kMisterShellPadX, 0, 100).ok() && fake.joystick == 0x10);
+	assert(driver.SetController(0, kMisterShellPadB | kMisterShellPadStart, 0, 100).ok() && fake.joystick == 0x420);
+	assert(driver.SetController(1, kMisterShellPadSelect, 0, 100).ok() && fake.second == 0x800);
+}
+
 void TestAnArcadePauseNamesTheButtonThatEndsIt()
 {
 	FakeShell fake;
@@ -2799,6 +2830,7 @@ int main()
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestCps15SettingsAndTwoButtons();
 	TestAnArcadePauseNamesTheButtonThatEndsIt();
 	TestCps2ByteBurstsAndSixButtons();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();

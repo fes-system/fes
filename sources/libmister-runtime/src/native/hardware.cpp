@@ -112,11 +112,11 @@ Error WithPhase(Error error, const char* phase)
 	return error;
 }
 
-// Both JTFRAME CPS ports need a program download before reset is released.
+// JTFRAME CPS ports need a program download before reset is released.
 // Check the small blob path too, so a mod or DIP file alone never boots.
 Error CheckCpsMedia(const std::string& core, const std::vector<std::uint8_t>& bytes)
 {
-	if (core != kMisterCps1CoreId && core != kMisterCps2CoreId) return {};
+	if (core != kMisterCps1CoreId && core != kMisterCps15CoreId && core != kMisterCps2CoreId) return {};
 	MisterArcadeLoad load;
 	const Error error = MisterArcadePlan(bytes, &load);
 	if (!error.ok()) return error;
