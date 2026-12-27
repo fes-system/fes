@@ -228,6 +228,13 @@ dir = "staged-firmware/emutos-192us"
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 
+For objects built from the pinned FES sources, the distribution can declare
+`dir = "generated-firmware/<id>"`. The [nightly publisher](nightly-qualification.md)
+builds those objects once per feed in private scratch. It ignores any old
+files in that location in the distribution checkout. The build uses the same
+source and licence checks as `--catalog`. A declaration is still required for
+each object and the first listing remains subject to ADR 0014.
+
 ### FES XT BIOS
 
 The DE10 XT package contains the locked, original 8 KiB FES XT BIOS.

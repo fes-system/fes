@@ -63,6 +63,8 @@ type Identity struct {
 	Minor        uint16
 	Capabilities uint32
 	Build        [16]byte
+	// ZX81Scanout selects the ZX81 board's MENU_CONTROL encoding and reply.
+	ZX81Scanout bool
 }
 
 // FetchActivity observes instruction-fetch bus cycles since FPGA configuration,

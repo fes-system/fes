@@ -168,7 +168,7 @@ func (a *App) launcherDisplayFocusedLocked() bool {
 // kit's HDMI while the machine keeps input. A surround that fails stays off
 // for the rest of that session.
 func (a *App) surroundOfferedLocked() bool {
-	return a.activeSessionEffectiveSettingsLocked().Surround && !a.surroundFailed && a.hasKitDisplayLocked() && a.session.State == "active" &&
+	return (a.activeSessionEffectiveSettingsLocked().Surround || a.programmingEnabledLocked()) && !a.surroundFailed && a.hasKitDisplayLocked() && a.session.State == "active" &&
 		hostclient.SessionDisplayCapable(a.session.CorePackage)
 }
 
@@ -383,6 +383,7 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.sessionDisplayNonHandoff = false
 	a.sessionDisplay = protocol.SessionDisplayClosed
 	a.surroundFailed = false
+	a.programming.until = time.Time{}
 	a.cpuHdmiAppliedKey = ""
 	a.cpuHdmiFailed = false
 	a.cpuHdmiResync = false

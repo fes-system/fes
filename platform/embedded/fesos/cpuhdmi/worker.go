@@ -287,7 +287,8 @@ func NewWorker(pool *smp.Pool, backend Backend) *Worker {
 }
 
 // SetOverlay installs or clears the active 1280x720 premultiplied ARGB8888 UI
-// overlay snapshot. Safe to call before Start or while running.
+// overlay snapshot. Safe to call before Start or while running. Keep the
+// supplied pixel buffer immutable until the next SetOverlay returns.
 func (w *Worker) SetOverlay(view *OverlayView) {
 	w.ovMu.Lock()
 	if view == nil || view.Pixels == 0 {
@@ -422,14 +423,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 	var (
 		activeOverlay        *OverlayView
-		overlayCopy          OverlayView
-		overlayGenSeen       = ^uint64(0)
-		lastRenderedOvGen    = uint64(0)
+		overlayGenSeen              = ^uint64(0)
+		lastRenderedOvGen           = uint64(0)
 		pillarboxVersion     uint64 = 1
 		slotPillarboxVersion [ScanoutSlotCount]uint64
 		activeSlot           uint8
 		hasActiveSlot        bool
 		activeSlotCropped    bool
+		activeSlotDocked     bool
 		lastPresented        uint32
 		lastFrame            capturedFrame
 		hasLastFrame         bool
@@ -550,8 +551,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
 			if w.ovVisible && w.ovHasFrame {
-				overlayCopy = w.ovView
-				activeOverlay = &overlayCopy
+				activeOverlay = scaler.prepareOverlay(&w.ovView)
 			} else {
 				activeOverlay = nil
 			}
@@ -656,6 +656,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				activeSlot = blackSlot
 				hasActiveSlot = true
 				activeSlotCropped = useCrop
+				activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 				lastScanoutPoll = w.now()
 				if useCrop {
 					slotPillarboxVersion[blackSlot] = 0
@@ -682,7 +683,11 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			break
 		}
 
-		useBeamDirect := (cfg.Mode == ModeBeam) && !overlayOnlyRefresh && hasActiveSlot && raster.active && (useCrop == activeSlotCropped)
+		// Switch layouts and update the keyboard on a back slot. Normal
+		// surrounds retain their existing direct beam path.
+		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
+		useBeamDirect := cfg.Mode == ModeBeam && !overlayOnlyRefresh && hasActiveSlot && raster.active &&
+			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
 		if useBeamDirect {
 			targetSlot = activeSlot
@@ -755,6 +760,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activeSlot = targetSlot
 			hasActiveSlot = true
 			activeSlotCropped = useCrop
+			activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 			lastScanoutPoll = w.now()
 			if useCrop {
 				slotPillarboxVersion[targetSlot] = 0
@@ -831,10 +837,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 		stripes := int(cfg.Stripes)
 		var plan [16]stripeState
+		dstH := activeOverlay.picture().Dy()
 		for s := 0; s < stripes; s++ {
-			oy0 := (s * PictureHeight) / stripes
-			oy1 := ((s + 1) * PictureHeight) / stripes
-			sy0, sy1 := SourceRowsForBand(frame.height, cfg.Scale, cfg.CRT, oy0, oy1)
+			oy0 := (s * dstH) / stripes
+			oy1 := ((s + 1) * dstH) / stripes
+			sy0, sy1 := SourceRowsForBand(frame.height, dstH, cfg.Scale, cfg.CRT, oy0, oy1)
+			if s == stripes-1 && needPillarboxes {
+				oy1 = OutHeight // Include the dock in the final band of a dirty slot.
+			}
 			plan[s] = stripeState{oyBegin: oy0, oyEnd: oy1, syBegin: sy0, syEnd: sy1}
 		}
 
@@ -1007,6 +1017,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		activeSlot = targetSlot
 		hasActiveSlot = true
 		activeSlotCropped = useCrop
+		activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 		lastScanoutPoll = w.now()
 		if useCrop {
 			slotPillarboxVersion[targetSlot] = 0

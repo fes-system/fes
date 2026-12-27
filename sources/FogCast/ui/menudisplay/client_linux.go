@@ -73,6 +73,9 @@ type Status struct {
 	Underflows        uint64 `json:"underflows"`
 	// Picture is a session plane's machine picture as x, y, width and height.
 	Picture []int `json:"picture"`
+	// Paused is the pad button that ends an arcade game's own pause ("l"),
+	// empty while the game runs.
+	Paused string `json:"paused"`
 	// Live is the runtime's periodic re-read of the idle display, absent
 	// from runtimes that do not perform one.
 	Live *Live `json:"live"`

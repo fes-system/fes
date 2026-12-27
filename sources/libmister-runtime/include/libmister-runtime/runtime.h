@@ -597,6 +597,8 @@ struct MenuDisplayStatus {
  // machine, as a surround does.
  MenuRect picture;
  bool launcher_focus=false;
+ // The pad button that ends an arcade game's own pause, empty when it runs.
+ std::string paused;
  std::uint32_t displayed_sequence=0,underflows=0;
  // The grant also covers the blitter's command lists and texture heap, and
  // blitter_minor is the menu-blitter minor the firmware declares, which says
@@ -889,6 +891,9 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The pad button that ends the active arcade game's pause ("a", "l",
+ // "start"), or empty while it is not paused. Any thread may ask.
+ virtual std::string PausedButton() const { return {}; }
  // The picture shape the active core asks for, as upstream's VIDEO_ARX and
  // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
  virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {

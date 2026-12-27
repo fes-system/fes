@@ -520,6 +520,7 @@ NES_FONT = {
     "S": [0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00],
     "A": [0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00],
     "C": [0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00],
+    "D": [0x78, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0x78, 0x00],
     "L": [0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00],
     "P": [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00],
     "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
@@ -594,6 +595,72 @@ def nes_text_rom(message: str) -> bytes:
     prg[0x3FFA:0x4000] = bytes([0x6F, 0xC0, 0x00, 0xC0, 0x6F, 0xC0])  # NMI, RESET, IRQ
     header = b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8)
     return header + bytes(prg) + bytes(chr_rom)
+
+
+def pce_text_rom() -> bytes:
+    """Original headerless 32 KiB HuCard. I on the first pad changes the
+    displayed text permanently, so the capture can follow the button release.
+    The HuC6280 runs in bank zero at $E000. All VDC writes use immediate
+    ST0 (register), ST1 (low byte) and ST2 (high byte) instructions.
+    """
+    tiles, (boot, pressed) = _nes_text_tiles(["FES PCE OK", "FES PAD OK"])
+    code = bytearray.fromhex(
+        "78 d4 d8"                      # SEI, CSH (fast clock), CLD
+        "a9ff 5301 a9f8 5302 a2ff 9a"   # TAM: I/O at $0000, RAM at $2000, TXS
+        "9c0004 9c0204 9c0304"          # VCE: 256 pixels, palette address 0
+        "a9ff 8d0404 a901 8d0504"       # white backdrop ($1FF)
+        "9c0404 9c0504"                 # colour 1 black
+    )
+
+    def word(value):
+        code.extend((0x13, value & 255, 0x23, value >> 8))
+
+    def vdc(register, value):
+        code.extend((0x03, register))
+        word(value)
+
+    # 256 x 224, 32 x 32 map. The first free tile after the map is 64.
+    for reg, value in enumerate((0, 0, 0, 0, 0, 0x0202, 0x041F, 0x0F02, 0x00DF, 3), 5):
+        vdc(reg, value)
+    vdc(0, 0)
+    code.extend(bytes.fromhex(
+        "0302 a200 a004"                # select VRAM data, X = 0, Y = 4
+        "1340 2300 ca d0f9 88 d0f6"    # write blank tile 64, 4 x 256 times
+    ))
+    for index in range(1 + max(boot + pressed)):
+        # A PCE tile has eight words for planes 0/1 and eight for 2/3.
+        for bits in tiles[index * 16:index * 16 + 8]:
+            word(bits)
+        for _ in range(8):
+            word(0)
+
+    def show(rows):
+        vdc(0, 13 * 32)
+        code.extend((0x03, 2))
+        for index in rows:
+            word(64 + index)
+
+    show(boot)
+    vdc(5, 0x0080)  # enable background
+    code.extend(bytes.fromhex(
+        "9c0008 a9ff 8d0108 8d0508"    # PSG channel 0, full stereo balance
+        "9c0408 a9e0 8d0208 9c0308"    # waveform mode, 3579545 / (224 * 32) Hz
+    ))
+    for level in (5, 27):
+        code.extend((0xA9, level))
+        code.extend(bytes.fromhex("8d0608") * 16)  # half a square wave
+    code.extend(bytes.fromhex(
+        "a99f 8d0408"                   # sound on, full volume
+        "a901 8d0010 a903 8d0010"       # pad SEL, then SEL + CLR
+        "a901 8d0010 9c0010 ea ea"     # first pad, button nibble, settle
+        "ad0010 2901 d0f9"             # wait for active-low button I
+    ))
+    show(pressed)
+    code.extend((0x80, 0xFE))           # BRA to itself
+    rom = bytearray(32768)
+    rom[:len(code)] = code
+    struct.pack_into("<H", rom, 0x1FFE, 0xE000)
+    return bytes(rom)
 
 
 def snes_text_rom(message: str) -> bytes:
@@ -752,6 +819,92 @@ def nes_region_rom(pal: bool = True) -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+NES_DATA_GOOD_TEXT = "FES DATA GOOD"
+NES_DATA_BAD_TEXT = "FES DATA BAD"
+
+
+def nes_data_rom(seconds: int = 30) -> bytes:
+    """An iNES UNROM cartridge (128 KiB PRG, CHR RAM, NTSC) that leaves most
+    of its ROM unread for `seconds`, then compares seven of its eight banks
+    with the pattern they were made with. It shows NES_DATA_GOOD_TEXT, or
+    NES_DATA_BAD_TEXT over the number of wrong bytes in binary (16 tiles,
+    black for a 1), laid out as nes_text_rom lays out its message.
+
+    The core keeps the cartridge in SDRAM, whose rows fade unless they are
+    refreshed or read. The wait runs from a few bytes of the fixed bank and
+    draws tile 0 only, so a core that never refreshes shows it here. The text
+    cartridge and the test suite did not: they read their whole program at once.
+    """
+    if not 1 <= seconds <= 1000:
+        raise ValueError("the wait is 1 to 1000 seconds")
+    tiles, (good, bad) = _nes_text_tiles([NES_DATA_GOOD_TEXT, NES_DATA_BAD_TEXT])
+    black = 1 + 4 * len(set(NES_DATA_GOOD_TEXT + NES_DATA_BAD_TEXT) - {" "})
+    tiles[16 * black:16 * black + 8] = bytes([0xFF]) * 8
+    code = bytes.fromhex(
+        "78 d8 a2ff 9a"                 # C000: sei; cld; ldx #$FF; txs
+        "a900 8d0020 8d0120"            # C005: lda #0; sta PPUCTRL; sta PPUMASK
+        "2c0220 10fb"                   # C00D: bit PPUSTATUS; bpl C00D: the first vblank
+        "2c0220 10fb"                   # C012: bit PPUSTATUS; bpl C012: the second
+        "a93f 8d0620 a900 8d0620"       # C017: PPUADDR = $3F00
+        "a200 bd00c2 8d0720"            # C021: ldx #0; lda C200,x; sta PPUDATA
+        "e8 e004 d0f5"                  # C029: inx; cpx #4; bne C023
+        "a900 8d0620 8d0620"            # C02E: PPUADDR = $0000
+        "8500 a9c4 8501"                # C036: the letters' pointer at $00: C400
+        "a203 a000"                     # C03C: ldx #3: three pages; ldy #0
+        "b100 8d0720 c8 d0f8"           # C040: lda ($00),y; sta PPUDATA; iny; bne C040
+        "e601 ca d0f3"                  # C048: inc $01; dex; bne C040
+        "a920 8d0620 a900 8d0620"       # C04D: PPUADDR = $2000
+        "a004 a200 8d0720"              # C057: ldy #4; ldx #0; sta PPUDATA (a = 0)
+        "ca d0fa 88 d0f7"               # C05E: dex; bne C05B; dey; bne C05B: 1 KiB of tile 0
+        "8d0520 8d0520"                 # C064: PPUSCROLL = 0, 0
+        "a90a 8d0120"                   # C06A: lda #$0A; sta PPUMASK: a blank picture, drawn
+        "ae04c2 ac05c2"                 # C06F: ldx C204; ldy C205: the frames to wait
+        "2c0220 10fb"                   # C075: bit PPUSTATUS; bpl C075
+        "ca d0f8 88 d0f5"               # C07A: dex; bne C075; dey; bne C075
+        "a900 8504 8505 a200"           # C080: the count of wrong bytes at $04; ldx #0: the bank
+        "8a 9d08c2"                     # C088: txa; sta C208,x: bank x at $8000
+        "a900 8500 a980 8501"           # C08C: the pointer at $00: 8000
+        "a501 5d10c2 8503 a000"         # C094: the page's value: its number eor C210,x; ldy #0
+        "98 4503 d100 d012"             # C09D: tya; eor $03; cmp ($00),y; bne C0B6
+        "c8 d0f6"                       # C0A4: iny; bne C09D
+        "e601 a501 c9c0 d0e5"           # C0A7: inc $01; lda $01; cmp #$C0; bne C094
+        "e8 e007 d0d4 f00c"             # C0AF: inx; cpx #7; bne C088; beq C0C2
+        "e604 d0ea e605 d0e6"           # C0B6: inc $04; bne C0A4; inc $05; bne C0A4
+        "c605 d0e2"                     # C0BE: dec $05; bne C0A4: the high byte stays at 255
+        "2c0220 10fb"                   # C0C2: bit PPUSTATUS; bpl C0C2
+        "a900 8d0120"                   # C0C7: lda #0; sta PPUMASK
+        "a920 8500 a9c2 8501"           # C0CC: the good message's rows: C220
+        "a504 0505 f021"                # C0D4: lda $04; ora $05; beq C0FB
+        "a960 8500"                     # C0DA: the bad message's rows: C260
+        "a922 8d0620 a948 8d0620"       # C0DE: PPUADDR = $2248, row 18
+        "a210 0604 2605"                # C0E8: ldx #16; asl $04; rol $05: the count, high bit first
+        "a900 9003 ad06c2"              # C0EE: lda #0; bcc C0F5; lda C206: a black tile for a 1
+        "8d0720 ca d0ef"                # C0F5: sta PPUDATA; dex; bne C0EA
+        "a921 8d0620 a9c0 8d0620"       # C0FB: PPUADDR = $21C0, row 14
+        "a000 b100 8d0720"              # C105: ldy #0; lda ($00),y; sta PPUDATA
+        "c8 c040 d0f6"                  # C10C: iny; cpy #64; bne C107
+        "a900 8d0520 8d0520"            # C111: lda #0; PPUSCROLL = 0, 0
+        "a90a 8d0120"                   # C119: lda #$0A; sta PPUMASK
+        "4c1ec1 40"                     # C11E: jmp C11E; rti (NMI and IRQ)
+    )
+    salts = bytes([0x00, 0xFF, 0x55, 0xAA, 0x33, 0xCC, 0x0F])
+    prg = bytearray(16384)
+    prg[:len(code)] = code
+    prg[0x200:0x204] = bytes([0x30, 0x0F, 0x0F, 0x0F])    # C200: white backdrop, black letters
+    wait = 60 * seconds - 1
+    prg[0x204:0x206] = bytes([(wait + 1) & 0xFF, (wait >> 8) + 1])  # C204: X and Y of the wait
+    prg[0x206] = black                                    # C206
+    prg[0x208:0x210] = bytes(range(8))                    # C208: UNROM wants the ROM to agree with a bank write
+    prg[0x210:0x217] = salts                              # C210
+    prg[0x220:0x260] = good                               # C220
+    prg[0x260:0x2A0] = bad                                # C260
+    prg[0x400:0x700] = tiles[:0x300]                      # C400
+    prg[0x3FFA:0x4000] = bytes([0x21, 0xC1, 0x00, 0xC0, 0x21, 0xC1])  # NMI, RESET, IRQ
+    banks = b"".join(bytes(low ^ page ^ salt for page in range(0x80, 0xC0) for low in range(256)) for salt in salts)
+    header = b"NES\x1a" + bytes([8, 0, 0x20, 0]) + bytes(8)
+    return header + banks + bytes(prg)
+
+
 MEGADRIVE_NTSC_TEXT = "SEGA NTSC PASS"
 MEGADRIVE_PAL_TEXT = "SEGA PAL PASS"
 MEGADRIVE_FAIL_TEXT = "SEGA FAIL"
@@ -885,7 +1038,9 @@ FIXTURES = {
     "nes-fes-text.nes": lambda: nes_text_rom("FES NES OK"),
     "nes-fes-ntsc-timed.nes": lambda: nes_region_rom(pal=False),
     "nes-fes-pal.nes": nes_region_rom,
+    "nes-fes-data.nes": nes_data_rom,
     "nes-240p-suite.nes": nes_240p_suite,
+    "pce-fes-text.pce": pce_text_rom,
     "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
     "gba-fes-text.gba": lambda: gba_text_rom("FES GBA OK"),
     "megadrive-fes-data.md": megadrive_data_rom,

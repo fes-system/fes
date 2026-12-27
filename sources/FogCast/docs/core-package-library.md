@@ -1089,6 +1089,11 @@ MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
 refused with its name. FES never ships ROMs. The game starts with the MRA's
 default DIP switches.
 
+For the games of the FES arcade ports the zip alone is enough: FES carries
+their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
+set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
+in the library.
+
 For the experimental JTFRAME CPS-1 and CPS-2 ports, the MRA must name
 `jtcps1` or `jtcps2` respectively. Keep the original MRA, including its
 MiSTer staging address. FogCast assembles it into a file transfer for the

@@ -2585,6 +2585,122 @@
           "expect": {
             "ocr": "PAL"
           }
+        },
+        {
+          "name": "stop_pal_run",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "data_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:nes-fes-data.nes"
+          ],
+          "bind": {
+            "data": "media_id"
+          }
+        },
+        {
+          "name": "data_entry",
+          "cli": [
+            "core-entry",
+            "FES NES data {stamp}",
+            "{package_id}",
+            "blob",
+            "{data}"
+          ],
+          "bind": {
+            "data_game": "game_id"
+          }
+        },
+        {
+          "name": "data_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{data_game}"
+          ],
+          "settle": 45,
+          "expect": {
+            "ocr": "FES DATA GOOD"
+          }
+        }
+      ]
+    },
+    "mister.fes-pce": {
+      "no_media_video": "The PC Engine stays in reset until a HuCard has finished loading.",
+      "steps": [
+        {
+          "name": "rom_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:pce-fes-text.pce"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "rom_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES PC Engine text {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=pce-fes-text.pce"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "rom_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES PCE OK"
+          }
+        },
+        {
+          "name": "pad_and_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "a"
+          ],
+          "settle": 3,
+          "expect": {
+            "ocr": "FES PAD OK",
+            "audio": {
+              "tone_hz": 499,
+              "min_rms": 100,
+              "required": true
+            }
+          }
         }
       ]
     },
@@ -3386,6 +3502,226 @@
         }
       ]
     },
+    "mister.jtcps1": {
+      "no_media_video": "CPS-1 stays in reset until the game MRA supplies the program ROM",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Final%20Fight",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a",
+            "a"
+          ],
+          "settle": 3
+        },
+        {
+          "name": "confirm",
+          "pad": [
+            "a",
+            "b",
+            "a",
+            "a"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.jtcps2": {
+      "no_media_video": "CPS-2 stays in reset until the game MRA supplies the program ROM",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Progear",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a",
+            "a"
+          ],
+          "settle": 3
+        },
+        {
+          "name": "confirm",
+          "pad": [
+            "a",
+            "b",
+            "a",
+            "a"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.pacman": {
       "no_media_video": "the Pac-Man board with no game shows a black screen; the launcher offers it only with a game",
       "steps": [
@@ -3745,6 +4081,78 @@
             "change": 0.0001,
             "audio": {
               "min_rms": 300
+            }
+          }
+        }
+      ]
+    },
+    "fes.model3": {
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 6
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a"
+          ],
+          "settle": 8
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "left",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
             }
           }
         }

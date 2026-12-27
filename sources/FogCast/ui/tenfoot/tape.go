@@ -286,6 +286,10 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		}
 		keys = a.guestKeyboardMachineLocked() != ""
 	}
+	hint := tapePickerHint(a.affinity.current.Kind)
+	if keys && medium == "" {
+		hint += "  " + westWord(a.affinity.current.Kind) + " Keyboard"
+	}
 	return TapePickerSnapshot{
 		Medium:   medium,
 		Device:   device,
@@ -298,7 +302,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		Rows:     append([]TapePickerRow(nil), a.tapePickerRows...),
 		Status:   status,
 		Busy:     a.tapePickerBusy,
-		Hint:     tapePickerHint(a.affinity.current.Kind),
+		Hint:     hint,
 	}
 }
 

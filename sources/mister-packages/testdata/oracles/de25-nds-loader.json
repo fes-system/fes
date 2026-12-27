@@ -1,0 +1,19 @@
+{
+  "source": {
+    "repository": "fes-system/fes",
+    "runtime_base_commit": "c3d3ebee4113574f7e66a1a8b988ee04460c4b4d",
+    "note": "The base identifies the preceding runtime. This change introduces the DS loader fabric and generated C++ consumer together. It does not admit a package or establish hardware acceptance.",
+    "header_sha256": "9959f5fbfdee06e2f7fe380a62d309ecf2b5e5ae1c29341aaf13f6d5e79a7470"
+  },
+  "fabric_major": 1,
+  "fabric_minor": 0,
+  "constants": {
+    "FesDe25NdsLoaderId": 1313100593,
+    "FesDe25NdsLoaderVersion": 65536,
+    "FesDe25NdsLoaderPeripheralOffset": 67584,
+    "FesDe25NdsLoaderSpan": 64,
+    "FesDe25NdsLoaderCmdLoad": 1280262468,
+    "FesDe25NdsLoaderCmdRun": 1381322273,
+    "FesDe25NdsLoaderCmdStop": 1398034256
+  }
+}

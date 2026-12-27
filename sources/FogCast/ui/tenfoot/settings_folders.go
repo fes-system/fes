@@ -206,11 +206,11 @@ func (a *App) settingsFamilyFolderValueLocked(sys string) string {
 	if sug, ok := a.familySuggestionLocked(sys); ok {
 		name := firstNonEmptyTrimmed(sug.Label, sug.RelPath, sug.Path)
 		if sug.GameCount > 0 {
-			return fmt.Sprintf("Suggested · %s (%s) · A accept", name, pluralCount(sug.GameCount, "game", "games"))
+			return fmt.Sprintf("Suggested · %s (%s) · %s", name, pluralCount(sug.GameCount, "game", "games"), a.padHintLocked("A accept"))
 		}
-		return fmt.Sprintf("Suggested · %s · A accept", name)
+		return fmt.Sprintf("Suggested · %s · %s", name, a.padHintLocked("A accept"))
 	}
-	return "Not set · A choose"
+	return a.padHintLocked("Not set · A choose")
 }
 
 func (a *App) familyRootsLocked(sys string) []string {

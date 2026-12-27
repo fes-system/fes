@@ -588,7 +588,9 @@ ordinary GD-ROM and AICA service can run concurrently.
 
 Set `MANAGED_GDROM=1` for an opt-in managed diagnostic with a read-only
 GD-ROM endpoint. The HPS lightweight bridge maps a private 64-byte window
-at `0x20010400`. Platform Designer crosses the MMIO transactions into the
+at `0x20010400` on boards without a capture window. On CPU HDMI boards,
+the window occupies that address and the mailbox starts at `0x20010440`.
+Platform Designer crosses the MMIO transactions into the
 100 MHz Holly domain. The endpoint orders the external task-file accesses,
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
@@ -777,7 +779,7 @@ Its replies address the host (0x00) and identify the controller (0x20)
 as the sender. The [Maple command and reply layouts](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=249)
 put the destination byte first in both directions.
 It consumes transmit frames for the disconnected ports and leaves them to
-time out normally. A full 32-bit HPS write to `0x2001043c` sets active-high
+time out normally. A full 32-bit HPS write to mailbox offset `0x3c` sets active-high
 buttons in bits 15–0, signed main-stick X in bits 23–16 and signed Y in
 bits 31–24. GETCOND snapshots all three inputs together. The Maple reply
 adds 128 to each axis and leaves both triggers unpressed. Read the same
@@ -916,8 +918,18 @@ live words remain for frame rates:
 | `0x91` | Accepted render starts |
 | `0x92` | HDMI source acquisitions |
 
-`gdrom-hps --fps` samples them once a second for 60 seconds and prints both
-rates. On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
+Run `gdrom-hps --fps` on the leased kit with the guest running. It samples
+the counters once a second for 60 seconds. Render starts can outnumber
+completed frames if the guest resets the ISP. Scanout can keep acquiring
+the same picture while the game is stalled.
+
+Before writing any selector, `gdrom-hps` reads the block identity. If it finds
+the managed HPS window, it verifies the window version and advances by the
+control span. It requires the GD-ROM identity (`DCG1`) at the resulting
+address. `make test-gdrom-hps-registers` checks both layouts and verifies
+that an unknown identity or window version causes no writes.
+
+On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
 `--video-boot-report` say the report is not in this bitstream and exit zero.
 `--boot-trace` prints one `BOOT_AICA_TRACE` line when `0x38` has no `0xa1ca`
 identifier.

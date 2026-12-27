@@ -30,8 +30,8 @@ First-party source is GPL-3.0-or-later ([LICENSE](../LICENSE)). Cores come
 from two places:
 
 - **Native cores** (`fes.*`) are written for FES.
-- **MiSTer ports** (`mister.*`) are MiSTer cores rebuilt from source for the
-  DE25-Nano. Each keeps its own licence record in a fork of the upstream project.
+- **MiSTer ports** (`mister.*`) use the DE25-Nano MiSTer shell. Most are rebuilt
+  from upstream sources. Each port keeps a licence record in its own repository.
 
 ## Repositories
 
@@ -41,6 +41,7 @@ from two places:
 | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the pinned fes commit, the core pins and the catalog spec |
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
+| [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
 | [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1 and CPS-2 ports |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
@@ -136,13 +137,16 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3**: a design study and a PowerPC 603e.
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
   one ARM program reads the buttons and pen state. The other receives the
   sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
   [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. There is no DS board build yet.
+  with both instruction profiles under simulation. The family runs original
+  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
+  tests upload and readback with execution held. DE25 board builds are
+  diagnostic. There is no qualified DS package yet.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -154,9 +158,14 @@ three family cores, starts again there.
 All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
-The JTFRAME projects `mister.jtcps1` and `mister.jtcps2` are in development
-for DE25 Linux. They have no release pins yet. They use matching JTCPS1
-or JTCPS2 MRA metadata and the user's own ROM sets.
+The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
+HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
+cartridges only. CD media and save export are outside that package.
+
+The DE25 Linux catalog lists the two experimental Capcom ports by default
+once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
+its own package and uses matching JTCPS1 or JTCPS2 MRA metadata with the
+user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -176,13 +185,16 @@ or JTCPS2 MRA metadata and the user's own ROM sets.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.jtcps1` | Capcom CPS-1 | v2 |
+| `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
 26 December the nightly catalog had nine ports: every v2 port above except the
 Game Boy Advance, the four that became v2 later that day (Game Boy,
-PlayStation, SVI-328 and Pac-Man) and the Nintendo 64, which became v2 on
-27 December. The stable catalog had only the NES.
+PlayStation, SVI-328 and Pac-Man), the Nintendo 64 and both Capcom ports.
+The stable catalog had only the NES.
 
 Which games were tested on each core, with the result, is on the
 systems pages of [fes-system.org](https://fes-system.org/cores/). The records

@@ -249,8 +249,8 @@ class CoreBuildTest(unittest.TestCase):
     def test_build_environment_drops_ambient_optional_package_inputs(self):
         ambient = {
             'FES_UNAVAILABLE_CORES': '/tmp/previous-unavailable-cores.json',
-            'FES_ATARI_ST_PACKAGE_DIR': '/tmp/previous-package',
-            'FES_ATARI_ST_PACKAGE_SELECTION': '/tmp/previous-selection',
+            'FES_COLECO_PACKAGE_DIR': '/tmp/previous-package',
+            'FES_COLECO_PACKAGE_SELECTION': '/tmp/previous-selection',
             'FES_RAMTEST_PACKAGE_DIR': '/tmp/previous-ramtest',
             'FES_RAMTEST_PACKAGE_SELECTION': '/tmp/previous-ramtest-selection',
             'CC': 'clang',
@@ -1512,7 +1512,7 @@ class C64AcceptanceDocsTests(unittest.TestCase):
 
     def test_joystick_port_bench_runs_in_the_full_c64_suite(self):
         root = Path(__file__).resolve().parents[1]
-        makefile = (root / 'sources/misteross/Makefile').read_text()
+        makefile = (root / 'sources/misteross/cores/fes-c64/core.mk').read_text()
         group = next(
             line for line in makefile.splitlines()
             if line.startswith('sim-fes-c64-system-group:')

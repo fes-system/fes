@@ -4,6 +4,7 @@ package cpuhdmi
 import (
 	"errors"
 	"fmt"
+	"image"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -269,12 +270,41 @@ func (c Config) normalized() Config {
 
 // OverlayView describes a premultiplied ARGB8888 1280x720 menu overlay snapshot.
 type OverlayView struct {
-	Pixels       uintptr
-	StrideWords  uint32
-	LeftNonEmpty bool
-	RightNonEmpty bool
-	CenterNonEmpty bool
+	Pixels            uintptr
+	StrideWords       uint32
+	LeftNonEmpty      bool
+	RightNonEmpty     bool
+	CenterNonEmpty    bool
 	RowCenterNonEmpty [OutHeight]uint8
+	// Picture selects a programming layout in HDMI coordinates. Zero and
+	// unknown layouts retain the normal centered 960x720 picture.
+	Picture image.Rectangle
+}
+
+// ProgrammingPicture is the live HDMI area above a core's keyboard.
+// Other cores have no programming layout.
+func ProgrammingPicture(coreID string) image.Rectangle {
+	switch coreID {
+	case "fes.spectrum":
+		return image.Rect(320, 0, 960, 480)
+	case "fes.zx81":
+		return image.Rect(280, 0, 1000, 540)
+	case "fes.c64":
+		// 2× PAL's 384×272 raster. Keep the same keyboard position for
+		// 384×247 NTSC and let the vertical filter fit the full frame.
+		return image.Rect(256, 0, 1024, 544)
+	}
+	return image.Rectangle{}
+}
+
+func (v *OverlayView) picture() image.Rectangle {
+	if v != nil && v.Pixels != 0 {
+		switch v.Picture {
+		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"):
+			return v.Picture
+		}
+	}
+	return image.Rect(PictureLeft, 0, PictureLeft+PictureWidth, PictureHeight)
 }
 
 // StageStats tracks nanosecond latency statistics for one pipeline stage.

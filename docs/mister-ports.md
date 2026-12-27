@@ -56,6 +56,9 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    with `/` between several controls for one core button: `RS Down/B`. Without
    it the left stick presses the D-pad, as for every other core. Kit software
    from before this interface refuses the package.
+   An arcade game's button named `Pause` must pause on one press, run on at the
+   next, and end the pause on reset, as upstream's `pause.v` does: FES counts the
+   presses to show "Paused, press L1 to continue".
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -98,6 +101,13 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    and holds the file (`src/data/tested-seed/<fork>.toml`) until the fork has
    its own `fes/tested.toml`. The website rebuilds daily from the forks, so a
    file merged there goes live without a website PR.
+
+An upstream whose history holds files FES may not publish, such as a console's
+BIOS, is not forked. Its repository starts from a copy of that history without
+them, and each commit of its `master` ends with the line
+`FES-Upstream-Commit: <id>`, from which the catalog names the upstream commit.
+Such a port has no weekly sync: its `fes/mirror.sh` rewrites a new upstream
+version ([ColecoVision](https://github.com/fes-system/ColecoVision_MiSTer)).
 
 Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the
@@ -271,6 +281,12 @@ rebuilds every registered sibling. To list and validate the projects locally,
 run `python3 sources/misteross/scripts/mister_port.py validate-shared --tree <fork>`.
 Use a revision of the reusable workflow with shared-project support for both
 the caller's `uses` and `fes_ref`.
+
+### Arcade games without an MRA file
+
+An arcade port copies the `.mra` files of its games to
+`sources/FogCast/catalog/arcademra/` in the PR that pins it. A player can then
+add just the MAME zip ([how it works](../sources/FogCast/catalog/arcademra/README.md)).
 
 ### Launch
 

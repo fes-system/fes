@@ -134,5 +134,8 @@ func TestSystemViewDrawsItsMenu(t *testing.T) {
 		waitFor(t, app, "menu closed", func(s Snapshot) bool {
 			return s.Room.Open && s.Room.ID == coreRoomID && !roomTextHas(s, "About the 48K") && roomTextHas(s, "Y Menu")
 		})
+		menu := usePlayStationPad(app).apply("Y Menu")
+		s = waitFor(t, app, "the pad's own glyphs", func(s Snapshot) bool { return roomTextHas(s, menu) && !roomTextHas(s, "Y Menu") })
+		writeHomeScreenshot(t, s, "system-view-playstation")
 	}
 }

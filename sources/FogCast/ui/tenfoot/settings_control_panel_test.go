@@ -181,6 +181,7 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
+	usePlayStationPad(app)
 
 	type scene struct {
 		name  string
