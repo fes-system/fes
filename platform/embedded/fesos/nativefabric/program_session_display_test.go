@@ -153,7 +153,7 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
 	frame.Pix[0], frame.Pix[1], frame.Pix[2], frame.Pix[3] = 0x11, 0x22, 0x33, 0xFF
 	ctx := context.Background()
-	if err := s.PresentSessionDisplay(ctx, frame); err != nil {
+	if err := s.PresentSessionDisplay(ctx, frame, 0, tenfoot.ProgrammingKeyboard{}); err != nil {
 		t.Fatalf("PresentSessionDisplay direct: %v", err)
 	}
 	directBackend.mu.Lock()
@@ -195,12 +195,54 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 
 	// PresentSessionDisplay now composites onto the active CpuHdmi worker.
 	frame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+3] = 0xFF
-	if err := s.PresentSessionDisplay(ctx, frame); err != nil {
+	if err := s.PresentSessionDisplay(ctx, frame, 0, tenfoot.ProgrammingKeyboard{}); err != nil {
 		t.Fatalf("PresentSessionDisplay cpu-hdmi overlay: %v", err)
 	}
 	if !s.state.cpuHdmi.hasOverlay {
 		t.Fatal("expected CpuHdmi overlay active")
 	}
+
+	// A dock is accepted only for the active package with machine focus.
+	dock := tenfoot.ProgrammingKeyboard{Machine: "spectrum", PackageID: pkgID, Generation: 7}
+	picture := stdimage.Rect(320, 0, 960, 480)
+	if got := s.ProgrammingPicture("fes.spectrum", pkgID, 7); got != picture ||
+		!s.ProgrammingPicture("fes.zx81", pkgID, 7).Empty() ||
+		!s.ProgrammingPicture("fes.spectrum", pkgID, 8).Empty() {
+		t.Fatal("wrong programming capability", got)
+	}
+	revision := uint64(1)
+	present := func(d tenfoot.ProgrammingKeyboard, want stdimage.Rectangle) {
+		t.Helper()
+		if err := s.PresentSessionDisplay(ctx, frame, revision, d); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.state.cpuHdmi.lastView.Picture; got != want {
+			t.Fatalf("picture = %v, want %v", got, want)
+		}
+	}
+	present(dock, stdimage.Rectangle{})
+	resp, err = postSessionDisplayRequest(pb, "play-7", "de25-nano", "t1", pkgID, 7, `{"visible":true,"focus":"machine"}`)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("resume status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+	stale := dock
+	stale.Generation++
+	present(stale, stdimage.Rectangle{})
+	present(dock, picture)
+	slot := s.state.cpuHdmi.overlaySlot
+	present(dock, picture)
+	if s.state.cpuHdmi.overlaySlot != slot {
+		t.Fatal("idle dock was republished")
+	}
+	revision++
+	dock.Held[1] = 8
+	present(dock, picture)
+	if s.state.cpuHdmi.overlaySlot == slot {
+		t.Fatal("key change was not published")
+	}
+	present(tenfoot.ProgrammingKeyboard{}, stdimage.Rectangle{})
+	present(dock, picture)
 
 	// Stopping CpuHdmi while Visible re-opens direct backend automatically.
 	stopReq := httptest.NewRequest(http.MethodPost, "/api/v1/session/cpu-hdmi", bytes.NewReader([]byte(`{"action":"stop"}`)))
@@ -219,6 +261,14 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	}
 	if got := s.SessionDisplayPicture(); got != nativePic {
 		t.Fatalf("restored native picture=%v, want %v", got, nativePic)
+	}
+
+	if !s.ProgrammingPicture("fes.spectrum", pkgID, 7).Empty() || s.state.cpuHdmi.hasOverlay {
+		t.Fatal("dock survived worker stop")
+	}
+	present(dock, stdimage.Rectangle{})
+	if directBackend.presents != 1 {
+		t.Fatal("dock reached fixed scanout")
 	}
 
 	// Closed transition closes the direct backend.

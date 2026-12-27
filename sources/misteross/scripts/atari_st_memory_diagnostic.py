@@ -35,7 +35,7 @@ from pathlib import Path
 import struct
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / "sources/misteross/cores/fes-atari-st/diagnostic/firmware.py"
 _spec = importlib.util.spec_from_file_location("fes_st_original_emitter", HELPER)
 _emitter = importlib.util.module_from_spec(_spec)

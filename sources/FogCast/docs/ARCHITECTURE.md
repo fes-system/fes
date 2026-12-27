@@ -150,11 +150,20 @@ and focused in-core Hardware Room / Settings overlays) without a Linux
 `POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
 either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
 (reporting the runtime's native picture bounds) or, when a `CpuHdmiWorker` is
-active, keeps the worker running, toggles Tenfoot overlay compositing via
-`PresentSessionDisplay` → `PresentOverlay`, and reports the CPU-HDMI 960×720
-picture rectangle `(160, 0)-(1120, 720)` while active. Unimplemented Unix-socket
-and host-managed operations remain explicitly rejected without substituting
-weaker artifact checks.
+active, keeps the worker running and submits the completed overlay through
+`PresentSessionDisplay`. The usual picture is 960×720 at `(160, 0)`.
+Unimplemented Unix-socket and host-managed operations remain explicitly
+rejected without substituting weaker artifact checks.
+
+On DE25, `SetProgrammingKeyboard` connects the active CPU-HDMI viewport
+and a local snapshot of accepted keyboard reports. The focused keyboard
+offers **Programming** with F or gamepad Y when both services and HID are
+available. Returning to play leaves the session plane shown with machine
+focus, even with TV surround off. The picture, keyboard, and last chord
+share a single overlay revision bound to the active package and generation.
+Held keys follow input, and presses between frames get a short visible pulse.
+Only the per-core opt-in goes into Tenfoot preferences. No keyboard reports
+are saved or sent to the host.
 
 The injected loop delegates physical ownership to its platform backend. An
 embedded presenter must keep its software framebuffer separate from live DMA
