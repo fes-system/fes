@@ -42,7 +42,7 @@ nothing by itself.
 | `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
 | `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
-| `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
+| `fes.atari-st` | [fes-atari-st](https://github.com/fes-system/fes-atari-st) | `fes.computer` | in that repository | `make build-fes-atari-st` in the assembled tree | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
 | `fes.pc286` | `cores/fes-pc286` | `fes.computer` 1.1 with session display, ATA and HPS DDR | `cores/fes-pc386/toolchain.lock` (Yosys), `cores/fes-pc286/quartus.lock` | `make build-fes-pc286` | experimental real-mode 12 MHz AT |
 | `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer); DE25 uses the GPU-off (`OFF`) Yosys slot | experimental; pc386 M5 bring-up |
 | splash / idle | `cores/fes-splash` | none | generic `toolchain.lock`, GPU router off | `make build-fes-splash` | not a play package; pinned as `sealed/fes-splash.rbf` |
@@ -327,25 +327,10 @@ Copy the closest sibling. Do not start from an experiment, and do not fork a
 second CPU, VDP or PLL when `cores/fes-common` already has the one this
 mailbox uses.
 
-The Atari ST producer selects `cores/fes-atari-st/toolchain.lock`
-(Yosys `a4f4f071`, nextpnr `5fe55f3d`). The factory recipe stays HIP.
-A CUDA route is a separate package. RAM Tester uses the repository-level
-lock's pins, while menu's lock pins nextpnr `1eecf877`. The Quartus
+A core whose timing needs newer tools has its own lock. RAM Tester uses the
+repository-level lock's pins, while menu's lock pins nextpnr `1eecf877`. The Quartus
 RAM Tester timing comparison authenticates its own
 `cores/fes-ramtest/quartus.lock`, not the OSS `toolchain.lock`.
-The [2026-10-04 nextpnr-head validation record](../../../docs/validation/2026-10-04-atari-st-nextpnr-head.md)
-qualifies the earlier private pin and its read-only shell; it does not
-qualify the current `5fe55f3d` pin. The October kit notes do not accept
-these bytes.
-
-The [Atari 520ST](../cores/fes-atari-st/README.md) is the first 16-bit core.
-`make sim-fes-atari-st` covers the full CPU, MMU aliases, peripherals,
-physical SDRAM commands, dual-clock video and complete disk upload.
-`sim-fes-atari-st-emutos` accepts an external 192 KiB EmuTOS image; the
-fetch target pins the official free ROM. Native producer qualification and
-hardware acceptance remain distinct from these host checks. The factory
-image selects the firmware shell and its Direct/Scanlines parts without bundling
-EmuTOS or Atari ROMs.
 
 1. Pick an existing ABI unless the task includes a new one. A new mailbox or
    transport is mister-packages plus libmister-runtime, then RTL. A producer

@@ -204,7 +204,6 @@ def _build_artifact(args: argparse.Namespace) -> Path:
 
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["FES_EXPERIMENTAL_DE25_EMBEDDED"] = "1"
     env["PATH"] = f"{tools}/root/usr/bin:{tools}/bin:/usr/sbin:/sbin:{env.get('PATH', '')}"
     ld = env.get("LD_LIBRARY_PATH", "")
     env["LD_LIBRARY_PATH"] = f"{tools}/root/usr/lib/x86_64-linux-gnu" + (f":{ld}" if ld else "")

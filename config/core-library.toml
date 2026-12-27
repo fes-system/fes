@@ -38,12 +38,6 @@ system = "ramtest"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.atari-st"
-label = "Atari 520ST"
-system = "atari-st"
-standing = "experimental"
-
-[[cores]]
 core_id = "fes.pcxt-dos"
 label = "FES PC/XT FreeDOS"
 system = "pcxt"

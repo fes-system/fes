@@ -260,7 +260,7 @@ image, not with a kit software bundle.
 ## Install from the catalog
 
 A kit whose software the supervisor manages also follows its update channel
-(Settings > Updates > Update channel). Tenfoot reads the `kit_software` entries
+(Settings > Updates > Update channel, Stable or Nightly). Tenfoot reads the `kit_software` entries
 of the official catalog sources only; a community source never supplies kit
 software. It matches an entry's `platform` to the board of the running release
 (`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that

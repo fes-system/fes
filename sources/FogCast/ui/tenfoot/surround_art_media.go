@@ -44,7 +44,7 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 		box(101, 84, 46, 46, 23, gfx.RGB(173, 168, 152))
 		box(110, 93, 28, 28, 14, gfx.RGB(93, 89, 88))
 		box(152, 103, 7, 7, 4, gfx.RGB(172, 167, 153))
-	case "tape":
+	case "tape", "zx81-tape":
 		box(6, 27, 236, 152, 10, gfx.RGB(22, 23, 36))
 		box(14, 36, 220, 104, 8, gfx.RGB(237, 231, 212))
 		box(14, 76, 220, 32, 0, gfx.RGB(223, 77, 53))
@@ -54,7 +54,11 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 			box(x-9, 83, 18, 18, 9, gfx.RGB(41, 38, 50))
 		}
 		box(101, 83, 48, 16, 0, gfx.RGB(128, 112, 91))
-		label(124, 58, 19, "ZX SPECTRUM")
+		if medium == "zx81-tape" {
+			label(124, 58, 19, "DATA")
+		} else {
+			label(124, 58, 19, "ZX SPECTRUM")
+		}
 		box(43, 145, 162, 28, 6, gfx.RGB(49, 49, 58))
 		for _, x := range [...]int{62, 186} {
 			box(x-6, 153, 12, 12, 6, gfx.RGB(18, 19, 28))
