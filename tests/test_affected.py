@@ -993,7 +993,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                                  {'parent', 'fpga'})
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
-        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81', 'de25-combined'})
+        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
 
     def test_pc286_package_and_shared_at_dependencies(self):
         for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
@@ -1076,9 +1076,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for core in CORES:
             if core == 'de25-combined':
                 # Its runtime inputs are the declared capture set (routed by
-                # de25_combined_proof_source, tested below) and its RTL inputs
-                # are the receipt's compiler sources, which build_test.py
-                # checks on every fpga-lane run.
+                # de25_combined_proof_source, tested below), and
+                # test_de25nano_reference_computer.py checks its RTL inputs.
                 continue
             targets = ['sim-fes-' + core]
             if core in ('sg1000', 'sms'):
