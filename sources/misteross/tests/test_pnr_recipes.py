@@ -233,7 +233,7 @@ def _fake_nextpnr_help(path, option_names):
     path.chmod(0o755)
 
 
-def check_lock(test, entry, lock_sha):
+def check_lock(test, entry, lock_sha, option_count=None):
     """A registered OSS recipe row: its own lock, nextpnr pin and option schema."""
     from scripts.lockfile import load_lock
     core_id = entry["core_id"]
@@ -242,9 +242,11 @@ def check_lock(test, entry, lock_sha):
     test.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(), lock_sha)
     pin = load_lock(lock)["nextpnr"].commit
     test.assertEqual(pnr_recipe.nextpnr_pin(core_id), pin)
-    if core_id == "fes.coleco":
+    if option_count is not None:
+        pass
+    elif core_id == "fes.coleco":
         option_count = 107
-    elif core_id in {"fes.zx81", "fes.pong", "fes.riscv", "fes.atari-st"}:
+    elif core_id in {"fes.zx81", "fes.pong", "fes.riscv"}:
         option_count = 105
     else:
         option_count = 96
