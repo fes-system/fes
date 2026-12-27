@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_cpu.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_psg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_vdc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_video.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_adpcm.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_cd.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_console.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_cart.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pce_iso.sv
+set_global_assignment -name SYSTEMVERILOG_FILE PCE.sv
+set_global_assignment -name VERILOG_FILE rtl/pll.v
+set_global_assignment -name VERILOG_FILE rtl/pll/pll_0002.v

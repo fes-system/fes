@@ -808,6 +808,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
+            'cores/fes-pce/rtl/pce_cpu.sv': {'pce'},
+            'cores/fes-pce/sim/console_test.cpp': {'pce'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
             'cores/fes-pc386/firmware/fes_at/vga.asm': {'pc286', 'pc386', 'pcp5'},

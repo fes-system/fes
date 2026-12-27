@@ -1,0 +1,83 @@
+{
+  "expression": "GPL-2.0-or-later",
+  "files": [
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "PCE.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_adpcm.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_cart.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_cd.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_console.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_cpu.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_iso.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_psg.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_vdc.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pce_video.sv"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pll.v"
+    },
+    {
+      "basis": "header",
+      "copyright": [],
+      "license": "GPL-2.0-or-later",
+      "path": "rtl/pll/pll_0002.v"
+    }
+  ],
+  "format": 1,
+  "problems": [],
+  "project": "PCE",
+  "root_licence_files": [
+    "COPYING"
+  ]
+}

@@ -92,6 +92,11 @@ producer is `make build-fes-atari-st`. The library install selects its firmware
 shell and sealed Direct/Scanlines companions. Firmware remains a separate user
 input; the image does not bundle EmuTOS or Atari ROMs.
 
+[PC Engine, TurboGrafx-16, SuperGrafx and CD](cores/fes-pce/README.md)
+are available as portable GPL-2.0-or-later development RTL. Run
+`make sim-fes-pce` for the standalone tests and the FES licence and shell
+checks. There is no registered package or catalog entry.
+
 The PC/XT development slice runs an original diagnostic ROM on a pinned 8088
 through its motherboard, SDRAM and separate ISA CGA/MDA cards. The assembled
 system also exercises DMA and refresh while one selected display crosses into

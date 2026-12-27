@@ -123,6 +123,10 @@ packages, one per model.
 
 In development, with no registered recipe and in no published catalog:
 
+- **PC Engine / TurboGrafx-16, SuperGrafx and CD**
+  ([portable RTL](../sources/misteross/cores/fes-pce/README.md)) has a
+  Verilator simulation and a DE25 development adapter. The older DE10
+  tests used a different, upstream bitstream.
 - **CD-i 490** (`sources/misteross/cores/fes-cdi`) has a DE25 development
   package that has run on kits.
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25

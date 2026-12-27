@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+`verilator_config
+// Upstream MiSTer interface diagnostics, limited to its own file.
+lint_off -rule WIDTHEXPAND -file "*sys/hps_io.sv"
+lint_off -rule WIDTHTRUNC -file "*sys/hps_io.sv"
+lint_off -rule CASEX -file "*sys/hps_io.sv"
+lint_off -rule CASEINCOMPLETE -file "*sys/hps_io.sv"
+// HPS_BUS is a bidirectional concatenation with disjoint drivers.
+lint_off -rule UNOPTFLAT -file "*sim/shell_top.sv"
