@@ -1016,6 +1016,7 @@ class Spec(unittest.TestCase):
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+            "fes.model3": [audio],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.fes-pce": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
@@ -1023,7 +1024,8 @@ class Spec(unittest.TestCase):
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps2",
+                "pacman", "pengo", "timepilot", "arkanoid")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}

@@ -126,6 +126,20 @@ static void driver(void)
 	check("no rule was broken", get("bad") == 0);
 }
 
+/* The setup page's port, 80, in the kernel's list of listening sockets. */
+static int page_open(void)
+{
+	static char text[1 << 16];
+	const char *lists[] = {"/proc/net/tcp", "/proc/net/tcp6"};
+	for (int i = 0; i < 2; i++) {
+		int fd = open(lists[i], O_RDONLY), n = fd < 0 ? 0 : read(fd, text, sizeof(text) - 1);
+		if (fd >= 0) close(fd);
+		text[n > 0 ? n : 0] = 0;
+		if (strstr(text, ":0050 00000000:0000 0A") || strstr(text, ":0050 00000000000000000000000000000000:0000 0A")) return 1;
+	}
+	return 0;
+}
+
 static void setup(void)
 {
 	char args[8][64];
@@ -169,15 +183,17 @@ static void setup(void)
 	}
 	/* The script ends when the normal software may start. Else wait for the
 	 * result of the change. */
-	int limit = atoi(arg("wait="));
+	int limit = atoi(arg("wait=")), page_was_open = 0;
 	for (i = 0; i < (limit ? limit : 300) * 10; i++) {
 		struct stat s;
+		page_was_open |= page_open();
 		if (waitpid(pid, &status, WNOHANG) == pid) {
 			printf("NORMAL START, driver %s, exit %d\n", stat("/sys/module/fes_flash_setup", &s) ? "gone" : "there", WEXITSTATUS(status));
+			printf("PAGE AT NORMAL START: %s, before: %s\n", page_open() ? "open" : "closed", page_was_open ? "open" : "closed");
 			pid = 0;
 			break;
 		}
-		if (!stat("/card/FLASH-SETUP.TXT", &s)) {
+		if (!*arg("to_the_end=") && !stat("/card/FLASH-SETUP.TXT", &s)) {
 			int fd = open("/card/FLASH-SETUP.TXT", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
 			close(fd); buf[n > 0 ? n : 0] = 0;
 			char *r = strstr(buf, "Last result: ");
@@ -186,6 +202,7 @@ static void setup(void)
 		usleep(100000);
 	}
 	sleep(2);
+	printf("PAGE AT THE END: %s\n", page_open() ? "open" : "closed");
 	show("LIGHT", "/light/brightness");
 	show("LOG", "/run/fes-flash-setup.log");
 	printf("RULES BROKEN %d\n", get("bad"));

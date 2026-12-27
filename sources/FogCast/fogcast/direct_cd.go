@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -12,15 +13,33 @@ import (
 // has bound the launch to its actual kit. Package IDs stay fixed throughout.
 type directCDSelection struct {
 	catalog.CoreEntry
-	packages map[string]string // programming profile to installed package ID
+	packages map[string]catalog.CoreEntry // programming profile to installed core and package
+}
+
+func pceISO(game catalog.Game) bool {
+	return game.System == protocol.PceCDPlatform && protocol.MediaExtension(game.RelativePath) == "iso"
+}
+
+func de25PCE(d corepackage.Descriptor) bool {
+	return d.Core.ID == protocol.MisterFesPCECore && d.Target.ProgrammingProfile == protocol.MisterShellProfile &&
+		d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1
 }
 
 func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directCDSelection, error) {
-	core, profile, name, bios := "mister.pce", "mister-pce-v1", "MiSTer PC Engine", s.pceCDSystemCard
+	core, profile, name, bios := "mister.pce", "mister-pce-v1", "PC Engine", s.pceCDSystemCard
 	media := "disc"
 	switch game.System {
+	case protocol.PceCDPlatform:
+		if bios == "" {
+			return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware.pce_cd_system_card with a 256 KiB System Card")
+		}
+		if pceISO(game) {
+			name = "DE25 PC Engine"
+		}
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
+	case protocol.Sega32XPlatform:
+		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.misterBootROMs["sega32xcart"], "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
 	case protocol.N64Platform:
@@ -58,27 +77,39 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	if err != nil {
 		return directCDSelection{}, installedCoreError(err)
 	}
-	entry := directCDSelection{
-		CoreEntry: catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: core},
-		packages:  make(map[string]string),
-	}
+	entry := directCDSelection{packages: make(map[string]catalog.CoreEntry)}
 	for _, p := range packages {
 		d := p.Descriptor
 		got := d.Target.ProgrammingProfile
-		if d.Core.ID != core || (d.Format != 2 && d.Format != 6) || !directCDPackageTakesDisc(d) {
+		match := d.Core.ID == core && got == profile
+		switch game.System {
+		case protocol.PceCDPlatform:
+			// Only the DE25 port has a single-track ISO slot.
+			match = de25PCE(d) || (match && !pceISO(game))
+		case protocol.MegaCDPlatform:
+			match = match || (d.Core.ID == core && got == protocol.MisterShellProfile &&
+				d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6)
+		}
+		if !match || (d.Format != 2 && d.Format != 6) || !directCDPackageTakesDisc(d) {
 			continue
 		}
-		if got != profile && !(core == protocol.MisterMegaCDCore && got == protocol.MisterShellProfile &&
-			d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6) {
+		if game.System == protocol.Sega32XPlatform && !towerCartridgePort(d) {
 			continue
 		}
-		if entry.packages[got] != "" {
+		if _, exists := entry.packages[got]; exists {
 			return directCDSelection{}, directCDPackageError("install only one " + name + " package per board")
 		}
-		entry.packages[got] = p.PackageID
-		entry.PackageID = p.PackageID
+		entry.CoreEntry = catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: d.Core.ID, PackageID: p.PackageID}
+		entry.packages[got] = entry.CoreEntry
 	}
 	if entry.PackageID == "" {
+		if game.System == protocol.PceCDPlatform {
+			message := "install the CD-capable mister.fes-pce package for DE25"
+			if !pceISO(game) {
+				message += " or mister.pce for DE10"
+			}
+			return directCDSelection{}, directCDPackageError(message)
+		}
 		return directCDSelection{}, directCDPackageError("install the " + name + " package to launch this " + media)
 	}
 	return entry, nil
@@ -103,11 +134,11 @@ func (s *Service) boundDiscEntry(ctx context.Context, selection *directCDSelecti
 	}
 	entry.PackageID = ""
 	for _, profile := range caps.ProgrammingProfiles {
-		if id := selection.packages[profile]; id != "" {
-			if entry.PackageID != "" && entry.PackageID != id {
+		if candidate, ok := selection.packages[profile]; ok {
+			if entry.PackageID != "" && entry.PackageID != candidate.PackageID {
 				return catalog.CoreEntry{}, directCDPackageError("more than one disc package matches this target")
 			}
-			entry.PackageID = id
+			entry = candidate
 		}
 	}
 	if entry.PackageID == "" {
@@ -119,6 +150,8 @@ func (s *Service) boundDiscEntry(ctx context.Context, selection *directCDSelecti
 // directMediaFile is a game file its platform's direct launch reads.
 func directMediaFile(game catalog.Game) bool {
 	switch game.System {
+	case protocol.Sega32XPlatform:
+		return protocol.MediaExtension(game.RelativePath) == "32x"
 	case protocol.DreamcastPlatform:
 		return catalog.IsDreamcastImage(game.RelativePath)
 	case protocol.Model3Platform:
@@ -130,7 +163,7 @@ func directMediaFile(game catalog.Game) bool {
 	case protocol.ArcadePlatform:
 		return catalog.IsArcadeGame(game.RelativePath)
 	}
-	return catalog.IsPceCDImage(game.RelativePath)
+	return pceISO(game) || catalog.IsPceCDImage(game.RelativePath)
 }
 
 // directCDPackageTakesDisc accepts an application that requires its media,
@@ -211,8 +244,34 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	}
 	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCard, "CD disc and BIOS"
 	switch game.System {
+	case protocol.PceCDPlatform:
+		if pceISO(game) {
+			if !de25PCE(core) {
+				return nil, "", directCDPackageError("select the DE25 PC Engine package for a data ISO")
+			}
+			return s.readPceISO(ctx, root.Path, game.RelativePath)
+		}
+		if !de25PCE(core) && core.Core.ID != "mister.pce" {
+			return nil, "", directCDPackageError("select a PC Engine CD package")
+		}
 	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
+	case protocol.Sega32XPlatform:
+		if !towerCartridgePort(core) {
+			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
+		}
+		image, err := catalog.OpenSega32X(ctx, root.Path, game.RelativePath)
+		if err != nil {
+			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+				Message: "could not prepare 32X cartridge: " + err.Error(), Cause: err}
+		}
+		media, err := withMisterBootROMs(core, s.misterBootROMs, &coreEntryMedia{
+			ReadCloser: image, size: image.Size, stream: true, extension: "32x"})
+		if err != nil {
+			image.Close()
+			return nil, "", err
+		}
+		return media, image.Digest, nil
 	case protocol.NeoGeoPlatform:
 		bios := s.neoGeoBIOS
 		var fwSlot *corepackage.FirmwareSlotDescriptor
@@ -259,5 +318,91 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
 	}
-	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
+	media := &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}
+	if game.System == protocol.PceCDPlatform && de25PCE(core) {
+		// The DE25 drive selects the FESPCD2 track table by this private
+		// extension. The DE10 profile already identifies the transport.
+		media.extension = "pcd"
+	}
+	if game.System == protocol.MegaCDPlatform {
+		media, err = withMegaCDBootROMs(core, s.misterBootROMs, game.RelativePath, media)
+		if err != nil {
+			image.Close()
+			return nil, "", err
+		}
+	}
+	return media, image.Digest, nil
+}
+
+func (s *Service) readPceISO(ctx context.Context, root, name string) (*coreEntryMedia, string, error) {
+	card, err := readMisterBootROMWithSizes(s.pceCDSystemCard, []int64{catalog.PceSystemCardBytes})
+	if err != nil {
+		return nil, "", protocol.FirmwareAdmissionError("configure firmware.pce_cd_system_card with a 256 KiB System Card")
+	}
+	prefix := encodeMisterBootPrefix([]resolvedBootFile{{index: 0, data: card}})
+	image, err := catalog.OpenPceISO(ctx, root, name, protocol.PceCDMaxBytes-int64(len(prefix)))
+	if err != nil {
+		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			Message: "could not prepare PC Engine data disc: " + err.Error(), Cause: err}
+	}
+	media := &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true, extension: "iso"}
+	return prependMisterBoot(media, prefix), image.Digest, nil
+}
+
+// The DE25 port accepts the master and slave ROMs together on file 6.
+// Keep the original FESMCD1 digest as the binding for the disc and its BRAM.
+func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, name string, disc *coreEntryMedia) (*coreEntryMedia, error) {
+	if core.Format != 6 || core.Firmware == nil || core.Core.ID != protocol.MisterMegaCDCore ||
+		core.ABI.ID != "fes.mister-shell" || core.Target.ProgrammingProfile != protocol.MisterShellProfile {
+		return disc, nil
+	}
+	if !towerFirmware(core.Firmware.Slots) {
+		return nil, directCDPackageError("expected a paired Sega 32X firmware slot")
+	}
+	prefix, err := misterBootPrefix(core, files, protocol.MediaExtension(name))
+	if err != nil {
+		return nil, err
+	}
+	if len(prefix) == 0 {
+		return disc, nil
+	}
+	if disc.size > protocol.PceCDMaxBytes-int64(len(prefix)) {
+		return nil, directCDPackageError("Sega CD disc and 32X firmware exceed the disc stream limit")
+	}
+	return prependMisterBoot(disc, prefix), nil
+}
+
+func towerCartridgePort(d corepackage.Descriptor) bool {
+	return d.Format == 6 && d.Core.ID == protocol.MisterMegaCDCore &&
+		d.Target.ProgrammingProfile == protocol.MisterShellProfile &&
+		d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6 &&
+		d.Firmware != nil && len(d.Firmware.Slots) == 2 && towerFirmware(d.Firmware.Slots)
+}
+
+// Each extension has exactly one ordered file-6 transfer. The vector ROM
+// is required only on the cartridge bus and must never reach the CD loader.
+func towerFirmware(slots []corepackage.FirmwareSlotDescriptor) bool {
+	if len(slots) < 1 || len(slots) > 2 {
+		return false
+	}
+	for i, slot := range slots {
+		if slot.Delivery != "mister-ioctl" || slot.RegionKeyed || len(slot.Files) != i+2 {
+			return false
+		}
+		if i == 0 {
+			if slot.ID != "sega32x" || slot.Required || !slices.Equal(slot.WhenExtensions, []string{".cue", ".chd"}) {
+				return false
+			}
+		} else if slot.ID != "sega32xcart" || !slot.Required || !slices.Equal(slot.WhenExtensions, []string{".32x"}) {
+			return false
+		}
+		for j, file := range slot.Files {
+			role := [...]string{"master", "slave", "vector"}[j]
+			size := [...]int64{2048, 1024, 256}[j]
+			if file.Role != role || file.TargetIndex != 6 || !slices.Equal(file.Sizes, []int64{size}) {
+				return false
+			}
+		}
+	}
+	return true
 }

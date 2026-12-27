@@ -41,7 +41,7 @@ class ReferenceComputerProofTests(unittest.TestCase):
         """Except the shared units with benches of their own."""
         own_bench = ("sources/misteross/cores/fes-common/rtl/z80/",
                      "sources/misteross/cores/fes-ramtest/rtl/ram_font.v")
-        for path in (*proof.RTL, proof.COMPUTER, *proof.RUNTIME_SOURCES):
+        for path in (*proof.RTL, *proof.RUNTIME_SOURCES):
             relative = path.relative_to(ROOT).as_posix()
             with self.subTest(path=relative):
                 self.assertTrue(path.is_file())

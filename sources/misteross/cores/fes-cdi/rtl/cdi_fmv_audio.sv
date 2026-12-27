@@ -32,9 +32,13 @@
 //     and starts it again from nothing (the buffer, the first time stamp,
 //     the bit rate, the end, its playing; the demux keeps its place in the
 //     stream, and AVR and the unit timer keep theirs).
-//   - AVR counts 45 kHz (the stream's 90 kHz / 2) while the audio runs and
-//     has been fed: fed once a byte comes in, with the audio running, after
-//     any payload has come since reset.
+//   - AVR counts 45 kHz (the stream's 90 kHz / 2), but for the time from the
+//     audio's start until it is fed: fed once a byte comes in, with the audio
+//     running, after any payload has come since reset. It counts with the
+//     audio stopped too: fmvdrv takes its time from AVR in a film without
+//     sound as well, and gives no pack more than 300 ticks of 22.5 kHz ahead
+//     of it. Mad Dog McCree's practice targets are such films; with AVR still
+//     they got three packs, less than their first picture.
 //   - The bit rate is the first Layer II frame header's in the payload since
 //     the start (bits 31-20 set, layer bits 2). A disc's films differ: Mad
 //     Dog II's logo has 224 kbit/s and its next films 192, and a level
@@ -207,7 +211,7 @@ module cdi_fmv_audio #(
         else if (ca_rem + 32'd22500 >= 32'(HZ)) begin ca_rem <= ca_rem + 32'd22500 - 32'(HZ); ca_now <= ca_now + 20'd1; end
         else ca_rem <= ca_rem + 32'd22500;
         // AVR.
-        if (running && fed) begin
+        if (!running || fed) begin
             if (avr_rem + 32'd45000 >= 32'(HZ)) begin avr_rem <= avr_rem + 32'd45000 - 32'(HZ); a_avr <= a_avr + 32'd1; own_time <= own_time + 32'd1; end
             else avr_rem <= avr_rem + 32'd45000;
         end

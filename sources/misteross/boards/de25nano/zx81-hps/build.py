@@ -26,8 +26,8 @@ TIMED_RESET_INSTANCES = ("soc_inst|rst_controller", "soc_inst|subsys_periph|rst_
 LOCAL = ("build.py", "board.v", "clocks.sdc", "integrate.tcl",
          "managed_bram.py",
          "fes_de25_computer.v", "fes_de25_computer_hw.tcl", "tape_store.v", "video.v",
-         "generated/fes_de25_computer.vh", "generated/fes_de25_computer.hpp",
-         "generated/fes_computer.vh")
+         "generated/fes_de25_computer.hpp", "generated/fes_computer.vh")
+SHARED = ("fes_computer_mailbox.v", "fes_de25_computer_transport.v", "generated/fes_de25_computer.vh")
 CORE_FILES = ("zx81_machine.sv", "zx81_machine_clock.v", "zx81_dpram.v",
               "zx81_model.vh", "zx81_bus_pack.vh", "zx81_keyboard.v",
               "zx81_tape_store.v", "fes_zx81_core.v", "top.v")
@@ -93,7 +93,7 @@ def capture(revision=None):
     paths |= {p.relative_to(ROOT).as_posix() for p in firmware.source_paths(revision)}
     paths |= {"sources/misteross/cores/fes-common/rtl/z80/" + n + ".sv" for n in
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")}
-    paths.add(BOARD + "shared-rtl/fes_computer_mailbox.v")
+    paths |= {BOARD + "shared-rtl/" + n for n in SHARED}
     paths |= {BOARD + "scanout/" + name for name in
               ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks_min.sdc", "fes_de25_scanout_board.v")}
     return {p: hps_source if p == hps_path else read(p) for p in sorted(paths)}
@@ -196,7 +196,7 @@ def prepare_captured(archive, output, sources, selected, *, hps_first=False, pac
         files.update(generated)
     for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"):
         files[name + ".sv"] = sources["sources/misteross/cores/fes-common/rtl/z80/" + name + ".sv"]
-    files["fes_computer_mailbox.v"] = sources["sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v"]
+    files.update({n: sources[BOARD + "shared-rtl/" + n] for n in SHARED})
     repairs = {}
     for name, transform in (("zx81_dpram", helpers.retarget_ram),
                             ("zx81_tape_store", lambda source: retarget_tape(source, files["tape_store.v"]))):

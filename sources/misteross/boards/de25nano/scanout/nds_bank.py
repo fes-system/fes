@@ -6,6 +6,7 @@ controller-ready output is synchronous to that port. The HDMI configuration
 release shares clock50 but must have no loads in the calibration controller.
 The combined RDC and CDC tables are checked by their respective owners.
 """
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ from boards.de25nano.scanout import bridge_reset, machine_findings, output_reset
 from scripts.fes_build_common import BuildError
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-nds-bank-b-v1'
+POLICY = 'de25-nds-bank-b-v3'
 PROJECT = Path('combined/hps/project')
 REF = 'fes_video_inst|video_clock|iopll_0_refclk'
 BUS = bridge_reset.PERIPHERAL
@@ -136,8 +137,31 @@ PORT_CLIENT = re.compile(
 # pb_cpu_0. Only these retimed router registers saw the port release.
 PORT_ROUTER = re.compile(
     r'soc_inst\|subsys_periph\|mm_interconnect_1\|router\|'
-    r'(?:reduce_nor_3~0_R4|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
+    r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
+
+# C4 and R6 both register reduce_nor_3~0 from cmd_address[13:16].
+# The C4 copy drives the two other address decoders on the same clock.
+ROUTER_DECODE = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+ROUTER_C4 = ROUTER_DECODE + 'C4_X66_Y40_N0_I17_dff'
+ROUTER_R6 = ROUTER_DECODE + 'R6_X69_Y45_N0_I7_dff'
+# In the other split the same decoder feeds a block input and an R4.
+# Both copies must be timed, with no routes from another placement.
+ROUTER_SPLIT = {
+    ROUTER_DECODE + 'BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y43_N0_I52_dff',
+    ROUTER_DECODE + 'R4_X73_Y44_N0_I10_dff',
+}
+
+# The fitted bridge retimed wait_rise into one peripheral register.
+# Its Q drives only ENA on eight bypassed wr_reg_writedata FFs. Those
+# paths end at its D instead of the individual data registers.
+PORT_BRIDGE = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
+PORT_WAIT = PORT_BRIDGE + 'wait_rise~R12_X84_Y39_N0_I0_dff'
+PORT_WAIT_BITS = {0, 2, 3, 5, 9, 10, 18, 22}
+
+# Retiming inserted a clocked block input after the final synchronizer.
+# It is another timed peripheral load, never a new reset source.
+PORT_BLOCK = re.compile(re.escape(PORT + '[1]') + r'~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
 
 
 def topology(directory):
@@ -184,8 +208,18 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
+                n in (PORT_WAIT, ROUTER_C4) or n in ROUTER_SPLIT or PORT_BLOCK.fullmatch(n) or
                 n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
+    require(ROUTER_C4 not in port or ROUTER_R6 in port, 'missing companion Avalon router register')
+    if ROUTER_SPLIT & port:
+        require({n for n in port if n.startswith(ROUTER_DECODE)} == ROUTER_SPLIT,
+                'changed Avalon router block input or R4 companion')
+    data = PORT_BRIDGE + 'wr_reg_writedata'
+    direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
+    require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
+            {n for n in port if n.startswith(data)} == {f'{data}[{i}]' for i in direct},
+            'changed Avalon write-data release paths')
     return links, loads, controller
 
 
@@ -260,42 +294,83 @@ def review_reports(directory):
     require({g[0] for g in coverage} == needed and
             all(seen == {(m, k) for m in video_outputs.MODELS for k in g[3]} for g, seen in coverage.items()),
             'missing fitted endpoint, check or corner')
-    # LNT-30010 counts pins. A register may have both SCLR and ENA.
-    # Both representative loads must be present in the timed inventory.
+    # All transaction flags, the session counter and the complete card
+    # size must be in the timed port inventory. Quartus may split a bit
+    # across bypassed cells or across separate enable and clear registers.
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
-    require(len(synchronous) >= max(map(int, RESET_ROW[5:7])) and
-            all(pin.rsplit('|', 1)[0] in synchronous for pin in RESET_ROW[2:4]),
-            'missing timed reset or enable consumers')
+    loader = SESSION + 'loader|'
+    required = {SESSION + f'clocks[{i}]' for i in range(64)}
+    required.update(loader + n for n in ('abandoned', 'bad_read'))
+    require(required <= synchronous, 'missing synchronous reset consumer')
+    # The fitted discard flag is either direct (optionally duplicated)
+    # or bypassed. For a bypass, require the complete measured route set
+    # and the independently cleared duplicate. Do not mix placements.
+    discard = loader + 'guest|backing|discard'
+    copies = {n[len(discard):] for n in synchronous if n.startswith(discard)}
+    require(copies in (
+        {''}, {'', '~DUPLICATE'},
+        {'~DUPLICATE', '~C4_X89_Y11_N0_I10_dff', '~C4_X87_Y7_N0_I48_dff'},
+        {'~DUPLICATE', '~C4_X91_Y14_N0_I2_dff', '~R4_X88_Y14_N0_I10_dff',
+         '~BLOCK_INPUT_MUX_PASSTHROUGH_X91_Y14_N0_I0_dff'},
+    ), 'missing or changed synchronous reset consumer discard')
+    # The reset path may end at the D pin of a retimed clear register.
+    # Its Q drives SCLR on the corresponding bypassed flag, including
+    # both copies when the fitter duplicates the address or data flag.
+    for flag, names in (('aw_pending', ('', '~DUPLICATESCLR_dff')),
+                        ('w_pending', ('', '~SCLR_dff', '~DUPLICATESCLR_dff'))):
+        require(any(loader + flag + suffix in synchronous for suffix in names),
+                'missing synchronous reset consumer ' + flag)
+    for i in range(30):
+        bit = loader + f'rom_bytes[{i}]'
+        # Fitted bit 26 uses two unduplicated control registers. Their
+        # Q outputs drive SCLR and ENA of the same bypassed loader FF.
+        # Both endpoints need full coverage with the same naming form.
+        split = {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous
+        if i == 26:
+            split |= {bit + '~SCLR_dff', bit + '~ENA_dff'} <= synchronous
+        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or split)),
+                'missing timed ' + bit)
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
             'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
             'worst_slack_ns': {name: str(value) for name, value in sorted(worst.items())}}
 
 
-# The exact observed rows. Do not treat other partial delays, omitted checks,
-# a second driver or different fanout counts as this fit.
+# The exact observed rows. Reject other partial delays, omitted checks,
+# additional drivers and mixed reset/enable loads.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
-# LNT-30010 reports reset and enable use even with zero asynchronous
-# pins. The controller's internal lock synchronizer is checked separately
-# for recovery and removal. Never accept the prior asynchronous guest clears.
-RESET_ROW = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
-             SESSION + 'loader|w_pending|ENA', '0', '126', '6', '']
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
-    'LNT-30010': ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
-                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
-                  'Number of Clock Enable Signals', 'Waived'],
 }
 
 
+def synthesis_report(project):
+    path = Path(project) / 'output_files/golden_top.drc.synthesized.rpt'
+    require(path.is_file() and not path.is_symlink(), 'missing or linked synthesis DRC')
+    return path.read_bytes()
+
+
+def require_clean_release(drc):
+    from boards.de25nano.scanout import min_scanout_findings as checks
+    # The loader clears the transaction flags on the same AXI reset
+    # as its state. Mixed enable/reset use must now be absent in both
+    # reports, including any waived rows. Require summary AND detail.
+    summary = re.findall(r'^; LNT-30010 - [^;]+;\s*(\w+)\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
+    require(summary == [('Low', '0', '0')] and checks._rule_passed_zero_violations(drc, 'LNT-30010'),
+            'missing, failing or waived LNT-30010')
+
+
 def review(directory, reports):
+    project = Path(directory) / PROJECT
+    synthesized = synthesis_report(project)
+    require_clean_release(synthesized.decode())
+    drc = (project / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    require_clean_release(drc)
     coverage = review_reports(reports)
-    drc = (Path(directory) / PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
     findings = []
-    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW),
-                                ('LNT-30010', 'Low', RESET_ROW)]:
+    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
         header, detail = machine_findings.table(drc, rule)
         require(summary == [(str(len(detail)), '0')] and detail.count(row) == 1 and
@@ -305,7 +380,8 @@ def review(directory, reports):
             continue  # Calibration is one row. The scanner owns the other crossing.
         require(detail == [row], 'additional ' + rule + ' finding')
         findings.append({'id': rule, 'basis': POLICY, 'violations': 1, 'row': row})
-    return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings}
+    return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings,
+            'synthesis_drc_sha256': hashlib.sha256(synthesized).hexdigest()}
 
 
 def collect(directory, copied_project, output, quartus_sta):
@@ -314,6 +390,8 @@ def collect(directory, copied_project, output, quartus_sta):
     project = Path(copied_project).resolve()
     require(project == output.parent / 'project-inputs' / PROJECT, 'expected private fitted copy')
     before = a.bindings(directory)
+    synthesized = synthesis_report(Path(directory) / PROJECT)
+    require(synthesized == synthesis_report(project), 'query copy differs from synthesis DRC')
     output.mkdir(exist_ok=False)
     reports = output / 'reports'
     reports.mkdir()
@@ -326,6 +404,8 @@ def collect(directory, copied_project, output, quartus_sta):
     sources = compiled_source(directory)
     require(sources == compiled_source(output.parent / 'project-inputs'), 'query copy differs from original')
     result = review(directory, reports)
+    require(result['synthesis_drc_sha256'] == hashlib.sha256(synthesized).hexdigest() and
+            synthesized == synthesis_report(project), 'synthesis DRC changed during query')
     require(a.bindings(directory) == before and all(a.sha(p) == d for p, d in tools.items()),
             'fit/tool/source changed during query')
     receipt = {'bindings': before, 'compiled_source': sources, 'tools_sha256': tools, 'command': command,

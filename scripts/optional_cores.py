@@ -28,7 +28,6 @@ class OptionalBuildFailure(ValueError):
     still fails the image instead of publishing a build without that core.
     """
 MAX_BYTES = 65536
-DISPLAY_NAMES = {"fes.atari-st": "Atari ST"}
 _CORE_ID = re.compile(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*\Z")
 # nextpnr names a PLL output system_clock.clocks[0]. The numeric index is a
 # bounded suffix; other punctuation stays rejected.
@@ -136,7 +135,7 @@ def _name(core_id, value):
     if (isinstance(value, str) and 1 <= len(value) <= 80
             and all(32 <= ord(char) < 127 for char in value)):
         return value
-    return DISPLAY_NAMES.get(core_id, core_id)
+    return core_id
 
 
 def canonical_cores(records):
@@ -192,7 +191,7 @@ def unavailable_record(core_id, reason, *, seeds=(), figures=(), name=None):
     """One canonical omission row."""
     return canonical_cores([{
         "core_id": core_id,
-        "name": name or DISPLAY_NAMES.get(core_id, core_id),
+        "name": name or core_id,
         "reason": reason,
         "seeds": list(seeds),
         "figures": list(figures),

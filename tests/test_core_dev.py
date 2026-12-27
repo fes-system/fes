@@ -93,13 +93,13 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual((self.output / "media.bin").read_bytes(), data)
         self.assertEqual(receipt["library_media"], dict(path="media.bin", sha256=sha(data), size=len(data)))
 
-    def test_sms_uses_only_requested_recipe_without_factory_profile(self):
-        self.identity["core_id"] = "fes.sms"
-        receipt = core_dev.prepare("fes.sms", self.output)
+    def test_ramtest_uses_only_requested_recipe_without_factory_profile(self):
+        self.identity["core_id"] = "fes.ramtest"
+        receipt = core_dev.prepare("fes.ramtest", self.output)
         self.resolve.assert_called_once()
-        self.assertEqual(receipt["core_id"], "fes.sms")
+        self.assertEqual(receipt["core_id"], "fes.ramtest")
         self.assertEqual(receipt["selection"]["path"],
-                         core_dev.recipes.recipe_for("fes.sms").selection_filename)
+                         core_dev.recipes.recipe_for("fes.ramtest").selection_filename)
 
     def test_missing_cli_arguments_fail_before_build(self):
         with patch("sys.stderr", new=io.StringIO()):

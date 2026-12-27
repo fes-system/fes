@@ -16,12 +16,13 @@ def drc():
     for rule, severity, rows in [
         ('CDC-50002', 'High', [bank.CDC_ROW, ['crop', 'armed', 'a', 'b', 'CDC', '']]),
         ('TMC-20021', 'Medium', [bank.IP_ROW]),
-        ('LNT-30010', 'Low', [bank.RESET_ROW]),
     ]:
         columns = bank.HEADERS[rule]
         summary.append(f'; {rule} - rule ; {severity} ; {len(rows)} ; 0 ; tags ;\n')
         sections.append(f'Status:\tFAIL\n; {rule} - rule ;\n')
         sections.extend('; ' + ' ; '.join(row) + ' ;\n' for row in [columns, *rows])
+    summary.append('; LNT-30010 - rule ; Low ; 0 ; 0 ; tags ;\n')
+    sections.append('Status:\tPASS\nSeverity:\tLow\nNumber of violations: 0\n; LNT-30010 - rule ;\n')
     return ''.join(summary + sections)
 
 
@@ -39,7 +40,7 @@ def calibration(model):
 """
 
 
-def fixture(directory):
+def fixture(directory, retimed=False):
     edges, paths = [], []
 
     def path(role, source, target, clock, latch=None, reset=False):
@@ -71,18 +72,28 @@ def fixture(directory):
     for target in bank.PORT_PIPELINE:
         release(bank.PORT, target, reset=False)
         edges.append(['in', target, bank.PORT + '[1]'])
-    release(bank.PORT, bank.SESSION + 'loader|rom_bytes[29]', reset=False)
-    release(bank.PORT, bank.SESSION + 'loader|w_pending', reset=False)
-    for i in range(126):
-        release(bank.PORT, bank.SESSION + f'loader|guest|test_data[{i}]', reset=False)
+    for i in range(30):
+        release(bank.PORT, bank.SESSION + f'loader|rom_bytes[{i}]', reset=False)
+    for i in range(64):
+        release(bank.PORT, bank.SESSION + f'clocks[{i}]', reset=False)
+    for flag in ('aw_pending', 'w_pending', 'abandoned', 'bad_read', 'guest|backing|discard'):
+        release(bank.PORT, bank.SESSION + 'loader|' + flag, reset=False)
+    release(bank.PORT, bank.PORT + '[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y12_N0_I65_dff', reset=False)
     for target in bank.LOCK_CLEAR:
         release(bank.PORT, target)
     release(bank.PORT, bank.ARCH + 'controller_reset', reset=False)
-    for node in ('reduce_nor_3~0_R4', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
+    for node in ('reduce_nor_3~0_R4', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
         release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
                 node + '_X76_Y40_N0_I13_dff', reset=False)
     release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
-    release(bank.PORT, 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|cmd_read', reset=False)
+    bridge = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
+    for name in ('cmd_read', 'wr_reg_waitrequest'):
+        release(bank.PORT, bridge + name, reset=False)
+    if retimed:
+        release(bank.PORT, bridge + 'wait_rise~R12_X84_Y39_N0_I0_dff', reset=False)
+    for i in range(32):
+        if not retimed or i not in (0, 2, 3, 5, 9, 10, 18, 22):
+            release(bank.PORT, bridge + f'wr_reg_writedata[{i}]', reset=False)
     link(bank.QUALIFIED + '[0]', bank.QUALIFIED + '[1]', video_outputs.CLOCK)
     link(bank.META, bank.SECOND, bank.BUS)
     link(bank.SECOND, bank.READY, bank.BUS)
@@ -108,6 +119,8 @@ class BankTests(unittest.TestCase):
         self.drc = self.fit / bank.PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
         self.drc.parent.mkdir(parents=True)
         self.drc.write_text(drc())
+        self.synth = self.drc.with_name('golden_top.drc.synthesized.rpt')
+        self.synth.write_text(drc())
         fixture(self.reports)
 
     @unittest.skipUnless(shutil.which('tclsh'), 'requires Tcl')
@@ -164,7 +177,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
     def test_scanner_row_stays_outside_the_bank_review(self):
         result = bank.review(self.fit, self.reports)
         self.assertEqual(result['calibration_row'], bank.CDC_ROW)
-        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021', 'LNT-30010'])
+        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021'])
         self.assertEqual(set(result['coverage']['data_delay_slack_ns']), video_outputs.MODELS)
         for old, new in [('; Medium ; 1 ; 0', '; Medium ; 1 ; 1'),
                          ('334 (from IP)', '335 (from IP)'), (bank.META, bank.SECOND)]:
@@ -172,24 +185,231 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.assertRaises(BuildError):
                 bank.review(self.fit, self.reports)
 
-    def test_require_the_synchronous_reset_and_enable_row(self):
-        for old, new in [
-                ('; -- ;', '; ' + bank.READY + '|CLRN ;'),
-                ('; 0 ; 126 ; 6 ;', '; 3 ; 120 ; 6 ;'),
-                ('; 0 ; 126 ; 6 ;', '; 0 ; 127 ; 6 ;'),
-                ('; 0 ; 126 ; 6 ;', '; 0 ; 126 ; 7 ;'),
-                ('w_pending|ENA', 'other|ENA'),
-                ('; Low ; 1 ; 0 ;', '; Low ; 1 ; 1 ;')]:
-            with self.subTest(old=old, new=new):
-                self.assertIn(old, drc())
-                self.drc.write_text(drc().replace(old, new))
-                with self.assertRaisesRegex(BuildError, 'LNT-30010'):
-                    bank.review(self.fit, self.reports)
+    def test_clean_release_is_mandatory_at_both_stages(self):
+        for report in (self.synth, self.drc):
+            for old, new in [
+                    ('; Low ; 0 ; 0 ;', '; Low ; 1 ; 0 ;'),
+                    ('; Low ; 0 ; 0 ;', '; Low ; 0 ; 1 ;'),
+                    ('; Low ; 0 ; 0 ;', '; High ; 0 ; 0 ;'),
+                    ('; LNT-30010 - rule ; Low', '; LNT-30011 - rule ; Low'),
+                    ('Status:\tPASS', 'Status:\tFAIL'),
+                    ('Number of violations: 0', 'Number of violations: 1'),
+                    ('0\n; LNT-30010 - rule ;', '0\n; LNT-30011 - rule ;'),
+                    ('0\n; LNT-30010 - rule ;', '0\n; LNT-30010 - rule ;\n; extra ;'),
+            ]:
+                with self.subTest(stage=report.name, change=new):
+                    self.assertIn(old, drc())
+                    report.write_text(drc().replace(old, new))
+                    with self.assertRaisesRegex(BuildError, 'LNT-30010'):
+                        bank.review(self.fit, self.reports)
+                    report.write_text(drc())
+        self.synth.unlink()
+        with self.assertRaisesRegex(BuildError, 'synthesis DRC'):
+            bank.review(self.fit, self.reports)
+
+    def test_check_port_consumers_even_when_topology_and_paths_agree(self):
+        files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
+        originals = {p: p.read_text() for p in files}
+        for node in ('bad_read', 'aw_pending', 'abandoned', 'guest|backing|discard', 'clocks[2]',
+                     'rom_bytes[0]', 'rom_bytes[29]'):
+            for path, text in originals.items():
+                self.assertIn(node, text)
+                path.write_text(text.replace(node, 'unrelated'))
+            with self.subTest(node=node), self.assertRaisesRegex(BuildError, 'missing'):
+                bank.review_reports(self.reports)
+
+    def test_retimed_write_flags_need_the_clocked_reset_load(self):
+        files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
+        originals = {p: p.read_text() for p in files}
+
+        def write(address, data):
+            for path, text in originals.items():
+                text = text.replace('loader|aw_pending', 'loader|aw_pending' + address)
+                path.write_text(text.replace('loader|w_pending', 'loader|w_pending' + data))
+
+        clear = '~SCLR_dff'
+        copies = '~DUPLICATESCLR_dff'
+        for address, data in (('', clear), (copies, clear), ('', copies)):
+            write(address, data)
+            bank.review_reports(self.reports)
+        invalid = ('~.comb', '~ENA_dff', '~SCLR_dff~DUPLICATE', '~DUPLICATE',
+                   '~DUPLICATE.comb', '~DUPLICATEENA_dff', copies + '~DUPLICATE')
+        for address, data in [(clear, '')] + [(s, clear) for s in invalid] + [(copies, s) for s in invalid]:
+            write(address, data)
+            with self.subTest(address=address, data=data), self.assertRaisesRegex(BuildError, 'synchronous reset consumer'):
+                bank.review_reports(self.reports)
+
+    def test_port_size_bit_has_both_halves_or_one_complete_load(self):
+        originals = {self.reports / name: (self.reports / name).read_text()
+                     for name in ('topology.tsv', 'paths.tsv')}
+
+        def split(index, clear, enable):
+            bit = f'rom_bytes[{index}]'
+            for path, text in originals.items():
+                text = text.replace('rom_bytes[4]', 'rom_bytes[4]~.comb')
+                path.write_text(''.join(line.replace(bit, bit + '~' + clear) +
+                                        line.replace(bit, bit + '~' + enable) if bit in line else line
+                                        for line in text.splitlines(True)))
+
+        for index, prefix in ((8, 'DUPLICATE'), (26, '')):
+            clear, enable = prefix + 'SCLR_dff', prefix + 'ENA_dff'
+            split(index, clear, enable)
+            bank.review_reports(self.reports)
+            for pair in ((clear, 'other'), ('other', enable), (clear, enable + '~DUPLICATE')):
+                split(index, *pair)
+                with self.subTest(index=index, pair=pair), self.assertRaisesRegex(BuildError, 'missing timed'):
+                    bank.review_reports(self.reports)
+        for index, clear, enable in ((26, 'SCLR_dff', 'DUPLICATEENA_dff'),
+                                     (26, 'DUPLICATESCLR_dff', 'ENA_dff'),
+                                     (25, 'SCLR_dff', 'ENA_dff'),
+                                     (29, 'SCLR_dff', 'ENA_dff')):
+            split(index, clear, enable)
+            with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
+                bank.review_reports(self.reports)
+
+    def test_retimed_discard_and_router_require_the_complete_fitted_loads(self):
+        discard = 'guest|backing|discard'
+        endpoints = (discard + '~DUPLICATE', discard + '~C4_X89_Y11_N0_I10_dff',
+                     discard + '~C4_X87_Y7_N0_I48_dff')
+        router = 'reduce_nor_3~0_'
+        c4 = router + 'C4_X66_Y40_N0_I17_dff'
+        r6 = router + 'R6_X69_Y45_N0_I7_dff'
+        files = {}
+        for name in ('topology.tsv', 'paths.tsv'):
+            path = self.reports / name
+            fitted = []
+            for line in path.read_text().splitlines(True):
+                if discard in line:
+                    fitted.extend(line.replace(discard, node) for node in endpoints)
+                elif router + 'R6' in line:
+                    fitted.extend(line.replace(router + 'R6_X76_Y40_N0_I13_dff', node) for node in (c4, r6))
+                else:
+                    fitted.append(line)
+            files[path] = ''.join(fitted)
+            path.write_text(files[path])
+        bank.review_reports(self.reports)
+        for node in (*endpoints, c4, r6):
+            with self.subTest(node=node):
+                invalid = (node.replace('N0', 'N1'),) if node in (c4, r6) else (discard, discard + '~.comb')
+                for other in invalid:
+                    for path, text in files.items():
+                        path.write_text(text.replace(node, other))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+                for path, text in files.items():
+                    path.write_text(text)
+                report = self.reports / 'paths.tsv'
+                line = next(r for r in files[report].splitlines(True) if node + '\t' in r and '\thold\t' in r)
+                for changed in ('', line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+                    report.write_text(files[report].replace(line, changed))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+
+    def test_retimed_router_block_requires_the_matching_r4(self):
+        router = 'reduce_nor_3~0_'
+        block = router + 'BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y43_N0_I52_dff'
+        r4 = router + 'R4_X73_Y44_N0_I10_dff'
+        files = {}
+        for name in ('topology.tsv', 'paths.tsv'):
+            path = self.reports / name
+            fitted = []
+            for line in path.read_text().splitlines(True):
+                if router not in line:
+                    fitted.append(line)
+                elif router + 'R4_' in line:
+                    fitted.extend(line.replace(router + 'R4_X76_Y40_N0_I13_dff', node)
+                                  for node in (block, r4))
+            files[path] = ''.join(fitted)
+            path.write_text(files[path])
+        bank.review_reports(self.reports)
+        for node in (block, r4):
+            with self.subTest(node=node):
+                for replacement in ('', node.replace('N0', 'N1'), node + '~DUPLICATE', 'mixed'):
+                    for path, text in files.items():
+                        lines = text.splitlines(True)
+                        if replacement == 'mixed':
+                            text += ''.join(line.replace(node, router + 'R6_X69_Y45_N0_I7_dff')
+                                            for line in lines if node in line)
+                        elif replacement:
+                            text = text.replace(node, replacement)
+                        else:
+                            text = ''.join(line for line in lines if node not in line)
+                        path.write_text(text)
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+                for path, text in files.items():
+                    path.write_text(text)
+                report = self.reports / 'paths.tsv'
+                line = next(r for r in files[report].splitlines(True) if node + '\t' in r and '\thold\t' in r)
+                for changed in ('', line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+                    report.write_text(files[report].replace(line, changed))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+
+    def test_retimed_discard_requires_both_routes_and_block_input(self):
+        discard = 'guest|backing|discard'
+        copies = ('~DUPLICATE', '~C4_X91_Y14_N0_I2_dff', '~R4_X88_Y14_N0_I10_dff',
+                  '~BLOCK_INPUT_MUX_PASSTHROUGH_X91_Y14_N0_I0_dff')
+        files = {self.reports / name: (self.reports / name).read_text().splitlines(True)
+                 for name in ('topology.tsv', 'paths.tsv')}
+
+        def write(suffixes):
+            for path, lines in files.items():
+                path.write_text(''.join(line.replace(discard, discard + suffix)
+                                        for line in lines for suffix in (suffixes if discard in line else ('',))))
+
+        write(copies)
+        bank.review_reports(self.reports)
+        report = self.reports / 'paths.tsv'
+        complete = report.read_text()
+        for suffix in copies:
+            with self.subTest(suffix=suffix):
+                remaining = tuple(name for name in copies if name != suffix)
+                for extra in ((), ('',), (suffix + '_q',), ('~C4_X89_Y11_N0_I10_dff',)):
+                    write(remaining + extra)
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+                write(copies)
+                line = next(r for r in complete.splitlines(True) if discard + suffix + '\t' in r and '\thold\t' in r)
+                for changed in ('', line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+                    report.write_text(complete.replace(line, changed))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+        for extra in ('', '~.comb'):
+            write(copies + (extra,))
+            with self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+
+    def test_avalon_wait_rise_requires_the_reviewed_split(self):
+        fixture(self.reports, retimed=True)
+        bank.review_reports(self.reports)
+        files = {self.reports / name: (self.reports / name).read_text()
+                 for name in ('topology.tsv', 'paths.tsv')}
+        node = 'wait_rise~R12_X84_Y39_N0_I0_dff'
+        # Even if the two inventories agree, require the exact site and
+        # register split. Neither a lookalike nor a missing FF is sufficient.
+        for old, new in [(node, 'wait_rise'), (node, node.replace('R12', 'R6')),
+                         (node, node.replace('X84', 'X85')), (node, node + '~DUPLICATE'),
+                         (node, 'cmd_waitrequest'), ('wr_reg_waitrequest', 'cmd_waitrequest'),
+                         ('wr_reg_writedata[1]', 'wr_reg_writedata[2]')]:
+            for path, text in files.items():
+                path.write_text(text.replace(old, new))
+            with self.subTest(old=old, new=new), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+        for path, text in files.items():
+            path.write_text(text)
+        report = self.reports / 'paths.tsv'
+        line = next(r for r in files[report].splitlines(True) if node in r and '\tsetup\t' in r)
+        for changed in ('', line * 2, line.replace('setup', 'recovery'),
+                        line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+            report.write_text(files[report].replace(line, changed))
+            with self.subTest(line=changed), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
 
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'
         original = report.read_text()
-        for node in ('i27~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
+        for node in ('sync_regs[1]~BLOCK_INPUT', 'i27~0_R12', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
             with self.subTest(node=node):
                 # All corners are present, but the check type is wrong.
                 opposite = {'recovery': 'setup', 'removal': 'hold', 'setup': 'recovery', 'hold': 'removal'}
@@ -200,11 +420,11 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 report.write_text(''.join('\t'.join(row) + '\n' for row in lines))
                 with self.assertRaisesRegex(BuildError, 'port reset type'):
                     bank.review_reports(self.reports)
-        # Even a complete timing inventory cannot omit the named enable.
+        # Even a complete timing inventory cannot omit the write-data flag.
         for path in (report, self.reports / 'topology.tsv'):
             text = original if path == report else path.read_text()
             path.write_text(text.replace('loader|w_pending', 'loader|other'))
-        with self.assertRaisesRegex(BuildError, 'reset or enable'):
+        with self.assertRaisesRegex(BuildError, 'synchronous reset consumer'):
             bank.review_reports(self.reports)
 
     def test_reject_unsafe_or_incomplete_fitted_paths(self):
@@ -213,6 +433,10 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             ('topology.tsv', 'cmd_read', 'unrelated_master'),
             ('topology.tsv', 'router|i27~0_R12', 'router|i28~0_R12'),
             ('topology.tsv', 'router|reduce_nor_3~0_R4', 'router|reduce_nor_3~0_R5'),
+            ('topology.tsv', 'router|reduce_nor_3~0_R12', 'router|reduce_nor_3~0_R11'),
+            ('topology.tsv', 'sync_regs[1]~BLOCK_INPUT', 'sync_regs[0]~BLOCK_INPUT'),
+            ('topology.tsv', 'sync_regs[1]~BLOCK_INPUT', 'sync_regs[1]~DUPLICATE_BLOCK_INPUT'),
+            ('topology.tsv', 'X83_Y12_N0_I65_dff', 'X83_Y12_N0_I65_dff~DUPLICATE'),
             ('topology.tsv', bank.SDM, 'warm_reset'),
             ('topology.tsv', bank.CAL_IP, bank.VIDEO),
             ('topology.tsv', bank.VIDEO + 'monitor_ready_source', bank.READER + 'other'),
@@ -257,7 +481,18 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         with (mock.patch.object(async_inputs, 'bindings', return_value={'qdb': 'fit'}),
               mock.patch.object(bank, 'compiled_source', return_value={'reset': 'reviewed'}),
               mock.patch.object(bank.subprocess, 'run', side_effect=query)):
-            bank.collect(self.fit, self.base / 'project-inputs' / bank.PROJECT, self.out, '/bin/false')
+            copied = self.base / 'project-inputs' / bank.PROJECT
+            target = copied / 'output_files' / self.synth.name
+            target.parent.mkdir(parents=True)
+            target.write_text(self.synth.read_text() + 'changed')
+            with self.assertRaisesRegex(BuildError, 'query copy'):
+                bank.collect(self.fit, copied, self.out, '/bin/false')
+            shutil.copyfile(self.synth, target)
+            bank.collect(self.fit, copied, self.out, '/bin/false')
+            self.synth.write_text(self.synth.read_text() + 'changed')
+            with self.assertRaisesRegex(BuildError, 'changed result'):
+                bank.verify(self.fit, self.out)
+            shutil.copyfile(target, self.synth)
             self.assertEqual(bank.verify(self.fit, self.out)['policy'], bank.POLICY)
             path = self.out / 'receipt.json'
             original = path.read_text()

@@ -17,6 +17,7 @@ module cdi_fmv_video #(
     input  logic        flush,
     input  logic        display_on,
     input  logic        display_off,
+    input  logic        display_step,
     input  logic        field_start,
     input  logic        clock_given,
     input  logic [14:0] clock_value,
@@ -51,7 +52,6 @@ module cdi_fmv_video #(
     output logic        empty,
     // For the registers.
     output logic        have_seq,
-    output logic        seq_event,
     output logic [11:0] width,
     output logic [11:0] height,
     output logic [3:0]  aspect,
@@ -141,14 +141,14 @@ module cdi_fmv_video #(
         .wr_req, .wr_addr, .wr_data, .wr_ack, .busy(recon_busy)
     );
     cdi_fmv_ctrl #(.HZ(HZ)) ctrl (
-        .clk, .reset, .flush, .display_on, .display_off, .field_start, .clock_given, .clock_value,
+        .clk, .reset, .flush, .display_on, .display_off, .display_step, .field_start, .clock_given, .clock_value,
         .pack, .scr,
         .es_in_valid(dm_valid), .es_in_ready(dm_ready), .es_in_data(dm_data), .es_in_pts_valid(dm_pts_valid), .es_in_pts(dm_pts),
         .es_out_valid(fi_valid), .es_out_ready(fi_ready), .es_out_data(fi_data),
         .pic_valid, .pic_type, .pic_tref, .pic_noseq, .pic_go, .pic_refs_ok, .pic_done, .pic_decoded, .mbw, .mbh,
         .cur_store, .fwd_store, .bwd_store,
         .shown_valid, .shown_store, .plane_valid, .plane_store, .show, .show_type, .empty,
-        .have_seq, .seq_event, .width, .height, .aspect, .rate, .period90, .tc_h, .tc_m, .tc_s, .tc_p, .tc_drop,
+        .have_seq, .width, .height, .aspect, .rate, .period90, .tc_h, .tc_m, .tc_s, .tc_p, .tc_drop,
         .room, .settled, .mapped, .map_scr, .map_clock, .run_req, .run_done, .run_any, .run_a0, .run_a4,
         .stalls_table, .stalls_store, .pairing_error
     );

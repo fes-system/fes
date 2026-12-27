@@ -40,6 +40,7 @@ SPEC = cores.DISTRIBUTION / "config/catalog-v2/official.toml"
 SOURCE_ID = "org.fes.official"
 CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
+CORE_OPTIONS = "core-options.json"
 PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
 ORIGIN_ROOT = "/srv/fes-catalog"
 LIVE = "https://catalog.fes-system.org/v2/nightly"
@@ -383,6 +384,19 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     return rows
 
 
+def check_live_options(live, staged, index):
+    """Refuse a feed that lacks the live core settings of a package it still lists.
+
+    live and staged are the parsed core-options.json files, or None where there is none.
+    """
+    listed = {row.get("artifact", {}).get("package_id") for row in index.get("cores") or []}
+    kept = {row["package_id"] for row in (staged or {}).get("packages", [])}
+    lost = sorted(row["core_id"] for row in (live or {}).get("packages", [])
+                  if row["package_id"] in listed - kept)
+    if lost:
+        raise ValueError(f"{CORE_OPTIONS} lacks settings the live nightly has for: " + ", ".join(lost))
+
+
 def native_options(root):
     """Discover declarations owned by in-tree families, even with an external distribution spec."""
     owners = tomllib.loads((root / "config/core-ownership.toml").read_text())["cores"]
@@ -595,13 +609,23 @@ def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
     for name in ("index.json.sig", *CHANNEL_KEY_FILES):
         if not (feed / name).is_file():
             raise FileNotFoundError(feed / name)
+    options = feed / CORE_OPTIONS
+    if options.is_file() and not (feed / (CORE_OPTIONS + ".sig")).is_file():
+        raise FileNotFoundError(feed / (CORE_OPTIONS + ".sig"))
     generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
     live = f"{origin_root}/v2/{CHANNEL}"
     previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
     if previous:
         # The channel may have moved since the feed was staged.
         current = subprocess.run(["ssh", host, "cat", f"{live}/index.json"], stdout=subprocess.PIPE, check=True).stdout
-        check_live_rows(json.loads(current), nq.read(feed / "index.json"), drop)
+        index = nq.read(feed / "index.json")
+        check_live_rows(json.loads(current), index, drop)
+        # The settings are a file of their own, so no index row shows their loss.
+        names = subprocess.run(["ssh", host, "ls", f"{live}/"], stdout=subprocess.PIPE, check=True, text=True).stdout
+        if CORE_OPTIONS in names.split():
+            current = subprocess.run(["ssh", host, "cat", f"{live}/{CORE_OPTIONS}"], stdout=subprocess.PIPE,
+                                     check=True).stdout
+            check_live_options(json.loads(current), nq.read(options) if options.is_file() else None, index)
     # --checksum: link-dest must never reuse a previous index or signature
     # that only matches in size and mtime.
     link_dest = [f"--link-dest={origin_root}/generations/{Path(previous).name}"] if previous else []
