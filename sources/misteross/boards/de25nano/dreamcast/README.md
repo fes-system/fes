@@ -1200,6 +1200,20 @@ must also report an intact fabric payload. This is a package check, not a
 flash, boot-image change or claim of kit acceptance. Project/synthesis output
 and a private placement fit cannot qualify a package for the kit.
 
+### P0 Area 7 reads
+
+In the lean board wrapper, reads at `0x3c000000` through `0x3fffffff`
+complete locally with zero on the existing registered read path. The board
+ties the unused external port's ready and response inputs low. Forwarding
+these reads there would leave the SH-4 waiting indefinitely. Writes keep
+their existing route, as do the operand RAM window and P4 registers.
+
+This is a compatibility policy matching Flycast's unmapped reads. In
+Confidential Mission the first shot animation uses `0x3f800000` as a
+pointer and reads a word at offset four. The SH-4 can start by refilling
+the cache line at offset zero. The regression exercises both addresses
+and the boundaries of this mirror in the generated board logic.
+
 ### Marvel polygon-read signoff
 
 The board wrapper completes reads from the write-only TA polygon FIFO and its
