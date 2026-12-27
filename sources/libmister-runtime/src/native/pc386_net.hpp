@@ -241,6 +241,7 @@ private:
 		std::uint32_t guest_next_seq = 0;
 		std::uint32_t host_una = 0;
 		std::uint32_t host_next_seq = 0;
+		std::uint32_t host_max_seq = 0;
 		std::uint16_t guest_rwnd = 0;
 		std::uint16_t local_rwnd = 65535u;
 		bool syn_acked = false;

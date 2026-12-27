@@ -852,6 +852,7 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 		conn.guest_next_seq = seq + 1;
 		conn.host_una = tcp_isn_;
 		conn.host_next_seq = tcp_isn_;
+		conn.host_max_seq = tcp_isn_;
 		conn.guest_rwnd = guest_win;
 		conn.local_rwnd = 65535u;
 		conn.last_tx_ms = now_ms;
@@ -864,7 +865,7 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 	if (!conn) return;
 	conn->guest_rwnd = guest_win;
 	if (ack && conn->syn_acked) {
-		const std::uint32_t in_flight = conn->host_next_seq - conn->host_una;
+		const std::uint32_t in_flight = conn->host_max_seq - conn->host_una;
 		const std::uint32_t delta = ack_num - conn->host_una;
 		if (delta > 0 && delta <= in_flight) {
 			if (conn->host_fin_sent && delta == in_flight && conn->to_guest.empty()) {
@@ -875,7 +876,11 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 				conn->to_guest.erase(conn->to_guest.begin(),
 					conn->to_guest.begin() + static_cast<std::ptrdiff_t>(bytes_acked));
 			}
+			const std::uint32_t sent_ahead = conn->host_next_seq - conn->host_una;
 			conn->host_una = ack_num;
+			if (sent_ahead < delta) {
+				conn->host_next_seq = ack_num;
+			}
 			conn->dup_acks = 0;
 			conn->last_tx_ms = now_ms;
 		} else if (delta == 0 && data_len == 0 && !fin && in_flight > 0) {
@@ -988,6 +993,7 @@ void UserNetStack::InjectTcpSynAck(const TcpKey& key, std::uint64_t now_ms)
 	EmitTcpSegment(key, conn->host_una, conn->guest_next_seq, 0x12u, conn->local_rwnd, nullptr, 0);
 	conn->host_una += 1;
 	conn->host_next_seq = conn->host_una;
+	conn->host_max_seq = conn->host_una;
 	conn->last_tx_ms = now_ms;
 }
 
@@ -1056,7 +1062,7 @@ void UserNetStack::TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget)
 	std::vector<std::uint8_t> chunk_buf;
 	for (auto& conn : tcp_conns_) {
 		if (!conn.syn_acked || rx_frame_budget == 0) continue;
-		const std::uint32_t in_flight_now = conn.host_next_seq - conn.host_una;
+		const std::uint32_t in_flight_now = conn.host_max_seq - conn.host_una;
 		if (in_flight_now > 0 && now_ms >= conn.last_tx_ms && (now_ms - conn.last_tx_ms) >= kTcpRtoMs) {
 			conn.host_next_seq = conn.host_una;
 			if (conn.to_guest.empty() && conn.host_fin_sent && !conn.host_fin_acked) {
@@ -1076,12 +1082,18 @@ void UserNetStack::TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget)
 				EmitTcpSegment(conn.key, conn.host_next_seq, conn.guest_next_seq, 0x18u,
 					conn.local_rwnd, chunk_buf.data(), chunk_buf.size());
 				conn.host_next_seq += static_cast<std::uint32_t>(chunk);
+				if ((conn.host_next_seq - conn.host_una) > (conn.host_max_seq - conn.host_una)) {
+					conn.host_max_seq = conn.host_next_seq;
+				}
 				conn.last_tx_ms = now_ms;
 				--rx_frame_budget;
 			} else if (conn.host_fin_queued && !conn.host_fin_sent && conn.to_guest.empty()) {
 				EmitTcpSegment(conn.key, conn.host_next_seq, conn.guest_next_seq, 0x11u,
 					conn.local_rwnd, nullptr, 0);
 				conn.host_next_seq += 1;
+				if ((conn.host_next_seq - conn.host_una) > (conn.host_max_seq - conn.host_una)) {
+					conn.host_max_seq = conn.host_next_seq;
+				}
 				conn.host_fin_sent = true;
 				conn.last_tx_ms = now_ms;
 				--rx_frame_budget;

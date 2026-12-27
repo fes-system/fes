@@ -425,6 +425,25 @@ void TestTcpWindowingRetransmitAndPartialAck()
 	stack.OnGuestFrame(ack10.data(), ack10.size(), 1310);
 	assert(!stack.TcpHasPendingInbound(key));
 
+	// High-water mark preserved across partial RTO retransmission:
+	// send 3,000 bytes (3 MSS segments), trigger RTO with budget=1, then send
+	// delayed cumulative ACK for all 3,000 bytes with zero receive window.
+	std::vector<std::uint8_t> bulk(3000, 0x42);
+	auto win_open = make_tcp(106, host_isn + 11, 0x10, 16384, nullptr, 0);
+	stack.OnGuestFrame(win_open.data(), win_open.size(), 2000);
+	assert(stack.InjectTcpData(key, bulk.data(), bulk.size(), 2000) == 3000);
+	stack.TickTcp(2000, 10);
+	assert(emitted.size() == 3);
+	emitted.clear();
+	// RTO fires with budget=1 -> rewinds host_next_seq, resends only 1,400 bytes.
+	stack.TickTcp(2000 + UserNetStack::kTcpRtoMs + 10, 1);
+	assert(emitted.size() == 1);
+	emitted.clear();
+	// Delayed cumulative ACK covering all 3,000 bytes with window=0 must be accepted!
+	auto ack_all = make_tcp(106, host_isn + 11 + 3000, 0x10, 0, nullptr, 0);
+	stack.OnGuestFrame(ack_all.data(), ack_all.size(), 2300);
+	assert(!stack.TcpHasPendingInbound(key));
+
 	std::cout << "[PASS] TCP windowing, RTO retransmit, partial ACK, FIN deferral\n";
 }
 
