@@ -232,6 +232,10 @@ module fes_i486dx_x87_trans (
         else
             up = r_inexact && (rc == 2'd1 ? sign_r : rc == 2'd2 ? !sign_r : 1'b0);
     end
+    // Carry out of acc[66:3] + up computed directly from acc without waiting
+    // on the 69-bit shared adder (breaks add_830 -> add_834 series chain).
+    logic wrt_carry;
+    assign wrt_carry = (&acc[66:3]) && up;
 
     logic [63:0] lspl_m;
     assign lspl_m = u_a[0] ? xm : b_now[63:0];
@@ -308,7 +312,7 @@ module fes_i486dx_x87_trans (
                     exp_b1 = u_use_e ? e : 18'sd0;
                 end else begin
                     exp_a1 = exp_r;
-                    exp_b1 = {17'd0, wide_res[64]};
+                    exp_b1 = {17'd0, wrt_carry};
                 end
             end
             S_NORM: begin
@@ -366,11 +370,11 @@ module fes_i486dx_x87_trans (
     // or, for ADDRC, under the control word's RC.
     logic [79:0] rounded;
     always_comb begin
-        logic [64:0] sum;
-        sum = wide_res[64:0];
+        logic [63:0] sum;
+        sum = wide_res[63:0];
         if (raw_spec_r) rounded = b_val;
         else if (acc == 67'd0) rounded = {sign_r, 79'd0};
-        else rounded = {sign_r, exp_add1[14:0], sum[64] ? 64'h8000_0000_0000_0000 : sum[63:0]};
+        else rounded = {sign_r, exp_add1[14:0], wrt_carry ? 64'h8000_0000_0000_0000 : sum};
     end
 
     // y truncated toward zero, for FSCALE.
