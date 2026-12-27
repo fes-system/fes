@@ -34,6 +34,10 @@ addresses or firmware grants.
      while held, streams header + byte pairs, and checks `Commit` readiness.
    - `LoadTape` / `EjectTape` stream unit-0 chunks with CRC while preserving
      execution.
+   - On a live DE25 session, `EjectMedia` can read the six media information
+     fields under one ownership check before and after the batch. The batch
+     accepts only `MediaInfo` commands. Eject and the final empty-state query
+     remain individually guarded within the same operation deadline.
 4. **Fail-closed retirement:** Any bus error, uncertain write, deadline,
    backwards clock, rejection, or partial multi-command failure permanently
    retires the handle without replay (the caller invokes EL3 containment; a

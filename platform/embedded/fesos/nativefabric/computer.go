@@ -134,6 +134,10 @@ type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
 }
 
+type mediaInfoBatchPlatform interface {
+	WithMediaInfoBatch(uint64, func(computer.IO) error) error
+}
+
 type coreV2MediaBatchPlatform interface {
 	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 }
@@ -169,6 +173,14 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 		return send(c)
 	}
 	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
+}
+
+func (c *computerIO) WithMediaInfoBatch(send func(computer.IO) error) error {
+	batch, ok := c.liveMediaBatch.(mediaInfoBatchPlatform)
+	if !ok {
+		return send(c)
+	}
+	return c.withDataBatch(send, batch.WithMediaInfoBatch)
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
