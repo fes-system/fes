@@ -9,6 +9,7 @@ set_module_property EDITABLE false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_computer
 add_fileset_file fes_de25_computer.v VERILOG PATH fes_de25_computer.v TOP_LEVEL_FILE
+add_fileset_file fes_de25_computer_transport.v VERILOG PATH fes_de25_computer_transport.v
 add_fileset_file generated/fes_de25_computer.vh VERILOG_INCLUDE PATH generated/fes_de25_computer.vh
 add_fileset_file fes_computer.vh VERILOG_INCLUDE PATH generated/fes_computer.vh
 add_fileset_file fes_computer_mailbox.v SYSTEM_VERILOG PATH fes_computer_mailbox.v

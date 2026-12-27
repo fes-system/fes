@@ -15,7 +15,7 @@ set_parameter_property FIRMWARE_INIT HDL_PARAMETER true
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_zx81_min_standard
 add_fileset_file fes_de25_zx81_min_standard.v VERILOG PATH fes_de25_zx81_min_standard.v TOP_LEVEL_FILE
-foreach file {fes_de25_computer.v fes_zx81_min_core.v fes_zx81_raw_capture.v zx81_machine_clock.v zx81_keyboard.v
+foreach file {fes_de25_computer_transport.v fes_zx81_min_core.v fes_zx81_raw_capture.v zx81_machine_clock.v zx81_keyboard.v
     zx81_tape_store_de25.v zx81_dpram_de25.v fes_de25_raw_capture_dyn.v fes_de25_hps_window_capture.v
     fes_de25_hps_window_control.v fes_hps_ddr_guard.v fes_de25_min_scanout.v
     fes_display_cdc.v} {

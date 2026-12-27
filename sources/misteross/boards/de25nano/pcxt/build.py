@@ -95,7 +95,7 @@ SOURCES = ({BOARD + "pcxt/" + name for name in LOCAL_FILES} |
            set(HEADERS) | {UCODE,
             COMMON + "generated/fes_pcxt_isa.vh",
             RAMTEST + "sdram_addon_port.v", RAMTEST + "sdram_cas3_capture.v",
-            BOARD + "machine/sdram.py", BOARD + "machine/transport.py",
+            BOARD + "machine/sdram.py",
             BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
@@ -115,7 +115,6 @@ def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "pcxt/derive.py", "pcxt_selected_derive")
     sdram = board.module(sources, BOARD + "machine/sdram.py", "pcxt_selected_sdram")
-    transport = board.module(sources, BOARD + "machine/transport.py", "pcxt_selected_transport")
     files, derived = {}, {}
     for name in ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl"):
         files[name] = sources[BOARD + "pcxt/" + name]
@@ -137,8 +136,6 @@ def component_files(sources):
         sources[CORE + "rtl/pcxt_system.sv"])
     files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = sdram.retarget_sdram(
         sources[RAMTEST + "sdram_addon_port.v"])
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 
