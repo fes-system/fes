@@ -135,8 +135,11 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 				continue
 			}
 			switch u.Format {
-			case "zx81-p", "zx80-o":
-				if machine == "zx81" && u.Unit == protocol.Zx81TapeUnit {
+			case "":
+				// FesOS omits format for ZX81 tapes. The file extension
+				// belongs to the picker, not the mounted unit.
+				iface := protocol.Zx81TapeInterface()
+				if machine == "zx81" && u.Unit == protocol.Zx81TapeUnit && sessionHasCoreInterface(s, iface.ID, iface.Major) {
 					return "zx81-tape"
 				}
 			case "c64-d64":
