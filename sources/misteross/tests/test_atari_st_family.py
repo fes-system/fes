@@ -89,7 +89,10 @@ class AtariStFamilyTest(unittest.TestCase):
         from scripts import fetch_atari_st_emutos as sim
         spec = importlib.util.spec_from_file_location("fes_bundled_firmware", FES / "scripts/bundled_firmware.py")
         bundled = importlib.util.module_from_spec(spec)
-        with unittest.mock.patch.object(sys, "path", [str(FES / "scripts"), *sys.path]):
+        # fes's scripts/cores.py must not stay loaded in place of the cores/ directory here.
+        with unittest.mock.patch.dict(sys.modules), \
+                unittest.mock.patch.object(sys, "path", [str(FES / "scripts"), *sys.path]):
+            sys.modules.pop("cores", None)
             spec.loader.exec_module(bundled)
         emutos = next(entry for entry in bundled.FIRMWARE if entry["core_id"] == "fes.atari-st")
         archive = bundled.ARCHIVES["emutos-192k"]
