@@ -143,7 +143,7 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	case "mister.jtcps2":
 		build.maxBytes = maxCPS2StreamBytes
 		fallthrough
-	case "mister.jtcps1":
+	case "mister.jtcps1", "mister.jtcps15":
 		build.jtCore = coreID
 		zips.preferCRC = true
 	}

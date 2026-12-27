@@ -2,8 +2,10 @@
 
 Hardware-supported package paths: 0.
 
-DE25 Linux JTFRAME CPS media has host coverage for bound FESMRA1 admission,
-byte-wide file bursts above 32 MiB, six game buttons and coin/start input.
+DE25 Linux host tests check that CPS-1, CPS-1.5 and CPS-2 require a nonempty
+program ROM at index 0. CPS-1.5 tests cover two-button controls, coin/start
+input and saved EEPROM settings after MRA defaults. CPS-2 tests cover
+bound FESMRA1 admission, byte-wide file bursts above 32 MiB and six buttons.
 Kit transfer time, game launch, NVRAM, audio and video need exact-package
 hardware tests.
 
