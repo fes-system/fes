@@ -359,11 +359,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.selectOSImageLocked()
 		}
 	case "update-channel":
-		switch cmd {
-		case CmdLeft:
-			a.cycleUpdateChannelLocked(-1)
-		case CmdRight, CmdSelect:
-			a.cycleUpdateChannelLocked(1)
+		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
+			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
 		}
 	case "themes-installed":
 		if cmd == CmdSelect {
@@ -455,14 +452,14 @@ func (a *App) cycleThemeLocked(delta int) {
 	a.applyThemePreviewLocked(th, nextSpec, a.clockNowLocked())
 }
 
-func (a *App) cycleUpdateChannelLocked(delta int) {
-	channels := []string{"stable", "experimental", "nightly"}
-	cur := normalizeUpdateChannel(a.updateChannel)
-	idx := indexOfString(channels, cur)
-	if idx < 0 {
-		idx = 0
+// nextUpdateChannel is the channel choice, in Settings and setup: Stable or
+// Nightly. Experimental holds test images only, so it is not offered; a kit
+// set to it in tenfoot.json keeps it until the player picks another.
+func nextUpdateChannel(channel string) string {
+	if normalizeUpdateChannel(channel) == "stable" {
+		return "nightly"
 	}
-	a.setUpdateChannelLocked(channels[(idx+delta+len(channels))%len(channels)])
+	return "stable"
 }
 
 // setUpdateChannelLocked saves the channel, tells the catalog and checks it.

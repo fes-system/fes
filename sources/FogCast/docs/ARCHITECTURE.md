@@ -6692,7 +6692,9 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
 timer in `App.Tick` until confirmed with `Select`), and updating source
-channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+channels live when **Settings › Updates › Update channel** switches between
+Stable and Nightly (Experimental holds test images only and is not offered;
+`update_channel` in `tenfoot.json` still accepts it). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**,
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
