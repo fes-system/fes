@@ -8537,9 +8537,9 @@ static void TestDe25MisterShellPortOffersItsFileStream()
  using namespace mister;using namespace mister::native;using namespace mister::native::generated;
  namespace dm=mister_test::de25_menu;
  for(bool windowed:{false,true}) {
-  for(const std::string file_core:{"","mister.nes",kMisterCps1CoreId,kMisterCps2CoreId}) {
+  for(const std::string file_core:{"","mister.nes",kMisterCps1CoreId,kMisterCps15CoreId,kMisterCps2CoreId}) {
    const bool files=!file_core.empty();
-   const bool cps=file_core==kMisterCps1CoreId||file_core==kMisterCps2CoreId;
+   const bool cps=file_core==kMisterCps1CoreId||file_core==kMisterCps15CoreId||file_core==kMisterCps2CoreId;
    if(cps&&!windowed)continue;
    Fixture base;dm::Operations operations;
    LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);

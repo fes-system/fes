@@ -144,6 +144,28 @@ func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) 
 	return cores, roomsCount, themes, activeCount
 }
 
+// These stand on the status line until the check they name ends; then
+// finishUpdateCheckLocked or finishCheckLocked puts the result there.
+const (
+	checkingForUpdates  = "Checking for updates..."
+	checkingKitSoftware = "Checking FES software..."
+	checkingOSImage     = "Checking system image..."
+)
+
+// finishCheckLocked replaces a checking line with the checked row's value, or
+// with why the check failed.
+func (a *App) finishCheckLocked(checking, name string, value func() string, err error) {
+	if a.settingsStatus != checking {
+		return
+	}
+	if err != nil {
+		a.settingsStatus = name + " check failed: " + err.Error()
+	} else {
+		a.settingsStatus = name + ": " + value()
+	}
+	a.status = a.settingsStatus
+}
+
 func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	// A FesOS kit follows its OS image without a catalog service.
 	a.refreshOSImageLocked(force)
@@ -174,6 +196,7 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 			return
 		}
 		a.updatesLoading = false
+		defer a.finishUpdateCheckLocked()
 		if err != nil {
 			a.updatesErr = err.Error()
 			return
@@ -184,13 +207,38 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	}()
 }
 
+// finishUpdateCheckLocked replaces checkingForUpdates with what the check
+// found. A bulk update waits for the check itself and reports its own result.
+func (a *App) finishUpdateCheckLocked() {
+	if a.settingsStatus != checkingForUpdates || a.updatesBulkBusy {
+		return
+	}
+	targets, active := collectBulkUpdateTargets(a.updatesSnap)
+	errCount, firstErr := snapshotSourceErrors(a.updatesSnap)
+	switch {
+	case a.updatesErr != "":
+		a.settingsStatus = "Catalog check failed: " + a.updatesErr
+	case errCount > 0:
+		a.settingsStatus = "Catalog check failed: " + firstErr
+	case len(targets) == 1:
+		a.settingsStatus = "1 update found. Select again to install it."
+	case len(targets) > 1:
+		a.settingsStatus = fmt.Sprintf("%d updates found. Select again to install them.", len(targets))
+	case active > 0:
+		a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", active)
+	default:
+		a.settingsStatus = "All compatible items up to date"
+	}
+	a.status = a.settingsStatus
+}
+
 func (a *App) updateAllCompatibleLocked() {
 	if a == nil || a.catalogSvc == nil || a.updatesBulkBusy {
 		return
 	}
 	if !a.updatesHaveSnap && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(true)
-		a.settingsStatus = "Checking for updates..."
+		a.settingsStatus = checkingForUpdates
 		a.status = a.settingsStatus
 		return
 	}
@@ -207,7 +255,7 @@ func (a *App) updateAllCompatibleLocked() {
 			return
 		}
 		a.refreshSettingsUpdatesLocked(true)
-		a.settingsStatus = "Checking for updates..."
+		a.settingsStatus = checkingForUpdates
 		a.status = a.settingsStatus
 		return
 	}
@@ -216,7 +264,7 @@ func (a *App) updateAllCompatibleLocked() {
 	if !a.updatesLoading && len(preTargets) > 0 {
 		a.settingsStatus = fmt.Sprintf("Queueing %d updates...", len(preTargets))
 	} else {
-		a.settingsStatus = "Checking for updates..."
+		a.settingsStatus = checkingForUpdates
 	}
 	a.status = a.settingsStatus
 	svc := a.catalogSvc
