@@ -1616,12 +1616,12 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
+     // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
      // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
-     result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
+     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
       generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
@@ -2015,6 +2015,8 @@ Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId)
+		return LoadMegaCd(path, size, cartridge);
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
 	// Put the running game's save away first: this may be the same game again.
@@ -2335,8 +2337,13 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 		};
 		std::copy(std::begin(footer), std::end(footer), record.bytes.end() - sizeof(footer));
 	}
-	auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
-	error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	if (ActiveMisterShell()) {
+		auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	} else {
+		auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	}
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
 		cartridge_record_ = std::move(record);

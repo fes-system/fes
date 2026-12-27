@@ -308,6 +308,13 @@ ends, and does not start when a file is missing. The steps start the game, with
 coins where it needs them, and fail on a black or still picture, on silence,
 and when no sound could be recorded.
 
+Mega-CD stages the Lunar BIN/CUE pair without the adjacent save, and
+extracts a single 128 KiB US BIOS from the kit host's ZIP outside the
+game library. The test scans the library, launches the disc, sends Start
+and checks video changes and audible output twice. To verify persistence,
+save in the game and use Stop, then launch the same disc again and load the
+slot. The automated smoke does not verify a save.
+
 The Mega Drive first runs two cartridges that the steps make themselves, one for
 each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compare
 every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM

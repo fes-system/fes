@@ -182,6 +182,11 @@ public:
 			else if (command == 0x17 && !sd_core) { sector_words.push_back(word); dout = 0; }
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
+			if (command == 0x34 && count >= 0 && count < 5) {
+				if (count == 1) cd_fifo_query = word == 1;
+				dout = count == 2 && cd_fifo_query ? cd_fifo_ready : cd_request[count];
+			}
+			if (command == 0x35 && count >= 1) cd_reply.push_back(word);
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x05) { if (count == 0) keys.push_back({}); else keys.back().push_back(std::uint8_t(word)); }
@@ -209,7 +214,7 @@ public:
 			mounted_in_download = files.size() >= 2 && files.back()[0] == 0x54;
 			reading = mount_size ? 0 : -1;
 		}
-		if (command == 0x1e && count == 1) {
+		if (command == 0x1e && count == save_word) {
 			const bool save = word & save_bit;
 			if (save && !save_level && sector < 0 && reading < 0 && saves) writing = 0;
 			save_level = save;
@@ -217,6 +222,7 @@ public:
 		if (command == 0x16) {
 			if (count == 1) return 0;
 			sector = reading >= 0 ? reading : writing;
+			if (count == 2 && writing >= 0 && writing == wrong_sector) return std::uint16_t(writing + 1);
 			return count == 2 ? std::uint16_t(sector < 0 ? 0 : sector) : 0;
 		}
 		const std::size_t at = std::size_t(sector) * 512 + std::size_t(count - 1) * (wide ? 2 : 1);
@@ -251,6 +257,7 @@ public:
 	bool stuck = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
+	int save_word = 1, wrong_sector = -1;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
 	std::vector<std::uint16_t> sector_words;
@@ -284,6 +291,9 @@ public:
 	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
+	std::array<std::uint16_t, 5> cd_request{};
+	std::vector<std::uint16_t> cd_reply;
+	bool cd_fifo_query = false, cd_fifo_ready = false;
 	// Each file I/O command as the core received it, command word first.
 	std::vector<std::vector<std::uint16_t>> files;
 	std::vector<std::uint32_t> reads;
@@ -1552,14 +1562,18 @@ void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
 	assert(!MisterArcadePlan(ArcadeStream("", "", {{0, {}}}), &load).ok());
 }
 
-// A one-track FESPSX1 disc: the BIOS, then ten data sectors.
-std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
+// One data track and optionally a CDDA track, the BIOS, then ten raw sectors.
+std::unique_ptr<RawCdFile> DataDisc(std::vector<std::uint8_t>* bios, const char* magic, std::size_t bios_bytes,
+	bool audio = false)
 {
-	std::vector<std::uint8_t> file(kPsxDiscMagic, kPsxDiscMagic + 8);
-	for (const std::uint32_t value : {1u, 10u, 0u, 0u, 1u})
+	std::vector<std::uint8_t> file(magic, magic + 8);
+	const auto put = [&](std::uint32_t value) {
 		for (int i = 0; i < 4; ++i) file.push_back(std::uint8_t(value >> (8 * i)));
-	file.resize(file.size() + kPsxBiosBytes + 10 * kRawSectorBytes, 0x5a);
-	char path[] = "/tmp/de25_mister_psx_XXXXXX";
+	};
+	for (const auto value : {audio ? 2u : 1u, 10u, 0u, 0u, 1u}) put(value);
+	if (audio) for (const auto value : {4u, 4u, 0u}) put(value);
+	file.resize(file.size() + bios_bytes + 10 * kRawSectorBytes, 0x5a);
+	char path[] = "/tmp/de25_mister_disc_XXXXXX";
 	const int fd = mkstemp(path);
 	assert(fd >= 0 && write(fd, file.data(), file.size()) == ssize_t(file.size()));
 	close(fd);
@@ -1567,10 +1581,109 @@ std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
 	hash.Update(file.data(), file.size());
 	FixedClock clock;
 	std::unique_ptr<RawCdFile> disc;
-	assert(RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, file.size(), Sha256Hex(hash.Final()),
+	assert(RawCdFile::Open(magic, bios_bytes, path, file.size(), Sha256Hex(hash.Final()),
 		clock, 100, bios, &disc).ok());
 	unlink(path);
 	return disc;
+}
+
+void TestMegaCdDriveOverShell()
+{
+	FakeShell fake;
+	fake.wide = true;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	assert(shell.Identify(6, 100).ok() && shell.SynchronizeCore(100).ok());
+	std::vector<std::uint8_t> bios;
+	MisterMegaCd drive(shell, DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes, true));
+	// PLAY at 00:02:00. An unchanged request counter issues only one reply.
+	fake.cd_request = {1, 0, 3, 0x0020, 0};
+	for (unsigned tick = 0; tick != 17; ++tick) assert(drive.Poll(tick * 14, 100).ok());
+	assert((fake.cd_reply == std::vector<std::uint16_t>{0x00f2, 0, 0x01e0}));
+	// Four data sectors, then the audio FIFO blocks the first CDDA transfer.
+	assert(fake.files.size() == 16 && fake.cd_fifo_query && fake.commits);
+	for (unsigned i = 0; i != 4; ++i) {
+		const auto& sector = fake.files[4 * i + 2];
+		assert((fake.files[4 * i] == std::vector<std::uint16_t>{0x55, 2}));
+		assert(sector.size() == 1 + kRawSectorBytes / 2 && sector.front() == 0x54);
+		assert(sector[7] == 0x0200 && sector[8] == 0x0100 + i && sector[9] == 0x5a5a);
+	}
+	fake.cd_fifo_ready = true;
+	assert(drive.Poll(17 * 14, 100).ok());
+	assert(fake.files.size() == 20 && (fake.files[16] == std::vector<std::uint16_t>{0x55, 4}));
+	assert(fake.files[18].size() == 1 + kRawSectorBytes && fake.files[18].back() == 0x5a5a);
+	assert(drive.Poll(18 * 14, 100).ok());
+	assert(fake.files.size() == 24 && fake.files[22].size() == 1 + kRawSectorBytes / 2);
+}
+
+void TestMegaCdMountAndSave()
+{
+	for (int bad_sector : {-1, 15}) {
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;O67,Region,Auto,JP,US,EU;";
+		fake.save_word = 2;
+		fake.save_bit = 1u << 1;
+		fake.wrong_sector = bad_sector;
+		fake.ram.resize(kMegaCdBackupBytes);
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		std::vector<std::uint8_t> bios, ram(kMegaCdBackupBytes);
+		for (std::size_t i = 0; i < ram.size(); ++i) ram[i] = std::uint8_t(i ^ (i >> 8));
+		auto disc = DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes);
+		bios[0] = 0x12;
+		bios[1] = 0x34;
+		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).ok());
+		assert(driver.SetOption(6, 2, 100).ok());
+		std::vector<CoreOption> options;
+		assert(driver.Options(&options, 100).ok());
+		assert(options.size() == 1 && options.front().next_launch && options.front().value == 2);
+		std::vector<std::uint8_t> saved{0xcc};
+		auto result = driver.ReadBackup(&saved, 100);
+		if (bad_sector < 0) {
+			assert(result.ok() && saved == ram);
+		} else {
+			assert(!result.ok() && saved == std::vector<std::uint8_t>{0xcc});
+		}
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+		assert(fake.ram == ram && fake.mounted == 1 && fake.mount_size == ram.size());
+		assert((fake.status[1] & fake.save_bit) == 0 && !(fake.status[0] & (3 << 6)));
+		assert(fake.files.front() == std::vector<std::uint16_t>({0x55, 0}));
+		assert(fake.files[3][0] == 0x54 && fake.files[3][1] == 0x3412);
+		std::size_t sent = 0;
+		for (const auto& words : fake.files)
+			if (words[0] == 0x54) sent += 2 * (words.size() - 1);
+		assert(sent == bios.size());
+		const auto end = fake.files.end();
+		assert((end[-3] == std::vector<std::uint16_t>{0x55, 5}));
+		assert((end[-2] == std::vector<std::uint16_t>{0x53, 0xff}));
+		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
+		assert(!driver.ReadBackup(&saved, 100).ok());
+	}
+}
+
+void TestMegaCdRequiresWideMegaCdCore()
+{
+	for (int which = 0; which < 3; ++which) {
+		FakeShell fake;
+		fake.wide = which != 0;
+		fake.config = which == 1 ? "PSX;;" : "MegaCD;;";
+		if (which == 2) fake.version = (1u << 16) | 5;
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		std::vector<std::uint8_t> bios, ram(kMegaCdBackupBytes);
+		auto disc = DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes);
+		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).code == mister::ErrorCode::unsupported_interface);
+		assert(fake.files.empty());
+	}
 }
 
 void TestThePsxCoreMountsItsDiscAndSavesItsCard()
@@ -1586,7 +1699,7 @@ void TestThePsxCoreMountsItsDiscAndSavesItsCard()
 	std::vector<std::uint8_t> bios;
 	auto card = MisterPsxBlankMemcard();
 	card[5000] = 0x77;
-	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), card, 100).ok());
+	assert(driver.LoadPsxDisc(bios, DataDisc(&bios, kPsxDiscMagic, kPsxBiosBytes), card, 100).ok());
 	std::vector<std::uint8_t> saved;
 	// Main's "Save Memory Cards" is a status bit 13 pulse; the card follows.
 	assert(driver.ReadBackup(&saved, 100).ok());
@@ -1616,7 +1729,7 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 	const CoreDescriptor descriptor = Descriptor();
 	IdentifyAndStart(driver, descriptor);
 	std::vector<std::uint8_t> bios;
-	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), MisterPsxBlankMemcard(), 100).code ==
+	assert(driver.LoadPsxDisc(bios, DataDisc(&bios, kPsxDiscMagic, kPsxBiosBytes), MisterPsxBlankMemcard(), 100).code ==
 		mister::ErrorCode::unsupported_interface);
 	assert(fake.files.empty());
 }
@@ -2347,6 +2460,9 @@ int main()
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
+	TestMegaCdDriveOverShell();
+	TestMegaCdMountAndSave();
+	TestMegaCdRequiresWideMegaCdCore();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");

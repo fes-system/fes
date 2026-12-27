@@ -891,6 +891,7 @@ bool RetunesMemory(const std::string& core, const std::string& label)
 	return (CaseEqual(core, "NES") && CaseEqual(label, "System Type")) ||
 		(CaseEqual(core, "SNES") && CaseEqual(label, "Video Region")) ||
 		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode")) ||
+		(CaseEqual(core, "MegaCD") && CaseEqual(label, "Region")) ||
 		(CaseEqual(core, "MegaDrive") &&
 			(CaseEqual(label, "Region") || CaseEqual(label, "Auto Region") || CaseEqual(label, "Priority")));
 }
@@ -1049,6 +1050,7 @@ void De25MisterShellCoreDriver::StopSd()
 	if (sd_thread_.joinable()) sd_thread_.join();
 	std::lock_guard<std::mutex> lock(mutex_);
 	psx_.reset();
+	megacd_.reset();
 	save_.reset();
 	disk_.reset();
 	nvram_.reset();
@@ -1062,6 +1064,7 @@ void De25MisterShellCoreDriver::StartSd()
 
 Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
 {
+	if (megacd_) return megacd_->Poll(shell_.NowMs(), deadline);
 	if (psx_) return psx_->Poll(deadline);
 	bool served = true;
 	Error error;
@@ -1080,7 +1083,9 @@ void De25MisterShellCoreDriver::RunSd()
 			// takes bytes: only a core that stopped answering takes a second.
 			const Error error = PollSd(shell_.NowMs() + 1000);
 			if (!error.ok()) {
-				EmitDiagnostic(kDiagnosticLayerFpga, psx_ ? "mister_psx.cd" : disk_ ? "mister_shell.disk" : "mister_shell.save", "error",
+				const char* source = megacd_ ? "mister_megacd.cd" : psx_ ? "mister_psx.cd" :
+					disk_ ? "mister_shell.disk" : "mister_shell.save";
+				EmitDiagnostic(kDiagnosticLayerFpga, source, "error",
 					{DiagnosticString("message", error.message)});
 				poll_sd_.store(false);
 				return;
@@ -1751,6 +1756,28 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	return error;
 }
 
+Error De25MisterShellCoreDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t>& backup, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!wide_ || shell_.minor() < 6 || !CaseEqual(MisterCoreName(config_), "MegaCD"))
+		return {ErrorCode::unsupported_interface, "Sega CD needs a wide MegaCD core with file bursts", "request"};
+	if (file_sent_ || !media || bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
+		return {ErrorCode::invalid_request, "invalid Sega CD launch", "request"};
+	// The CD drive and backup slot are bound to this session. A partial
+	// transfer must also start afresh, with the CPU still held in reset.
+	file_sent_ = true;
+	auto drive = std::make_unique<MisterMegaCd>(shell_, std::move(media));
+	Error error = Status(true, deadline);
+	if (error.ok()) error = drive->Mount(bios, backup, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (!error.ok()) return error;
+	megacd_ = std::move(drive);
+	StartSd();
+	return {};
+}
+
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
 	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t> memcard, std::uint64_t deadline)
 {
@@ -1776,6 +1803,19 @@ Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bi
 Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	if (megacd_) {
+		if (!bytes) return {ErrorCode::invalid_request, "missing Sega CD backup destination", "media_data"};
+		// Hold the backup request (bit 17) through all sixteen writes.
+		// Keep the previous save if any sector or the release fails.
+		std::vector<std::uint8_t> snapshot(kMegaCdBackupBytes);
+		Error error = SendStatus(false, 17, deadline);
+		if (error.ok()) error = MisterFixedBackup(shell_, true, false, snapshot, deadline);
+		const Error cleared = Status(false, deadline);
+		if (!error.ok()) return error;
+		if (!cleared.ok()) return cleared;
+		*bytes = std::move(snapshot);
+		return {};
+	}
 	if (psx_) return ReadPsxCard(bytes, deadline);
 	if (save_) return ReadCartridgeSave(bytes, deadline);
 	if (disk_ && !disk_->read_only()) return ReadDisk(bytes, deadline);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_megacd.hpp"
+#include "native/mister_sd.hpp"
 #include "native/diagnostic.hpp"
 
 #include <algorithm>
@@ -28,6 +29,33 @@ void Msf(unsigned frames, std::uint8_t* result)
 }
 
 } // namespace
+
+Error MisterMegaCd::Mount(const std::vector<std::uint8_t>& bios, std::vector<std::uint8_t>& backup,
+	std::uint64_t deadline)
+{
+	if (!media_ || bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
+		return {ErrorCode::invalid_request, "invalid Sega CD launch"};
+	// The boot ROM goes to index 0. Mount internal BRAM on slot 0 while
+	// index 5 is downloading, then wait for the core to consume all 16 sectors.
+	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e52, 0x4f4d}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	for (std::size_t offset = 0; error.ok() && offset < bios.size(); offset += 4096) {
+		std::vector<std::uint16_t> words(1 + 2048);
+		words[0] = 0x54;
+		for (std::size_t i = 0; i < 2048; ++i)
+			words[1 + i] = bios[offset + 2 * i] | (std::uint16_t(bios[offset + 2 * i + 1]) << 8);
+		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	}
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 5}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	if (error.ok()) error = MisterSdMount(spi_, 0, backup.size(), false, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = MisterFixedBackup(spi_, true, true, backup, deadline);
+	return error;
+}
 
 std::size_t MisterMegaCd::TrackIndex() const
 {
