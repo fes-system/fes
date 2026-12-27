@@ -135,7 +135,7 @@ void run(uint32_t seed) {
     long bad_read = 0, bad_write = 0, bad_irq = 0, bad_dreq = 0, bad_stream = 0, bad_wait = 0, bad_latency = 0, bad_level = 0, unknown = 0, bad_window = 0, window_set = 0;
     const long CLOCKS = 400000;
     // A pending expectation from the clock before (the decision) to be checked in this one (the acknowledge).
-    long clear_until = 8200, warm = 0, steps_cmd = 0, steps_start = 0, steps_not = 0, field_reads = 0, field_clear = 0;
+    long clear_until = 8200, warm = 0, steps_cmd = 0, steps_start = 0, steps_not = 0, field_reads = 0, field_clear = 0, clears = 0;
     for (long now = 0; now < CLOCKS; ++now) {
         // Halfway, between cycles: a reset, the storage written by then cleared again.
         if (now >= CLOCKS / 2 && !warm && !active && !top.ack && !prev.dma) {
@@ -181,7 +181,7 @@ void run(uint32_t seed) {
                 // (while the decoder takes nothing, a run of stream words: its queue fills and they wait)
                 if ((now / 3000) % 4 == 3 && chance(2)) { cyc.we = true; cyc.word = true; cyc.off = O_VDATA; }
                 const unsigned w = cyc.off & ~1u;
-                if (cyc.we && w == O_VCMD) cyc.wdata = (chance(3) ? 0x8000 : 0) | (chance(8) ? (chance(2) ? 0x1000 : 0x0100) : 0) | (chance(3) ? 0x10 : 0) | (chance(3) ? 0x08 : 0) | (chance(3) ? 0x40 : 0) | (rnd() & 0x0007);
+                if (cyc.we && w == O_VCMD) cyc.wdata = (chance(3) ? 0x8000 : 0) | (chance(3) ? 0x2000 : 0) | (chance(8) ? (chance(2) ? 0x1000 : 0x0100) : 0) | (chance(3) ? 0x10 : 0) | (chance(3) ? 0x08 : 0) | (chance(3) ? 0x40 : 0) | (rnd() & 0x0007);
                 if (cyc.we && w == O_ACMD) cyc.wdata = (chance(2) ? 0x8000 : 0) | (rnd() & 3);
                 if (cyc.we && w == O_VSTEP && !chance(4)) cyc.wdata = s.store.count(w) && (s.store.at(w) & 0x2002) == 0x2002 && !chance(3) ? 0x0200 : 0x2202;   // (set, written again or cleared, as the driver has it)
                 if (cyc.we && w == O_VTIM) cyc.wdata = chance(4) ? 0 : unsigned(range(1, 8));
@@ -258,11 +258,11 @@ void run(uint32_t seed) {
                     bool ok = top.a_write && top.a_off == cyc.off && top.a_value == m;
                     ok = ok && bool(top.v_clock_given) == (key == O_CLOCK) && (key != O_CLOCK || top.v_clock_value == (m & 0x7fff));
                     const bool flush = key == O_VCMD && (m & 0x1100);
-                    ok = ok && bool(top.v_flush) == flush && bool(top.v_display_on) == (key == O_VCMD && (m & 8)) && bool(top.v_display_off) == (key == O_VCMD && (m & 0x10));
+                    ok = ok && bool(top.v_flush) == flush && bool(top.v_clear_shown) == (key == O_VCMD && (m & 0x2000)) && bool(top.v_display_on) == (key == O_VCMD && (m & 8)) && bool(top.v_display_off) == (key == O_VCMD && (m & 0x10));
                     const bool step = (key == O_VCMD && (m & 0x40)) || (key == O_VSTEP && (m & 0x2002) == 0x2002 && (was & 0x2002) != 0x2002);
                     steps_not += key == O_VSTEP && (m & was & 0x2002) == 0x2002;
                     ok = ok && bool(top.v_display_step) == step;
-                    steps_cmd += step && key == O_VCMD; steps_start += step && key == O_VSTEP;
+                    steps_cmd += step && key == O_VCMD; clears += key == O_VCMD && (m & 0x2000); steps_start += step && key == O_VSTEP;
                     if (!ok && ++bad_write <= 5) std::printf("     write %03x=%04x at %ld: strobes wrong\n", cyc.off, m, now);
                     if (given_up && data_w) {}   // (the word dropped)
                     else switch (key) {
@@ -291,7 +291,7 @@ void run(uint32_t seed) {
                 }
             }
             active = false;
-        } else if (top.a_write || top.v_clock_given || top.v_flush || top.v_display_on || top.v_display_off || top.v_display_step) {
+        } else if (top.a_write || top.v_clock_given || top.v_flush || top.v_clear_shown || top.v_display_on || top.v_display_off || top.v_display_step) {
             if (++bad_write <= 5) std::printf("     a strobe at %ld with no write answered\n", now);
         }
         n.visr = visr_was | vset; n.aisr = aisr_was | prev.a_set;
@@ -337,8 +337,8 @@ void run(uint32_t seed) {
     check("a cycle on the stream answered after it is all in" + at, bad_wait == 0, std::to_string(bad_wait));
     check("each run read asks the decoder once, and nothing else does" + at, bad_ask == 0, std::to_string(bad_ask));
     check("the rest answered three clocks on" + at, bad_latency == 0, std::to_string(bad_latency));
-    check("the bench covered every kind" + at, steps_cmd > 20 && steps_start > 20 && steps_not > 5 && field_reads > 20 && field_clear > 20 && waited > 100 && awaited > 20 && runs > 20 && flushes > 5 && late_dmas > 0 && iacks > 20 && vtims > 10 && full_waits > 0 && dmas > 1000 && gave_ups > drops && drops > 0 && during_clear > 1 && unknown > 100,
-          "steps " + std::to_string(steps_cmd) + " + " + std::to_string(steps_start) + " written again " + std::to_string(steps_not) + " fields read " + std::to_string(field_reads) + " not " + std::to_string(field_clear) + " waited " + std::to_string(waited) + " runs " + std::to_string(runs) + " flushes " + std::to_string(flushes) + " late DMA " + std::to_string(late_dmas) +
+    check("the bench covered every kind" + at, steps_cmd > 20 && steps_start > 20 && steps_not > 5 && field_reads > 20 && field_clear > 20 && clears > 20 && waited > 100 && awaited > 20 && runs > 20 && flushes > 5 && late_dmas > 0 && iacks > 20 && vtims > 10 && full_waits > 0 && dmas > 1000 && gave_ups > drops && drops > 0 && during_clear > 1 && unknown > 100,
+          "steps " + std::to_string(steps_cmd) + " + " + std::to_string(steps_start) + " written again " + std::to_string(steps_not) + " fields read " + std::to_string(field_reads) + " not " + std::to_string(field_clear) + " plane cleared " + std::to_string(clears) + " waited " + std::to_string(waited) + " runs " + std::to_string(runs) + " flushes " + std::to_string(flushes) + " late DMA " + std::to_string(late_dmas) +
           " given up " + std::to_string(gave_ups) + " dropped " + std::to_string(drops) + " clearing " + std::to_string(during_clear) +
           " iack " + std::to_string(iacks) + " vtim " + std::to_string(vtims) + " full " + std::to_string(full_waits) + " dma " + std::to_string(dmas));
 }

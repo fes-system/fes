@@ -125,7 +125,7 @@ module cdi_fmv_board #(
     logic        r_ack;
     logic [15:0] r_rdata;
     logic [7:0]  v_stream_id;
-    logic        v_flush, v_display_on, v_display_off, v_display_step, v_clock_given, v_in_valid, v_in_ready, v_drained;
+    logic        v_flush, v_clear_shown, v_display_on, v_display_off, v_display_step, v_clock_given, v_in_valid, v_in_ready, v_drained;
     logic [14:0] v_clock_value;
     logic [7:0]  v_in_data;
     logic        v_show, v_empty, v_room, v_run_req, v_run_done, v_run_any;
@@ -145,7 +145,7 @@ module cdi_fmv_board #(
         .addr(slot_addr[13:0]), .wdata(slot_wdata), .ack(r_ack), .rdata(r_rdata),
         .dreq(slot_dreq), .dack(slot_dack), .dtc(slot_dtc), .ddata(slot_ddata), .irq(slot_irq), .ram_on, .overrun, .gave_up,
         .border_r, .border_g, .border_b, .win_y, .win_x, .win_h, .win_w, .src_y, .src_x,
-        .v_stream_id, .v_flush, .v_display_on, .v_display_off, .v_display_step, .v_clock_given, .v_clock_value,
+        .v_stream_id, .v_flush, .v_clear_shown, .v_display_on, .v_display_off, .v_display_step, .v_clock_given, .v_clock_value,
         .v_in_valid, .v_in_ready, .v_in_data, .v_drained,
         .v_show, .v_show_type, .v_empty, .field_start, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
         .v_tc_h, .v_tc_m, .v_tc_s, .v_tc_p, .v_tc_drop, .v_room,
@@ -163,7 +163,7 @@ module cdi_fmv_board #(
     logic [5:0] plane_mbw, plane_mbh;
     logic [11:0] plane_width, plane_height;
     cdi_fmv_video #(.HZ(HZ), .BUFFER_LOG2(BUFFER_LOG2)) video (
-        .clk, .reset, .stream_id(v_stream_id), .flush(v_flush), .display_on(v_display_on), .display_off(v_display_off), .display_step(v_display_step),
+        .clk, .reset, .stream_id(v_stream_id), .flush(v_flush), .clear_shown(v_clear_shown), .display_on(v_display_on), .display_off(v_display_off), .display_step(v_display_step),
         .field_start, .clock_given(v_clock_given), .clock_value(v_clock_value),
         .in_valid(v_in_valid), .in_ready(v_in_ready), .in_data(v_in_data), .ended,
         .store_base, .rd_req, .rd_addr, .rd_len, .rd_ack, .rd_valid, .rd_data, .wr_req, .wr_addr, .wr_data, .wr_ack,
