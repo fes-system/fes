@@ -11,10 +11,10 @@ local retro = require "retro"
 
 local M = {}
 
--- The header tabs, and the tab each step id sits under: the guided
--- path's steps sit under START.
-local TABS = { "CONTROLS", "NETWORK", "UPDATE", "START", "READY" }
-local TAB_OF = { controllers = 1, network = 2, update = 3, start = 4, systems = 4, folders = 4, ready = 5 }
+-- The header tabs, and the tab each step id sits under: the Start fork
+-- sits under GAMES, the step it leads to.
+local TABS = { "CONTROLS", "NETWORK", "UPDATE", "GAMES", "SYSTEMS", "READY" }
+local TAB_OF = { controllers = 1, network = 2, update = 3, start = 4, folders = 4, systems = 5, ready = 6 }
 
 local function th() return room.theme or {} end
 
@@ -51,7 +51,7 @@ function M.painted()
   gfx.paint({ { "c", th().background } })
 end
 
--- The background, the header (FES, SETUP and the five tabs, the open
+-- The background, the header (FES, SETUP and the six tabs, the open
 -- step's on the selection bar) and the footer with legend and the kit name.
 -- Outside setup the header names the screen instead of the steps.
 function M.frame(g, title, legend)

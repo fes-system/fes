@@ -508,7 +508,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	}
 	switch id {
 	case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume",
-		"setup_offline", "setup_update", "setup_channel", "setup_guided", "setup_manual":
+		"setup_offline", "setup_update", "setup_channel", "setup_guided", "setup_manual",
+		"setup_skip_systems":
 		a.runSetupActionLocked(id)
 	case "setup_swap_ab":
 		a.setupSwapABLocked()

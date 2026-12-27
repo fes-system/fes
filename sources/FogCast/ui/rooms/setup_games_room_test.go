@@ -1,0 +1,296 @@
+package rooms
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+)
+
+// fakeGamesPlaces is a kit host for the games step: folders, shares, USB
+// drives, browsing and one-folder sorting.
+type fakeGamesPlaces struct {
+	fakeFolderServices
+	shares      hostclient.NetworkShares
+	servers     []hostclient.ShareServer
+	shareNames  map[string][]string // server address -> share names
+	loginFor    string              // a server that wants a name and password
+	added       []string
+	drives      []hostclient.USBGameDrive
+	used        []string
+	folders     map[string]hostclient.GamesFolderListing
+	plans       map[string]hostclient.GamesFolderPlan
+	planned     []string
+	gotUsername string
+}
+
+func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shares, nil
+}
+
+func (f *fakeGamesPlaces) AddNetworkShare(_ context.Context, server, share, username, _, _ string) (hostclient.NetworkShare, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.added = append(f.added, server+"/"+share)
+	sh := hostclient.NetworkShare{ID: share, Server: server, Share: share, Username: username, Path: "/run/fogcast/shares/" + share, Mounted: true}
+	f.shares.Shares = append(f.shares.Shares, sh)
+	return sh, nil
+}
+
+func (f *fakeGamesPlaces) FindShareServers(context.Context) ([]hostclient.ShareServer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.servers, nil
+}
+
+func (f *fakeGamesPlaces) ListShares(_ context.Context, address, username, _, _ string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if address == f.loginFor && username == "" {
+		return nil, &hostclient.HTTPStatusError{StatusCode: 403, Code: "SHARE_LOGIN_FAILED"}
+	}
+	f.gotUsername = username
+	return f.shareNames[address], nil
+}
+
+func (f *fakeGamesPlaces) USBGameDrives(context.Context) ([]hostclient.USBGameDrive, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.drives, nil
+}
+
+func (f *fakeGamesPlaces) UseUSBGameDrive(_ context.Context, id string) (hostclient.USBGameDrive, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.used = append(f.used, id)
+	for i := range f.drives {
+		if f.drives[i].ID == id {
+			f.drives[i].Mounted = true
+			f.drives[i].Path = "/run/fogcast/usb/" + id
+			return f.drives[i], nil
+		}
+	}
+	return hostclient.USBGameDrive{}, &hostclient.HTTPStatusError{StatusCode: 404, Code: "NOT_FOUND"}
+}
+
+func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (hostclient.GamesFolderListing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	listing, ok := f.folders[path]
+	if !ok {
+		listing = hostclient.GamesFolderListing{Path: path}
+	}
+	return listing, nil
+}
+
+func (f *fakeGamesPlaces) PlanGamesFolder(_ context.Context, root string) (hostclient.GamesFolderPlan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planned = append(f.planned, root)
+	return f.plans[root], nil
+}
+
+func gamesRoom(t *testing.T, svc Services) *Instance {
+	t.Helper()
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	return r
+}
+
+func waitText(t *testing.T, r *Instance, want ...string) string {
+	t.Helper()
+	f := stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				return false
+			}
+		}
+		return true
+	})
+	return frameText(f)
+}
+
+// press sends one input and fails if the room does not take it.
+func press(t *testing.T, r *Instance, cmd string) {
+	t.Helper()
+	if !r.Input(cmd) {
+		t.Fatalf("room ignored %q", cmd)
+	}
+}
+
+func TestSetupGamesShowsThreeWaysIn(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:  hostclient.NetworkShares{Supported: true},
+		servers: []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		drives:  []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true, Games: true}},
+	}
+	svc.scan = hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 9}, {System: "spectrum", State: "done", Games: 3}}}
+	feed := &setupStatusFeed{}
+	feed.set(SetupStatus{GamesPage: "http://192.168.10.120:8080", GamesPagePIN: "482913"})
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}, SetupStatus: feed.get})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	text := waitText(t, r, "WHERE ARE YOUR GAMES?", "NAS\n", "SANDISK\n")
+	for _, want := range []string{
+		"4 GAMES\n", "FROM A COMPUTER OR PHONE\n", "ON A NETWORK SHARE\n", "ON A USB DRIVE\n",
+		"192.168.10.120:8080\n", "PIN\n", "482913\n", "12 games", "Has games\n", "Continue\n", "Skip for now\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q:\n%s", want, text)
+		}
+	}
+	// The QR code is drawn: many black squares on a white plate.
+	f := stepUntil(t, r, func(Frame) bool { return true })
+	black := 0
+	for _, op := range f.Ops {
+		if op.Kind == OpRect && op.Color == (gfx.Color{A: 255}) {
+			black++
+		}
+	}
+	if black < 50 {
+		t.Fatalf("QR code drew %d dark runs", black)
+	}
+}
+
+func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:     hostclient.NetworkShares{Supported: true},
+		servers:    []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
+				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220},
+			}},
+		},
+		plans: map[string]hostclient.GamesFolderPlan{
+			"/run/fogcast/shares/Games": {Root: "/run/fogcast/shares/Games", Systems: []hostclient.GamesFolderPlanned{
+				{System: "nes", Path: "/run/fogcast/shares/Games/NES", GameCount: 412},
+				{System: "spectrum", Path: "/run/fogcast/shares/Games/Spectrum", GameCount: 220},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{
+		{System: "nes", State: "done", Games: 412},
+		{System: "spectrum", State: "done", Games: 220, Unrecognised: 3},
+	}}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up") // to the network share card
+	if d := r.Destination(); d.Set() {
+		t.Fatalf("a server should be picked by the room, got %+v", d)
+	}
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "Games\n")
+	press(t, r, "select")
+	text := waitText(t, r, "PICK A FOLDER ON NAS", "NES\n", "412 files\n", "Spectrum\n")
+	if !strings.Contains(text, "NAS › Games\n") || !strings.Contains(text, "SIGNED IN AS guest\n") {
+		t.Fatalf("browse screen:\n%s", text)
+	}
+	// Down past the folders to Use this folder.
+	press(t, r, "down")
+	press(t, r, "down")
+	press(t, r, "select")
+	text = waitText(t, r, "FES FOUND 632 GAMES")
+	for _, want := range []string{"412 games  ·  NAS › Games › NES\n", "Not sorted\n", "3 files FES couldn't place\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("found screen missing %q:\n%s", want, text)
+		}
+	}
+	svc.mu.Lock()
+	saved := svc.savedRoots
+	added := svc.added
+	svc.mu.Unlock()
+	if len(added) != 1 || added[0] != "192.168.10.5/Games" {
+		t.Fatalf("added shares = %v", added)
+	}
+	if len(saved) != 1 || len(saved[0]) != 2 || saved[0][0].Root != "/run/fogcast/shares/Games/NES" {
+		t.Fatalf("saved roots = %+v", saved)
+	}
+	// The NES core is installed in the test presentations; a system with
+	// no installed core offers Get the missing systems.
+	if strings.Contains(text, "Get the missing systems\n") == strings.Contains(text, "Continue\n") {
+		t.Fatalf("found buttons:\n%s", text)
+	}
+	for i := 0; i < 8 && r.Destination().LauncherAction == "games_folders"; i++ {
+		r.Input("down")
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_continue" {
+		t.Fatalf("first found button = %+v, want setup_continue", d)
+	}
+}
+
+func TestSetupGamesAsksForALoginAndTypesItOnScreen(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:     hostclient.NetworkShares{Supported: true},
+		servers:    []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
+		loginFor:   "192.168.10.5",
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	text := waitText(t, r, "NAS wants a name and password")
+	if !strings.Contains(text, "Network share") {
+		t.Fatalf("login screen should point at the games page:\n%s", text)
+	}
+	press(t, r, "details") // Y: on-screen keys
+	waitText(t, r, "NAME FOR NAS")
+	r.Text("player")
+	r.Input("text_done")
+	waitText(t, r, "PASSWORD FOR NAS")
+	r.Text("secret")
+	text = waitText(t, r, "••••••")
+	if strings.Contains(text, "secret") {
+		t.Fatalf("password shown in clear:\n%s", text)
+	}
+	r.Input("text_done")
+	waitText(t, r, "SHARES ON NAS", "Games\n", "SIGNED IN AS player\n")
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.gotUsername != "player" {
+		t.Fatalf("listed shares as %q", svc.gotUsername)
+	}
+}
+
+func TestSetupGamesOpensAUSBDrive(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: false},
+		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+	}
+	r := gamesRoom(t, svc)
+	text := waitText(t, r, "SANDISK\n")
+	if !strings.Contains(text, "can't open network shares yet") {
+		t.Fatalf("a card without FUSE should say shares need a newer card:\n%s", text)
+	}
+	press(t, r, "up") // the share card has nothing to pick: straight to USB
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON SANDISK", "ON THIS DRIVE\n")
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if len(svc.used) != 1 || svc.used[0] != "stick" {
+		t.Fatalf("used drives = %v", svc.used)
+	}
+}
+
+func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
+	r := gamesRoom(t, &fakeServices{})
+	text := waitText(t, r, "WHERE ARE YOUR GAMES?", "Skip for now\n")
+	if !strings.Contains(text, "Network shares open on a kit") {
+		t.Fatalf("no-host share card:\n%s", text)
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_continue" {
+		t.Fatalf("destination = %+v, want setup_continue", d)
+	}
+}

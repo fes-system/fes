@@ -130,8 +130,17 @@ func (r *Instance) libraryFindServers(L *lua.LState) int {
 	return 0
 }
 
+// shareList is library.list_shares' answer: the share names, or
+// login_needed when the server wants a name and password for that.
+type shareList struct {
+	Shares      []string `json:"shares"`
+	LoginNeeded bool     `json:"login_needed"`
+}
+
 // library.list_shares({address, username, password, domain},
-// function(names, err) end): a server's folder shares for that account.
+// function(list, err) end): a server's folder shares for that account, as
+// {shares = {...}, login_needed = bool}. A server that refuses the account
+// answers login_needed rather than an error, so the screen can ask for one.
 func (r *Instance) libraryListShares(L *lua.LState) int {
 	opts := L.CheckTable(1)
 	cb := L.CheckFunction(2)
@@ -139,10 +148,17 @@ func (r *Instance) libraryListShares(L *lua.LState) int {
 	username, password, domain := optString(opts, "username"), optString(opts, "password"), optString(opts, "domain")
 	r.gamesPlaceCall("library.list_shares", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		names, err := svc.ListShares(ctx, address, username, password, domain)
+		var status *hostclient.HTTPStatusError
+		if errors.As(err, &status) && status.Code == "SHARE_LOGIN_FAILED" {
+			return shareList{Shares: []string{}, LoginNeeded: true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 		if names == nil {
 			names = []string{}
 		}
-		return names, err
+		return shareList{Shares: names}, nil
 	})
 	return 0
 }

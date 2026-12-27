@@ -286,15 +286,16 @@ func TestSettingsFoldersOfferEachSystemACorePlays(t *testing.T) {
 	}
 }
 
+// A system row on the games step's Found screen opens Settings › Games
+// folders on that system's row, and Back returns to the Found screen.
 func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	fh := &fakeFolderHostServer{
 		settings: hostclient.LibrarySettings{
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
+			Libraries:          []hostclient.LibraryRoot{{ID: "spectrum-usb", System: "spectrum", Root: "/media/fat/games/Spectrum"}},
 		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
-		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "spectrum", State: "done", Games: 12}}},
 	}
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
@@ -309,67 +310,22 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	// Controls -> Update -> Start -> Folders.
 	walkSetupToFolders(t, app)
-	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
+	waitFor(t, app, "Continue offered", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Continue")
 	})
-
-	// Move right to "Choose folders" (action = games_folders) and open Settings › Games folders.
-	app.HandleCommand(CmdRight, time.Now())
-	snap := waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
-		return s.Room.Destination.Kind == rooms.KindAction && s.Room.Destination.LauncherAction == "games_folders"
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Found screen", func(s Snapshot) bool {
+		return roomTextHas(s, "FES FOUND 12 GAMES") && s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
 	})
-	_ = snap
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		if !s.Settings.Open || s.Settings.Title != "Games folders" {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
+		return s.Settings.Open && s.Settings.Title == "Games folders" && s.Settings.Index >= 0 &&
+			s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "family-folder:spectrum"
 	})
-
-	// Accept Spectrum suggestion inside Settings › Games folders (without leaving the section).
-	for i := 0; i < 32; i++ {
-		snap = app.Snapshot()
-		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Index < len(snap.Settings.Rows) &&
-			snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
-			break
-		}
-		app.HandleCommand(CmdDown, time.Now())
-	}
-	if s := app.Snapshot(); !s.Settings.Open || s.Settings.Rows[s.Settings.Index].ID != "family-folder:spectrum" {
-		t.Fatalf("could not focus family-folder:spectrum directly: %+v", s.Settings)
-	}
-	app.HandleCommand(CmdSelect, time.Now())
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		if s.Settings.Busy {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "/media/fat/games/Spectrum") {
-				return true
-			}
-		}
-		return false
-	})
-	fh.mu.Lock()
-	savedLibraries := append([]hostclient.LibraryRoot(nil), fh.settings.Libraries...)
-	patchCount := len(fh.patchBodies)
-	fh.mu.Unlock()
-	if patchCount == 0 || len(savedLibraries) != 1 || savedLibraries[0].System != "spectrum" || savedLibraries[0].Root != "/media/fat/games/Spectrum" {
-		t.Fatalf("Settings > Games folders did not save its root: patches=%d libraries=%+v", patchCount, savedLibraries)
-	}
-
-	// Back closes Settings straight back to example.setup-folders and triggers on_resume() showing Set root.
 	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "Returned to Folders with saved root", func(s Snapshot) bool {
-		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+	waitFor(t, app, "back on the Found screen", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "FES FOUND 12 GAMES")
 	})
 }
 
@@ -623,15 +579,13 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	t.Cleanup(app.Stop)
 
 	walkSetupToFolders(t, app)
-	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
+	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})
-
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
-		return s.Room.Destination.LauncherAction == "games_folders"
-	})
-	app.HandleCommand(CmdSelect, time.Now())
+	// The games step's rows open Settings › Games folders (games_folders).
+	app.mu.Lock()
+	app.runLauncherActionLocked("games_folders")
+	app.mu.Unlock()
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if !s.Settings.Open || s.Settings.Title != "Games folders" {
 			return false
@@ -673,13 +627,13 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	if getsWhileBlocked != getsBeforeBack {
 		t.Fatalf("room resumed prematurely while PATCH in flight: gets=%d -> %d", getsBeforeBack, getsWhileBlocked)
 	}
-	if roomTextHas(app.Snapshot(), "/media/fat/games/Spectrum") {
+	if roomTextHas(app.Snapshot(), "Continue") {
 		t.Fatal("setup-folders showed saved root before PATCH finished")
 	}
 
 	close(releasePatch)
 	waitFor(t, app, "setup-folders resumed after PATCH commit", func(s Snapshot) bool {
-		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "Continue")
 	})
 }
 
@@ -812,14 +766,12 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 
 	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})
-
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
-		return s.Room.Destination.LauncherAction == "games_folders"
-	})
-	app.HandleCommand(CmdSelect, time.Now())
+	// The games step's rows open Settings › Games folders (games_folders).
+	app.mu.Lock()
+	app.runLauncherActionLocked("games_folders")
+	app.mu.Unlock()
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
 	})
@@ -1259,14 +1211,12 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 
 	walkSetupToFolders(t, app)
 	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})
-
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
-		return s.Room.Destination.LauncherAction == "games_folders"
-	})
-	app.HandleCommand(CmdSelect, time.Now())
+	// The games step's rows open Settings › Games folders (games_folders).
+	app.mu.Lock()
+	app.runLauncherActionLocked("games_folders")
+	app.mu.Unlock()
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
 	})
@@ -1307,7 +1257,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	close(releaseScan)
 	waitFor(t, app, "setup-folders shows fallback scan results", func(s Snapshot) bool {
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
-			roomTextHas(s, "SCAN RESULTS") && roomTextHas(s, "23 games")
+			roomTextHas(s, "23 games")
 	})
 }
 
@@ -1573,111 +1523,5 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 			}
 		}
 		return specUpdated && rescanFailed
-	})
-}
-
-func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
-	fh := &fakeFolderHostServer{
-		settings: hostclient.LibrarySettings{
-			AttractIdleSeconds: 60,
-			PreferredRegions:   []string{"usa"},
-		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 18},
-			{System: "c64", Label: "USB / C64", Path: "/media/fat/games/C64", GameCount: 9},
-		},
-		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
-	}
-	server := httptest.NewServer(fh.handler())
-	t.Cleanup(server.Close)
-
-	dir := t.TempDir()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRoom(defaultHomeID)
-	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
-	app.SetFirstRun(true)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-
-	walkSetupToFolders(t, app)
-	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 2 folders")
-	})
-
-	// Rows with a suggestion come first, so Up past the top row focuses
-	// Commodore 64 (c64), the first of them.
-	for i := 0; i < 24; i++ {
-		app.HandleCommand(CmdUp, time.Now())
-	}
-	waitFor(t, app, "C64 row focused", func(s Snapshot) bool {
-		return s.Room.Destination.Kind == rooms.KindAction &&
-			s.Room.Destination.LauncherAction == "games_folders" &&
-			s.Room.Destination.System == "c64"
-	})
-
-	app.HandleCommand(CmdSelect, time.Now())
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		if !s.Settings.Open || s.Settings.Title != "Games folders" || s.Settings.Loading {
-			return false
-		}
-		return s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) &&
-			s.Settings.Rows[s.Settings.Index].ID == "family-folder:c64"
-	})
-}
-
-// A Games step row for a system outside the five computer families opens
-// Settings › Games folders on that system's own row.
-func TestSetupFoldersRowSelectFocusesOtherSystemInSettings(t *testing.T) {
-	fh := &fakeFolderHostServer{
-		settings: hostclient.LibrarySettings{AttractIdleSeconds: 60, PreferredRegions: []string{"usa"}},
-		scan:     hostclient.LibraryScanStatus{Generation: 1, Running: false},
-	}
-	server := httptest.NewServer(fh.handler())
-	t.Cleanup(server.Close)
-
-	dir := t.TempDir()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRoom(defaultHomeID)
-	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
-	app.SetFirstRun(true)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-
-	walkSetupToFolders(t, app)
-	waitFor(t, app, "Games step", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
-	})
-
-	computers := map[string]bool{}
-	for _, spec := range familyFolderSpecs {
-		computers[spec.id] = true
-	}
-	for i := 0; i < 24; i++ {
-		app.HandleCommand(CmdUp, time.Now())
-	}
-	system := ""
-	for i := 0; i < 24 && system == ""; i++ {
-		d := waitFor(t, app, "row focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "games_folders" }).Room.Destination
-		if !computers[d.System] {
-			system = d.System
-			break
-		}
-		app.HandleCommand(CmdDown, time.Now())
-	}
-	if system == "" {
-		t.Fatal("the Games step listed no system outside the computer families")
-	}
-
-	app.HandleCommand(CmdSelect, time.Now())
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		if !s.Settings.Open || s.Settings.Title != "Games folders" || s.Settings.Loading {
-			return false
-		}
-		return s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) &&
-			s.Settings.Rows[s.Settings.Index].ID == "family-folder:"+system
 	})
 }
