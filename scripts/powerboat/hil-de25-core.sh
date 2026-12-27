@@ -982,6 +982,25 @@ software_status(){
   local output=$1
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 120 "${SOFTWARE_CLI[@]}" --action status) >"$output" 2>"$D/logs/software-status-poll.log"
 }
+# Active software can differ from the selected bundle during activation or
+# rollback. Require a live, settled selection as well as a matching runtime.
+software_settled(){
+  local expected=$1 receipt=$2
+  software_status "$receipt" &&
+    jq -e --arg id "$expected" '.selected == $id and .active_bundle == $id and .pending == null' "$receipt" >/dev/null
+}
+wait_for_bundle(){
+  local expected=$1 snapshot=$2 receipt=$3 attempt
+  for attempt in $(seq 1 36); do
+    if python3 "$D/snapshot.py" "http://$API" "$KIT" "$snapshot" >/dev/null 2>&1 &&
+      software_settled "$expected" "$receipt" &&
+      jq -e --arg id "$expected" '.host_health.target.software.active_bundle == $id' "$snapshot" >/dev/null; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
 MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
@@ -997,21 +1016,11 @@ if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
     fi
   fi
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
-  for attempt in $(seq 1 36); do
-    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true
-    if software_status "$D/out/software-status-candidate.json" && \
-      [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" = clear ]; then break; fi
-    sleep 5
-  done
-  if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" != clear ]; then
+  if ! wait_for_bundle "$SW_BUNDLE_ID" "$D/out/candidate-active.json" "$D/out/software-status-candidate.json"; then
     fail "exact-head kit-software activation did not settle on the selected bundle"; echo FAIL > "$D/verdict"
-  fi
-  /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log" || fail "could not read running mister-runtime digest"
-  if python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
+  elif ! /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log"; then
+    fail "could not read running mister-runtime digest"; echo FAIL > "$D/verdict"
+  elif python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
     SW_READY=1
   else
     fail "running runtime differs from software manifest"; echo FAIL > "$D/verdict"
@@ -1175,20 +1184,13 @@ curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"t
 sleep 2
 BASE_SW=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["kit_sw"])' "$BASE")
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore") >"$D/out/software-restore.json" 2>"$D/logs/software-restore.log" || fail "recorded baseline software reactivation failed"
-for attempt in $(seq 1 36); do
-  python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" >/dev/null 2>&1 || true
-  if software_status "$D/out/software-status-baseline-restore.json" && \
-    [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = clear ]; then break; fi
-  sleep 5
-done
-if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != clear ]; then
+if ! wait_for_bundle "$BASE_SW" "$D/out/baseline-after.json" "$D/out/software-status-baseline-restore.json"; then
   fail "baseline software activation did not settle on the recorded bundle"
 fi
-python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fail "after snapshot failed"
+# Never let a failed final read reuse an earlier baseline snapshot.
+python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || {
+  fail "after snapshot failed"; : > "$D/out/baseline-after.json"
+}
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
@@ -1539,6 +1541,21 @@ check_restored_menu(){
   done
 }
 
+# de25_restore checks the active bundle. Also confirm that the supervisor
+# has selected it with no pending replacement before releasing this claim.
+verify_restore(){
+  local snapshot=$1 verdict
+  verdict=$(python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" --after "$snapshot") || {
+    printf '%s\n' "$verdict"
+    return 1
+  }
+  if software_settled "$BASE_SW" "$D/out/software-status-baseline-restore.json"; then
+    printf '%s\n' "$verdict"
+    return 0
+  fi
+  jq '.checks.after_activation = false | .passed = false' <<<"$verdict"
+  return 1
+}
 restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
 # One snapshot right after activation can catch the kit still settling (lease
 # held, runtime not idle, bundle not yet active). Re-check only when every
@@ -1551,7 +1568,7 @@ restore_settleable(){
   local failed=$1 check
   [ -n "$failed" ] || return 1
   for check in ${failed//,/ }; do
-    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free|after_activation) ;; *) return 1 ;; esac
   done
 }
 restore_recheck(){
@@ -1570,8 +1587,7 @@ restore_recheck(){
       (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
     fi
     python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
-    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+    if verify_restore "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
       cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
       cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
       mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
@@ -1609,8 +1625,7 @@ PY
 
 # Preserve the claim and the evidence if either restore check fails.
 VERIFIED=0
-if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-  --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
+if verify_restore "$D/out/baseline-after.json" >"$D/out/restore-verification.json"; then
   VERIFIED=1
 else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"

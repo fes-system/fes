@@ -62,7 +62,7 @@ class De25KitSoftwareTests(unittest.TestCase):
         self.assertIn("--action activate --candidate \"$BASE_SW\"", runner)
         self.assertIn("software-status-candidate.json", runner)
         self.assertIn("software-status-baseline-restore.json", runner)
-        self.assertGreaterEqual(runner.count(".pending == null"), 2)
+        self.assertIn(".selected == $id and .active_bundle == $id and .pending == null", runner)
         self.assertIn('"$Q/hil-de25-core.sh" D25', promoter)
         self.assertIn('de25-promotion-${HEAD:0:8}.heartbeat', promoter)
         self.assertIn('MAIN_HEAD=$(git -C "$REPO" rev-parse FETCH_HEAD)', promoter)

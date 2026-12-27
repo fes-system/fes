@@ -533,6 +533,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'HEAD=0123456789abcdef',
                     'PASS=1',
                     'RESTORE=0',
+                    'BASE_SW=bundle',
+                    'software_settled() { :; }',
                     'PKGS=(/tmp/test.fcore)',
                     'PKG_SHAS=(deadbeef)',
                     'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
@@ -1260,6 +1262,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                 'HEAD=0123456789abcdef',
                 'PASS=1',
                 'RESTORE=0',
+                'BASE_SW=bundle',
+                'software_settled() { :; }',
                 'PKGS=(/tmp/test.fcore)',
                 'PKG_SHAS=(deadbeef)',
                 'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
@@ -1423,6 +1427,7 @@ class De25RestoreRecheckTests(unittest.TestCase):
                 f'MENU_SCRIPTS={ROOT / "scripts"}', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
                 "KIT=D25", "KIT_ID=de25-j8g", "SERIAL=TRWU8J8G",
                 "BASE_SW=bundle", "SOFTWARE_CLI=(true)", "PASS=1", "RESTORE=0", "CLAIMED=1",
+                'software_settled() { :; }',
                 "PKGS=(/tmp/test.fcore)", "PKG_SHAS=(deadbeef)",
                 'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
                 'curl() { echo curl >> "$D/logs/calls.log"; }',
@@ -1455,6 +1460,54 @@ class De25RestoreRecheckTests(unittest.TestCase):
         start = source.index(PRECHECK_MARKER)
         last = source.index("if ! before_check; then", start)
         return source[start:source.index("\nfi\n", last) + 4]
+
+    def test_restore_cannot_release_an_unconfirmed_selection(self) -> None:
+        # Even with an active baseline, a clean snapshot and a ready MENU,
+        # the supervisor could still have a replacement pending.
+        segment = 'software_settled() { return 1; }\n' + self.epilogue()
+        result, ledger, _, verdict = self.run_segment(segment, kit_state(), [kit_state()])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("RESTORE_INCOMPLETE", ledger)
+        self.assertIn("after_activation", ledger)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_digest_alone_cannot_authorize_candidate_smoke(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("SW_READY=0")
+        end = source.index("# MENU is a volatile development-core", start)
+        # No kit or host operations. Exercise the real decision with one
+        # poll and matching host health and runtime digest throughout.
+        segment = source[start:end].replace("/home/deano/lander-hilq/kits/kssh", "runtime_sha")
+        self.assertNotIn("/home/deano/", segment)
+        fixtures = r"""
+set -euo pipefail
+D=$PWD FES_SOURCE=$PWD SW_BUNDLE_ID=candidate SW_RUNTIME_SHA=matching
+SOFTWARE_CLI=(software) SW_BUNDLE=stub KIT=mock API=unused PR=1
+mkdir -p out logs sources/FogCast
+fail(){ echo "$*" >&2; }
+seq(){ echo 1; }
+sleep(){ :; }
+timeout(){ shift; "$@"; }
+runtime_sha(){ echo matching; }
+software(){ if [ "$2" = status ]; then echo "$STATE"; fi; }
+python3(){
+  case "$1" in
+    */snapshot.py) echo '{"host_health":{"target":{"software":{"active_bundle":"candidate"}}}}' >"$4";;
+    */de25_kit_software.py) test "$(cat "$D/out/runtime-active.sha256")" = matching;;
+    *) return 1;;
+  esac
+}
+"""
+        for selected, active, pending, want in (
+            ("candidate", "candidate", None, "1"), ("other", "candidate", None, "0"),
+            ("candidate", "other", None, "0"), ("candidate", "candidate", {"phase": "applying"}, "0"),
+        ):
+            with self.subTest(selected=selected, active=active, pending=pending), tempfile.TemporaryDirectory() as d:
+                state = {"selected": selected, "pending": pending, "active_bundle": active}
+                result = subprocess.run(["bash", "-c", fixtures + segment + '\necho "$SW_READY"'],
+                                        env=dict(os.environ, STATE=json.dumps(state)), cwd=d,
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), want, result.stderr)
 
     def test_settling_lease_is_rechecked_and_released(self) -> None:
         # The SA2 and ZX81 runs: the first snapshot still saw a held lease.
