@@ -4,6 +4,7 @@ This file moves with the family. fes's tests check the registry, recipe and
 P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the Atari ST is checked here, in fes's tree or in an assembled family tree.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -82,6 +83,17 @@ class AtariStFamilyTest(unittest.TestCase):
             os.environ.pop("FES_TOOLCHAIN_CUDA_ARCHITECTURES", None)
             self.assertEqual(build_fes_atari_st_oss.gpu_choice("CUDA"),
                              ("cuda", "unused", fes_build_common.FES_CUDA_TOOLCHAIN_CONFIGURATION))
+
+    def test_simulations_fetch_the_emutos_that_fes_bundles(self):
+        from scripts import fetch_atari_st_emutos as sim
+        spec = importlib.util.spec_from_file_location("fes_bundled_firmware", FES / "scripts/bundled_firmware.py")
+        bundled = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bundled)
+        emutos = next(entry for entry in bundled.FIRMWARE if entry["core_id"] == "fes.atari-st")
+        archive = bundled.ARCHIVES["emutos-192k"]
+        self.assertEqual((archive["url"], archive["sha256"]), (sim.URL, sim.ARCHIVE_SHA256))
+        self.assertEqual(emutos["sha256"], sim.ROM_SHA256)
+        self.assertIn(sim.SOURCE_COMMIT, emutos["notice"])
 
     def test_source_closure_lives_beside_the_family(self):
         own = json.loads((ROOT / "cores/fes-atari-st/source_closures.json").read_text())

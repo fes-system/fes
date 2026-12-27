@@ -242,14 +242,6 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertIn(sf['archive'], fw.ARCHIVES)
         self.assertTrue((ROOT / sf['licence_path']).is_file())
 
-    def test_emutos_pins_match_the_simulation_fetch_script(self):
-        sim = load(ROOT / 'sources/misteross/scripts/fetch_atari_st_emutos.py', 'fetch_atari_st_emutos')
-        emutos = next(e for e in fw.FIRMWARE if e['core_id'] == 'fes.atari-st')
-        self.assertEqual(fw.ARCHIVES['emutos-192k']['url'], sim.URL)
-        self.assertEqual(fw.ARCHIVES['emutos-192k']['sha256'], sim.ARCHIVE_SHA256)
-        self.assertEqual(emutos['sha256'], sim.ROM_SHA256)
-        self.assertIn(sim.SOURCE_COMMIT, emutos['notice'])
-
 
 
 class CatalogOpenROMTests(unittest.TestCase):
