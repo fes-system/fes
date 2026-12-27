@@ -26,9 +26,16 @@ Start the lab on a writable disk and press **4**. At the notebook, press
 **4** and press **R**, then **1**. Each page holds eight lines of up to
 32 characters. To keep a revision, write it to an unused slot from 1 to 8.
 
+Press **DEL** to erase the last character while editing a line. If you see
+`FILE EXISTS`, your edits are still on screen. Press **W** again and pick
+another slot. **X** cancels the slot choice. **C** clears the page on
+screen and **Q** returns to BASIC. When asked to drop unsaved edits,
+press **N** to keep editing. Previously saved pages stay on disk.
+
 For a disk that opens directly in the notebook, choose **Your disks**
 and **New Field Notes 64 notebook** on a channel with the starter disk.
-Each personal copy has its own pages.
+Each personal copy has its own pages. Stop normally and reopen the same
+disk on the same kit to pick up where you left off.
 
 ## Try changing a program
 

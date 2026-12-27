@@ -317,6 +317,48 @@ class OpenC64SystemTests(unittest.TestCase):
                 self.assertTrue(any('FILE EXISTS' in row for row in notebook(written, 'W1Q')))
                 self.assertEqual(self.saved_disk, written)
 
+    def test_field_notes_preserves_a_full_page_and_handles_read_errors(self):
+        listing = Path(__file__).resolve().parents[1] / 'firmware/c64/examples/NOTES.bas'
+        blank = c64_basic_media.disk([listing], 'FIELD NOTES 64')
+        lines = ['0123456789ABCDEF' * 2, '  A:B, C? YES!', 'FES 64', 'OPEN THAT FIELD',
+                 'W AND R', '8 7 6 5 4 3 2 1', 'END.', 'LAST LINE']
+        # A full line must ignore additional keystrokes, including the three 9s.
+        keys = ''.join(f"{i}{line}{'999' if i == 1 else ''}\n" for i, line in enumerate(lines, 1))
+        for model in ('pal', 'ntsc'):
+            with self.subTest(model=model):
+                def notebook(image, controls, writable=True):
+                    return self.boot('LOAD"NOTES",8', 'RUN', controls, disk=image, writable=writable,
+                                     model=model, cycles=90_000_000)[1]
+
+                # Decline clear, read and quit, then cancel one write and save to slot 5.
+                self.assertIn('SAVED FES NOTE 5.', notebook(blank, keys + 'CNRNQNWXW5Q'))
+                saved = self.saved_disk
+                entry = offset(18, 1) + 32
+                self.assertEqual(saved[entry+2], 0x81)
+                self.assertEqual(saved[entry+5:entry+21].rstrip(b'\xa0'), b'FES NOTE 5')
+                first = offset(*saved[entry+3:entry+5])
+                last = offset(*saved[first:first+2])
+                self.assertEqual(saved[last], 0)
+                data = saved[first+2:first+256] + saved[last+2:last+1+saved[last+1]]
+                self.assertEqual(data, b'FESNOTE1\r' + b''.join(
+                    b'"' + line.encode().ljust(32) + b'"\r' for line in lines))
+
+                for controls, writable, message in (('R5R1Q', True, 'FILE NOT FOUND'),
+                                                     ('R5W2Q', False, 'WRITE PROTECT')):
+                    rows = notebook(saved, controls, writable)
+                    self.assertTrue(any(message in row for row in rows), rows)
+                    for line in lines:
+                        self.assertTrue(any(line in row for row in rows), rows)
+                    self.assertEqual(self.saved_disk, saved)
+
+                # A nonprinting byte on the last line must not expose a partial page.
+                bad = bytearray(saved)
+                bad[last+5] = 128
+                rows = notebook(bad, 'R5Q')
+                self.assertIn('DISK  NOT A NOTE', rows)
+                self.assertNotIn(lines[0], ' '.join(rows))
+                self.assertEqual(self.saved_disk, bad)
+
     def test_cassette_record_and_reopen(self):
         for model in ('pal', 'ntsc'):
             with self.subTest(model=model):
