@@ -330,14 +330,14 @@ static void paired_writes(Rig &r) {
     constexpr u32 ldm = 0xe8bd4100;     // LDMIA sp!,{r8,lr}
     constexpr u32 a = 0x80000003, b = 0x00010005;
     constexpr u64 product = u64(a)*b;
-    enum Next { Consume, Multiply, Irq, StalledIrq, Fiq, StalledFiq, Reset };
+    enum Next { Consume, Multiply, Store, Irq, StalledIrq, Fiq, StalledFiq, Reset };
     for (u32 op : {umull,smlaltt,ldm}) {
         if (op == smlaltt && !v5) continue;
         // SMLALTT adds -32768 to 7:1, borrowing from the high half.
         const u32 r8 = op == ldm ? 0x11223344 : op == umull ? u32(product) : 0xffff8001;
         const u32 lr = op == ldm ? 0x55667788 : op == umull ? u32(product >> 32) : 6;
         const u32 sp = op == ldm ? 0x208 : 0x200;
-        for (Next next : {Consume,Multiply,Irq,StalledIrq,Fiq,StalledFiq,Reset}) {
+        for (Next next : {Consume,Multiply,Store,Irq,StalledIrq,Fiq,StalledFiq,Reset}) {
             r.reset();
             r.step(0xe321f01f); // SYS with interrupts enabled
             r.set(1,a);
@@ -380,6 +380,14 @@ static void paired_writes(Rig &r) {
                 r.tick(false,true,0xffffffff); // hold EXEC with poisoned data
                 r.tick(true,false,0);
                 expect("forwarded multiply operands",r.get(5),src * src);
+            } else if (next == Store) {
+                // STR sp,[r0] or STR r8,[r0] reads the deferred value on Rd.
+                r.issue(op == ldm ? 0xe580d000 : 0xe5808000,false);
+                r.tick(true,false,0);
+                expect("forwarded store",r.cpu.wstrb,15);
+                expect("forwarded store value",r.cpu.wdata,op == ldm ? sp : r8);
+                r.wait_bus(false,true);
+                r.tick(true,true,0);
             } else {
                 const bool fiq = next == Fiq || next == StalledFiq;
                 r.cpu.fiq = fiq;

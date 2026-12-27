@@ -33,17 +33,21 @@ timings of a particular ARM chip.
 
 ## Register file
 
-The 30 physical registers use a single write port and four asynchronous
-read ports. Rd, the current block store register and the Thumb branch link
-register share a read port. Each reset clears a validity mask, so unwritten
-registers read as zero even when the memory retains data from a previous run.
+The 30 physical registers use a single write port and four clocked read
+ports. FETCH selects the banked slots for Rm, Rs, Rn and Rd alongside
+Thumb expansion. Thumb long branches use the Rd port to read LR. A block
+store uses that port in EXEC for its first word and on each accepted beat
+for the next word. A stalled store keeps its data. Each reset clears a
+validity mask, so unwritten registers read as zero even when memory
+retains data from a previous run.
 
 A long multiply writes its high half in EXEC. The low half commits on the
 next enabled FETCH edge. A block transfer with writeback similarly commits
-the base on FETCH after the last beat. An accepted instruction latches
-its expanded opcode, Rm and Rs on FETCH. A simultaneous pending write
-for either operand supplies its new value by banked register index.
-Rn and Rd read the register file in EXEC.
+the base on FETCH after the last beat. When an operand reads the same
+slot, the pending value supplies it in EXEC. The RAM output on that
+collision is unused. Block stores never write the register file while
+selecting their data.
+
 On a fetch wait the pending result commits once. If an interrupt discards
 that fetch, the result still commits and the exception link register takes
 the next FETCH edge. Pausing preserves the pending result and reset cancels
