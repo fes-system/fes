@@ -8,6 +8,11 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
+The [DE25 Model 3 loader](docs/support-matrix.md#de25-sega-model-3-fesfabricde25-model3-loader-10--11)
+initializes the 128 KiB Backup RAM on every launch. With no RAM save it
+starts from zero before applying image data. A saved RAM image takes
+precedence over image data. The 93C46 EEPROM has its own save file.
+
 The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCast/docs/core-package-library.md#dreamcast-gdi)
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
