@@ -3327,6 +3327,226 @@
         }
       ]
     },
+    "mister.jtcps1": {
+      "no_media_video": "CPS-1 stays in reset until the game MRA supplies the program ROM",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Final%20Fight",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a",
+            "a"
+          ],
+          "settle": 3
+        },
+        {
+          "name": "confirm",
+          "pad": [
+            "a",
+            "b",
+            "a",
+            "a"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.jtcps2": {
+      "no_media_video": "CPS-2 stays in reset until the game MRA supplies the program ROM",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Progear",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a",
+            "a"
+          ],
+          "settle": 3
+        },
+        {
+          "name": "confirm",
+          "pad": [
+            "a",
+            "b",
+            "a",
+            "a"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.pacman": {
       "no_media_video": "the Pac-Man board with no game shows a black screen; the launcher offers it only with a game",
       "steps": [
