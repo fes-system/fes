@@ -171,7 +171,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `lint` | Verilator with all warnings |
 | `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
-| `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
+| `program` | 74 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | Instructions and addressing modes against the clock counts of the manuals: 187 on the 68EC020, 449 on the 68EC030 |
 | `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 
