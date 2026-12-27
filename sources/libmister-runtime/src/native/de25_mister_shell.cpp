@@ -7,6 +7,7 @@
 #include "native/mister_arcade.hpp"
 #include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
 #include <bitset>
@@ -1791,6 +1792,43 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	if (error.ok()) error = Status(false, deadline);
 	if (error.ok() && save)
 		nvram_.reset(new ArcadeNvram{load.nvram_index, load.nvram_size, *save, shell_.NowMs()});
+	return error;
+}
+
+Error De25MisterShellCoreDriver::Load32XCartridge(const std::vector<std::uint8_t>& bytes,
+	const std::string& base_media_id, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!wide_ || shell_.minor() < 6 || !CaseEqual(MisterCoreName(config_), "MegaCD"))
+		return {ErrorCode::unsupported_interface, "32X needs a wide MegaCD core with file bursts", "request"};
+	if (file_sent_ || bytes.size() > kSega32XStreamBytes)
+		return {ErrorCode::invalid_request, "invalid 32X cartridge launch", "request"};
+	MisterBootLoad boot;
+	Error error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	if (boot.roms.size() != 3 || boot.roms[0].index != 6 || boot.roms[0].size != 2048 ||
+		boot.roms[1].index != 6 || boot.roms[1].size != 1024 ||
+		boot.roms[2].index != 6 || boot.roms[2].size != 256)
+		return {ErrorCode::invalid_request, "32X requires master, slave and vector ROMs", "request"};
+	const auto* game = bytes.data() + boot.file_offset;
+	const std::size_t size = bytes.size() - boot.file_offset;
+	if (size < 1024 || size > kSega32XCartBytes || size % 2 || std::memcmp(game + 0x100, "SEGA 32X", 8))
+		return {ErrorCode::invalid_request, "invalid 32X cartridge image", "request"};
+	Sha256 hash;
+	hash.Update(game, size);
+	if (Sha256Hex(hash.Final()) != base_media_id)
+		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+
+	// The cartridge selects ROM mode and clears the previous expansion.
+	// The adapter then accepts all three boot ROMs as one transfer in reset.
+	file_sent_ = true;
+	error = Status(true, deadline);
+	if (error.ok()) error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = SendFile(0x40, game, size, deadline);
+	if (error.ok()) error = SendFile(6, bytes.data() + boot.roms.front().offset, kSega32XBootBytes, deadline);
+	if (error.ok()) error = shell_.SetRun(true, deadline);
+	if (error.ok()) error = Status(false, deadline);
 	return error;
 }
 

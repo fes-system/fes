@@ -549,6 +549,16 @@ stream limit. The digest of the original `FESMCD1` stream still selects
 the 8 KiB save. Leaving the setting unset sends only the disc, as do
 DE10 and packages without the slot.
 
+The `32x` library can use a DE25 `mister.megacd` package that also
+declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+This setting only applies to `.32x`. Raw, big-endian cartridges must
+have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
+sends the three ROMs in one `FESBOOT1` prefix followed by the linear
+cartridge. The game digest covers only the cartridge bytes. The kit
+must accept media extensions so the runtime can select the cartridge
+bus. This mode needs no CD BIOS and has no cartridge saves.
+
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
