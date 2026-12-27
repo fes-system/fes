@@ -38,8 +38,11 @@ const (
 	maxCPS2StreamBytes = 64 << 20
 )
 
-// IsArcadeGame identifies the files an arcade library lists.
-func IsArcadeGame(name string) bool { return strings.EqualFold(path.Ext(name), ".mra") }
+// IsArcadeGame identifies the files an arcade library lists: MRAs, and the
+// MAME zips that a built-in MRA reads.
+func IsArcadeGame(name string) bool {
+	return strings.EqualFold(path.Ext(name), ".mra") || builtinArcade(name) != nil
+}
 
 var arcadeCoreName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,80}$`)
 
@@ -82,11 +85,18 @@ func ArcadeCoreID(libraryRoot, mraPath string) (string, error) {
 	}
 }
 
-var mraComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+var (
+	mraComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	mraZIPs    = regexp.MustCompile(`(?i)\szip\s*=\s*"([^"]+)"`)
+)
 
 // openMRA reads an MRA as leniently as Main_MiSTer's parser: comments may
-// hold "--", and a stray Latin-1 byte does not spoil the file.
+// hold "--", and a stray Latin-1 byte does not spoil the file. For a MAME zip
+// it reads the built-in MRA.
 func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
+	if game := builtinArcade(mraPath); game != nil {
+		return decodeMRA(game.mra), nil
+	}
 	file, err := root.Open(mraPath)
 	if err != nil {
 		return nil, err
@@ -103,12 +113,16 @@ func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeMRA(data), nil
+}
+
+func decodeMRA(data []byte) *xml.Decoder {
 	data = mraComment.ReplaceAll(bytes.ToValidUTF8(data, []byte("?")), nil)
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	decoder.Strict = false
 	decoder.Entity = xml.HTMLEntity
 	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
-	return decoder, nil
+	return decoder
 }
 
 // OpenArcade assembles an MRA's downloads into one FESMRA1 stream for the
@@ -138,6 +152,7 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	}
 	zips := newArcadeZips(root, path.Dir(mraPath))
 	defer zips.Close()
+	zips.exactCRC = builtinArcade(mraPath) != nil
 	build := arcadeBuild{ctx: ctx, zips: zips, maxBytes: int(protocol.MaxMediaStreamBytes)}
 	switch coreID {
 	case "mister.jtcps2":
@@ -680,6 +695,10 @@ type arcadeZips struct {
 	folders   []string
 	opened    map[string]*arcadeZip
 	preferCRC bool
+	// exactCRC refuses a ROM that only matches by name. Built-in MRAs use it:
+	// the person gave a zip alone, so a wrong MAME version must be named
+	// instead of starting a broken game.
+	exactCRC bool
 }
 
 type arcadeZip struct {
@@ -759,13 +778,16 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, 
 		}
 		present = append(present, path.Base(name))
 		if member := arcadeMember(reader, part); member != nil {
-			if !z.preferCRC || part.crc == 0 || member.CRC32 == part.crc {
+			if !z.preferCRC && !z.exactCRC || part.crc == 0 || member.CRC32 == part.crc {
 				return readArcadeMember(ctx, member, part, limit)
 			}
 			if fallback == nil {
 				fallback = member
 			}
 		}
+	}
+	if fallback != nil && z.exactCRC {
+		return nil, fmt.Errorf("%s in %s is from a different MAME version", part.name, strings.Join(present, " or "))
 	}
 	if fallback != nil {
 		return readArcadeMember(ctx, fallback, part, limit)

@@ -279,6 +279,12 @@ run `python3 sources/misteross/scripts/mister_port.py validate-shared --tree <fo
 Use a revision of the reusable workflow with shared-project support for both
 the caller's `uses` and `fes_ref`.
 
+### Arcade games without an MRA file
+
+An arcade port copies the `.mra` files of its games to
+`sources/FogCast/catalog/arcademra/` in the PR that pins it. A player can then
+add just the MAME zip ([how it works](../sources/FogCast/catalog/arcademra/README.md)).
+
 ### Launch
 
 Install the published `.fcore` from the catalog (Tenfoot catalog, or

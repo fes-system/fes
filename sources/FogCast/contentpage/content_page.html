@@ -316,17 +316,19 @@ async function uploadChosen() {
   if (!files.length) { say("Choose one or more files first.", true); return; }
   setBusy(true);
   let done = 0;
+  const notes = [];
   try {
     for (const file of files) {
       const query = new URLSearchParams({ system: $("system").value, name: file.name });
       if ($("replace").checked) query.set("replace", "1");
-      await upload(file, query.toString());
+      const result = await upload(file, query.toString());
+      if (result && result.note) notes.push(result.note);
       done++;
     }
-    say(done + (done === 1 ? " file" : " files") + " added. Your FES is scanning them in.");
+    say(done + (done === 1 ? " file" : " files") + " added. Your FES is scanning them in." + (notes.length ? " " + notes.join(" ") : ""));
     $("files").value = "";
   } catch (err) {
-    say((done ? done + " added, then: " : "") + err.message, true);
+    say((done ? done + " added, then: " : "") + err.message + (notes.length ? " " + notes.join(" ") : ""), true);
   } finally {
     setBusy(false);
     refresh();

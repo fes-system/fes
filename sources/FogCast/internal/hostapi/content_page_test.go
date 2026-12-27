@@ -604,3 +604,18 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 		t.Fatalf("updated = %+v, want 1 library and updated revision != %q", updated, currentRev)
 	}
 }
+
+func TestContentPageSaysWhenAnArcadeZipIsNoGame(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	client.login(contentPIN(t, page))
+	for name, noted := range map[string]bool{"arkanoid.zip": false, "Game.mra": false, "dkong.zip": true} {
+		response := client.do(http.MethodPut, "/api/upload?system=arcade&name="+name, []byte("rom"), true)
+		var result struct{ Note string }
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&result) != nil {
+			t.Fatalf("upload %s = %d", name, response.StatusCode)
+		}
+		if noted != strings.Contains(result.Note, name) {
+			t.Errorf("%s: note %q", name, result.Note)
+		}
+	}
+}
