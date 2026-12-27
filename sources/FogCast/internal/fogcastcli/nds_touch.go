@@ -54,13 +54,8 @@ func ndsTouchPath(args []string) ([]image.Point, bool) {
 	return path, true
 }
 
-// Only fixed messages cross the CLI boundary. Pairing data and HTTP errors
-// must stay private.
-type ndsTouchError commandError
-
-func (e *ndsTouchError) Error() string { return e.Message }
 func ndsTouchFailure(code protocol.ErrorCode, message string) error {
-	return &ndsTouchError{Code: code, Message: message, Phase: "nds-touch"}
+	return &ndsCommandError{Code: code, Message: message, Phase: "nds-touch"}
 }
 
 func ndsRequest(ctx context.Context, cfg launcherconfig.Config, method, path string, body io.Reader) (*http.Response, error) {

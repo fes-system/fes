@@ -614,6 +614,8 @@ stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
+The CLI rejects an invalid digest or unsupported capacity locally with
+`BAD_REQUEST` in the `nds-launch` phase. Its error omits the input values.
 The existing `POST /api/v1/session/launch` accepts this selection in
 `nds` as `package_id`, `card_sha256` and `save_bytes`. The session
 coordinator forwards the game, selection and target to
