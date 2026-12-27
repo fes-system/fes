@@ -21,8 +21,6 @@ import scripts.sim_fes_cdi as cdi  # noqa: E402
 import scripts.sim_fes_sdram as sdram  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts"))
 import verilator_config  # noqa: E402
-sys.path.insert(0, str(BOARD / "machine"))
-import transport as computer_transport  # noqa: E402
 import importlib.util  # noqa: E402
 _spec = importlib.util.spec_from_file_location("pc386_derive", BOARD / "pc386/derive.py")
 pc386_derive = importlib.util.module_from_spec(_spec)
@@ -37,11 +35,9 @@ def sources(output):
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
         (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes())
-    transport = output / "fes_de25_computer_transport.v"
     guard = output / "fes_hps_ddr_guard.v"
     guard.write_bytes(pc386_derive.retarget_window_guard((COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes())[0])
-    transport.write_bytes(computer_transport.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
-    return [HERE / "cdi_standard_bench.sv", HERE / "fes_de25_cdi_standard.v", transport,
+    return [HERE / "cdi_standard_bench.sv", HERE / "fes_de25_cdi_standard.v", SHARED / "fes_de25_computer_transport.v",
             SHARED / "fes_cdi_core.sv", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
@@ -58,7 +54,7 @@ def sources(output):
 
 
 def includes(output):
-    return [output, COMMON / "generated", COMMON / "rtl", SHARED / "generated", BOARD / "zx81-hps",
+    return [output, COMMON / "generated", COMMON / "rtl", SHARED, SHARED / "generated",
             BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386"]
 
 

@@ -37,6 +37,7 @@ func (a *App) refreshKitSoftwareLocked(refresh bool) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.kitSoftwareLoading = false
+		defer a.finishCheckLocked(checkingKitSoftware, "FES software", a.settingsKitSoftwareValueLocked, err)
 		if err != nil {
 			a.kitSoftwareErr = err.Error()
 			return
@@ -53,7 +54,7 @@ func (a *App) installKitSoftwareLocked() {
 	}
 	if !a.kitSoftwareHaveView || a.kitSoftwareView.State != "available" {
 		a.refreshKitSoftwareLocked(true)
-		a.settingsStatus = "Checking FES software..."
+		a.settingsStatus = checkingKitSoftware
 		a.status = a.settingsStatus
 		return
 	}

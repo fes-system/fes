@@ -178,6 +178,10 @@ func (a *App) openSetupStepLocked(i int) bool {
 		// no catalog is set (a second ask while one runs is dropped).
 		a.refreshKitSoftwareLocked(true)
 	}
+	if setupSteps[i].id == "folders" {
+		// The step names the games web page and its PIN.
+		a.refreshSettingsStorageLocked()
+	}
 	a.publishSetupStatusLocked(a.clockNowLocked())
 	a.openRoomLocked(setupSteps[i].room)
 	return a.room != nil
@@ -330,7 +334,7 @@ func (a *App) runSetupActionLocked(id string) {
 	case "setup_channel":
 		if open && setupSteps[i].id == "update" {
 			a.setup.updateNoted = false
-			a.setUpdateChannelLocked(setupNextChannel(a.updateChannel))
+			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
 			a.publishSetupStatusLocked(a.clockNowLocked())
 		}
 	case "setup_guided", "setup_manual":
@@ -341,15 +345,6 @@ func (a *App) runSetupActionLocked(id string) {
 		a.persistSetupLocked()
 		a.setupMoveLocked(i, 1)
 	}
-}
-
-// setupNextChannel is the Update step's channel choice: Stable or Nightly.
-// Experimental is for test kits and stays in Settings.
-func setupNextChannel(channel string) string {
-	if normalizeUpdateChannel(channel) == "stable" {
-		return "nightly"
-	}
-	return "stable"
 }
 
 // firstUnfinishedStepLocked is where Finish setup resumes: the first

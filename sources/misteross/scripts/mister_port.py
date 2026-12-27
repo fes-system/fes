@@ -28,6 +28,7 @@ SHELL_INTERFACE = "fes.mister-shell"
 
 CORE_ID = re.compile(r"^mister\.[a-z0-9][a-z0-9-]{0,62}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+REWRITTEN = re.compile(r"FES-Upstream-Commit: ([0-9a-f]{40})")
 FORK_REPO = re.compile(r"^https://github\.com/fes-system/([A-Za-z0-9_.-]{1,100})$")
 UPSTREAM_REPO = re.compile(r"^https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$")
 IDENT = re.compile(r"^[a-z][a-z0-9_.-]{0,95}$")
@@ -124,12 +125,17 @@ def upstream_commit(bare, commit, mirror_branch):
     """The newest upstream commit merged into the pinned commit.
 
     The mirror branch is a pure copy of upstream, so the merge base of the pin
-    and the mirror is the upstream commit the port last merged.
+    and the mirror is the upstream commit the port last merged. A mirror whose
+    history had to lose files FES may not publish has commit ids of its own:
+    each of its commits ends with the upstream id it was made from.
     """
     try:
-        return _git("merge-base", commit, f"refs/fork/{mirror_branch}", cwd=bare)
+        base = _git("merge-base", commit, f"refs/fork/{mirror_branch}", cwd=bare)
     except subprocess.CalledProcessError as error:
         raise PortError(f"pin shares no history with the {mirror_branch} mirror") from error
+    last = _git("log", "-1", "--format=%B", base, cwd=bare).splitlines()[-1:]
+    rewritten = REWRITTEN.fullmatch(last[0]) if last else None
+    return rewritten[1] if rewritten else base
 
 
 def export(bare, commit, destination):

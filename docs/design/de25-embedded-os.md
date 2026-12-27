@@ -11,10 +11,9 @@ Linux is [de25-dualboot.md](../de25-dualboot.md). Day-to-day build,
 boot, UART and HDMI System Shell, kit lease, catalog, content cache and
 USB-fault behaviour are in [FesOS on DE25-Nano](../fesos-guide.md).
 
-Building native Go, the CPU entry, BL31, SPL/U-Boot or flash images still
-requires the build interlock `FES_EXPERIMENTAL_DE25_EMBEDDED=1`
-(`platform/embedded/experiment.py`). Host `go test` runs need no opt-in and
-touch no hardware.
+Native Go, CPU entry, BL31, SPL/U-Boot, and image builds run directly with no
+experimental environment opt-in (the ADR 0004 exit gate is live on Powerboat).
+Host `go test` runs touch no hardware.
 
 The October 2026 feasibility study that preceded this stack is retained as
 history in the [29 October 2026 validation record](../validation/2026-10-29-de25-embedded-os/README.md)

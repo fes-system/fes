@@ -202,6 +202,57 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         )
         return summary + 'Status:' + '\nStatus:'.join((cdc_50001, cdc_50002, cdc_50008, cdc_50102))
 
+    def _ds_profile(self):
+        from boards.de25nano.scanout import nds_bank, vendor_reference
+        path = self.root.parent / 'build-inputs.json'
+        record = json.loads(path.read_bytes())
+        record.update(recipe=vendor_reference.NDS_RECIPE)
+        record['parameters'].update(
+            core_id='fes.nds', model='nds', programming_profile='de25-linux-computer-v1',
+            standard_core=True, minimal_scanout=True, expansion_socket=False,
+            hps_initialization='HPS FIRST', hdmi_output_policy=vendor_reference.POLICY,
+            machine_clock_hz=100000000, system_clock_hz=100000000, audio_clock_requested_hz=12288000,
+            audio_clock_reference_policy=vendor_reference.NDS_AUDIO_POLICY)
+        record['source_inputs']['boards/de25nano/dreamcast/audio.py'] = _sha(
+            self.scanout_dir.parent / 'dreamcast/audio.py')
+        path.write_text(json.dumps(record))
+        bank = dict(policy=nds_bank.POLICY, calibration_row=nds_bank.CDC_ROW)
+        stereo = dict(policy=vendor_reference.NDS_AUDIO_POLICY)
+        return dict(bank=bank, stereo=stereo)
+
+    def test_ds_combines_exact_bank_pcm_and_scanout_crossings(self):
+        from boards.de25nano.scanout import audio_reference
+        m = min_scanout_findings
+        args = self._ds_profile()
+        sdc = self.mailbox / 'nds-clocks.sdc'
+        sdc.write_text('set fes_de25_min_scanout_base {' + m.STANDARD_BASE[:-1] + '}\n'
+                       'source [file join [file dirname [info script]] clocks.sdc]\n')
+        report = self._single_path_crop_drc(m.STANDARD_BASE)
+        for header, extra in ((m.CDC_50002_HEADER, m.NDS_CAL), (m.CDC_50102_HEADER, m.NDS_PCM)):
+            anchor = '; ' + ' ; '.join(header) + ' ;\n'
+            i = report.rindex(anchor) + len(anchor)
+            report = report[:i] + '; ' + ' ; '.join(extra) + ' ;\n' + report[i:]
+        report = report.replace('High ; 1 ;', 'High ; 2 ;').replace('Low ; 3 ;', 'Low ; 4 ;')
+        report = report.replace('violations:\t1\n; CDC-50002', 'violations:\t2\n; CDC-50002')
+        report = report.replace('violations:\t3\n; CDC-50102', 'violations:\t4\n; CDC-50102')
+        with mock.patch.object(audio_reference, 'NDS_SDC', _sha(sdc)):
+            result = m.findings(self.root, report, **args)
+            self.assertEqual({r['id']: r['violations'] for r in result},
+                             {'CDC-50001': 2, 'CDC-50002': 2, 'CDC-50008': 2, 'CDC-50102': 4})
+            for key in args:
+                for evidence in (None, {}, dict(policy='other')):
+                    with self.subTest(key=key, evidence=evidence), self.assertRaises(producer.BuildError):
+                        m.findings(self.root, report, **dict(args, **{key: evidence}))
+            for extra in (m.NDS_CAL, m.NDS_PCM):
+                original = '; ' + ' ; '.join(extra) + ' ;\n'
+                for invalid in ('', original * 2, *(original.replace(c, 'other') for c in extra[:-1]),
+                                original.replace(' ;  ;', ' ; Yes ;')):
+                    with self.subTest(invalid=invalid), self.assertRaises(producer.BuildError):
+                        m.findings(self.root, report.replace(original, invalid), **args)
+            sdc.write_text(sdc.read_text() + '# altered\n')
+            with self.assertRaises(producer.BuildError):
+                m.findings(self.root, report, **args)
+
     def test_admits_crop_crossing_under_cdc_50002_when_fit_leaves_one_path(self):
         drc = self._single_path_crop_drc()
         entries = min_scanout_findings.findings(self.root, drc)

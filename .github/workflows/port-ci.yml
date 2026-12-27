@@ -13,7 +13,7 @@ on:
       fes_ref:
         description: fes-system/fes ref whose port tools run; keep it equal to the tag the caller uses
         type: string
-        default: port-workflows-v4
+        default: port-workflows-v8
 
 permissions:
   contents: read

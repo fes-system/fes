@@ -14,9 +14,6 @@ DUALBOOT_DIR = HERE.parent
 FW_DIR = DUALBOOT_DIR.parent / "firmware"
 ROOT = HERE.parents[3]
 
-sys.path.insert(0, str(DUALBOOT_DIR.parent))
-from experiment import require_experiment
-
 OCRAM_BASE = 0x40000
 OCRAM_IMAGE_LIMIT = 0x4A000
 MAX_BIN_BYTES = 0xA000
@@ -91,7 +88,6 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
 
-    require_experiment()
     output = args.output.absolute()
     if output.exists() or output.is_symlink():
         raise ValueError("trampoline output already exists: " + str(output))

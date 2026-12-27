@@ -92,7 +92,14 @@ test-wram-clear:
 		--Mdir "$(BUILD)/wram-clear" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_loader.sv fes_dreamcast_wram_clear_tb.sv
 	"$(BUILD)/wram-clear/Vfes_dreamcast_wram_clear_tb"
 
-test-gdrom-mailbox:
+.PHONY: test-gdrom-hps-registers
+test-gdrom-hps-registers:
+	mkdir -p "$(BUILD)"
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -I"$(RUNTIME)/src" -I"$(RUNTIME)/include" \
+		gdrom_hps_registers_test.cpp -o "$(BUILD)/gdrom-hps-registers-test"
+	"$(BUILD)/gdrom-hps-registers-test"
+
+test-gdrom-mailbox: test-gdrom-hps-registers
 	mkdir -p "$(BUILD)/gdrom-mailbox"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \

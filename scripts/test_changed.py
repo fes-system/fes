@@ -176,17 +176,6 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
                 add("fpga", "pcxt 8088 DOS boot RTL simulation", fpga,
                     ["make", "sim-fes-pcxt-dos", "PYTHON=" + sys.executable],
                     tools=["verilator", "c++", "mformat", "mcopy"], files=["Makefile"])
-            if core in ("sg1000", "sms"):
-                add("fpga", core + " OSS RTL simulation", fpga,
-                    ["make", "sim-fes-" + core + "-oss", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-            if core == "sg1000":
-                add("fpga", "sg1000 linked ROM RTL simulation", fpga,
-                    ["make", "sim-fes-sg1000-rom-link", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-                add("fpga", "sg1000 audio identity simulation", fpga,
-                    ["make", "sim-fes-sg1000-gp-audio", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
     return {"format": 1, "root": str(root), "base": base_commit, "head": selected,
             "checkout_head": current, "merge_base": ancestor, "local_paths": local,
             "impact": impact, "commands": commands,

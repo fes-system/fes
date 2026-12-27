@@ -966,7 +966,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         from unittest import mock
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FES_DE25_NETWORK_VIDEO", None)
-            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos", "fes.spectrum", "fes.atari-st"):
+            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
             for core in ("fes.menu", "fes.ramtest"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "hdmi")

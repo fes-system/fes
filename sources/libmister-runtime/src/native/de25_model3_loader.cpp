@@ -173,15 +173,17 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 	h.init_adc_lo = ReadLE32(bytes + 24);
 	h.init_adc_hi = ReadLE32(bytes + 28);
 	const std::uint32_t count = ReadLE32(bytes + 32);
-	const std::uint32_t reserved = ReadLE32(bytes + 36);
+	h.stepping = ReadLE32(bytes + 36);
 	if (h.version != FesDe25Model3LoaderStreamVersion)
 		return {ErrorCode::invalid_request, "unsupported model3 stream version", "admission"};
 	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
 		h.input_mode != FesDe25Model3LoaderInputModeBass &&
-		h.input_mode != FesDe25Model3LoaderInputModeBassUpright)
+		h.input_mode != FesDe25Model3LoaderInputModeBassUpright &&
+		h.input_mode != FesDe25Model3LoaderInputModeSoccer)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
-	if (reserved != 0)
-		return {ErrorCode::invalid_request, "model3 header reserved field must be zero", "admission"};
+	if (h.stepping != FesDe25Model3LoaderStepping10 &&
+		h.stepping != FesDe25Model3LoaderStepping15)
+		return {ErrorCode::invalid_request, "unsupported model3 stepping", "admission"};
 	if (count == 0 || count > FesDe25Model3LoaderStreamMaxRegions)
 		return {ErrorCode::invalid_request, "model3 region count out of range", "admission"};
 	for (std::size_t i = 40; i < kHeaderRegionsOffset; ++i) {
@@ -349,6 +351,27 @@ Model3InputWords EncodeModel3Input(
 			(static_cast<std::uint32_t>(axis_x) << 8) |
 			(static_cast<std::uint32_t>(ch6) << 16) |
 			(static_cast<std::uint32_t>(ch7) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeSoccer) {
+		// Virtua Striker 2 active-low 315-5649 mapping (Supermodel Src/Model3/Model3.cpp):
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
+		//   in_p1/p2:  b0=Long Pass (X), b1=Shoot (B), b2=Short Pass (A), b4=D, b5=U, b6=R, b7=L
+		auto map_soccer = [](std::uint16_t btns, std::uint8_t base) -> std::uint8_t {
+			std::uint8_t v = base;
+			if (btns & kModel3InputX) v &= static_cast<std::uint8_t>(~0x01u); // X -> Long Pass
+			if (btns & 0x20u) v &= static_cast<std::uint8_t>(~0x02u);         // B -> Shoot
+			if (btns & 0x10u) v &= static_cast<std::uint8_t>(~0x04u);         // A -> Short Pass
+			if (btns & 0x02u) v &= static_cast<std::uint8_t>(~0x10u);         // Down
+			if (btns & 0x01u) v &= static_cast<std::uint8_t>(~0x20u);         // Up
+			if (btns & 0x08u) v &= static_cast<std::uint8_t>(~0x40u);         // Right
+			if (btns & 0x04u) v &= static_cast<std::uint8_t>(~0x80u);         // Left
+			return v;
+		};
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // P1 Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // P1 Start -> Start1
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u); // P2 Select -> Coin2
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u); // P2 Start -> Start2
+		p1 = map_soccer(p1_buttons, p1);
+		p2 = map_soccer(p2_buttons, p2);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
@@ -546,6 +569,20 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		std::this_thread::sleep_for(kPollSleep);
 	}
 
+	// Configure hardware stepping before clearing RAM and launching.
+	const auto& h = image.header();
+	const std::uint32_t cfg = (h.stepping == FesDe25Model3LoaderStepping15)
+		? FesDe25Model3LoaderCfgStep15 : 0u;
+	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
+	if (!err.ok()) return err;
+	if (h.stepping == FesDe25Model3LoaderStepping15) {
+		std::uint32_t cfg_rb = 0;
+		err = RegRead(FesDe25Model3LoaderCfgOffset, &cfg_rb);
+		if (!err.ok()) return err;
+		if ((cfg_rb & FesDe25Model3LoaderCfgStep15) == 0u)
+			return {ErrorCode::unsupported_target, "loaded Model 3 core does not support Step 1.5", "admission"};
+	}
+
 	// Trigger hardware RAM clear and wait for completion.
 	err = RegWrite(FesDe25Model3LoaderCmdOffset, FesDe25Model3LoaderCmdClr);
 	if (!err.ok()) return err;
@@ -562,7 +599,6 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 	}
 
 	// Stream each FESM3R1 region (+ optional mirror) from file into Bank B.
-	const auto& h = image.header();
 	std::uint64_t file_off = FesDe25Model3LoaderStreamHeaderBytes;
 	for (const auto& r : h.regions) {
 		err = WriteSpan(r.bank_b_offset, image, file_off, r.byte_len, deadline_ms);

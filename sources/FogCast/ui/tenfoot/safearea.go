@@ -119,7 +119,8 @@ type tenfootPrefs struct {
 	MenuSounds bool `json:"menu_sounds,omitempty"`
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
-	Surround *bool `json:"surround,omitempty"`
+	Surround    *bool           `json:"surround,omitempty"`
+	Programming map[string]bool `json:"programming,omitempty"`
 	// PcMidiSynth enables the pc386 MPU-401 General MIDI software synth.
 	// Unset is on.
 	PcMidiSynth *bool `json:"pc_midi_synth,omitempty"`

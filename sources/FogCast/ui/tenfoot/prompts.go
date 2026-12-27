@@ -1,8 +1,6 @@
 package tenfoot
 
 import (
-	"strings"
-
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
@@ -54,37 +52,8 @@ func NewPadPrompts(f gfx.PromptFamily, remap *inputmap.Remapper) PadPrompts {
 	return p
 }
 
-// apply draws a gamepad hint's button words as p's glyphs. Only a word that
-// opens a prompt is a button: at the start, after the double space or "·"
-// that separates prompts, or after "hold". "LB/RB" becomes both glyphs.
-func (p PadPrompts) apply(hint string) string {
-	if len(p) == 0 {
-		return hint
-	}
-	words := strings.Split(hint, " ")
-	for i, w := range words {
-		if i > 0 {
-			switch words[i-1] {
-			case "", "·", "|", "hold", "Hold":
-			default:
-				continue
-			}
-		}
-		var glyphs strings.Builder
-		for _, part := range strings.Split(w, "/") {
-			g, ok := p[part]
-			if !ok {
-				glyphs.Reset()
-				break
-			}
-			glyphs.WriteString(g)
-		}
-		if glyphs.Len() > 0 {
-			words[i] = glyphs.String()
-		}
-	}
-	return strings.Join(words, " ")
-}
+// apply draws a gamepad hint's button words as p's glyphs.
+func (p PadPrompts) apply(hint string) string { return gfx.PromptHint(hint, p) }
 
 // affinityPromptsLocked is the glyph set of the pad that owns the hints.
 func (a *App) affinityPromptsLocked() PadPrompts {
@@ -93,3 +62,7 @@ func (a *App) affinityPromptsLocked() PadPrompts {
 	}
 	return a.padPrompts[a.affinity.current.ID]
 }
+
+// padHintLocked draws hint's button words as the affinity pad's glyphs, for
+// text built apart from the snapshot's own hints.
+func (a *App) padHintLocked(hint string) string { return a.affinityPromptsLocked().apply(hint) }

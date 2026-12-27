@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	lua "github.com/yuin/gopher-lua"
 )
 
 // TestCatalogRoomCopiesWhatDidNotChange holds Get More's draws with a long
@@ -103,9 +104,9 @@ func testCatalogRoomDraws(t *testing.T, early bool) {
 		}
 	}
 	r.work.calls = nil
-	r.Input("filter_next")
+	r.Activate("tab:2")
 	draws("empty tab", 1)
-	r.Input("filter_prev")
+	r.Activate("tab:1")
 	draws("back", 1)
 	svc.mu.Lock()
 	svc.snap.Jobs = []CatalogJobItem{{ID: "job", Kind: "core", TargetID: "fes.core2", Label: "Computer number 2", Phase: "downloading", Downloaded: 40, Total: 100}}
@@ -114,5 +115,43 @@ func testCatalogRoomDraws(t *testing.T, early bool) {
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "downloading 40%") })
 	if !strings.Contains(frameText(f), "Computer number 2") {
 		t.Error("a job's progress left its row out")
+	}
+}
+
+// A busy FES can need more than the draw budget for a full page. That page
+// must stay, so that the next draw copies it: painted in full each time, it
+// would be too slow each time, and eight of those in a row close the room.
+func TestCatalogRoomKeepsASlowPage(t *testing.T) {
+	svc := &fakeCatalogSvc{}
+	for i := range 40 {
+		svc.snap.Cores = append(svc.snap.Cores, CatalogCoreItem{CoreID: fmt.Sprintf("fes.core%d", i), Label: fmt.Sprintf("Computer number %d", i), CoreClass: "computer", Status: "ready"})
+	}
+	pack := examplePack(t, "example.catalog")
+	pack.embeddedExample = false // its budget would not count the sleep below
+	r := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples()), Budget: Budget{Frame: 100 * time.Millisecond}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	// Painting the page's frame takes too long; copying it does not.
+	painted := 0
+	r.L.SetGlobal("slow", r.L.NewFunction(func(*lua.LState) int {
+		painted++
+		time.Sleep(120 * time.Millisecond)
+		return 0
+	}))
+	if err := r.L.DoString(`
+local segment = gfx.segment
+gfx.segment = function(key, fn, ...)
+  if not key:find("^chrome") then return segment(key, fn, ...) end
+  return segment(key, function(...) slow(); return fn(...) end, ...)
+end`); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Computer number 5") })
+	for range 12 {
+		r.Step(r.last.Add(100 * time.Millisecond))
+	}
+	if r.Err() != nil || painted != 1 {
+		t.Fatalf("the page's frame was painted %d times, want once; err %v", painted, r.Err())
 	}
 }

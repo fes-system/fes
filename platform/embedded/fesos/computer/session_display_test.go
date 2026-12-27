@@ -152,6 +152,71 @@ func TestSessionDisplayCpuHdmiControls(t *testing.T) {
 	}
 }
 
+func TestSessionDisplayCpuHdmiAcknowledgements(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		zx81    bool
+		replies []uint16
+		bad     bool
+	}{
+		{"ZX81 exact echoes", true, []uint16{1, 3, 1, 0}, false},
+		{"ZX81 missing echo", true, []uint16{0}, true},
+		{"ZX81 stale crop echo", true, []uint16{1, 1}, true},
+		{"standard rejects echo", false, []uint16{3}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := wanted()
+			want.Capabilities |= g.FesComputerCapabilityVideoSessionDisplay
+			want.ZX81Scanout = tc.zx81
+			f := &batchedSessionDisplayFake{faultIO: fixture(want)}
+			ctx := context.Background()
+			c, err := Open(ctx, f, limits(), want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps := []struct {
+				set func(context.Context, bool) error
+				on  bool
+			}{
+				{c.SetSessionDisplayPresenterSuppressed, true},
+				{c.SetSessionDisplayScanoutCrop, true},
+				{c.SetSessionDisplayScanoutCrop, false},
+				{c.SetSessionDisplayPresenterSuppressed, false},
+			}
+			start := len(f.writes)
+			for i, reply := range tc.replies {
+				f.writeHook = func(word uint32) error {
+					f.gpo = word
+					f.gpi = g.FesComputerSignature | uint32(reply)
+					if word&g.FesComputerRequestMask != 0 {
+						f.gpi |= g.FesComputerAckMask
+					}
+					return nil
+				}
+				err := steps[i].set(ctx, steps[i].on)
+				arg := [...]uint32{1, 3, 1, 0}[i]
+				if !tc.zx81 {
+					arg = 3
+				}
+				command := g.FesComputerOpcodeMenuControl<<24 | 1<<16 | arg
+				if len(f.writes) != start+i+1 || f.gpo&^g.FesComputerRequestMask != command {
+					t.Fatalf("step %d: writes %x, want MENU_CONTROL(1,%d)", i, f.writes[start:], arg)
+				}
+				if tc.bad && i == len(tc.replies)-1 {
+					if !errors.Is(err, ErrProtocol) {
+						t.Fatalf("bad acknowledgement %d: %v", reply, err)
+					}
+					if err := c.SetSessionDisplayPresenterSuppressed(ctx, false); !errors.Is(err, ErrRetired) || len(f.writes) != start+i+1 {
+						t.Fatalf("control after bad acknowledgement: %v, writes %x", err, f.writes[start:])
+					}
+				} else if err != nil {
+					t.Fatalf("step %d: %v", i, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSessionDisplayQuiesceWaitsPastSmallMaxPolls(t *testing.T) {
 	want := wanted()
 	want.Capabilities |= g.FesComputerCapabilityVideoSessionDisplay

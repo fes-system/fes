@@ -438,6 +438,20 @@ class ForkTest(unittest.TestCase):
             self.assertFalse((tree / "sys").exists())
             self.assertTrue((tree / "rtl/t65/T65.vhd").is_file())
 
+    def test_rewritten_mirror_names_the_real_upstream_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q", "-b", "master")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.invalid")
+            real = "c" * 40
+            for message, expected in ((f"Add a pad\n\nFES-Upstream-Commit: {real}", real),
+                                      (f"FES-Upstream-Commit: {real}\n\nQuoted, not the last line", None)):
+                git(tmp, "commit", "-q", "--allow-empty", "-m", message)
+                base = git(tmp, "rev-parse", "HEAD")
+                git(tmp, "update-ref", "refs/fork/master", base)
+                git(tmp, "commit", "-q", "--allow-empty", "-m", "port work")
+                self.assertEqual(mister_port.upstream_commit(tmp, "HEAD", "master"), expected or base)
+
     def test_pin_must_be_on_the_fes_branch(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, _ = forks.make("NES_MiSTer", port_files(), port_branch=False)
@@ -649,8 +663,8 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
             self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
             self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-            ci = self.init.ci_workflow("port-workflows-v4")
-            self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v8")
+            self.assertIn("port-ci.yml@port-workflows-v8\n    with:\n      fes_ref: port-workflows-v8\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")
