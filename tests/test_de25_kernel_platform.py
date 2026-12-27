@@ -158,7 +158,8 @@ class KernelPlatformTests(unittest.TestCase):
         text = ''.join('CONFIG_' + n + '=y\n' for n in platform.ENABLED)
         text += 'CONFIG_LOCALVERSION="-fes-de25-owner"\n'
         platform.verify_config(text)
-        for name in ('RFKILL', 'BT', 'BT_HCIBTUSB', 'BT_RTL', 'BT_HIDP', 'UHID', 'INPUT_UINPUT'):
+        for name in ('RFKILL', 'BT', 'BT_HCIBTUSB', 'BT_RTL', 'BT_HIDP', 'UHID', 'INPUT_UINPUT',
+                     'LEDS_CLASS_MULTICOLOR', 'HID_PLAYSTATION', 'PLAYSTATION_FF'):
             with self.subTest(setting=name), self.assertRaisesRegex(ValueError, name):
                 platform.verify_config(text.replace('CONFIG_'+name+'=y\n', 'CONFIG_'+name+'=m\n'))
 

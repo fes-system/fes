@@ -31,7 +31,10 @@ ENABLED = ("FES_DE25_DMA", "FES_DE25_DMA_PLATFORM", "OF_OVERLAY", "OF_CONFIGFS",
            "FTRACE", "TRACEPOINTS", "TRACING", "EVENT_TRACING", "DYNAMIC_DEBUG",
            "RFKILL", "BT", "BT_BREDR", "BT_LE", "BT_RFCOMM", "BT_RFCOMM_TTY", "BT_HIDP",
            "BT_HCIBTUSB", "BT_HCIBTUSB_BCM", "BT_HCIBTUSB_RTL", "BT_INTEL", "BT_BCM", "BT_RTL",
-           "INPUT_EVDEV", "INPUT_UINPUT", "UHID", "HID_GENERIC", "USB_HID")
+           "INPUT_EVDEV", "INPUT_UINPUT", "UHID", "HID_GENERIC", "USB_HID",
+           # PS4 and PS5 pads. The driver depends on the multicolor LED class,
+           # which the vendor configuration builds as a module.
+           "LEDS_CLASS_MULTICOLOR", "HID_PLAYSTATION", "PLAYSTATION_FF")
 DISABLED = ("LOCALVERSION_AUTO", "FES_DE25_DMA_KUNIT_TEST")
 # All non-FPGA users of the pinned service controller, including FCS consumers
 # which can select its HAL. A client reference is not an idle-transaction proof.
@@ -233,7 +236,7 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     symbols = (build / "System.map").read_text()
     for name in ("fes_de25_owner_probe", "fes_de25_dma_create", "s10_probe", "of_fpga_region_probe",
                  "simple_pm_bus_probe", "hci_register_dev", "btusb_probe", "rfkill_register",
-                 "uhid_misc_init", "uinput_misc_init", "ddebug_proc_open",
+                 "uhid_misc_init", "uinput_misc_init", "ps_probe", "ddebug_proc_open",
                  "ddebug_exec_queries"):
         if not re.search(r" [tT] " + name + r"(?:\.[^\s]+)?$", symbols, re.M):
             raise ValueError("required built-in symbol missing: " + name)
