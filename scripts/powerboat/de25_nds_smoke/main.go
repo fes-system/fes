@@ -227,9 +227,9 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 		return fmt.Errorf("DS staging failed: %v", err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 		defer cancel()
-		stopped, e := c.Stop(cleanup)
+		stopped, e := c.StopWithMediaSave(cleanup)
 		live, check := c.Status(cleanup)
 		if e != nil || !idle(stopped) || check != nil || !idle(live) {
 			err = errors.Join(err, fmt.Errorf("DS stop or idle check failed: %s (%v), %s (%v)", stopped.State, e, live.State, check))

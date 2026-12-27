@@ -221,6 +221,9 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		w.Write(data)
 	case "/v1/stop":
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) < 149*time.Second {
+			g.t.Fatal("DS Stop deadline truncates the backup readback budget", deadline)
+		}
 		if g.attached {
 			g.t.Fatal("stopped with attached pad")
 		}

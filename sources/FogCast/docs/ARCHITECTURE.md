@@ -649,6 +649,12 @@ the snapshots after dispatch. The runtime owns the backup under
 `GameDataNamespace("fes.nds", game_id)` so the filename survives a
 case-insensitive filesystem and long game IDs.
 
+Stop gives a persistent DS session the same 135-second target budget
+and 150-second HTTP budget as a bound disk. The runtime reads the backup
+through the loader, publishes and verifies the file and returns to MENU.
+The cartridge uses no removable media unit. Volatile DS sessions keep the
+ordinary Stop deadline.
+
 Success requires a fresh generation in the original runtime instance and
 persistent mode on the exact DS package. Status cannot identify the card,
 so a lost reply cannot confirm a launch. The host includes the observed
