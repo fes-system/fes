@@ -156,6 +156,7 @@ func TestChangeDiskImportsExactImageAndEjectDiskClears(t *testing.T) {
 			iface, name string
 			size        int64
 		}{{protocol.Apple2FloppyInterface().ID, "dos33.dsk", protocol.Apple2FloppyBytes},
+			{protocol.C64DiskInterface().ID, "work.d64", protocol.C64DiskBytes},
 			{protocol.AtariStFloppyInterface().ID, "desktop.st", protocol.AtariStFloppyBytes},
 			{protocol.PcxtFloppyInterface().ID, "dos.img", protocol.PcxtFloppyBytes}} {
 			t.Run(execution+"/"+disk.name, func(t *testing.T) { testChangeAndEjectDisk(t, execution, disk.iface, disk.size, disk.name) })
@@ -239,6 +240,72 @@ func testChangeAndEjectDisk(t *testing.T, execution, iface string, size int64, n
 	// A tape command refuses a disk-only session before posting.
 	if result := runLiveMediaCommand(context.Background(), server.URL, []string{"eject-tape"}); result.err == nil || len(posts) != 2 {
 		t.Fatalf("tape eject posted to a disk session: %v", result.err)
+	}
+}
+
+func TestC64CassetteUsesUnitOneAlongsideDriveEight(t *testing.T) {
+	pkg, media := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	tap := []byte("C64-TAPE-RAW\001\000\000\000\001\000\000\000\056")
+	p := &protocol.CorePackageStatus{CoreID: "fes.c64", PackageID: pkg, Generation: 7,
+		ABI:              protocol.RuntimeContract{ID: protocol.ComputerABIID, Major: 1, Minor: 1},
+		ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.C64DiskInterface().ID, Major: 1}, {ID: protocol.C64TapeInterface().ID, Major: 1}},
+		MediaUnits: []protocol.MediaUnitStatus{
+			{Unit: 0, Interface: protocol.C64DiskInterface(), MinBytes: uint32(protocol.C64DiskBytes), MaxBytes: uint32(protocol.C64DiskBytes), ChunkBytes: 512, State: protocol.MediaUnitReady},
+			{Unit: 1, Interface: protocol.C64TapeInterface(), MinBytes: uint32(protocol.C64TapeMinBytes), MaxBytes: uint32(protocol.C64TapeMaxBytes), ChunkBytes: 512, State: protocol.MediaUnitEmpty},
+		}}
+	session := map[string]any{"id": "host-one", "target": "dev", "state": "active", "execution": "fpga_native", "core_package": p}
+	var operations []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/session":
+		case "/api/v1/core-media":
+			operations = append(operations, "import")
+			if r.ContentLength != int64(len(tap)) {
+				t.Errorf("upload size %d", r.ContentLength)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_id": media, "size": len(tap)})
+			return
+		case "/api/v1/session/live-media", "/api/v1/session/live-media/clear":
+			var body protocol.LiveMediaRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Unit == nil || *body.Unit != 1 || r.Header.Get("X-FogCast-Core-Generation") != "7" {
+				t.Errorf("cassette body=%+v err=%v", body, err)
+			}
+			if strings.HasSuffix(r.URL.Path, "/clear") {
+				operations = append(operations, "eject")
+				p.MediaUnits[1].State = protocol.MediaUnitEmpty
+			} else {
+				operations = append(operations, "play")
+				if body.MediaID != media || body.Name != "test.TAP" {
+					t.Errorf("name or identity lost: %v", body)
+				}
+				p.MediaUnits[1].State = protocol.MediaUnitReady
+			}
+		default:
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(session)
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "test.TAP")
+	for _, bad := range []bool{true, false} {
+		data := append([]byte(nil), tap...)
+		if bad {
+			data[len(data)-1] = 0
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		res := runLiveMediaCommand(context.Background(), server.URL, []string{"change-cassette", path})
+		if (res.err != nil) != bad {
+			t.Fatalf("truncated=%v error=%v", bad, res.err)
+		}
+	}
+	if res := runLiveMediaCommand(context.Background(), server.URL, []string{"eject-cassette"}); res.err != nil {
+		t.Fatal(res.err)
+	}
+	if strings.Join(operations, ",") != "import,play,eject" {
+		t.Fatal(operations)
 	}
 }
 

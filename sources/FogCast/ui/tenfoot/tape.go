@@ -276,6 +276,9 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 				current = currentUnitMediaLabel(a.session, unit)
 				core := a.overlayCoreLocked()
 				device = strings.TrimSpace(core.Label)
+				if u.Interface == protocol.C64TapeInterface() {
+					device = "Commodore Datassette"
+				}
 				if p := core.Presentation; p != nil && medium != "tape" && p.Drive != "" && device != "" {
 					device += " · " + p.Drive
 				}
@@ -366,7 +369,7 @@ func (a *App) tapePickerPromptLocked() string {
 	}
 	if u, ok := sessionMediaUnit(a.tapePickerSession.CorePackage, a.tapePickerUnit); ok {
 		switch u.Interface {
-		case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
+		case protocol.C64TapeInterface(), protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
 			return "Choose a tape for " + hostclient.LiveMediaUnitLabel(u) + "."
 		case protocol.AtapiCdInterface():
 			return "Choose a disc image for " + hostclient.LiveMediaUnitLabel(u) + "."

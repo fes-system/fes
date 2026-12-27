@@ -231,7 +231,7 @@ license = "GPL-3.0-or-later"
 archive = "fcore/de10_nano/fes.c64.fcore"
 
   [cores.media_profile]
-  extensions = [".d64"]
+  extensions = [".d64", ".tap"]
   requires_media = false
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
@@ -243,8 +243,8 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   order = 100
   mark = "C64"
   model = "C64 PAL"
-  media = "Disk .d64"
-  hint = "Drive  ·  1541  ·  unit 0"
+  media = "Disk .d64 and tape .tap"
+  hint = "1541 drive  ·  Datassette"
   drive = "Drive 8"
   room = "example.core"
 
@@ -262,7 +262,7 @@ archive = "fcore/de10_nano/fes.c64.fcore"
 
   [[cores.presentation.facts]]
   label = "Drives"
-  value = "One 1541 disk drive. No tape or cartridge yet"
+  value = "Writable 1541 disk and Datassette playback"
 
 [[cores]]
 core_id = "fes.c64-ntsc"
@@ -1085,7 +1085,7 @@ archive = "fcore/de25_nano/fes.c64.fcore"
   platform = "de25_nano"
 
   [cores.media_profile]
-  extensions = [".d64"]
+  extensions = [".d64", ".tap"]
   requires_media = false
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
@@ -1097,8 +1097,8 @@ archive = "fcore/de25_nano/fes.c64.fcore"
   order = 100
   mark = "C64"
   model = "C64 PAL"
-  media = "Disk .d64"
-  hint = "Drive  ·  1541  ·  unit 0"
+  media = "Disk .d64 and tape .tap"
+  hint = "1541 drive  ·  Datassette"
   drive = "Drive 8"
   room = "example.core"
 
@@ -1116,7 +1116,7 @@ archive = "fcore/de25_nano/fes.c64.fcore"
 
   [[cores.presentation.facts]]
   label = "Drives"
-  value = "One 1541 disk drive. No tape or cartridge yet"
+  value = "Writable 1541 disk and Datassette playback"
 
 [[cores]]
 core_id = "fes.spectrum"

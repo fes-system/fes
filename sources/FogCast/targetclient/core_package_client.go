@@ -209,7 +209,7 @@ func validCorePackageStatus(status protocol.Status) bool {
 			(unit.Persistence != nil && (value.PersistenceMode != "persistent" || !protocol.PersistentMediaUnitCapable(value, unit))) {
 			return false
 		}
-		if unit.Interface == protocol.PcxtFloppyInterface() {
+		if unit.Interface == protocol.PcxtFloppyInterface() || unit.Interface == protocol.C64TapeInterface() {
 			if observed, ok := protocol.MediaUnit(value, unit.Unit); !ok || observed.Interface != unit.Interface {
 				return false
 			}

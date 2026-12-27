@@ -539,7 +539,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		}
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil && machine != nil {
-		response, callErr = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, staged.ProgrammedPath, *staged.ROMLink)
+		response, callErr = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, staged.ProgrammedPath, *staged.ROMLink, nil)
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil {
 		dataRoot := ""

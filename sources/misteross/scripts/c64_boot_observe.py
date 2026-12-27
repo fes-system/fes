@@ -113,7 +113,8 @@ def main():
     if args.tap:
         data = args.tap.read_bytes()
         if (not 21 <= len(data) <= 1 << 24 or data[:12] != b'C64-TAPE-RAW' or
-                data[12] > 1 or data[13] != 0 or int.from_bytes(data[16:20], 'little') != len(data)-20):
+                data[12] > 1 or data[13] != 0 or data[14] > 3 or data[15] != 0 or
+                int.from_bytes(data[16:20], 'little') != len(data)-20):
             parser.error('expected a C64 TAP v0 or v1 with matching data length')
         if data[12]:
             pos = data.find(b'\0', 20)

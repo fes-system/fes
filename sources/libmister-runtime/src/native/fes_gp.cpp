@@ -26,6 +26,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <string>
@@ -158,6 +159,7 @@ constexpr std::uint16_t kComputerHighCapabilityMask = static_cast<std::uint16_t>
 	 FesComputerCapabilityPcxtMachine | FesComputerCapabilityMachineModel |
 	 FesComputerCapabilityMediaPcxtFloppy | FesComputerCapabilityMediaPcxtFloppyWrite |
 	 FesComputerCapabilityMediaPcFloppy | FesComputerCapabilityKeyboardEvents |
+	 FesComputerCapabilityMediaC64DiskWrite | FesComputerCapabilityMediaC64Tape |
 	 FesComputerCapabilityMediaAtapiCd) >> 16);
 
 std::uint64_t AddDeadline(std::uint64_t now, std::uint64_t duration)
@@ -182,6 +184,51 @@ Error Mismatch(const std::string& message, std::string expected = {},
 {
 	return {ErrorCode::core_mismatch, message, "identity",
 		std::move(expected), std::move(observed)};
+}
+
+Error C64MediaLimits(const std::string& id, std::uint32_t minimum, std::uint32_t maximum)
+{
+	if (id == FesComputerInterfaceMediaC64DiskID &&
+		(minimum != FesComputerC64DiskBytes || maximum != FesComputerC64DiskBytes))
+		return Mismatch("C64 disk requires a 35-track D64 image");
+	if (id == FesComputerInterfaceMediaC64TapeID &&
+		(minimum != FesComputerC64TapeMinBytes || maximum != FesComputerC64TapeMaxBytes))
+		return Mismatch("C64 TAP live limits differ from the playback contract");
+	return {};
+}
+
+// Validate the immutable snapshot before Begin can detach a playing tape.
+// Carry an extended pulse across reads without buffering a second whole TAP.
+Error ValidateC64Tape(const ComputerMediaSnapshot& media, Clock& clock, std::uint64_t deadline)
+{
+	std::array<std::uint8_t, 4096> buf;
+	Error error = media.Read(0, buf.data(), 20, clock, deadline);
+	if (!error.ok()) return error;
+	const auto length = buf[16] | (buf[17] << 8) | (buf[18] << 16) |
+		(static_cast<std::uint32_t>(buf[19]) << 24);
+	if (std::memcmp(buf.data(), "C64-TAPE-RAW", 12) || buf[12] > 1 || buf[13] != 0 ||
+		buf[14] > 3 || buf[15] != 0 || length != media.size() - 20)
+		return {ErrorCode::invalid_request, "invalid C64 TAP header or length", "request"};
+	if (buf[12] == 0) return {};
+	unsigned remaining = 0, nonzero = 0;
+	for (std::uint32_t offset = 20; offset < media.size();) {
+		const auto count = std::min<std::uint32_t>(buf.size(), media.size() - offset);
+		error = media.Read(offset, buf.data(), count, clock, deadline);
+		if (!error.ok()) return error;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			if (remaining != 0) {
+				nonzero |= buf[i];
+				if (--remaining == 0 && !nonzero)
+					return {ErrorCode::invalid_request, "empty C64 TAP pulse", "request"};
+			} else if (buf[i] == 0) {
+				remaining = 3;
+				nonzero = 0;
+			}
+		}
+		offset += count;
+	}
+	if (remaining) return {ErrorCode::invalid_request, "truncated C64 TAP pulse", "request"};
+	return {};
 }
 
 bool ExchangeTransportGlitch(const Error& error)
@@ -802,6 +849,10 @@ Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 				capabilities |= FesComputerCapabilityMediaSpectrumDisk;
 			else if (interface.id == FesComputerInterfaceMediaZx81TapeID)
 				capabilities |= FesComputerCapabilityMediaZx81Tape;
+			else if (interface.id == FesComputerInterfaceMediaC64DiskWriteID)
+				capabilities |= FesComputerCapabilityMediaC64DiskWrite;
+			else if (interface.id == FesComputerInterfaceMediaC64TapeID)
+				capabilities |= FesComputerCapabilityMediaC64Tape;
 			else if (interface.id == FesComputerInterfaceMediaC64DiskID)
 				capabilities |= FesComputerCapabilityMediaC64Disk;
 			else if (interface.id == FesComputerInterfaceMediaAtariStFloppyID)
@@ -1016,6 +1067,7 @@ void FesGpCoreDriver::BeginSession()
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
+	c64_disk_write_ = false;
 	tape_write_ = false;
 	firmware_upload_ = false;
 	firmware_ready_ = false;
@@ -1148,6 +1200,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
+	c64_disk_write_ = false;
 	tape_write_ = false;
 	firmware_upload_ = false;
 	firmware_ready_ = false;
@@ -1261,6 +1314,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceKeyboardEventsID) keyboard_events_ = true;
 			if (interface.id == FesComputerInterfaceMouseRelativeID) mouse_relative_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID) floppy_write_ = true;
+			if (interface.id == FesComputerInterfaceMediaC64DiskWriteID) c64_disk_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_floppy_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaZx81TapeWriteID) tape_write_ = true;
 			if (interface.id == FesComputerInterfaceGamepadPortsID) controller_ports_ = true;
@@ -1284,6 +1338,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 				interface.id == FesComputerInterfaceMediaZx81TapeID ||
 				interface.id == FesComputerInterfaceMediaAtariStFloppyID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyID ||
+				interface.id == FesComputerInterfaceMediaC64TapeID ||
 				interface.id == FesComputerInterfaceMediaC64DiskID) {
 				MediaUnitCapability unit;
 				unit.unit = static_cast<std::uint8_t>(
@@ -1295,11 +1350,14 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 					FesComputerZx81TapeUnit :
 					interface.id == FesComputerInterfaceMediaC64DiskID ?
 					FesComputerC64DiskUnit :
+					interface.id == FesComputerInterfaceMediaC64TapeID ?
+					FesComputerC64TapeUnit :
 					interface.id == FesComputerInterfaceMediaPcxtFloppyID ?
 					FesComputerPcxtFloppyUnit :
 					interface.id == FesComputerInterfaceMediaAtariStFloppyID ?
 					FesComputerAtariStFloppyUnit : FesComputerApple2FloppyUnit);
 				unit.interface = {interface.id, interface.major, interface.minor};
+				if (interface.id == FesComputerInterfaceMediaC64TapeID) unit.saveable = false;
 				media_units_.push_back(unit);
 			}
 		}
@@ -1331,6 +1389,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 				error = Mismatch("Atari ST floppy live limits differ from its contract",
 					"limits matching the declared Atari ST geometry contract", "minimum=" + std::to_string(info.minimum) +
 					" maximum=" + std::to_string(info.maximum));
+			if (error.ok()) error = C64MediaLimits(unit.interface.id, info.minimum, info.maximum);
 			if (error.ok() && unit.interface.id == FesComputerInterfaceMediaPcxtFloppyID &&
 				(info.minimum != FesComputerPcxtFloppyBytes || info.maximum != FesComputerPcxtFloppyBytes))
 				error = Mismatch("PC/XT floppy live limits differ from its contract",
@@ -1363,6 +1422,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			mouse_relative_ = false;
 			floppy_write_ = false;
 			pcxt_floppy_write_ = false;
+			c64_disk_write_ = false;
 			tape_write_ = false;
 			wall_clock_ = false;
 			pc386_machine_ = false;
@@ -1929,6 +1989,7 @@ bool FesGpCoreDriver::MediaWriteCapable(std::uint8_t unit) const
 	if (!home_computer_ || unit != 0) return false;
 	for (const auto& info : media_units_)
 		if (info.unit == unit && ((floppy_write_ && info.interface.id == FesComputerInterfaceMediaAtariStFloppyID) ||
+			(c64_disk_write_ && info.interface.id == FesComputerInterfaceMediaC64DiskID) ||
 			(pcxt_floppy_write_ && info.interface.id == FesComputerInterfaceMediaPcxtFloppyID))) return true;
 	return false;
 }
@@ -1996,9 +2057,14 @@ Error FesGpCoreDriver::CaptureMedia(std::uint8_t unit, Clock& clock, std::uint64
 	const std::uint32_t size = info[FesComputerMediaSnapshotSizeLoField] | (static_cast<std::uint32_t>(info[FesComputerMediaSnapshotSizeHiField]) << 16);
 	const auto* medium = FindMediaUnit(unit);
 	const bool pcxt = medium && medium->interface.id == FesComputerInterfaceMediaPcxtFloppyID;
+	const bool c64 = medium && medium->interface.id == FesComputerInterfaceMediaC64DiskID;
 	const bool valid_layout = fes_core_ ?
 		(medium && size >= medium->min_bytes && size <= medium->max_bytes) :
-		(pcxt ?
+		(c64 ?
+			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerC64DiskLayoutTag &&
+			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerC64DiskLayoutMajor &&
+			info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerC64DiskLayoutMinor && size == FesComputerC64DiskBytes :
+		pcxt ?
 			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerPcxtFloppyLayoutTag &&
 			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerPcxtFloppyLayoutMajor &&
 			info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerPcxtFloppyLayoutMinor && size == FesComputerPcxtFloppyBytes :
@@ -2192,6 +2258,7 @@ Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descrip
 		return {ErrorCode::unsupported_interface, "retained computer requires a supported media contract", "save"};
 	const bool tape = De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeWriteID);
 	const bool floppy = De25Declares(descriptor, FesComputerInterfaceMediaAtariStFloppyWriteID) ||
+		De25Declares(descriptor, FesComputerInterfaceMediaC64DiskWriteID) ||
 		De25Declares(descriptor, FesComputerInterfaceMediaPcxtFloppyWriteID);
 	// A window machine's disk lives in HPS DDR behind the lost session's
 	// window, and its dirty chunks were that session's to store. Until a
@@ -2564,6 +2631,8 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 		return Mismatch("Atari ST floppy live limits differ from its contract",
 			"limits matching the declared Atari ST geometry contract", "minimum=" + std::to_string(info.minimum) +
 			" maximum=" + std::to_string(info.maximum));
+	error = C64MediaLimits(unit.interface.id, info.minimum, info.maximum);
+	if (!error.ok()) return error;
 	if (unit.interface.id == FesComputerInterfaceMediaPcxtFloppyID &&
 		(info.minimum != FesComputerPcxtFloppyBytes || info.maximum != FesComputerPcxtFloppyBytes))
 		return Mismatch("PC/XT floppy live limits differ from its contract",
@@ -2577,6 +2646,10 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
         return {ErrorCode::invalid_request, "unsupported Atari ST image geometry", "request"};
 	if (media.size() < info.minimum || media.size() > info.maximum)
 		return {ErrorCode::invalid_request, "media size is outside the live unit limits", "request"};
+	if (unit.interface.id == FesComputerInterfaceMediaC64TapeID) {
+		error = ValidateC64Tape(media, clock, deadline);
+		if (!error.ok()) return error;
+	}
 	const std::uint16_t header[] = {static_cast<std::uint16_t>(media.size()),
 		static_cast<std::uint16_t>(media.size() >> 16),
 		static_cast<std::uint16_t>(media.crc32()),

@@ -174,6 +174,9 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskStatusMaxBytesFor(active.Descriptor) {
 			return false
 		}
+		if unit.Interface == protocol.C64TapeInterface() && !corepackage.DeclaresC64Tape(active.Descriptor) {
+			return false
+		}
 		if (unit.Interface == protocol.PcxtFloppyInterface() || unit.Interface == protocol.AtapiCdInterface()) && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
@@ -583,7 +586,7 @@ const (
 )
 
 func descriptorMediaWrite(d corepackage.Descriptor) bool {
-	return protocol.DescriptorMediaWrite(d, protocol.AtariStFloppyInterface()) || protocol.DescriptorMediaWrite(d, protocol.PcxtFloppyInterface())
+	return protocol.DescriptorMediaWrite(d, protocol.C64DiskInterface()) || protocol.DescriptorMediaWrite(d, protocol.AtariStFloppyInterface()) || protocol.DescriptorMediaWrite(d, protocol.PcxtFloppyInterface())
 }
 
 func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaUnitStatus) bool {
@@ -596,7 +599,7 @@ func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaU
 		}
 		bound = true
 		switch unit.Interface {
-		case protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
+		case protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
 			if !protocol.DescriptorMediaWrite(d, unit.Interface) {
 				return false
 			}

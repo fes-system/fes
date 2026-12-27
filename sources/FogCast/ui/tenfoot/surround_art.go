@@ -93,7 +93,11 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		if right && drawBadges {
 			if s.Medium == "tape+disk" {
 				drawMountedMedium(dev, cx, 213, "tape")
-				drawMountedMedium(dev, cx, 357, "disk")
+				disk := "disk"
+				if s.Machine == "c64" {
+					disk = "d64"
+				}
+				drawMountedMedium(dev, cx, 357, disk)
 			} else {
 				drawMountedMedium(dev, cx, 292, s.Medium)
 			}

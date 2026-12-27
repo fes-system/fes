@@ -70,6 +70,47 @@ func pcxtInitialResponse(t *testing.T) Protocol2Response {
 	return r
 }
 
+func TestC64MachineAndInitialDiskShareGame(t *testing.T) {
+	response := func() Protocol2Response {
+		r, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-live-computer-statuses.jsonl")[4]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := initialROMResponse(t, "plain").ActivePackage
+		r.ActivePackage.Descriptor.ROM = link.Descriptor.ROM
+		r.ActivePackage.Descriptor.Format = 3
+		r.ActivePackage.ROMLink = link.ROMLink
+		r.Capabilities.ROMLinking = 1
+		return r
+	}
+	before, reply := response(), response()
+	next := *before.Generation + 1
+	reply.Generation = &next
+	p := before.Capabilities.MediaUnits[0].Persistence
+	staged := corepackage.Staged{
+		Directory: "/stage/shell", PackageID: before.ActivePackage.PackageID,
+		ROMLink: before.ActivePackage.ROMLink, ProgrammedPath: "/stage/linked.rbf",
+		InitialMedia: &corepackage.StagedInitialMedia{Path: "/stage/initial-media.st", Size: protocol.C64DiskBytes,
+			InterfaceID: protocol.C64DiskInterface().ID, GameID: p.GameID, BaseMediaID: p.BaseMediaID},
+	}
+	socket := newSequenceSocketFixture(t, []string{responseLine(t, before) + "\n", responseLine(t, reply) + "\n"})
+	r := &Runtime{control: NewClient(socket.path)}
+	if _, err := r.loadInitialROMCore(context.Background(), staged, "another-game"); err == nil {
+		t.Fatal("sent a disk with the wrong game's model")
+	}
+	if _, err := r.loadInitialROMCore(context.Background(), staged, p.GameID); err != nil {
+		t.Fatal(err)
+	}
+	requests := socket.wait(t)
+	var sent struct {
+		GameID string              `json:"game_id"`
+		Media  InitialMediaRequest `json:"initial_media"`
+	}
+	if len(requests) != 2 || json.Unmarshal([]byte(requests[1]), &sent) != nil || sent.GameID != p.GameID || sent.Media.GameID != sent.GameID || sent.Media.BaseMediaID != p.BaseMediaID || int64(sent.Media.Size) != protocol.C64DiskBytes {
+		t.Fatalf("model and D64 did not arrive together: %v", requests)
+	}
+}
+
 func TestInitialPcxtLocalRequestAndBinding(t *testing.T) {
 	response := func() Protocol2Response { return pcxtInitialResponse(t) }
 	media := &InitialMediaRequest{Path: "/stage/initial-media.img", Size: 368640, Unit: 0, DataRoot: MediaDataRoot, GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64)}

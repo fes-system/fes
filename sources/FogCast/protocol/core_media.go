@@ -79,7 +79,7 @@ func MediaSlotForUnit(u MediaUnitStatus) (MediaSlot, bool) {
 		role = CDRole
 	case Apple2FloppyInterface(), C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface(), SpectrumDiskInterface():
 		role = DiskRole
-	case SpectrumTapeInterface(), Zx81TapeInterface():
+	case C64TapeInterface(), SpectrumTapeInterface(), Zx81TapeInterface():
 		role = CassetteRole
 	case StorageRomLoadInterface():
 		role = CartridgeRole

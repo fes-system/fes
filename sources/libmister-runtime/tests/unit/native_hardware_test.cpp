@@ -1628,7 +1628,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	std::vector<std::string> computer_11_interfaces;
 	for (const auto& interface : computer_11.interfaces) computer_11_interfaces.push_back(interface.id);
 	std::vector<std::string> expected_11 = computer_interfaces;
-	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.machine.model", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
+	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.machine.model", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.c64-disk-write", "fes.media.c64-tape", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
 		"fes.rtc.wall-clock"});
 	std::sort(expected_11.begin(), expected_11.end());
 	assert(computer_11_interfaces == expected_11);
@@ -5999,6 +5999,78 @@ void TestGeometryDiskBaseAdmissionAndRestoredLength()
     }
 }
 
+void TestC64DiskAndTapeLifecycle()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const auto caps = 15u | FesComputerCapabilityMediaC64Disk | FesComputerCapabilityMediaC64DiskWrite |
+		FesComputerCapabilityMediaC64Tape | FesComputerCapabilityMemoryHpsDdr;
+	const auto size = FesComputerC64DiskBytes;
+	mister_test::ComputerEndpoint endpoint(caps,
+		{{0, {size, size}}, {1, {FesComputerC64TapeMinBytes, FesComputerC64TapeMaxBytes}}},
+		"0123456789abcdef0123456789abcdef", FesComputerExtendedAbiMinor);
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	std::string manifest = ComputerManifest();
+	ReplaceAll(&manifest, "id = \"fes.computer\"\nmajor = 1\nminor = 0",
+		"id = \"fes.computer\"\nmajor = 1\nminor = 1");
+	ReplaceAll(&manifest, "fes.media.apple2-floppy", "fes.media.c64-disk");
+	ReplaceAll(&manifest, "fes.expansion.apple2-bus", "fes.expansion.c64-bus");
+	ReplaceAll(&manifest, "fes.pong", "fes.c64");
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.c64-disk-write", "fes.media.c64-tape"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	TempDirectory package, media, storage;
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	const auto& id = opened.package_id;
+	assert(fixture.runtime.LoadCore(package.path, id).ok());
+	const auto generation = fixture.runtime.status().generation;
+	const auto base = ComputerDisk(size);
+	const auto disk = media.File("blank.d64", base);
+	Sha256 hash;
+	hash.Update(base.data(), base.size());
+	mister::MediaDataBinding binding;
+	binding.game_id = "basic-lab";
+	binding.base_media_id = Sha256Hex(hash.Final());
+	binding.unit = 0;
+	auto mount = [&] { return fixture.runtime.InsertLibraryMedia(disk, id, generation, 0, size, storage.path, binding); };
+	assert(mount().ok());
+	auto changed = endpoint.unit(0).data;
+	changed.back() ^= 0x5a;
+	endpoint.unit(0).data = changed;
+	endpoint.dirty = true;
+	const std::string image("C64-TAPE-RAW\1\0\0\0\4\0\0\0\0\0\1\0", 24);
+	const auto tape = media.File("hello.tap", image);
+	assert(fixture.runtime.InsertMedia(tape, id, generation, 1, image.size()).ok());
+	assert(endpoint.dirty && endpoint.unit(0).data == changed && endpoint.unit(1).state == 3);
+	RecordLiveComputerStatus(fixture.runtime.status());
+	auto truncated = image.substr(0, 23);
+	truncated[16] = 3;
+	const auto bad = media.File("truncated.tap", truncated);
+	assert(fixture.runtime.InsertMedia(bad, id, generation, 1, truncated.size()).code == mister::ErrorCode::invalid_request);
+	assert(endpoint.unit(1).state == 3 && endpoint.unit(1).data.size() == image.size());
+	assert(fixture.runtime.EjectMedia(id, generation, 1).ok());
+	assert(endpoint.dirty && endpoint.unit(0).data == changed && endpoint.unit(1).state == 1);
+	auto units = fixture.runtime.status().capabilities.media_units;
+	assert(units.size() == 2 && units[0].persistence_mode == "persistent" && !units[1].saveable);
+	assert(fixture.runtime.SaveMedia(id, generation, 0).ok());
+	assert(!endpoint.dirty && !endpoint.frozen);
+	assert(fixture.runtime.EjectMedia(id, generation, 0).ok());
+	assert(mount().ok() && endpoint.unit(0).data == changed);
+	assert(ReadText(disk) == base);
+	assert(fixture.runtime.EjectMedia(id, generation, 0).ok());
+	const MediaDataIdentity identity{"fes.c64", binding.game_id, binding.base_media_id, 0};
+	const auto ns = storage.path + "/" + MediaDataNamespace(identity);
+	assert(unlink((ns + "/record.bin").c_str()) == 0);
+	assert(rmdir(ns.c_str()) == 0);
+}
+
 void TestWritableLibraryDiskCaptureRestoreAndFailedSave()
 {
     using namespace mister::native;using namespace mister::native::generated;
@@ -7027,7 +7099,7 @@ void TestZx81ComputerDisplayPackageAdmittedWhenAdvertised()
 
 void TestLiveComputerStatusResponsesMatchRuntime()
 {
-	assert(live_computer_status_responses.size() == 4);
+	assert(live_computer_status_responses.size() == 5);
 	if (std::getenv("FES_EMIT_LIVE_COMPUTER_FIXTURES")) {
 		for (const auto& response : live_computer_status_responses)
 			puts(response.c_str());
@@ -9618,6 +9690,7 @@ int main(int argc,char** argv)
 	TestInspectionReportsActualDriverCompatibilityWithoutMutation();
 	TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation();
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
+	TestC64DiskAndTapeLifecycle();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
 	TestPersistentShellReportsMediaStreamCapability();

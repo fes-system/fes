@@ -1038,7 +1038,7 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 				dst := src + ".BAK"
 				title := "Copy " + e.Name + " to:"
 				if strings.HasPrefix(src, "/usb0/") || strings.HasPrefix(src, "/smb0/") {
-					if gameDst, ok := defaultUSBGameCopyDest(e.Name); ok {
+					if gameDst, ok := defaultUSBGameCopyDest(src); ok {
 						dst = gameDst
 						title = "Copy " + e.Name + " to (edit system dir if needed):"
 					}

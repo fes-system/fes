@@ -16,14 +16,18 @@ func DiskBinding(prior SessionResult) (protocol.MediaUnitBinding, error) {
 	}
 	b := protocol.MediaUnitBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Unit: protocol.AtariStFloppyUnit, Target: prior.Target, TargetID: prior.TargetID}
 	u, known := protocol.MediaUnit(diskPackage(prior.CorePackage), b.Unit)
-	known = known && (u.Interface == protocol.AtariStFloppyInterface() || u.Interface == protocol.PcxtFloppyInterface())
+	companion := map[protocol.RuntimeContract]protocol.RuntimeContract{
+		protocol.C64DiskWriteInterface():       protocol.C64DiskInterface(),
+		protocol.AtariStFloppyWriteInterface(): protocol.AtariStFloppyInterface(),
+		protocol.PcxtFloppyWriteInterface():    protocol.PcxtFloppyInterface(),
+	}
+	known = known && (u.Interface == protocol.AtariStFloppyInterface() || u.Interface == protocol.PcxtFloppyInterface() ||
+		(u.Interface == protocol.C64DiskInterface() && protocol.FloppyWriteUnitCapable(diskPackage(prior.CorePackage), u)))
 	for _, iface := range prior.CorePackage.ActiveInterfaces {
-		if (u.Interface == protocol.PcxtFloppyInterface() && iface.ID == protocol.AtariStFloppyWriteInterface().ID) ||
-			(u.Interface == protocol.AtariStFloppyInterface() && iface.ID == protocol.PcxtFloppyWriteInterface().ID) {
-			known = false
-		}
-		if (iface.ID == protocol.AtariStFloppyWriteInterface().ID || iface.ID == protocol.PcxtFloppyWriteInterface().ID) && (iface.Major != 1 || iface.Minor != 0) {
-			known = false
+		for write, base := range companion {
+			if iface.ID == write.ID && (u.Interface != base || iface.Major != write.Major || iface.Minor != write.Minor) {
+				known = false
+			}
 		}
 	}
 	if !b.Valid() || !known {

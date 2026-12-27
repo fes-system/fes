@@ -132,6 +132,10 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			o.DiskLimitNS = int64(budget)
 			o.LimitNS += o.DiskLimitNS
 		}
+		if program.media0Format == packagestore.C64DiskFormat || program.media1Format == packagestore.C64TapeFormat {
+			o.TapeBytes, o.DiskBytes = o.DiskBytes, o.TapeBytes
+			o.TapeLimitNS, o.DiskLimitNS = o.DiskLimitNS, o.TapeLimitNS
+		}
 	}
 	start := p.limits.Now()
 	last := start

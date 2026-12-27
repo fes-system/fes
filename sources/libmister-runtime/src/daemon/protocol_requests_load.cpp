@@ -427,15 +427,16 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 			!StringMember(*initial, "base_media_id", &base, &error))
 			return error;
 		const auto* initial_size = Find(*initial, "size");
-		const bool pcxt_size = initial_size && initial_size->type == json::Type::integer &&
-			initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes;
+		const bool fixed_size = initial_size && initial_size->type == json::Type::integer &&
+			(initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes ||
+			 initial_size->integer_value == native::generated::FesComputerC64DiskBytes);
 		const bool st_size = BoundedInteger(initial_size,
 			native::generated::FesComputerAtariStFloppyGeometryMinBytes,
 			native::generated::FesComputerAtariStFloppyGeometryMaxBytes) &&
 			native::InferAtariStGeometry(static_cast<std::uint32_t>(initial_size->integer_value));
 		if (!Path(*path) || !Path(*data_root) || !PackageID(*base) || game->empty() || game->size() > 256 ||
 			!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
-			(!pcxt_size && !st_size))
+			(!fixed_size && !st_size))
 			return Invalid("invalid initial disk paths, identity or geometry");
 		if (!IsValidGameSlug(*game))
 			return Invalid("invalid initial disk game identity");

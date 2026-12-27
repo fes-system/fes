@@ -656,6 +656,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		field := index % cg.FesComputerMediaInfoStride
 		if int(unit) < len(p.mediaUnits) {
 			minB, maxB := p.mediaMin, p.mediaMax
+			if unit == 1 && p.caps&cg.FesComputerCapabilityMediaC64Tape != 0 {
+				minB, maxB = cg.FesComputerC64TapeMinBytes, cg.FesComputerC64TapeMaxBytes
+			}
 			if maxB == 0 {
 				minB, maxB = 512, 3<<20
 			}
@@ -876,6 +879,113 @@ func TestDE25StandardFirmwareBudgets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDE25StandardC64DiskSaveAndIndependentTape(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := &rwStandardFS{MapFS: r.f.files.files}
+	lease := &sharedTestLease{r: r.f.lease.r}
+	lease.r.Shared = true
+	store, err := packagestore.New(mem, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := r.f.s
+	svc.state.loader, svc.state.store = loader, store
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+	if !ok {
+		t.Fatal("missing C64 contract")
+	}
+	disk := bytes.Repeat([]byte{0x64}, int(cg.FesComputerC64DiskBytes))
+	tape := []byte("C64-TAPE-RAW\x01\x00\x00\x00\x03\x00\x00\x00\x30\x38\x45")
+	input := func(path, format string, data []byte) packagestore.TapeRequest {
+		mem.MapFS[path] = &fstest.MapFile{Data: data}
+		return packagestore.TapeRequest{Path: path, Format: format, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, int(spec.FirmwareBytes[0]),
+		input("FES/WORK.D64", packagestore.C64DiskFormat, disk),
+		input("FES/TITLE.TAP", packagestore.C64TapeFormat, tape))
+	for k, v := range files {
+		mem.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	backend, err := NewProgramBackend(svc, []ProgramEntry{{ID: "lab", Title: "C64 BASIC", Request: req}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(op, data string) {
+		t.Helper()
+		request, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/"+op, strings.NewReader(data))
+		resp, err := backend.RoundTrip(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(resp.Body)
+			t.Fatalf("%s: %d %s", op, resp.StatusCode, buf)
+		}
+	}
+	launch := func() *standardMockPort {
+		t.Helper()
+		minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(spec.ID)
+		p := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+		p.fwExpectedBytes = uint32(spec.FirmwareBytes[0])
+		p.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+		p.mediaMin, p.mediaMax = cg.FesComputerC64DiskBytes, cg.FesComputerC64DiskBytes
+		p.snapTag = uint16(cg.FesComputerC64DiskLayoutTag)
+		p.snapMajor = uint16(cg.FesComputerC64DiskLayoutMajor)
+		p.snapMinor = uint16(cg.FesComputerC64DiskLayoutMinor)
+		r.f.cpu.port = p
+		r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: p}
+		post("launch", `{"game_id":"lab"}`)
+		status := svc.Status()
+		if status.TapeSHA256 != sha256HexBytes(tape) || status.TapeBytes != len(tape) ||
+			status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) || status.DiskBytes != len(disk) {
+			t.Fatalf("wrong disk or tape at launch: %+v", status)
+		}
+		if fetch, ok := svc.FetchObservation(); !ok || int(fetch.DiskBytes) != len(disk) || int(fetch.TapeBytes) != len(tape) {
+			t.Fatalf("wrong transfer lengths: %+v", fetch)
+		}
+		if !bytes.Equal(p.mediaUnits[1].data, tape) {
+			t.Fatal("initial tape was lost")
+		}
+		return p
+	}
+	p := launch()
+	if !bytes.Equal(p.mediaUnits[0].data, disk) {
+		t.Fatal("initial D64 was lost")
+	}
+	last := len(disk) - 1
+	p.mediaUnits[0].dirty = true
+	p.mediaUnits[0].data[last] = 0xfe
+	post("media/eject", `{"unit":1}`)
+	if status := svc.Status(); status.TapeSHA256 != "" || status.DiskSHA256 != sha256HexBytes(disk) {
+		t.Fatal("tape ejection cleared the wrong digest")
+	}
+	other := bytes.Clone(tape)
+	other[len(other)-1] = 0x55
+	post("media/swap", fmt.Sprintf(`{"unit":1,"format":%q,"data_base64":%q}`, packagestore.C64TapeFormat, base64.StdEncoding.EncodeToString(other)))
+	if !bytes.Equal(p.mediaUnits[1].data, other) || !p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("tape replacement disturbed the unsaved disk")
+	}
+	post("media/save", `{"unit":0}`)
+	if status := svc.Status(); status.TapeSHA256 != sha256HexBytes(other) || status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) {
+		t.Fatal("new tape and saved disk have wrong digests")
+	}
+	if p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("D64 save did not resume the drive")
+	}
+	post("stop", "{}")
+	p = launch()
+	if disk[last] != 0x64 || p.mediaUnits[0].data[last] != 0xfe || !bytes.Equal(p.mediaUnits[0].data[:last], disk[:last]) {
+		t.Fatal("disk snapshot was truncated, lost or overwrote the base image")
+	}
+	post("stop", "{}")
 }
 
 func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {

@@ -209,6 +209,12 @@ catalog. Kits can already read such entries, and none are published.
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
 
+The standalone C64 1.2.0 sources add a writable 1541 and a TAP player.
+The [disk and cassette guide](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+covers library saves and playback. Check the installed package for
+`fes.media.c64-disk-write` and `fes.media.c64-tape` before using them.
+An earlier package with just the disk interface stays write-protected.
+
 ## Living-room software
 
 **Tenfoot** on the kit is the only interactive UI

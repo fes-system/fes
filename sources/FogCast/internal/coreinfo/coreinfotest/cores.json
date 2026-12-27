@@ -168,8 +168,8 @@
    "order": 100,
    "mark": "C64",
    "model": "C64 PAL",
-   "media": "Disk .d64",
-   "hint": "Drive  ·  1541  ·  unit 0",
+   "media": "Disk .d64 and tape .tap",
+   "hint": "1541 drive  ·  Datassette",
    "drive": "Drive 8",
    "maker": "Commodore",
    "year": "1982",
@@ -188,7 +188,7 @@
     },
     {
      "label": "Drives",
-     "value": "One 1541 disk drive. No tape or cartridge yet"
+     "value": "Writable 1541 disk and Datassette playback"
     }
    ],
    "room": "example.core"

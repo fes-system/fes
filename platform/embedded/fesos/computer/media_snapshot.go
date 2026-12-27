@@ -121,7 +121,8 @@ func (c *Computer) captureWritableMedia(ctx context.Context, unit uint8, keepFro
 	zx81 := caps&g.FesComputerCapabilityMediaZx81TapeWrite != 0
 	atari := caps&g.FesComputerCapabilityMediaAtariStFloppyWrite != 0
 	pcxt := caps&g.FesComputerCapabilityMediaPcxtFloppyWrite != 0
-	if !zx81 && !atari && !pcxt {
+	c64 := caps&g.FesComputerCapabilityMediaC64DiskWrite != 0
+	if !zx81 && !atari && !pcxt && !c64 {
 		return nil, false, false, ErrArgument
 	}
 	o, err := c.begin(ctx, "capture-writable-media")
@@ -162,6 +163,12 @@ func (c *Computer) captureWritableMedia(ctx context.Context, unit uint8, keepFro
 			uint32(info.LayoutMajor) == g.FesComputerZx81TapeLayoutMajor &&
 			uint32(info.LayoutMinor) == g.FesComputerZx81TapeLayoutMinor
 		minBytes, maxBytes = g.FesComputerZx81TapeMinBytes, g.FesComputerZx81TapeMaxBytes
+	case c64:
+		validLayout = uint32(info.LayoutTag) == g.FesComputerC64DiskLayoutTag &&
+			uint32(info.LayoutMajor) == g.FesComputerC64DiskLayoutMajor &&
+			uint32(info.LayoutMinor) == g.FesComputerC64DiskLayoutMinor &&
+			info.Size == g.FesComputerC64DiskBytes
+		minBytes, maxBytes = g.FesComputerC64DiskBytes, g.FesComputerC64DiskBytes
 	case pcxt:
 		validLayout = uint32(info.LayoutTag) == g.FesComputerPcxtFloppyLayoutTag &&
 			uint32(info.LayoutMajor) == g.FesComputerPcxtFloppyLayoutMajor &&

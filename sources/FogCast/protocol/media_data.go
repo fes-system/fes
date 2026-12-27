@@ -34,6 +34,7 @@ func PcxtFloppyWriteInterface() RuntimeContract {
 func MediaWriteCapable(p *CorePackageStatus) bool {
 	return p != nil && ComputerMediaABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) &&
 		((activeInterface(p, AtariStFloppyInterface()) && activeInterface(p, AtariStFloppyWriteInterface())) ||
+			(int64(p.ABI.Minor) >= ComputerExtendedMinor && activeInterface(p, C64DiskInterface()) && activeInterface(p, C64DiskWriteInterface())) ||
 			(int64(p.ABI.Minor) >= int64(generated.FesComputerExtendedAbiMinor) && activeInterface(p, PcxtFloppyInterface()) && activeInterface(p, PcxtFloppyWriteInterface())))
 }
 
@@ -43,6 +44,8 @@ func FloppyWriteUnitCapable(p *CorePackageStatus, unit MediaUnitStatus) bool {
 		return false
 	}
 	switch unit.Interface {
+	case C64DiskInterface():
+		return unit.Unit == C64DiskUnit && int64(p.ABI.Minor) >= ComputerExtendedMinor && activeInterface(p, C64DiskWriteInterface())
 	case AtariStFloppyInterface():
 		return unit.Unit == AtariStFloppyUnit && activeInterface(p, AtariStFloppyWriteInterface())
 	case PcxtFloppyInterface():
@@ -52,15 +55,13 @@ func FloppyWriteUnitCapable(p *CorePackageStatus, unit MediaUnitStatus) bool {
 }
 
 // PersistentMediaUnitCapable admits a durable binding only for the writable
-// ST or PC/XT floppy, or the fixed ATA disk, whose binding cannot be checkpointed live.
+// C64, ST or PC/XT floppy, or the fixed ATA disk, whose binding cannot be checkpointed live.
 func PersistentMediaUnitCapable(p *CorePackageStatus, unit MediaUnitStatus) bool {
 	if !activeComputer(p) || unit.Persistence == nil || !unit.Valid() || !activeInterface(p, unit.Interface) {
 		return false
 	}
 	switch unit.Interface {
-	case AtariStFloppyInterface():
-		return FloppyWriteUnitCapable(p, unit)
-	case PcxtFloppyInterface():
+	case C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface():
 		return FloppyWriteUnitCapable(p, unit)
 	case AtaDiskInterface():
 		return ComputerAtaDiskABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) && unit.Unit == AtaDiskUnit && !unit.CanSave()

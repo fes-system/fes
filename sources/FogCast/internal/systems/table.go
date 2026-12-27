@@ -175,7 +175,7 @@ var table = []Row{
 	{
 		PlatformID: "c64", Label: "Commodore 64",
 		Tags:       []string{"cpu:6510", "audio:sid", "class:computer"},
-		Extensions: []string{".d64"}, Capability: CapabilityCatalog,
+		Extensions: []string{".d64", ".tap"}, Capability: CapabilityCatalog,
 	},
 	{
 		PlatformID: "pcxt", Label: "PC/XT",

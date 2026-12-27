@@ -441,6 +441,12 @@ func computerEmptyStartup(d corepackage.Descriptor, iface corepackage.Interface)
 	if !protocol.ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) {
 		return false
 	}
+	switch iface.ID {
+	case protocol.C64DiskWriteInterface().ID:
+		return corepackage.DeclaresWritableC64Disk(d)
+	case protocol.C64TapeInterface().ID:
+		return corepackage.DeclaresC64Tape(d)
+	}
 	pcxt := protocol.PcxtFloppyInterface()
 	if iface.ID == pcxt.ID && iface.Major == int64(pcxt.Major) && iface.Minor == int64(pcxt.Minor) {
 		return d.ABI.Minor >= protocol.ComputerExtendedMinor

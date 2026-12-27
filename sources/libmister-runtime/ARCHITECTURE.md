@@ -1187,6 +1187,19 @@ Physical controller acceptance remains pending.
 tag 4. Admission requires fixed video; `fes.keyboard.hid`, `fes.gamepad.ports`,
 `fes.audio.pcm-s16-stereo-48k` and the Apple II, C64, Spectrum, ZX81 tape and
 Atari ST media interfaces are independent and must be required when declared.
+
+Under `fes.computer` 1.1, the C64's fixed 174,848-byte D64 drive
+can advertise two more capabilities. Both require the base disk.
+`fes.media.c64-disk-write` adds per-game writable media on unit 0. A
+library launch stages the exact disk alongside its game and ROM. The
+runtime restores a matching save before it starts the CPU. Snapshot tag 5
+identifies a complete 35-track D64. Copy all 341 full chunks and the
+256-byte tail, then acknowledge only the saved epoch. Neither the ST boot
+sector geometry check nor the PC/XT disk layout applies.
+`fes.media.c64-tape` plays a validated C64 TAP v0/v1 on unit 1.
+Mounting or ejecting tape preserves unit 0 and its save binding. A disk-only
+package stays write-protected and cannot accept a cassette.
+
 `fes.media.zx81-tape-write` 1.0 is admitted only with the base ZX81 tape
 interface. Its snapshot capture leaves a completed SAVE frozen and dirty until
 the host has durably stored the `.p` and issues a package/generation-bound

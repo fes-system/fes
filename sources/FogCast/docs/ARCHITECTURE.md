@@ -1786,7 +1786,14 @@ A `fes.computer` package projects media role `disk`
 `fes-computer-media-unit-v1`, unit 0. `fes.media.apple2-floppy` 1.0 is format
 `apple2-dos-order`, exactly 143,360 bytes, names `.dsk`/`.do`.
 `fes.media.c64-disk` 1.0 is format `c64-d64`, exactly 174,848 bytes, name
-`.d64`. `fes.media.atari-st-floppy` 1.0 is format `atari-st-floppy`, exactly
+`.d64`. When the package also declares `fes.media.c64-disk-write`, a library
+launch carries the D64 with the ROM, bound to the same game as the
+`fes.machine.model` setting. The unit stays empty when no disk is selected.
+`fes.media.c64-tape` adds unit 1, role `cassette`, format `c64-tap`. Validate
+the C64 header and pulse stream before changing the drive. The unit identity
+distinguishes it from a Spectrum TAP, which follows the PZX conversion path.
+
+`fes.media.atari-st-floppy` 1.0 is format `atari-st-floppy`, exactly
 737,280 bytes, name `.st`; the required geometry extension admits the bounded
 layouts described under [raw floppy geometry](#atari-st-raw-floppy-geometry).
 `fes.media.pcxt-floppy` 1.0 requires `fes.computer` 1.1 and exposes a read-only

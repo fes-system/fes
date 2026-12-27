@@ -107,6 +107,8 @@ func (r *Runtime) loadInitialROMCore(ctx context.Context, staged corepackage.Sta
 		response, err = r.control.(protocol2InitialROMSlotControl).LoadROMSlotComposedCoreWithInitialMedia(ctx, staged.Directory, staged.PackageID, slotExpansionPaths(staged), staged.PayloadPath, *staged.SlotComposition, staged.ProgrammedPath, *staged.ROMLink, initial)
 	case staged.FirmwarePath != "":
 		response, err = r.control.(protocol2FirmwareControl).LoadFirmwareCore(ctx, staged.Directory, staged.PackageID, CoreDataRoot, staged.FirmwarePath, *staged.ROMLink, initial, gameID)
+	case gameID != "":
+		response, err = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(ctx, staged.Directory, staged.PackageID, CoreDataRoot, gameID, staged.ProgrammedPath, *staged.ROMLink, initial)
 	default:
 		dataRoot := ""
 		if staged.Composition == nil {
@@ -135,6 +137,8 @@ func initialMediaMatches(response Protocol2Response, initial *corepackage.Staged
 	expected := protocol.AtariStFloppyInterface()
 	if initial.InterfaceID == protocol.PcxtFloppyInterface().ID {
 		expected = protocol.PcxtFloppyInterface()
+	} else if initial.InterfaceID == protocol.C64DiskInterface().ID {
+		expected = protocol.C64DiskInterface()
 	} else if initial.InterfaceID != "" && initial.InterfaceID != expected.ID {
 		return false
 	}

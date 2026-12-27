@@ -182,8 +182,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			var initial *corepackage.InitialMedia
 			remaining := launchMedia[:0]
 			for _, m := range launchMedia {
-				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m)) {
-					if initialPcxtDisk(inspection.Descriptor, m) {
+				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m) || initialC64Disk(inspection.Descriptor, m)) {
+					if initialC64Disk(inspection.Descriptor, m) {
+						initial, err = snapshotFixedDisk(entry.GameID, m, protocol.C64DiskBytes, protocol.C64DiskInterface())
+					} else if initialPcxtDisk(inspection.Descriptor, m) {
 						initial, err = snapshotInitialPcxtDisk(disk.GameID, m)
 					} else {
 						initial, err = snapshotInitialSTDisk(entry.GameID, m)
@@ -352,7 +354,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		launchMedia[i] = nil
 		if media.unit != nil {
 			// Other removable-media contracts insert after Start. Writable format-3
-			// ST disks have already traveled with ROM activation before CPU release.
+			// disks have already traveled with ROM activation before CPU release.
 			dev := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 			unitBinding := protocol.MediaUnitBinding{PackageID: dev.PackageID, Generation: dev.Generation, Unit: *media.unit, Target: dev.Target, TargetID: dev.TargetID}
 			mediaBudget := 150 * time.Second
@@ -362,7 +364,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			mediaCtx, mediaCancel := context.WithTimeout(parent, max(s.uploadTimeout, mediaBudget))
 			var unitStatus protocol.Status
 			var unitErr error
-			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || (u.Interface == protocol.PcxtFloppyInterface() && protocol.MediaWriteCapable(status.CorePackage))) {
+			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || protocol.FloppyWriteUnitCapable(status.CorePackage, u)) {
 				library := protocol.LibraryMediaBinding{MediaUnitBinding: unitBinding, GameID: entry.GameID, BaseMediaID: media.mediaID}
 				unitStatus, unitErr = s.insertBoundMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding, &library)
 			} else {

@@ -101,7 +101,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   establish hardware acceptance. See [system workbenches](../../docs/hardware-rooms.md)
   and [guided core setup](docs/core-package-library.md#tenfoot-guided-core-setup).
 
-- Library `fes.computer` 1.0 packages (`fes.apple2`, `fes.c64`,
+- Library `fes.computer` 1.0 and 1.1 packages (`fes.apple2`, `fes.c64`,
   `fes.spectrum` and `fes.atari-st`) launch as ordinary `fpga_native` sessions. A format-3
   package links its selected `firmware` ROM at download. An Apple II shell
   with optional `fes.expansion.apple2-bus` selects one card per physical slot;
@@ -113,11 +113,13 @@ and content selection; the MiSTer is a small, directly controlled target.
   launch links the ROM and cards on the host, the target relinks them
   independently and calls the runtime's multi-slot load. See
   [Apple II slot cards](docs/core-package-library.md#apple-ii-slot-cards).
-  The entry's selected medium is delivered to media unit 0; writable ST
-  library disks are restored and inserted before CPU release, and other media
-  is inserted after Start:
-  Apple II is an exact 143,360-byte `.dsk`/`.do` image, Commodore 64 is an
-  exact 174,848-byte `.d64`, Atari ST uses raw `.st` disks (legacy 737,280 bytes;
+  Writable ST and C64 library disks are restored on unit 0 before
+  CPU release. Other removable media is inserted after Start.
+  Apple II uses exact 143,360-byte `.dsk`/`.do` images. Commodore 64 uses
+  exact 174,848-byte `.d64` images. C64 packages advertising the two
+  [media extensions](docs/core-package-library.md#writable-c64-disks-and-cassettes)
+  can save a disk and play a C64 `.tap` on unit 1.
+  Atari ST uses raw `.st` disks (legacy 737,280 bytes;
   packages requiring `fes.media.atari-st-floppy-geometry` also admit
   80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes), and
   the ZX Spectrum models take a `.tzx`, `.tap`, `.pzx` or `.csw` tape of up to

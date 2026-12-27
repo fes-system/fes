@@ -436,21 +436,6 @@ int main(int argc, char **argv) {
     }
 
 #ifndef FES_C64_EXTERNAL_MEDIUM_SIM
-    if (top.writable) {
-        top.writable=0;
-        if (top.medium_busy) { std::fprintf(stderr,"disk still busy\n");return 2; }
-        // Use exclusive creation so a pre-existing user disk cannot be
-        // replaced by a simulation output.
-        FILE* out=std::fopen("snapshot.d64","wbx");
-        if (!out) { std::perror("snapshot.d64"); return 2; }
-        for(unsigned offset=0;offset<174848;++offset) {
-            top.snapshot_addr=offset;
-            top.clk_sys=0;top.eval();
-            top.clk_sys=1;top.eval();
-            if (std::fputc(top.snapshot_data,out)==EOF) { std::fclose(out);return 2; }
-        }
-        if (std::fclose(out)!=0) return 2;
-    }
     std::printf("RTL medium final head=%u rotation=%u cache=%u ready=%u transfer=%u offset=%u\n",top.medium_halftrack,top.medium_rotation,top.medium_cache_ready,top.medium_ready,disk_changes.transferring,disk_changes.transfer_offset);
 #endif
     std::printf("Disk media active=%u changes=%zu\n",disk_changes.active,disk_changes.cycles.size());
@@ -498,6 +483,25 @@ int main(int argc, char **argv) {
         const auto &c = history[i % 64];
         std::printf("%04x %04x %02x %u\n", c.bus, c.pc, c.data, c.state);
     }
+#ifndef FES_C64_EXTERNAL_MEDIUM_SIM
+    // Drain the synchronous snapshot port only after sampling every final
+    // observation. The read clocks keep the CPU running with writes frozen.
+    if (top.writable) {
+        top.writable=0;
+        if (top.medium_busy) { std::fprintf(stderr,"disk still busy\n");return 2; }
+        // Use exclusive creation so a pre-existing user disk cannot be
+        // replaced by a simulation output.
+        FILE* out=std::fopen("snapshot.d64","wbx");
+        if (!out) { std::perror("snapshot.d64"); return 2; }
+        for(unsigned offset=0;offset<174848;++offset) {
+            top.snapshot_addr=offset;
+            top.clk_sys=0;top.eval();
+            top.clk_sys=1;top.eval();
+            if (std::fputc(top.snapshot_data,out)==EOF) { std::fclose(out);return 2; }
+        }
+        if (std::fclose(out)!=0) return 2;
+    }
+#endif
     // This is an observation harness; successful execution is not boot or
     // demo acceptance. RAM and the complete HDMI frame are the evidence.
     return 0;

@@ -17,6 +17,7 @@ import (
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // UploadedSelection holds an in-memory validated core package and any linked
@@ -209,19 +210,19 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 		sent.ProgrammedSHA256 != "" || sent.ProgrammedSize != 0 {
 		return UploadedSelection{}, errors.New("package store: unsupported ROM input composition on DE25")
 	}
-	var stDisk []byte
+	var initialDisk []byte
 	if tr.peek() == "initial-media.st" {
-		stDisk, err = tr.read("initial-media.st", corepackage.AtariStGeometryMaxBytes)
+		initialDisk, err = tr.read("initial-media.st", corepackage.AtariStGeometryMaxBytes)
 		if err != nil {
 			return UploadedSelection{}, err
 		}
 		if sent.InitialMedia == nil || sent.InitialMedia.Unit != 0 ||
-			sent.InitialMedia.Size != int64(len(stDisk)) ||
-			sent.InitialMedia.BaseMediaID != blobHash(stDisk) {
-			return UploadedSelection{}, errors.New("package store: initial ST disk differs from receipt")
+			sent.InitialMedia.Size != int64(len(initialDisk)) ||
+			sent.InitialMedia.BaseMediaID != blobHash(initialDisk) {
+			return UploadedSelection{}, errors.New("package store: initial disk differs from receipt")
 		}
 	} else if sent.InitialMedia != nil {
-		return UploadedSelection{}, errors.New("package store: initial ST disk missing")
+		return UploadedSelection{}, errors.New("package store: initial disk missing")
 	}
 	if err := tr.finish(); err != nil {
 		return UploadedSelection{}, err
@@ -253,16 +254,21 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 		return UploadedSelection{}, err
 	}
 	up := UploadedSelection{Archive: archive, Linked: linked}
-	if len(stDisk) > 0 {
+	if len(initialDisk) > 0 {
 		switch {
+		case corepackage.DeclaresWritableC64Disk(d):
+			if int64(len(initialDisk)) != protocol.C64DiskBytes {
+				return UploadedSelection{}, errors.New("package store: initial C64 disk requires an exact 35-track D64")
+			}
+			up.Tape, up.TapeFormat = initialDisk, C64DiskFormat
 		case corepackage.DeclaresWritablePcxtFloppy(d):
-			if len(stDisk) != 368640 {
+			if len(initialDisk) != 368640 {
 				return UploadedSelection{}, errors.New("package store: initial PC/XT disk requires exact 360 KiB size")
 			}
-			up.Tape = stDisk
+			up.Tape = initialDisk
 			up.TapeFormat = PcxtFloppyFormat
 		case corepackage.DeclaresAtariStFloppy(d):
-			up.Tape = stDisk
+			up.Tape = initialDisk
 			up.TapeFormat = AtariStFloppyFormat
 		default:
 			return UploadedSelection{}, errors.New("package store: initial disk uploaded for unsupported package")

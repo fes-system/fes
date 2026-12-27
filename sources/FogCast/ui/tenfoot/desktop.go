@@ -956,7 +956,17 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 // defaultUSBGameCopyDest maps known FESDATA3 media extensions to a directory
 // scanned by nativefabric.fesData3SystemScans so copied USB games appear in
 // Tenfoot after `packages refresh`.
-func defaultUSBGameCopyDest(name string) (string, bool) {
+func defaultUSBGameCopyDest(src string) (string, bool) {
+	name := path.Base(src)
+	// Both machines use .tap. Respect C64 folders on the source drive
+	// without guessing the encoding or reading a file on the UI thread.
+	if strings.EqualFold(path.Ext(name), ".tap") {
+		for _, part := range strings.Split(path.Dir(src), "/") {
+			if strings.EqualFold(part, "c64") || strings.EqualFold(part, "Commodore 64") || strings.EqualFold(part, "Commodore64") {
+				return "/fesdata3/games/c64/" + name, true
+			}
+		}
+	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".gdi":
 		return "/fesdata3/games/dc/" + name, true
