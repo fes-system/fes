@@ -20,12 +20,6 @@ system = "coleco"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.apple2"
-label = "Apple II"
-system = "apple2"
-standing = "experimental"
-
-[[cores]]
 core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"

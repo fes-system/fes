@@ -21,7 +21,6 @@ version = 1
 "fes.pong" = ["cores/fes-pong"]
 "fes.zx81" = ["cores/fes-zx81"]
 "fes.coleco" = ["cores/fes-coleco"]
-"fes.apple2" = ["cores/fes-apple2"]
 "fes.c64" = ["cores/fes-c64"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]

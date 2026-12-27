@@ -365,7 +365,7 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
@@ -575,7 +575,7 @@ FPGA_PRODUCER_HELPERS = {
 CORE_DIRECTORIES = {
     'fes-pong': ('pong',), 'pong': ('pong',),
     'fes-zx81': ('zx81',), 'fes-coleco': ('coleco',),
-    'fes-menu': ('menu',), 'fes-apple2': ('apple2',),
+    'fes-menu': ('menu',),
     'fes-c64': ('c64',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
     'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',), 'fes-cdi': ('cdi',),
@@ -604,23 +604,21 @@ SHARED_RTL = {
     'fes_computer_gp.v': ('coleco',),
     'fes_application_gp.v': ('application', 'coleco', 'menu', 'ramtest'),
     'fes_video_720p.v': ('pong', 'ramtest'),
-    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco',),
     'fes_z80_ce.sv': ('coleco',),
     'fes_machine_model.sv': ('zx81', 'c64', 'pc386'),
-    'fes_computer_mailbox.v': ('apple2', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
+    'fes_computer_mailbox.v': ('c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'),
 }
-# Apple II socket generator and card producer regenerate or build its RTL.
-APPLE2_SCRIPTS = frozenset({'apple2_slots.py', 'build_apple2_slot_card.py'})
 C64_SCRIPTS = frozenset({'c64_slots.py', 'build_c64_slot_card.py'})
 ATARI_ST_SCRIPTS = frozenset({'atari_st_slot.py', 'build_atari_st_slot_card.py',
                              'fetch_atari_st_emutos.py'})
@@ -914,7 +912,7 @@ def fpga_cores(path):
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
             if len(parts) >= 5 and parts[3] == 'cpu6502':
-                return ('apple2', 'c64'), 'shared 6502 consumers'
+                return ('c64',), 'shared 6502 consumers'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
@@ -951,8 +949,6 @@ def fpga_cores(path):
             return ('zx81',), 'session-display plane simulation recipe'
         if parts[1] in ('build_zx81_openrom.py', 'z80asm.py'):
             return ('zx81',), 'open ZX81 ROM and its assembler'
-        if parts[1] in APPLE2_SCRIPTS:
-            return ('apple2',), 'Apple II socket/card recipe'
         if parts[1] in ('build_c64_openrom.py', 'sim_c64_openrom.py', 'c64_tape.py'):
             return ('c64',), 'C64 open ROM and machine test'
         if parts[1] in C64_SCRIPTS:

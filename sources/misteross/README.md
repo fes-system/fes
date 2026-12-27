@@ -39,7 +39,7 @@ programs the FPGA. misteross stops at the RBF. No build target programs a kit.
 go through FogCast as described packages; the contained development-RBF path
 serves experiments.
 
-ZX81, Apple II, C64, Spectrum and Atari ST seal format-3 packages
+ZX81, C64, Spectrum and Atari ST seal format-3 packages
 containing a blank base RBF and an authenticated ROM map. ZX81 requires an
 exact 8192-byte firmware input (`make zx81-openrom` builds a free one into
 `build/zx81-openrom`; see [FES ZX81](../../docs/fes-zx81.md#open-rom)). The factory
@@ -76,7 +76,7 @@ builds the video variant. The shared RTL contract is owned by
 The bootstrap image installs `fes.menu` only (fes#919). First-party playable
 offerings install through the core library; `config/core-library.toml` registers
 `fes.pong`, `fes.zx81`, `fes.coleco` and `fes.ramtest` as supported, and
-`fes.spectrum`, `fes.atari-st`, `fes.c64` and `fes.apple2`
+`fes.spectrum`, `fes.atari-st` and `fes.c64`
 as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
 producer exists.
@@ -176,20 +176,18 @@ and puts packages into an ordinary shell bundle (`compose`). See
 [the DE25 board notes](docs/architecture/de25-board.md#separately-built-personas).
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 11-persona set
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 10-persona set
 `idle`, `zx81`, `486sx`, `pong`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
 `persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
 `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
-`persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `apple2` /
-`persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, `pc286` /
+`persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `pc286` /
 `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and `coleco` /
 `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
 Unlike the standalone ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM (`128 KiB`
 M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 disk store),
 `pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font image plus the
-256 MiB HPS DDR window, `atari_st` (`0xc0030009`, `fes.atari-st`) requires a 192 KiB
-ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), and
-`apple2` (`0xc003000a`, `fes.apple2`) requires a 16 KiB Apple II+ ROM (`143,360`-byte M20K Disk II store), all uploaded at launch via
+256 MiB HPS DDR window, and `atari_st` (`0xc0030009`, `fes.atari-st`) requires a 192 KiB
+ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), all uploaded at launch via
 `fes.fabric.firmware-upload` `1.0`, while `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in
 96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM) stages cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
@@ -335,14 +333,14 @@ make toolchain
 lane for consumers that still select that lock. Every registered OSS core has a
 matching `toolchain-fes-<core>` target that provisions its
 `cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco,
-Apple II, C64, Spectrum, RAM Tester and Atari ST. Without a
+C64, Spectrum, RAM Tester and Atari ST. Without a
 cache, each producer reads the local install that its own target writes.
 The ZX81 family's registered lock is `cores/fes-zx81/quartus.lock`
 (Quartus Lite through `QUARTUS_ROOTDIR`). Its `make toolchain-fes-zx81`
 target provisions `cores/fes-zx81/toolchain.lock`, which supplies the pinned
 Mistral ROM database that producer reads and the advisory nextpnr shell and
-carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Apple II and Atari ST use
-nextpnr `5fe55f3d` from nextpnr #276; their shell validators require that
+carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Atari ST uses
+nextpnr `5fe55f3d` from nextpnr #276; its shell validator requires that
 producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
 Spectrum and C64 use nextpnr main `bd7a1c0d`,
 which contains #276 as merged. Coleco has its own slot
@@ -389,7 +387,6 @@ This path does not seal `fes.zx81`.
 | `scripts/experiment_policy.py` | Closed experiment list and checks |
 | `scripts/build_fes_*.py` | Core producers |
 | `toolchain.lock` | Shared OSS compiler pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`, nextpnr `9128800f`) and the HIP cache slot for every described recipe whose lock matches it |
-| `cores/fes-apple2/toolchain.lock` | Per-core lock using nextpnr `5fe55f3d` for the #276 F0/F1 boundary route-through map |
 | `cores/fes-spectrum/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Per-core locks using nextpnr main `bd7a1c0d` (#276 merged, same F0/F1 map) |
 | `cores/fes-coleco/toolchain.lock` | Coleco's nextpnr `bec82e36` pin; Yosys matches the repository lock (`a4f4f071`). The nextpnr pin has its own HIP cache slot |
 | `boards/de10nano/` | Shared device and pin constraints |

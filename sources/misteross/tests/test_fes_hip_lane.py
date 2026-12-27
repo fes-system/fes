@@ -44,7 +44,6 @@ LIVE_HIP_LOG = (
 )
 OFF_CONFIGURATION = "gpu-router=OFF; hip-architectures=unused"
 CUDA_PRODUCERS = (
-    "build_fes_apple2_oss",
     "build_fes_atari_st_oss",
     "build_fes_c64_oss",
     "build_fes_coleco_socket_v2",
@@ -485,7 +484,6 @@ class FesHipLaneTests(unittest.TestCase):
             "fes.pong": "toolchain-fes-pong",
             "fes.zx81": "toolchain-fes-zx81",
             "fes.coleco": "toolchain-fes-coleco",
-            "fes.apple2": "toolchain-fes-apple2",
             "fes.c64": "toolchain-fes-c64",
             "fes.ramtest": "toolchain-fes-ramtest",
             "fes.atari-st": "toolchain-fes-atari-st",

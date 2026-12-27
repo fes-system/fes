@@ -18,7 +18,7 @@ The locked idle core is the in-tree misteross seal
 bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
-(`fes.menu`, `fes.pong`, `fes.coleco`, `fes.apple2`,
+(`fes.menu`, `fes.pong`, `fes.coleco`,
 `fes.c64`, `fes.spectrum`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
@@ -102,16 +102,13 @@ This path needs no Python on the kit and requires runtime capability
 `rom_linking: 1`. Status records the map, source ROM and programmed RBF digests;
 restart adoption independently reconstructs the retained programmed bytes.
 
-The ZX81, Apple II, Commodore 64, ZX Spectrum 48K and Atari ST
+The ZX81, Commodore 64, ZX Spectrum 48K and Atari ST
 producers export format 3 when sealed. The factory Coleco and development
 MegaCart producers export format 4.
 Other core producers retain format 2 and their current media/firmware paths
 until explicitly converted. The factory Coleco requires an
 exact 8 KiB `coleco-bios` and 16 KiB `coleco-cart`. Pad a shorter fixed-map
-cartridge with `0xff` before import. Apple II requires an exact 16 KiB
-`apple2-firmware` image covering `$C000–$FFFF`; its slot cards and floppy
-media are separate inputs (see the
-[core README](../sources/misteross/cores/fes-apple2/README.md)).
+cartridge with `0xff` before import.
 All C64 and C64C models on DE10 and DE25 use one 36 KiB `c64-firmware`
 image with 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541
 ROM in that order. [FES Open C64](../sources/misteross/firmware/c64/README.md)

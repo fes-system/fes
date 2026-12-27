@@ -60,7 +60,6 @@ HIGHLIGHTS = {
     'fes.ramtest': 'pad, HDMI',
     'fes.zx81': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
-    'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
     'fes.atari-st': 'disk, keys, mouse, HDMI',
     'fes.atari-ste': '—',
@@ -91,7 +90,6 @@ DETAILS = {
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
-    'fes.apple2': ('sources/misteross/cores/fes-apple2/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
@@ -120,7 +118,7 @@ FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 LADDER_QUOTES = (
     'Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386.',
     'non-blocking for DE10 pc386 tier 1. #1494 stays open;',
-    'Coleco and Apple II are tier 2 once they meet the port',
+    'Coleco is tier 2 once it meets the port',
     'Pong and RAM Tester are utilities and demos, outside the ladder',
 )
 # Where the plan names a condition rather than a tier, the id names the
@@ -128,13 +126,13 @@ LADDER_QUOTES = (
 LADDER_HEADING = '## Tiers'
 # The conditions the pending placements hang on. If the plan stops naming one,
 # that placement may have been decided and the rows need re-reading.
-LADDER_CONDITIONS = ('once they meet the port',)
+LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
         'fes.zx81',
         'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
     }),
-    '2-pending': frozenset({'fes.coleco', 'fes.apple2'}),
+    '2-pending': frozenset({'fes.coleco'}),
     'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
