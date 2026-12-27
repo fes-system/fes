@@ -30,12 +30,11 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `atari_st` | `0xc0030009` | `fes.atari-st` | `persona_atari_st_b2` |
 | `apple2` | `0xc003000a` | `fes.apple2` | `persona_apple2_b2` |
 | `pc286` | `0xc003000b` | `fes.pc286` | `persona_pc286_b2` |
-| `sg1000` | `0xc003000c` | `fes.sg1000` | `persona_sg1000_b2` |
 | `coleco` | `0xc003000d` | `fes.coleco` | `persona_coleco_b2` |
-| `sms` | `0xc003000e` | `fes.sms` | `persona_sms_b2` |
 
-`0xc0030005` belonged to the removed RISC-V demo core. Released shell bundles
-still carry it, so don't give the ID to another persona.
+`0xc0030005` belonged to the removed RISC-V demo core, `0xc003000c` to SG-1000
+and `0xc003000e` to Master System. Released shell bundles still carry them, so
+don't give these IDs to another persona.
 
 Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`,
 `apple2`), 36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).

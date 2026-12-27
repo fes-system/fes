@@ -39,11 +39,10 @@ programs the FPGA. misteross stops at the RBF. No build target programs a kit.
 go through FogCast as described packages; the contained development-RBF path
 serves experiments.
 
-ZX81, SMS, SG-1000, Apple II, C64, Spectrum and Atari ST seal format-3 packages
+ZX81, Apple II, C64, Spectrum and Atari ST seal format-3 packages
 containing a blank base RBF and an authenticated ROM map. ZX81 requires an
 exact 8192-byte firmware input (`make zx81-openrom` builds a free one into
-`build/zx81-openrom`; see [FES ZX81](../../docs/fes-zx81.md#open-rom)); SMS requires an exact 32768-byte cartridge
-input; SG-1000 requires an exact 16384-byte cartridge input. The factory
+`build/zx81-openrom`; see [FES ZX81](../../docs/fes-zx81.md#open-rom)). The factory
 Coleco producer seals format-4 packages with an exact 8192-byte `coleco-bios`
 and 16384-byte `coleco-cart`. Map extraction checks the selected Mistral
 database, routed ROM placements and blank INIT bits. ROM-less producers
@@ -80,8 +79,7 @@ offerings install through the core library; `config/core-library.toml` registers
 `fes.spectrum`, `fes.atari-st`, `fes.c64` and `fes.apple2`
 as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
-producer exists. SMS and SG-1000 retain development recipes but are outside
-the first-party catalog.
+producer exists.
 
 The first 16-bit machine is the [Atari 520ST](cores/fes-atari-st/README.md):
 real 68000, physical SDRAM arbitration, pluggable 192 KiB firmware and
@@ -178,16 +176,14 @@ and puts packages into an ordinary shell bundle (`compose`). See
 [the DE25 board notes](docs/architecture/de25-board.md#separately-built-personas).
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 13-persona set
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 11-persona set
 `idle`, `zx81`, `486sx`, `pong`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
 `persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
 `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
 `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `apple2` /
 `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`, `pc286` /
-`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, `sg1000` /
-`persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`, `coleco` /
-`persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and `sms` /
-`persona_sms_b2.slot0.rbf` -> `persona_sms.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
+`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and `coleco` /
+`persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
 Unlike the standalone ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM (`128 KiB`
 M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 disk store),
 `pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font image plus the
@@ -195,7 +191,7 @@ M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 
 ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), and
 `apple2` (`0xc003000a`, `fes.apple2`) requires a 16 KiB Apple II+ ROM (`143,360`-byte M20K Disk II store), all uploaded at launch via
 `fes.fabric.firmware-upload` `1.0`, while `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in
-96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM), and `sms` (`0xc003000e`, `fes.sms`, `fes.simple-computer` `1.0` `caps=0x001f`) stage cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
+96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM) stages cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
@@ -261,7 +257,7 @@ back only the DE25 ZX81-family cells.
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see
 [the CPU contract](cores/fes-common/rtl/z80/README.md) for interfaces and the
-Cyclone V timing diagnostic. Coleco, SMS, SG-1000, ZX81 and the Spectrum models select the
+Cyclone V timing diagnostic. Coleco, ZX81 and the Spectrum models select the
 NMOS variant; the Spectrum ULA stretches its clock enables for contention.
 Each machine needs its own timing and kit acceptance.
 
@@ -286,8 +282,6 @@ the HIP tools from `make toolchain-fes`, not the GPU-off build.
 | `fes.pong` | `make sim-fes-pong` | `make build-fes-pong` | none on the product path | library, supported |
 | `fes.zx81` | `make sim-fes-zx81` (includes live session display) | `make build-fes-zx81` (advisory) | `make build-fes-zx81-quartus` (registered) | library, supported |
 | `fes.coleco` | `make sim-fes-coleco` | `make build-fes-coleco` | `make build-fes-coleco-quartus` (oracle) | library, supported |
-| `fes.sms` | `make sim-fes-sms` and `make sim-fes-sms-oss` | `make build-fes-sms` | `make build-fes-sms-quartus` (oracle) | development; outside first-party catalog |
-| `fes.sg1000` | `make sim-fes-sg1000-rom-link` (plus `make sim-fes-sg1000` and `make sim-fes-sg1000-oss` diagnostics) | `make build-fes-sg1000` | `make build-fes-sg1000-quartus` (oracle) | development; outside first-party catalog |
 | `fes.spectrum` (48K, 128K/+2, +2A/+3, Pentagon) | `make sim-fes-spectrum` | `make build-fes-spectrum` | none | library, experimental |
 | `fes.ramtest` | `make sim-fes-ramtest` | `make build-fes-ramtest-100` | `make build-fes-ramtest-quartus` (oracle) | library utility, supported, OSS 100 MHz |
 | splash / idle | `make sim-fes-splash` | `make build-fes-splash` | none | `sealed/fes-splash.rbf`, not a play package |
@@ -299,13 +293,7 @@ linked at launch. Pull-request CI runs
 `make sim-fes-zx81-smoke`, which boots the open diagnostic firmware and runs the
 ROM-independent model and ZX80 tape-load probes.
 
-`fes.sms` uses `fes.simple-computer`; `fes.sg1000` uses `fes.application`
-with two gamepad ports. Both use sealed, linked cartridge ROMs. Their Quartus
-diagnostic builds use a media mailbox; the ROM-link OSS packages disable blob
-commands. Do not use `fes.mastersystem`.
-The SMS OSS producer (`fes-sms`) is a first-pass HIP
-seed/weight search: it starts at seed 3 / HeAP 1000, then the remaining seeds
-and weight 300. Core details are in [Cores](docs/cores.md).
+Core details are in [Cores](docs/cores.md).
 
 Sealed outputs:
 
@@ -313,8 +301,6 @@ Sealed outputs:
 build/fes-pong/core.rbf
 build/fes-zx81-oss/core.rbf
 build/fes-coleco-socket-v2/core.rbf
-build/fes-sms-oss/core.rbf
-build/fes-sg1000-oss/core.rbf
 build/packages/<package-id>/manifest.toml
 build/packages/<package-id>/core.rbf
 build/fes-splash/core.rbf
@@ -348,8 +334,8 @@ make toolchain
 `make toolchain-fes` provisions the repository-level `toolchain.lock` HIP
 lane for consumers that still select that lock. Every registered OSS core has a
 matching `toolchain-fes-<core>` target that provisions its
-`cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco, SMS,
-SG-1000, Apple II, C64, Spectrum, RAM Tester and Atari ST. Without a
+`cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco,
+Apple II, C64, Spectrum, RAM Tester and Atari ST. Without a
 cache, each producer reads the local install that its own target writes.
 The ZX81 family's registered lock is `cores/fes-zx81/quartus.lock`
 (Quartus Lite through `QUARTUS_ROOTDIR`). Its `make toolchain-fes-zx81`

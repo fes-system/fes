@@ -22,7 +22,7 @@ FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
 # Byte-pinned copies whose links resolve at their source location.
 VERBATIM_COPIES = frozenset({
-    # mister-packages docs/media-stream.md; sha256 asserted by test_build_fes_sms.
+    # An earlier copy of mister-packages docs/media-stream.md.
     'sources/misteross/docs/contracts/media-stream-1.0.md',
 })
 VALIDATION_ROOTS = (

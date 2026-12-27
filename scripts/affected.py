@@ -365,7 +365,7 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
@@ -572,13 +572,10 @@ FPGA_PRODUCER_HELPERS = {
     'toolchain_cache_maintenance.py',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
 }
-# Directory ownership includes cross-core consumers: SG-1000 and SMS still include Coleco generated headers.
-# Shared implementation has moved into fes-common, but those edges remain.
-COLECO_CONSUMERS = ('coleco', 'sg1000', 'sms')
 CORE_DIRECTORIES = {
     'fes-pong': ('pong',), 'pong': ('pong',),
-    'fes-zx81': ('zx81',), 'fes-coleco': COLECO_CONSUMERS,
-    'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
+    'fes-zx81': ('zx81',), 'fes-coleco': ('coleco',),
+    'fes-menu': ('menu',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
     'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',), 'fes-cdi': ('cdi',),
@@ -600,20 +597,20 @@ SHARED_RTL = {
     'fes_native_cdc.v': ('coleco',),
     'fes_native_video.v': ('coleco',),
     'fes_native_video_cart.v': ('coleco',),
-    'coleco_vdp.sv': COLECO_CONSUMERS,
-    'coleco_dpram.v': COLECO_CONSUMERS,
-    'coleco_video_dpram.v': (*COLECO_CONSUMERS, 'pcxt'),
-    'coleco_video_720p.v': COLECO_CONSUMERS,
-    'fes_computer_gp.v': COLECO_CONSUMERS,
-    'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest'),
+    'coleco_vdp.sv': ('coleco',),
+    'coleco_dpram.v': ('coleco',),
+    'coleco_video_dpram.v': ('coleco', 'pcxt'),
+    'coleco_video_720p.v': ('coleco',),
+    'fes_computer_gp.v': ('coleco',),
+    'fes_application_gp.v': ('application', 'coleco', 'menu', 'ramtest'),
     'fes_video_720p.v': ('pong', 'ramtest'),
-    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
-    'fes_sn76489.sv': ('coleco', 'sg1000'),
-    'fes_z80_ce.sv': COLECO_CONSUMERS,
+    'fes_sn76489.sv': ('coleco',),
+    'fes_z80_ce.sv': ('coleco',),
     'fes_machine_model.sv': ('zx81', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
@@ -838,7 +835,7 @@ def fpga_cores(path):
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'z80'):
             if parts[2] == 'rtl':
-                return ('z80', 'coleco', 'sg1000', 'sms', 'zx81'), 'shared original Z80 RTL consumers'
+                return ('z80', 'coleco', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):

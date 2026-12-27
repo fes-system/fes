@@ -109,7 +109,7 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        for core_id in ('fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'):
+        for core_id in ('fes.coleco', 'fes.apple2'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('2-pending', by_id[core_id]['quality_tier'])
         for row in data['cores']:
@@ -317,10 +317,10 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual('held-back', by_id['fes.coleco']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
         self.assertIn('- **v2:** `fes.pcxt-dos`, `fes.pc386`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        del by_id['fes.sms']['release']
+        del by_id['fes.coleco']['release']
         by_id['z80']['release'] = 'v1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.sms release None is not one of v1, v2, held-back", errors)
+        self.assertIn("fes.coleco release None is not one of v1, v2, held-back", errors)
         self.assertIn('z80 is not a release package but records release', errors)
 
     def test_de25_cells_follow_producers_and_distinguish_partial_groups(self):

@@ -951,18 +951,16 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 13
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 11
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
 `atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`,
 `apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`,
-`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`,
-`sg1000` emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`,
-`coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`, and
-`sms` emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`).
-Within that bundle, all thirteen non-idle personas write raw frames to the HPS DDR
+`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and
+`coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`).
+Within that bundle, all ten non-idle personas write raw frames to the HPS DDR
 window for CPU-HDMI scanout (`video_active = 1'b0`, manifest `capture` field;
 `fes.fabric.de25-scanout` `1.3` + `fes.video.session-display` `1.0`) while
 leaving the static `pr_base_b2` shell unchanged:
@@ -1021,13 +1019,6 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_hps_window_capture` (`.ENABLE_SESSION_DISPLAY(1)` +
   `.ENABLE_HPS_DDR_WINDOW(1)`, `caps=0x301f`; `persona_apple2_b2.sdc` and
   `apple2_video.v` removed).
-- `sg1000` (`0xc003000c`, `fes.sg1000`, `capture: "de25-native"`):
-  `fes.application` `1.0` (`caps=0x0936`) with 16 KiB `fes.media.blob` cartridge
-  staging, deferred `ExecutionRelease`, and `256x192` TMS9918 `pix_step` packer
-  -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
-  `fes_de25_hps_window_capture` (`coleco_video_720p.v` and
-  `sg1000_application_gp.v` removed; `coleco_video_dpram.v` retained for VDP
-  line buffers).
 - `coleco` (`0xc003000d`, `fes.coleco`, `capture: "de25-native"`):
   `fes.application` `1.0` (`caps=0x097e`) with built-in 8 KiB reset ROM, 32 KiB
   `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
@@ -1035,15 +1026,8 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
   `fes_de25_hps_window_capture` (`coleco_video_720p.v` removed;
   `coleco_video_dpram.v` retained for VDP line buffers).
-- `sms` (`0xc003000e`, `fes.sms`, `capture: "de25-native"`):
-  `fes.simple-computer` `1.0` (`caps=0x011f`) with 32 KiB
-  `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
-  `ExecutionRelease`, and `256x192` RGB222 `pix_step` packer ->
-  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=16`) +
-  `fes_de25_hps_window_capture` (`sms_video_720p.v` removed;
-  `coleco_video_dpram.v` retained for VDP line buffers).
 
-All 13 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
+All 10 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
 the fabric pixel-domain mux (`fes_hdmi_pr_video_mux`), `persona_idle_b2.sdc`,
 `persona_486sx_b2.sdc`, and the `pixel_clk`, `pixel_reset_n`, `machine_video`,
 and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.

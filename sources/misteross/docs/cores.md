@@ -27,8 +27,7 @@ Boards, toolchains and support tiers for these cores are the parent
 live in FES `config/core-recipes.toml`. The bootstrap
 image installs the idle display `fes.menu` only (fes#919); first-party playable
 offerings are core-library installations with a standing in
-`config/core-library.toml`. SMS and SG-1000 retain development recipes but
-are outside the first-party catalog. `fes.coleco` and `fes.atari-st` are
+`config/core-library.toml`. `fes.coleco` and `fes.atari-st` are
 video-socket shells whose sealed Direct and Scanlines parts install alongside them. ST
 firmware remains a separate user input. A producer in this module registers
 nothing by itself.
@@ -39,8 +38,6 @@ nothing by itself.
 | `fes.pong` | `cores/fes-pong` | `fes.simple-game` | `cores/fes-pong/toolchain.lock` | `make build-fes-pong` | supported |
 | `fes.zx81` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-zx81` | supported; ZX81, ZX80, TS1000 and TS1500 by setting |
 | `fes.coleco` | `cores/fes-coleco` | `fes.application` with session display and HPS DDR | `cores/fes-coleco/toolchain.lock` | `make build-fes-coleco-native-video` (FES selects the native variant) | supported; optional Coleco bus 2.0 and mandatory linked native video; Direct and Scanlines parts ship alongside |
-| `fes.sms` | `cores/fes-sms` | `fes.simple-computer` | `cores/fes-sms/toolchain.lock` | `make build-fes-sms` | outside first-party catalog |
-| `fes.sg1000` | `cores/fes-sg1000` | `fes.application` | `cores/fes-sg1000/toolchain.lock` | `make build-fes-sg1000` | outside first-party catalog |
 | `fes.apple2` | `cores/fes-apple2` | `fes.computer` | `cores/fes-apple2/toolchain.lock` | `make build-fes-apple2` (HIP default; shared-pin seal still open) | experimental; per-slot cards via `scripts/build_apple2_slot_card.py` |
 | `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
 | `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
@@ -60,15 +57,12 @@ a package. The package is `cores/fes-pong`. ZX81 has no
 `cores/fes-zx81/README.md`. Its machine contract is the ZX81 sections of
 [the architecture](architecture.md).
 
-Do not use `fes.mastersystem`. The Sega Master System package id is `fes.sms`.
-
 Currency against the shared HIP pin, the first-party Z80 and the two display
 contracts is [core alignment](../../../docs/core-alignment.md). A dedicated
 lock in the table above is the pin that producer authenticates today. It is
 not permission to add another lock.
 
-Quartus recipes `build-fes-coleco-quartus`, `build-fes-sg1000-quartus` and
-`build-fes-sms-quartus` are bring-up oracles. `make build-fes-zx81-quartus`
+The Quartus recipe `build-fes-coleco-quartus` is a bring-up oracle. `make build-fes-zx81-quartus`
 is the ZX81-family Quartus Lite producer: a format-3 package with blank ROM
 lanes and the same ROM map as the OSS package, without the expansion socket.
 A failed HIP route does not fall back to Quartus. Quartus never programs a kit.
@@ -245,7 +239,7 @@ The 68EC030 is not finished and no core uses it yet.
 `cores/fes-common/rtl/z80`. This is a shared CPU development lane, not a play
 package. The [CPU contract](../cores/fes-common/rtl/z80/README.md) lists the
 interfaces, published behavior sources, tests and contained Cyclone V timing
-diagnostic. SG-1000, ZX81 and the Spectrum models select the NMOS CPU. Each
+diagnostic. ZX81 and the Spectrum models select the NMOS CPU. Each
 full shell must pass its clock constraints before sealing; CPU-only timing
 does not establish that.
 Optimizer handoffs can pass `--max-aluts` to `scripts/build_fes_spectrum_oss.py`
@@ -257,15 +251,11 @@ zero-build-ID synthesis does not qualify a handoff.
 ## Update an existing core
 
 1. Read that core's `README.md` if it has one, and the matching section of
-   [the architecture](architecture.md). SMS and SG-1000 also have an `-oss`
-   simulation lane. Run that lane when you touch OSS-conditional RTL
-   (`FES_SMS_OSS`, `FES_SG1000_OSS`, `FES_COLECO_OSS`). Both defines are
-   required on the SMS and SG-1000 OSS sims. `FES_SMS_OSS` or
-   `FES_SG1000_OSS` alone does not select the Coleco M10K and VDP wrappers.
+   [the architecture](architecture.md).
 2. Edit that core's RTL, constraints and tests. `cores/fes-common/rtl` is
    shared. The CPU enables, NMOS Z80, PLLs, RAMs, TMS9918 path and
-   simple-computer mailbox there are used by more than one of Coleco, SMS
-   and SG-1000. `fes_video_720p.v` is also on the Pong path. A
+   simple-computer mailbox there serve Coleco, and the CPU, PLLs and RAMs serve
+   other cores too. `fes_video_720p.v` is also on the Pong path. A
    change in `fes-common` is not local to the core directory you opened.
 3. Run the focused simulation (`make help` for the full list). Coleco's
    aggregate is `make sim-fes-coleco`. One board case is
@@ -274,16 +264,16 @@ zero-build-ID synthesis does not qualify a handoff.
 4. Seal only from a clean committed tree. From this module:
 
 ```sh
-make toolchain-fes-sms
-make build-fes-sms CACHE_ROOT=/absolute/cache
+make toolchain-fes-c64
+make build-fes-c64 CACHE_ROOT=/absolute/cache
 ```
 
 Use the toolchain target that matches the lock in the table above.
 `CACHE_ROOT` is optional. Omit it to use the repository-local HIP install.
-`CACHE_ROOT=/absolute/cache make build-fes-sms` and
-`make build-fes-sms CACHE_ROOT=/absolute/cache` are both valid. The same
-spelling works for `build-fes-pong`, `build-fes-zx81`, `build-fes-coleco`
-and `build-fes-sg1000`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
+`CACHE_ROOT=/absolute/cache make build-fes-c64` and
+`make build-fes-c64 CACHE_ROOT=/absolute/cache` are both valid. The same
+spelling works for `build-fes-pong`, `build-fes-zx81` and
+`build-fes-coleco`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
 select that cache. If both variables are set they must be the same absolute
 path.
 
@@ -311,18 +301,6 @@ For those HIP play-package producers, the route log must name a live HIP
 backend. A command line that merely contains `--router gpu` is not enough.
 CPU-reference fallback is rejected. The splash producer is the exception:
 it stays on the generic GPU-off toolchain.
-
-SMS place-and-route is a first-pass search: it starts at seed 3 / HeAP 1000,
-then the remaining `PLACER_SEEDS` and weight 300. Final structured `clk_sys`
-and `pixel_clk` rows must meet 52 MHz and 74.25 MHz.
-
-SG-1000's format-3 producer uses a bounded 20-candidate first-pass placement
-search from a clean tree. It exports a
-blank 16 KiB cartridge ROM and authenticated map for download-time linking.
-The 2026-09-16 gap ladder records a HIP route of the earlier synth-only
-netlist (`BUILD_ID` all zeros), not acceptance of the new sealed bitstream.
-The recipe is registered in `config/core-recipes.toml`; the package installs
-through the core library.
 
 5. Stop at the RBF unless the task also includes a parent change. Registering
    a recipe, preparing a package, and kit use are FES steps:
@@ -367,9 +345,9 @@ EmuTOS or Atari ROMs.
    implement.
 2. Add `cores/fes-<id>/` with RTL, constraints, simulation and a README that
    says what the slice implements and what it does not. Package id, FogCast
-   system name and directory name must be one choice. SMS is the example:
-   directory `fes-sms`, id `fes.sms`, not a second spelling.
-3. Add a producer next to `scripts/build_fes_sms_oss.py` or the closest
+   system name and directory name must be one choice. The C64 is the example:
+   directory `fes-c64`, id `fes.c64`, not a second spelling.
+3. Add a producer next to `scripts/build_fes_c64_oss.py` or the closest
    sibling. It authenticates one lock, requires a clean committed module,
    and never programs hardware. A new core with a ROM embedded in CRAM seals
    a producer-derived ROM map in format 3. ROM-less cores keep format 2.
@@ -412,11 +390,6 @@ framebuffer `0x002f`. Idle handling must not send those commands.
 
 ## Status that is easy to get wrong
 
-- `fes.sms` is outside the first-party catalog. Historical parent pins and launch/Stop
-  records do not accept HDMI audio on a bitstream built later. Kit HDMI-audio
-  acceptance of the current tree is not recorded here.
-- `fes.sg1000` is outside the first-party catalog. A historical launch/Stop note does not
-  accept the current bitstream.
 - Coleco audio is in the core (`make sim-fes-coleco-audio`, shared SN76489
   and 48 kHz I2S). It is not an unimplemented slice.
 - Host simulation of a diagnostic ROM is not a photograph of HDMI and not a

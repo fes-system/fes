@@ -31,7 +31,7 @@ NAME_TOKENS = {
     'x87': ('de25-x87', 'pc386'), 'pcxt': ('pcxt',), 'pcp5': ('pcp5',),
     'kf8253': ('pcxt', 'pc286', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc286', 'pc386', 'pcp5'),
     'dma8237': ('pcxt', 'pc386', 'pcp5'),
-    'coleco': ('coleco',), 'sg1000': ('sg1000',), 'sms': ('sms',), 'c64': ('c64',),
+    'coleco': ('coleco',), 'c64': ('c64',),
     'apple2': ('apple2',), 'atari_st': ('atari-st',),
     'menu': ('menu',), 'pong': ('pong',),
     'ramtest': ('ramtest', 'de25-ramtest'), 'dreamcast': ('sh4',), 'sdram': ('sdram',),

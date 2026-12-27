@@ -485,135 +485,6 @@
       "quality_tier": "2-pending"
     },
     {
-      "id": "fes.sms",
-      "label": "`fes.sms`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-sms"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "bring-up/check oracle",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_sms_oss.py",
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-sms/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "9128800f"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-sms-quartus` is the Quartus 17.0.2 oracle, not the installed package. Do not use `fes.mastersystem`.",
-      "features": "Media: format-3 exact 32 KiB `cartridge-rom`. No mapper. Input: `fes.keyboard`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Outside the first-party catalog and bootstrap image. Named kit audio notes do not accept a later bitstream.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-sms/toolchain.lock",
-        "sources/misteross/scripts/build_fes_sms_oss.py"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-06",
-        "last_rtl_sha": "162e91d35",
-        "last_rtl_subject": "SMS: synchronous cartridge M10K lanes (no async M10K) (#545)",
-        "last_host_change": "2026-10-13",
-        "last_host_sha": "17afa0c4d",
-        "last_host_subject": "Retry a cancelled SMS digest fill on the next catalog load (#689)",
-        "last_hil_pass": "2026-09-29",
-        "hil_note": "docs/validation/2026-09-29-sms-shared-audio-hil.md",
-        "hil_scope": "kit diagnostic of one 32 KiB ROM; not commercial games",
-        "open_issues": [],
-        "media_gen": "linked-rom",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": "2-pending"
-    },
-    {
-      "id": "fes.sg1000",
-      "label": "`fes.sg1000`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-sg1000"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "bring-up/check oracle",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_sg1000_oss.py",
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "9128800f"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-sg1000-quartus` is the Quartus 17.0.2 oracle, not the installed package.",
-      "features": "Media: format-3 exact 16 KiB `cartridge-rom`. No startup media blob on the OSS producer. Input: `fes.gamepad.ports`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Outside the first-party catalog and bootstrap image. The earlier 1.2.0 and 1.3.0 kit diagnostics do not qualify the 1.4.0 application-ABI package.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "sources/misteross/scripts/build_fes_sg1000_oss.py"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-06",
-        "last_rtl_sha": "3afe947c7",
-        "last_rtl_subject": "SG-1000: synchronous cartridge M10K lanes (no async M10K) (#546)",
-        "last_host_change": "2026-10-03",
-        "last_host_sha": "d1965db1f",
-        "last_host_subject": "FogCast: kit-local pad drives SMS/Coleco/SG-1000 keyboard joystick matrix (#172) (#453)",
-        "last_hil_pass": "2026-09-29",
-        "hil_note": "docs/validation/2026-09-29-sg1000-shared-audio-hil.md",
-        "hil_scope": "kit diagnostic of one 16 KiB ROM; not commercial games",
-        "open_issues": [
-          "#495",
-          "#477"
-        ],
-        "media_gen": "linked-rom",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": "2-pending"
-    },
-    {
       "id": "fes.apple2",
       "label": "`fes.apple2`",
       "tier": "aging",
@@ -1414,8 +1285,8 @@
       "oss_lock": null,
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
-      "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco, SMS and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), Coleco, SMS, SG-1000 and the Spectrum. No product core selects `fes_z80_fast`.",
+      "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco and RAM Tester have their own oracle targets.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), Coleco and the Spectrum. No product core selects `fes_z80_fast`.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -1849,12 +1720,11 @@
     "quality_tier is not an input to the tier rule. It cites the forward plan's ladder."
   ],
   "needs_deano": [
-    "SMS and SG-1000 are outside the first-party catalog; their development recipes remain registered. Tier aging uses owned RTL on 2026-10-06 and kit diagnostics on 2026-09-29. The catalog flag was not used.",
     "Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.",
     "Apple II kit diagnostic is 2026-09-27. Owned RTL is 2026-10-06 (#549). No later kit note was found.",
     "Open issues on each row are title matches, not a full blocker audit.",
     "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
-    "SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.",
+    "Apple II's newest owned RTL is the original-glyph campaign (#1819). The owned-RTL rule counts it as core activity, so the freshness tier cannot be read as development activity on that row.",
     "Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
@@ -1869,7 +1739,7 @@
   "quality_policy": {
     "ladder_source": "docs/plans/forward-plan.md",
     "note": [
-      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco, SMS, SG-1000 and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.",
+      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.",
       "Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it."
     ],
     "quality_tiers": [
@@ -1881,7 +1751,7 @@
       {
         "id": "2-pending",
         "label": "Tier 2 pending",
-        "meaning": "The plan puts Coleco, SMS, SG-1000 and Apple II at tier 2 once they meet the port, and names no tier before that."
+        "meaning": "The plan puts Coleco and Apple II at tier 2 once they meet the port, and names no tier before that."
       },
       {
         "id": "utility",

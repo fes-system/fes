@@ -58,8 +58,6 @@ help:
 		"  toolchain-fes-pong  Provision the FES Pong toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-zx81  Build the repository-local HIP toolchain for the standard FES ZX81 socket" \
 		"  toolchain-fes-coleco  Build the Coleco v2 SGM toolchain" \
-		"  toolchain-fes-sms  Provision the FES SMS HIP toolchain (per-core lock)" \
-		"  toolchain-fes-sg1000  Provision the FES SG-1000 HIP toolchain (per-core lock)" \
 		"  toolchain-fes-apple2  Provision the FES Apple II HIP toolchain (per-core lock)" \
 		"  toolchain-fes-c64  Provision the FES C64 HIP toolchain (per-core lock)" \
 		"  toolchain-fes-pc386  Provision the pc386 toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
@@ -126,20 +124,6 @@ help:
 		"  build-fes-zx81  Seal FES ZX81 HIP (CACHE_ROOT=; BEST_FMAX=1 GPU_DEVICES=1 uses one selected GPU)" \
 		"  build-fes-coleco-quartus  Quartus oracle (quartus.lock) package for FES ColecoVision" \
 		"  build-fes-coleco  Seal FES ColecoVision v2 socket with HIP (CACHE_ROOT=)" \
-		"  sim-fes-sg1000  Test the FES application SG-1000 machine (Coleco sibling)" \
-		"  sim-fes-sg1000-oss  Test OSS-conditional SG-1000 registered media, RAM and VDP" \
-		"  sim-fes-sg1000-rom-link  Test the sealed 16 KiB SG-1000 ROM path" \
-		"  sim-fes-sg1000-quartus  Test SG-1000 RAM/media with supplied Quartus 17 models and Icarus" \
-		"  sg1000-diagnostic  Generate the open SG-1000 Graphics I cartridge and reference image" \
-		"  build-fes-sg1000-quartus  Quartus oracle (quartus.lock) package for FES SG-1000" \
-		"  build-fes-sg1000  Seal FES SG-1000 with HIP nextpnr/Mistral (Coleco lock; CACHE_ROOT= for shared cache)" \
-		"  sim-fes-sms  Test the FES SMS blob-stream mailbox, 32KiB map, SN76489 and HDMI I2S (fes.sms)" \
-		"  sim-fes-sms-oss  Test SMS ROM-link mailbox capabilities/rejections and OSS-conditional media, RAM and VDP" \
-		"  sim-fes-sms-rom-link-mailbox  Test SMS ROM-link mailbox capabilities and rejected media commands" \
-		"  sim-fes-sms-quartus  Test SMS RAM/media with supplied Quartus 17 models and Icarus" \
-		"  sms-diagnostic  Generate the open Master System Mode 4 cartridge and reference image" \
-		"  build-fes-sms-quartus  Quartus oracle (quartus.lock) package for FES Master System (fes.sms)" \
-		"  build-fes-sms  Seal FES Master System with HIP nextpnr/Mistral (Coleco lock; CACHE_ROOT= for shared cache)" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  apple2-diagnostic  Generate the open Apple II firmware, synthetic disk and reference frames" \
 		"  sim-fes-apple2  Test the fes.computer mailbox, Apple II machine/Disk II and board shell" \
@@ -207,7 +191,7 @@ help:
 		"  clean      Remove generated output for an experiment" \
 		"" \
 		"Variables: EXP=010_blinky BUILD=oss PYTHON=python3" \
-		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong/zx81/coleco/sg1000/sms" \
+		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong/zx81/coleco" \
 		"  PACKAGE_MANIFEST/PACKAGE_RBF required for export-core-package; PACKAGE_OUTPUT defaults to build/packages" \
 		"  PROGRAM_TRANSPORT=jtag; normal package loads use FogCast" \
 		"  PROGRAM_EXPECTED_BOARD is required for every non-dry action (de10nano)" \
@@ -242,13 +226,13 @@ FES_SHARED_MAKE_ENV = $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),MAKEFL
 # ROM generation) can write output; the recipe guard above also covers an
 # indirect invocation through a future aggregate target.
 ifneq ($(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),)
-_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
+_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
 ifneq ($(strip $(_SHARED_LEGACY_SIM_GOALS)),)
 $(error misteross: shared toolchain cache is unsupported for Make simulation targets; unset FES_TOOLCHAIN_CACHE_ROOT for the local simulation lane)
 endif
 endif
 
-.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-zx81 toolchain-fes-coleco toolchain-fes-sg1000 toolchain-fes-sms toolchain-fes-apple2 toolchain-fes-c64 toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-session sim-fes-zx81-rom sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sg1000-diagnostic sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sms-diagnostic sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-zx81-quartus build-fes-zx81 build-fes-coleco-quartus build-fes-coleco build-fes-sg1000-quartus build-fes-sg1000 build-fes-sms-quartus build-fes-sms build-fes-pong build-fes-c64 oss export-core-package program clean
+.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-zx81 toolchain-fes-coleco toolchain-fes-apple2 toolchain-fes-c64 toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-session sim-fes-zx81-rom sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-zx81-quartus build-fes-zx81 build-fes-coleco-quartus build-fes-coleco build-fes-pong build-fes-c64 oss export-core-package program clean
 
 sim-pong:
 	$(require_local_sim)
@@ -783,7 +767,7 @@ sim-fes-coleco-vdp-io sim-fes-coleco-vdp-io-oss: coleco-vdp-diagnostic
 	@build/sim/$@/Vcoleco_machine build/diagnostics/fes-coleco/vdp-io.rom \
 		build/diagnostics/fes-coleco/vdp-io-16k.rom
 
-# The coherent output check is consumed by Coleco, SG-1000 and SMS.
+# The coherent output check of the shared audio output.
 .PHONY: sim-fes-audio-output
 sim-fes-audio-output:
 	$(require_local_sim)
@@ -1166,7 +1150,6 @@ build-fes-coleco-quartus:
 build-fes-coleco:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_coleco_socket_v2.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: sg1000-diagnostic
 APPLE2_DIAGNOSTIC := build/diagnostics/fes-apple2
 APPLE2_VERILATOR_FLAGS := -Wall -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHEXPAND \
 	-Wno-WIDTHTRUNC -Wno-CASEX -Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM \
@@ -1828,122 +1811,6 @@ sim-fes-c64-machine: c64-diagnostic
 	$(PYTHON) cores/fes-c64/sim/diagnostic_cases.py \
 		--model build/sim/fes-c64-machine/Vc64_sim_top --diagnostic-dir $(C64_DIAGNOSTIC)
 
-sg1000-diagnostic:
-	@mkdir -p build/diagnostics/fes-sg1000
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py \
-		--output build/diagnostics/fes-sg1000/graphics-i.rom \
-		--preview build/diagnostics/fes-sg1000/graphics-i.ppm
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/graphics-i-16k.rom \
-		--hex-output build/diagnostics/fes-sg1000/graphics-i-16k.hex
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --controllers \
-		--output build/diagnostics/fes-sg1000/controller.rom \
-		--preview build/diagnostics/fes-sg1000/controller.ppm
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --controllers --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/controller-16k.rom
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --sound --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/sound-16k.rom
-
-sim-fes-sg1000: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-machine" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-machine/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i.rom \
-		build/diagnostics/fes-sg1000/controller.rom
-
-sim-fes-sg1000-oss: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-machine-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-DFES_SG1000_OSS=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SG1000_OSS=1 -DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-machine-oss" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-machine-oss/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i.rom \
-		build/diagnostics/fes-sg1000/controller.rom
-
-sim-fes-sg1000-rom-link: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-rom-link
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-DFES_SG1000_OSS=1 -DFES_SG1000_ROM_LINK=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SG1000_ROM_LINK=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-rom-link" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sg1000/rtl/sg1000_rom_link.v \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-rom-link/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i-16k.rom
-
-.PHONY: sim-fes-sg1000-gp-audio
-sim-fes-sg1000-gp-audio: sim-fes-sg1000-gp-media
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-gp-audio
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_application_gp -Wall \
-		-DFES_SG1000_ROM_LINK=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Icores/fes-common/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-gp-audio" \
-		cores/fes-sg1000/rtl/sg1000_application_gp.v cores/fes-common/rtl/fes_application_gp.v \
-		cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sg1000/sim/gp_audio_tb.cpp"
-	@build/sim/fes-sg1000-gp-audio/Vsg1000_application_gp
-
-.PHONY: sim-fes-sg1000-gp-media
-sim-fes-sg1000-gp-media:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-gp-media
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_application_gp -Wall \
-		-DFES_COLECO_OSS=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Icores/fes-common/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-gp-media" \
-		cores/fes-sg1000/rtl/sg1000_application_gp.v cores/fes-common/rtl/fes_application_gp.v \
-		cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sg1000/sim/gp_media_tb.cpp"
-	@build/sim/fes-sg1000-gp-media/Vsg1000_application_gp
-
-.PHONY: sim-fes-sg1000-quartus
-sim-fes-sg1000-quartus:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_sg1000_quartus.py
-
-build-fes-sg1000-quartus:
-	$(PYTHON) scripts/build_fes_sg1000.py --root "$(CURDIR)"
-
-build-fes-sg1000:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_sg1000_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
 .PHONY: build-fes-apple2
 build-fes-apple2:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_apple2_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
@@ -1951,140 +1818,6 @@ build-fes-apple2:
 .PHONY: build-fes-c64
 build-fes-c64:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-.PHONY: sms-diagnostic
-sms-diagnostic:
-	@mkdir -p build/diagnostics/fes-sms
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py \
-		--output build/diagnostics/fes-sms/mode4.rom \
-		--preview build/diagnostics/fes-sms/mode4.ppm
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --pad-to 32768 \
-		--output build/diagnostics/fes-sms/mode4-32k.rom \
-		--hex-output build/diagnostics/fes-sms/mode4-32k.hex
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --interactive \
-		--output build/diagnostics/fes-sms/mode4-hil.rom \
-		--preview build/diagnostics/fes-sms/mode4-hil.ppm
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --interactive --pad-to 32768 \
-		--output build/diagnostics/fes-sms/mode4-hil-32k.rom
-
-sim-fes-sms: sim-fes-z80-timing sms-diagnostic sim-fes-audio-output
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall $(VERILATOR_UNOPTPUBLIC) --public \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_STREAM=1 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/stream_tb.cpp"
-	@build/sim/fes-sms-gp/Vfes_computer_gp \
-		"$(CURDIR)/cores/fes-sms/generated/stream-exchanges.json"
-	@mkdir -p build/sim/fes-sms-vdp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_vdp -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-vdp" \
-		cores/fes-sms/rtl/sms_vdp.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/vdp_tb.cpp"
-	@build/sim/fes-sms-vdp/Vsms_vdp
-	@mkdir -p build/sim/fes-sms-psg
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_psg -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-psg" \
-		cores/fes-sms/rtl/sms_psg.sv \
-		"$(CURDIR)/cores/fes-sms/sim/psg_tb.cpp"
-	@build/sim/fes-sms-psg/Vsms_psg
-	@mkdir -p build/sim/fes-sms-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-machine" \
-		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_vdp.sv \
-		cores/fes-sms/rtl/sms_psg.sv \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
-	@build/sim/fes-sms-machine/Vsms_machine \
-		build/diagnostics/fes-sms/mode4.rom
-
-sim-fes-sms-rom-link-mailbox:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp-rom-link
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_BLOB=0 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp-rom-link" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/no_media_tb.cpp"
-	@build/sim/fes-sms-gp-rom-link/Vfes_computer_gp
-
-sim-fes-sms-oss: sim-fes-z80-timing sms-diagnostic sim-fes-sms-rom-link-mailbox sim-fes-audio-output
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall $(VERILATOR_UNOPTPUBLIC) --public \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_STREAM=1 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp-oss" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/stream_tb.cpp"
-	@build/sim/fes-sms-gp-oss/Vfes_computer_gp \
-		"$(CURDIR)/cores/fes-sms/generated/stream-exchanges.json"
-	@mkdir -p build/sim/fes-sms-vdp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_vdp -Wall \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-vdp-oss" \
-		cores/fes-sms/rtl/sms_vdp.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/vdp_tb.cpp"
-	@build/sim/fes-sms-vdp-oss/Vsms_vdp
-	@mkdir -p build/sim/fes-sms-machine-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-machine-oss" \
-		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_rom_link.v cores/fes-sms/rtl/sms_vdp.sv \
-		cores/fes-sms/rtl/sms_psg.sv \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
-	@build/sim/fes-sms-machine-oss/Vsms_machine \
-		build/diagnostics/fes-sms/mode4-32k.rom
-
-.PHONY: sim-fes-sms-quartus
-sim-fes-sms-quartus:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_sms_quartus.py
-
-build-fes-sms-quartus:
-	$(PYTHON) scripts/build_fes_sms.py --root "$(CURDIR)"
-
-build-fes-sms:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_sms_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 
 build-fes-pong:
@@ -2135,11 +1868,6 @@ toolchain-fes-coleco-sgm:
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
-toolchain-fes-sg1000:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-sg1000/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-sg1000") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
 toolchain-fes-apple2:
 	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-apple2/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-apple2") \
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
@@ -2147,11 +1875,6 @@ toolchain-fes-apple2:
 
 toolchain-fes-c64:
 	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-c64/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-c64") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-sms:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-sms/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-sms") \
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
