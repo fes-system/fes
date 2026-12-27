@@ -357,6 +357,6 @@ def port_findings(directory, drc, record):
             'the port table is not the one the record captured')
     sdc = directory / SDC
     require(sdc.is_file() and not sdc.is_symlink(), 'missing/linked compiled SDC')
-    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id, table_bytes)), PORT_POLICY)
+    entries = review(drc, sdc.read_text(), (*shell.select_bases(record), *port_bases(core_id, table_bytes)), PORT_POLICY)
     sdc_digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=sdc_digest, sources_sha256=bound, port_table_sha256=digest) for entry in entries]
