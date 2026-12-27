@@ -1968,9 +1968,12 @@ also accepts a `FESBOOT1` prefix. Its only allowed entries are the
 The raw disc reader verifies the header and reads both ROMs from the
 same open file as the disc. It checks the digest over the complete
 `FESMCD1` part, so adding the pair leaves disc identity and saves intact.
+The shell driver clears RUN and verifies readback for an expansion launch.
+The adapter checks emu.RESET, which the console's status bit 0 cannot assert.
 The drive sends the pair as one wide file after loading the CD BIOS and
-backup RAM. A transfer failure leaves reset asserted and requires a
-fresh session. A bare disc does not initiate a file 6 transfer.
+backup RAM. The driver restores RUN before releasing console reset.
+A transfer failure leaves reset asserted and requires a fresh session.
+A bare disc leaves RUN unchanged and skips file 6.
 
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it

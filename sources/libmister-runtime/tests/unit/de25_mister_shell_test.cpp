@@ -92,7 +92,11 @@ public:
 	}
 	mister::Error Write32(std::uint32_t offset, std::uint32_t value) override
 	{
-		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
+		if (offset == FesMisterShellControlOffset) {
+			if (!ignore_run_write) run = value & 1;
+			run_changes.push_back(run);
+			return {};
+		}
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
 		if (offset == FesMisterShellAudioCapCsrOffset) {
 			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
@@ -115,9 +119,10 @@ public:
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
-			if (open && fail_expansion && files.size() >= 3 &&
-				files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6})
-				return {mister::ErrorCode::io_failed, "32X file transfer failure"};
+			if (open && files.size() >= 3 && files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6}) {
+				expansion_while_running |= run != 0;
+				if (fail_expansion) return {mister::ErrorCode::io_failed, "32X file transfer failure"};
+			}
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
 			files.back().insert(files.back().end(), bank.begin(), bank.begin() + value);
 			count += int(value);
@@ -271,6 +276,8 @@ public:
 	std::vector<std::vector<std::uint8_t>> keys;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
+	std::vector<std::uint32_t> run_changes;
+	bool expansion_while_running = false, ignore_run_write = false;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
@@ -1683,6 +1690,7 @@ void TestMegaCdMountAndSave()
 		bios[0] = 0x12;
 		bios[1] = 0x34;
 		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).ok());
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1}));
 		assert(driver.SetOption(6, 2, 100).ok());
 		std::vector<CoreOption> options;
 		assert(driver.Options(&options, 100).ok());
@@ -1775,6 +1783,19 @@ void TestMegaCd32XBoot()
 		assert(!open(broken, boot));
 	}
 	assert(!open(Bytes(stream.begin(), stream.begin() + 3099), boot));
+	{
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		fake.ignore_run_write = true;
+		Bytes ram(kMegaCdBackupBytes);
+		auto media = open(stream, boot);
+		assert(media && !driver.LoadMegaCd(bios, std::move(media), ram, 100).ok());
+		assert(fake.run && (fake.status_word & 1) && fake.files.empty() && !fake.mounted);
+	}
 	for (bool fail : {false, true}) {
 		auto media = open(stream, boot);
 		assert(media && media->tracks().size() == 2 && media->tracks()[1].start == 4);
@@ -1792,13 +1813,16 @@ void TestMegaCd32XBoot()
 		Bytes ram(kMegaCdBackupBytes, 0x42);
 		const auto result = driver.LoadMegaCd(bios, std::move(media), ram, 100);
 		assert(fake.ram == ram && fake.mounted == 1);
+		assert(!fake.expansion_while_running);
 		if (fail) {
+			assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0}));
 			assert(!result.ok() && (fake.status_word & 1));
 			assert(!driver.LoadMegaCd(bios, open(stream, boot), ram, 100).ok());
 			assert(fake.status_word & 1);
 			continue;
 		}
 		assert(result.ok() && !(fake.status_word & 1));
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
 		CoreDriverContext context;
 		context.descriptor = &descriptor;
 		assert(driver.Quiesce(context, 100).error.ok());

@@ -1806,9 +1806,14 @@ Error De25MisterShellCoreDriver::LoadMegaCd(const std::vector<std::uint8_t>& bio
 	// The CD drive and backup slot are bound to this session. A partial
 	// transfer must also start afresh, with the CPU still held in reset.
 	file_sent_ = true;
+	// The adapter only accepts file 6 under emu.RESET. Status bit 0
+	// resets the console but does not assert the shell's execution hold.
+	const bool expansion = !media->boot().empty();
 	auto drive = std::make_unique<MisterMegaCd>(shell_, std::move(media));
 	Error error = Status(true, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(false, deadline);
 	if (error.ok()) error = drive->Mount(bios, backup, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(true, deadline);
 	if (error.ok()) error = Status(false, deadline);
 	if (!error.ok()) return error;
 	megacd_ = std::move(drive);
