@@ -36,7 +36,6 @@ func (c *Client) NDSLaunchOptions(ctx context.Context, gameID string) (NDSOption
 	// via Game(), which would detach the row from the requested digest.
 	var row struct {
 		Game
-		Kind   string `json:"kind"`
 		SHA256 string `json:"nds_card_sha256"`
 	}
 	reader := *c

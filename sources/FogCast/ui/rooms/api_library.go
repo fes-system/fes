@@ -565,6 +565,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	t.RawSetString("id", lua.LString(g.ID))
+	if g.Kind != "" {
+		t.RawSetString("source_kind", lua.LString(g.Kind))
+	}
 	t.RawSetString("core_entry_kind", lua.LString(g.CoreEntryKind))
 	t.RawSetString("title", lua.LString(g.Title))
 	t.RawSetString("system", lua.LString(g.System))

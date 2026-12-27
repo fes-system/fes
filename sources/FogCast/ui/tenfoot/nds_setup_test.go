@@ -19,14 +19,19 @@ import (
 
 func ndsSetupApp(t *testing.T, server *httptest.Server) *App {
 	t.Helper()
-	instance, err := rooms.New(testRoomPack(t, "nds-setup", `
+	return ndsSetupSource(t, server, "raw")
+}
+
+func ndsSetupSource(t *testing.T, server *httptest.Server, kind string) *App {
+	t.Helper()
+	instance, err := rooms.New(testRoomPack(t, "nds-setup", fmt.Sprintf(`
 function load()
   destination.set{ kind = "game", label = "Beacon", game_id = "nds-beacon", system = "nds", matches = {
-    { id = "nds-beacon", title = "Beacon", system = "nds", launchable = false, state = "available", root_online = true }
+    { id = "nds-beacon", title = "Beacon", system = "nds", source_kind = %q, launchable = false, state = "available", root_online = true }
   }}
 end
 function draw() end
-`), rooms.Options{Width: 1280, Height: 720})
+`, kind)), rooms.Options{Width: 1280, Height: 720})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +47,20 @@ function draw() end
 		t.Fatalf("ordinary Confirm must show exact card Details first: %+v", a.roomDestinationLocked())
 	}
 	return a
+}
+
+func TestNDSSetupRequiresRawSource(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	for _, kind := range []string{"raw", "zip", ""} {
+		a := ndsSetupSource(t, server, kind)
+		a.mu.Lock()
+		canSetUp := a.detailSnapshotLocked().ndsAvailable
+		a.mu.Unlock()
+		if canSetUp != (kind == "raw") {
+			t.Errorf("source %q, Set up DS offered = %t", kind, canSetUp)
+		}
+	}
 }
 
 func TestNDSSetupRequiresExplicitChoices(t *testing.T) {

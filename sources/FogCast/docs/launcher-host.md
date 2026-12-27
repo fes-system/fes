@@ -277,7 +277,8 @@ Failures of that Stop stay visible and retain the retry path.
 Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json` on the
 external display. Pair with a DE25 and install a compatible DS package.
 Open a raw `.nds` card in the library, then choose **Set up DS** in
-Details. Select the installed core by version and package ID, choose the
+Details. For an archived game, extract the card and rescan the library
+first. Select the installed core by version and package ID, choose the
 save chip type and size for this card, and confirm **Play**. The first
 three sizes use EEPROM, the larger three use flash. For the original
 Beacon test use **EEPROM 64 KiB**. Back returns to the previous choice.

@@ -624,7 +624,9 @@ has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
 or 1048576 bytes for the card. Generic launches remain disabled.
 
 The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
-also offers explicit selection on the Details screen of an online card.
+offers explicit selection on the Details screen of an online raw card.
+Rooms carry the catalog's `kind` as `source_kind` on each game match.
+An archive or unknown source kind cannot start DS setup.
 Only that action requests `GET /api/v1/games/{id}?nds_card=1` from the
 paired host. The server reads one raw file for the exact ID and returns
 `nds_card_sha256` in a non-cacheable response. Ordinary browsing does

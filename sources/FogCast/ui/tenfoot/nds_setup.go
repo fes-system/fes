@@ -38,7 +38,7 @@ func (a *App) canSetUpNDSLocked() bool {
 	g := a.roomDetail
 	if a.client == nil || !a.client.paired || a.kitHost || a.kitDisplay || a.room == nil ||
 		a.roomDuringPlay || !a.detailOpen || a.detailRemoveID != "" || a.detailRemoveBusy ||
-		g.ID == "" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
+		g.ID == "" || g.Kind != "raw" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
 		g.PackageID != "" || g.Launchable || a.sessionStopOfferedLocked() {
 		return false
 	}
