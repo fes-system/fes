@@ -485,7 +485,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         module = self.module()
         with tempfile.TemporaryDirectory(prefix="fes quote ' space ") as temporary:
             source = Path(temporary)
-            for core in ('fes.pong', 'fes.sms', 'fes.coleco'):
+            for core in ('fes.pong', 'fes.c64', 'fes.coleco'):
                 recipe = replace(module.recipe_for(core), cache_root=source / "cache with ' quote")
                 with patch.object(module, 'authenticate_misteross_origin'), \
                         patch.object(module.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['producer'])), \
@@ -986,13 +986,12 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
         self.assertIn(selected['kind'], ('gitlink', 'module'))
         # Inspect working bytes so contributor tests also run before commit.
         # Production source selection separately enforces clean pinned inputs.
-        producer = root / 'sources/misteross/scripts/build_fes_sms_oss.py'
+        producer = root / 'sources/misteross/scripts/build_fes_c64_oss.py'
         self.assertTrue(producer.is_file())
         self.assertTrue((root / 'sources/misteross/toolchain.lock').is_file())
         text = producer.read_text()
-        self.assertIn('PNR = pnr_recipe.recipe_for("fes.sms")', text)
+        self.assertIn('PNR = pnr_recipe.recipe_for(CORE_ID)', text)
         self.assertIn('PLACER_SEEDS = tuple(PNR["seeds"])', text)
-        self.assertRegex(text, r'(?m)^SEED = PLACER_SEEDS\[0\]$')
         module = self.module()
         # Probe this working module's CLI, authentication and lock contract,
         # without building tools or claiming committed-artifact acceptance.

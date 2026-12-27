@@ -46,7 +46,7 @@ flowchart LR
 | Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
 | Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
 | Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD ISO, CUE and CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -244,10 +244,13 @@ Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
-idle). While a first-run setup room shows, Tenfoot also keeps a window open on
+idle). The window closes as soon as a device has paired and connected
+(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
+that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
-without restarting discovery or clearing forgotten devices) whenever under a
+without restarting discovery or clearing forgotten devices, and stays open for the
+next device after one has paired) whenever under a
 minute is left, and stops the window once no setup room shows. The DE25-Nano
 adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
 joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
@@ -530,12 +533,14 @@ Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
 
-For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
-games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
-game ID through the ordinary session launch API. The host resolves a
-transient library entry against the single installed format-2 `mister.pce`
-package. The entry carries the raw game's ID and uses the installed package's
-normal compatibility and launch checks.
+For a `pcecd` library, the scanner lists CUE, CHD and ISO images as raw
+catalog games. A CUE's BIN or IMG files stay with the sheet. Tenfoot sends
+the disc's game ID through the ordinary session launch API. The host resolves
+a transient library entry for the bound kit. DE10 uses `mister.pce` for CUE
+and CHD. DE25 uses `mister.fes-pce` for all three formats. When both packages
+are installed, the kit's programming profile selects both the core ID and the
+package ID. The entry retains the scanned game's ID and uses the installed
+package's normal compatibility and launch checks.
 
 `catalog.OpenPceCD` opens the disc within the configured library root.
 For standalone version 5 CD CHDs on any platform, `internal/chd` decodes hunks
@@ -548,7 +553,18 @@ stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
+extension `pcd`. Its digest covers the track table, System Card and sectors.
+For a single data track, `catalog.OpenPceISO` reads whole 2048-byte sectors.
+The host sends the System Card to slot 0 as a `FESBOOT1` prefix before the
+ISO and sets the extension to `iso`. As for a cartridge with boot firmware,
+the binding digest covers the ISO alone. Both transports require the kit's
+`media_extension` capability and the active port's 900 MiB stream limit,
+including on small discs. This prevents older software from mounting the
+disc as a writable save. The DE25 drive is read-only.
+
+See the [library and System Card setup](core-package-library.md#pc-engine-cd).
 
 The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
@@ -612,18 +628,22 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
-Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
+Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under the
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
-`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
+Step 1.5 *Virtua Striker 2* sets (`vs215`, `vs215o`, `vs29815`, `vs29915`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
-region descriptors with optional mirror offsets). At scan time `scanner.go` recognizes supported Step 1.0 `.zip` sets as raw
-games titled from the set table, and also emits merged clone entries
-(`<parent>.zip#<clone>`) when a parent archive's directory metadata contains
-every ROM required by a clone (suppressing duplicates if a standalone
-`<clone>.zip` is present in the same directory). `RemoveScannedGame` returns
-`ErrScannedGameShared` for merged clone rows and parent archives that own
+mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
+initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region
+descriptors with optional mirror offsets). At scan time `scanner.go` recognizes
+supported `.zip` sets as raw games titled from the set table, and also emits
+merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
+metadata contains every ROM required by a clone (including unsupported Step 2.0
+merged containers such as `vs2.zip`, `vs298.zip`, and `vs2v991.zip` without
+listing the unsupported parent itself, and suppressing duplicates if a
+standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
+returns `ErrScannedGameShared` for merged clone rows and parent archives that own
 merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
 `<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by
 CRC32+size then basename+size (with split parent `.zip` fallback) into a
@@ -631,7 +651,7 @@ content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
-DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.0`
+DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.x`
 (`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
 store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
 `X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
@@ -642,10 +662,12 @@ verifies the staged file digest (`internal/misterruntime/model3.go`,
 validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game_id>/`.
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
-persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
-calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
-live `EncodeModel3Input` updates (VF3, Bass Deluxe/Standard with active-high
-Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
+persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 and failing admission if
+readback does not latch it), calls `StartGuest` with saved EEPROM preload after
+`exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Bass Deluxe/Standard
+with active-high Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
 `InputModeBassUpright` with active-low Cast/Select from `0x01FFFFFF`, idle ADC
 `0x00008080`, Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick
 Y/X ch4/ch5, and D-pad fallback when the analog stick is centered), and
@@ -653,7 +675,8 @@ executes `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup
 RAM write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
 verified native FogCast launch, `source=raw` video progression, live 48 kHz
 stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
-`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano.
+`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano; Step 1.5
+*Virtua Striker 2* RTL support follows in `fes-model3`.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
@@ -2319,8 +2342,9 @@ change selects that core's own entries and package requirements without copying
 ROMs, media or expansion selections from another model or replacing live play.
 It resolves an explicitly selected entry directly if it falls outside the
 filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; the same overlay also
-links to published installation/setup. **Media for next start** reads package
+sealed ROM requirements without needing publication; on a PC
+launcher the same overlay also links to published installation/setup, and on an
+FES cores come from **Get More**. **Media for next start** reads package
 capabilities and saves the selected role with package/media compare-and-swap.
 Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
@@ -6883,9 +6907,22 @@ out on paired kit launchers where `client.paired` is true).
 `destination_panel = "none"` and publishes no destination (`destination.clear`),
 so Confirm (install, apply or cancel) and Y (remove an installed core, or
 cancel its job) reach the room instead of the launcher's destination and
-details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+details card. Up from the list reaches the core filters and then the tabs,
+where Left/Right pick one. X (`sort`)
 refreshes the snapshot, and tabs, core filters and list rows are pointer hit
 regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
+
+**Top bar.** GAMES, SYSTEMS, Get More (with a catalog) and Settings are the
+launcher's places, and LB/RB (`filter_prev`/`filter_next`) step through them,
+wrapping, from each one (`ui/tenfoot/top_bar.go`). `example.home` and
+`example.catalog` draw the bar with stdlib `retro.top_bar` and ask for another
+place with `rooms.place(id)`; Settings draws the same bar on its Control Panel.
+Get More and Settings always open over Home, so Back returns there, and Home
+shows the GAMES or SYSTEMS tab it is given in `on_place`. Tabs inside a place
+(Get More's, and the Settings scope) are reached by moving up to them, then
+Left/Right. A page opened from a place (a Settings section, a system view, the
+Controllers page) shows its own title instead of the bar and may use LB/RB for
+its own tabs. Nothing moves while setup is unfinished or a game has the screen.
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

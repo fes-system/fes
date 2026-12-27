@@ -43,9 +43,9 @@ COMPONENT_SOURCES = (
     BOARD + "zx81-hps/fes_de25_zx81_min_standard_hw.tcl",
     BOARD + "zx81-hps/standard-min-clocks.sdc",
     BOARD + "zx81-hps/min_build.py",
-    BOARD + "zx81-hps/fes_de25_computer.v",
     BOARD + "zx81-hps/tape_store.v",
-    BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+    BOARD + "shared-rtl/fes_de25_computer_transport.v",
+    BOARD + "shared-rtl/generated/fes_de25_computer.vh",
     BOARD + "shared-rtl/fes_zx81_min_core.v",
     BOARD + "shared-rtl/fes_zx81_raw_capture.v",
     BOARD + "shared-rtl/fes_computer_mailbox.v",
@@ -124,11 +124,11 @@ def prepare_standard_component(output, revision=None):
         return sources[core_source_path(name)]
 
     files = {name: sources[BOARD + "zx81-hps/" + name] for name in (
-        "fes_de25_zx81_min_standard.v", "fes_de25_zx81_min_standard_hw.tcl", "fes_de25_computer.v")}
+        "fes_de25_zx81_min_standard.v", "fes_de25_zx81_min_standard_hw.tcl")}
     files.update({name: core_data(name) for name in (
         "zx81_machine.sv", "zx81_machine_clock.v", "zx81_keyboard.v", "zx81_model.vh", "zx81_bus_pack.vh")})
     files.update({name: sources[BOARD + "shared-rtl/" + name] for name in (
-        "fes_zx81_min_core.v", "fes_zx81_raw_capture.v", "fes_de25_hps_window_capture.v",
+        "fes_de25_computer_transport.v", "fes_zx81_min_core.v", "fes_zx81_raw_capture.v", "fes_de25_hps_window_capture.v",
         "fes_computer_mailbox.v", "fes_display_plane.v", "fes_menu_control.v", "fes_de25_raw_capture_dyn.v")})
     files["fes_machine_model.sv"] = sources[common + "rtl/fes_machine_model.sv"]
     files["fes_display_cdc.v"] = sources[common + "rtl/fes_display_cdc.v"]
@@ -137,7 +137,7 @@ def prepare_standard_component(output, revision=None):
         files[name + ".sv"] = sources[common + "rtl/z80/" + name + ".sv"]
     for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh"):
         files["generated/" + name] = sources[common + "generated/" + name]
-    files["generated/fes_de25_computer.vh"] = sources[BOARD + "zx81-hps/generated/fes_de25_computer.vh"]
+    files["generated/fes_de25_computer.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_computer.vh"]
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     for name in ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh"):

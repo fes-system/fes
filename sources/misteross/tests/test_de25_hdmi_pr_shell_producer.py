@@ -106,10 +106,10 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('sms,coleco,sg1000,pc286,apple2,c64,riscv,pcxt,486sx,idle,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'riscv', 'c64', 'pcxt', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'),
+            producer.selected_personas('coleco,pc286,apple2,c64,pcxt,486sx,idle,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'apple2', 'pc286', 'coleco'),
         )
-        self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
+        self.assertEqual(producer.selected_personas(['idle', 'pong', 'pcxt']), ('idle', 'pong', 'pcxt'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
         for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
@@ -203,7 +203,7 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', 'riscv', *sorted(family_persona_ids()), 'c64', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms', 'fes_pr_')
+        persona_words = ('pc386', 'zx81', '486', 'pong', *sorted(family_persona_ids()), 'c64', 'apple2', 'pc286', 'coleco', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
@@ -228,7 +228,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'riscv', 'pcxt', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'])
+                         ['idle', 'zx81', '486sx', 'pong', 'pcxt', 'apple2', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -248,16 +248,11 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/link-proof/fpga/shell.v',
             'boards/de25nano/quartus.lock',
             'boards/de25nano/hdmi_pr_shell/persona_pong_wrapper.v',
-            'boards/de25nano/hdmi_pr_shell/persona_riscv_wrapper.v',
             'cores/pong/rtl/pong_game.sv',
             'cores/fes-pong/rtl/fes_gp.v',
             'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-riscv/rtl/fes_riscv_system.sv',
-            'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv',
             'cores/fes-common/rtl/fes_application_gp.v',
             'cores/fes-common/generated/fes_application.vh',
-            'cores/fes-riscv/firmware/firmware.S',
-            'cores/fes-riscv/firmware/firmware.lane0.hex',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
@@ -266,7 +261,6 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
             'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
-            'cores/fes-common/rtl/ay/zonx_ay.v',
             'boards/de25nano/c64/hdmi_pr_persona/c64_pr_disk_store.v',
             'boards/de25nano/c64/hdmi_pr_persona/persona_c64_wrapper.v',
             'boards/de25nano/c64/derive.py',
@@ -282,8 +276,6 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pcxt/rtl/pcxt_machine.sv',
             'cores/fes-pcxt/vendor/mcl86/i8088.sv',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
-            'cores/fes-common/rtl/m68000/m68000.sv',
-            'cores/fes-common/rtl/m68000/m68000_pkg.sv',
             'boards/de25nano/hdmi_pr_shell/apple2_pr_firmware_rom.v',
             'boards/de25nano/hdmi_pr_shell/apple2_pr_disk_store.v',
             'boards/de25nano/hdmi_pr_shell/apple2_pr_raw_capture.v',
@@ -302,17 +294,10 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pc386/firmware/fes_at/COPYING',
             'scripts/test_fes_i386_test386.py',
             'scripts/pc286_pipeline.py',
-            'boards/de25nano/hdmi_pr_shell/persona_sg1000_wrapper.v',
-            'boards/de25nano/producers/hdmi_pr_personas/persona_sg1000.py',
-            'cores/fes-sg1000/rtl/sg1000_machine.sv',
             'boards/de25nano/hdmi_pr_shell/persona_coleco_wrapper.v',
             'boards/de25nano/producers/hdmi_pr_personas/persona_coleco.py',
             'cores/fes-coleco/rtl/coleco_machine.sv',
             'cores/fes-coleco/rtl/coleco_reset_rom.hex',
-            'boards/de25nano/hdmi_pr_shell/persona_sms_wrapper.v',
-            'boards/de25nano/producers/hdmi_pr_personas/persona_sms.py',
-            'cores/fes-sms/rtl/sms_machine.sv',
-            'cores/fes-sms/rtl/sms_vdp.sv',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -745,31 +730,6 @@ class ProducerUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
-        with self.subTest(file='persona_riscv_wrapper.v'):
-            explore = producer._load_explore(MISTEROSS)
-            with tempfile.TemporaryDirectory() as temp:
-                stage_root = Path(temp)
-                qsf = explore.stage_riscv_sources(stage_root, stage_root / 'out')
-                rv_dir = stage_root / 'fes_riscv'
-                rtl_files = [
-                    str(rv_dir / line.split('fes_riscv/', 1)[1])
-                    for line in qsf.splitlines()
-                    if 'fes_riscv/' in line and line.endswith(('.sv', '.v'))
-                ]
-                res = subprocess.run(
-                    [
-                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL', '-Wno-SYNCASYNCNET',
-                        f'-I{rv_dir}',
-                        '-DQUARTUS=1',
-                        '-DFES_HPS_DDR_GUARD_RESET=1',
-                        '--top-module', 'hdmi_pr_realcore_slot_riscv',
-                        *rtl_files,
-                    ],
-                    cwd=stage_root,
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
-
         with self.subTest(file='persona_pcxt_wrapper.v'):
             explore = producer._load_explore(MISTEROSS)
             with tempfile.TemporaryDirectory() as temp:
@@ -891,9 +851,7 @@ class ProducerUnitTests(unittest.TestCase):
 
         import importlib.util
         for pid, folder, top_name in (
-            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000'),
             ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco'),
-            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms'),
         ):
             with self.subTest(file=f'persona_{pid}_wrapper.v'):
                 spec = importlib.util.spec_from_file_location(
@@ -1341,11 +1299,9 @@ int main(int argc, char** argv) {
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS', res.stdout)
 
-    def test_pong_and_riscv_personas_dual_clock_gp_and_video_sim(self):
+    def test_pong_persona_gp_and_video_sim(self):
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
-        fw_dir = MISTEROSS / 'cores/fes-riscv/firmware'
-        subprocess.run([sys.executable, str(fw_dir / 'assemble.py'), '--check'], cwd=fw_dir.parent, check=True)
         explore = producer._load_explore(MISTEROSS)
 
         common_tb_head = r'''
@@ -1478,127 +1434,6 @@ int main(int argc, char** argv) {
 }
 '''
 
-        riscv_tb = common_tb_head + r'''
-#include "Vhdmi_pr_realcore_slot_riscv.h"
-#include "verilated.h"
-
-int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
-    auto* top = new Vhdmi_pr_realcore_slot_riscv;
-    top->clk = 0;
-    top->reset = 1;
-    top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
-    top->win_grant_valid = 1; top->win_waitrequest = 0;
-    top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
-    for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
-
-    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
-    uint32_t wburst_rem = 0, wburst_addr = 0;
-    uint64_t tick = 0;
-    int committed_slot = -1;
-    uint32_t last_seq = 0;
-    auto step_sys = [&]() {
-        top->win_writeresponsevalid = 0;
-        if (top->win_write) {
-            const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-            const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
-            if (addr + 16u > ddr.size()) fail("riscv capture write out of range", tick);
-            for (int w = 0; w < 4; ++w) {
-                const uint32_t val = top->win_writedata[w];
-                for (int b = 0; b < 4; ++b) {
-                    if ((top->win_byteenable >> (w * 4 + b)) & 1u)
-                        ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
-                }
-            }
-            if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-            wburst_addr = addr + 16u;
-            if (wburst_rem == 0) top->win_writeresponsevalid = 1;
-            for (int s = 0; s < 3; ++s) {
-                const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
-                const uint32_t seq = read_u32(ddr, tr + 0u);
-                if (seq > last_seq && read_u32(ddr, tr + 44u) == 0x31495646u && read_u32(ddr, tr + 40u) == seq) {
-                    last_seq = seq;
-                    committed_slot = s;
-                }
-            }
-        }
-        top->clk = 1; top->eval();
-            top->clk = 0; top->eval();
-        ++tick;
-    };
-
-    for (int i = 0; i < 16; ++i) step_sys();
-    top->reset = 0;
-    for (int i = 0; i < 16; ++i) step_sys();
-
-    top->pr_address = 0; top->pr_req = 1;
-    step_sys();
-    top->pr_req = 0;
-    bool got_id = false;
-    for (int i = 0; i < 8; ++i) {
-        if (top->pr_rsp_valid) {
-            if (top->pr_rsp_data != 0xc0030005U) fail("unexpected riscv PERSONA_ID", tick);
-            got_id = true;
-            break;
-        }
-        step_sys();
-    }
-    if (!got_id) fail("missing pr_rsp_valid for riscv", tick);
-    if ((top->gpi & 0xff000000U) != 0xf5000000U) fail("missing initial FES_APPLICATION signature", tick);
-
-    bool next_toggle = true;
-    auto gp_exchange = [&](uint8_t opcode, uint8_t index, uint16_t arg) -> uint16_t {
-        uint32_t word = (next_toggle ? 0x80000000U : 0U) |
-                        (uint32_t(opcode) << 24) | (uint32_t(index) << 16) | uint32_t(arg);
-        top->gpo = word;
-        for (int wait = 0; wait < 200; ++wait) {
-            step_sys();
-            uint32_t gpi = top->gpi;
-            if ((gpi & 0xff000000U) != 0xf5000000U) fail("invalid application GP signature", tick);
-            if (((gpi & 0x00800000U) != 0) == next_toggle) {
-                if (gpi & 0x00400000U) fail("application GP command rejected", tick);
-                next_toggle = !next_toggle;
-                return uint16_t(gpi & 0xffffU);
-            }
-        }
-        fail("application GP exchange timed out", tick);
-        return 0;
-    };
-
-    if (gp_exchange(1, 0, 0) != 0x4546U) fail("riscv MAGIC0 mismatch", tick);
-    if (gp_exchange(1, 1, 0) != 0x3153U) fail("riscv MAGIC1 mismatch", tick);
-    if (gp_exchange(1, 7, 0) != 0x0903U) fail("riscv caps mismatch (expected 0x0903)", tick);
-    gp_exchange(2, 0, 0);
-    gp_exchange(2, 0, 1);
-
-    // Wait for a second FVI1 frame (~1.7M cycles) so firmware has finished drawing gradient+banner+box.
-    for (int f = 0; f < 2200000 && last_seq < 2u; ++f) step_sys();
-    if (committed_slot < 0) fail("riscv failed to commit FVI1 frame", tick);
-    const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
-    const uint32_t tr = base + 0x00200000u - 64u;
-    const uint32_t dims = read_u32(ddr, tr + 4u);
-    const uint32_t w = dims & 0xffffu, h = dims >> 16;
-    if (w != 160u || h != 120u) fail("riscv FVI1 dimensions mismatch", tick);
-    std::set<uint32_t> colors;
-    uint64_t nz = 0;
-    for (uint32_t y = 0; y < h; ++y) {
-        for (uint32_t x = 0; x < w; ++x) {
-            uint8_t idx = ddr[base + y * 800u + x];
-            uint32_t rgb = read_u32(ddr, base + 0x1ff800u + uint32_t(idx) * 4u);
-            if (rgb != 0u) {
-                ++nz;
-                if (colors.size() < 64u) colors.insert(rgb);
-            }
-        }
-    }
-    if (colors.size() < 8u || nz < 1000u) fail("riscv FVI1 frame missing multi-color framebuffer", tick);
-    std::printf("PASS riscv fvi1=%ux%u seq=%u colors=%zu nz=%llu\n", w, h, last_seq,
-                colors.size(), static_cast<unsigned long long>(nz));
-    delete top;
-    return 0;
-}
-'''
-
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             pong_qsf = explore.stage_pong_sources(work, work / 'out-pong')
@@ -1630,38 +1465,6 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res_pong.returncode, 0, msg=res_pong.stdout + res_pong.stderr)
             self.assertIn('PASS pong', res_pong.stdout)
-
-            rv_qsf = explore.stage_riscv_sources(work, work / 'out-rv')
-            rv_dir = work / 'fes_riscv'
-            rv_rtl = [
-                str(rv_dir / line.split('fes_riscv/', 1)[1])
-                for line in rv_qsf.splitlines()
-                if 'fes_riscv/' in line and line.endswith(('.sv', '.v'))
-            ]
-            lane_flags = [f'-GFIRMWARE_LANE{idx}="{work / f"riscv_lane{idx}.hex"}"' for idx in range(4)]
-            riscv_tb_path = work / 'riscv_tb.cpp'
-            riscv_tb_path.write_text(riscv_tb, encoding='utf-8')
-            subprocess.run(
-                [
-                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL', '-Wno-SYNCASYNCNET',
-                    f'-I{rv_dir}',
-                    '-DQUARTUS=1',
-                    '-DFES_HPS_DDR_GUARD_RESET=1',
-                    *lane_flags,
-                    '--top-module', 'hdmi_pr_realcore_slot_riscv',
-                    '--Mdir', str(work / 'obj-riscv'),
-                    *rv_rtl,
-                    str(riscv_tb_path),
-                ],
-                cwd=work,
-                check=True, capture_output=True, text=True,
-            )
-            res_riscv = subprocess.run(
-                [str(work / 'obj-riscv' / 'Vhdmi_pr_realcore_slot_riscv')],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(res_riscv.returncode, 0, msg=res_riscv.stdout + res_riscv.stderr)
-            self.assertIn('PASS riscv', res_riscv.stdout)
 
     def test_pcxt_pr_slot_functional_sim(self):
         if shutil.which('verilator') is None:
@@ -2614,7 +2417,7 @@ int main(int argc, char** argv) {
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS pc286_pr_slot', res.stdout)
 
-    def test_sg1000_coleco_sms_pr_slots_sim(self):
+    def test_coleco_pr_slot_sim(self):
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
         import importlib.util
@@ -2626,20 +2429,15 @@ int main(int argc, char** argv) {
             return mod
 
         cases = (
-            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000', '0xc003000cu', '0x4546u', '0x3153u', 3, '0x0936u', False,
-             MISTEROSS / 'cores/fes-sg1000/diagnostic/generate.py'),
-            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x097eu', False,
+            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x097eu',
              MISTEROSS / 'cores/fes-coleco/diagnostic/generate.py'),
-            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms', '0xc003000eu', '0x4546u', '0x3153u', 2, '0x011fu', True,
-             MISTEROSS / 'cores/fes-sms/diagnostic/generate.py'),
         )
-        for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, use_stream, diag_path in cases:
+        for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, diag_path in cases:
             with self.subTest(persona=pid):
                 diag_mod = load_py(diag_path, f'diag_{pid}')
                 rom = diag_mod.cartridge()
                 mod = load_py(MISTEROSS / f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py', f'sim_{pid}')
                 rom_bytes = ', '.join(f'0x{b:02x}' for b in rom)
-                use_stream_str = 'true' if use_stream else 'false'
                 tb_src = f'''
 #include "V{top_name}.h"
 #include "verilated.h"
@@ -2657,15 +2455,6 @@ static void fail(const char* msg, std::uint64_t tick) {{
 static std::uint32_t read_u32(const std::vector<std::uint8_t>& mem, std::uint32_t off) {{
     return std::uint32_t(mem[off]) | (std::uint32_t(mem[off + 1]) << 8) |
            (std::uint32_t(mem[off + 2]) << 16) | (std::uint32_t(mem[off + 3]) << 24);
-}}
-
-static std::uint32_t ieee_crc32(const std::uint8_t* data, std::size_t n) {{
-    std::uint32_t c = 0xffffffffu;
-    for (std::size_t i = 0; i < n; ++i) {{
-        c ^= data[i];
-        for (int b = 0; b < 8; ++b) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
-    }}
-    return c ^ 0xffffffffu;
 }}
 
 int main(int argc, char** argv) {{
@@ -2776,37 +2565,14 @@ int main(int argc, char** argv) {{
     if (gp(1, 7, 0) != {want_caps}) fail("capabilities mismatch", tick);
 
     gp(2, 0, 0); // HoldReset
-    if ({use_stream_str}) {{
-        std::uint32_t crc = ieee_crc32(kRom, kRomLen);
-        std::uint16_t hdr[4] = {{
-            static_cast<std::uint16_t>(kRomLen),
-            static_cast<std::uint16_t>(kRomLen >> 16),
-            static_cast<std::uint16_t>(crc),
-            static_cast<std::uint16_t>(crc >> 16),
-        }};
-        for (std::uint8_t idx = 0; idx < 4; ++idx) gp(8, idx, hdr[idx]);
-        for (std::size_t off = 0; off < kRomLen; off += 512) {{
-            std::size_t len = (kRomLen - off < 512) ? (kRomLen - off) : 512;
-            gp(9, 0, static_cast<std::uint16_t>(off));
-            gp(9, 1, static_cast<std::uint16_t>(off >> 16));
-            gp(9, 2, static_cast<std::uint16_t>(len));
-            for (std::size_t b = 0; b < len; b += 2) {{
-                std::uint16_t w = static_cast<std::uint16_t>(kRom[off + b]) |
-                    ((b + 1 < len) ? static_cast<std::uint16_t>(kRom[off + b + 1]) << 8 : 0u);
-                gp(10, static_cast<std::uint8_t>(b / 2), w);
-            }}
-        }}
-        gp(11, 0, 0); // StreamCommit
-    }} else {{
-        gp(4, 0, static_cast<std::uint16_t>(kRomLen)); // MediaBegin
-        for (std::size_t off = 0; off + 1 < kRomLen; off += 2) {{
-            std::uint16_t w = static_cast<std::uint16_t>(kRom[off]) |
-                (static_cast<std::uint16_t>(kRom[off + 1]) << 8);
-            gp(5, 0, w);
-        }}
-        if (kRomLen & 1u) gp(5, 1, kRom[kRomLen - 1]);
-        gp(6, 0, 0); // MediaCommit
+    gp(4, 0, static_cast<std::uint16_t>(kRomLen)); // MediaBegin
+    for (std::size_t off = 0; off + 1 < kRomLen; off += 2) {{
+        std::uint16_t w = static_cast<std::uint16_t>(kRom[off]) |
+            (static_cast<std::uint16_t>(kRom[off + 1]) << 8);
+        gp(5, 0, w);
     }}
+    if (kRomLen & 1u) gp(5, 1, kRom[kRomLen - 1]);
+    gp(6, 0, 0); // MediaCommit
     gp(2, 0, 1); // Release
 
     // Clear-VRAM warmup (~715k Z80 cycles at 3.58 MHz ~= 20M 100 MHz ticks) before display enable.
@@ -3010,9 +2776,7 @@ int main(int argc, char** argv) {
     def test_session_display_wrappers_report_quiesced_menu_state(self):
         shell_dir = MISTEROSS / producer.SHELL_DIR
         expectations = (
-            ('persona_sg1000_wrapper.v', 'menu_response_data'),
             ('persona_coleco_wrapper.v', 'display_response_data'),
-            ('persona_riscv_wrapper.v', 'menu_response_data'),
             ('persona_apple2_wrapper.v', 'display_response_data'),
         )
         for filename, port_name in expectations:
@@ -3045,14 +2809,11 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
-            shell_dir / 'persona_riscv_wrapper.v',
             *family_persona_files('*_wrapper.v'),
             shell_dir / 'persona_pcxt_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
-            shell_dir / 'persona_sg1000_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
-            shell_dir / 'persona_sms_wrapper.v',
         ]
         for wp in wrappers:
             with self.subTest(wrapper=wp.name):
@@ -3123,14 +2884,11 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
-            shell_dir / 'persona_riscv_wrapper.v',
             *family_persona_files('*_wrapper.v'),
             shell_dir / 'persona_pcxt_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
-            shell_dir / 'persona_sg1000_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
-            shell_dir / 'persona_sms_wrapper.v',
         ]
         for wp in wrappers:
             with self.subTest(wrapper=wp.name):

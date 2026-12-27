@@ -464,8 +464,74 @@ func (s Scanner) collectRootCandidates(
 			}
 		}
 		m3Set := model3SetCandidate(root.System, name)
-		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil {
-			return nil // Only supported Step 1.0 MAME sets are games in a model3 library.
+		m3Container := root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
+		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && !m3Container {
+			return nil // Only supported Model 3 sets or merged containers hosting them.
+		}
+		if m3Container {
+			relativePath, err := NormalizeRelativePath(fsPath)
+			if err != nil {
+				return fmt.Errorf("normalize candidate in root %q: %w", root.ID, err)
+			}
+			sourcePath := filepath.Join(root.Path, filepath.FromSlash(relativePath))
+			info, err := lstat(sourcePath)
+			if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() || skipped.contains(relativePath, info) {
+				return nil
+			}
+			checked++
+			emitProgress()
+			clones := model3.MergedClones(name)
+			var reusedClones []Candidate
+			allCached := true
+			for _, clone := range clones {
+				cloneRelPath := relativePath + "#" + clone.Name
+				prevClone, ok := previous[cloneRelPath]
+				if !ok || prevClone.Kind != SourceKindRaw ||
+					prevClone.Fingerprint.SourceSize != info.Size() ||
+					prevClone.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
+					allCached = false
+					break
+				}
+				reusedClones = append(reusedClones, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: info.Size(),
+						ModifiedNS: info.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			if allCached {
+				candidates = append(candidates, reusedClones...)
+				return nil
+			}
+			source, openedInfo, err := openVerifiedCandidate(heldRoot.directory, relativePath, info, openFile)
+			if err != nil {
+				return nil
+			}
+			for _, clone := range mergedModel3Clones(source, openedInfo.Size(), name) {
+				cloneRelPath := relativePath + "#" + clone.Name
+				candidates = append(candidates, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: openedInfo.Size(),
+						ModifiedNS: openedInfo.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			_ = source.Close()
+			return nil
 		}
 		kind := SourceKindRaw
 		recognised := true
@@ -591,7 +657,7 @@ func (s Scanner) collectRootCandidates(
 			} else if m3Set != nil {
 				classifyModel3Set(source, openedInfo.Size(), &candidate)
 				if candidate.State == SourceStateAvailable {
-					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set) {
+					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set.Name) {
 						cloneRelPath := relativePath + "#" + clone.Name
 						candidates = append(candidates, Candidate{
 							ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
