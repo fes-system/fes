@@ -1,6 +1,7 @@
 package tenfoot
 
 import (
+	"errors"
 	"context"
 	"fmt"
 	"io"
@@ -367,10 +368,10 @@ func openHardDiskPickerFile(ctx context.Context, manager *storage.Manager, clien
 		file, size, err := manager.OpenHardDisk(ctx, id, rel)
 		return file, size, filepath.Base(rel), err
 	}
-	file, size, name, err := openPickerFile(ctx, manager, client, path, protocol.AtaDiskPagedMaxBytes)
+	file, size, name, err := openPickerFile(ctx, manager, client, path, protocol.AtaDiskLargeMaxBytes)
 	if err == nil && !protocol.AdmitHardDiskImportSize(size) {
 		file.Close()
-		return nil, 0, "", fmt.Errorf("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+		return nil, 0, "", errors.New(protocol.HardDiskImportSizeMessage)
 	}
 	return file, size, name, err
 }

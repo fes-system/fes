@@ -112,15 +112,15 @@ func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
 	feed := &setupStatusFeed{st: SetupStatus{
 		Network: "connected", Channel: "stable",
 		Storage: "full", StorageText: "The data partition fills the card (29.7 GB).",
-		KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.",
+		KitSoftware: "available", KitSoftwareText: "FES software 9 is ready to install.",
 		OSImage: "current", OSImageText: "System image 3 is up to date.",
 		Cores: "current", CoresText: "Everything installed is up to date.",
-		Next: "kit-software", NextLabel: "Update kit software",
+		Next: "kit-software", NextLabel: "Update FES software",
 	}}
 	r := setupRoom(t, "example.setup-update", "update", feed)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
-	wantText(t, f, "3 UPDATE\n", "Storage  ·  The data partition fills the card (29.7 GB).", "Kit software  ·  Kit software 9", "Lane: Stable")
-	if d := r.Destination(); d.LauncherAction != "setup_update" || d.Label != "Update kit software" {
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR FES") })
+	wantText(t, f, "3 UPDATE\n", "Storage  ·  The data partition fills the card (29.7 GB).", "FES software  ·  FES software 9", "Lane: Stable")
+	if d := r.Destination(); d.LauncherAction != "setup_update" || d.Label != "Update FES software" {
 		t.Fatalf("update step publishes %+v", d)
 	}
 	r.Input("right")
@@ -129,9 +129,9 @@ func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
 		t.Fatalf("right twice %+v", d)
 	}
 	st := feed.get()
-	st.KitSoftware, st.KitSoftwareText, st.Next, st.NextLabel, st.Channel = "current", "Kit software 9 is up to date.", "", "Up to date", "nightly"
+	st.KitSoftware, st.KitSoftwareText, st.Next, st.NextLabel, st.Channel = "current", "FES software 9 is up to date.", "", "Up to date", "nightly"
 	feed.set(st)
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOUR KIT IS UP TO DATE") })
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOUR FES IS UP TO DATE") })
 	wantText(t, f, "Lane: Nightly")
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("up to date publishes %+v", d)
@@ -213,7 +213,7 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	if strings.Contains(text, "needs your firmware files") || strings.Contains(text, "see below") {
 		t.Fatalf("Ready asks for firmware the host fills itself:\n%s", text)
 	}
-	if !strings.Contains(text, "of 1 on this kit\n") {
+	if !strings.Contains(text, "of 1 on this FES\n") {
 		t.Fatalf("Ready does not count the C64 as on this kit:\n%s", text)
 	}
 }

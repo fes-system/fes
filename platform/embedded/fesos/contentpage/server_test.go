@@ -233,7 +233,7 @@ func TestContentPageAuthPINRotationAndLogout(t *testing.T) {
 	resp := doContentReq(t, client, http.MethodGet, ts.URL+"/", nil, nil)
 	rawHTML, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawHTML), "<title>FES kit games</title>") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawHTML), "<title>Games on your FES</title>") {
 		t.Fatalf("GET / = %d", resp.StatusCode)
 	}
 	if resp.Header.Get("Content-Security-Policy") != contentpage.CSP ||

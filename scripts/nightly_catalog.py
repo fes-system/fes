@@ -398,7 +398,25 @@ def native_options(root):
     return paths
 
 
-def nightly_spec(spec_path, cells, extra_rows=()):
+def family_options(scratch, registry=cores.REGISTRY):
+    """Declarations of the pinned native families, copied from each repository at its pin into scratch.
+
+    The family's cores share the file in cores/fes-<family>, as an in-tree family's do.
+    """
+    import native_core
+    paths = {}
+    for native in cores.natives(registry):
+        work = Path(scratch) / native.family
+        family = cores.check_native(native, work)
+        name = f"cores/fes-{native.family}/fes/options.json"
+        if name in family["files"]:
+            path = Path(scratch) / (native.family + "-options.json")
+            path.write_bytes(native_core.blob(work, native.commit, name))
+            paths.update(dict.fromkeys(family["cores"], path))
+    return paths
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
     """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
@@ -406,7 +424,7 @@ def nightly_spec(spec_path, cells, extra_rows=()):
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
-    options = native_options(ROOT)
+    options = {**native_options(ROOT), **(pinned_options or {})}
     official = spec.get("cores", [])
     for row in official:
         for field in ("icon", "options_file"):
@@ -429,7 +447,20 @@ def nightly_spec(spec_path, cells, extra_rows=()):
     if not rows:
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
-    return dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows), unlisted
+    nightly = dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows)
+    # ADR 0014 lists staged objects independently of a core's platform
+    # rows. Pass each declaration once, with its path based at official.toml.
+    firmware = spec.get("firmware", [])
+    if not isinstance(firmware, list):
+        raise ValueError("firmware must be an array of tables")
+    for number, item in enumerate(firmware):
+        directory = item.get("dir") if isinstance(item, dict) else None
+        if not isinstance(directory, str) or not directory.strip():
+            raise ValueError(f"firmware[{number}].dir must name a staged directory")
+        item["dir"] = str(spec_dir / directory)
+    if firmware:
+        nightly["firmware"] = firmware
+    return nightly, unlisted
 
 
 def publisher(args, publisher_bin):
@@ -449,13 +480,14 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     live_index = read_live(live, root_pubkey, publisher_bin)
     check_drops(live_index, drop)
     cells = {(p, c): cell for (p, c), cell in qualified_cells(store).items() if f"cores/{p}/{c}" not in drop}
-    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
-    keep_live(live_index, live, history)
-    drop_kept(history, drop)
-    spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
-    spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
+        # The spec names files in tmp until the publisher has read them.
+        spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), family_options(tmp))
+        keep_live(live_index, live, history)
+        drop_kept(history, drop)
+        spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
+        spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
         spec_file = Path(tmp) / "nightly-spec.json"
         spec_file.write_text(json.dumps(spec, indent=2) + "\n")
         # The publisher makes output a link to a fresh generation directory.
@@ -465,7 +497,11 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         shutil.copyfile(Path(channel_key_dir) / name, feed / name)
     verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
                           "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+    firmware = verified["index"].get("firmware", [])
     try:
+        # check_live_rows cannot catch a missed first publication.
+        if len(firmware) != len(spec.get("firmware", [])):
+            raise ValueError("verified firmware count differs from the nightly spec")
         check_live_rows(live_index, verified["index"], drop)
     except ValueError:
         # Leave no signed feed behind that must not go live.
@@ -478,17 +514,21 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
                      staged=after[name]["artifact"].get("package_id"))
                 for name in sorted(set(before) & set(after)) if name.startswith("cores/")
                 and before[name]["artifact"]["sha256"] != after[name]["artifact"]["sha256"]]
-    return dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
-                channel_key_serial=verified["channel_key"]["serial"],
-                channel_key=verified["channel_key"]["public_key_hex"],
-                blobs_checked=verified["blobs_checked"],
-                cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
-                       for p, c in sorted(published)],
-                kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
-                                   published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
-                os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
-                                published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
-                replaced=replaced, unlisted=unlisted)
+    report = dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
+                  channel_key_serial=verified["channel_key"]["serial"],
+                  channel_key=verified["channel_key"]["public_key_hex"],
+                  blobs_checked=verified["blobs_checked"],
+                  cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
+                         for p, c in sorted(published)],
+                  kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
+                                     published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
+                  os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
+                                  published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
+                  replaced=replaced, unlisted=unlisted)
+    if firmware:
+        report["firmware"] = [dict(id=f["id"], core_id=f["core_id"], version=f["version"], sha256=f["sha256"])
+                              for f in firmware]
+    return report
 
 
 def mirror(remote, local):

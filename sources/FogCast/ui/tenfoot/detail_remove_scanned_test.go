@@ -57,7 +57,7 @@ func TestDetailRemoveDeletesScannedGameOnlyOnTheKit(t *testing.T) {
 
 func TestDetailRemoveScannedGameErrors(t *testing.T) {
 	for status, want := range map[int]string{
-		http.StatusConflict:            "Kit busy, or the file changed. Stop play or rescan, then retry.",
+		http.StatusConflict:            "FES is busy, or the file changed. Stop play or rescan, then retry.",
 		http.StatusBadRequest:          "This game shares files with another. Remove it from a computer.",
 		http.StatusInternalServerError: "Couldn't delete the game. Please retry.",
 	} {

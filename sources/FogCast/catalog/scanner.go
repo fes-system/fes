@@ -456,12 +456,16 @@ func (s Scanner) collectRootCandidates(
 		if root.System == protocol.ArcadePlatform && extension == ".zip" {
 			return nil // A MAME set: the .mra files that read it are the games.
 		}
+		m3Set := model3SetCandidate(root.System, name)
+		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil {
+			return nil // Only supported Step 1.0 MAME sets are games in a model3 library.
+		}
 		kind := SourceKindRaw
 		recognised := true
 		set := neoGeoSetCandidate(root.System, name)
-		if extension == ".zip" && set == nil {
+		if extension == ".zip" && set == nil && m3Set == nil {
 			kind = SourceKindZIP
-		} else if _, ok := extensions[extension]; !ok && set == nil {
+		} else if _, ok := extensions[extension]; !ok && set == nil && m3Set == nil {
 			recognised = false
 		}
 
@@ -486,6 +490,8 @@ func (s Scanner) collectRootCandidates(
 		title := strings.TrimSuffix(name, filepath.Ext(name))
 		if set != nil {
 			title = set.Title
+		} else if m3Set != nil {
+			title = m3Set.Title
 		}
 		candidate := Candidate{
 			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
@@ -531,6 +537,8 @@ func (s Scanner) collectRootCandidates(
 				classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
 			} else if set != nil {
 				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
+			} else if m3Set != nil {
+				classifyModel3Set(source, openedInfo.Size(), &candidate)
 			}
 			if err := source.Close(); err != nil && candidate.State == SourceStateAvailable {
 				candidate.State = SourceStateInvalid

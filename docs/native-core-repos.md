@@ -85,6 +85,10 @@ The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
 describes what fes publishes, not how a core is built.
 
+A family's [core settings](core-options.md) stay with its core, in
+`cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
+reads that file from the family repository at its pin.
+
 ## Assembly
 
 `scripts/native_core.py assemble --repo <family repository> --commit <sha>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include "native/ata_disk.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_application.hpp"
@@ -126,9 +127,16 @@ constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-di
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
+// The fes.fabric.de25-ata-paged drive also takes images past 2 GiB: up to
+// FesDe25AtaPagedLargeMaxSectors sectors and FesDe25AtaPagedLargeMaxCylinders
+// cylinders. Optional, so a runtime that does not know it still serves the
+// core up to 2 GiB.
+constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large";
 // The machine's save memory, kept per library game and disc over the window.
 constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
-constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
+// Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
+constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
+constexpr std::array<De25MachineInterface, 32> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -169,6 +177,7 @@ constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtaDiskID, 1, 0}, 1, {kDe25AtaPagedInterfaceID}, true},
 	{{kDe25AtaPagedInterfaceID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtaDiskID, kDe25HpsWindowInterfaceID}, true},
+	{{kDe25AtaPagedLargeInterfaceID, 1, 0, false}, 0, {kDe25AtaPagedInterfaceID}, true},
 	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
@@ -177,6 +186,9 @@ constexpr std::array<De25MachineInterface, 30> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	// A record is bound to the disc in the drive at launch.
 	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
+	// Sega Model 3 Step 1.0 loader bridge and control registers.
+	{{kDe25Model3LoaderInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
 // runtime-negotiated capture interfaces a DE25 machine may add.
@@ -210,6 +222,22 @@ inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
 {
 	for (const auto& interface : descriptor.interfaces)
 		if (interface.id == kDe25AtaPagedInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0)
+			return true;
+	return false;
+}
+// The largest hard disk image a package takes.
+inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
+{
+	if (!DeclaresDe25AtaPaged(descriptor)) return generated::FesComputerAtaDiskMaxBytes;
+	return De25Declares(descriptor, kDe25AtaPagedLargeInterfaceID) ?
+		kAtaDiskLargeMaxBytes : generated::FesDe25AtaPagedMaxBytes;
+}
+// Whether a package uses the DE25 Model 3 host loader bridge.
+inline bool DeclaresDe25Model3Loader(const CoreDescriptor& descriptor)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25Model3LoaderInterfaceID && interface.required &&
 			interface.major == 1 && interface.minor == 0)
 			return true;
 	return false;
@@ -357,6 +385,10 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 // An arcade core that leaves its picture's turn to the game's MRA declares
 // kArcadeRotationInterfaceID, required.
 constexpr const char* kArcadeRotationInterfaceID = "fes.arcade.rotation";
+// A core that reads hps_io's analog sticks, or names a pad's L2, R2, L3, R3 or
+// right stick in its jn line, declares kGamepadAnalogInterfaceID, required:
+// its pads then arrive as snapshots with sticks.
+constexpr const char* kGamepadAnalogInterfaceID = "fes.gamepad.analog";
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -389,7 +421,9 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 	const std::size_t capture = (descriptor.abi.minor >= 3 && declares(kDe25RawCaptureInterfaceID, 1, 0, false)) ? 1 : 0;
 	const std::size_t keyboard = declares(FesComputerInterfaceKeyboardHidID, 1, 0) ? 1 : 0;
 	const std::size_t turn = declares(kArcadeRotationInterfaceID, 1, 0) ? 1 : 0;
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn)
+	const std::size_t sticks = declares(kGamepadAnalogInterfaceID, 1, 0) ? 1 : 0;
+	if (descriptor.interfaces.size() !=
+		sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn + sticks)
 		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (const auto& expected : shell)
 		if (!declares(expected.id, expected.major, expected.minor))

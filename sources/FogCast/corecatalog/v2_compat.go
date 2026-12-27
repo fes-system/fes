@@ -93,7 +93,7 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 		return CoreCompatibility{
 			Core:   c,
 			Status: CompatUnsupportedBoard,
-			Reason: fmt.Sprintf("targets %s (kit is %s)", c.Compatibility.Platform, caps.Platform),
+			Reason: fmt.Sprintf("targets %s (this FES is %s)", c.Compatibility.Platform, caps.Platform),
 		}
 	}
 
@@ -126,7 +126,7 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 			return CoreCompatibility{
 				Core:             c,
 				Status:           CompatNeedsSoftwareUpdate,
-				Reason:           fmt.Sprintf("requires kit software update (%s) for %s", sw.Version, c.Compatibility.ProgrammingProfile),
+				Reason:           fmt.Sprintf("requires FES software update (%s) for %s", sw.Version, c.Compatibility.ProgrammingProfile),
 				RequiredSoftware: &swCopy,
 			}
 		}

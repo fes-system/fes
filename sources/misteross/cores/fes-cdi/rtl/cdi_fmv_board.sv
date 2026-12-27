@@ -95,6 +95,7 @@ module cdi_fmv_board #(
     output logic [15:0] a_value,
     input  logic [15:0] a_set,
     input  logic [31:0] a_avr,
+    input  logic [4:0]  a_current,
     input  logic        a_drained,
     output logic        mapped,
     output logic [32:0] map_scr,
@@ -148,7 +149,7 @@ module cdi_fmv_board #(
         .v_show, .v_show_type, .v_empty, .v_seq_event, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
         .v_tc_h, .v_tc_m, .v_tc_s, .v_tc_p, .v_tc_drop, .v_room,
         .v_run_req, .v_run_done, .v_run_any, .v_run_a0, .v_run_a4,
-        .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr, .a_drained
+        .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr, .a_current, .a_drained
     );
 
     // ---- The video decoder.

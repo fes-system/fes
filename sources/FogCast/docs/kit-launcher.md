@@ -82,11 +82,11 @@ section is listed only when it has rows; Controllers appears while at least one 
   replace or delete a game's file, and remove unused media. Ten wrong PINs
   make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
-  `fes-kit-software` started tenfoot with), Kit name, Kit ID (`target_id`),
+  `fes-kit-software` started tenfoot with), FES name, FES ID (`target_id`),
   Run setup again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit)
-  and Factory reset. Kit name (A to type one, empty to clear) is saved as
+  and Factory reset. FES name (A to type one, empty to clear) is saved as
   `tenfoot.json` `kit_name`, at most 24 characters; an unnamed kit is
-  `Kit ` and the last four hex digits of its wired MAC address. Home's and
+  `FES ` and the last four hex digits of its wired MAC address. Home's and
   setup's header show it small, after the screen name, so kits on one desk
   can be told apart. Factory reset asks for A twice, then deletes
   `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
@@ -196,7 +196,10 @@ the DB does not list uses a fallback layout: Linux gamepad-API codes
 Tenfoot logs each pad's identity and the mapping it got. Axis ranges come
 from EVIOCGABS, including unsigned 0–255 axes. Left stick and D-pad share
 `left-x`/`left-y`; a D-pad on a hat or a full axis owns that axis until it
-returns to centre. `Device.Tested()` (`ui/controller/tested.go`) marks pads
+returns to centre. A core that takes a pad with its sticks (`fes.gamepad.analog`,
+today the N64) gets the left stick as a stick, with the D-pad apart from it,
+and the right stick, the triggers and the stick clicks as well. Menus and
+every other core ignore those: there the left stick presses the D-pad. `Device.Tested()` (`ui/controller/tested.go`) marks pads
 verified on FES hardware (#1348) by exact evdev identity (transport, VID:PID,
 version, name, and key/hat/axis capabilities). USB and Bluetooth transports are
 tracked separately; currently only the wired `"USB gamepad           "` (`081f:e401` `v0110`)

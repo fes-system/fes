@@ -9,10 +9,29 @@ type ControllerRequest struct {
 	Port       uint8  `json:"port"`
 	Buttons    uint16 `json:"buttons"`
 	Keypad     uint16 `json:"keypad"`
+	// Axes makes it a snapshot with sticks, for a core that declares
+	// fes.gamepad.analog: left X, left Y, right X, right Y, -32767..32767.
+	// Buttons then also holds L2, R2, L3 and R3 from bit 12.
+	Axes *[4]int16 `json:"axes,omitempty"`
+}
+
+func (request ControllerRequest) valid() bool {
+	if !protocol2Hex64.MatchString(request.PackageID) || request.Generation == 0 || request.Port > 1 || request.Keypad > 4095 {
+		return false
+	}
+	if request.Axes == nil {
+		return request.Buttons <= 0xfff
+	}
+	for _, axis := range request.Axes {
+		if axis == -32768 {
+			return false
+		}
+	}
+	return request.Keypad == 0
 }
 
 func (client *Client) SetController(ctx context.Context, request ControllerRequest) (Protocol2Response, error) {
-	if !protocol2Hex64.MatchString(request.PackageID) || request.Generation == 0 || request.Port > 1 || request.Buttons > 0xfff || request.Keypad > 4095 {
+	if !request.valid() {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	line, err := client.callRaw(ctx, struct {
@@ -49,7 +68,7 @@ func (r *Runtime) SetController(ctx context.Context, request ControllerRequest) 
 	if err == nil && !response.OK {
 		err = mapProtocol2Error(response.Error)
 	}
-	if err != nil && request.Buttons == 0 && request.Keypad == 0 {
+	if err != nil && request.Buttons == 0 && request.Keypad == 0 && (request.Axes == nil || *request.Axes == [4]int16{}) {
 		// An explicit Stop may have already retired this generation. Prove it
 		// with a fresh observation; do not send zero to the replacement or hide
 		// an error while this generation is still active or uncertain.

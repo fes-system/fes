@@ -9,7 +9,7 @@
 // the manual's "best case" numbers.
 module m68020_decode
     import m68020_pkg::*;
-(
+#(parameter bit M68030 = 1'b0) (
     input  logic [15:0] ir,
     output dec_t        d
 );
@@ -333,6 +333,10 @@ module m68020_decode
             d.vec = 8'd11;
             d.priv = ir[11:9] != 3'd0 && (ir[8:6] == 3'd4 && (ctlalt || mode == 3'd4) ||
                                           ir[8:6] == 3'd5 && (control || mode == 3'd3));
+            if (M68030 && ir[11:6] == 6'd0) begin                         // PMOVE, PTEST, PFLUSH, PLOAD
+                d.cls = C_MMU; d.pre = P_WORD; d.cea = 1'b1; d.eam = ctlalt ? E_ADDR : E_NONE; d.size = SZ_L;
+                d.priv = 1'b1; d.t = 7'd5;
+            end
         end
         endcase
     end

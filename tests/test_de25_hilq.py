@@ -98,6 +98,38 @@ class De25HilqTests(unittest.TestCase):
             "TRWU8J8G", "TRWU8J8G", "de25-j8g", "de25-j8g",
             "/dev/disk/by-id/usb-TRWU8J8G-SD", "TRWU8J8G", "USB unrelated card"))
 
+    def test_fesos_paths_route_to_d25_without_quartus_seal(self):
+        pb = load_powerboat_hilq()
+        for path in (
+            "platform/embedded/fesos/ext4/expand.go",
+            "platform/embedded/fesos/board/de25nano/display.go",
+            "platform/embedded/entry/entry.S",
+            "platform/embedded/firmware/nano_sd.c",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(pb.fesos_path(path))
+                self.assertEqual(kit_target([path]), "D25")
+                self.assertEqual(pb.kit_target([path]), "D25")
+                self.assertIsNone(pb.de25_producer([path]))
+        for path in (
+            "platform/embedded/fesos/ext4/expand_test.go",
+            "platform/embedded/fesos/README.md",
+            "platform/embedded/ARCHITECTURE.md",
+        ):
+            with self.subTest(non_deployed=path):
+                self.assertFalse(pb.fesos_path(path))
+                self.assertIsNone(kit_target([path]))
+                self.assertIsNone(pb.kit_target([path]))
+                self.assertIsNone(pb.de25_producer([path]))
+        # Mixed FesOS + DE25 Linux image path still triggers de25:pr sealing.
+        self.assertEqual(
+            pb.de25_producer([
+                "platform/embedded/fesos/ext4/expand.go",
+                "image/de25-nano/config.toml",
+            ]),
+            "de25:pr",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

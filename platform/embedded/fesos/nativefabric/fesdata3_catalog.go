@@ -270,16 +270,16 @@ var fesData3SystemScans = []fesData3SystemScan{
 		system: "pc386",
 		dirs:   []string{FESData3GamesRoot + "/pc386", FESData3DiskImagesRoot},
 		rules: []fesData3MediaRule{
-			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
-			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
 		},
 	},
 	{
 		system: "pcp5",
 		dirs:   []string{FESData3GamesRoot + "/pcp5", FESData3DiskImagesRoot},
 		rules: []fesData3MediaRule{
-			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
-			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
 		},
 	},
 }

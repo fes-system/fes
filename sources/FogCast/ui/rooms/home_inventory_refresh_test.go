@@ -150,10 +150,10 @@ func TestHomeUnavailableInventoryIsNotReportedAsNotInstalled(t *testing.T) {
 	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	d := r.Destination()
-	if d.Status != "Can't check this kit" || d.Availability == AvailReady {
+	if d.Status != "Can't check this FES" || d.Availability == AvailReady {
 		t.Fatalf("unknown kit reported as installed or absent: %+v", d)
 	}
-	if strings.Contains(frameText(r.frame), " on this kit") {
+	if strings.Contains(frameText(r.frame), " on this FES") {
 		t.Fatalf("unknown inventory reported an installed count: %s", frameText(r.frame))
 	}
 }
@@ -166,7 +166,7 @@ func TestHomeUsesFreshAdmittedComputerWhenKitInventoryFails(t *testing.T) {
 	if d := r.Destination(); d.Availability != AvailReady {
 		t.Fatalf("fresh library machine lost: %+v", d)
 	}
-	if strings.Contains(frameText(r.frame), " on this kit") {
+	if strings.Contains(frameText(r.frame), " on this FES") {
 		t.Fatalf("unknown inventory reported an installed count: %s", frameText(r.frame))
 	}
 }

@@ -25,6 +25,9 @@ const DiskImageRoot = "/media/fat/fogcast/disk-images"
 // launched image goes first; a relaunch of it stages it again.
 const diskImagesKept = 4
 
+// diskImageHeadroom stays free on the card beside a staged image.
+const diskImageHeadroom = 16 << 20
+
 // diskImageSyncInterval flushes staged disk-image writes in bounded slices so
 // a multi-gigabyte upload does not accumulate hundreds of MiB of dirty SD page
 // cache and stall concurrent /v1/kit/renew calls during the final fsync.
@@ -38,6 +41,12 @@ func WithDiskImageRoot(path string) RuntimeOption {
 
 func (r *Runtime) diskImagePath(sha string) string {
 	return filepath.Join(r.diskImageRoot, sha+".img")
+}
+
+// removeDiskImage removes a staged image and its chunk list.
+func (r *Runtime) removeDiskImage(sha string) {
+	_ = os.Remove(chunkListPath(r.diskImagePath(sha)))
+	_ = os.Remove(r.diskImagePath(sha))
 }
 
 // stagedDiskImage reports a staged image's size, or false when there is no
@@ -83,12 +92,8 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 	if err := os.MkdirAll(r.diskImageRoot, 0o700); err != nil {
 		return result, diskImageStorageError()
 	}
-	r.evictDiskImages(sha)
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(r.diskImageRoot, &stat); err == nil {
-		if uint64(stat.Bavail)*uint64(stat.Bsize) < uint64(size)+(16<<20) {
-			return result, &protocol.APIError{Code: protocol.CodeCacheFull, Message: protocol.DiskImageStorageFullMessage, Phase: "request"}
-		}
+	if !r.makeDiskImageRoom(sha, size) {
+		return result, &protocol.APIError{Code: protocol.CodeCacheFull, Message: protocol.DiskImageStorageFullMessage, Phase: "request"}
 	}
 	temporary, err := os.CreateTemp(r.diskImageRoot, ".stage-*")
 	if err != nil {
@@ -103,7 +108,8 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 	}()
 	hash := sha256.New()
 	file := &stageWriter{Writer: temporary, sync: temporary.Sync, syncEvery: diskImageSyncInterval}
-	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(&contextReader{ctx: ctx, reader: body}, size+1))
+	var chunks chunkHasher
+	written, err := io.Copy(io.MultiWriter(file, hash, &chunks), io.LimitReader(&contextReader{ctx: ctx, reader: body}, size+1))
 	if err != nil {
 		if file.err != nil {
 			return result, diskImageWriteError(file.err)
@@ -123,6 +129,11 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 		return result, diskImageStorageError()
 	}
 	keep = true
+	if protocol.AdmitAtaDiskSizeFor(size, protocol.AtaDiskLargeMaxBytes) {
+		// Best effort: without its list the runtime hashes the whole image at
+		// the next launch and writes the list itself.
+		_ = writeChunkList(r.diskImagePath(sha), sha, size, chunks.sums())
+	}
 	if directory, err := os.Open(r.diskImageRoot); err == nil {
 		_ = directory.Sync()
 		_ = directory.Close()
@@ -169,22 +180,74 @@ func diskImageWriteError(err error) *protocol.APIError {
 // stages it again.
 func (r *Runtime) removeCorruptStagedDisk(disk *ataDiskRequest) {
 	if disk != nil && disk.Path == r.diskImagePath(disk.BaseMediaID) {
-		_ = os.Remove(disk.Path)
+		r.removeDiskImage(disk.BaseMediaID)
 	}
 }
 
-// evictDiskImages removes uploads that never finished and all but the most
-// recently used diskImagesKept-1 images other than current.
-func (r *Runtime) evictDiskImages(current string) {
+type stagedImage struct {
+	sha  string
+	size int64
+	used time.Time
+}
+
+// makeDiskImageRoom removes uploads that never finished and all but the most
+// recently used diskImagesKept-1 images other than current, then as many more
+// as size bytes need, least recently used first. It reports false, and
+// removes none for space, when even all of them would not make room. The
+// running core's image frees nothing until the core stops, so the space is
+// measured again; that image goes last, as the most recently used.
+func (r *Runtime) makeDiskImageRoom(current string, size int64) bool {
+	images := r.otherDiskImages(current)
+	for len(images) >= diskImagesKept {
+		r.removeDiskImage(images[len(images)-1].sha)
+		images = images[:len(images)-1]
+	}
+	need := size + diskImageHeadroom
+	free, ok := diskImageSpace(r.diskImageRoot)
+	if !ok {
+		return true
+	}
+	kept := imagesThatFit(images, free, need)
+	if kept < 0 {
+		return false
+	}
+	for _, image := range images[kept:] {
+		r.removeDiskImage(image.sha)
+	}
+	free, ok = diskImageSpace(r.diskImageRoot)
+	return !ok || free >= need
+}
+
+// diskImageSpace returns the bytes that can still be written under root.
+var diskImageSpace = func(root string) (int64, bool) {
+	var stat syscall.Statfs_t
+	if syscall.Statfs(root, &stat) != nil {
+		return 0, false
+	}
+	return int64(stat.Bavail) * int64(stat.Bsize), true
+}
+
+// imagesThatFit returns how many of images, most recently used first, may stay
+// when need bytes must be free, or -1 when they all go and it is not enough.
+func imagesThatFit(images []stagedImage, free, need int64) int {
+	kept := len(images)
+	for ; free < need && kept > 0; kept-- {
+		free += images[kept-1].size
+	}
+	if free < need {
+		return -1
+	}
+	return kept
+}
+
+// otherDiskImages lists the images other than current, most recently used
+// first. It removes unfinished uploads and chunk lists without an image.
+func (r *Runtime) otherDiskImages(current string) []stagedImage {
 	entries, err := os.ReadDir(r.diskImageRoot)
 	if err != nil {
-		return
+		return nil
 	}
-	type staged struct {
-		name string
-		used time.Time
-	}
-	var images []staged
+	var images []stagedImage
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".stage-") {
@@ -192,20 +255,22 @@ func (r *Runtime) evictDiskImages(current string) {
 			_ = os.Remove(filepath.Join(r.diskImageRoot, name))
 			continue
 		}
+		if image, ok := strings.CutSuffix(name, chunkListSuffix); ok {
+			if _, err := os.Lstat(filepath.Join(r.diskImageRoot, image)); errors.Is(err, os.ErrNotExist) {
+				_ = os.Remove(filepath.Join(r.diskImageRoot, name))
+			}
+			continue
+		}
 		sha, ok := strings.CutSuffix(name, ".img")
 		if !ok || !protocol2Hex64.MatchString(sha) || sha == current {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
-			images = append(images, staged{name, info.ModTime()})
+			images = append(images, stagedImage{sha, info.Size(), info.ModTime()})
 		}
 	}
 	sort.Slice(images, func(i, j int) bool { return images[i].used.After(images[j].used) })
-	for index, image := range images {
-		if index >= diskImagesKept-1 {
-			_ = os.Remove(filepath.Join(r.diskImageRoot, image.name))
-		}
-	}
+	return images
 }
 
 func diskImageStorageError() *protocol.APIError {
@@ -258,7 +323,7 @@ func (r *Runtime) resolveStagedFloppies(machine *protocol.LibraryMachineBinding,
 
 // resolveStagedDisk fills a launch binding's disk size from its staged file
 // and validates it against the package's exact ATA disk ceiling (128 MiB on
-// DE10, 2 GiB on DE25 paged ATA).
+// DE10, 2 GiB or more on DE25 paged ATA).
 func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding, maxBytes int64) (*ataDiskRequest, *protocol.APIError) {
 	if machine == nil || machine.Disk == nil {
 		return nil, nil

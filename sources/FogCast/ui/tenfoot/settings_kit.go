@@ -103,7 +103,7 @@ var kitDefaultName = func() string {
 		return ""
 	}
 	mac := iface.HardwareAddr
-	return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+	return fmt.Sprintf("FES %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
 }
 
 // kitDisplayNameLocked is the name Home shows: empty off the kit display.
@@ -132,11 +132,11 @@ func (a *App) submitKitNameOSKLocked() {
 	a.publishKitNameLocked()
 	a.closeSettingsOSKLocked()
 	if err := a.persistPrefsLocked("kit-name"); err != nil {
-		a.settingsStatus = "Could not save the kit name: " + err.Error()
+		a.settingsStatus = "Could not save the FES name: " + err.Error()
 		a.status = a.settingsStatus
 		return
 	}
-	a.status = "Kit name saved"
+	a.status = "FES name saved"
 }
 
 // kitWiredStatus reads the kit's wired port. The image brings up eth0 with

@@ -139,6 +139,7 @@ func hasBit(bits []byte, code int) bool {
 var sdlButtons = map[string]string{
 	"a": "a", "b": "b", "x": "x", "y": "y",
 	"leftshoulder": "l", "rightshoulder": "r", "back": "select", "start": "start",
+	"lefttrigger": "l2", "righttrigger": "r2", "leftstick": "l3", "rightstick": "r3",
 	"dpup": "dpad-up", "dpdown": "dpad-down", "dpleft": "dpad-left", "dpright": "dpad-right",
 }
 
@@ -179,7 +180,7 @@ func sdlLayout(e sdlEntry, keys, abs []byte, ranges map[uint16]Range) layout {
 	} else if hasBit(keys, btnMode) && !sdlBindsCode(e, buttons, btnMode) {
 		l.guide = btnMode
 	}
-	for axis, target := range [2]string{"leftx", "lefty"} {
+	for axis, target := range [4]string{"leftx", "lefty", "rightx", "righty"} {
 		source := e.bindings[target]
 		if n, ok := sdlIndex(strings.TrimSuffix(source, "~"), "a"); ok && n < len(axes) {
 			if _, taken := l.axes[axes[n]]; !taken {
