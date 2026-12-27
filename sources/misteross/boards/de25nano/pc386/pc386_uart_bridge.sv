@@ -5,11 +5,12 @@
 // Zero-M20K single-beat HPS DDR bridge for the DE25 pc386 COM1 NS16550A UART
 // (fes.fabric.pc386-serial, window offset 0x02580000, 64 KiB).
 //
-// Synchronous in `clk` (zero new CDC crossings). Uses a 4-byte register skid
-// FIFO on TX so bytes emitted while port 2 is busy are never lost.
+// Synchronous in `clk` (zero new CDC crossings). Uses a 1-entry TX holding
+// register and combinational mem_writedata to minimize ALM usage on the
+// 99%-full DE25 486DX fit.
 //
 // When the host is inactive (magic != "SER1", gen == 0, or !enable):
-//   - drains tx_skid immediately
+//   - clears tx_pend immediately
 //   - drives CTS/DSR/RI/DCD and turbo_baud low
 //   - issues zero DDR writes
 module pc386_uart_bridge #(
@@ -36,39 +37,33 @@ module pc386_uart_bridge #(
     output wire [28:0] mem_address,
     output wire        mem_read,
     output wire        mem_write,
-    output reg  [63:0] mem_writedata,
+    output wire [63:0] mem_writedata,
     output wire [7:0]  mem_byteenable,
     input  wire        mem_waitrequest,
     input  wire        mem_readdatavalid,
     input  wire [63:0] mem_readdata
 );
     localparam [31:0] WIN_BASE = `FES_APPLICATION_HPS_DDR_WINDOW_BASE + `FES_PC386_SERIAL_WINDOW_OFFSET;
-    localparam [15:0] CTL_OFF  = 16'(`FES_PC386_SERIAL_CONTROL_OFFSET >> 3);
+    localparam [12:0] CTL_OFF  = 13'(`FES_PC386_SERIAL_CONTROL_OFFSET >> 3);
 
-    localparam [15:0] HOST_CTL_OFF = CTL_OFF + 16'(`FES_PC386_SERIAL_HOST_CTL_OFFSET >> 3);
-    localparam [15:0] HOST_TXC_OFF = CTL_OFF + 16'(`FES_PC386_SERIAL_HOST_TX_CONSUMED_OFFSET >> 3);
-    localparam [15:0] HOST_RXP_OFF = CTL_OFF + 16'(`FES_PC386_SERIAL_HOST_RX_PRODUCED_OFFSET >> 3);
+    localparam [12:0] HOST_CTL_OFF = CTL_OFF + 13'(`FES_PC386_SERIAL_HOST_CTL_OFFSET >> 3);
+    localparam [12:0] HOST_TXC_OFF = CTL_OFF + 13'(`FES_PC386_SERIAL_HOST_TX_CONSUMED_OFFSET >> 3);
+    localparam [12:0] HOST_RXP_OFF = CTL_OFF + 13'(`FES_PC386_SERIAL_HOST_RX_PRODUCED_OFFSET >> 3);
 
-    localparam [15:0] CORE_TXP_OFF = CTL_OFF + 16'(`FES_PC386_SERIAL_CORE_TX_PRODUCED_OFFSET >> 3);
-    localparam [15:0] CORE_RXC_OFF = CTL_OFF + 16'(`FES_PC386_SERIAL_CORE_RX_CONSUMED_OFFSET >> 3);
+    localparam [12:0] CORE_TXP_OFF = CTL_OFF + 13'(`FES_PC386_SERIAL_CORE_TX_PRODUCED_OFFSET >> 3);
+    localparam [12:0] CORE_RXC_OFF = CTL_OFF + 13'(`FES_PC386_SERIAL_CORE_RX_CONSUMED_OFFSET >> 3);
 
-    localparam [15:0] TX_RING_OFF  = 16'(`FES_PC386_SERIAL_TX_RING_OFFSET >> 3);
-    localparam [15:0] RX_RING_OFF  = 16'(`FES_PC386_SERIAL_RX_RING_OFFSET >> 3);
+    localparam [12:0] TX_RING_OFF  = 13'(`FES_PC386_SERIAL_TX_RING_OFFSET >> 3);
+    localparam [12:0] RX_RING_OFF  = 13'(`FES_PC386_SERIAL_RX_RING_OFFSET >> 3);
 
     localparam integer POLL_W = (POLL_DIV <= 2) ? 1 : $clog2(POLL_DIV);
     localparam [POLL_W-1:0] POLL_LAST = POLL_W'(POLL_DIV - 1);
 
     assign mem_byteenable = 8'hff;
 
-    // 4-entry register skid FIFO for TX bytes from pc386_uart.
-    reg [7:0] tx_skid [0:3];
-    reg [1:0] tx_skid_rptr, tx_skid_wptr;
-    reg [2:0] tx_skid_cnt;
-    reg       tx_skid_pop;
-
-    wire tx_skid_empty = (tx_skid_cnt == 3'd0);
-    wire tx_skid_full  = (tx_skid_cnt == 3'd4);
-    wire tx_do_push    = tx_valid && (!tx_skid_full || tx_skid_pop);
+    // 1-entry TX holding register.
+    reg        tx_pend;
+    reg [7:0]  tx_pend_byte;
 
     // Host and core protocol state.
     reg        host_active;
@@ -78,6 +73,7 @@ module pc386_uart_bridge #(
     reg [31:0] tx_produced;
     reg [31:0] rx_consumed;
     reg        tx_overflow;
+    reg        tx_ovf_pend;
     reg        last_dtr;
     reg        last_rts;
     reg        txp_dirty;
@@ -110,11 +106,16 @@ module pc386_uart_bridge #(
     assign mem_read  = (state == S_READ_REQ);
     assign mem_write = (state == S_WRITE_REQ);
 
-    reg [15:0] addr_off;
+    // Combinational writedata; active inputs stay frozen while state == S_WRITE_REQ.
+    assign mem_writedata = (op == WOP_TXD) ? {56'd0, tx_pend_byte} :
+                           (op == WOP_TXP) ? {13'd0, tx_overflow, last_rts, last_dtr, active_gen, tx_produced} :
+                                             {16'd0, active_gen, rx_consumed};
+
+    reg [12:0] addr_off;
     always @* begin
         if (state == S_WRITE_REQ) begin
             case (op)
-                WOP_TXD: addr_off = TX_RING_OFF + {5'd0, tx_produced[10:0]};
+                WOP_TXD: addr_off = TX_RING_OFF + {2'd0, tx_produced[10:0]};
                 WOP_TXP: addr_off = CORE_TXP_OFF;
                 default: addr_off = CORE_RXC_OFF;
             endcase
@@ -123,16 +124,17 @@ module pc386_uart_bridge #(
                 ROP_CTL: addr_off = HOST_CTL_OFF;
                 ROP_TXC: addr_off = HOST_TXC_OFF;
                 ROP_RXP: addr_off = HOST_RXP_OFF;
-                default: addr_off = RX_RING_OFF + {5'd0, rx_consumed[10:0]};
+                default: addr_off = RX_RING_OFF + {2'd0, rx_consumed[10:0]};
             endcase
         end
     end
-    assign mem_address = {WIN_BASE[31:19], addr_off + WIN_BASE[18:3]};
+    // WIN_BASE is 64 KiB aligned (WIN_BASE[15:0] == 0), so addr_off needs no adder.
+    assign mem_address = {WIN_BASE[31:16], addr_off};
 
     wire [11:0] tx_used      = tx_produced[11:0] - host_tx_consumed;
     wire        tx_ring_full = tx_used[11];
     /* verilator lint_off UNUSEDSIGNAL */
-    wire        unused_bridge = ^{mem_readdata[63:54], tx_used[10:0]};
+    wire        unused_bridge = ^{mem_readdata[63:54], tx_used[10:0], WIN_BASE[15:0]};
     /* verilator lint_on UNUSEDSIGNAL */
     // Gate RX fetch on !rx_valid so a single-slot 16450 buffer never sees back-to-back pushes.
     wire        rx_can_fetch = host_active && (rx_consumed[11:0] != host_rx_produced) &&
@@ -144,33 +146,15 @@ module pc386_uart_bridge #(
     wire gen_reset = (state == S_READ_WAIT) && mem_readdatavalid && (op == ROP_CTL) &&
                      ctl_valid && (!host_active || mem_readdata[47:32] != active_gen);
 
-    // TX skid FIFO (4 x 8-bit flip-flops).
-    integer i;
-    always @(posedge clk) begin
-        if (reset || gen_reset) begin
-            tx_skid_rptr <= 2'd0;
-            tx_skid_wptr <= 2'd0;
-            tx_skid_cnt  <= 3'd0;
-            for (i = 0; i < 4; i = i + 1)
-                tx_skid[i] <= 8'd0;
-        end else begin
-            if (tx_do_push) begin
-                tx_skid[tx_skid_wptr] <= tx_byte;
-                tx_skid_wptr <= tx_skid_wptr + 2'd1;
-            end
-            if (tx_skid_pop)
-                tx_skid_rptr <= tx_skid_rptr + 2'd1;
-            if (tx_do_push && !tx_skid_pop)
-                tx_skid_cnt <= tx_skid_cnt + 3'd1;
-            else if (!tx_do_push && tx_skid_pop)
-                tx_skid_cnt <= tx_skid_cnt - 3'd1;
-        end
-    end
+    // Cycle on which tx_pend is vacated (TX write accepted or discarded on full ring).
+    wire tx_discard = (state == S_IDLE) && !hold && !txp_dirty && !rxc_dirty &&
+                      host_active && tx_pend && tx_ring_full;
+    wire tx_sent    = (state == S_WRITE_REQ) && !mem_waitrequest && (op == WOP_TXD);
+    wire tx_pop     = tx_discard || tx_sent;
 
     // Main control and single-beat DDR port-2 FSM.
     always @(posedge clk) begin
-        rx_valid    <= 1'b0;
-        tx_skid_pop <= 1'b0;
+        rx_valid <= 1'b0;
 
         if (reset) begin
             state            <= S_IDLE;
@@ -184,7 +168,10 @@ module pc386_uart_bridge #(
             host_rx_produced <= 12'd0;
             tx_produced      <= 32'd0;
             rx_consumed      <= 32'd0;
+            tx_pend          <= 1'b0;
+            tx_pend_byte     <= 8'd0;
             tx_overflow      <= 1'b0;
+            tx_ovf_pend      <= 1'b0;
             last_dtr         <= 1'b0;
             last_rts         <= 1'b0;
             txp_dirty        <= 1'b0;
@@ -195,19 +182,38 @@ module pc386_uart_bridge #(
             dcd_out          <= 1'b0;
             turbo_baud_out   <= 1'b0;
             rx_byte          <= 8'd0;
-            mem_writedata    <= 64'd0;
         end else begin
-            // Record overflow if a TX byte arrives while the 4-entry skid FIFO is full.
-            if (host_active && tx_valid && tx_skid_full && !tx_skid_pop) begin
-                tx_overflow <= 1'b1;
-                txp_dirty   <= 1'b1;
+            // 1-entry TX holding register update.
+            if (gen_reset || !host_active) begin
+                tx_pend <= 1'b0;
+            end else if (tx_valid) begin
+                if (!tx_pend || tx_pop) begin
+                    tx_pend      <= 1'b1;
+                    tx_pend_byte <= tx_byte;
+                end else begin
+                    tx_ovf_pend  <= 1'b1;
+                end
+            end else if (tx_pop) begin
+                tx_pend <= 1'b0;
             end
 
-            // Track DTR/RTS edges while host is active.
-            if (host_active && (dtr_in != last_dtr || rts_in != last_rts)) begin
-                last_dtr  <= dtr_in;
-                last_rts  <= rts_in;
-                txp_dirty <= 1'b1;
+            if (tx_discard) begin
+                tx_ovf_pend <= 1'b1;
+            end
+
+            // Fold pending overflow and DTR/RTS edges only outside S_WRITE_REQ so
+            // combinational mem_writedata stays stable while mem_write is asserted.
+            if (host_active && state != S_WRITE_REQ) begin
+                if (tx_ovf_pend) begin
+                    tx_overflow <= 1'b1;
+                    tx_ovf_pend <= 1'b0;
+                    txp_dirty   <= 1'b1;
+                end
+                if (dtr_in != last_dtr || rts_in != last_rts) begin
+                    last_dtr  <= dtr_in;
+                    last_rts  <= rts_in;
+                    txp_dirty <= 1'b1;
+                end
             end
 
             // Periodic poll timer.
@@ -222,31 +228,18 @@ module pc386_uart_bridge #(
 
             case (state)
                 S_IDLE: begin
-                    // Drain TX skid immediately while host is inactive.
-                    if (!host_active && !tx_skid_empty) begin
-                        tx_skid_pop <= 1'b1;
-                    end else if (!hold) begin
+                    if (!hold) begin
                         if (txp_dirty && host_active) begin
-                            txp_dirty     <= 1'b0;
-                            op            <= WOP_TXP;
-                            mem_writedata <= {13'd0, tx_overflow, rts_in, dtr_in, active_gen, tx_produced};
-                            state         <= S_WRITE_REQ;
+                            txp_dirty <= 1'b0;
+                            op        <= WOP_TXP;
+                            state     <= S_WRITE_REQ;
                         end else if (rxc_dirty && host_active) begin
-                            rxc_dirty     <= 1'b0;
-                            op            <= WOP_RXC;
-                            mem_writedata <= {16'd0, active_gen, rx_consumed};
-                            state         <= S_WRITE_REQ;
-                        end else if (host_active && !tx_skid_empty && !tx_skid_pop) begin
-                            if (tx_ring_full) begin
-                                tx_skid_pop <= 1'b1;
-                                tx_overflow <= 1'b1;
-                                txp_dirty   <= 1'b1;
-                            end else begin
-                                op            <= WOP_TXD;
-                                mem_writedata <= {56'd0, tx_skid[tx_skid_rptr]};
-                                tx_skid_pop   <= 1'b1;
-                                state         <= S_WRITE_REQ;
-                            end
+                            rxc_dirty <= 1'b0;
+                            op        <= WOP_RXC;
+                            state     <= S_WRITE_REQ;
+                        end else if (host_active && tx_pend && !tx_ring_full) begin
+                            op    <= WOP_TXD;
+                            state <= S_WRITE_REQ;
                         end else if (rx_can_fetch) begin
                             op    <= ROP_RXD;
                             state <= S_READ_REQ;
@@ -299,6 +292,7 @@ module pc386_uart_bridge #(
                                     tx_produced      <= 32'd0;
                                     rx_consumed      <= 32'd0;
                                     tx_overflow      <= 1'b0;
+                                    tx_ovf_pend      <= 1'b0;
                                     last_dtr         <= dtr_in;
                                     last_rts         <= rts_in;
                                     txp_dirty        <= 1'b1;
