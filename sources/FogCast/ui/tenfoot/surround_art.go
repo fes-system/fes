@@ -40,38 +40,8 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 	if p.Empty() || !p.In(frame) || p == frame {
 		return false
 	}
-	top, shade := gfx.RGB(204, 190, 165), gfx.RGB(133, 120, 103)
-	if s.Machine == "spectrum" {
-		top, shade = gfx.RGB(52, 54, 61), gfx.RGB(20, 22, 28)
-	}
-	dev.SetBlend(gfx.BlendNone)
-	mask := caseShade()
-	for _, r := range [...]image.Rectangle{
-		image.Rect(0, 0, p.Min.X, h), image.Rect(p.Max.X, 0, w, h),
-		image.Rect(p.Min.X, 0, p.Max.X, p.Min.Y), image.Rect(p.Min.X, p.Max.Y, p.Max.X, h),
-	} {
-		if r.Empty() {
-			continue
-		}
-		fillRectI(dev, r, top)
-		for x := r.Min.X; x < r.Max.X; x += mask.W {
-			src := image.Rect(0, r.Min.Y, min(mask.W, r.Max.X-x), r.Max.Y)
-			dev.DrawMask(mask, src, x, r.Min.Y, shade)
-		}
-	}
-
-	// Recess the glass without dimming a single pixel of the guest border.
 	const trim = 23
-	dev.SetBlend(gfx.BlendAlpha)
-	for i := 1; i <= trim; i++ {
-		r := p.Inset(-i)
-		c := mix(gfx.RGB(3, 3, 7), gfx.RGB(14, 14, 20), min(i, 14), 14)
-		if i > 14 {
-			c.A = uint8(255 * (trim + 1 - i) / 10)
-		}
-		loungeOutline(dev, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 1, c)
-	}
-	dev.SetBlend(gfx.BlendNone)
+	drawMachineCase(dev, p, s.Machine, trim)
 
 	// A 4:3 picture leaves 137 pixels per side after trim. Center the
 	// details independently and leave a slim strip plain if they won't fit.
@@ -117,6 +87,41 @@ func drawMountedMedium(dev gfx.Device, cx, y int, medium string) {
 	}
 	drawMachineMedium(dev, rectI{cx - 55, y, 110, 91}, medium)
 	caseLegend(dev, cx, y+121, label, 21, ink)
+}
+
+func drawMachineCase(dev gfx.Device, p image.Rectangle, machine string, trim int) {
+	const w, h = menudisplay.Width, menudisplay.Height
+	top, shade := gfx.RGB(204, 190, 165), gfx.RGB(133, 120, 103)
+	if machine == "spectrum" {
+		top, shade = gfx.RGB(52, 54, 61), gfx.RGB(20, 22, 28)
+	}
+	dev.SetBlend(gfx.BlendNone)
+	mask := caseShade()
+	for _, r := range [...]image.Rectangle{
+		image.Rect(0, 0, p.Min.X, h), image.Rect(p.Max.X, 0, w, h),
+		image.Rect(p.Min.X, 0, p.Max.X, p.Min.Y), image.Rect(p.Min.X, p.Max.Y, p.Max.X, h),
+	} {
+		if r.Empty() {
+			continue
+		}
+		fillRectI(dev, r, top)
+		for x := r.Min.X; x < r.Max.X; x += mask.W {
+			src := image.Rect(0, r.Min.Y, min(mask.W, r.Max.X-x), r.Max.Y)
+			dev.DrawMask(mask, src, x, r.Min.Y, shade)
+		}
+	}
+
+	// Recess the glass without dimming a single pixel of the guest border.
+	dev.SetBlend(gfx.BlendAlpha)
+	for i := 1; i <= trim; i++ {
+		r := p.Inset(-i)
+		c := mix(gfx.RGB(3, 3, 7), gfx.RGB(14, 14, 20), min(i, 14), 14)
+		if i > 14 {
+			c.A = uint8(255 * (trim + 1 - i) / 10)
+		}
+		loungeOutline(dev, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 1, c)
+	}
+	dev.SetBlend(gfx.BlendNone)
 }
 
 func caseLegend(dev gfx.Device, cx, bottom int, text string, size int, color gfx.Color) {
