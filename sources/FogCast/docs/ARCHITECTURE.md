@@ -155,6 +155,15 @@ active, keeps the worker running and submits the completed overlay through
 Unimplemented Unix-socket and host-managed operations remain explicitly
 rejected without substituting weaker artifact checks.
 
+On DE25, `SetRunningMachineModel` supplies the model used by the running
+package and generation after launch overrides. Tenfoot draws the ZX80,
+ZX81, Timex Sinclair 1000 or 1500 case, the Spectrum +3 with its built-in
+disk drive, or the cream C64C with a matching 1541-II for inserted disks.
+The visible disk edge and cassette indicate mounted media. The normal
+family artwork applies when there is no model-specific case. Changing
+a preference for the next launch leaves the current case alone. Artwork
+does not enable input, media controls or Programming mode.
+
 On DE25, `SetProgrammingKeyboard` connects the active CPU-HDMI viewport
 and a local snapshot of accepted keyboard reports. The focused keyboard
 offers **Programming** with F or gamepad Y when both services and HID are
