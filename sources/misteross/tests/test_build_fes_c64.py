@@ -194,6 +194,18 @@ class BuildFesC64Tests(unittest.TestCase):
         self.assertEqual(evidence["boundary_route_through_cells"], 1)
         self.assertIn("scripts/coleco_expansion.py", producer.PINNED_INPUTS)
         buffer = anchor + "$ROUTETHRU"
+        with self.assertRaisesRegex(BuildError, "unsupported boundary route-through compiler pin"):
+            producer.validate_routed_shell(design, nextpnr_commit="0" * 40)
+        # A legal private input on an ordinary ALM can still violate the
+        # frozen socket. Reject both the alternate pin and the wrong half.
+        for pin in ("E0", "F1"):
+            bad = json.loads(json.dumps(design))
+            attrs = bad["modules"]["top"]["cells"][buffer]["attributes"]
+            mapping = json.loads(bytes.fromhex(attrs["FES_PINMAP_V1"]))
+            mapping["pins"]["A"][1] = pin
+            attrs["FES_PINMAP_V1"] = json.dumps(mapping).encode().hex()
+            with self.assertRaisesRegex(BuildError, "boundary route-through pin map changed"):
+                producer.validate_routed_shell(bad)
         for mutate in (
                 lambda c: c[buffer].update(type="MISTRAL_ALUT2"),
                 lambda c: c[buffer]["attributes"].update(NEXTPNR_BEL="MISTRAL_COMB.24.4.55"),
