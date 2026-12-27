@@ -422,6 +422,23 @@ class ForkTest(unittest.TestCase):
             with self.assertRaisesRegex(mister_port.PortError, "symlink"):
                 mister_port.shared_projects(root)
 
+    def test_checks_declared_slots_from_the_command_line(self):
+        """scripts/cores.py loads mister_port by its path, so the slot checks' module must be there too."""
+        slot = ('\n[[media.slots]]\nid = "cartridge"\nkind = "cartridge"\ntransport = "mister-ioctl"\ntarget_index = 1\n'
+                'required = false\nhot_swap = false\nwritable = false\nextensions = [".nes"]\nmin_bytes = 1\nmax_bytes = 1024\n')
+        read = ("import sys; sys.path.insert(0, sys.argv[1]); import cores; "
+                "cores.mister_port.parse_metadata(sys.stdin.read())")
+        for text, error in ((PORT_TOML + slot, None),
+                            (PORT_TOML + slot.replace('"cartridge"\ntransport', '"teapot"\ntransport'), "PortError")):
+            with tempfile.TemporaryDirectory() as tmp:
+                done = subprocess.run([sys.executable, "-c", read, str(ROOT / "scripts")], input=text, text=True,
+                                      capture_output=True, cwd=tmp)
+            if error is None:
+                self.assertEqual(done.returncode, 0, done.stderr)
+            else:
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(error, done.stderr)
+
     def test_fetch_reads_the_pin_and_builds_its_catalog_row(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, upstream = forks.make("NES_MiSTer", port_files())

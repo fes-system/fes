@@ -55,7 +55,19 @@ def _misteross_module(name):
     return sys.modules[qualified]
 
 
+def _slot_checks():
+    """core_package, under the name mister_port imports it by to check a port's
+    declared slots. It puts sources/misteross on the path for its own import,
+    which must not stay ahead of this repository's folders."""
+    path = list(sys.path)
+    try:
+        sys.modules.setdefault("core_package", _misteross_module("core_package"))
+    finally:
+        sys.path[:] = path
+
+
 mister_port = _misteross_module("mister_port")
+_slot_checks()
 port_licenses = _misteross_module("port_licenses")
 core_family = _misteross_module("core_family")
 
