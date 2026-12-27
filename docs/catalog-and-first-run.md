@@ -57,9 +57,7 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pc386` | PC 386 | v2 | experimental |
 | `fes.pong` | Pong | held-back | supported |
 | `fes.coleco` | ColecoVision | held-back | supported |
-| `fes.apple2` | Apple II | held-back | experimental |
 | `fes.ramtest` | RAM Tester | held-back | supported |
-| `fes.riscv` | RISC-V | held-back | experimental |
 | `fes.pc286` | PC 286 | held-back | experimental |
 
 DE25-Nano rows (`platform = "de25_nano"`, `fcore/de25_nano/…`) repeat a

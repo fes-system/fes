@@ -118,9 +118,9 @@ the core only under Show all cores.
 
 The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
 System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
-2026. Commit `031009ae` is the last one with the source of all four. The
-published DE10 RISC-V and Apple II packages stay in the catalogs until those are
-changed; the other two were never in one.
+2026. Commit `031009ae` still has the source of all four. The DE10 RISC-V and
+Apple II packages left both catalogs on 28 December; the other two were never in
+one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
