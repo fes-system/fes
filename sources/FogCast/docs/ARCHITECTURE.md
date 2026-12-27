@@ -6806,7 +6806,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`internal/smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's disk shares (not names ending in `$`) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step

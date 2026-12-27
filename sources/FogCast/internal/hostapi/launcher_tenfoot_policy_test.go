@@ -34,6 +34,8 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"POST", "/api/v1/library/scan", false},
 		{"GET", "/api/v1/library/scan", false},
 		{"GET", "/api/v1/library/suggestions", false},
+		{"GET", "/api/v1/library/shares", false},
+		{"POST", "/api/v1/library/shares/list", false},
 		{"GET", "/api/v1/library/edition-preferences", false},
 		{"GET", "/api/v1/library/disk-shelves/fes.atari-st", true},
 		{"POST", "/api/v1/library/disk-shelves/fes.atari-st", true},
