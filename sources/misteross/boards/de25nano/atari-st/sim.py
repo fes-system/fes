@@ -23,6 +23,7 @@ CPU_PARTS = ("m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu
              "m68000_muldiv.sv", "m68000_bus.sv")
 sys.path.insert(0, str(ROOT / "scripts"))
 import verilator_config  # noqa: E402
+from verilator_waivers import lint_config  # noqa: E402
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
            "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP", "PINCONNECTEMPTY", "DECLFILENAME",
            "UNUSEDSIGNAL", "UNUSEDPARAM", "SYNCASYNCNET", "IMPLICITSTATIC", "VARHIDDEN", "CASEX",
@@ -139,7 +140,7 @@ def run_video_streams():
         "    /* verilator lint_on PINCONNECTEMPTY */\n"
         "endmodule\n"
     )
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O2",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "-O2",
                     "-Wall", "-Wno-DECLFILENAME", "-Wno-UNUSEDSIGNAL",
                     "--top-module", "st_stream_capture_sim_top", "--Mdir", str(output),
                     str(top_sv), str(HERE / "fes_st_med_high_capture.v"), str(native),
