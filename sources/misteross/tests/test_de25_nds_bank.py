@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -14,7 +15,7 @@ def drc():
     summary, sections = [], []
     for rule, severity, rows in [
         ('CDC-50002', 'High', [bank.CDC_ROW, ['crop', 'armed', 'a', 'b', 'CDC', '']]),
-        ('TMC-20021', 'Medium', [bank.IP_ROW]), ('LNT-30010', 'Low', [bank.RESET_ROW]),
+        ('TMC-20021', 'Medium', [bank.IP_ROW]),
     ]:
         columns = bank.HEADERS[rule]
         summary.append(f'; {rule} - rule ; {severity} ; {len(rows)} ; 0 ; tags ;\n')
@@ -66,13 +67,13 @@ def fixture(directory):
     release(bank.CONFIG, bank.VIDEO + 'hdmi_config|foo', 'adv7513_config')
     for target in bank.REMOTE:
         release(bank.CONFIG, target)
-    for target in bank.PORT_ASYNC:
-        release(bank.PORT, target)
-        edges.append(['clear', target, bank.PORT + '[1]'])
+    for target in bank.PORT_PIPELINE:
+        release(bank.PORT, target, reset=False)
+        edges.append(['in', target, bank.PORT + '[1]'])
     release(bank.PORT, bank.SESSION + 'loader|rom_bytes[29]', reset=False)
-    release(bank.PORT, bank.SESSION + 'loader|w_pending', reset=False)
-    for i in range(130):
-        release(bank.PORT, bank.SESSION + f'loader|control[{i}]', reset=False)
+    release(bank.PORT, bank.ARCH + 'controller_reset')
+    release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
+    release(bank.PORT, 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|cmd_read', reset=False)
     link(bank.QUALIFIED + '[0]', bank.QUALIFIED + '[1]', video_outputs.CLOCK)
     link(bank.META, bank.SECOND, bank.BUS)
     link(bank.SECOND, bank.READY, bank.BUS)
@@ -100,6 +101,40 @@ class BankTests(unittest.TestCase):
         self.drc.write_text(drc())
         fixture(self.reports)
 
+    @unittest.skipUnless(shutil.which('tclsh'), 'requires Tcl')
+    def test_sdc_globals_do_not_alias_query_state(self):
+        # The production SDC leaves a global "pins" array in the interpreter.
+        # Exercise the actual query with empty path collections. Report
+        # completeness and timing are checked separately against the fixtures.
+        script = self.base / 'check.tcl'
+        script.write_text("""
+lassign $argv query project
+set quartus(args) [list $project $project]
+foreach name {load_package project_open create_timing_netlist update_timing_netlist
+              set_operating_conditions delete_timing_netlist project_close} {
+    proc $name args {}
+}
+proc read_sdc {} {uplevel 1 {set pins(board) keep; set clear_pins(board) keep}}
+proc get_collection_size c {llength $c}
+proc foreach_in_collection {var items body} {uplevel 1 [list foreach $var $items $body]}
+proc get_registers {flag node} {list $node}
+proc get_pins args {return clear}
+proc get_fanouts args {}
+proc get_fanins {node args} {if {$node eq "clear"} {return source}}
+proc get_node_info {flag node} {return $node}
+proc get_available_operating_conditions {} {return {a b c d}}
+proc get_operating_conditions_info {flag corner} {return $corner}
+proc get_timing_paths args {}
+proc report_timing args {return 1}
+source $query
+if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins changed"}
+""")
+        subprocess.run(['tclsh', script, bank.HERE / 'nds_bank.tcl', self.base],
+                       check=True, timeout=10)
+        rows = (self.base / 'topology.tsv').read_text().splitlines()
+        self.assertEqual(len(set(rows)), 6)
+        self.assertTrue(all(row.startswith('clear\t') for row in rows))
+
     def test_audio_calibration_and_phy_timing_cannot_be_omitted(self):
         master = 'fes_audio_pll|iopll_0_outclk0'
         phy = bank.BANK + '_0_phy_clk_0'
@@ -120,9 +155,12 @@ class BankTests(unittest.TestCase):
     def test_scanner_row_stays_outside_the_bank_review(self):
         result = bank.review(self.fit, self.reports)
         self.assertEqual(result['calibration_row'], bank.CDC_ROW)
-        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021', 'LNT-30010'])
+        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021'])
         self.assertEqual(set(result['coverage']['data_delay_slack_ns']), video_outputs.MODELS)
-        for old, new in [('120', '132'), ('120', '119'), ('; Low ; 1 ; 0', '; Low ; 1 ; 1'),
+        self.drc.write_text(drc() + '; LNT-30010 - mixed reset ; Low ; 1 ; 0 ; tags ;\n')
+        with self.assertRaisesRegex(BuildError, 'mixed reset'):
+            bank.review(self.fit, self.reports)
+        for old, new in [('; Medium ; 1 ; 0', '; Medium ; 1 ; 1'),
                          ('334 (from IP)', '335 (from IP)'), (bank.META, bank.SECOND)]:
             self.drc.write_text(drc().replace(old, new))
             with self.assertRaises(BuildError):
@@ -130,6 +168,8 @@ class BankTests(unittest.TestCase):
 
     def test_reject_unsafe_or_incomplete_fitted_paths(self):
         for name, old, new in [
+            ('topology.tsv', 'held_sample', 'unrelated_audio'),
+            ('topology.tsv', 'cmd_read', 'unrelated_master'),
             ('topology.tsv', bank.SDM, 'warm_reset'),
             ('topology.tsv', bank.CAL_IP, bank.VIDEO),
             ('topology.tsv', bank.VIDEO + 'monitor_ready_source', bank.READER + 'other'),
