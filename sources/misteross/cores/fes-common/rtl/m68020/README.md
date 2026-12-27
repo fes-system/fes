@@ -90,6 +90,23 @@ Reset clears them. `PTEST` sets bit 6 of `ACUSR` if one of them has the address,
 The translation cache has 22 entries. `PMOVE`, `PTEST`, `PLOAD` and `PFLUSH` work as in the
 MC68030 User's Manual, also with translation off.
 
+## A coprocessor
+
+Set the parameter `COPROCESSOR` of any of the three to 1 and it talks to coprocessors such as an
+MC68881 or MC68882, as in section 10 of the MC68030 User's Manual. The default is 0: then every such opcode is a line F
+exception without a bus cycle, which is what an A1200 without an FPU does. There is no FPU here,
+only the processor's side.
+
+- **Bus.** The coprocessor's registers are at `0002x0rr` with function code 7; bits 15 to 13 are its number, and
+  bits 4 to 0 the register. The FPU is number 1 on every machine that we know of. The port may have any width.
+- **Nobody there.** Answer with BERR and the instruction becomes a line F exception, as software that looks for an
+  FPU expects. This holds for the first access of an instruction. A bus error on a later one is a
+  bus error exception, and `RTE` runs the access again.
+- **What works.** All the instructions, response primitives and frames of the manual. The 68020 has eight
+  coprocessors. On the 68030 number 0 is the MMU.
+- **Interrupts** come in where the coprocessor allows them: at a null primitive with IA, at busy, and at a
+  `cpSAVE` that is not ready.
+
 ## How it works
 
 | File | Contents |
@@ -150,8 +167,10 @@ still on the bus.
   holds from before. Clear the cache with it.
 - **`CALLM` and `RTM`** are illegal instructions, as on the 68030 and later. No
   Amiga software is known to use them.
-- **Coprocessors.** There is no coprocessor interface. Every other line F opcode takes
-  the line F exception, which is what software sees on an A1200 without an FPU.
+- **Coprocessors.** The clocks of their instructions do not follow the manual: a primitive takes a few clocks on top of its
+  bus cycles, and more if it moves data. The address that "write to previously evaluated effective address" uses
+  after "transfer multiple coprocessor registers" is not in the manual, and here it is that of the first register.
+  An operand of three bytes, or the last three of a longer one, moves in one cycle of that size.
 - **Bus errors.** All of them build the long frame, format B, and the instruction goes on
   from there. The documented fields are as in the manual: the status word, the fault
   address, stage B's address and the two data buffers. The others hold this processor's
@@ -178,6 +197,7 @@ still on the bus.
 - Instructions and flags: M68000 Family Programmer's Reference Manual.
 - Bus, cache, exceptions and clock counts: MC68020 User's Manual, sections 5 to 8.
 - The 68030's bus, caches and clock counts: MC68030 User's Manual, sections 6, 7 and 11.
+- Coprocessors: MC68030 User's Manual, section 10.
 - An independent model: QEMU's 68020, through
   [Unicorn](https://github.com/unicorn-engine/unicorn) 2.1.4. It is run as a
   program and its source was not opened. It does not model time or the bus. Where it
@@ -200,9 +220,11 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `timing` | Instructions and addressing modes against the clock counts of the manuals: 187 on the 68EC020, 449 on the 68EC030 |
 | `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 | `mmu` | The 68030 behind random translation tables: `random` again, with page sizes, table shapes and descriptors that depend on the seed. Nearly every page faults at first. The bench (`mmu_model.h`) has its own table search. With it, it checks each physical address, the used and modified bits and what `PTEST` tells the handler in `paging.S`. Then it repairs the tables, and breaks others. Then 14 directed tests of the registers, the statuses, flushes, limits, protection and transparent translation in `mmu.S` |
+| `copro` | The 68020 and the 68030 with `COPROCESSOR`. 1,500 random coprocessor instructions with a random dialogue each, written by `gen_cp.py` with its own model of the manual. The bench plays the coprocessor and checks every access to it, in order. They run with waits, narrow ports, interrupts, retries, bus errors and page faults. Then the directed tests in `copro.S`: every exception and its frame, protocol violations, addresses of the wrong kind, `cpSAVE` and `cpRESTORE`, traces, interrupts and control registers |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
-makes new random tests; about 100,000 have been run without a difference.
+makes new random tests; about 100,000 have been run without a difference. `make fresh-copro` does it
+for the coprocessor.
 
 To see what these tests would miss, 90 random edits were made to the RTL, one at a
 time, and 18 of them passed. Three of those led to new tests. The others change the
@@ -219,6 +241,11 @@ Each built alone for the DE25, with its test shell:
 | Block RAMs, for the instruction cache | 2 | 2 | 2 |
 | Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns | 12.8 ns |
 | Highest CPU clock from that | about 44 MHz | about 39 MHz | about 39 MHz |
+| ALMs with `COPROCESSOR` | 7,312 | not built | 9,743 |
+| The same path with it | 12.1 ns | not built | 12.6 ns |
+
+One Quartus fit each, so a few percent is noise. New states go at the end of `state_t`: a bus error frame
+holds the number of a state, so Quartus keeps the numbers, and changing the old ones cost 4% of speed.
 
 The MMU is 1,130 of the 68030's ALMs. Its lookup shares the first half of S0 with that of the data
 cache, and both are done well before AS falls.

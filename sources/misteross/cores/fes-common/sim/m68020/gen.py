@@ -11,8 +11,9 @@ undefined are masked out by the program itself.
   gen.py IMAGE EXPECTED --count N --seed S [--only NAME]
 """
 import argparse, random, struct, sys
-from unicorn import *
-from unicorn.m68k_const import *
+if __name__ == "__main__":                 # gen_cp.py uses the rest of this without it
+    from unicorn import *
+    from unicorn.m68k_const import *
 
 CODE, ARENA, ARENA_SIZE, OUT = 0x10000, 0x800000, 0x10000, 0xA00000
 X, N, Z, V, C = 16, 8, 4, 2, 1
@@ -324,4 +325,5 @@ def main():
     print(f"{count} tests, {skipped} rejected")
 
 
-main()
+if __name__ == "__main__":
+    main()

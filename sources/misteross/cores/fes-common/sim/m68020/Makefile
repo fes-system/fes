@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Simulations of the FES 68EC020 and 68EC030. Run from anywhere: make -C <this directory> TARGET
-#   test       all of the next seven; needs only Verilator, a C++ compiler and Python
+#   test       all of the next eight; needs only Verilator, a C++ compiler and Python
 #   lint       Verilator lint
 #   random     random instructions against QEMU's 68020, under waits, port sizes, interrupts and DMA
 #   faults     the random instructions again, with bus errors on random cycles (faults.S)
@@ -11,7 +11,10 @@
 #              data cache and the access control registers (cache.S)
 #   mmu        the 68030 behind translation tables: random programs with page faults (paging.S,
 #              mmu_model.h), and the rules of the MMU (mmu.S)
-#   fresh      new random instructions: make fresh SEED=7 COUNT=9000 (needs pip install unicorn)
+#   copro      the 68020 and the 68030 with the coprocessor interface: random dialogues with a coprocessor
+#              (gen_cp.py), and its exceptions, frames, save and restore (copro.S)
+#   fresh      new random instructions: make fresh SEED=7 COUNT=9000 (needs pip install unicorn);
+#              fresh-copro does it for the coprocessor and needs nothing more
 #   lockstep   an older version beside this one on random programs, every clock compared:
 #              make lockstep OLD=<its rtl/m68020> [SEEDS=16] [CLOCKS=2000000] [FAULTS=0]
 #              (FAULTS=0 leaves out bus errors, address errors and long frames)
@@ -33,22 +36,27 @@ WARNINGS := -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINC
 SIM := $(BUILD)/sim/Vm68020
 SIM030 := $(BUILD)/sim030/Vm68ec030
 SIMMMU := $(BUILD)/simmmu/Vm68030
+SIMCP := $(BUILD)/simcp/Vm68020
+SIMCPMMU := $(BUILD)/simcpmmu/Vm68030
 IMAGES := $(BUILD)/images
 
-.PHONY: test lint random faults program timing m68030 mmu fresh lockstep images
-test: lint random faults program timing m68030 mmu
+.PHONY: test lint random faults program timing m68030 mmu copro fresh fresh-copro lockstep images
+test: lint random faults program timing m68030 mmu copro
 
 lint:
 	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68020 $(SRCS) $(RTL)/m68020.sv
 	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68ec030 $(SRCS) $(RTL)/m68ec030.sv
 	$(VERILATOR) --lint-only $(WARNINGS) --top-module m68030 $(SRCS) $(RTL)/m68030.sv
+	$(VERILATOR) --lint-only $(WARNINGS) -GCOPROCESSOR=1 --top-module m68020 $(SRCS) $(RTL)/m68020.sv
+	$(VERILATOR) --lint-only $(WARNINGS) -GCOPROCESSOR=1 --top-module m68ec030 $(SRCS) $(RTL)/m68ec030.sv
+	$(VERILATOR) --lint-only $(WARNINGS) -GCOPROCESSOR=1 --top-module m68030 $(SRCS) $(RTL)/m68030.sv
 
 # Registers without a reset start with random values.
-# $(call simulation,TOP,DIRECTORY,FLAGS)
+# $(call simulation,TOP,DIRECTORY,FLAGS,PARAMETERS)
 define simulation
 	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal \
-		-Wno-lint -Wno-style --top-module $(1) -CFLAGS '-std=c++17 -DCPU=V$(1) -DCPU_HEADER=\"V$(1).h\" $(3)' -MAKEFLAGS "OPT_FAST=-O2" \
+		-Wno-lint -Wno-style $(4) --top-module $(1) -CFLAGS '-std=c++17 -DCPU=V$(1) -DCPU_HEADER=\"V$(1).h\" $(3)' -MAKEFLAGS "OPT_FAST=-O2" \
 		--Mdir $(BUILD)/$(2) $(SRCS) $(RTL)/$(1).sv $(abspath image_main.cpp) > $(BUILD)/$(2).log || { tail -40 $(BUILD)/$(2).log; exit 1; }
 endef
 
@@ -60,6 +68,12 @@ $(SIM030): $(SRCS) $(RTL)/m68ec030.sv image_main.cpp
 
 $(SIMMMU): $(SRCS) $(RTL)/m68030.sv image_main.cpp mmu_model.h
 	$(call simulation,m68030,simmmu,-DM68030 -DMMU)
+
+$(SIMCP): $(SRCS) $(RTL)/m68020.sv image_main.cpp
+	$(call simulation,m68020,simcp,,-GCOPROCESSOR=1)
+
+$(SIMCPMMU): $(SRCS) $(RTL)/m68030.sv image_main.cpp mmu_model.h
+	$(call simulation,m68030,simcpmmu,-DM68030 -DMMU,-GCOPROCESSOR=1)
 
 $(IMAGES)/random.bin: images.tar.xz
 	@mkdir -p $(IMAGES)
@@ -127,6 +141,28 @@ mmu 0 --sync --burst --ports --waits --dma --slow-enable --seed 3
 endef
 export RUNSMMU
 
+# Each line: the processor, IMAGE and the conditions. program and random have no coprocessor on the bus.
+define RUNSCP
+020 dialogue --seed 1
+020 dialogue --waits --irq --dma --seed 2
+020 dialogue --slow-enable --ports --waits --irq --dma --seed 3
+020 dialogue --faults $(IMAGES)/faults.bin --ports --waits --irq --dma --seed 4
+020 random --ports --waits --irq --seed 5
+020 program --ports --waits --dma --seed 6
+020 copro --seed 1
+020 copro --slow-enable --ports --waits --dma --seed 2
+030 dialogue --cacr 0x3111 --sync --burst --irq --seed 5
+030 dialogue --cacr 0x3313 --sync --burst --inhibit --slow-enable --ports --waits --irq --dma --seed 6
+030 dialogue --cacr 0x3111 --sync --burst --faults $(IMAGES)/faults.bin --ports --irq --dma --seed 7
+030 dialogue --cacr 0x3111 --sync --burst --ports --waits --irq --dma --retry --mmu $(IMAGES)/paging.bin --seed 8
+030 random --cacr 0x3111 --sync --burst --irq --mmu $(IMAGES)/paging.bin --seed 9
+030 mmu --cacr 0 --sync --waits --ports --seed 5
+030 copro --cacr 0 --seed 3
+030 copro --cacr 0x3111 --steady --seed 4
+030 copro --cacr 0x3111 --sync --burst --slow-enable --ports --waits --dma --retry --seed 5
+endef
+export RUNSCP
+
 # $(call conditions,LIST,SIMULATOR,FLAGS FOR THE RANDOM PROGRAMS)
 define conditions
 	@echo "$$$(1)" | nl -w1 | xargs -P $(JOBS) -L 1 sh -c 'o=$(IMAGES)/$(1).$$0; i=$(IMAGES)/$$1; c=$$2; shift 2; \
@@ -140,6 +176,16 @@ m68030: $(SIM030) $(IMAGES)/random.bin
 
 mmu: $(SIMMMU) $(IMAGES)/random.bin
 	$(call conditions,RUNSMMU,$(SIMMMU),--mmu $(IMAGES)/paging.bin)
+
+copro: $(SIMCP) $(SIMCPMMU) $(IMAGES)/random.bin
+	@echo "$$RUNSCP" | nl -w1 | xargs -P $(JOBS) -L 1 sh -c 'o=$(IMAGES)/RUNSCP.$$0; i=$(IMAGES)/$$2; \
+		[ $$1 = 020 ] && s=$(SIMCP) || s=$(SIMCPMMU); shift 2; \
+		$$s $$i.bin $$o.out --max 60000000 "$$@" > $$o.log || { echo "$$i $$*"; cat $$o.log; exit 255; }; \
+		if [ -f $$i.expected ]; then $(PYTHON) compare.py $$o.out $$i.expected || exit 255; else tail -n 1 $$o.log; fi'
+
+fresh-copro: $(SIMCP) $(SIMCPMMU) $(IMAGES)/random.bin
+	$(PYTHON) gen_cp.py $(IMAGES)/dialogue.bin $(IMAGES)/dialogue.expected --count $(COUNT) --seed $(SEED)
+	$(MAKE) copro; r=$$?; $(PYTHON) -m tarfile -e images.tar.xz $(IMAGES); exit $$r
 
 fresh: $(SIM)
 	$(PYTHON) gen.py $(BUILD)/fresh.bin $(BUILD)/fresh.expected --count $(COUNT) --seed $(SEED)
@@ -173,5 +219,9 @@ images:
 	$(CROSS)as -m68030 -o $(BUILD)/mmu.o mmu.S
 	$(CROSS)ld -Ttext 0 -e 0 -o $(BUILD)/mmu.elf $(BUILD)/mmu.o
 	$(CROSS)objcopy -O binary $(BUILD)/mmu.elf $(BUILD)/new/mmu.bin
+	$(PYTHON) gen_cp.py $(BUILD)/new/dialogue.bin $(BUILD)/new/dialogue.expected --count 1500 --seed 2020
+	$(CROSS)as -m68020 -o $(BUILD)/copro.o copro.S
+	$(CROSS)ld -Ttext 0 -e 0 -o $(BUILD)/copro.elf $(BUILD)/copro.o
+	$(CROSS)objcopy -O binary $(BUILD)/copro.elf $(BUILD)/new/copro.bin
 	$(PYTHON) timing.py $(BUILD)/new/timing.bin --build --cross $(CROSS)
 	tar -C $(BUILD)/new --sort=name --owner=0 --group=0 --mtime=@0 -c . | xz -9e > images.tar.xz
