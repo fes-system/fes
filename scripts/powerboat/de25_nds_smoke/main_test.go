@@ -29,11 +29,20 @@ func picture(score int) []byte {
 }
 
 var launches = [...]struct{ name, card string }{
-	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"flash-write", "flash"},
-	{"save-reload", "save"}, {"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"},
+	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
+	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
+	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"},
 }
 
 func mockCard(name string) []byte {
+	if name == "save" || name == "companion" {
+		card := make([]byte, 0x4200)
+		copy(card[0x4020:], []byte{0x53, 0x70, 0xa0, 0xe3})
+		if name == "companion" {
+			card[0x4020] = 0xa6
+		}
+		return card
+	}
 	return bytes.Repeat([]byte(name), 128)
 }
 
@@ -54,6 +63,7 @@ func mockCards(t *testing.T) map[string][]byte {
 
 func TestReadCards(t *testing.T) {
 	cards := mockCards(t)
+	delete(cards, "companion") // No seventh input file.
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
@@ -68,8 +78,8 @@ func TestReadCards(t *testing.T) {
 		t.Fatal("accepted missing fixture directory", err)
 	}
 	got, err := readCards(dir)
-	if err != nil || len(got) != 6 {
-		t.Fatal("all six cards are mandatory", err)
+	if err != nil || len(got) != 7 || !bytes.Equal(got["companion"], mockCard("companion")) {
+		t.Fatal("expected six cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -88,6 +98,19 @@ func TestReadCards(t *testing.T) {
 		}
 		write(name, data)
 	}
+	for _, bad := range [][]byte{make([]byte, 512), make([]byte, 0x4200)} {
+		write("save", bad)
+		cardSHA["save"] = digestOf(bad)
+		if _, err := readCards(dir); err == nil || !strings.Contains(err.Error(), "initializer") {
+			t.Fatal("accepted incorrect EEPROM seed instruction", err)
+		}
+	}
+	write("save", cards["save"])
+	cardSHA["save"] = digestOf(cards["save"])
+	cardSHA["companion"] = cardSHA["save"]
+	if _, err := readCards(dir); err == nil || !strings.Contains(err.Error(), "companion") {
+		t.Fatal("accepted incorrect companion pin", err)
+	}
 }
 
 func TestUnclaimed(t *testing.T) {
@@ -105,7 +128,7 @@ func TestUnclaimed(t *testing.T) {
 }
 
 // Exercise the real targetclient and KitLease over an in-memory RoundTripper.
-// Changes to the guest only happen in response to accepted pad events.
+// Model save publication at Stop. A subsequent launch only sees that key.
 type guest struct {
 	revoking                         bool
 	t                                *testing.T
@@ -114,7 +137,8 @@ type guest struct {
 	sequence                         uint32
 	running, held, attached, claimed bool
 	score, loads, stages             int
-	saveGame                         string
+	saveGame, backup                 string
+	saved                            map[string]bool
 	events                           []string
 }
 
@@ -241,9 +265,11 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		step := launches[g.loads]
 		digest := digestOf(mockCard(step.card))
-		if step.card == "save" || step.card == "flash" {
+		g.backup = ""
+		if step.card == "save" || step.card == "companion" || step.card == "flash" {
 			if step.name == "save-write" {
 				g.saveGame = game
+				g.saved = make(map[string]bool)
 			}
 			size := ":65536"
 			if step.card == "flash" {
@@ -251,6 +277,10 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 			if card != digest+size || !strings.HasPrefix(game, "hil-save-") || g.saveGame != game {
 				g.t.Fatal("wrong backup binding", step.name)
+			}
+			g.backup = game + ":" + digest
+			if g.fault == "companion-write-shared" {
+				g.backup = game + size // Mutation shares one slot across both EEPROMs.
 			}
 		} else if card != digest+":512" || game != "hil-"+step.name+"-"+digest {
 			g.t.Fatal("wrong diagnostic binding", step.name)
@@ -292,15 +322,21 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		if g.fault == "dirty" && g.sequence >= 4 {
 			data[0]++
 		}
-		switch name {
+		switch launches[g.loads-1].card {
 		case "kites":
 			data = picture(3)
 		case "ribbons":
 			data = picture(4)
-		case "save-write", "flash-write", "loopback":
+		case "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
-		case "save-reload", "flash-reload":
-			data = bytes.Repeat([]byte{0, 0, 255}, 512*192)
+		case "save", "companion", "flash":
+			if g.saved[g.backup] && g.fault == "companion-write-shared" {
+				data = bytes.Repeat([]byte{255, 0, 0}, 512*192)
+			} else if g.saved[g.backup] {
+				data = bytes.Repeat([]byte{0, 0, 255}, 512*192)
+			} else {
+				data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
+			}
 		}
 		switch g.fault {
 		case name + "-red":
@@ -325,6 +361,9 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			reply(g.active)
 		} else {
 			g.running = false
+			if g.backup != "" {
+				g.saved[g.backup] = true
+			}
 			reply(idle)
 		}
 	case "/v1/kit/release":
@@ -351,6 +390,7 @@ func TestRun(t *testing.T) {
 	}
 	for _, fault := range []string{"ok", "foreign", "beacon-lost", "scaled", "stale", "restart", "dirty", "lift", "stop", "lease",
 		"save-write-red", "save-reload-unsaved", "save-reload-generation", "save-reload-restarted",
+		"companion-write-shared", "companion-reload-unsaved", "companion-reload-stale",
 		"flash-write-red", "flash-write-collision", "flash-write-stop", "flash-reload-lost", "flash-reload-unsaved",
 		"flash-reload-stale", "flash-reload-generation", "flash-reload-restarted",
 		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong"} {
@@ -370,7 +410,7 @@ func TestRun(t *testing.T) {
 			lease := targetclient.NewKitLease(base, "fixture", client, "nds", "test")
 			s := smoke{targetclient.NewClient(base, "fixture", client).WithKitLease(lease), g, in, t.TempDir(), map[string]any{}}
 			ctx := t.Context()
-			if fault == "dirty" || strings.HasSuffix(fault, "-red") || strings.HasSuffix(fault, "-unsaved") ||
+			if fault == "dirty" || fault == "companion-write-shared" || strings.HasSuffix(fault, "-red") || strings.HasSuffix(fault, "-unsaved") ||
 				strings.HasSuffix(fault, "-collision") || strings.HasSuffix(fault, "-wrong") {
 				deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				defer cancel()
@@ -411,10 +451,13 @@ func TestRun(t *testing.T) {
 					t.Fatal("failed guest accepted or cleanup skipped", step.name)
 				}
 			}
+			if fault == "companion-write-shared" && (g.sequence == 0 || !g.saved[g.backup]) {
+				t.Fatal("companion never observed the first card's save")
+			}
 			if fault == "ok" {
 				files, err := os.ReadDir(s.out)
-				if err != nil || len(files) != 11 || g.loads != 8 || s.report["save_game_id"] != g.saveGame ||
-					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", 8)+" release" ||
+				if err != nil || len(files) != 13 || g.loads != 10 || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
+					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", 10)+" release" ||
 					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
 				}

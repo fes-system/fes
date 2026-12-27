@@ -29,12 +29,13 @@ import (
 // scripts/de25_nds_fixture.py authenticates the family's inputs. Check the
 // resulting private cards again when opening the bytes that will be uploaded.
 var cardSHA = map[string]string{
-	"touch":    "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
-	"save":     "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
-	"flash":    "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
-	"kites":    "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
-	"ribbons":  "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
-	"loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
+	"touch":     "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
+	"save":      "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
+	"companion": "589c36ded10c8d8ae73f82fea6d38af18ab09f378204e8a1d62d470a893465ed",
+	"flash":     "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
+	"kites":     "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+	"ribbons":   "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
+	"loopback":  "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
 }
 
 type inputs struct {
@@ -49,6 +50,9 @@ func readCards(dir string) (map[string][]byte, error) {
 	}
 	cards := make(map[string][]byte, len(cardSHA))
 	for name, want := range cardSHA {
+		if name == "companion" {
+			continue // Derived from the verified EEPROM card below.
+		}
 		path := filepath.Join(dir, name+".nds")
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || !protocol.AdmitNDSCardSize(info.Size()) {
@@ -60,6 +64,19 @@ func readCards(dir string) (map[string][]byte, error) {
 		}
 		cards[name] = data
 	}
+	// The pinned save9.S starts the page pattern with MOV r7,#0x53.
+	// Change only its seed so each card rejects the other's record.
+	// Check the instruction and both card digests before staging.
+	const seed = 0x4020
+	companion := bytes.Clone(cards["save"])
+	if len(companion) < seed+4 || !bytes.Equal(companion[seed:seed+4], []byte{0x53, 0x70, 0xa0, 0xe3}) {
+		return nil, errors.New("unexpected DS EEPROM pattern initializer")
+	}
+	companion[seed] = 0xa6
+	if digestOf(companion) != cardSHA["companion"] {
+		return nil, errors.New("derived DS companion card digest mismatch")
+	}
+	cards["companion"] = companion
 	return cards, nil
 }
 
@@ -218,8 +235,9 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		}
 		s.report["lease_free"] = true
 	}()
-	// Share one fresh game ID between EEPROM and flash to check isolation
-	// by card digest. Interleave guests so adjacent pictures always differ.
+	// All three save cards share one fresh game ID. A capacity-only key
+	// would expose the first record on the second 64 KiB card. Interleave
+	// guests so consecutive pictures always differ.
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	game := fmt.Sprintf("hil-save-%x", nonce)
@@ -231,8 +249,10 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"beacon", "touch", ""},
 		{"save-write", "save", green},
 		{"kites", "kites", kitesRGB},
-		{"flash-write", "flash", green},
+		{"companion-write", "companion", green},
 		{"save-reload", "save", blue},
+		{"flash-write", "flash", green},
+		{"companion-reload", "companion", blue},
 		{"ribbons", "ribbons", ribbonsRGB},
 		{"flash-reload", "flash", blue},
 		{"loopback", "loopback", green},
@@ -240,7 +260,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
 		switch step.card {
-		case "save":
+		case "save", "companion":
 			gameID, card.SaveBytes = game, 65536
 		case "flash":
 			gameID, card.SaveBytes = game, 262144
@@ -397,7 +417,7 @@ func main() {
 	}
 	report := map[string]any{"kit": os.Getenv("KIT"), "head": os.Getenv("C_HEAD"), "package_id": in.PackageID,
 		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": cardSHA["touch"], "save_card_sha256": cardSHA["save"],
-		"flash_card_sha256": cardSHA["flash"],
+		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
 		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
 		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,

@@ -310,7 +310,14 @@ on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
 of the six programs fails preflight.
 
-One target lease covers eight launches of the same archive and eleven raw
+The runner derives a companion in memory from the verified `save.nds`.
+At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
+its 256-byte pattern. The runner verifies that instruction and changes
+the initial value to 0xA6. Every byte of the new record is different.
+Preflight checks the companion's pinned SHA-256 too. No extra file is
+needed on the runner.
+
+One target lease covers ten launches of the same archive and thirteen raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -331,25 +338,31 @@ Each Stop must return idle and a second status read must confirm it.
 3. Kites must show three bands of 3D geometry with different edge
    treatments on the upper LCD and a fourfold enlargement on the lower.
    Use simulator frame 7 as the reference.
-4. Launch the flash diagnostic under the EEPROM test's game ID with a
-   256 KiB backup. The guest checks the chip ID, deep sleep and wake.
-   Both panels must turn green after it programs the final page.
-5. Reload the EEPROM diagnostic under that ID. It must still find its
-   own two pages and turn both panels blue.
-6. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
+4. Launch the companion under the same game ID with the same 64 KiB
+   capacity. Both panels must turn green. A shared record or a swap
+   on either reload turns the panels red and leaves the record intact.
+5. Reload the original EEPROM card under that ID. It must still find
+   its own two pages and turn both panels blue.
+6. Launch the flash diagnostic under that ID with a 256 KiB backup.
+   The guest checks the chip ID, deep sleep and wake. Both panels must
+   turn green after it programs the final page.
+7. Reload the companion under the same ID. It must verify the two
+   restored pages and turn both panels blue.
+8. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
    update the upper affine steps and the lower horizontal origin.
-7. Reload the flash diagnostic under the same ID. It must verify its
-   own page and turn both panels blue. The two test backups remain
-   separate under this ID because each card has a different digest.
-8. Loopback must turn both panels green after verifying the PCM16 and
-   PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
-   the output, so this checks internal capture only.
+9. Reload the flash diagnostic under the same ID. It must verify its
+   own page and turn both panels blue. Three separate test backups
+   remain under this ID, one per card digest.
+10. Loopback must turn both panels green after verifying the PCM16 and
+    PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
+    the output, so this checks internal capture only.
 
 For Kites, Ribbons and Loopback select a 512-byte backup, give no input
 and use the same FV56 conversion as for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
-`kites.ppm`, `flash-write.ppm`, `save-reload.ppm`, `ribbons.ppm`,
-`flash-reload.ppm` and `loopback.ppm` as private 512×192 raw evidence.
+`kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
+`companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm` and
+`loopback.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
