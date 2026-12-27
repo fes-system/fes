@@ -81,32 +81,10 @@ func (in *nativeInput) restoreYieldedDirections(app *App, directions []yieldedDi
 	}
 }
 
-// yieldingPad is the pad that gives up its controller port to arriving, or
-// nil. A pad that yields gives way to one that does not, when it holds a
-// lower port than arriving would take or arriving would take none. The
-// lowest such port goes first.
-func (ins *nativeInputs) yieldingPad(arriving *nativeInput) *nativeInput {
-	if arriving.kind != InputGamepad || arriving.yields {
-		return nil
-	}
-	var yielder *nativeInput
-	for _, in := range ins.devices {
-		if !in.yields || in.player == noLocalPlayer {
-			continue
-		}
-		if arriving.player != noLocalPlayer && in.player > arriving.player {
-			continue
-		}
-		if yielder == nil || in.player < yielder.player {
-			yielder = in
-		}
-	}
-	return yielder
-}
-
 func (ins *nativeInputs) poll(app *App, now time.Time) (bool, error) {
 	ins.maybeRescan(app, now)
 	ins.syncProfiles(app)
+	ins.applyPlayerPorts(app)
 	if ins.localKeyboardGate != nil {
 		// Snapshot queries touch only fds already owned by this poll loop.
 		// The App permit is false until a future reviewed activation grants it.

@@ -223,10 +223,13 @@ startup, surfacing a Settings › Bluetooth section only on platforms that provi
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 `App.SetPlayerPortController` similarly attaches an optional local
-`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
-selector in **Settings › Controllers** so players can swap or reassign attached
-pads between Player 1..4 (updating physical player LEDs on the backend;
-implementations must never call back into `App`).
+`PlayerPortController` before startup, surfacing a **Player** selector in **Settings › Controllers** so players can
+swap or reassign attached pads (updating physical player LEDs on the backend;
+implementations must never call back into `App`). FesOS offers Player 1..4. A
+Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
+`pad_players`, keyed by the pad's own serial number or Bluetooth address, or by
+its GUID where it reports neither
+([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in

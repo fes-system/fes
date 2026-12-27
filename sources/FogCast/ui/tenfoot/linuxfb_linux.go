@@ -101,6 +101,12 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 		app.Stop()
 		return err
 	}
+	inputs.usePlayerChoices(app.padPlayer)
+	if err := app.SetPlayerPortController(&inputs.ports); err != nil {
+		inputs.close()
+		app.Stop()
+		return err
+	}
 	inputs.seed(app)
 	if opts.Smoke {
 		var cancel context.CancelFunc

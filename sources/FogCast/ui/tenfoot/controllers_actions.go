@@ -10,6 +10,8 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
+// controllerPlayerPortCount is how many players a port backend assigns
+// unless it says otherwise.
 const controllerPlayerPortCount = 4
 
 // controllersNav is where each direction moves focus on the page: up,
@@ -101,8 +103,8 @@ func (a *App) handleControllersLocked(cmd Command) {
 				idx := a.pads[c.pad].Player - 1
 				if idx < 0 {
 					idx = 0
-				} else if idx >= controllerPlayerPortCount {
-					idx = controllerPlayerPortCount - 1
+				} else if idx >= a.padPortCount {
+					idx = a.padPortCount - 1
 				}
 				c.portPicker.open = true
 				c.portPicker.index = idx
@@ -169,7 +171,7 @@ func (a *App) handleControllerPortPickerLocked(cmd Command) {
 			c.portPicker.index--
 		}
 	case CmdDown, CmdRight:
-		if c.portPicker.index < controllerPlayerPortCount-1 {
+		if c.portPicker.index < a.padPortCount-1 {
 			c.portPicker.index++
 		}
 	case CmdSelect:
@@ -224,12 +226,51 @@ func (a *App) assignPadPlayerLocked(id int, target int) {
 	a.padStateGen++
 	switch {
 	case otherFound && oldPlayer > 0:
-		c.status = fmt.Sprintf("%s is now Player %d (swapped with %s on Player %d).", label, target, padDisplayName(otherInfo), oldPlayer)
+		c.status = fmt.Sprintf("This pad is now Player %d, swapped with %s.", target, padDisplayName(otherInfo))
 	case otherFound:
-		c.status = fmt.Sprintf("%s is now Player %d (%s moved to menus only).", label, target, padDisplayName(otherInfo))
+		c.status = fmt.Sprintf("This pad is now Player %d. %s moved to menus only.", target, padDisplayName(otherInfo))
 	default:
 		c.status = fmt.Sprintf("%s is now Player %d.", label, target)
 	}
+	if note := a.savePadPlayersLocked(info, otherInfo); note != "" {
+		c.status = fmt.Sprintf("This pad is now Player %d%s", target, note)
+	}
+}
+
+// savePadPlayersLocked remembers the players just given to pad and to the pad
+// it swapped with, if any, and returns how to end the status when it
+// could not. A menu-only pad keeps no choice, and no other pad keeps a player
+// given away here.
+func (a *App) savePadPlayersLocked(pad, other PadInfo) string {
+	if pad.ID == "" {
+		return ""
+	}
+	a.padProfilesLocked()
+	if a.padProfilesUnread {
+		return ", but not saved: FES could not read its settings."
+	}
+	previous := a.padPlayers
+	players := map[string]int{}
+	for id, player := range previous {
+		if id != pad.ID && id != other.ID && player != pad.Player && player != other.Player {
+			players[id] = player
+		}
+	}
+	note := ""
+	if pad.ID == other.ID {
+		note = " until unplugged: FES can't tell these two pads apart."
+	} else {
+		players[pad.ID] = pad.Player
+		if other.ID != "" && other.Player > 0 {
+			players[other.ID] = other.Player
+		}
+	}
+	a.padPlayers = players
+	if err := a.persistPrefsLocked("controllers"); err != nil && !errors.Is(err, ErrPreferencesPending) {
+		a.padPlayers = previous
+		return ", but not saved: FES could not write its settings."
+	}
+	return note
 }
 
 // controllerPickerColumns is how many cells a picker group lays in a row.
