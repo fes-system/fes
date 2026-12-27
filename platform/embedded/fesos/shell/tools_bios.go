@@ -20,94 +20,62 @@ const (
 	biosScanMaxEntries = 2048
 )
 
-// BIOSSpec describes one known system BIOS or firmware image used by FES cores.
+// BIOSSpec describes one known system BIOS or firmware image for bare-metal FesOS.
+// Only path-loaded firmware (Importable == true, such as Dreamcast dc_boot.bin /
+// dc_flash.bin loaded directly from /fesdata3/firmware/dc/) may be imported with
+// `bios import`. Receipt-linked core ROMs (ZX81, ZX Spectrum, C64) are checked
+// and verified at their existing /FES/*.ROM locations only.
 type BIOSSpec struct {
 	ID            string
-	CoreID        string
-	Label         string
 	Required      bool
+	Importable    bool
 	DestPath      string
 	AltPaths      []string
 	AcceptedSizes []int64
 	Candidates    []string
+	Note          string
 }
 
 var knownBIOSSpecs = []BIOSSpec{
 	{
 		ID:            "dc-bios",
-		CoreID:        "fes.dreamcast",
-		Label:         "Dreamcast BIOS",
 		Required:      true,
+		Importable:    true,
 		DestPath:      "/fesdata3/firmware/dc/dc_boot.bin",
 		AcceptedSizes: []int64{2 << 20},
 		Candidates:    []string{"dc_boot.bin", "dc_bios.bin"},
 	},
 	{
 		ID:            "dc-flash",
-		CoreID:        "fes.dreamcast",
-		Label:         "Dreamcast Flash",
 		Required:      false,
+		Importable:    true,
 		DestPath:      "/fesdata3/firmware/dc/dc_flash.bin",
 		AcceptedSizes: []int64{128 << 10},
 		Candidates:    []string{"dc_flash.bin"},
 	},
 	{
 		ID:            "zx81",
-		CoreID:        "fes.zx81",
-		Label:         "ZX81 BASIC ROM",
 		Required:      true,
-		DestPath:      "/fesdata3/firmware/zx81/zx81.rom",
-		AltPaths:      []string{"/FES/ZX81.ROM"},
+		Importable:    false,
+		DestPath:      "/FES/ZX81.ROM",
 		AcceptedSizes: []int64{8 << 10},
-		Candidates:    []string{"zx81.rom"},
+		Note:          "receipt-linked (check/verify only)",
 	},
 	{
 		ID:            "spectrum",
-		CoreID:        "fes.spectrum",
-		Label:         "ZX Spectrum ROM",
 		Required:      true,
-		DestPath:      "/fesdata3/firmware/spectrum/spectrum-family.rom",
-		AltPaths:      []string{"/fesdata3/firmware/amstrad-spectrum/spectrum-family.rom", "/FES/SPEC48.ROM"},
+		Importable:    false,
+		DestPath:      "/FES/SPEC48.ROM",
 		AcceptedSizes: []int64{16 << 10, 32 << 10, 48 << 10, 64 << 10, 160 << 10},
-		Candidates:    []string{"spectrum-family.rom", "spec48.rom", "48.rom", "128.rom", "plus3.rom", "pentagon.rom"},
-	},
-	{
-		ID:            "atari-st",
-		CoreID:        "fes.atari-st",
-		Label:         "Atari ST TOS",
-		Required:      true,
-		DestPath:      "/fesdata3/firmware/atari-st/tos.img",
-		AltPaths:      []string{"/fesdata3/firmware/emutos-192us/etos192us.img"},
-		AcceptedSizes: []int64{192 << 10},
-		Candidates:    []string{"tos.img", "etos192us.img", "tos104.img", "tos102.img", "tos.rom"},
+		Note:          "receipt-linked (check/verify only)",
 	},
 	{
 		ID:            "c64",
-		CoreID:        "fes.c64",
-		Label:         "Commodore 64 ROM",
 		Required:      true,
-		DestPath:      "/fesdata3/firmware/c64/c64.rom",
-		AltPaths:      []string{"/FES/C64.ROM"},
+		Importable:    false,
+		DestPath:      "/FES/C64.ROM",
 		AcceptedSizes: []int64{36 << 10},
-		Candidates:    []string{"c64.rom"},
-	},
-	{
-		ID:            "gba",
-		CoreID:        "mister.gba",
-		Label:         "Game Boy Advance BIOS",
-		Required:      false,
-		DestPath:      "/fesdata3/firmware/gba/gba_bios.bin",
-		AcceptedSizes: []int64{16 << 10},
-		Candidates:    []string{"gba_bios.bin"},
-	},
-	{
-		ID:            "nes-fds",
-		CoreID:        "mister.nes",
-		Label:         "NES FDS BIOS",
-		Required:      false,
-		DestPath:      "/fesdata3/firmware/nes/disksys.rom",
-		AcceptedSizes: []int64{8 << 10},
-		Candidates:    []string{"disksys.rom", "nes_fds_bios.rom", "fds_bios.bin"},
+		Note:          "receipt-linked (check/verify only)",
 	},
 }
 
@@ -123,6 +91,9 @@ func findBIOSSpec(id string) (BIOSSpec, bool) {
 
 func matchBIOSSpecByFile(name string, size int64) (BIOSSpec, bool) {
 	for _, sp := range knownBIOSSpecs {
+		if !sp.Importable {
+			continue
+		}
 		if !slices.Contains(sp.AcceptedSizes, size) {
 			continue
 		}
@@ -314,16 +285,20 @@ func (s *Session) cmdBIOSStatus(stdout io.Writer) int {
 		if sp.Required {
 			reqTag = "req"
 		}
+		note := ""
+		if sp.Note != "" {
+			note = "  [" + sp.Note + "]"
+		}
 		switch st {
 		case "OK":
 			okCount++
-			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (%s)\n", sp.ID, "OK", reqTag, loc, formatBytes(uint64(sz)))
+			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (%s)%s\n", sp.ID, "OK", reqTag, loc, formatBytes(uint64(sz)), note)
 		case "BAD_SIZE":
 			badCount++
-			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (%s, expected %s)\n", sp.ID, "BAD_SIZE", reqTag, loc, formatBytes(uint64(sz)), formatBIOSSizes(sp.AcceptedSizes))
+			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (%s, expected %s)%s\n", sp.ID, "BAD_SIZE", reqTag, loc, formatBytes(uint64(sz)), formatBIOSSizes(sp.AcceptedSizes), note)
 		default:
 			missCount++
-			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (expected %s)\n", sp.ID, "MISSING", reqTag, sp.DestPath, formatBIOSSizes(sp.AcceptedSizes))
+			fmt.Fprintf(stdout, "%-8s  %-8s  %-3s  %s  (expected %s)%s\n", sp.ID, "MISSING", reqTag, sp.DestPath, formatBIOSSizes(sp.AcceptedSizes), note)
 		}
 	}
 	fmt.Fprintf(stdout, "Summary: %d/%d installed, %d invalid, %d missing\n", okCount, len(knownBIOSSpecs), badCount, missCount)
@@ -404,7 +379,7 @@ func (s *Session) cmdBIOSScan(ctx context.Context, dir string, stdout, stderr io
 			total++
 		}
 	}
-	fmt.Fprintf(stdout, "Found %d BIOS candidate(s)\n", total)
+	fmt.Fprintf(stdout, "Found %d importable BIOS candidate(s)\n", total)
 	return 0
 }
 
@@ -436,8 +411,13 @@ func (s *Session) cmdBIOSImport(ctx context.Context, args []string, stdout, stde
 	}
 	if len(pos) == 2 {
 		filterID = pos[1]
-		if _, ok := findBIOSSpec(filterID); !ok {
+		sp, ok := findBIOSSpec(filterID)
+		if !ok {
 			fmt.Fprintf(stderr, "bios import: unknown id %q\n", filterID)
+			return 1
+		}
+		if !sp.Importable {
+			fmt.Fprintf(stderr, "bios import: %s is receipt-linked and cannot be replaced by file import\n", sp.ID)
 			return 1
 		}
 	}
@@ -491,7 +471,7 @@ func (s *Session) cmdBIOSImport(ctx context.Context, args []string, stdout, stde
 			} else {
 				sp, ok = matchBIOSSpecByFile(path.Base(disp), info.Size())
 				if !ok {
-					fmt.Fprintf(stderr, "bios import: unrecognized BIOS file %s (%s); pass explicit id\n", disp, formatBytes(uint64(info.Size())))
+					fmt.Fprintf(stderr, "bios import: unrecognized importable BIOS file %s (%s); pass explicit id (dc-bios or dc-flash)\n", disp, formatBytes(uint64(info.Size())))
 					return 1
 				}
 			}
