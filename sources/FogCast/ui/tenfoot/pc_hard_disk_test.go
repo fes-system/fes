@@ -130,7 +130,7 @@ func TestPCHardDiskPickerRefusesInvalidSizesWithoutWideningOrdinaryFiles(t *test
 		t.Fatal(err)
 	}
 	defer file.Close()
-	for _, size := range []int64{protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskPagedMaxBytes + 512} {
+	for _, size := range []int64{protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskLargeMaxBytes + 512} {
 		if err := file.Truncate(size); err != nil {
 			t.Fatal(err)
 		}
@@ -139,11 +139,11 @@ func TestPCHardDiskPickerRefusesInvalidSizesWithoutWideningOrdinaryFiles(t *test
 			t.Fatalf("admitted invalid size=%d", size)
 		}
 	}
-	if err := file.Truncate(protocol.AtaDiskPagedMaxBytes); err != nil {
+	if err := file.Truncate(protocol.AtaDiskLargeMaxBytes); err != nil {
 		t.Fatal(err)
 	}
 	f, size, _, err := openHardDiskPickerFile(context.Background(), nil, nil, path)
-	if err != nil || size != protocol.AtaDiskPagedMaxBytes {
+	if err != nil || size != protocol.AtaDiskLargeMaxBytes {
 		t.Fatalf("maximum size=%d err=%v", size, err)
 	}
 	f.Close()

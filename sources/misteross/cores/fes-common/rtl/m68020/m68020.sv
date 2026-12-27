@@ -27,5 +27,5 @@ module m68020 (
 );
     m680x0 cpu (.clk, .rst, .clk_en_p, .clk_en_n, .addr, .fc, .siz, .as_n, .ds_n, .rw, .rmc_n, .data_in, .data_out, .data_oe,
         .dsack_n, .berr_n, .avec_n, .ipl_n, .br_n, .bg_n, .bus_oe, .cdis_n, .reset_in_n, .halt_in_n, .reset_out, .halt_out,
-        .sterm_n(1'b1), .ciin_n(1'b1), .cback_n(1'b1), .cbreq_n());
+        .sterm_n(1'b1), .ciin_n(1'b1), .cback_n(1'b1), .cbreq_n(), .ciout_n());
 endmodule

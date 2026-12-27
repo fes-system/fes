@@ -9,7 +9,7 @@
 // acknowledge takes back; one to FFFFC0 does so 400 clocks later, and checks that the
 // processor then takes the interrupt at once. A write to FFFFD0 prints the clock. E00000 to E0FFFF
 // answers with BERR. --ports answers every bus cycle as a port of random width,
-// --waits adds random wait states, --irq interrupts the program at random,
+// --waits adds random wait states, --wait N the same number to every cycle, --irq interrupts the program at random,
 // --dma takes the bus away at random, --slow-enable varies the spacing of the
 // clock enables. --faults HANDLER puts the bus error handler of faults.S at 600 and answers
 // random cycles of the user program, and of RTE, with BERR.
@@ -27,20 +27,22 @@
 #include <string>
 #include <vector>
 
-static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, LEAVE = 0xFFFFB8;
+static const uint32_t SIZE = 1u << 24, DONE = 0xFFFFF0, LEVEL = 0xFFFFE0, LATE = 0xFFFFC0, MARK = 0xFFFFD0, MODE = 0xFFFFB0, CHECK = 0xFFFFB4, CDIS = 0xFFFFA0, STEADY = 0xFFFFA4, INHIBITS = 0xFFFFA8, LEAVE = 0xFFFFB8;
 static std::vector<uint8_t> mem(SIZE);
 
 int main(int argc, char** argv) {
     bool steady = false, sync = false, burst = false, inhibit = false;
-    uint32_t cacr = 0;
+    uint32_t cacr = 0, ac[2] = {};
     bool ports = false, waits = false, irq = false, slow = false, dma = false;
     uint64_t max = 400000000, seed = 1;
+    int fixed_wait = 0;
     std::vector<std::string> files;
     std::string faults;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--ports") ports = true;
         else if (a == "--waits") waits = true;
+        else if (a == "--wait") fixed_wait = atoi(argv[++i]);
         else if (a == "--irq") irq = true;
         else if (a == "--dma") dma = true;
         else if (a == "--sync") sync = true;
@@ -48,6 +50,7 @@ int main(int argc, char** argv) {
         else if (a == "--steady") sync = burst = steady = true;
         else if (a == "--inhibit") inhibit = true;
         else if (a == "--cacr") cacr = strtoul(argv[++i], nullptr, 0);
+        else if (a == "--ac") { ac[0] = strtoul(argv[++i], nullptr, 0); ac[1] = strtoul(argv[++i], nullptr, 0); }
         else if (a == "--faults") faults = argv[++i];
         else if (a == "--slow-enable") slow = true;
         else if (a == "--seed") seed = strtoull(argv[++i], nullptr, 0);
@@ -71,8 +74,10 @@ int main(int argc, char** argv) {
         if (memcmp(&mem[s], head, 6)) { puts("this image does not begin with the cache"); return 2; }
         s += 6;
         const uint8_t stub[] = {0x20, 0x3C, uint8_t(cacr >> 24), uint8_t(cacr >> 16), uint8_t(cacr >> 8), uint8_t(cacr), 0x4E, 0x7B, 0x00, 0x02,
+                                0xF0, 0x39, 0x08, 0x00, 0, 0, 0x05, 0xF0, 0xF0, 0x39, 0x0C, 0x00, 0, 0, 0x05, 0xF4,         // PMOVE to AC0, AC1
                                 0x4E, 0xF9, uint8_t(s >> 24), uint8_t(s >> 16), uint8_t(s >> 8), uint8_t(s)};
         memcpy(&mem[0x5C0], stub, sizeof stub);
+        for (int i = 0; i < 8; i++) mem[0x5F0 + i] = ac[i / 4] >> (24 - 8 * (i % 4));
         mem[4] = mem[5] = 0; mem[6] = 0x05; mem[7] = 0xC0;
     }
 
@@ -95,7 +100,7 @@ int main(int argc, char** argv) {
     bool synced = false, taken = false, more = false, bad = false;
     unsigned beat = 0, low = 0; int beat_wait = 0;
     uint64_t bursts = 0;
-    uint32_t a0 = 0; int siz0 = 0, fc0 = 0;
+    uint32_t a0 = 0; int siz0 = 0, fc0 = 0, ci0 = 1;
     int irq_wait = 5000;
     unsigned irq_level = 0;
     uint64_t late = 0;                                        // when a late interrupt comes
@@ -123,15 +128,23 @@ int main(int argc, char** argv) {
             active = true; cycles++;
             if (d.addr == MARK && !d.rw) printf("mark %llu\n", (unsigned long long)clocks);
             a0 = d.addr; siz0 = d.siz; fc0 = d.fc;
-            wait = waits ? rnd(4) * rnd(3) : 0;
+#ifdef M68030
+            ci0 = d.ciout_n;
+            if (!d.ciout_n && (d.addr & (SIZE - 1)) < 0xE00000 && (d.fc & 3) == 1 && !++mem[INHIBITS + 1]) mem[INHIBITS]++;       // operands that CIOUT marked
+#endif
+            wait = waits ? rnd(4) * rnd(3) : fixed_wait;
             port = ports ? rnd(3) : 0;                        // 0: 32 bits, 1: 16, 2: 8
         } else if (!d.as_n && (d.addr != a0 || d.siz != siz0 || d.fc != fc0)) fail("the address changed during a cycle");
+#ifdef M68030
+        if (!d.as_n && d.ciout_n != ci0) fail("CIOUT changed during a cycle");
+        if (!d.ciout_n && !d.cbreq_n) fail("CBREQ with CIOUT");
+#endif
         if (d.as_n && !prev_as) {                             // it ended: do the write
             if (active) fail("the cycle ended without an answer");
             d.dsack_n = 3; d.avec_n = d.berr_n = 1;
 #ifdef M68030
             if (synced && more) fail("a burst ended early");
-            if (steady && synced && !waits && low != beat + 1) fail("a synchronous cycle of the wrong length");
+            if (steady && synced && !waits && !fixed_wait && low != beat + 1) fail("a synchronous cycle of the wrong length");
             d.sterm_n = d.cback_n = d.ciin_n = 1; synced = taken = more = bad = false;
 #endif
         }
@@ -195,7 +208,8 @@ int main(int argc, char** argv) {
                     }
 #ifdef M68030
                     // A device either fills the width of its port, or it says that its data is not for the cache.
-                    const bool out = a >= 0xE00000 || (inhibit && (a >> 6) * 2654435761u >> 30 == 0);
+                    const bool ours = a >= 0xE00000 || (inhibit && (a >> 6) * 2654435761u >> 30 == 0);
+                    const bool out = ours || !d.ciout_n;
 #else
                     const bool out = true;
 #endif
@@ -225,7 +239,7 @@ int main(int argc, char** argv) {
                     }
                     if (!with_sterm) d.dsack_n = port == 0 ? 0 : port == 1 ? 1 : 2;
 #ifdef M68030
-                    d.ciin_n = !out;
+                    d.ciin_n = !ours;
                     if (with_sterm) {
                         d.sterm_n = 0; beat = 0;
                         more = burst && !d.cbreq_n && !out && (steady || rnd(8) != 0);

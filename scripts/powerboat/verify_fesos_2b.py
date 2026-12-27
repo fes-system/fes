@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime
 import hashlib
 import json
@@ -31,6 +32,28 @@ DEFAULT_RESTORE_PY = REPO / "scripts/de25_restore.py"
 DEFAULT_RERECORD_PY = REPO / "scripts/powerboat/de25_boot_rerecord.py"
 DEFAULT_CURRENT_JSON = Path("/home/deano/lander-hilq/current.json")
 DEFAULT_HOST_BIN_FALLBACK = Path("/home/deano/.local/bin/fogcast-api")
+
+
+def resolve_restore_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (DEFAULT_RESTORE_PY, Path("/home/deano/fes/scripts/de25_restore.py")):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RESTORE_PY
+
+
+def resolve_rerecord_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (
+        DEFAULT_RERECORD_PY,
+        Path(__file__).resolve().parent / "de25_boot_rerecord.py",
+        Path("/home/deano/fes/scripts/powerboat/de25_boot_rerecord.py"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RERECORD_PY
 
 UPLOAD_PATH = "/media/fat/FES/UPLOAD.BIN"
 BOOTCFG_PATH = "/media/fat/FES/BOOT.CFG"
@@ -198,6 +221,222 @@ def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
     ]
 
 
+CONTRACT5_SURFACES = (
+    "load_bitstream",
+    "map_granted_memory",
+    "scan_out_frame",
+    "read_input",
+    "mount_data",
+    "select_boot_slot",
+    "kick_watchdog",
+    "bring_up_network",
+)
+
+CONTRACT5_UART_PATTERNS = (
+    ("hps_context", r"FES_NATIVE_HPS_CONTEXT PASS"),
+    ("hps_io", r"FES_NATIVE_HPS_IO PASS"),
+    ("pr_shell", r"FES_NATIVE_PR_SHELL_READY"),
+    ("fesdata3_mounted", r"FES_NATIVE_FESDATA3_MOUNTED[^\n]*writable=true"),
+    ("fesdata3_storage", r"FES_NATIVE_FESDATA3_STORAGE"),
+    ("watchdog_armed", r"FES_NATIVE_WATCHDOG_ARMED"),
+    ("shared_usb", r"FES_NATIVE_SHARED_USB READY"),
+    ("network_dhcp", r"FES_NATIVE_NETWORK_DHCP"),
+)
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def decode_keyboard_keys(value: object) -> list[int]:
+    """Decode DevInputStatus.keyboard_keys from Go's []uint8 JSON base64 wire format."""
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        raise AssertionError(f"keyboard_keys must be a base64 string or omitted, got {type(value).__name__}: {value!r}")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError as exc:
+        raise AssertionError(f"invalid base64 keyboard_keys {value!r}: {exc}") from exc
+    return list(raw)
+
+
+def validate_contract5_diagnostics(diag_before: dict, diag_after: dict | None = None) -> dict:
+    """Validate Contract 5 diagnostics fields and optional watchdog kick progression."""
+    if not isinstance(diag_before, dict):
+        raise AssertionError(f"diagnostics payload must be a JSON object: {diag_before!r}")
+
+    http = diag_before.get("http") or {}
+    if http.get("listening") is not True or int(http.get("total_conns", 0)) < 1:
+        raise AssertionError(f"bad diagnostics http: {http}")
+
+    storage = diag_before.get("storage") or {}
+    if (
+        int(storage.get("sectors", 0)) <= 0
+        or int(storage.get("read_ops", 0)) <= 0
+        or int(storage.get("read_errors", -1)) != 0
+        or int(storage.get("write_errors", -1)) != 0
+    ):
+        raise AssertionError(f"bad diagnostics storage: {storage}")
+
+    wdt_before = diag_before.get("watchdog") or {}
+    if (
+        wdt_before.get("started") is not True
+        or wdt_before.get("running") is not True
+        or wdt_before.get("stopped") is not False
+        or int(wdt_before.get("period_ms", 0)) <= 0
+        or int(wdt_before.get("kicks", -1)) < 0
+        or int(wdt_before.get("check_failures", -1)) != 0
+        or int(wdt_before.get("kick_failures", -1)) != 0
+    ):
+        raise AssertionError(f"bad diagnostics watchdog (before): {wdt_before}")
+
+    inp = diag_before.get("input") or {}
+    if not isinstance(inp.get("mode"), str) or not inp["mode"].strip():
+        raise AssertionError(f"bad diagnostics input: {inp}")
+
+    result = {
+        "http": http,
+        "storage": storage,
+        "watchdog_before": wdt_before,
+        "input": inp,
+    }
+
+    if diag_after is not None:
+        if not isinstance(diag_after, dict):
+            raise AssertionError(f"diagnostics-after payload must be a JSON object: {diag_after!r}")
+        wdt_after = diag_after.get("watchdog") or {}
+        if (
+            wdt_after.get("running") is not True
+            or wdt_after.get("stopped") is not False
+            or int(wdt_after.get("check_failures", -1)) != 0
+            or int(wdt_after.get("kick_failures", -1)) != 0
+        ):
+            raise AssertionError(f"bad diagnostics watchdog (after): {wdt_after}")
+        if int(wdt_after.get("kicks", 0)) <= int(wdt_before.get("kicks", 0)):
+            raise AssertionError(
+                f"watchdog kicks did not advance: before={wdt_before.get('kicks')} after={wdt_after.get('kicks')}"
+            )
+        storage_after = diag_after.get("storage") or {}
+        if int(storage_after.get("read_errors", -1)) != 0 or int(storage_after.get("write_errors", -1)) != 0:
+            raise AssertionError(f"bad diagnostics storage (after): {storage_after}")
+        result["watchdog_after"] = wdt_after
+        result["storage_after"] = storage_after
+
+    return result
+
+
+def validate_contract5_uart_markers(uart_text: str) -> dict[str, bool]:
+    """Check presence of all required Contract 5 UART boot markers."""
+    return {name: bool(re.search(pat, uart_text)) for name, pat in CONTRACT5_UART_PATTERNS}
+
+
+def assert_contract5_uart_markers(uart_text: str) -> dict[str, bool]:
+    """Assert that every required Contract 5 UART boot marker is present."""
+    markers = validate_contract5_uart_markers(uart_text)
+    missing = [name for name, ok in markers.items() if not ok]
+    if missing:
+        raise AssertionError(f"missing Contract 5 UART markers: {', '.join(missing)}")
+    return markers
+
+
+def build_contract5_summary(checks: dict, uart_markers: dict[str, bool] | None = None) -> dict:
+    """Evaluate all 8 ADR 0004 / Contract 5 OS surfaces from collected checks."""
+    profiles = (checks.get("capabilities") or {}).get("programming_profiles") or []
+    load = checks.get("load") or {}
+    media = checks.get("media_unit") or {}
+    frame = checks.get("display_frame") or {}
+    dev_in = checks.get("dev_input") or {}
+    data_p3 = checks.get("data_partition") or {}
+    boot_os = checks.get("boot_os") or {}
+    diag = checks.get("diagnostics") or {}
+    wdt_b = diag.get("watchdog_before") or {}
+    wdt_a = diag.get("watchdog_after") or {}
+    http = diag.get("http") or {}
+    storage = diag.get("storage") or {}
+
+    def _uart_ok(*names: str) -> bool:
+        if uart_markers is None:
+            return True
+        return all(uart_markers.get(n) is True for n in names)
+
+    surfaces = {
+        "load_bitstream": {
+            "passed": bool(
+                load.get("state") == "active"
+                and load.get("core_id") == "fes.zx81"
+                and media.get("inserted_state") == "ready"
+                and media.get("ejected_state") == "empty"
+                and _uart_ok("hps_context", "hps_io")
+            ),
+        },
+        "map_granted_memory": {
+            "passed": bool(
+                "de25-hdmi-pr-shell-v1" in profiles
+                and "de25-core-v2" in profiles
+                and _uart_ok("pr_shell")
+            ),
+        },
+        "scan_out_frame": {
+            "passed": bool(
+                frame.get("source") == "menu"
+                and int(frame.get("width", 0)) > 0
+                and int(frame.get("height", 0)) > 0
+                and int(frame.get("sequence", 0)) >= 1
+                and int(frame.get("png_bytes", 0)) >= len(PNG_SIGNATURE)
+            ),
+        },
+        "read_input": {
+            "passed": bool(
+                dev_in.get("available") is True
+                and dev_in.get("pressed_seen") is True
+                and dev_in.get("reset_cleared") is True
+                and bool((diag.get("input") or {}).get("mode"))
+                and _uart_ok("shared_usb")
+            ),
+        },
+        "mount_data": {
+            "passed": bool(
+                data_p3.get("available") is True
+                and data_p3.get("partition_index") == 3
+                and int(data_p3.get("current_bytes", 0)) > 0
+                and int(data_p3.get("disk_bytes", 0)) > 0
+                and int(storage.get("sectors", 0)) > 0
+                and int(storage.get("read_ops", 0)) > 0
+                and int(storage.get("read_errors", -1)) == 0
+                and int(storage.get("write_errors", -1)) == 0
+                and _uart_ok("fesdata3_mounted", "fesdata3_storage")
+            ),
+        },
+        "select_boot_slot": {
+            "passed": bool(boot_os.get("active") == "fesos" and boot_os.get("next") == ""),
+        },
+        "kick_watchdog": {
+            "passed": bool(
+                wdt_b.get("running") is True
+                and wdt_a.get("running") is True
+                and wdt_a.get("stopped") is False
+                and int(wdt_a.get("kicks", 0)) > int(wdt_b.get("kicks", 0))
+                and int(wdt_a.get("check_failures", -1)) == 0
+                and int(wdt_a.get("kick_failures", -1)) == 0
+                and _uart_ok("watchdog_armed")
+            ),
+        },
+        "bring_up_network": {
+            "passed": bool(
+                http.get("listening") is True
+                and int(http.get("total_conns", 0)) >= 1
+                and _uart_ok("network_dhcp")
+            ),
+        },
+    }
+    summary = {
+        "all_passed": all(entry["passed"] for entry in surfaces.values()),
+        "surfaces": surfaces,
+    }
+    if uart_markers is not None:
+        summary["uart_markers"] = dict(uart_markers)
+    return summary
+
+
 def parse_agent_base_url(uart_text: str) -> str | None:
     m = AGENT_ADDR_RE.search(uart_text)
     if not m:
@@ -361,6 +600,7 @@ def build_verdict_payload(
     claim_token: str = "",
     score: dict | None = None,
 ) -> dict:
+    is_notstarted = (not mutated) and isinstance(score, dict) and score.get("status") == "NOTSTARTED"
     payload: dict = {
         "kind": "de25_pool restore receipt",
         "restore_verified": bool(restore_verified),
@@ -375,13 +615,14 @@ def build_verdict_payload(
         "images": dict(images),
         "started_at": started_at,
         "finished_at": finished_at,
-        "verdict": "PASS" if passed else "FAIL",
+        "verdict": "NOTSTARTED" if is_notstarted else ("PASS" if passed else "FAIL"),
         "harness": harness_path,
     }
     if pr:
         payload["pr"] = int(pr) if pr.isdigit() else pr
-        payload["live_head"] = live_head
-        payload["head_match"] = bool(live_head and live_head == head_sha)
+        if not is_notstarted or live_head:
+            payload["live_head"] = live_head
+            payload["head_match"] = bool(live_head and live_head == head_sha)
     if claim_token:
         payload["claim_token"] = claim_token
     if score is not None:
@@ -411,9 +652,13 @@ class Runner:
         audio_duration_s: float = 3.0,
         audio_mode: str = "auto",
         audio_recorder_cls=None,
+        head_override: str = "",
+        dirty_override: bool = False,
     ) -> None:
         if audio_mode not in ("auto", "hdmi", "network"):
             raise ValueError(f"invalid audio_mode {audio_mode!r}; expected auto, hdmi, or network")
+        if head_override and not re.fullmatch(r"[0-9a-f]{40}", head_override):
+            raise ValueError(f"invalid --head {head_override!r}; expected 40-char lowercase hex SHA")
         self.D = run_dir
         self.artifact = artifact
         self.fcore = fcore
@@ -431,6 +676,8 @@ class Runner:
         self.audio_duration_s = audio_duration_s
         self.audio_mode = audio_mode
         self.audio_recorder_cls = audio_recorder_cls
+        self.head_override = head_override
+        self.dirty_override = bool(dirty_override)
         self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
         for sub in ("logs", "kit", "private"):
@@ -924,9 +1171,10 @@ class Runner:
 
         st, _, raw_diag = self.http_req(base_url, tok, "GET", "/v1/diagnostics")
         assert st == 200, f"GET /v1/diagnostics status={st}"
-        jdiag = json.loads(raw_diag)
-        cl = jdiag.get("console_log") or {}
-        assert cl.get("capacity_bytes") == 65536 and cl.get("total_bytes", 0) > 0, f"bad diagnostics console_log: {jdiag}"
+        jdiag_before = json.loads(raw_diag)
+        cl = jdiag_before.get("console_log") or {}
+        assert cl.get("capacity_bytes") == 65536 and cl.get("total_bytes", 0) > 0, f"bad diagnostics console_log: {jdiag_before}"
+        validate_contract5_diagnostics(jdiag_before)
         res["checks"]["logs"] = {
             "total_bytes": jlog["total_bytes"],
             "next_offset": prev_off,
@@ -936,19 +1184,102 @@ class Runner:
         }
         self.log(f"HTTP /v1/logs + /v1/diagnostics PASS total={jlog['total_bytes']} dropped={jlog['dropped']}")
 
+        # 1b. GET /v1/storage/data-partition (Contract 5: mount_data)
+        st_p3, _, raw_p3 = self.http_req(base_url, tok, "GET", "/v1/storage/data-partition")
+        assert st_p3 == 200, f"GET /v1/storage/data-partition status={st_p3} body={raw_p3[:300]!r}"
+        p3 = json.loads(raw_p3)
+        assert (
+            p3.get("available") is True
+            and p3.get("partition_index") == 3
+            and int(p3.get("current_bytes", 0)) > 0
+            and int(p3.get("disk_bytes", 0)) > 0
+        ), f"bad data-partition status: {p3}"
+        res["checks"]["data_partition"] = p3
+        self.log(
+            f"HTTP GET /v1/storage/data-partition PASS idx={p3.get('partition_index')} "
+            f"bytes={p3.get('current_bytes')}/{p3.get('disk_bytes')}"
+        )
+
         # 2. GET /v1/capabilities
         st, _, raw_cap = self.http_req(base_url, tok, "GET", "/v1/capabilities")
         assert st == 200, f"GET /v1/capabilities status={st} body={raw_cap[:300]!r}"
         caps = json.loads(raw_cap)
         assert caps.get("platform") == "de25_nano", f"bad caps platform: {caps}"
-        assert "de25-linux-computer-v1" in caps.get("programming_profiles", []), f"missing std profile: {caps}"
+        profiles = caps.get("programming_profiles", [])
+        assert "de25-linux-computer-v1" in profiles, f"missing std profile: {caps}"
+        assert "de25-hdmi-pr-shell-v1" in profiles, f"missing pr-shell profile: {caps}"
+        assert "de25-core-v2" in profiles, f"missing core-v2 profile: {caps}"
         assert any(a.get("id") == "fes.computer" for a in caps.get("abis", [])), f"missing fes.computer abi: {caps}"
         res["checks"]["capabilities"] = {
             "platform": caps.get("platform"),
-            "programming_profiles": caps.get("programming_profiles"),
+            "programming_profiles": profiles,
             "iface_count": len(caps.get("abis", [{}])[0].get("interfaces", [])),
         }
         self.log(f"HTTP /v1/capabilities PASS ifaces={res['checks']['capabilities']['iface_count']}")
+
+        # 2a. Contract 5: scan_out_frame (MENU PNG capture while idle)
+        st_fr, hdrs_fr, raw_fr = self.http_req(base_url, tok, "GET", "/v1/display/frame?source=auto&format=png", timeout=30.0)
+        assert st_fr == 200, f"GET /v1/display/frame status={st_fr} body={raw_fr[:200]!r}"
+        assert "image/png" in hdrs_fr.get("content-type", ""), f"unexpected frame content-type: {hdrs_fr.get('content-type')}"
+        assert raw_fr[:8] == PNG_SIGNATURE, "display frame missing PNG signature"
+        fr_source = hdrs_fr.get("x-fes-frame-source", "")
+        fr_w = int(hdrs_fr.get("x-fes-frame-width", "0"))
+        fr_h = int(hdrs_fr.get("x-fes-frame-height", "0"))
+        fr_seq = int(hdrs_fr.get("x-fes-frame-sequence", "0"))
+        assert fr_source == "menu" and fr_w > 0 and fr_h > 0 and fr_seq >= 1, (
+            f"bad display frame headers: source={fr_source!r} {fr_w}x{fr_h} seq={fr_seq}"
+        )
+        res["checks"]["display_frame"] = {
+            "source": fr_source,
+            "width": fr_w,
+            "height": fr_h,
+            "sequence": fr_seq,
+            "png_bytes": len(raw_fr),
+        }
+        self.log(f"HTTP GET /v1/display/frame PASS source={fr_source} {fr_w}x{fr_h} seq={fr_seq} bytes={len(raw_fr)}")
+
+        # 2a-2. Contract 5: read_input (virtual keyboard press + reset round-trip using ScrollLock 0x47 / 71)
+        st_in, _, raw_in = self.http_req(base_url, tok, "GET", "/v1/development/input")
+        assert st_in == 200, f"GET /v1/development/input status={st_in} body={raw_in[:200]!r}"
+        in_init = json.loads(raw_in)
+        assert in_init.get("available") is True, f"development input unavailable: {in_init}"
+        st_kp, _, raw_kp = self.http_req(
+            base_url,
+            tok,
+            "POST",
+            "/v1/development/input/keyboard",
+            body=json.dumps({"action": "press", "usage": 71}).encode(),
+            headers={**lease_hdr, "Content-Type": "application/json"},
+        )
+        assert st_kp == 200, f"POST /v1/development/input/keyboard status={st_kp} body={raw_kp[:200]!r}"
+        in_kp = json.loads(raw_kp)
+        pressed_keys = decode_keyboard_keys(in_kp.get("keyboard_keys"))
+        pressed_seen = in_kp.get("available") is True and 71 in pressed_keys
+        assert pressed_seen, f"pressed usage 71 not observed: {in_kp}"
+        st_kr, _, raw_kr = self.http_req(
+            base_url,
+            tok,
+            "POST",
+            "/v1/development/input/reset",
+            body=None,
+            headers=lease_hdr,
+        )
+        assert st_kr == 200, f"POST /v1/development/input/reset status={st_kr} body={raw_kr[:200]!r}"
+        in_kr = json.loads(raw_kr)
+        reset_keys = decode_keyboard_keys(in_kr.get("keyboard_keys"))
+        reset_cleared = (
+            in_kr.get("available") is True
+            and not reset_keys
+            and int(in_kr.get("keyboard_modifiers", 0)) == 0
+        )
+        assert reset_cleared, f"input reset did not clear keyboard state: {in_kr}"
+        res["checks"]["dev_input"] = {
+            "available": True,
+            "pressed_usage": 71,
+            "pressed_seen": pressed_seen,
+            "reset_cleared": reset_cleared,
+        }
+        self.log("HTTP /v1/development/input press/reset round-trip PASS")
 
         # 2b. POST /v1/session/cpu-hdmi validation & idle rejection
         st, _, _ = self.http_req(
@@ -1110,6 +1441,19 @@ class Runner:
             "next_offset": jdelta["next_offset"],
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
+
+        # 6b. Contract 5: second GET /v1/diagnostics proving active watchdog kick progression
+        st_da, _, raw_da = self.http_req(base_url, tok, "GET", "/v1/diagnostics")
+        assert st_da == 200, f"GET /v1/diagnostics (after) status={st_da}"
+        jdiag_after = json.loads(raw_da)
+        diag_summary = validate_contract5_diagnostics(jdiag_before, jdiag_after)
+        res["checks"]["diagnostics"] = diag_summary
+        res["contract5"] = build_contract5_summary(res["checks"])
+        assert res["contract5"]["all_passed"] is True, f"Contract 5 HTTP checks failed: {res['contract5']}"
+        self.log(
+            f"HTTP Contract 5 PASS wdt_kicks={diag_summary['watchdog_before']['kicks']}->"
+            f"{diag_summary['watchdog_after']['kicks']}"
+        )
 
         if core_pilot_fcore_bytes is not None:
             self.renew_lease(base_url, tok, lease_tok)
@@ -1348,9 +1692,13 @@ class Runner:
 
     def run(self) -> int:
         started_at = now_iso()
-        git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
-        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
+        if self.head_override:
+            head_sha = self.head_override
+            dirty = self.dirty_override
+        else:
+            git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
+            head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
+            dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
 
         self.write_state(False)
         art_bytes = self.artifact.read_bytes()
@@ -1518,6 +1866,12 @@ class Runner:
                 audio_fcore_bytes=audio_fcore_bytes,
                 core_pilot_fcore_bytes=core_pilot_fcore_bytes,
             )
+            if "contract5" in results:
+                uart_markers = assert_contract5_uart_markers(self.uart_text(boot_off))
+                results["contract5"] = build_contract5_summary(results.get("checks") or {}, uart_markers)
+                assert results["contract5"]["all_passed"] is True, (
+                    f"Contract 5 OS-conformance gate failed: {results['contract5']}"
+                )
             results["boot_cfg_cleared_by"] = cleared_by
 
             m_sw = self.wait_for(r"FES_NATIVE_(?:DEV_REBOOT|BOOT_SWITCH_REBOOT target=linux)", boot_off, 90)
@@ -1651,6 +2005,10 @@ def main() -> int:
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--serial", default="")
     ap.add_argument("--pr", default="")
+    ap.add_argument("--head", default="", help="Override 40-char git HEAD SHA (for standalone execution outside a checkout)")
+    ap.add_argument("--dirty", action="store_true", help="Mark tested tree dirty when --head is supplied")
+    ap.add_argument("--restore-py", default="", help="Path to scripts/de25_restore.py")
+    ap.add_argument("--rerecord-py", default="", help="Path to scripts/powerboat/de25_boot_rerecord.py")
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
@@ -1671,6 +2029,8 @@ def main() -> int:
         pr=args.pr,
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
+        restore_py=resolve_restore_py(args.restore_py or None),
+        rerecord_py=resolve_rerecord_py(args.rerecord_py or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         audio_min_rms=args.audio_min_rms,
@@ -1678,6 +2038,8 @@ def main() -> int:
         audio_tolerance=args.audio_tolerance,
         audio_duration_s=args.audio_duration_s,
         audio_mode=args.audio_mode,
+        head_override=args.head.strip(),
+        dirty_override=args.dirty,
     )
     try:
         return runner.run()

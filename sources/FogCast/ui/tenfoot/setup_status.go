@@ -202,24 +202,24 @@ func (a *App) setupKitSoftwareLocked() (string, string) {
 		return "none", ""
 	}
 	if a.kitSoftwareBusy {
-		return "busy", "Downloading kit software..."
+		return "busy", "Downloading FES software..."
 	}
 	if !a.kitSoftwareHaveView {
 		if a.kitSoftwareErr != "" {
-			return "failed", "Couldn't check kit software."
+			return "failed", "Couldn't check FES software."
 		}
-		return "checking", "Checking kit software..."
+		return "checking", "Checking FES software..."
 	}
 	v := a.kitSoftwareView
 	switch v.State {
 	case "current":
-		return "current", "Kit software " + versionOr(v.RunningVersion) + " is up to date."
+		return "current", "FES software " + versionOr(v.RunningVersion) + " is up to date."
 	case "available":
-		return "available", "Kit software " + v.Version + " is ready to install."
+		return "available", "FES software " + v.Version + " is ready to install."
 	case "pending":
-		return "pending", "Kit software " + v.Version + " switches over when the kit is idle. Setup carries on afterwards."
+		return "pending", "FES software " + v.Version + " switches over when your FES is idle. Setup carries on afterwards."
 	}
-	return "none", "This channel has no kit software."
+	return "none", "This channel has no FES software."
 }
 
 func (a *App) setupOSImageLocked() (string, string) {
@@ -242,11 +242,11 @@ func (a *App) setupOSImageLocked() (string, string) {
 	case "available":
 		return "available", "System image " + v.Version + " is ready to download."
 	case "staged":
-		return "staged", "System image " + v.Version + " is downloaded. The kit restarts to use it."
+		return "staged", "System image " + v.Version + " is downloaded. Your FES restarts to use it."
 	case "trial":
 		return "busy", "Checking the new system image..."
 	case "software-first":
-		return "pending", "System image " + v.Version + " needs the new kit software first."
+		return "pending", "System image " + v.Version + " needs the new FES software first."
 	case "failed":
 		return "failed", "System image " + v.Version + " did not start. Try again."
 	}
@@ -287,7 +287,7 @@ func versionOr(v string) string {
 	if v = strings.TrimSpace(v); v != "" {
 		return v
 	}
-	return "on this kit"
+	return "on this FES"
 }
 
 // setupNext is what the Update step's update action does next. Storage
@@ -304,7 +304,7 @@ func setupNext(st rooms.SetupStatus) (string, string) {
 	}
 	switch {
 	case st.KitSoftware == "available":
-		return "kit-software", "Update kit software"
+		return "kit-software", "Update FES software"
 	case st.OSImage == "available" || st.OSImage == "failed":
 		return "os-image", "Download system image"
 	case st.OSImage == "staged":

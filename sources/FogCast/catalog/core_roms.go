@@ -66,7 +66,7 @@ func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID
 	if mediaID == "" {
 		_, err = tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id=? AND rom_id=?`, gameID, romID)
 	} else {
-		media, verifyErr := verifyCoreMedia(ctx, tx, mediaID, io.Discard)
+		media, verifyErr := s.verifyCoreMedia(ctx, tx, mediaID, io.Discard)
 		if verifyErr != nil {
 			return CoreEntryROM{}, verifyErr
 		}

@@ -16,7 +16,7 @@ const (
 
 func soundFontsUnsupported() error {
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
-		Message: "the kit's software predates SoundFont staging; install a newer kit bundle"}
+		Message: "the FES software predates SoundFont staging; update the FES software"}
 }
 
 // SoundFont reports whether the kit holds a staged SoundFont (.sf2).

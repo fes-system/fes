@@ -46,8 +46,8 @@ func TestProgramBackendOwnedCyclesAndStaleStop(t *testing.T) {
 		if i > 0 {
 			calls := f.cpu.calls
 			stale, err := c.StopExpectedStamped(ctx, prior, hostclient.ClientStamp{})
-			if err == nil && stale.ErrorCode == "" {
-				t.Fatal("stale stop accepted")
+			if err != nil || stale.ErrorCode != "SESSION_CHANGED" {
+				t.Fatalf("stale stop did not request a refresh: %+v %v", stale, err)
 			}
 			if f.cpu.calls != calls {
 				t.Fatal("stale stop touched firmware")

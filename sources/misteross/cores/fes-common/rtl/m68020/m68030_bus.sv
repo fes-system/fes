@@ -47,6 +47,9 @@ module m68030_bus
     // Data cache control. The clears last one clock.
     input  logic        d_enable, d_freeze, d_burst, d_allocate, d_clear, d_clear_entry,
     input  logic [5:0]  d_entry,
+    // Access control registers, and whether they keep the cycle on the pins out of the caches.
+    input  ac_t         ac0, ac1,
+    output logic        ciout_n,
     // Prefetch: always one aligned long word, and the rest of its line if if_burst is set.
     input  logic        if_req, if_burst,
     input  logic [31:0] if_addr,
@@ -113,10 +116,18 @@ module m68030_bus
     assign look_hit = look && cw == 0 && !tail && d_enable && look_fc != 3'd7 && present &&
                       {1'b0, look_addr[1:0]} + look_left <= 3'd4;
 
+    // A PMOVE can change the registers while a prefetch is on the bus. Its cycle keeps what it began with.
+    logic inhibit_q;
+    wire inhibit = state != B_ADDR ? inhibit_q :
+                   (ac0.ci && ac_match(ac0, a[31:24], pin_fc, !is_we, is_lock)) ||
+                   (ac1.ci && ac_match(ac1, a[31:24], pin_fc, !is_we, is_lock));
+    always_ff @(posedge clk) if (clk_en_n) inhibit_q <= inhibit;
+    assign ciout_n = !(inhibit && state != B_IDLE);
+
     wire cached  = d_enable && !is_if && !is_we && pin_fc != 3'd7;       // a read that the cache takes part in
     wire hit     = cached && !is_lock && !filler && fmask == 0 && present;
-    wire want    = is_if ? asked : cached && !d_freeze && d_burst && !is_lock && !filler && fmask == 0 &&
-                   (!match || empty) && {1'b0, a[3:0]} + {2'd0, left} <= 5'd16;
+    wire want    = !inhibit && (is_if ? asked : cached && !d_freeze && d_burst && !is_lock && !filler && fmask == 0 &&
+                   (!match || empty) && {1'b0, a[3:0]} + {2'd0, left} <= 5'd16);
 
     // Bytes that this cycle moved, from the port's width and the address. -------------
     wire from_cache = state == B_ADDR;
@@ -158,7 +169,7 @@ module m68030_bus
     wire [2:0] left_n   = left - moved;
     wire       entry    = filler || left_n == 0 || {1'b0, a[1:0]} + moved == 3'd4;     // the operand is through with this entry
     wire [3:0] fmask_n  = fmask | lanes;
-    wire       filling  = cached && !from_cache && (!d_freeze || present) && !no_fill && !ciin_q && !fault;
+    wire       filling  = cached && !inhibit && !from_cache && (!d_freeze || present) && !no_fill && !ciin_q && !fault;
     wire       more     = filling && fmask_n != '1 && entry;
     wire       fill     = ends && !retry && filling && fmask_n == '1;
     wire       bad      = fault && !filler;               // nobody asked for the others
@@ -181,7 +192,7 @@ module m68030_bus
     assign now_part = acc;
     assign if_done  = finish && is_if;
     assign if_err   = fault;
-    assign if_inhibit = ciin_q;
+    assign if_inhibit = ciin_q || inhibit;
     assign if_filling = tail && is_if;
     assign if_fill  = tail_beat && is_if && !fault && !ciin_q;
     assign if_index = beat_ix;
@@ -228,7 +239,7 @@ module m68030_bus
                 put_data = second[1:0] == 2'd1 ? {w[7:0], 24'd0} : second[1:0] == 2'd2 ? {w[15:0], 16'd0} : {w[23:0], 8'd0};
             end
             if (!present) begin
-                put_new = whole && d_allocate && !d_freeze;
+                put_new = whole && d_allocate && !d_freeze && !inhibit;
                 if (!put_new) put = '0;
             end
         end else if (fill && !dropped) begin put = '1; put_new = 1'b1; put_data = fbuf_n; end

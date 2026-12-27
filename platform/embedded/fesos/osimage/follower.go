@@ -133,7 +133,7 @@ func (f *Follower) Plan(ctx context.Context) (Offer, error) {
 	entries := corecatalog.OSImagesFor(idx, Platform)
 	offer := Offer{State: StateNone, Source: src, RunningVersion: shortImage(running)}
 	if len(entries) == 0 {
-		offer.Reason = "no OS image published for this kit"
+		offer.Reason = "no OS image published for this FES"
 		return offer, nil
 	}
 	newest, err := f.Catalog.Descriptor(ctx, src, entries[0])
@@ -163,11 +163,11 @@ func (f *Follower) Plan(ctx context.Context) (Offer, error) {
 		}
 	}
 	if !offer.Automatic {
-		offer.Reason = "the kit does not run an older image of this channel"
+		offer.Reason = "your FES does not run an older image of this channel"
 	}
 	if image == failed {
 		offer.State, offer.Automatic = StateFailed, false
-		offer.Reason = "the kit tried this image and went back to the one it had; install it from Settings to retry"
+		offer.Reason = "your FES tried this image and went back to the one it had; install it from Settings to retry"
 		return offer, nil
 	}
 	offer.State = StateAvailable

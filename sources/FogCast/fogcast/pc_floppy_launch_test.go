@@ -115,7 +115,7 @@ func TestPc386FloppyEntryLaunch(t *testing.T) {
 		if !older && err != nil {
 			t.Fatal(err)
 		}
-		if older && (err == nil || !strings.Contains(err.Error(), "update the kit") || client.stopCalls == 0) {
+		if older && (err == nil || !strings.Contains(err.Error(), "update the FES software") || client.stopCalls == 0) {
 			t.Fatalf("older kit: err=%v stops=%d", err, client.stopCalls)
 		}
 	}

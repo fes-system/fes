@@ -28,6 +28,7 @@ type DesktopServices struct {
 	CopyFile   func(ctx context.Context, src, dst string) error
 	Rename     func(ctx context.Context, oldPath, newPath string) error
 	StatMounts func(ctx context.Context) []string
+	SMBMounted func() bool
 }
 
 // DesktopPackageEntry is one installed core package row shown by the Packages applet.

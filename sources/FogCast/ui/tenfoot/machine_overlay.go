@@ -1,0 +1,264 @@
+package tenfoot
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+// The same catalog record supplies the machine family, model and drive on
+// Linux and on FesOS cards with staged core records.
+func (a *App) overlayCoreLocked() corecatalog.CoreV2 {
+	p := a.session.CorePackage
+	if p != nil && a.coreInfo != nil && p.CoreID != "" {
+		if entry, ok, err := a.coreInfo.Get(p.CoreID); err == nil && ok {
+			return entry.Core
+		}
+	}
+	return corecatalog.CoreV2{}
+}
+
+// Active media interfaces select a built-in presentation even when the kit
+// has no catalog. A capture-only persona may have just a family.
+// Neither a family name nor artwork grants media or keyboard operations.
+func (a *App) machineArtLocked() string {
+	p := a.session.CorePackage
+	if p == nil || a.session.State != "active" {
+		return ""
+	}
+	for _, i := range p.ActiveInterfaces {
+		switch (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) {
+		case protocol.C64DiskInterface():
+			return "c64"
+		case protocol.SpectrumTapeInterface(), protocol.SpectrumDiskInterface():
+			return "spectrum"
+		}
+	}
+	family := a.overlayCoreLocked().FamilyID
+	if family == "" {
+		family = p.CoreID
+	}
+	switch key := canonicalOverrideSystemKey(family); key {
+	case "c64", "spectrum":
+		return key
+	}
+	return ""
+}
+
+func mediumArt(i protocol.RuntimeContract) string {
+	switch i {
+	case protocol.C64DiskInterface():
+		return "d64"
+	case protocol.SpectrumTapeInterface():
+		return "tape"
+	case protocol.SpectrumDiskInterface():
+		return "disk"
+	}
+	return ""
+}
+
+// Prefer live unit state, including explicit eject/loading, over filenames
+// and the native launcher's independent list of mounted slots.
+func mountedArt(s hostclient.SessionResult, machine string) string {
+	if machine == "" || s.CorePackage == nil {
+		return ""
+	}
+	var disk, tape bool
+	for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
+		if u.State != protocol.MediaUnitReady {
+			continue
+		}
+		switch mediumArt(u.Interface) {
+		case "d64":
+			return "d64"
+		case "tape":
+			tape = !protocol.AdmitSpectrumSnapshotName(s.MediaNameForUnit(u.Unit))
+		case "disk":
+			disk = true
+		}
+	}
+	if len(s.CorePackage.MediaUnits) == 0 {
+		for _, u := range s.MountedMedia {
+			if !u.Mounted {
+				continue
+			}
+			switch u.Format {
+			case "c64-d64":
+				if machine == "c64" && u.Unit == protocol.C64DiskUnit {
+					return "d64"
+				}
+			case "spectrum-tape", "spectrum-pzx":
+				tape = machine == "spectrum" && u.Unit == 0
+			case "spectrum-dsk":
+				disk = machine == "spectrum" && u.Unit == protocol.SpectrumDiskUnit
+			}
+		}
+	}
+	switch {
+	case tape && disk:
+		return "tape+disk"
+	case tape:
+		return "tape"
+	case disk:
+		return "disk"
+	}
+	return ""
+}
+
+func (a *App) surroundSnapshotLocked() SurroundSnapshot {
+	s := SurroundSnapshot{Active: a.surroundShownLocked()}
+	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
+		return s
+	}
+	s.Machine = a.machineArtLocked()
+	s.Medium = mountedArt(a.session, s.Machine)
+	if a.nativeSessionPicture != nil {
+		s.Picture = a.nativeSessionPicture()
+	}
+	return s
+}
+
+// SetGuestKeyTap connects the focused keyboard to a kit-local HID tap service.
+// A nil service offers the keyboard as a layout reference in the media picker.
+func (a *App) SetGuestKeyTap(tap func(context.Context, string, uint64, uint8, uint8) error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.guestKeyTap = tap
+}
+
+// GuestKeyboardAvailable lets a local controller reserve a menu gesture
+// only for a running machine with a playable keyboard.
+func (a *App) GuestKeyboardAvailable() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != ""
+}
+
+func (a *App) guestKeyboardMachineLocked() string {
+	p := a.session.CorePackage
+	if !a.hasKitDisplayLocked() || !hostclient.SessionDisplayCapable(p) ||
+		!protocol.ComputerABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) ||
+		sessionHasCoreInterface(a.session, protocol.KeyboardEventsInterface().ID, 1) {
+		return ""
+	}
+	for _, i := range p.ActiveInterfaces {
+		if (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) == protocol.KeyboardHIDInterface() {
+			return a.machineArtLocked()
+		}
+	}
+	return ""
+}
+
+func (a *App) openGuestKeyboardLocked() {
+	machine := a.guestKeyboardMachineLocked()
+	if machine == "" || !a.roomDuringPlay || !a.roomOverlayLocked() || a.tapePickerBusy {
+		return
+	}
+	a.guestKeyboard = newGuestKeyboard(machine)
+	a.guestKeyboard.Reference = a.guestKeyTap == nil
+	if p := a.overlayCoreLocked().Presentation; p != nil {
+		a.guestKeyboard.Model = strings.TrimSpace(p.Model)
+	}
+	if !a.tapePickerOpen && a.roomsIndex != nil && a.session.CorePackage.CoreID != "" {
+		room, ok := a.roomsIndex.Find(systemRoomID)
+		a.guestKeyboard.Setup = ok && room.Valid()
+	}
+	a.repeat.Clear()
+	a.hold.Clear()
+}
+
+func (a *App) closeGuestKeyboardLocked() {
+	if a.guestKeyCancel != nil {
+		a.guestKeyCancel()
+		a.guestKeyCancel = nil
+	}
+	a.guestKeyboard = GuestKeyboard{}
+}
+
+func (a *App) handleGuestKeyboardLocked(cmd Command) {
+	switch cmd {
+	case CmdStop:
+		a.startStopLocked()
+		return
+	case CmdBack, CmdHome, CmdLayoutCycle:
+		a.resumeRoomSessionLocked()
+		return
+	case CmdSortCycle:
+		if a.guestKeyboard.Busy {
+			return
+		}
+		if a.tapePickerOpen {
+			a.closeGuestKeyboardLocked()
+		} else if a.guestKeyboard.Setup && a.session.CorePackage != nil {
+			// A local machine without a live media picker keeps its existing setup room.
+			a.rememberPlayingSetupLocked(a.session.CorePackage.CoreID)
+			a.mediaControlsDirect = false
+			a.closeGuestKeyboardLocked()
+			if !a.openPlayingSetupLocked() {
+				a.mediaControlsDirect = true
+				a.openGuestKeyboardLocked()
+			}
+		}
+		return
+	}
+	k := &a.guestKeyboard
+	if k.Busy || k.Machine == "" || k.Machine != a.guestKeyboardMachineLocked() ||
+		!a.roomDuringPlay || !a.roomOverlayLocked() || a.sessionDisplayBusy || a.displayShuttingDown ||
+		a.retryStopLock || a.stopPhase == "stopping" {
+		return
+	}
+	usage, mods := k.command(cmd)
+	if usage == 0 && mods == 0 || k.Reference {
+		return
+	}
+	if a.guestKeyTap == nil || a.playHIDFailClosedLocked() || !samePlayHIDSession(a.sessionDisplayBinding, a.session) {
+		k.Status = "Keyboard unavailable"
+		return
+	}
+	a.tapGuestKeyLocked(usage, mods)
+}
+
+// A tap owns a place on the existing input queue so Stop and focus handoff
+// wait for its neutral report. Never hold App.mu during a hardware operation.
+func (a *App) tapGuestKeyLocked(usage, mods uint8) {
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	a.guestKeyCancel = cancel
+	a.guestKeyboard.Busy = true
+	prior, send := a.session, a.guestKeyTap
+	previous, done := a.playHIDTail, make(chan struct{})
+	a.guestKeyWait = done
+	a.playHIDTail = done
+	go func() {
+		defer close(done)
+		defer cancel()
+		if previous != nil {
+			<-previous
+		}
+		err := ctx.Err()
+		if err == nil {
+			err = send(ctx, prior.CorePackage.PackageID, prior.CorePackage.Generation, usage, mods)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.guestKeyWait != done {
+			return
+		}
+		a.guestKeyWait = nil
+		if !samePlayHIDSession(prior, a.session) || !a.guestKeyboard.Busy {
+			return
+		}
+		a.guestKeyCancel = nil
+		a.guestKeyboard.Busy = false
+		if err != nil {
+			a.guestKeyboard.Status = "Key not confirmed"
+		}
+	}()
+}

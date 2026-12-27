@@ -88,6 +88,8 @@ help:
 		"  sim-fes-zx81-expansion  Test vacant 1 KiB and validation-cart RAMTOP on the Z80-like edge" \
 		"  sim-fes-machine-model  Check a core refuses a model or memory size it does not have" \
 		"  sim-fes-zx81-variants  Probe family variants and verify the ZX80 tape load address" \
+		"  c64-openrom  Assemble FES Open C64 into build/c64-openrom/c64-firmware.bin (36864 bytes)" \
+		"  sim-fes-c64-openrom[-ntsc]  Boot the free C64 firmware and run BASIC and a D64 through the native 1541" \
 		"  zx81-openrom  Assemble the open ZX81 ROM: build/zx81-openrom/zx81-openrom.bin (8192 bytes)" \
 		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD, autostarted system-variable code" \
 		"  zx80-openrom  Assemble the open ZX80 ROM: build/zx80-openrom/zx80-openrom.bin (4096 bytes)" \
@@ -103,6 +105,7 @@ help:
 		"  sim-fes-6502  Check shared NMOS arithmetic and undocumented bus cycles" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
+		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
@@ -266,6 +269,11 @@ sim-fes-ramtest:
 sim-fes-m68000:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68000 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68000"
+
+.PHONY: sim-fes-arm
+sim-fes-arm:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/arm test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-arm"
 
 .PHONY: sim-fes-m68020
 sim-fes-m68020:
@@ -1504,6 +1512,16 @@ sim-fes-c64-color-ram:
 		"$(CURDIR)/cores/fes-c64/sim/color_ram_tb.cpp"
 	@build/sim/fes-c64-color-ram/Vc64_color_ram
 
+.PHONY: c64-openrom sim-fes-c64-openrom sim-fes-c64-openrom-ntsc
+c64-openrom:
+	@$(PYTHON) scripts/build_c64_openrom.py
+
+sim-fes-c64-openrom: sim-fes-c64-boot-build
+	@$(PYTHON) scripts/sim_c64_openrom.py
+
+sim-fes-c64-openrom-ntsc: sim-fes-c64-boot-ntsc-build
+	@$(PYTHON) scripts/sim_c64_openrom.py --ntsc
+
 C64_BOOT_SIM_NAME = $(patsubst sim-%-build,%,$@)
 C64_BOOT_TARGETS := sim-fes-c64-boot-build sim-fes-c64-boot-ntsc-build \
                     sim-fes-c64-boot-oracle-build sim-fes-c64-boot-oracle-ntsc-build
@@ -1801,7 +1819,7 @@ sim-fes-c64-frame:
 sim-fes-c64-cpu-group: sim-fes-6502 sim-fes-c64-rmw sim-fes-c64-sax sim-fes-c64-axs sim-fes-c64-axs-oracle sim-fes-c64-jsr sim-fes-c64-push sim-fes-c64-irq sim-fes-c64-nmi sim-fes-c64-ready sim-fes-c64-clock sim-fes-c64-cadence
 sim-fes-c64-video-a-group: sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-d021 sim-fes-c64-ba-timing sim-fes-c64-vic-timing sim-fes-c64-sprite-pal sim-fes-c64-open-graphics sim-fes-c64-graphics sim-fes-c64-border-position sim-fes-c64-scroll sim-fes-c64-graphics-modes
 sim-fes-c64-video-b-group: sim-fes-c64-ntsc-display sim-fes-c64-collision-cpu sim-fes-c64-collisions sim-fes-c64-sprite-video sim-fes-c64-border sim-fes-c64-readback sim-fes-c64-vic sim-fes-c64-sprite sim-fes-c64-video sim-fes-c64-fetch sim-fes-c64-frame
-sim-fes-c64-system-group: sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
+sim-fes-c64-system-group: sim-fes-c64-openrom sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
 sim-fes-c64: sim-fes-c64-cpu-group sim-fes-c64-video-a-group sim-fes-c64-video-b-group sim-fes-c64-system-group
 sim-fes-c64-machine: c64-diagnostic
 	$(require_local_sim)

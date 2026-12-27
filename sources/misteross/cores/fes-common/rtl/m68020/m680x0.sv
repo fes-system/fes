@@ -41,7 +41,7 @@ module m680x0
     input  logic [1:0]  dsack_n,        // {DSACK1, DSACK0}: 00 32 bits, 01 16 bits, 10 8 bits
     input  logic        berr_n, avec_n,
     input  logic        sterm_n, ciin_n, cback_n,       // 68030 only, as is CBREQ
-    output logic        cbreq_n,
+    output logic        cbreq_n, ciout_n,
     input  logic [2:0]  ipl_n,
     input  logic        br_n,
     output logic        bg_n,
@@ -57,7 +57,8 @@ module m680x0
         S_CK1, S_CK2, S_CAS1, S_C2A, S_C2B, S_C2C, S_C2D, S_C2W, S_TAS1, S_BF0, S_BF1, S_BF2, S_BF4,
         S_BF5, S_BF6, S_MVS, S_STOP, S_RSTI, S_BKPT,
         S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3, S_RTV, S_RTC, S_RTF, S_RTG, S_RTH,
-        S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT
+        S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT,
+        S_MMU
     } state_t;
 
     // The datapath's selects. -------------------------------------------------------
@@ -68,7 +69,7 @@ module m680x0
     typedef enum logic [1:0] {Z_K, Z_XV, Z_XI} zsel_t;                  // constant, index
     typedef enum logic [2:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT, AB_FA} absel_t;   // bus address
     typedef enum logic [3:0] {                          // write data
-        W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ
+        W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ, W_AC
     } wsel_t;
     typedef enum logic [2:0] {R_AGU, R_RES, R_M, R_M2, R_LO, R_HI, R_HILO, R_SR} rsel_t;    // register write
     typedef enum logic [1:0] {PW_M2, PW_LO, PW_HI} psel_t;              // second register write
@@ -128,12 +129,16 @@ module m680x0
     logic [31:0] ea, m, m2, ext, xi;    // address, operands, words after the opcode, scaled index
     logic [31:0] rqa, rqd;              // the bus cycle that waits
     logic [31:0] vbr, caar;
+    ac_t         ac [2];                // 68030: access control registers, and what PTEST found
+    logic        ac_hit;
+    logic        ac_we, ptest;
+    logic [2:0]  ptest_fc;
     logic [31:0] bfo;                   // bit field: offset, bytes
     logic [39:0] bf;
     logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data or part of a read
     localparam logic [3:0] VERSION = 4'h1;                      // of the long frame's inner state
     localparam dec_t IDLE = '{cls: C_NOP, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0,
-        bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, cea: 1'b0};
+        bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, early: 2'd0, cea: 1'b0, head: 1'b0};
 
     wire ce = clk_en_p;
 
@@ -197,7 +202,7 @@ module m680x0
             .if_req, .if_addr, .if_fc, .if_avail, .if_done, .if_err, .if_burst(if_line), .if_inhibit, .if_filling, .if_fill, .if_index, .if_data,
             .look(r.st == S_RDI && !r.lock && !joined), .look_addr(rqa), .look_left(r.rqn), .look_fc(r.rqfc), .look_hit,
             .d_enable(r.cacr[8] && cdis_n), .d_freeze(r.cacr[9]), .d_burst(r.cacr[12]), .d_allocate(r.cacr[13]), .d_clear(dclear), .d_clear_entry(dentry),
-            .d_entry(caar[7:2]),
+            .d_entry(caar[7:2]), .ac0(ac[0]), .ac1(ac[1]), .ciout_n,
             .a(addr), .pin_fc(fc), .siz, .as_n, .ds_n, .rw, .rmc_n, .d_out(data_out), .d_oe(data_oe), .bus_oe,
             .d_in(data_in), .dsack_n, .sterm_n, .cback_n, .ciin_n, .cbreq_n, .berr_n, .halt_n(halt_in_n), .br_n, .avec_n, .bg_n);
     end else begin : g_020
@@ -211,10 +216,21 @@ module m680x0
         assign if_data = rdata;
         assign {if_inhibit, if_filling, if_fill, if_index, look_hit} = '0;
         assign cbreq_n = 1'b1;
+        assign ciout_n = 1'b1;
     end endgenerate
 
-    dec_t dec;
-    m68020_decode decode (.ir(r.st == S_BKPT || r.st == S_RTC ? m[15:0] : q0), .d(dec));
+    dec_t        dec, dec_020;
+    wire  [15:0] dec_ir = r.st == S_BKPT || r.st == S_RTC ? m[15:0] : q0;
+    m68020_decode #(.M68030(M68030)) decode (.ir(dec_ir), .d(dec_020));
+    generate if (M68030) begin : g_030_clocks
+        logic [6:0] t;
+        logic [1:0] early;
+        logic       cea, head;
+        m68030_clocks clocks (.ir(dec_ir), .d(dec_020), .t, .early, .cea, .head);
+        always_comb begin dec = dec_020; dec.t = t; dec.early = early; dec.cea = cea; dec.head = head; end
+    end else begin : g_020_clocks
+        assign dec = dec_020;
+    end endgenerate
 
     // Registers. ----------------------------------------------------------------------
     // 0-7 D0-D7, 8-14 A0-A6, 15 USP, 16 ISP, 17 MSP.
@@ -286,6 +302,7 @@ module m680x0
                 if (r.st == S_BF0) px = {2'b00, ext[2:0]};
                 if (r.st == S_BF0) pa = {2'b00, ry};
             end
+            C_MMU: pb = {2'b00, ext[2:0]};
             C_MOVEC, C_MOVES: begin
                 pb = phys(ext[15:12]);
                 if (d.cls == C_MOVEC) pa = ext[2:0] == 3'd0 ? P_USP : ext[2:0] == 3'd3 ? P_MSP : P_ISP;
@@ -431,6 +448,13 @@ module m680x0
     wire [39:0] bf_put   = (bf & ~bf_put_m) | (({bf_new, 8'd0} >> bf_bo) & bf_put_m);
     wire [39:0] bf_get   = r.cnt[0] ? {bf[39:8], m[7:0]} : {m, 8'd0} << bf_pad;
 
+    // The 68030 starts on the address while it takes the immediate word before it. Absolute
+    // addresses and a second immediate need words themselves.
+    wire ea_now = M68030 && d.eam != E_NONE && !reg_op && (r.ir[5:3] != 3'd7 || r.ir[2:1] == 2'd1) && !(d.cls == C_MOVEM && (mm_pre || mm_post));
+
+    // This instruction ends one clock before its write, for a next one that can use the clock.
+    wire tail = M68030 && d.early == 2'd1;
+
     // The sequencer. --------------------------------------------------------------------------
     logic ex, stall, starved;
     logic [15:0] srv;                   // status register, or a small control register
@@ -521,9 +545,16 @@ module m680x0
             else rd(a, nb(d.size), n.eapc ? fc_prog : fc_data, S_EXEC);
         end
     endfunction
-    // Clocks of the address, from the tables for fetching and calculating one.
-    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jc);
-        dl = d.cls == C_JMP || d.cls == C_JSR ? jc : d.cea ? calc : fea;
+    // Clocks of the address, from the tables for fetching and calculating one, and for jumps. The
+    // 68030 has other tables for an instruction with an immediate word or long word before the address.
+    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jc,
+                                 input logic [8:0] fea3, input logic [8:0] calc3,
+                                 input logic [8:0] feaw, input logic [8:0] calcw, input logic [8:0] feal);
+        if (d.cls == C_JMP || d.cls == C_JSR) dl = jc;
+        else if (!M68030)        dl = d.cea ? calc : fea;
+        else if (d.pre == P_LONG) dl = feal;
+        else if (d.pre == P_WORD) dl = d.cea ? calcw : feaw;
+        else                     dl = d.cea ? calc3 : fea3;
     endfunction
     // The address of MOVE's destination, and its address register afterwards.
     function automatic absel_t mvd_sel();
@@ -549,50 +580,54 @@ module m680x0
         md_start = 1'b0; ex = 1'b0; stall = 1'b0; starved = 1'b0; srv = '0; load = 1'b0; dl = '0;
         xs = X_DB; ys = Y_0; zs = Z_K; k = '0; as = AB_AGU; ws = W_RES; es = EA_KEEP; mss = M_KEEP; m2s = M2_KEEP;
         xis = XI_KEEP; js = J_BR; xps = XP_KEEP; fas = FA_KEEP; fds = FD_KEEP;
+        {ac_we, ptest} = '0;
         {ext_we, ext_m, bf0, bfo_m, bfo_rq, bf2, bf4, vbr_we, caar_we, ipc_we, ipc_m} = '0;
 
         case (r.st)
         S_START, S_EA0:
             if (r.st == S_START && d.priv && !r.s) begin n.trace = 1'b0; exc(8'd8, 4'd0, XP_IPC); end
-            else if (r.st == S_START && d.pre != P_NONE) begin
-                if (qn >= {1'b0, d.pre}) begin
-                    ext_we = 1'b1; tk = d.pre; n.st = S_EA0;
-                    if (d.cls == C_ALU && d.asel == O_EXT && !(d.op inside {A_BTST, A_BCHG, A_BCLR, A_BSET, A_PACK, A_UNPK}))
-                        dl = d.pre == P_LONG ? 9'sd4 : 9'sd2;
-                end else starved = 1'b1;
+            else if (r.st == S_START && d.pre != P_NONE && qn < {1'b0, d.pre}) starved = 1'b1;
+            else if (r.st == S_START && d.pre != P_NONE && !ea_now) begin
+                ext_we = 1'b1; tk = d.pre; n.st = S_EA0;
+                if (d.cls == C_ALU && d.asel == O_EXT && !(d.op inside {A_BTST, A_BCHG, A_BCLR, A_BSET, A_PACK, A_UNPK}) && !(M68030 && !e_reg) ||
+                    M68030 && e_reg && d.cls inside {C_MUL, C_DIV, C_BF})
+                    dl = d.pre == P_LONG ? 9'sd4 : 9'sd2;
             end else if (d.eam == E_NONE || reg_op || (d.cls == C_MOVEM && (mm_pre || mm_post))) begin
                 ex = 1'b1;
-                if (d.cls == C_MOVEM) dl = 9'sd2;
-            end else
+                if (d.cls == C_MOVEM) dl = M68030 && mm_post ? 9'sd4 : 9'sd2;
+            end else begin
+                if (r.st == S_START) begin ext_we = d.pre != P_NONE; tk = d.pre; end
                 case (r.ir[5:3])
                     3'd2, 3'd3: begin
-                        cost(9'd4, 9'd2, 9'd2);
+                        cost(9'd4, 9'd2, 9'd2, 9'd3, 9'd2, r.ir[3] ? 9'd5 : 9'd3, r.ir[3] ? 9'd4 : 9'd2, r.ir[3] ? 9'd7 : 9'd4);
                         sum(X_DA, Y_0, inc(d.size, ry)); ea_final(AB_DA);
                         if (r.ir[3]) w_an(ry);
                     end
-                    3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4); n.st = S_EA1; end
+                    3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4, 9'd4, 9'd2, 9'd4, r.ir[3] ? 9'd4 : 9'd2, r.ir[3] ? 9'd6 : 9'd4); n.st = S_EA1; end
                     3'd6: n.st = S_EAX;
                     default:
                         case (ry)
                             3'd0:
                                 if (qn != 0) begin
-                                    cost(9'd4, 9'd2, 9'd2); tk = 2'd1; sum(X_0, Y_W, '0); ea_final(AB_AGU);
+                                    cost(9'd4, 9'd2, 9'd2, 9'd4, 9'd2, 9'd6, 9'd4, 9'd8); tk = 2'd1; sum(X_0, Y_W, '0); ea_final(AB_AGU);
                                 end else starved = 1'b1;
                             3'd1:
                                 if (qn >= 3'd2) begin
-                                    cost(9'd4, 9'd4, 9'd2); tk = 2'd2; sum(X_0, Y_L, '0); ea_final(AB_AGU);
+                                    cost(9'd4, 9'd4, 9'd2, 9'd4, 9'd4, 9'd6, 9'd6, 9'd8); tk = 2'd2; sum(X_0, Y_L, '0); ea_final(AB_AGU);
                                 end else starved = 1'b1;
-                            3'd2: begin cost(9'd5, 9'd2, 9'd4); n.eapc = 1'b1; n.st = S_EA1; end
+                            3'd2: begin cost(9'd5, 9'd2, 9'd4, 9'd4, 9'd2, 9'd4, 9'd4, 9'd6); n.eapc = 1'b1; n.st = S_EA1; end
                             3'd3: begin n.eapc = 1'b1; n.st = S_EAX; end
                             default:                              // immediate
                                 if (qn >= (d.size == SZ_L ? 3'd2 : 3'd1)) begin
-                                    cost(d.size == SZ_L ? 9'd4 : 9'd2, 9'd2, 9'd2);
+                                    dl = d.size == SZ_L ? 9'sd4 : 9'sd2;
+                                    if (M68030 && d.pre != P_NONE) dl = 9'sd6;           // MUL.L, DIV.L
                                     tk = d.size == SZ_L ? 2'd2 : 2'd1;
                                     mss = d.size == SZ_L ? M_IML : M_IMW;
                                     n.st = S_EXEC;
                                 end else starved = 1'b1;
                         endcase
                 endcase
+            end
         S_EA1:                                                    // -(An), (d16,An), (d16,PC)
             if (r.ir[5:3] == 3'd4) begin
                 sum(X_DA, Y_0, -inc(d.size, ry));
@@ -605,13 +640,18 @@ module m680x0
                 tk = 2'd1;
                 xs = r.eapc ? X_PC : X_DA;
                 if (!q0[8]) begin
-                    if (r.e2) dl = 9'sd2; else cost(9'd7, 9'd4, 9'd6);
+                    if (r.e2) dl = M68030 ? 9'sd0 : 9'sd2; else cost(9'd7, 9'd4, 9'd6, 9'd6, 9'd4, 9'd8, 9'd6, 9'd10);
                     ys = Y_B; zs = Z_XV; ea_final(AB_AGU);
                 end else begin
                     logic [8:0] c;
-                    if (q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd13 : q0[5:4] == 2'd2 && (q0[7] || q0[6]) ? 9'd9 : 9'd7;
+                    // Written for the 68020; the 68030 has the same steps with its own numbers.
+                    if (M68030 && q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd12 : q0[5:4] == 2'd2 && q0[7] ? 9'd8 : 9'd6;
+                    else if (M68030) c = (q0[5:4] == 2'd3 ? 9'd16 : q0[5:4] == 2'd2 && (q0[7] || !(q0[6] || q0[2])) ? 9'd12 : 9'd10) +
+                                         (r.e2 && q0[1:0] == 2'd3 ? 9'd4 : q0[1] ? 9'd2 : 9'd0);
+                    else if (q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd13 : q0[5:4] == 2'd2 && (q0[7] || q0[6]) ? 9'd9 : 9'd7;
                     else c = (q0[5:4] == 2'd3 ? 9'd18 : q0[5:4] == 2'd2 ? 9'd14 : 9'd12) + (q0[1] ? 9'd2 : 9'd0);
-                    if (r.e2) dl = c - 9'd3; else cost(c, c - 9'd1, c - 9'd1);
+                    if (r.e2) dl = !M68030 ? c - 9'd3 : q0[2:0] == 0 ? c - 9'd4 : c - 9'd6;      // MOVE has six
+                    else cost(c, c - 9'd1, M68030 ? c : c - 9'd1, c, c, c + 9'd2, c + 9'd2, c + 9'd4);
                     n.fx = q0; xis = q0[6] ? XI_0 : XI_XV; es = EA_AGU; n.st = S_EABD;
                     if (q0[7]) xs = X_0;
                 end
@@ -641,7 +681,7 @@ module m680x0
         end
         S_WRI: begin stall = r.budget <= 1; wr(AB_RQ, r.rqn, W_RQ, r.rqfc, r.ret); end
         S_RDW: begin
-            stall = bextra || d.cls == C_MOVEM;
+            stall = d.cls == C_MOVEM ? !M68030 : bextra;          // the 68030's MOVEM has clocks for them
             as = AB_EA;
             // MOVE from memory works out a simple destination during the read.
             if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok && !mvd_bad &&
@@ -715,24 +755,26 @@ module m680x0
             end
 
         S_MML: begin                                              // MOVEM to registers
-            stall = 1'b1;
+            stall = !M68030;                                      // it has four clocks for each register
             if (r.mmv) begin w_reg(r.mmr, R_M); rsx = 1'b1; rsz = d.size; end
             n.mmv = 1'b0;
             sum(X_EA, Y_0, inc(d.size, 3'd0));
             if (r.mask == 0) n.st = S_MME;
             else begin
                 rd(AB_EA, nb(d.size), fc_ea, S_MML);
+                if (M68030) dl = 9'sd4;
                 n.mmv = 1'b1; n.mmr = mm_reg; n.mask = r.mask & (r.mask - 16'd1); es = EA_AGU;
             end
         end
         S_MMS: begin                                              // MOVEM to memory
-            stall = r.budget <= 1;
+            stall = M68030 ? 1'b0 : r.budget <= 1;
             sum(X_EA, Y_0, mm_pre ? -inc(d.size, 3'd0) : inc(d.size, 3'd0));
-            if (!stall) ;                                         // the first write waits for its clock
+            if (!M68030 && !stall) ;                              // the first write waits for its clock
             else if (r.mask == 0) n.st = S_MME;
             else begin                                            // xi: the address register less one operand
                 wr(mm_pre ? AB_AGU : AB_EA, nb(d.size), mm_pre && mm_reg == {1'b1, ry} ? W_XI : W_DB, fc_data, S_MMS);
                 es = EA_AGU; n.mask = r.mask & (r.mask - 16'd1);
+                if (M68030) dl = 9'sd2;
             end
         end
         S_MME: begin xs = X_EA; if (mm_pre || mm_post) w_reg({1'b1, ry}, R_AGU); n.st = S_FIN; end
@@ -775,7 +817,7 @@ module m680x0
         S_CAS1: begin
             n.ccr = {r.ccr[4], nccr[3:0]};
             if (nccr[2]) wr(AB_EA, nb(d.size), W_DX, fc_data, S_FIN);
-            else begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; end
+            else begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; if (M68030) dl = -9'sd2; end
         end
         // CAS2: m2 and m are the two operands. Both compares must hold.
         S_C2A: begin m2s = M2_M; rd(AB_DX, nb(d.size), fc_data, S_C2C); end
@@ -805,8 +847,9 @@ module m680x0
             if (bf_5)                                             // a fifth byte takes longer
                 case (bf_op)
                     3'd0:       dl = 9'sd4;
-                    3'd1, 3'd3: dl = 9'sd5;
+                    3'd1, 3'd3: dl = M68030 ? 9'sd6 : 9'sd5;
                     3'd7:       dl = 9'sd6;
+                    3'd5:       dl = M68030 ? 9'sd6 : 9'sd8;
                     default:    dl = 9'sd8;
                 endcase
         end
@@ -834,6 +877,8 @@ module m680x0
         S_BF6: begin sum(X_EA, Y_0, 11'sd4); wr(AB_AGU, 3'd1, W_BF, fc_data, S_FIN); end
 
         S_MVS: begin w_part(ext[15:12], R_M, d.size, 1'b0); rsx = ext[15]; n.st = S_FIN; end
+
+        S_MMU: begin ac_we = 1'b1; n.st = S_FIN; end
 
         S_STOP: if (r.trace || int_due) n.st = S_FIN;
         S_RSTI: begin n.cnt = r.cnt - 10'd1; if (r.cnt == 0) n.st = S_FIN; end
@@ -954,7 +999,7 @@ module m680x0
             n.pw = 1'b0;
             if (wr_fault) begin
                 late_write(XP_PC);
-            end else if (r.budget <= 1) begin
+            end else if (r.budget <= (tail && !dec.head ? 9'sd0 : 9'sd1)) begin
                 n.g0 = 1'b0; n.late = 1'b0;
                 if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, XP_PC); end
                 else if (int_due) begin
@@ -976,6 +1021,9 @@ module m680x0
             case (d.cls)
             C_ALU: begin
                 n.ccr = nccr;
+                // Shifts by more than the size of the operand.
+                if (M68030 && d.asel == O_COUNT && r.ir[5] && d.op inside {A_LSL, A_LSR, A_ASR} && db[5:0] > {nb(d.size), 3'b000})
+                    dl = d.op == A_ASR ? 9'sd4 : 9'sd2;
                 case (d.dst)
                     D_X:  w_part({1'b0, rx}, R_RES, res_size, 1'b0);
                     D_XA: w_reg({1'b1, rx}, R_RES);
@@ -1061,12 +1109,13 @@ module m680x0
                 n.ccr[2:0] = 3'b000;
                 if (neg || (nccr[3] == nccr[1] && !nccr[2])) begin n.ccr[3] = neg; exc(8'd6, 4'd2, XP_PC); end
             end
-            C_CHK2: rd(AB_EA, nb(d.size), fc_ea, S_CK1);
+            C_CHK2: begin rd(AB_EA, nb(d.size), fc_ea, S_CK1); if (M68030 && ext[11]) dl = -9'sd2; end
             C_CAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, nb(d.size), fc_data, S_CAS1); end
             C_CAS2: begin n.lock = 1'b1; block = 1'b1; rd(AB_DX, nb(d.size), fc_data, S_C2A); end
             C_TAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, 3'd1, fc_data, S_TAS1); end
             C_BF: n.st = S_BF0;
             C_MOVEC: begin
+                if (M68030 && r.ir[0] && !ext[11]) dl = 9'sd6;
                 case (ext[11:0])
                     12'h000, 12'h001, 12'h002: begin
                         srv = ext[1] ? {2'b00, r.cacr} : {13'd0, ext[0] ? r.dfc : r.sfc};
@@ -1089,8 +1138,16 @@ module m680x0
                 endcase
             end
             C_MOVES:
-                if (ext[11]) wr(AB_EA, nb(d.size), W_DB, r.dfc, S_FIN);
+                if (ext[11]) begin wr(AB_EA, nb(d.size), W_DB, r.dfc, S_FIN); if (M68030) dl = -9'sd2; end
                 else rd(AB_EA, nb(d.size), r.sfc, S_MVS);
+            C_MMU:
+                if (ext[15:13] == 3'b001 && (d.eam != E_NONE || ext[12:10] == 3'd1 || ext[12:10] == 3'd4)) ;   // PFLUSH, PLOAD: nothing to do
+                else if (d.eam == E_NONE) begin n.trace = 1'b0; exc(8'd11, 4'd0, XP_IPC); end
+                else if (ext[15:13] == 3'b100) ptest = 1'b1;
+                else if (ext[15:11] == 5'b00001 || ext[15:10] == 6'b011000) begin                              // an ACx, or the status
+                    if (ext[9]) wr(AB_EA, ext[14] ? 3'd2 : 3'd4, W_AC, fc_data, S_FIN);
+                    else rd(AB_EA, ext[14] ? 3'd2 : 3'd4, fc_data, S_MMU);
+                end else begin n.trace = 1'b0; exc(8'd11, 4'd0, XP_IPC); end
             C_TOSR: begin
                 srv = r.ir[15:12] != 4'h0 ? op_e[15:0] : r.ir[11:9] == 3'd0 ? sr | ext[15:0] :
                       r.ir[11:9] == 3'd1 ? sr & ext[15:0] : sr ^ ext[15:0];
@@ -1130,7 +1187,7 @@ module m680x0
         n.budget = load ? {2'b00, dec.t} : stall ? r.budget + dl : left;
 
         // The bus cycle. The write that ends an instruction starts when its clocks are used up.
-        breq = go && !flt && !(bwe && go_ret == S_FIN && left > 0);
+        breq = go && !flt && !(bwe && go_ret == S_FIN && left > $signed({7'd0, d.early}));
         flush = jmp && !flt;
         if (go) begin
             n.rqn = bn; n.rqfc = bfc; n.ret = go_ret;
@@ -1223,6 +1280,7 @@ module m680x0
             W_AGU:   bdata = agu;
             W_SR:    bdata = {16'd0, srv};
             W_FR:    bdata = frame;
+            W_AC:    bdata = ext[14] ? {25'd0, ac_hit, 6'd0} : ac[ext[10]];
             W_BF:    bdata = r.st == S_BF6 ? {24'd0, bf[7:0]} : bf[39:8] >> bf_pad;
             W_RQ:    bdata = rqd;
             default: bdata = res;
@@ -1334,6 +1392,16 @@ module m680x0
             r.e2_done <= '0; r.lock <= '0; r.t1 <= '0; r.t0 <= '0; r.ms <= '0; r.mmv <= '0; r.pw <= '0;
             r.intr <= '0; r.trace <= '0; r.trace_flow <= '0; r.flow <= '0; r.rqn <= '0; r.rqfc <= '0;
         end else if (ce) r <= n;
+
+    // Access control registers. The bits without a function read as zero.
+    assign ptest_fc = ext[4] ? ext[2:0] : ext[3] ? db[2:0] : ext[0] ? r.dfc : r.sfc;
+    always_ff @(posedge clk)
+        if (cpu_rst || !M68030) begin ac[0] <= '0; ac[1] <= '0; ac_hit <= 1'b0; end
+        else if (ce) begin
+            if (ac_we && ext[14]) ac_hit <= m[6];
+            if (ac_we && !ext[14]) ac[ext[10]] <= m & 32'hFFFF8777;
+            if (ptest) ac_hit <= ac_match(ac[0], ea[31:24], ptest_fc, ext[9], 1'b0) || ac_match(ac[1], ea[31:24], ptest_fc, ext[9], 1'b0);
+        end
 
     assign reset_out = r.st == S_RSTI;
     assign halt_out  = r.st == S_HALT;

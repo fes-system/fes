@@ -112,7 +112,7 @@ local function build_rows(snap)
       if c.firmware and c.firmware[1] then fw = c.firmware[1]; break end
     end
     if row.installed then
-      row.detail = "Already on this kit"
+      row.detail = "Already on this FES"
     elseif row.needs_rom then
       row.detail = "Needs your ROM files"
     elseif fw then
@@ -197,7 +197,7 @@ local function fetch(refresh)
       ROWS = build_rows(snap)
       phase = "pick"
       if #ROWS == 0 then
-        local why = "The catalog lists no systems for this kit."
+        local why = "The catalog lists no systems for this FES."
         for _, s in ipairs(snap.sources or {}) do
           if s.error and s.error ~= "" then why = "Can't reach the catalog: " .. s.error end
         end
@@ -419,13 +419,13 @@ local function legend()
 end
 
 local function intro()
-  if phase == "loading" then return "Asking the catalog what this kit can run…" end
+  if phase == "loading" then return "Asking the catalog what this FES can run…" end
   if phase == "error" then return load_err end
   if phase == "installing" then return "Installing. You can carry on; the downloads finish in the background." end
   if phase == "done" and failed_note ~= "" then return "Some downloads failed. " .. failed_note end
   if phase == "done" then return "Done. Add or remove any of it later in Settings > Updates > Get More." end
   local _, _, bytes = ticked_totals()
-  return "This kit starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
+  return "Your FES starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
 end
 
 local function draw_screen()

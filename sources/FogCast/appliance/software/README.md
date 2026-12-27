@@ -43,8 +43,8 @@ permissions change after it was opened.
 
 Opening the store takes the process-shared lock and removes recognizable
 incomplete staging directories (`incoming/bundle-` plus a decimal suffix) left
-by an interrupted install, then syncs `incoming`. Published releases are not
-removed. Installation verifies all bytes, syncs files and directories, then
+by an interrupted install or removal, then syncs `incoming`. Published releases
+are not removed. Installation verifies all bytes, syncs files and directories, then
 publishes atomically under that same lock. Repeated identical installation
 is idempotent. Inventory authenticates canonical manifests and their release IDs,
 without reading payloads. It describes installed releases, not payload readiness.
@@ -53,5 +53,10 @@ identities before use. Installation
 alone never selects a release, restarts services or modifies user data.
 
 Activation and its durable journal are implemented separately by the base-image
-supervisor. This package deliberately provides no automatic selection and does
-not delete published releases.
+supervisor. This package deliberately provides no automatic selection.
+
+`Installed` lists release IDs by install time, newest first. Each install stamps
+its directory later than every other one, because a kit has no battery-backed
+clock. `Remove` deletes one release and does not check whether anything needs
+it; the supervisor's
+[retention](../../../../docs/kit-software-releases.md#old-releases) decides that.

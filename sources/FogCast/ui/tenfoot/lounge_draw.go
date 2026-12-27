@@ -39,7 +39,7 @@ const (
 const playsOnThisTV = "Plays on this TV"
 
 // pendingCoreCopy is a remembered core shown before the kit lists its cores.
-const pendingCoreCopy = "Play now and it starts once this kit has checked it."
+const pendingCoreCopy = "Play now and it starts once your FES has checked it."
 
 // waitAckCopy answers a Confirm received while Checking.
 func waitAckCopy(snap Snapshot) string {
@@ -69,7 +69,7 @@ func coreBlockedCopy(d rooms.Destination) (headline, explain string) {
 	case d.LeaseHeld || d.Status == rooms.InUseStatus:
 		return rooms.InUseStatus, rooms.InUseDetail
 	case d.CoreBlock == machineStatusUnknown:
-		return machineStatusUnknown, "Wait for the kit to answer before starting anything."
+		return machineStatusUnknown, "Wait for your FES to answer before starting anything."
 	}
 	switch d.CoreNeeds {
 	case "parts":

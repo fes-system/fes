@@ -74,12 +74,13 @@ window, so one piece of art can fit cores with different picture sizes.
 
 ## TV surround
 
-On a kit, tenfoot draws a TV surround while a running machine has input:
-
-- an opaque cabinet with a rounded bezel;
-- the game title and system on the left, and the hardware-room hint on the right;
-- a clear window over the shell's picture rectangle, whose edges are shaded
-  like a tube.
+On a kit, Tenfoot draws a TV surround while the running machine has input.
+The C64 gets a beige case with vents and a power lamp. The Spectrum has a
+charcoal case with a striped corner. Both leave the entire reported picture
+clear, including the machine's own border. The side panels disappear in
+narrow margins. A mounted disk or cassette appears in the right margin
+when the session reports it. The icon indicates insertion only.
+Other machines use the rounded cabinet with title, system and controls hint.
 
 It opens the plane with machine focus when a plane-capable session becomes
 active. It draws a fully clear frame until the runtime reports the picture
@@ -106,7 +107,16 @@ pixels only, and the room opens and closes the plane as before. The **TV
 surround · kit HDMI** setting (`surround` in `tenfoot.json`, on by default)
 turns it off. Settings does not open while a machine runs, so the setting is
 changed on the launcher between sessions and applies from the next launch.
-Per-system and theme art are later work.
+The same setting controls the case art behind the in-game controls.
+
+On C64 and Spectrum sessions with a live media picker and HID keyboard,
+press X in the picker to see the machine's keyboard. X returns to the
+same drive and folder. On DE25 FesOS with local multi-input, press F12
+or hold Select for one second to open the controls. When live swaps are unavailable,
+the keyboard opens first. Move with the D-pad and press A to tap a key.
+LB and RB select Shift and Commodore on the C64 or Caps Shift and Symbol
+Shift on the Spectrum. Press B from the keyboard to resume play.
+Without that local input service the keyboard is marked **Layout only**.
 
 A disabled, faulted or not-yet-visible plane returns machine pixels
 unchanged. A display failure never stops, resets or reprograms the machine.

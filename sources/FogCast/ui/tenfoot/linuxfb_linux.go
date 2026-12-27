@@ -209,7 +209,7 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			app.Tick(scheduled)
 			ticked := time.Now()
 			snap := app.Snapshot()
-			if display, ok := dev.(*gfx.MenuDisplay); ok && snap.Surround.Active {
+			if display, ok := dev.(*gfx.MenuDisplay); ok && (snap.Surround.Active || snap.Surround.Machine != "") {
 				snap.Surround.Picture = display.SessionPicture()
 			}
 			snapped := time.Now()

@@ -35,18 +35,7 @@ func ExpandPartitionByLabel(dev block.Device, label string) (*Volume, ext4part.P
 	}
 
 	if plan.Action == ext4part.ActionCreate {
-		slice := ext4part.SliceDevice(dev, plan.StartLBA, plan.TargetSectors)
-		if err := ext4part.FormatExt4(slice, ext4part.FormatOptions{Label: label}); err != nil {
-			return nil, plan, fmt.Errorf("ext4: format new partition: %w", err)
-		}
-		if err := ext4part.ApplyMBRPlan(dev, plan); err != nil {
-			return nil, plan, err
-		}
-		vol, err := MountPartitionByLabel(dev, label, Options{Writable: true})
-		if err != nil {
-			return nil, plan, err
-		}
-		return vol, plan, nil
+		return createPartition(dev, plan, label)
 	}
 
 	// Validate the existing filesystem read-write before mutating the MBR.
@@ -75,6 +64,46 @@ func ExpandPartitionByLabel(dev block.Device, label string) (*Volume, ext4part.P
 	vol.dev = pdev
 	err = vol.expandVolumeLocked(newBlocks)
 	vol.mu.Unlock()
+	if err != nil {
+		return nil, plan, err
+	}
+	return vol, plan, nil
+}
+
+// CreatePartitionByLabel creates and formats a missing MBR data partition to
+// fill the remaining capacity of dev and mounts it writable. Unlike
+// ExpandPartitionByLabel, it never resizes an existing partition, matching
+// Linux first-boot provisioning.
+func CreatePartitionByLabel(dev block.Device, label string) (*Volume, ext4part.Plan, error) {
+	if dev == nil {
+		return nil, ext4part.Plan{}, errors.New("ext4: block device required")
+	}
+	if label == "" {
+		label = ext4part.DefaultLabel
+	}
+	plan, err := ext4part.PlanDataPartition(dev, label)
+	if err != nil {
+		return nil, ext4part.Plan{}, err
+	}
+	switch plan.Action {
+	case ext4part.ActionCreate:
+		return createPartition(dev, plan, label)
+	case ext4part.ActionNone:
+		return nil, plan, fmt.Errorf("%w: %s", ErrNothingToExpand, plan.Reason)
+	default:
+		return nil, plan, fmt.Errorf("%w: data partition already exists", ErrNothingToExpand)
+	}
+}
+
+func createPartition(dev block.Device, plan ext4part.Plan, label string) (*Volume, ext4part.Plan, error) {
+	slice := ext4part.SliceDevice(dev, plan.StartLBA, plan.TargetSectors)
+	if err := ext4part.FormatExt4(slice, ext4part.FormatOptions{Label: label}); err != nil {
+		return nil, plan, fmt.Errorf("ext4: format new partition: %w", err)
+	}
+	if err := ext4part.ApplyMBRPlan(dev, plan); err != nil {
+		return nil, plan, err
+	}
+	vol, err := MountPartitionByLabel(dev, label, Options{Writable: true})
 	if err != nil {
 		return nil, plan, err
 	}

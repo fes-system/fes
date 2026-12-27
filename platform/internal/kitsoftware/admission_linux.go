@@ -345,3 +345,9 @@ func (a *UnixAdmission) Status(ctx context.Context) (AdmissionStatus, error) {
 	err := a.call(ctx, "/status", nil, &s)
 	return s, err
 }
+
+// Idle reports that no core session is running or changing.
+func (a *UnixAdmission) Idle(ctx context.Context) bool {
+	status, err := a.Status(ctx)
+	return err == nil && status.RawIdleReady
+}

@@ -21,8 +21,12 @@ const (
 	maxVideoBytes      = 128 << 20
 	defaultHTTPTimeout = 15 * time.Second
 	launchHTTPTimeout  = 60 * time.Second
-	stopHTTPTimeout    = 60 * time.Second
-	videoHTTPTimeout   = 120 * time.Second
+	// diskLaunchTimeout lets the first launch of a core entry with a large
+	// hard disk copy the image to the kit: 10 GB take about 8 minutes at an SD
+	// card's 22 MB/s. The host stops a stuck copy on its own budget.
+	diskLaunchTimeout = 2 * time.Hour
+	stopHTTPTimeout   = 60 * time.Second
+	videoHTTPTimeout  = 120 * time.Second
 	// libraryOperationTimeout bounds a library change, which can take far
 	// longer than an ordinary request: a new ST shelf disk took 27 s on
 	// Kit B's own host.

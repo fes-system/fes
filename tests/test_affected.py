@@ -746,6 +746,10 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_menu.py': {'menu'},
             'scripts/sim_fes_zx81_session.py': {'zx81'},
             'scripts/sim_fes_display_plane.py': {'zx81'},
+            'scripts/build_c64_openrom.py': {'c64'},
+            'scripts/sim_c64_openrom.py': {'c64'},
+            'firmware/c64/keyboard.asm': {'c64'},
+            'firmware/c64/characters.py': {'c64'},
             'scripts/build_zx81_openrom.py': {'zx81'},
             'scripts/z80asm.py': {'zx81'},
             'cores/fes-zx81/openrom/core.asm': {'zx81'},
@@ -823,6 +827,8 @@ class AffectedTests(unittest.TestCase):
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
             'cores/fes-common/rtl/m68000/m68000.sv': {'m68000', 'atari-st'},
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
+            'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
+            'cores/fes-common/sim/arm/Makefile': {'arm'},
             'cores/fes-common/rtl/m68020/m68020.sv': {'m68020'},
             'cores/fes-common/sim/m68020/images.tar.xz': {'m68020'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
@@ -1494,6 +1500,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
+                   'arm': ['cores/fes-common/sim/arm/Makefile'],
                    'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():

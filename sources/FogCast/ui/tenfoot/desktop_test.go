@@ -1898,3 +1898,277 @@ func TestWorkbenchHardwareAudioTabAndTests(t *testing.T) {
 		waitFor(t, app, wb.cmd, func(Snapshot) bool { return hasExec(wb.cmd) })
 	}
 }
+
+func TestWorkbenchSMBMountUIAndCopyDest(t *testing.T) {
+	var execMu sync.Mutex
+	var execs []string
+	mounted := false
+	dfs := newFakeDesktopFS()
+	dfs.dirs["/smb0"] = true
+	dfs.files["/smb0/manic.tzx"] = make([]byte, 512)
+	var copiedSrc, copiedDst string
+	svc := dfs.services()
+	svc.StatMounts = func(context.Context) []string {
+		execMu.Lock()
+		isMounted := mounted
+		execMu.Unlock()
+		if isMounted {
+			return []string{"/ (fat32)", "/smb0 (smb)"}
+		}
+		return []string{"/ (fat32)"}
+	}
+	svc.CopyFile = func(_ context.Context, src, dst string) error {
+		execMu.Lock()
+		copiedSrc, copiedDst = src, dst
+		execMu.Unlock()
+		return nil
+	}
+	svc.Exec = func(_ context.Context, cmd string) (string, int) {
+		execMu.Lock()
+		execs = append(execs, cmd)
+		defer execMu.Unlock()
+		switch {
+		case cmd == "smb status":
+			if mounted {
+				return "Mounted:     true\nPath:        /smb0\nShare:       //nas/roms\n", 0
+			}
+			return "Mounted:     false\nSaved:       (none)\n", 0
+		case strings.HasPrefix(cmd, "smb mount"):
+			mounted = true
+			return "mounted //nas/roms at /smb0 (rw)\n", 0
+		case cmd == "smb unmount":
+			mounted = false
+			return "unmounted /smb0\n", 0
+		case strings.HasPrefix(cmd, "smb save"):
+			return "saved //nas/roms to FES/SMB.JSON\n", 0
+		case cmd == "smb clear":
+			return "cleared FES/SMB.JSON\n", 0
+		default:
+			return "", 0
+		}
+	}
+	hasExec := func(sub string) bool {
+		execMu.Lock()
+		defer execMu.Unlock()
+		for _, c := range execs {
+			if c == sub {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	var hasSMBIcon bool
+	for _, ic := range app.console.desktop.icons {
+		if ic.ID == "smb0" && ic.Label == "SMB0:" {
+			hasSMBIcon = true
+		}
+	}
+	if !hasSMBIcon {
+		app.mu.Unlock()
+		t.Fatal("expected SMB0: desktop icon")
+	}
+	// Opening unmounted SMB0: redirects to Prefs -> SMB/NAS tab.
+	app.runMenuActionLocked("win-files-smb0", now)
+	app.mu.Unlock()
+	waitFor(t, app, "prefs smb tab opened", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winPrefs && w.Tab == "smb" {
+				for _, ln := range w.Output {
+					if strings.Contains(ln, "Mounted:     false") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// Check prefs-smb toolbar + action buttons.
+	app.mu.Lock()
+	var pw *desktopWindow
+	for _, w := range app.console.desktop.windows {
+		if w.Kind == winPrefs {
+			pw = w
+		}
+	}
+	if pw == nil {
+		app.mu.Unlock()
+		t.Fatal("expected Prefs window")
+	}
+	btns := prefsActionButtons(pw, true)
+	wantIDs := []string{"pa-smb-mount", "pa-smb-mount-saved", "pa-smb-unmount", "pa-smb-open", "pa-smb-save", "pa-smb-clear"}
+	for _, id := range wantIDs {
+		found := false
+		for _, b := range btns {
+			if b.ID == id {
+				found = true
+			}
+		}
+		if !found {
+			app.mu.Unlock()
+			t.Fatalf("missing button %q in %+v", id, btns)
+		}
+	}
+	// Mount saved -> opens /smb0 cleanly.
+	app.runWindowButtonLocked(pw, "pa-smb-mount-saved", now)
+	app.mu.Unlock()
+	waitFor(t, app, "smb mount executed", func(Snapshot) bool { return hasExec("smb mount") })
+
+	app.mu.Lock()
+	app.runMenuActionLocked("win-files-smb0", now)
+	app.mu.Unlock()
+	waitFor(t, app, "smb0 files loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winFiles && w.Path == "/smb0" && len(w.Entries) == 1 {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Verify fm-copy on /smb0/manic.tzx prefills scanned FESDATA3 game path.
+	app.mu.Lock()
+	var fw *desktopWindow
+	for _, w := range app.console.desktop.windows {
+		if w.Kind == winFiles && w.Path == "/smb0" {
+			fw = w
+		}
+	}
+	fw.Selected = 0
+	app.runWindowButtonLocked(fw, "fm-copy", now)
+	cp := app.console.desktop.prompt
+	if cp == nil || cp.Kind != "copy" || cp.Value != "/fesdata3/games/spectrum/manic.tzx" {
+		app.mu.Unlock()
+		t.Fatalf("expected /smb0 copy prefill to /fesdata3/games/spectrum/manic.tzx, got %+v", cp)
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "smb0 copy completed", func(Snapshot) bool {
+		execMu.Lock()
+		defer execMu.Unlock()
+		return copiedSrc == "/smb0/manic.tzx" && copiedDst == "/fesdata3/games/spectrum/manic.tzx"
+	})
+}
+
+func TestWorkbenchFolderCopyAndSystemStorageActions(t *testing.T) {
+	var mu sync.Mutex
+	var execs []string
+	var copiedSrc, copiedDst string
+	dfs := newFakeDesktopFS()
+	dfs.dirs["/smb0"] = true
+	dfs.dirs["/smb0/spectrum"] = true
+	dfs.files["/smb0/spectrum/manic.tzx"] = []byte("tzx")
+	svc := dfs.services()
+	svc.CopyFile = func(_ context.Context, src, dst string) error {
+		mu.Lock()
+		copiedSrc, copiedDst = src, dst
+		mu.Unlock()
+		return nil
+	}
+	svc.Exec = func(_ context.Context, cmd string) (string, int) {
+		mu.Lock()
+		execs = append(execs, cmd)
+		mu.Unlock()
+		switch cmd {
+		case "df":
+			return "/fesdata3 ext4 32G 2G 30G\n", 0
+		case "storage status":
+			return "FESDATA3:    available\nAction:      expand\nCanExpand:   true\nTemp files:  2 object(s), 1.0 MiB\n", 0
+		case "storage expand":
+			return "expanded FESDATA3 (action=expand)\n", 0
+		case "storage cleanup":
+			return "removed 2 unused staged file(s) (1.0 MiB)\n", 0
+		default:
+			return "", 0
+		}
+	}
+	hasExec := func(want string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	now := time.Now()
+
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	fw := app.openDesktopWindowLocked(winFiles, "/smb0")
+	app.mu.Unlock()
+	waitFor(t, app, "smb0 folder listed", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == fw.ID && len(w.Entries) == 1 && w.Entries[0].Name == "spectrum" && w.Entries[0].IsDir {
+				return true
+			}
+		}
+		return false
+	})
+
+	app.mu.Lock()
+	fw.Selected = 0
+	app.runWindowButtonLocked(fw, "fm-copy", now)
+	cp := app.console.desktop.prompt
+	if cp == nil || cp.Kind != "copy" || cp.Value != "/fesdata3/games/spectrum" {
+		app.mu.Unlock()
+		t.Fatalf("expected folder copy prefill /fesdata3/games/spectrum, got %+v", cp)
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "folder copy finished", func(Snapshot) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return copiedSrc == "/smb0/spectrum" && copiedDst == "/fesdata3/games/spectrum"
+	})
+	waitFor(t, app, "packages refresh triggered", func(Snapshot) bool { return hasExec("packages refresh") })
+
+	// System -> Storage exposes Expand & Cleanup when writable and runs confirmed commands.
+	app.mu.Lock()
+	sys := app.openDesktopWindowLocked(winSystem, "")
+	app.loadSystemTabLocked(sys.ID, "storage")
+	btns := winToolbarButtons(sys, true)
+	app.mu.Unlock()
+	waitFor(t, app, "storage status loaded", func(Snapshot) bool { return hasExec("storage status") })
+	for _, wantID := range []string{"sys-expand", "sys-cleanup"} {
+		found := false
+		for _, b := range btns {
+			if b.ID == wantID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing storage toolbar button %q in %+v", wantID, btns)
+		}
+	}
+
+	for _, tc := range []struct {
+		btn string
+		cmd string
+	}{
+		{"sys-expand", "storage expand"},
+		{"sys-cleanup", "storage cleanup"},
+	} {
+		app.mu.Lock()
+		app.runWindowButtonLocked(sys, tc.btn, now)
+		if app.console.desktop.prompt == nil || app.console.desktop.prompt.Kind != "confirm" {
+			app.mu.Unlock()
+			t.Fatalf("expected confirm prompt for %s, got %+v", tc.btn, app.console.desktop.prompt)
+		}
+		app.runPromptConfirmLocked(now)
+		app.mu.Unlock()
+		waitFor(t, app, tc.cmd+" executed", func(Snapshot) bool { return hasExec(tc.cmd) })
+	}
+}

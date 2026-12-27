@@ -380,6 +380,327 @@ func TestSwapAndEjectMediaWithScopedMACCoexistence(t *testing.T) {
 	}
 }
 
+type liveBatchedScopedCPU struct {
+	*standardScopedCPU
+	port       *standardMockPort
+	liveWrites int
+}
+
+func (c *liveBatchedScopedCPU) WithSpectrumROMBatch(base uint64, send func(computer.IO) error) error {
+	return send(c.port)
+}
+
+func (c *liveBatchedScopedCPU) WithHeldMediaBatch(base uint64, send func(computer.IO) error) error {
+	return send(c.port)
+}
+
+func (c *liveBatchedScopedCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
+	c.liveWrites++
+	return send(c.port)
+}
+
+func TestCombinedSpectrumAndC64LiveMediaKeepsScopedMACLive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var scopeCPU *liveBatchedScopedCPU
+	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		f.networkInMenuOnly = true
+		sharedLoader, err := f.r.f.loader.WithSharedCoreShell()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdLoader, err := sharedLoader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.r.f.loader = stdLoader
+		f.cpu.configuration.sharedShell = true
+		base := &standardScopedCPU{
+			CPUTransport: f.r.f.loader.boot.cpu.(CPUTransport),
+			system:       f.cpu,
+			owner:        f.cpu.state.Owner,
+			mac:          2,
+			active:       true,
+		}
+		scopeCPU = &liveBatchedScopedCPU{standardScopedCPU: base}
+		f.r.f.loader.boot.cpu = scopeCPU
+		f.configureC64 = func(options *ProgramMenuOptions) {
+			options.StandardMACReceipt = func() (maccontrol.Receipt, bool) {
+				return maccontrol.Receipt{Owner: scopeCPU.owner, Generation: scopeCPU.mac, Active: scopeCPU.active, Confirmed: scopeCPU.active}, true
+			}
+		}
+	})
+
+	spSpec, ok := runtimeadmission.FindDE25StandardCore("fes.spectrum")
+	if !ok {
+		t.Fatal("missing fes.spectrum spec")
+	}
+	spReq, spFiles, _, _ := standardPackageFixture(t, f.r.f.loader, spSpec, int(spSpec.FirmwareBytes[0]), packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	spROMInput, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: spFiles[spReq.Path],
+		ROM:     spFiles[spReq.Sources[0].Path],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spMinor, spCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.spectrum")
+
+	c64Spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+	if !ok {
+		t.Fatal("missing fes.c64 spec")
+	}
+	c64Req, c64Files, _, _ := standardPackageFixture(t, f.r.f.loader, c64Spec, int(c64Spec.FirmwareBytes[0]), packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	c64ROMInput, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: c64Files[c64Req.Path],
+		ROM:     c64Files[c64Req.Sources[0].Path],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c64Minor, c64Caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.c64")
+
+	lan, control := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(control); err != nil {
+		t.Fatal(err)
+	}
+	var macStops, macStarts int
+	lan.stop = func() {
+		macStops++
+		scopeCPU.active = false
+		scopeCPU.mac++
+	}
+	lan.start = func() {
+		macStarts++
+		if f.s.Status().State == ProgramRunning {
+			scopeCPU.mac += 2
+		}
+		scopeCPU.active = true
+	}
+
+	backend, err := NewProgramBackend(f.s, []ProgramEntry{
+		{ID: "spec", Title: "Spectrum", Request: spReq},
+		{ID: "c64", Title: "C64", Request: c64Req},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &nonNilBodyTransport{rt: &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(lan.link, "02:00:00:00:00:12")}}
+	cfg := agentapi.Provisioning{TargetID: "ae31209a-c49c-4add-a5b1-287b7ea4caf3", Token: "scoped-live-secret", Port: 8285}
+	target := controllableProgramTarget{
+		programTarget: programTarget{f.s, f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+	if _, err := backend.NewControllableTargetService(ep.rt, cfg, f.s.Status().Owner, testProgramBootID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	httpCli := &http.Client{Transport: ep}
+	baseURL, _ := url.Parse("http://native.invalid")
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "test@host", "combined-live-media")
+	defer func() { _ = lease.Close(context.Background()) }()
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
+
+	postDevMedia := func(path string, binding protocol.MediaUnitBinding, body []byte) protocol.Status {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			rdr = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid"+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/octet-stream")
+		}
+		req.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
+		binding.SetHeaders(req.Header)
+		resp, err := httpCli.Do(req)
+		if err != nil {
+			t.Fatalf("%s err=%v", path, err)
+		}
+		var raw bytes.Buffer
+		_, _ = raw.ReadFrom(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", path, resp.StatusCode, raw.String())
+		}
+		var st protocol.Status
+		if err := json.Unmarshal(raw.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	// 1. Spectrum on the boot: insert PZX #1, eject, insert PZX #2, eject, Stop.
+	spPort := newStandardMockPort(f.r.f.cpu.computerCPU, spMinor, spCaps, "0123456789abcdef0123456789abcdef", 0)
+	spPort.fwExpectedBytes = uint32(spSpec.FirmwareBytes[0])
+	spPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	spPort.mediaMin = cg.FesComputerSpectrumTapeMinBytes
+	spPort.mediaMax = cg.FesComputerSpectrumTapeMaxBytes
+	f.r.f.cpu.port = spPort
+	scopeCPU.port = spPort
+	f.r.f.loader.boot.cpu = scopeCPU
+
+	stSp, err := client.LoadCore(ctx, int64(len(spROMInput)), bytes.NewReader(spROMInput))
+	if err != nil || stSp.State != protocol.StateActive || stSp.CorePackage == nil {
+		t.Fatalf("LoadCore(spectrum) failed: st=%+v err=%v", stSp, err)
+	}
+	spStops, spStarts, spMAC, spWrites := macStops, macStarts, scopeCPU.mac, scopeCPU.liveWrites
+	pzx := append([]byte("PZXT\x01\x00\x00\x00"), make([]byte, 56)...)
+	spBind := protocol.MediaUnitBinding{PackageID: stSp.CorePackage.PackageID, Generation: stSp.CorePackage.Generation, Unit: 0}
+	for round := 0; round < 2; round++ {
+		pzx[8] = byte(round + 1)
+		stIns := postDevMedia("/v1/development/insert-media", spBind, pzx)
+		if u, ok := protocol.MediaUnit(stIns.CorePackage, 0); !ok || u.State != protocol.MediaUnitReady {
+			t.Fatalf("spectrum insert %d unit 0 = %+v ok=%t", round+1, u, ok)
+		}
+		stEj := postDevMedia("/v1/development/eject-media", spBind, nil)
+		if u, ok := protocol.MediaUnit(stEj.CorePackage, 0); !ok || u.State != protocol.MediaUnitEmpty {
+			t.Fatalf("spectrum eject %d unit 0 = %+v ok=%t", round+1, u, ok)
+		}
+	}
+	if macStops != spStops || macStarts != spStarts || scopeCPU.mac != spMAC || scopeCPU.liveWrites == spWrites {
+		t.Fatalf("spectrum media toggled scoped MAC: stops %d->%d starts %d->%d mac %d->%d liveWrites %d->%d",
+			spStops, macStops, spStarts, macStarts, spMAC, scopeCPU.mac, spWrites, scopeCPU.liveWrites)
+	}
+	if stStop, err := client.Stop(ctx); err != nil || stStop.State != protocol.StateIdle {
+		t.Fatalf("spectrum Stop = %+v err=%v", stStop, err)
+	}
+
+	// 2. Same boot: launch C64, insert blank D64 #1, eject, insert blank D64 #2, eject, Stop.
+	c64Port := newStandardMockPort(f.r.f.cpu.computerCPU, c64Minor, c64Caps, "0123456789abcdef0123456789abcdef", 0)
+	c64Port.fwExpectedBytes = uint32(c64Spec.FirmwareBytes[0])
+	c64Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	c64Port.mediaMin = cg.FesComputerC64DiskBytes
+	c64Port.mediaMax = cg.FesComputerC64DiskBytes
+	f.r.f.cpu.port = c64Port
+	scopeCPU.port = c64Port
+	f.r.f.loader.boot.cpu = scopeCPU
+
+	stC64, err := client.LoadCore(ctx, int64(len(c64ROMInput)), bytes.NewReader(c64ROMInput))
+	if err != nil || stC64.State != protocol.StateActive || stC64.CorePackage == nil {
+		t.Fatalf("LoadCore(c64) failed: st=%+v err=%v", stC64, err)
+	}
+	c64Stops, c64Starts, c64MAC, c64Checks, c64Writes := macStops, macStarts, scopeCPU.mac, scopeCPU.checks, scopeCPU.liveWrites
+	d64 := make([]byte, cg.FesComputerC64DiskBytes)
+	c64Bind := protocol.MediaUnitBinding{PackageID: stC64.CorePackage.PackageID, Generation: stC64.CorePackage.Generation, Unit: 0}
+	for round := 0; round < 2; round++ {
+		d64[0] = byte(round + 1)
+		stIns := postDevMedia("/v1/development/insert-media", c64Bind, d64)
+		if u, ok := protocol.MediaUnit(stIns.CorePackage, 0); !ok || u.State != protocol.MediaUnitReady {
+			t.Fatalf("c64 insert %d unit 0 = %+v ok=%t", round+1, u, ok)
+		}
+		stEj := postDevMedia("/v1/development/eject-media", c64Bind, nil)
+		if u, ok := protocol.MediaUnit(stEj.CorePackage, 0); !ok || u.State != protocol.MediaUnitEmpty {
+			t.Fatalf("c64 eject %d unit 0 = %+v ok=%t", round+1, u, ok)
+		}
+	}
+	if macStops != c64Stops || macStarts != c64Starts || scopeCPU.mac != c64MAC || scopeCPU.checks <= c64Checks || scopeCPU.liveWrites == c64Writes {
+		t.Fatalf("c64 media toggled scoped MAC or bypassed batching: stops %d->%d starts %d->%d mac %d->%d checks %d->%d liveWrites %d->%d",
+			c64Stops, macStops, c64Starts, macStarts, c64MAC, scopeCPU.mac, c64Checks, scopeCPU.checks, c64Writes, scopeCPU.liveWrites)
+	}
+
+	if stStopC64, err := client.Stop(ctx); err != nil || stStopC64.State != protocol.StateIdle {
+		t.Fatalf("c64 Stop = %+v err=%v", stStopC64, err)
+	}
+	if err := lan.link.Available(); err != nil {
+		t.Fatalf("expected network available in menu after C64 stop: %v", err)
+	}
+	_ = target
+}
+
+func TestLiveMediaFailsClosedWhenScopedMACRetired(t *testing.T) {
+	for _, op := range []string{"swap", "eject"} {
+		t.Run(op, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			var scopeCPU *liveBatchedScopedCPU
+			f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+				f.networkInMenuOnly = true
+				sharedLoader, err := f.r.f.loader.WithSharedCoreShell()
+				if err != nil {
+					t.Fatal(err)
+				}
+				stdLoader, err := sharedLoader.WithDE25StandardCores()
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.r.f.loader = stdLoader
+				f.cpu.configuration.sharedShell = true
+				base := &standardScopedCPU{
+					CPUTransport: f.r.f.loader.boot.cpu.(CPUTransport),
+					system:       f.cpu,
+					owner:        f.cpu.state.Owner,
+					mac:          2,
+					active:       true,
+				}
+				scopeCPU = &liveBatchedScopedCPU{standardScopedCPU: base}
+				f.r.f.loader.boot.cpu = scopeCPU
+				f.configureC64 = func(options *ProgramMenuOptions) {
+					options.StandardMACReceipt = func() (maccontrol.Receipt, bool) {
+						return maccontrol.Receipt{Owner: scopeCPU.owner, Generation: scopeCPU.mac, Active: scopeCPU.active, Confirmed: scopeCPU.active}, true
+					}
+				}
+			})
+
+			c64Spec, _ := runtimeadmission.FindDE25StandardCore("fes.c64")
+			c64Req, c64Files, _, _ := standardPackageFixture(t, f.r.f.loader, c64Spec, int(c64Spec.FirmwareBytes[0]), packagestore.TapeRequest{}, packagestore.TapeRequest{})
+			for k, v := range c64Files {
+				f.r.f.files.files[k] = &fstest.MapFile{Data: v}
+			}
+			c64Minor, c64Caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.c64")
+			c64Port := newStandardMockPort(f.r.f.cpu.computerCPU, c64Minor, c64Caps, "0123456789abcdef0123456789abcdef", 0)
+			c64Port.fwExpectedBytes = uint32(c64Spec.FirmwareBytes[0])
+			c64Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+			c64Port.mediaMin = cg.FesComputerC64DiskBytes
+			c64Port.mediaMax = cg.FesComputerC64DiskBytes
+			f.r.f.cpu.port = c64Port
+			scopeCPU.port = c64Port
+			f.r.f.loader.boot.cpu = scopeCPU
+
+			lan, control := newProgramNetwork(t)
+			if err := f.s.AttachNetwork(control); err != nil {
+				t.Fatal(err)
+			}
+			lan.stop = func() { scopeCPU.active = false; scopeCPU.mac++ }
+			lan.start = func() {
+				if f.s.Status().State == ProgramRunning {
+					scopeCPU.mac += 2
+				}
+				scopeCPU.active = true
+			}
+
+			sess, err := f.s.Launch(ctx, 0, c64Req)
+			if err != nil {
+				t.Fatalf("Launch(c64) = %v", err)
+			}
+			d64 := make([]byte, cg.FesComputerC64DiskBytes)
+			if err := f.s.SwapMedia(ctx, sess, 0, packagestore.C64DiskFormat, d64); err != nil {
+				t.Fatalf("initial live SwapMedia = %v", err)
+			}
+
+			f.s.state.computer.port.c64GrantPending = true
+			writesBefore := scopeCPU.liveWrites
+			if op == "swap" {
+				err = f.s.SwapMedia(ctx, sess, 0, packagestore.C64DiskFormat, d64)
+			} else {
+				err = f.s.EjectMedia(ctx, sess, 0)
+			}
+			if !errors.Is(err, ErrProgramRetired) {
+				t.Fatalf("%s with retired/uncertain MAC = %v, want ErrProgramRetired", op, err)
+			}
+			if f.s.Status().State != ProgramRebootRequired || scopeCPU.liveWrites != writesBefore {
+				t.Fatalf("%s expected reboot-required containment without live writes: state=%v writes=%d/%d",
+					op, f.s.Status().State, scopeCPU.liveWrites, writesBefore)
+			}
+		})
+	}
+}
+
 type failSaveStandardFS struct {
 	*rwStandardFS
 	failWrite error
