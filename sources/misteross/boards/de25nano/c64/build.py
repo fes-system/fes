@@ -44,14 +44,14 @@ MACHINE_FILES = ("c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
                  "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh",
                  "c64_sid_8580_tables.vh", "c64_sid_svf_tables.vh")
 CPU_FILES = ("cpu6502.v", "cpu6502_alu.v")
-SHARED_FILES = ("fes_c64_core.v", "fes_c64_firmware_rom.v", "fes_media_sdram.v")
+OWN_FILES = ("fes_c64_core.v", "fes_c64_firmware_rom.v", "fes_media_sdram.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v", "fes_de25_pcm_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
 
 
 SOURCES = (
     {BOARD + "c64/" + name for name in COMMON_FILES} |
-    {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
+    {BOARD + "c64/" + name for name in OWN_FILES} |
     {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_vic.v", "c64_ram.v",
                                              "c64_color_ram.v", "c64_d64_medium.sv", "c64_sid_8580_lookup.sv")} |
     {BOARD + "ramtest/sdram.v", COMMON + "rtl/fes_machine_model.sv"} |
@@ -89,8 +89,8 @@ def component_files(sources):
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
-    for name in SHARED_FILES:
-        files[name] = sources[BOARD + "shared-rtl/" + name]
+    for name in OWN_FILES:
+        files[name] = sources[BOARD + "c64/" + name]
     for name in MACHINE_FILES:
         files[name] = sources[CORE + name]
     for name in CPU_FILES:

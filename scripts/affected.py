@@ -727,12 +727,8 @@ def fpga_cores(path):
                 return ('cdi',), 'DE25 CD-i machine shell'
             if name in ('fes_de25_hps_window_capture.v', 'fes_de25_raw_capture_dyn.v'):
                 return ('zx81', 'c64', 'pcxt', 'cdi'), 'DE25 HPS DDR video capture consumers'
-            if name in ('fes_c64_core.v', 'fes_c64_firmware_rom.v'):
-                return ('c64',), 'DE25 C64 machine shell'
             if name in ('fes_pcxt_core.v', 'fes_pcxt_firmware.v'):
                 return ('pcxt',), 'DE25 PC/XT machine shell'
-            if name == 'fes_media_sdram.v':
-                return ('c64',), 'DE25 board SDRAM media store'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
                 return ('c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 standard machine shell'
