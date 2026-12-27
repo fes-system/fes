@@ -1507,7 +1507,7 @@ class C64AcceptanceDocsTests(unittest.TestCase):
 
     def test_joystick_port_bench_runs_in_the_full_c64_suite(self):
         root = Path(__file__).resolve().parents[1]
-        makefile = (root / 'sources/misteross/Makefile').read_text()
+        makefile = (root / 'sources/misteross/cores/fes-c64/core.mk').read_text()
         group = next(
             line for line in makefile.splitlines()
             if line.startswith('sim-fes-c64-system-group:')
