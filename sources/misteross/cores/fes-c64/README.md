@@ -696,16 +696,15 @@ seed runs. `--gpu-router CUDA` with
 The 6 Oct kit diagnostic used
 nextpnr `0c5ed400` and does not accept this pin. Supporting evidence from a
 HIP build of archive DeanoC/fes#749 head
-`8b713d5d5716f47bfbc58582957e77ade4878565` with the earlier
-`bd7a1c0d` lock on Powerboat's RX 7900 XTX used package
+`8b713d5d5716f47bfbc58582957e77ade4878565` on Powerboat's RX 7900 XTX
+used package
 `22ecf46827b3f57b55f7b5e5187167c7177bf29dc931870721aba629639a9dbf`, build
 `4c90ff27c072d8fbfa81366f2bd7d9a1`, timing system 54.51/52.22, pixel
 82.79/74.25, audio 215.33/12.29. The
 kit B HIL (archive DeanoC/fes#749)
 showed BASIC READY and clean video. The recorded seal is the CUDA package
-above. That evidence belongs to the earlier core; this 0.4.0 native-drive
-shell and both card profiles need fresh shell/card timing and hardware
-validation.
+above. That evidence belongs to the earlier core. The 1.2.0 shell and both
+card profiles need fresh timing and hardware validation.
 The socket check admits a compiler-inserted route-through
 buffer only at a pinned boundary flip-flop's paired combinational half, with
 the exact physical pin map and a dedicated connection to that flip-flop;

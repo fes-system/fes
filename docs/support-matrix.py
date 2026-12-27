@@ -43,11 +43,9 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 # The DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
 # is a Kit D25 receipt (Deano 2026-12-07).
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
-# Tier 1 cores whose baseline declares a write or save path, so their DE25
-# acceptance must show a save round-trip: ZX81-family tape-write, the ST's
-# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`.
-# C64 and the Spectrum declare no write interface.
-DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386'})
+# A DE25 acceptance receipt must show a save round-trip for every tier 1
+# core with persistent media or settings. C64 uses D64 for this check.
+DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
 QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos', 'fes.zx81'})
@@ -63,7 +61,7 @@ HIGHLIGHTS = {
     'fes.sms': 'cart, keys, HDMI',
     'fes.sg1000': 'cart, pad, HDMI',
     'fes.apple2': 'disk, keys, HDMI',
-    'fes.c64': 'disk, keys, HDMI',
+    'fes.c64': 'tape, disk, keys, HDMI',
     'fes.atari-st': 'disk, keys, mouse, HDMI',
     'fes.atari-ste': '—',
     'fes.riscv': 'pad, HDMI',

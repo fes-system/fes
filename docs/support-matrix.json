@@ -702,12 +702,12 @@
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
         "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
+        "nextpnr": "219c260e"
       },
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
       "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Settings: model (PAL, NTSC, early NTSC or PAL-N C64, PAL or NTSC C64C), `fes.machine.model`. Media: read-only D64 (`fes.media.c64-disk`) and linked `c64-firmware`. No disk-write interface on the producer. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60. The producer requires `fes.video.session-display` and `fes.fabric.video.display-plane`, and `cores/fes-c64/rtl/top.v` instantiates `fes_display_plane`. `docs/display-pipeline.md` still lists this shell's plane as Planned. CPU: shared `cpu6502`, plus a native 1541. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "features": "The `fes.machine.model` setting offers PAL, NTSC, early NTSC and PAL-N C64 and PAL or NTSC C64C. The standalone 1.2.0 packages link `c64-firmware`. The native 1541 reads and writes 35-track D64 images on unit 0 with `fes.media.c64-disk` and `fes.media.c64-disk-write`. Unit 1 plays C64 TAP files with `fes.media.c64-tape` while the disk stays mounted. The earlier disk-only package is write-protected. Input uses `fes.keyboard.hid` and `fes.gamepad.ports`. Fixed 720p60 HDMI uses `fes.video.session-display`, `fes.fabric.video.display-plane` and `fes_display_plane`. Both CPUs use the shared `cpu6502`. Mesh and Bluetooth remain unverified per core.",
       "notes": "Library standing `experimental`. Not in the bootstrap image. Dated kit notes accept only the packages they name. No Commodore ROM is shipped. One core for the PAL, NTSC, early NTSC and PAL-N C64 with the MOS6581 and the PAL and NTSC C64C with the MOS8580.",
       "evidence": [
         "config/core-recipes.toml",

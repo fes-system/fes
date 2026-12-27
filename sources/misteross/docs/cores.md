@@ -307,8 +307,8 @@ lock pins nextpnr `552ba246`, Menu's and ZX81's pin `1eecf877` (Menu moved
 when its blitter took DSP multipliers), RISC-V's pins `8f453ebc`, and
 Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
 Apple II (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
-F0/F1 boundary `$ROUTETHRU` map, and Spectrum and C64 pin nextpnr main `bd7a1c0d`
-(#1001, which contains #276 as merged). The cache holds one install per tool
+F0/F1 boundary `$ROUTETHRU` map. Spectrum pins nextpnr `bd7a1c0d` (#1001) and
+C64 pins `219c260e`. Both still require the F0/F1 map for the socket. The cache holds one install per tool
 and commit. Every toolchain.lock pins Yosys `a4f4f071` (bumped from
 `d273c1cb`; gcc-14/g++-14, #277), so they share one Yosys install. The
 2026-11-23 record left C64, PC/XT, the ZX81 family and Coleco on older Yosys

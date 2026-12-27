@@ -49,7 +49,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `fes.sms` | Aging | OSS | — | cart, keys, HDMI | [README](../sources/misteross/cores/fes-sms/README.md) |
 | `fes.sg1000` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-sg1000/README.md) |
 | `fes.apple2` | Aging | OSS | — | disk, keys, HDMI | [README](../sources/misteross/cores/fes-apple2/README.md) |
-| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current | OSS | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-c64/README.md) |
+| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current | OSS | Quartus | tape, disk, keys, HDMI | [README](../sources/misteross/cores/fes-c64/README.md) |
 | Atari ST (520ST) | Current | OSS | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-atari-st/README.md) |
 | Atari ST (STE) | Bring-up (queued) | — | — | — | [README](../sources/misteross/cores/fes-atari-st/README.md) |
 | `fes.riscv` | Aging | OSS | — | pad, HDMI | [README](../sources/misteross/cores/fes-riscv/README.md) |

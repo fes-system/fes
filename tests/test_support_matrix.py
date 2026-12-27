@@ -496,8 +496,10 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertIn("fes.coleco notes are missing 'Adam'", errors)
 
     def test_group_features_mark_what_only_some_models_have(self):
-        self.assertEqual('tape (some), disk (some), keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.zx81', 'fes.c64']))
-        self.assertEqual('disk, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.c64', 'fes.apple2']))
+        union = SUPPORT_MATRIX.feature_union
+        self.assertEqual('tape (some), disk (some), keys, HDMI', union(['fes.zx81', 'fes.apple2']))
+        self.assertEqual('tape, disk (some), keys, HDMI', union(['fes.zx81', 'fes.c64']))
+        self.assertEqual('tape (some), disk, keys, HDMI', union(['fes.c64', 'fes.apple2']))
 
     def test_de25_progress_covers_every_tier1_core_once(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
@@ -616,7 +618,7 @@ class SupportMatrixTests(unittest.TestCase):
             self.assertEqual([], check(root, 'fes.c64', 'sealed', package))
             errors = check(root, 'fes.c64', 'kit-accepted', package, acceptance=True)
             self.assertIn('acceptance receipt is missing or not JSON', errors[0])
-            accepted = {**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}
+            accepted = {**smoke, 'conformance': 'PASS', 'corpus': 'PASS', 'persistence': 'PASS'}
             (root / 'accept.json').write_text(json.dumps({**accepted, 'core_id': 'fes.spectrum'}))
             package['acceptance'] = 'accept.json'
             errors = check(root, 'fes.c64', 'kit-accepted', package, acceptance=True)
@@ -632,18 +634,23 @@ class SupportMatrixTests(unittest.TestCase):
         sha = 'ab' * 32
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for core_id, persistent in (('fes.atari-st', True), ('fes.c64', False)):
+            for core_id, persistent in (('fes.atari-st', True), ('fes.c64', True), ('fes.spectrum', False)):
                 with self.subTest(core_id=core_id):
                     smoke = {'kit_serial': 'TRWU8J8G', 'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
                     (root / 'smoke.json').write_text(json.dumps(smoke))
-                    (root / 'accept.json').write_text(json.dumps({**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}))
                     package = {'sha256': sha, 'evidence': 'smoke.json', 'acceptance': 'accept.json'}
-                    errors = check(root, core_id, 'kit-accepted', package, acceptance=True)
+                    accepted = {**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}
+
+                    def check_receipt(**fields):
+                        (root / 'accept.json').write_text(json.dumps({**accepted, **fields}))
+                        return check(root, core_id, 'kit-accepted', package, acceptance=True)
+
                     if persistent:
-                        self.assertEqual(1, len(errors), errors)
-                        self.assertIn('has persistence None', errors[0])
+                        self.assertIn('has persistence None', check_receipt()[0])
+                        self.assertIn("has persistence 'FAIL'", check_receipt(persistence='FAIL')[0])
+                        self.assertEqual([], check_receipt(persistence='PASS'))
                     else:
-                        self.assertEqual([], errors)
+                        self.assertEqual([], check_receipt())
 
     def test_de25_released_needs_a_release_receipt_on_the_de10_tag(self):
         check = SUPPORT_MATRIX.de25_package_errors
@@ -652,7 +659,8 @@ class SupportMatrixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'smoke.json').write_text(json.dumps(smoke))
-            (root / 'accept.json').write_text(json.dumps({**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}))
+            accepted = {**smoke, 'conformance': 'PASS', 'corpus': 'PASS', 'persistence': 'PASS'}
+            (root / 'accept.json').write_text(json.dumps(accepted))
             package = {'sha256': sha, 'evidence': 'smoke.json', 'acceptance': 'accept.json'}
             run = lambda: check(root, 'fes.c64', 'released', package, acceptance=True, release=True)
             self.assertIn('release receipt is missing or not JSON', run()[0])
