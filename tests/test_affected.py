@@ -367,8 +367,8 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/sdram.py', ['pcxt']),
+        for path, cores in (('machine/transport.py', ['atari-st', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/sdram.py', ['atari-st', 'pcxt']),
                             ('atari-st/derive.py', ['atari-st']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
@@ -382,7 +382,7 @@ class AffectedTests(unittest.TestCase):
                             ('machine/board.py', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
                             ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
-                            ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
+                            ('atari-st/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
@@ -781,7 +781,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/test_fes_z80_vectors.py': {'z80'},
             'cores/fes-atari-st/rtl/st_machine.sv': {'atari-st'},
             'cores/fes-atari-st/sim/machine_tb.cpp': {'atari-st'},
-            'cores/fes-c64/rtl/c64_system_pll.v': {'c64', 'atari-st'},
+            'cores/fes-c64/rtl/c64_system_pll.v': {'c64'},
             'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'atari-st', 'pcxt'},
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
