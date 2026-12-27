@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -235,4 +236,117 @@ func TestNDSSleepLid(t *testing.T) {
 			t.Fatal("wake did not restore input")
 		}
 	})
+}
+
+// A focus round-trip can finish before the host acknowledges the previous
+// pen's lift. Keep the same preview and delay the receipt on the wire.
+func TestNDSInputDuringCanceledLift(t *testing.T) {
+	for _, scenario := range []string{"resume", "focus lost again", "lease changed", "input replaced", "missing receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := ndsInputFixture(t, nil)
+				defer a.cancel()
+				var streams [][]remoteinput.Event
+				receipt := make(chan struct{})
+				transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					id := len(streams)
+					streams = append(streams, nil)
+					reader, writer := io.Pipe()
+					go func() {
+						defer r.Body.Close()
+						defer writer.Close()
+						fmt.Fprintln(writer, `{"ready":true,"receipts":true,"session_id":"ab"}`)
+						decoder := json.NewDecoder(r.Body)
+						var msg struct {
+							Sequence int
+							Event    remoteinput.Event
+						}
+						for decoder.Decode(&msg) == nil {
+							streams[id] = append(streams[id], msg.Event)
+							if id == 0 && msg.Event.Kind == remoteinput.KindNDSTouch && msg.Event.Code == 0 {
+								select {
+								case <-receipt:
+								case <-r.Context().Done():
+									return
+								}
+								if scenario == "missing receipt" {
+									return
+								}
+							}
+							fmt.Fprintf(writer, "{\"sequence\":%d,\"status\":\"accepted\"}\n", msg.Sequence)
+						}
+					}()
+					return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+				})
+				a.client = NewClient("http://bench", &http.Client{Transport: launcherAuthTransport{targetID: "paired", token: "test", base: transport}})
+				a.nds.shown = time.Now()
+				r := ndsLCDs(a.screen)
+				a.handlePlayHIDScancode(1, "z", 29, true, time.Now())
+				a.ndsPointer(1, r.Min.X, r.Min.Y+r.Dy()/2, true, true)
+				time.Sleep(20 * time.Millisecond)
+				synctest.Wait()
+				a.mu.Lock()
+				a.ndsUnfocused = true
+				a.mu.Unlock()
+				a.releaseNDSPen(0, true)
+				synctest.Wait()
+				down := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
+				lift := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
+				touch := lift
+				touch.Code, touch.Value = 1, 400|360<<16
+				if len(streams) != 1 || !slices.Equal(streams[0], []remoteinput.Event{down, touch, lift}) {
+					t.Fatalf("expected a pending lift, got %+v", streams)
+				}
+				a.mu.Lock()
+				a.ndsUnfocused = false
+				a.mu.Unlock()
+				// Return and Z contribute to A. The old Z release must not
+				// lift the new Return press or mask either of its edges.
+				a.handlePlayHIDScancode(1, "return", 40, true, time.Now())
+				a.handlePlayHIDScancode(1, "z", 29, false, time.Now())
+				a.handlePlayHIDScancode(1, "return", 40, false, time.Now())
+				pad := []remoteinput.Event{
+					remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress),
+					remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease),
+				}
+				a.mu.Lock()
+				a.ndsButtonsLocked(pad)
+				a.mu.Unlock()
+				for _, press := range []bool{true, false} {
+					a.ndsPointer(2, r.Min.X+r.Dx()/2, r.Max.Y-r.Dy()/4, true, press)
+				}
+				time.Sleep(180 * time.Millisecond)
+				synctest.Wait()
+				if len(streams) != 1 || len(streams[0]) != 3 {
+					t.Fatalf("input overtook the final lift: %+v", streams)
+				}
+				switch scenario {
+				case "focus lost again":
+					a.releaseNDSPen(0, true)
+				case "lease changed":
+					a.mu.Lock()
+					a.kitLease.Generation = "replacement"
+					a.mu.Unlock()
+				case "input replaced":
+					a.mu.Lock()
+					a.session.Input = &hostclient.SessionInput{State: "attached", SessionID: "ac"}
+					a.mu.Unlock()
+				}
+				close(receipt)
+				time.Sleep(400 * time.Millisecond)
+				synctest.Wait()
+				if scenario != "resume" {
+					if len(streams) != 1 || a.nds.pen != nil {
+						t.Fatalf("unexpected successor after %s: %+v", scenario, streams)
+					}
+					return
+				}
+				touch.Value = 640 | 540<<16
+				want := []remoteinput.Event{down, remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), pad[0], pad[1], touch, lift}
+				if len(streams) != 2 || !slices.Equal(streams[1], want) || a.nds.pen != nil || a.nds.failed {
+					t.Fatalf("fresh input lost or duplicated: got %+v, want successor %+v", streams, want)
+				}
+			})
+		})
+	}
 }

@@ -26,12 +26,24 @@ type ndsStroke struct {
 	down    bool
 	buttons map[remoteinput.Code]uint8
 	pending []ndsReport
-	cancel  context.CancelFunc
+	cancel  context.CancelFunc // nil while waiting for the previous claim to drain
+	retired bool
+}
+
+func (p *ndsStroke) retire() {
+	p.retired = true
+	p.down, p.lidOnly = false, false
+	clear(p.buttons)
+	p.pending = nil
+	if p.cancel != nil {
+		p.cancel()
+	}
 }
 
 func (v *ndsPreview) cancelPen() {
 	if v.pen != nil {
-		v.pen.cancel()
+		v.pen.retire()
+		v.cursor = ndsCursor{}
 	}
 }
 
@@ -53,13 +65,23 @@ func (a *App) ndsKeepLidLocked(v *ndsPreview, now time.Time) bool {
 // The host atomically claims the input session. The last session poll can
 // still describe our own previous stroke after the server confirmed its lift.
 func (a *App) ndsInputLocked(v *ndsPreview) *ndsStroke {
-	if v.pen == nil {
-		ctx, cancel := context.WithCancel(a.ctx)
-		v.pen = &ndsStroke{buttons: make(map[remoteinput.Code]uint8), cancel: cancel}
-		v.failed = false
-		go a.runNDSPen(ctx, v, v.pen)
+	if v.pen == nil || v.pen.retired {
+		// Focus or video can return while the old worker is confirming
+		// its final lift. It will start this fresh queue after closing.
+		idle := v.pen == nil
+		v.pen = &ndsStroke{buttons: make(map[remoteinput.Code]uint8)}
+		if idle {
+			a.startNDSPenLocked(v)
+		}
 	}
 	return v.pen
+}
+
+func (a *App) startNDSPenLocked(v *ndsPreview) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	v.pen.cancel = cancel
+	v.failed = false
+	go a.runNDSPen(ctx, v, v.pen)
 }
 
 func (p *ndsStroke) push(e ndsReport) {
@@ -70,7 +92,7 @@ func (p *ndsStroke) push(e ndsReport) {
 	if e.motion && n != 0 && p.pending[n-1].motion {
 		p.pending[n-1] = e
 	} else if n >= maxPendingPlayHID {
-		p.cancel()
+		p.retire()
 	} else {
 		p.pending = append(p.pending, e)
 	}
@@ -155,10 +177,11 @@ func (a *App) ndsControlButtonsLocked(events []remoteinput.Event, source uint8) 
 		}
 		if e.Action == remoteinput.ActionPress {
 			p := a.ndsInputLocked(v)
-			if p.buttons[e.Code] == 0 {
+			first := p.buttons[e.Code] == 0
+			p.buttons[e.Code] |= source
+			if first {
 				p.push(ndsReport{button: e})
 			}
-			p.buttons[e.Code] |= source
 		} else if p := v.pen; e.Action == remoteinput.ActionRelease && p != nil && p.buttons[e.Code]&source != 0 {
 			p.buttons[e.Code] &^= source
 			if p.buttons[e.Code] == 0 {
@@ -237,20 +260,19 @@ func (a *App) runNDSPen(ctx context.Context, v *ndsPreview, pen *ndsStroke) {
 	err := a.driveNDSInput(ctx, v, pen)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if v.pen != pen {
-		return
-	}
+	next := v.pen
 	v.pen = nil
 	v.failed = err != nil && err != context.Canceled
-	if err != nil || ctx.Err() != nil {
+	// Idle close can leave fresh reports on this queue. Cancellation
+	// may only pass a separate queue admitted after retirement. A lost
+	// receipt or a change of binding discards either handover.
+	idle := err == nil && ctx.Err() == nil
+	resumed := pen.retired && next != pen && !v.failed
+	if (idle || resumed) && next != nil && !next.retired && len(next.pending) > 0 && a.ndsPenReadyLocked(v, time.Now()) {
+		v.pen = next
+		a.startNDSPenLocked(v)
+	} else if !idle {
 		v.cursor = ndsCursor{}
-	}
-	// Reports can arrive after the idle cutoff while the server is closing
-	// our previous claim. They are all new. Never carry them across a failure.
-	if err == nil && ctx.Err() == nil && len(pen.pending) > 0 && a.ndsPenReadyLocked(v, time.Now()) {
-		next := a.ndsInputLocked(v)
-		next.pending, next.mouse, next.down, next.buttons = pen.pending, pen.mouse, pen.down, pen.buttons
-		next.pad = pen.pad
 	}
 }
 
@@ -285,7 +307,10 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 		for {
 			a.mu.Lock()
 			now := time.Now()
-			if ctx.Err() != nil || (!a.ndsPenReadyLocked(v, now) && !a.ndsKeepLidLocked(v, now)) {
+			if ctx.Err() == nil && !a.ndsPenReadyLocked(v, now) && !a.ndsKeepLidLocked(v, now) {
+				v.cancelPen()
+			}
+			if ctx.Err() != nil {
 				a.mu.Unlock()
 				return context.Canceled
 			}
