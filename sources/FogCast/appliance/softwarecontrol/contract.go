@@ -44,8 +44,11 @@ type Status struct {
 	State
 	ActiveBundle string `json:"active_bundle"`
 	BaseIdentity string `json:"base_identity"`
-	ServiceFault string `json:"service_fault,omitempty"`
-	StorageError string `json:"storage_error,omitempty"`
+	// FactoryBundle is the software that came with the image now booted. The
+	// store can also hold factory bundles of images booted before it.
+	FactoryBundle string `json:"factory_bundle,omitempty"`
+	ServiceFault  string `json:"service_fault,omitempty"`
+	StorageError  string `json:"storage_error,omitempty"`
 	// HeldBack is a selected bundle this base image cannot run, and
 	// HeldBackReason says why. The image's factory software runs in its place
 	// while the selection stays recorded.

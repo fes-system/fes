@@ -828,6 +828,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "open system shell", "Local console (no SSH/network)", leave)
 	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
+	case "storage-page-pin":
+		if a.storage.page.PINRequired != nil && *a.storage.page.PINRequired {
+			return settingsActionHint(kind, "turn the PIN off", "", leave)
+		}
+		return settingsActionHint(kind, "turn the PIN on", "", leave)
 	case "storage-unused":
 		if a.settingsConfirm == "storage-unused" {
 			return settingsActionHint(kind, "remove unused media", "Up/Down cancel", leave)
