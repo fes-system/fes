@@ -42,12 +42,14 @@ def load(path, name):
 def sources(output):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     derive = load(HERE / "derive.py", "de25_atari_st_derive")
+    shared_sdram = load(BOARD / "machine/sdram.py", "de25_atari_st_sdram")
+    shared_transport = load(BOARD / "machine/transport.py", "de25_atari_st_transport")
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
         (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes()
     )
     sdram = output / "sdram_addon_port_de25.v"
-    sdram.write_bytes(derive.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
+    sdram.write_bytes(shared_sdram.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
     native = output / "st_native_low_video_de25.sv"
     native.write_bytes(derive.retarget_native_low_stream((ST / "st_native_low_video.sv").read_bytes())[0])
     memory = output / "st_memory_de25.sv"
@@ -61,11 +63,11 @@ def sources(output):
     cpu = output / "m68000_de25.sv"
     cpu.write_bytes(derive.retarget_cpu((CPU / "m68000.sv").read_bytes())[0])
     transport = output / "fes_de25_computer_transport.v"
-    transport.write_bytes(derive.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
+    transport.write_bytes(shared_transport.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
     return [*(CPU / name for name in CPU_PARTS), HERE / "fes_de25_atari_st_standard.v", transport, sdram, native, memory, system, machine, io, cpu,
-            SHARED / "fes_atari_st_core.v", SHARED / "fes_st_med_high_capture.v",
+            HERE / "fes_atari_st_core.v", HERE / "fes_st_med_high_capture.v",
             SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
-            SHARED / "fes_st_rom_sdram.v", SHARED / "fes_computer_mailbox.v",
+            HERE / "fes_st_rom_sdram.v", SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
             SHARED / "fes_de25_pcm_capture.v",
@@ -140,7 +142,7 @@ def run_video_streams():
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O2",
                     "-Wall", "-Wno-DECLFILENAME", "-Wno-UNUSEDSIGNAL",
                     "--top-module", "st_stream_capture_sim_top", "--Mdir", str(output),
-                    str(top_sv), str(SHARED / "fes_st_med_high_capture.v"), str(native),
+                    str(top_sv), str(HERE / "fes_st_med_high_capture.v"), str(native),
                     str(HERE / "stream_capture_tb.cpp")], check=True)
     subprocess.run([str(output / "Vst_stream_capture_sim_top")], cwd=output, check=True)
 
