@@ -776,3 +776,20 @@ lexicographical `*.sf2`), logging and falling back to a silent sink if absent
 or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
+
+For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
+interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
+`Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`
+(pure AT command state machine with guard-time `+++` escape and incomplete-escape
+flush), and `Pc386SerialService` (dedicated non-blocking POSIX TCP worker with
+off-mutex async hostname resolution and pending-call disconnect monitoring) bridge
+COM1 (NS16550A at `0x3F8`) in four modes: `off`, `modem`, `tcp_client`, and
+`tcp_listen`. `load_library_core` accepts an optional `"serial"` object
+(`{"mode": string, "remote": string, "listen_port": uint16, "turbo_baud": bool}`)
+validated and bound in `PreparePc386Serial`; cores that do not declare
+`fes.fabric.pc386-serial` reject any mode other than `off` before quiescing or
+reprogramming a running core. Changes take effect on the next core launch.
+Host unit and ASan/UBSan tests (`pc386_serial_test`, `pc386_serial_service_test`,
+`protocol_test`, `production_hardware_test`) pass and DE25 `core+sw` smoke HIL
+passed on `724dd0565`; live COM1 `COM1TEST.COM` end-to-end modem/TCP hardware
+acceptance remains pending.

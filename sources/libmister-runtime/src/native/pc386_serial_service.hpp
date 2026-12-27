@@ -10,7 +10,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
+#include <sys/socket.h>
 #include <thread>
 #include <vector>
 
@@ -35,10 +37,26 @@ public:
 	Pc386SerialStats Stats() const;
 
 private:
+	struct ResolveEntry {
+		int family = 0;
+		int socktype = 0;
+		int protocol = 0;
+		struct sockaddr_storage addr;
+		socklen_t len = 0;
+	};
+	struct ResolveState {
+		std::mutex mu;
+		bool done = false;
+		bool cancelled = false;
+		std::vector<ResolveEntry> entries;
+	};
+
 	void WorkerMain();
 	void ClosePeer();
 	void CloseListen();
 	bool StartListener(std::uint16_t port, std::uint16_t* bound_port, std::string* err_out);
+	bool ConnectNextEntry(std::uint64_t deadline_ms);
+	bool ConnectResolvedEntries(std::vector<ResolveEntry> entries, std::uint64_t deadline_ms);
 	bool BeginConnect(const std::string& host, std::uint16_t port, std::uint64_t now_ms);
 	void QueuePeerTx(const std::uint8_t* data, std::size_t len);
 	void QueueGuestRx(const std::uint8_t* data, std::size_t len);
@@ -65,7 +83,12 @@ private:
 	int listen_fd_ = -1;
 	int peer_fd_ = -1;
 	int pending_fd_ = -1;
+	bool pending_has_rx_data_ = false;
 	bool connecting_ = false;
+	bool resolving_ = false;
+	std::shared_ptr<ResolveState> resolve_state_;
+	std::vector<ResolveEntry> pending_entries_;
+	std::size_t pending_entry_idx_ = 0;
 	std::uint64_t connect_deadline_ms_ = 0;
 	std::uint64_t next_reconnect_ms_ = 0;
 	std::string client_host_;

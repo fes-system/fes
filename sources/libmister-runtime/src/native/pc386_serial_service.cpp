@@ -273,6 +273,14 @@ Pc386SerialStats Pc386SerialService::Stats() const
 
 void Pc386SerialService::ClosePeer()
 {
+	if (resolve_state_) {
+		std::lock_guard<std::mutex> rlock(resolve_state_->mu);
+		resolve_state_->cancelled = true;
+	}
+	resolve_state_.reset();
+	resolving_ = false;
+	pending_entries_.clear();
+	pending_entry_idx_ = 0;
 	if (peer_fd_ >= 0) {
 		close(peer_fd_);
 		peer_fd_ = -1;
@@ -281,6 +289,7 @@ void Pc386SerialService::ClosePeer()
 		close(pending_fd_);
 		pending_fd_ = -1;
 	}
+	pending_has_rx_data_ = false;
 	connecting_ = false;
 	connect_deadline_ms_ = 0;
 	peer_tx_buf_.clear();
@@ -294,11 +303,51 @@ void Pc386SerialService::CloseListen()
 	}
 }
 
+bool Pc386SerialService::ConnectNextEntry(std::uint64_t deadline_ms)
+{
+	while (pending_entry_idx_ < pending_entries_.size()) {
+		const ResolveEntry& entry = pending_entries_[pending_entry_idx_++];
+		const int fd = CreateSocket(entry.family, entry.socktype, entry.protocol);
+		if (fd < 0) continue;
+		SetSocketOptions(fd);
+		const int rc = connect(fd, reinterpret_cast<const struct sockaddr*>(&entry.addr), entry.len);
+		if (rc == 0) {
+			peer_fd_ = fd;
+			connecting_ = false;
+			connect_deadline_ms_ = 0;
+			pending_entries_.clear();
+			pending_entry_idx_ = 0;
+			return true;
+		}
+		if (errno == EINPROGRESS) {
+			peer_fd_ = fd;
+			connecting_ = true;
+			connect_deadline_ms_ = deadline_ms;
+			return true;
+		}
+		close(fd);
+	}
+	pending_entries_.clear();
+	pending_entry_idx_ = 0;
+	return false;
+}
+
+bool Pc386SerialService::ConnectResolvedEntries(std::vector<ResolveEntry> entries,
+	std::uint64_t deadline_ms)
+{
+	pending_entries_.swap(entries);
+	pending_entry_idx_ = 0;
+	return ConnectNextEntry(deadline_ms);
+}
+
 bool Pc386SerialService::BeginConnect(const std::string& host, std::uint16_t port,
 	std::uint64_t now_ms)
 {
 	ClosePeer();
 	const std::string port_str = std::to_string(port);
+	const std::uint64_t deadline_ms = now_ms + kConnectTimeoutMs;
+
+	// Fast path for numeric IPs: zero DNS traffic, no worker stall.
 	struct addrinfo hints;
 	struct addrinfo* res = nullptr;
 	std::memset(&hints, 0, sizeof(hints));
@@ -306,42 +355,59 @@ bool Pc386SerialService::BeginConnect(const std::string& host, std::uint16_t por
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_NUMERICHOST;
 
-	int gai = getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res);
-	if (gai != 0) {
-		hints.ai_flags = 0;
-		gai = getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res);
-		if (gai != 0 || !res) {
-			return false;
+	if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) == 0 && res) {
+		std::vector<ResolveEntry> entries;
+		for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+			if (!rp->ai_addr || rp->ai_addrlen > sizeof(struct sockaddr_storage)) continue;
+			ResolveEntry entry;
+			entry.family = rp->ai_family;
+			entry.socktype = rp->ai_socktype;
+			entry.protocol = rp->ai_protocol;
+			std::memset(&entry.addr, 0, sizeof(entry.addr));
+			std::memcpy(&entry.addr, rp->ai_addr, rp->ai_addrlen);
+			entry.len = static_cast<socklen_t>(rp->ai_addrlen);
+			entries.push_back(entry);
 		}
+		freeaddrinfo(res);
+		return ConnectResolvedEntries(entries, deadline_ms);
 	}
 
-	int connected_fd = -1;
-	bool in_progress = false;
-	for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
-		const int fd = CreateSocket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-		if (fd < 0) continue;
-		SetSocketOptions(fd);
-		const int rc = connect(fd, rp->ai_addr, rp->ai_addrlen);
-		if (rc == 0) {
-			connected_fd = fd;
-			in_progress = false;
-			break;
-		}
-		if (errno == EINPROGRESS) {
-			connected_fd = fd;
-			in_progress = true;
-			break;
-		}
-		close(fd);
-	}
-	freeaddrinfo(res);
+	// Non-numeric hostname: resolve asynchronously off-mutex so Stop() / Quiesce
+	// can never block on slow or unavailable DNS.
+	auto st = std::make_shared<ResolveState>();
+	resolving_ = true;
+	resolve_state_ = st;
+	connecting_ = true;
+	connect_deadline_ms_ = deadline_ms;
 
-	if (connected_fd < 0) {
-		return false;
-	}
-	peer_fd_ = connected_fd;
-	connecting_ = in_progress;
-	connect_deadline_ms_ = in_progress ? (now_ms + kConnectTimeoutMs) : 0;
+	std::thread([st, host, port_str]() {
+		struct addrinfo rhints;
+		struct addrinfo* rres = nullptr;
+		std::memset(&rhints, 0, sizeof(rhints));
+		rhints.ai_family = AF_UNSPEC;
+		rhints.ai_socktype = SOCK_STREAM;
+		const int gai = getaddrinfo(host.c_str(), port_str.c_str(), &rhints, &rres);
+		std::vector<ResolveEntry> entries;
+		if (gai == 0 && rres) {
+			for (struct addrinfo* rp = rres; rp != nullptr; rp = rp->ai_next) {
+				if (!rp->ai_addr || rp->ai_addrlen > sizeof(struct sockaddr_storage)) continue;
+				ResolveEntry entry;
+				entry.family = rp->ai_family;
+				entry.socktype = rp->ai_socktype;
+				entry.protocol = rp->ai_protocol;
+				std::memset(&entry.addr, 0, sizeof(entry.addr));
+				std::memcpy(&entry.addr, rp->ai_addr, rp->ai_addrlen);
+				entry.len = static_cast<socklen_t>(rp->ai_addrlen);
+				entries.push_back(entry);
+			}
+			freeaddrinfo(rres);
+		}
+		std::lock_guard<std::mutex> rlock(st->mu);
+		if (!st->cancelled) {
+			st->entries.swap(entries);
+		}
+		st->done = true;
+	}).detach();
 	return true;
 }
 
@@ -419,6 +485,7 @@ void Pc386SerialService::ApplyModemActions(const HayesModem::Actions& actions, s
 		if (peer_fd_ >= 0) close(peer_fd_);
 		peer_fd_ = pending_fd_;
 		pending_fd_ = -1;
+		pending_has_rx_data_ = false;
 		connecting_ = false;
 		SetSocketOptions(peer_fd_);
 	}
@@ -429,7 +496,7 @@ void Pc386SerialService::ApplyModemActions(const HayesModem::Actions& actions, s
 			if (!fail.guest_rx.empty()) {
 				QueueGuestRx(fail.guest_rx.data(), fail.guest_rx.size());
 			}
-		} else if (!connecting_) {
+		} else if (!resolving_ && !connecting_) {
 			HayesModem::Actions ok;
 			modem_.OnConnected(now_ms, &ok);
 			if (!ok.guest_rx.empty()) {
@@ -462,6 +529,8 @@ void Pc386SerialService::WorkerMain()
 	while (true) {
 		int listen_fd = -1;
 		int peer_fd = -1;
+		int pending_fd = -1;
+		bool pending_has_rx = false;
 		bool want_pollout = false;
 		bool want_pollin = false;
 
@@ -472,14 +541,58 @@ void Pc386SerialService::WorkerMain()
 			const std::uint64_t now_ms = SteadyNowMs();
 
 			// Auto-connect for tcp_client mode.
-			if (config_.mode == "tcp_client" && peer_fd_ < 0 && now_ms >= next_reconnect_ms_) {
+			if (config_.mode == "tcp_client" && peer_fd_ < 0 && !resolving_ && now_ms >= next_reconnect_ms_) {
 				if (!BeginConnect(client_host_, client_port_, now_ms)) {
 					next_reconnect_ms_ = now_ms + kReconnectBackoffMs;
 				}
 			}
 
+			// Async hostname resolution completion or deadline expiry.
+			if (resolving_) {
+				if (now_ms >= connect_deadline_ms_) {
+					ClosePeer();
+					if (config_.mode == "modem") {
+						HayesModem::Actions act;
+						modem_.OnDisconnected(now_ms, &act);
+						ApplyModemActions(act, now_ms);
+					} else if (config_.mode == "tcp_client") {
+						next_reconnect_ms_ = now_ms + kReconnectBackoffMs;
+					}
+				} else if (resolve_state_) {
+					bool done = false;
+					std::vector<ResolveEntry> entries;
+					{
+						std::lock_guard<std::mutex> rlock(resolve_state_->mu);
+						if (resolve_state_->done) {
+							done = true;
+							entries.swap(resolve_state_->entries);
+						}
+					}
+					if (done) {
+						const std::uint64_t deadline_ms = connect_deadline_ms_;
+						resolving_ = false;
+						resolve_state_.reset();
+						connecting_ = false;
+						connect_deadline_ms_ = 0;
+						if (entries.empty() || !ConnectResolvedEntries(entries, deadline_ms)) {
+							if (config_.mode == "modem") {
+								HayesModem::Actions act;
+								modem_.OnDisconnected(now_ms, &act);
+								ApplyModemActions(act, now_ms);
+							} else if (config_.mode == "tcp_client") {
+								next_reconnect_ms_ = now_ms + kReconnectBackoffMs;
+							}
+						} else if (!connecting_ && config_.mode == "modem") {
+							HayesModem::Actions act;
+							modem_.OnConnected(now_ms, &act);
+							ApplyModemActions(act, now_ms);
+						}
+					}
+				}
+			}
+
 			// Connect timeout for async connect().
-			if (peer_fd_ >= 0 && connecting_ && now_ms >= connect_deadline_ms_) {
+			if (peer_fd_ >= 0 && connecting_ && !resolving_ && now_ms >= connect_deadline_ms_) {
 				ClosePeer();
 				if (config_.mode == "modem") {
 					HayesModem::Actions act;
@@ -530,14 +643,17 @@ void Pc386SerialService::WorkerMain()
 
 			listen_fd = listen_fd_;
 			peer_fd = peer_fd_;
+			pending_fd = pending_fd_;
+			pending_has_rx = pending_has_rx_data_;
 			want_pollout = (peer_fd_ >= 0 && (connecting_ || !peer_tx_buf_.empty()));
 			want_pollin = (peer_fd_ >= 0 && !connecting_ && guest_rx_buf_.size() < (kMaxQueuedBytes / 2u) && window_.RxSpace() > 0u);
 		}
 
-		struct pollfd pfds[2];
+		struct pollfd pfds[3];
 		nfds_t nfds = 0;
 		int listen_idx = -1;
 		int peer_idx = -1;
+		int pending_idx = -1;
 		if (listen_fd >= 0) {
 			listen_idx = static_cast<int>(nfds);
 			pfds[nfds].fd = listen_fd;
@@ -549,6 +665,19 @@ void Pc386SerialService::WorkerMain()
 			peer_idx = static_cast<int>(nfds);
 			pfds[nfds].fd = peer_fd;
 			pfds[nfds].events = static_cast<short>((want_pollin ? POLLIN : 0) | (want_pollout ? POLLOUT : 0));
+			pfds[nfds].revents = 0;
+			++nfds;
+		}
+		if (pending_fd >= 0) {
+			pending_idx = static_cast<int>(nfds);
+			pfds[nfds].fd = pending_fd;
+#ifdef POLLRDHUP
+			pfds[nfds].events = pending_has_rx
+				? static_cast<short>(POLLRDHUP)
+				: static_cast<short>(POLLIN | POLLRDHUP);
+#else
+			pfds[nfds].events = pending_has_rx ? static_cast<short>(0) : static_cast<short>(POLLIN);
+#endif
 			pfds[nfds].revents = 0;
 			++nfds;
 		}
@@ -580,8 +709,9 @@ void Pc386SerialService::WorkerMain()
 						close(acc);
 					}
 				} else if (config_.mode == "modem") {
-					if (peer_fd_ < 0 && pending_fd_ < 0 && modem_.state() == HayesModem::State::command) {
+					if (peer_fd_ < 0 && pending_fd_ < 0 && !resolving_ && modem_.state() == HayesModem::State::command) {
 						pending_fd_ = acc;
+						pending_has_rx_data_ = false;
 						HayesModem::Actions act;
 						modem_.OnIncomingCall(now_ms, &act);
 						ApplyModemActions(act, now_ms);
@@ -590,6 +720,34 @@ void Pc386SerialService::WorkerMain()
 					}
 				} else {
 					close(acc);
+				}
+			}
+		}
+
+		// Monitor unanswered incoming modem calls for caller disconnect.
+		if (pending_idx >= 0 && pending_fd_ == pending_fd) {
+			const short rev = pfds[pending_idx].revents;
+			bool dropped = (rev & (POLLERR | POLLHUP)) != 0;
+#ifdef POLLRDHUP
+			if (rev & POLLRDHUP) dropped = true;
+#endif
+			if (!dropped && (rev & POLLIN)) {
+				std::uint8_t peek_byte = 0;
+				const ssize_t n = recv(pending_fd_, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+				if (n > 0) {
+					pending_has_rx_data_ = true;
+				} else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+					dropped = true;
+				}
+			}
+			if (dropped) {
+				close(pending_fd_);
+				pending_fd_ = -1;
+				pending_has_rx_data_ = false;
+				if (config_.mode == "modem" && modem_.state() == HayesModem::State::ringing) {
+					HayesModem::Actions act;
+					modem_.OnDisconnected(now_ms, &act);
+					ApplyModemActions(act, now_ms);
 				}
 			}
 		}
@@ -605,19 +763,34 @@ void Pc386SerialService::WorkerMain()
 					if (ok) {
 						connecting_ = false;
 						connect_deadline_ms_ = 0;
+						pending_entries_.clear();
+						pending_entry_idx_ = 0;
 						if (config_.mode == "modem") {
 							HayesModem::Actions act;
 							modem_.OnConnected(now_ms, &act);
 							ApplyModemActions(act, now_ms);
 						}
 					} else {
-						ClosePeer();
-						if (config_.mode == "modem") {
-							HayesModem::Actions act;
-							modem_.OnDisconnected(now_ms, &act);
-							ApplyModemActions(act, now_ms);
-						} else if (config_.mode == "tcp_client") {
-							next_reconnect_ms_ = now_ms + kReconnectBackoffMs;
+						const std::uint64_t deadline_ms = connect_deadline_ms_;
+						close(peer_fd_);
+						peer_fd_ = -1;
+						connecting_ = false;
+						connect_deadline_ms_ = 0;
+						if (ConnectNextEntry(deadline_ms)) {
+							if (!connecting_ && config_.mode == "modem") {
+								HayesModem::Actions act;
+								modem_.OnConnected(now_ms, &act);
+								ApplyModemActions(act, now_ms);
+							}
+						} else {
+							ClosePeer();
+							if (config_.mode == "modem") {
+								HayesModem::Actions act;
+								modem_.OnDisconnected(now_ms, &act);
+								ApplyModemActions(act, now_ms);
+							} else if (config_.mode == "tcp_client") {
+								next_reconnect_ms_ = now_ms + kReconnectBackoffMs;
+							}
 						}
 					}
 				}

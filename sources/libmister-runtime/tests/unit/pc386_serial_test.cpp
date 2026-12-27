@@ -291,6 +291,46 @@ void TestHayesModem()
 	act = {};
 	SendText(m, "ATZ\r", 13200, &act);
 	assert(act.hangup && m.state() == HayesModem::State::command);
+	// Dial target parsing preserves hostnames beginning with T, P, I, or W.
+	const struct {
+		const char* cmd;
+		const char* host;
+		std::uint16_t port;
+	} dial_cases[] = {
+		{"ATDT www.example.com:23\r", "www.example.com", 23},
+		{"ATD www.example.com:23\r", "www.example.com", 23},
+		{"ATDwww.example.com:23\r", "www.example.com", 23},
+		{"ATDTbbs.example.com:23\r", "bbs.example.com", 23},
+		{"ATDP test.example.com:23\r", "test.example.com", 23},
+		{"ATDI 127.0.0.1:23\r", "127.0.0.1", 23},
+		{"ATDT127.0.0.1:2323\r", "127.0.0.1", 2323},
+		{"ATD i.example.com:23\r", "i.example.com", 23},
+	};
+	for (const auto& tc : dial_cases) {
+		HayesModem dm;
+		HayesModem::Actions dact;
+		SendText(dm, tc.cmd, 0, &dact);
+		assert(dact.dial && dact.dial_host == tc.host && dact.dial_port == tc.port);
+	}
+
+	// Incomplete escape sequences (1 or 2 '+' bytes) flush when guard time expires.
+	for (const char* plus : {"+", "++"}) {
+		HayesModem em;
+		HayesModem::Actions eact;
+		SendText(em, "ATE0S12=5\r", 0, &eact);
+		eact = {};
+		SendText(em, "ATDT 127.0.0.1:23\r", 10, &eact);
+		eact = {};
+		em.OnConnected(20, &eact);
+		eact = {};
+		SendText(em, plus, 200, &eact);
+		assert(eact.peer_tx.empty() && em.state() == HayesModem::State::online);
+		em.Tick(250, &eact);
+		assert(eact.peer_tx.empty() && em.state() == HayesModem::State::online);
+		em.Tick(350, &eact);
+		assert(BytesToString(eact.peer_tx) == plus && em.state() == HayesModem::State::online);
+	}
+
 	// Numeric result mode (ATV0) and quiet mode (ATQ1).
 	act = {};
 	SendText(m, "ATE0V0\r", 13300, &act);

@@ -336,6 +336,126 @@ void TestModemIncomingAutoAnswer()
 	service.Stop();
 }
 
+void TestPendingIncomingCallDisconnect()
+{
+	FakeWindowOperations ops(FesPc386SerialWindowBytes);
+	DiskWindow win(ops);
+	Pc386SerialService service;
+
+	// Pick an ephemeral port (listen_port=0 disables the modem listener).
+	int probe = socket(AF_INET, SOCK_STREAM, 0);
+	assert(probe >= 0);
+	struct sockaddr_in addr;
+	std::memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = 0;
+	assert(bind(probe, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
+	socklen_t alen = sizeof(addr);
+	assert(getsockname(probe, reinterpret_cast<struct sockaddr*>(&addr), &alen) == 0);
+	const std::uint16_t port = ntohs(addr.sin_port);
+	close(probe);
+
+	Pc386SerialConfig cfg{"modem", "", port, false};
+	assert(service.Start(&win, cfg).ok());
+	assert(service.BoundListenPort() == port);
+
+	MockGuest guest(ops.memory.data());
+	guest.SendString("ATE0\r");
+	assert(guest.WaitForRxContains("OK").find("OK") != std::string::npos);
+
+	// Caller 1 connects, triggers RING, then disconnects before ATA.
+	int caller1 = socket(AF_INET, SOCK_STREAM, 0);
+	assert(caller1 >= 0);
+	assert(connect(caller1, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
+	assert(guest.WaitForRxContains("RING").find("RING") != std::string::npos);
+	assert(service.Stats().state == "ringing");
+
+	close(caller1);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (service.Stats().state != "command") {
+		assert(std::chrono::steady_clock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+
+	// Caller 2 connects afterwards, is accepted, rings, and can be answered with ATA.
+	int caller2 = socket(AF_INET, SOCK_STREAM, 0);
+	assert(caller2 >= 0);
+	assert(connect(caller2, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
+	assert(guest.WaitForRxContains("RING").find("RING") != std::string::npos);
+	assert(service.Stats().state == "ringing");
+
+	guest.SendString("ATA\r");
+	assert(guest.WaitForRxContains("CONNECT 115200").find("CONNECT 115200") != std::string::npos);
+	assert(guest.Dcd());
+
+	const char msg[] = "OK2";
+	assert(send(caller2, msg, 3, 0) == 3);
+	assert(guest.WaitForRxContains("OK2").find("OK2") != std::string::npos);
+	close(caller2);
+	service.Stop();
+}
+
+void TestModemAsyncHostnameAndFastStop()
+{
+	// Verify non-numeric hostname ("localhost") resolves asynchronously and connects.
+	int ls = socket(AF_INET, SOCK_STREAM, 0);
+	assert(ls >= 0);
+	struct sockaddr_in addr;
+	std::memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = 0;
+	assert(bind(ls, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
+	assert(listen(ls, 1) == 0);
+	socklen_t alen = sizeof(addr);
+	assert(getsockname(ls, reinterpret_cast<struct sockaddr*>(&addr), &alen) == 0);
+	const std::uint16_t port = ntohs(addr.sin_port);
+
+	std::atomic<bool> accepted{false};
+	std::thread server_thread([&] {
+		int c = accept(ls, nullptr, nullptr);
+		if (c >= 0) {
+			accepted.store(true);
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			close(c);
+		}
+		close(ls);
+	});
+
+	FakeWindowOperations ops(FesPc386SerialWindowBytes);
+	DiskWindow win(ops);
+	Pc386SerialService service;
+	Pc386SerialConfig cfg{"modem", "", 0, false};
+	assert(service.Start(&win, cfg).ok());
+
+	MockGuest guest(ops.memory.data());
+	guest.SendString("ATE0\r");
+	assert(guest.WaitForRxContains("OK").find("OK") != std::string::npos);
+
+	guest.SendString("ATDT localhost:" + std::to_string(port) + "\r");
+	assert(guest.WaitForRxContains("CONNECT 115200").find("CONNECT 115200") != std::string::npos);
+	assert(accepted.load());
+	service.Stop();
+	server_thread.join();
+
+	// Verify Stop() returns promptly even while a non-numeric hostname dial is in flight.
+	FakeWindowOperations ops2(FesPc386SerialWindowBytes);
+	DiskWindow win2(ops2);
+	Pc386SerialService service2;
+	assert(service2.Start(&win2, cfg).ok());
+	MockGuest guest2(ops2.memory.data());
+	guest2.SendString("ATE0\r");
+	assert(guest2.WaitForRxContains("OK").find("OK") != std::string::npos);
+	guest2.SendString("ATDT nonexistent.invalid:23\r");
+	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const auto t0 = std::chrono::steady_clock::now();
+	service2.Stop();
+	const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - t0).count();
+	assert(elapsed_ms < 200);
+}
+
 } // namespace
 
 int main()
@@ -343,6 +463,8 @@ int main()
 	TestNullModemTcpRoundTrip();
 	TestModemDialEchoEscapeHangup();
 	TestModemIncomingAutoAnswer();
+	TestPendingIncomingCallDisconnect();
+	TestModemAsyncHostnameAndFastStop();
 	std::cout << "pc386_serial_service_test PASS\n";
 	return 0;
 }

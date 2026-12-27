@@ -567,13 +567,16 @@ void HayesModem::ExecuteCommandLine(const std::string& raw_line, std::uint64_t n
 		++pos;
 
 		if (ch == 'D') {
-			// Dial modifier(s): T, P, I, W, ',' etc.
-			while (pos < line.size()) {
+			// Consume at most one optional dial modifier directly following 'D'
+			// so hostnames beginning with T, P, I, or W remain intact.
+			if (pos < line.size()) {
 				const char m = static_cast<char>(std::toupper(static_cast<unsigned char>(line[pos])));
-				if (m == 'T' || m == 'P' || m == 'I' || m == 'W' || m == ' ' || m == '\t') {
+				const bool next_is_sep_or_addr = (pos + 1u < line.size()) &&
+					(line[pos + 1u] == ' ' || line[pos + 1u] == '\t' ||
+					 std::isdigit(static_cast<unsigned char>(line[pos + 1u])) ||
+					 line[pos + 1u] == '[');
+				if (m == 'T' || m == 'P' || (m == 'I' && next_is_sep_or_addr)) {
 					++pos;
-				} else {
-					break;
 				}
 			}
 			const std::string target = TrimSpaces(line.substr(pos));
@@ -759,13 +762,17 @@ void HayesModem::OnPeerRx(const std::uint8_t* data, std::size_t len,
 
 void HayesModem::Tick(std::uint64_t now_ms, Actions* out)
 {
-	if (state_ == State::online && esc_armed_ && esc_count_ == 3u) {
+	if (state_ == State::online && esc_count_ > 0u) {
 		const std::uint64_t guard_ms = static_cast<std::uint64_t>(s_regs_[12]) * 20u;
 		if (now_ms >= esc_last_ms_ && (now_ms - esc_last_ms_) >= guard_ms) {
-			esc_count_ = 0;
-			esc_armed_ = false;
-			state_ = State::online_command;
-			EmitResult(0, "OK", out);
+			if (esc_armed_ && esc_count_ == 3u) {
+				esc_count_ = 0;
+				esc_armed_ = false;
+				state_ = State::online_command;
+				EmitResult(0, "OK", out);
+			} else {
+				FlushEscapeBuffer(out);
+			}
 		}
 	}
 
