@@ -38,7 +38,6 @@ CORE = 'fes.pc386'
 # (Deano, 7 Dec 2026, #38).
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
           'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
-          'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
           'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py',
           'fes.core-pilot': 'boards/de25nano/core_pilot/signoff_bases.py',
