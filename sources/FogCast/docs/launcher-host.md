@@ -279,9 +279,16 @@ external display. Pair with a DE25 and install a compatible DS package.
 Open a raw `.nds` card in the library, then choose **Set up DS** in
 Details. For an archived game, extract the card and rescan the library
 first. Select the installed core by version and package ID, choose the
-save chip type and size for this card, and confirm **Play**. The first
-three sizes use EEPROM, the larger three use flash. For the original
-Beacon test use **EEPROM 64 KiB**. Back returns to the previous choice.
+save chip type and size for this card, and confirm **Play**. Back returns
+to the previous choice.
+
+The game expects a particular chip. A wrong choice can leave the
+screens blank or prevent saving. The first three sizes use EEPROM
+and the larger three use flash. For the original homebrew, use
+**EEPROM 512 bytes** for Beacon, **EEPROM 64 KiB** for the EEPROM
+test and **Flash 256 KiB** for the flash test. Once the card has
+saved data, choose the same capacity on each launch. A different
+card at the same library path gets its own save.
 
 The host checks the card digest again at launch. If the file changed,
 retry opens the same edition for a fresh selection. The launcher cannot
