@@ -31,7 +31,7 @@ from two places:
 
 - **Native cores** (`fes.*`) are written for FES.
 - **MiSTer ports** (`mister.*`) are MiSTer cores rebuilt from source for the
-  DE25-Nano. Each keeps its own licence in its own fork.
+  DE25-Nano. Each keeps its own licence record in a fork of the upstream project.
 
 ## Repositories
 
@@ -41,6 +41,7 @@ from two places:
 | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the pinned fes commit, the core pins and the catalog spec |
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1 and CPS-2 ports |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -155,6 +156,10 @@ three family cores, starts again there.
 
 All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
+
+The JTFRAME projects `mister.jtcps1` and `mister.jtcps2` are in development
+for DE25 Linux. They have no release pins yet. They use matching JTCPS1
+or JTCPS2 MRA metadata and the user's own ROM sets.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |

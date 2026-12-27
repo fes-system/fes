@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+DE25 Linux JTFRAME CPS media has host coverage for bound FESMRA1 admission,
+byte-wide file bursts above 32 MiB, six game buttons and coin/start input.
+Kit transfer time, game launch, NVRAM, audio and video need exact-package
+hardware tests.
+
 The DE25 PC286 HDMI+PR persona can bind a staged hard disk to a game in the
 Linux runtime and FesOS. Focused software tests cover the held-guest disk
 handoff, paged sector save and relaunch, request validation, and retention of

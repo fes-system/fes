@@ -217,6 +217,13 @@ declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
 the MRA names, and the presenter uses it in place of the core's rotation until
 the next game or session. The picture's shape stays the core's.
 
+The experimental JTFRAME CPS ports use that file path for every download
+and require a nonempty ROM at index 0.
+For `mister.jtcps2` a library-bound FESMRA1 stream can reach 64 MiB.
+The runtime checks the staged file's size, download table and full library
+digest before transfer. Unbound media and other arcade streams keep their
+32 MiB limit.
+
 A shell image of 1.7 or later built for a port whose SDRAM table asks for
 both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives
 P and the sprites 128 MiB instead of one chip's 64 MiB, and, with the core
@@ -639,7 +646,7 @@ optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016
 `OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
 contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
 admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
-declared slots. For MiSTer shell cores other than PSX, Sega CD, Neo Geo and N64, `NativeHardware`
+declared slots. For MiSTer shell cores other than PSX, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
 also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
 payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
 `ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the

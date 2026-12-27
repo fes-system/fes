@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"testing"
 	"time"
@@ -34,6 +35,64 @@ func TestAtariStGeometryAndBPB(t *testing.T) {
 	binary.LittleEndian.PutUint16(bpb[24:26], 9)
 	if AtariStBaseBpbValid(bpb, 80*2*10*512) {
 		t.Fatal("mismatched BPB accepted")
+	}
+}
+
+// A scoped DE25 MAC costs about 8 ms of ownership checks per unbatched
+// register access. A batch pays that cost once for the whole query.
+type timedEjectIO struct {
+	*spectrumMediaFaultIO
+	now        time.Time
+	batchCost  time.Duration
+	batchWords int
+	ejects     int
+}
+
+func (p *timedEjectIO) Read32(offset uint32) (uint32, error) {
+	p.now = p.now.Add(8 * time.Millisecond)
+	return p.spectrumMediaFaultIO.Read32(offset)
+}
+
+func (p *timedEjectIO) Write32(offset, word uint32) error {
+	p.now = p.now.Add(8 * time.Millisecond)
+	if word>>24&0x7f == g.FesComputerOpcodeMediaEject {
+		p.ejects++
+		p.mediaState = uint16(g.FesComputerMediaStateEmpty)
+	}
+	return p.spectrumMediaFaultIO.Write32(offset, word)
+}
+
+func (p *timedEjectIO) WithMediaInfoBatch(send func(IO) error) error {
+	start := len(p.writes)
+	err := send(p.spectrumMediaFaultIO)
+	p.batchWords += len(p.writes) - start
+	p.now = p.now.Add(p.batchCost)
+	return err
+}
+
+func TestLiveEjectBatchesOnlyPreflightWithinOriginalDeadline(t *testing.T) {
+	for _, cost := range []time.Duration{8 * time.Millisecond, time.Second} {
+		t.Run(cost.String(), func(t *testing.T) {
+			p := &timedEjectIO{
+				spectrumMediaFaultIO: &spectrumMediaFaultIO{
+					faultIO: fixture(wanted()), mediaState: uint16(g.FesComputerMediaStateReady),
+				},
+				batchCost: cost,
+			}
+			c := &Computer{io: p, limits: limits()}
+			c.limits.Now = func() time.Time { return p.now }
+			err := c.EjectMedia(context.Background(), 0)
+			if p.batchWords != 6 {
+				t.Fatalf("batched %d words, want six media info fields", p.batchWords)
+			}
+			if cost == time.Second {
+				if !errors.Is(err, ErrLimit) || !c.retired || p.ejects != 0 {
+					t.Fatalf("expired batch: err=%v retired=%t ejects=%d", err, c.retired, p.ejects)
+				}
+			} else if err != nil || p.ejects != 1 || len(p.writes) != 8 {
+				t.Fatalf("eject: err=%v ejects=%d writes=%d", err, p.ejects, len(p.writes))
+			}
+		})
 	}
 }
 

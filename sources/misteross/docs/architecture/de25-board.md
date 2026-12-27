@@ -352,6 +352,16 @@ The [physical diagnostic](../../../../docs/validation/2026-10-30-de25-embedded-c
 checks that endpoint and its local responder on one exact DE25 SOF through JTAG;
 it does not change the physical-DDR, firmware or package-admission boundaries.
 
+## DE25 MiSTer port source
+
+The [MiSTer port producer](../../boards/de25nano/producers/build_mister_port_package.py)
+selects one project at a reviewed commit on the fork's `fes` branch. A port
+uses the repository root or, in a fork that serves several cores,
+`fes/ports/<core_id>/`. Each such directory contains a complete project
+with regular files, its own `fes/port.toml`, licence record and timing
+tables. The registry moves the fork's pins together. Each core keeps a
+separate recipe, package and qualification. See the [porter guide](../../../../docs/mister-ports.md).
+
 ## DE25-Nano board diagnostic
 
 The standalone [SH-4 diagnostic](../../cores/fes-common/rtl/sh4/README.md)
