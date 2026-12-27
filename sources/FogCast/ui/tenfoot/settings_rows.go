@@ -478,9 +478,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	if a.catalogSvc != nil {
 		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
 	}
+	rows = append(rows, SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"})
+	if !a.kitHost {
+		// The page lists a PC host's published cores, which an FES has none
+		// of: its cores come from Get More.
+		rows = append(rows, SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()})
+	}
 	rows = append(rows,
-		SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
-		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
 	if a.kitSoftware != nil {
