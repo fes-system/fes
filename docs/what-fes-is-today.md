@@ -162,9 +162,10 @@ The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-
 HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
 cartridges only. CD media and save export are outside that package.
 
-The experimental CPS-1 and CPS-2 ports for DE25 Linux share one JTFRAME
-revision. Each has its own package and uses matching JTCPS1 or JTCPS2
-MRA metadata with the user's own ROM sets.
+The DE25 Linux catalog lists the two experimental Capcom ports by default
+once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
+its own package and uses matching JTCPS1 or JTCPS2 MRA metadata with the
+user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -184,16 +185,16 @@ MRA metadata with the user's own ROM sets.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.jtcps1` | Capcom CPS-1 | held-back |
-| `mister.jtcps2` | Capcom CPS-2 | held-back |
+| `mister.jtcps1` | Capcom CPS-1 | v2 |
+| `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
 26 December the nightly catalog had nine ports: every v2 port above except the
 Game Boy Advance, the four that became v2 later that day (Game Boy,
-PlayStation, SVI-328 and Pac-Man) and the Nintendo 64, which became v2 on
-27 December. The stable catalog had only the NES.
+PlayStation, SVI-328 and Pac-Man), the Nintendo 64 and both Capcom ports.
+The stable catalog had only the NES.
 
 Which games were tested on each core, with the result, is on the
 systems pages of [fes-system.org](https://fes-system.org/cores/). The records

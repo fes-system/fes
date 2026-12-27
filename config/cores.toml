@@ -179,7 +179,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
 commit = "9b71082d4682a498429d57e083dc11d28fc26330"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.jtcps2"
@@ -187,7 +187,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
 commit = "9b71082d4682a498429d57e083dc11d28fc26330"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.fes-pce"
