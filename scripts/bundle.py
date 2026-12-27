@@ -86,7 +86,41 @@ def _de25_license_arguments(env, recipe):
     return ['--license-file', str(path)]
 
 
-def authenticate_misteross_origin(source):
+def _authenticate_nds_assembly(top, source, recipe, urls):
+    """Only native_core.py's one-commit DS assembly may use the family origin."""
+    from cores import NATIVE_REPOSITORY, core_family
+    from native_core import RECORD
+
+    origin = NATIVE_REPOSITORY.format(family="nds")
+    producer = "boards/de25nano/producers/build_nds_package.py"
+    if (urls != [origin] or recipe.board != "de25-nano" or recipe.producer_script != producer or
+            recipe.producer_module != "boards.de25nano.producers.build_nds_package"):
+        raise ValueError("DS producer requires the canonical DE25 family origin and recipe")
+
+    def committed(path):
+        data = subprocess.check_output(["git", "-C", str(top), "show", "HEAD:" + path.relative_to(top).as_posix()])
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+            raise ValueError("DS assembly source differs from its commit")
+        return data
+
+    record = json.loads(committed(top / RECORD))
+    declaration = "cores/fes-nds/fes/core.toml"
+    committed(source / producer)
+    contract = core_family.load(source / declaration, committed(source / declaration))
+    if (not isinstance(record, dict) or record.get("repository") != origin or record.get("family") != "nds" or
+            not isinstance(record.get("commit"), str) or not HEX40.fullmatch(record["commit"]) or
+            not contract["fes_ref"] or record.get("fes_ref") != contract["fes_ref"] or
+            not isinstance(record.get("files"), list) or declaration not in record["files"] or producer not in record["files"] or
+            "fes.nds" not in contract["cores"] or not contract["de25"] or
+            contract["de25"]["producer"] != producer or contract["de25"]["input_profile"] != "computer"):
+        raise ValueError("DS assembly and pinned family contract differ")
+    # A materialized module is a detached copy of the root assembly commit.
+    actual = subprocess.check_output(["git", "-C", str(top), "show", "-s", "--format=%P%n%s", "HEAD"], text=True)
+    if actual != f"\nAssemble {origin} {record['commit']} on fes {record['fes_ref']}\n":
+        raise ValueError("expected the native DS assembly commit")
+
+
+def authenticate_misteross_origin(source, recipe=None):
     """Validate snapshot provenance without modifying its repository config."""
     source = Path(source).resolve()
     try:
@@ -98,6 +132,8 @@ def authenticate_misteross_origin(source):
         urls = subprocess.check_output(
             ["git", "-C", str(source), "remote", "get-url", "--all", "origin"],
             text=True).splitlines()
+        if recipe is not None and recipe.core_id == "fes.nds":
+            return _authenticate_nds_assembly(top, source, recipe, urls)
         accepted = ([repository], [repository.removesuffix(".git")])
         if len(urls) != 1 or normalize_known_origin(urls[0]) != repository:
             raise ValueError(
@@ -148,7 +184,7 @@ def canonical_package_record(source, env=None, recipe=None, *, selection_only=Fa
     recipe = recipe_for("fes.pong") if recipe is None else recipe
     license_arguments = _de25_license_arguments(env, recipe)
     source = Path(source).resolve()
-    authenticate_misteross_origin(source)
+    authenticate_misteross_origin(source, recipe)
     program = r'''
 import sys
 import json
