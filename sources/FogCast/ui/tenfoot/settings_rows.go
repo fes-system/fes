@@ -50,6 +50,8 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
+		ScopeFocus:          a.settingsScopeFocus,
+		Places:              a.topBarPlacesLocked(),
 		Rows:                rows,
 		Loading:             a.settingsLoading,
 		Busy:                a.settingsBusy,
@@ -699,7 +701,10 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "change", extra, leave)
 	}
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
-		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
+		base := settingsActionHint(kind, "open", topBarHint(kind), leave)
+		if a.settingsScopeFocus {
+			base = "Left/Right scope  Down settings  " + topBarHint(kind) + "  " + backWord(kind) + " " + leave
+		}
 		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
 	}
 	if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {

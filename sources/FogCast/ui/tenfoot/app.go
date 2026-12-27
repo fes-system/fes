@@ -194,6 +194,7 @@ type App struct {
 	settingsOpen              bool
 	settingsScopeChanged      bool
 	settingsIndex             int
+	settingsScopeFocus        bool
 	settingsGen               int
 	settingsWriteGen          int
 	settingsPatchSeq          int

@@ -17,6 +17,8 @@ local CORE_FILTERS = {
 local retro = require "retro"
 
 local ROW_H = 24
+-- Get More and Settings, at the right of the top bar.
+local ROUTES = { { id = "catalog", label = "Get More" }, { id = "settings", label = "Settings" } }
 
 local function th() return room.theme or {} end
 
@@ -381,20 +383,8 @@ function on_input(cmd)
     rooms.back()
     return true
   end
-  if cmd == "filter_prev" then
-    tab_i = ((tab_i - 2) % #TABS) + 1
-    selected_i = 1
-    scroll_i = 1
-    if focus == "filters" and TABS[tab_i].id ~= "cores" then focus = "list" end
-    publish_destination()
-    return true
-  end
-  if cmd == "filter_next" then
-    tab_i = (tab_i % #TABS) + 1
-    selected_i = 1
-    scroll_i = 1
-    if focus == "filters" and TABS[tab_i].id ~= "cores" then focus = "list" end
-    publish_destination()
+  if cmd == "filter_prev" or cmd == "filter_next" then
+    rooms.place(retro.step_place("catalog", cmd == "filter_next" and 1 or -1))
     return true
   end
   if cmd == "sort" or cmd == "filter" then
@@ -486,7 +476,9 @@ local function pointer(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if not n then return end
-  if kind == "tab" and TABS[n] then
+  if kind == "place" or kind == "route" and n == 2 then
+    if activate then rooms.place(kind == "route" and "settings" or n == 2 and "systems" or "games") end
+  elseif kind == "tab" and TABS[n] then
     focus = "tabs"
     set_tab(n)
   elseif kind == "filter" and CORE_FILTERS[n] then
@@ -546,7 +538,7 @@ local function legend(tab, sel)
   if a ~= "" then parts[#parts + 1] = a end
   if y ~= "" then parts[#parts + 1] = y end
   parts[#parts + 1] = "X Refresh"
-  parts[#parts + 1] = "LB/RB Tab"
+  parts[#parts + 1] = "LB/RB Menu"
   parts[#parts + 1] = "B Back"
   return table.concat(parts, "   ")
 end
@@ -717,19 +709,19 @@ local function onboarding_box(g, t)
   retro.text(g, onboarding.busy and "Adding folder and scanning…" or room.hint("A Scan now   B Dismiss"), mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
 end
 
+local function top_bar(g)
+  retro.top_bar(g, "catalog", ROUTES, { tab = "place", route = "route" })
+end
+
 local function chrome(g, top, bottom, lw, dx, dw)
   local t = th()
   retro.background(g)
-  retro.rect(g, 0, 0, g.w, 20, t.header_bar)
-  retro.rect(g, 0, 20, g.w, 1, t.secondary)
-  retro.text(g, "FES", 8, 6, { face = "pixel", color = t.highlight, on = "header_bar" })
-  retro.text(g, "GET MORE", 8 + retro.measure(g, "FES", 8, "pixel") + 12, 6, { face = "pixel", color = t.secondary, on = "header_bar", dim = true })
   local ph = bottom - top
   retro.bevel(g, 8, top, lw, ph, { fill = t.surface, inset = true })
   retro.bevel(g, dx, top, dw, ph, { fill = t.surface, inset = true })
 end
 
--- Tabs: LB/RB move between them from anywhere.
+-- Tabs: Up from the list or the filters reaches them, then Left/Right.
 local function tab_width(g, tab)
   return retro.measure(g, string.upper(tab.label), 8, "pixel") + 16
 end
@@ -816,6 +808,7 @@ function draw()
 
   gfx.clear(t.background)
   gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
+  gfx.segment("top bar", top_bar, g)
   gfx.segment("tabs|" .. tab_i, draw_tabs, g)
   if focus == "tabs" then button_focus(g, TABS, tab_width, tab_i, 26, 14) end
   if tab == "cores" then

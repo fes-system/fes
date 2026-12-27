@@ -63,6 +63,9 @@ func (a *App) applyRoomActionsLocked() {
 		case rooms.ActionHome:
 			a.openHomeRoomAsRootLocked()
 			return
+		case rooms.ActionPlace:
+			a.goToPlaceLocked(act.Place)
+			return
 		case rooms.ActionOpenRoom:
 			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, act.InitialCoreID)
 			return
