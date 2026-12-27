@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tomllib
 import unittest
 import unittest.mock
@@ -88,7 +89,8 @@ class AtariStFamilyTest(unittest.TestCase):
         from scripts import fetch_atari_st_emutos as sim
         spec = importlib.util.spec_from_file_location("fes_bundled_firmware", FES / "scripts/bundled_firmware.py")
         bundled = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(bundled)
+        with unittest.mock.patch.object(sys, "path", [str(FES / "scripts"), *sys.path]):
+            spec.loader.exec_module(bundled)
         emutos = next(entry for entry in bundled.FIRMWARE if entry["core_id"] == "fes.atari-st")
         archive = bundled.ARCHIVES["emutos-192k"]
         self.assertEqual((archive["url"], archive["sha256"]), (sim.URL, sim.ARCHIVE_SHA256))

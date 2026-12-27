@@ -243,7 +243,6 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertTrue((ROOT / sf['licence_path']).is_file())
 
 
-
 class CatalogOpenROMTests(unittest.TestCase):
     """--catalog stages FES's open ROMs from a commit of the tree."""
 
