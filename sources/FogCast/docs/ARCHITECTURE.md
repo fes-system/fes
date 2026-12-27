@@ -2266,7 +2266,11 @@ ROMs, media or expansion selections from another model or replacing live play.
 It resolves an explicitly selected entry directly if it falls outside the
 filtered library query. **Set up system** reads installed package versions and
 sealed ROM requirements without needing publication; the same overlay also
-links to published installation/setup. **Media for next start** reads package
+links to published installation/setup. On an FES, a core
+that lacks only firmware the host supplies skips setup: **Start** calls
+`session.launch_core`, and the kit host makes the package's library entry with
+that firmware (`KitHostEntry`), reuses it later, and launches it.
+**Media for next start** reads package
 capabilities and saves the selected role with package/media compare-and-swap.
 Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
