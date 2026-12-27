@@ -5,8 +5,8 @@ import importlib.util
 import sys
 import unittest
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = Path(__file__).resolve().parents[1]
+HERE = ROOT / "boards/de25nano/atari-st"
 
 spec = importlib.util.spec_from_file_location("de25_atari_st_derive", HERE / "derive.py")
 derive = importlib.util.module_from_spec(spec)
