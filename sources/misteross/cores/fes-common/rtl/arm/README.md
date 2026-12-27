@@ -44,6 +44,12 @@ for the next word. A stalled store keeps its data. Each reset clears a
 validity mask, so unwritten registers read as zero even when memory
 retains data from a previous run.
 
+The register shifter uses the low byte of Rs and bypasses the shift
+when that register is unwritten. Forwarded values take precedence.
+Only five bits drive the shift distance. The upper three bits select
+the large-count cases. Logical right, arithmetic right and rotate right
+share a shifter with zero, sign or wraparound fill.
+
 A multiply captures its product and addend in EXEC. One additional enabled
 clock performs accumulation, flag updates and writeback with the bus idle.
 A long multiply writes its high half on that clock. The low half commits

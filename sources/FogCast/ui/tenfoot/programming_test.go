@@ -25,6 +25,9 @@ func programmingTestApp(a *App) {
 	a.SetNativeSessionDisplay(true, nil)
 	a.SetGuestKeyTap(func(context.Context, string, uint64, uint8, uint8) error { return nil })
 	a.SetProgrammingKeyboard(func(id, pkg string, gen uint64) image.Rectangle {
+		if id == "fes.c64" {
+			return image.Rect(256, 0, 1024, 544)
+		}
 		if id == "fes.zx81" {
 			return image.Rect(280, 0, 1000, 540)
 		}
@@ -33,7 +36,7 @@ func programmingTestApp(a *App) {
 }
 
 func TestProgrammingToggleReturnsInputAndPersistsByCore(t *testing.T) {
-	for _, machine := range []string{"spectrum", "zx81"} {
+	for _, machine := range []string{"spectrum", "zx81", "c64"} {
 		t.Run(machine, func(t *testing.T) {
 			prior := programmingSession(machine)
 			_, app, _ := newSurroundKit(t, prior)
@@ -74,31 +77,44 @@ func TestProgrammingToggleReturnsInputAndPersistsByCore(t *testing.T) {
 	}
 }
 
-func TestProgrammingZX81PadFromTapePicker(t *testing.T) {
-	prior := programmingSession("zx81")
-	tape := computerTapeDisplaySession().CorePackage
-	prior.CorePackage.MediaUnits = tape.MediaUnits
-	prior.CorePackage.ActiveInterfaces = append(prior.CorePackage.ActiveInterfaces, tape.ActiveInterfaces[0])
-	_, app, _ := newSurroundKit(t, prior)
-	programmingTestApp(app)
-	app.SetSurround(false)
-	app.NoteInput(InputGamepad, 1)
-	waitFor(t, app, "playing", func(s Snapshot) bool { return !s.Surround.Active && app.coreOwnsPadInput() })
-	for _, enabled := range []bool{true, false} {
-		app.HandleCommand(CmdHome, time.Now())
-		waitFor(t, app, "tape picker", func(s Snapshot) bool {
-			return s.TapePicker.Keyboard && !s.TapePicker.Busy
-		})
-		if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "X Keyboard") {
-			t.Fatalf("no keyboard shortcut in tape picker %q", hint)
-		}
-		// Native multi-input sends X and Y as the x and i menu keys.
-		app.HandleCommand(CommandFromKey("x"), time.Now())
-		waitFor(t, app, "keyboard", func(s Snapshot) bool { return s.GuestKeyboard.ProgrammingAvailable })
-		app.HandleCommand(CommandFromKey("i"), time.Now())
-		waitFor(t, app, "ZX81 typing", func(s Snapshot) bool {
-			return !s.Session.ControlsOpen && s.GuestKeyboard.Machine == "" &&
-				(s.Programming.Machine == "zx81") == enabled && app.ForwardsPlayHID()
+func TestProgrammingPadFromMediaPicker(t *testing.T) {
+	for _, machine := range []string{"zx81", "c64"} {
+		t.Run(machine, func(t *testing.T) {
+			prior := programmingSession(machine)
+			media := computerTapeDisplaySession().CorePackage
+			if machine == "c64" {
+				media = machineDisplaySession().CorePackage
+			}
+			prior.CorePackage.MediaUnits = media.MediaUnits
+			prior.CorePackage.ActiveInterfaces = append(prior.CorePackage.ActiveInterfaces, media.ActiveInterfaces[0])
+			_, app, _ := newSurroundKit(t, prior)
+			programmingTestApp(app)
+			app.SetSurround(false)
+			app.NoteInput(InputGamepad, 1)
+			waitFor(t, app, "playing", func(s Snapshot) bool { return !s.Surround.Active && app.coreOwnsPadInput() })
+			for _, enabled := range []bool{true, false} {
+				app.HandleCommand(CmdHome, time.Now())
+				waitFor(t, app, "media picker", func(s Snapshot) bool {
+					return s.TapePicker.Keyboard && !s.TapePicker.Busy
+				})
+				s := app.Snapshot()
+				// The 1541 panel draws the X shortcut in its header.
+				if machine == "c64" {
+					if !machineMediaPanel(s) || s.TapePicker.Medium != "d64" {
+						t.Fatal("expected the 1541 picker")
+					}
+				} else if !strings.Contains(s.TapePicker.Hint, "X Keyboard") {
+					t.Fatalf("no keyboard shortcut in media picker %q", s.TapePicker.Hint)
+				}
+				// Native multi-input sends X and Y as the x and i menu keys.
+				app.HandleCommand(CommandFromKey("x"), time.Now())
+				waitFor(t, app, "keyboard", func(s Snapshot) bool { return s.GuestKeyboard.ProgrammingAvailable })
+				app.HandleCommand(CommandFromKey("i"), time.Now())
+				waitFor(t, app, machine+" typing", func(s Snapshot) bool {
+					return !s.Session.ControlsOpen && s.GuestKeyboard.Machine == "" &&
+						(s.Programming.Machine == machine) == enabled && app.ForwardsPlayHID()
+				})
+			}
 		})
 	}
 }

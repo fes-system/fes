@@ -47,7 +47,7 @@ func (a *App) settingsCatalogSourcesRowsLocked() []SettingsRow {
 			var val string
 			switch {
 			case a.settingsConfirm == rowID:
-				val = "A again to remove"
+				val = a.padHintLocked("A again to remove")
 			case src.Official:
 				val = "Official  ·  " + state
 			case src.Error != "":

@@ -85,6 +85,8 @@ func TestGetMoreRetroRender(t *testing.T) {
 					t.Fatalf("Get More is missing %q:\n%s", want, text)
 				}
 			}
+			legend := usePlayStationPad(app).apply("A Reinstall   Y Remove   X Refresh   LB/RB Tab   B Back")
+			s = waitFor(t, app, "the pad's own glyphs", func(s Snapshot) bool { return roomTextHas(s, legend) })
 			for _, hit := range s.Room.Frame.Hits {
 				if hit.X < 0 || hit.Y < 0 || hit.X+hit.W > float32(s.Room.Width)+1 || hit.Y+hit.H > float32(s.Room.Height)+1 {
 					t.Fatalf("control %q outside the room: %+v", hit.ID, hit)
