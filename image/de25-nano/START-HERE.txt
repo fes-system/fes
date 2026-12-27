@@ -20,6 +20,13 @@ always blinks on a new board.
 FES then starts on the screen, now and from then on. If HPS_LED gives three
 short flashes, there is a problem: leave the board on and do what the page says.
 
+If HPS_LED has not blinked at all five minutes after step 1, but stays dark or
+stays on, the board could not start from the card. Nothing has been changed, so
+you can switch it off. Take the card out, push it in again until it stops, and
+switch the board on. If that does not help, write the file to another SD card
+and use that one.
+Never switch the board off while HPS_LED blinks fast.
+
 Without a network: start the board once with the card and wait for the slow
 blinking, which can take a few minutes. Switch the board off, put the card in a
 computer and change "INSTALL = no" to "INSTALL = yes" in FLASH-SETUP.TXT. Put
