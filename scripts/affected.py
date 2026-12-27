@@ -364,13 +364,13 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'ramtest', 'riscv', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'apple2', 'c64', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
@@ -567,16 +567,12 @@ FPGA_PRODUCER_HELPERS = {
     'toolchain_cache_maintenance.py',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
 }
-# Directory ownership includes cross-core consumers: RISC-V imports Pong
-# board models/constraints/PLL; SG-1000 and SMS still include Coleco generated headers.
-# Shared implementation has moved into fes-common, but those edges remain.
-COLECO_CONSUMERS = ('coleco', 'sg1000', 'sms')
 CORE_DIRECTORIES = {
-    'fes-pong': ('pong', 'riscv'), 'pong': ('pong',),
-    'fes-zx81': ('zx81',), 'fes-coleco': COLECO_CONSUMERS,
-    'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
+    'fes-pong': ('pong',), 'pong': ('pong',),
+    'fes-zx81': ('zx81',), 'fes-coleco': ('coleco',),
+    'fes-menu': ('menu',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',),
-    'fes-ramtest': ('ramtest',), 'fes-riscv': ('riscv',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
+    'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
     'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',), 'fes-cdi': ('cdi',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
@@ -590,20 +586,20 @@ SHARED_RTL = {
     'fes_native_cdc.v': ('coleco',),
     'fes_native_video.v': ('coleco',),
     'fes_native_video_cart.v': ('coleco',),
-    'coleco_vdp.sv': COLECO_CONSUMERS,
-    'coleco_dpram.v': COLECO_CONSUMERS,
-    'coleco_video_dpram.v': (*COLECO_CONSUMERS, 'pcxt'),
-    'coleco_video_720p.v': COLECO_CONSUMERS,
-    'fes_computer_gp.v': COLECO_CONSUMERS,
-    'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'),
-    'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
-    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'pc286', 'pc386', 'pcxt'),
+    'coleco_vdp.sv': ('coleco',),
+    'coleco_dpram.v': ('coleco',),
+    'coleco_video_dpram.v': ('coleco', 'pcxt'),
+    'coleco_video_720p.v': ('coleco',),
+    'fes_computer_gp.v': ('coleco',),
+    'fes_application_gp.v': ('application', 'coleco', 'menu', 'ramtest'),
+    'fes_video_720p.v': ('pong', 'ramtest'),
+    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
-    'fes_sn76489.sv': ('coleco', 'sg1000'),
-    'fes_z80_ce.sv': COLECO_CONSUMERS,
+    'fes_sn76489.sv': ('coleco',),
+    'fes_z80_ce.sv': ('coleco',),
     'fes_machine_model.sv': ('zx81', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     'fes_video_part_direct.v': ('coleco', 'pcxt'),
@@ -710,9 +706,6 @@ def fpga_cores(path):
                     or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
-        if parts[2:] == ('machine', 'transport.py'):
-            # The PC/XT, pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
-            return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
         if parts[2:] == ('machine', 'sdram.py'):
             return ('pcxt',), 'DE25 board SDRAM controller derivation'
         if parts[2] == 'machine':
@@ -747,6 +740,9 @@ def fpga_cores(path):
                     or name in ('fes_de25_hps_window_control.v', 'window_control_tb.cpp')):
                 # Every DE25 machine's HPS DDR window, and the Dreamcast CPU HDMI capture.
                 return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4', 'cdi'), 'DE25 HPS window consumers'
+            if (parts[3:] == ('generated', 'fes_de25_computer.vh')
+                    or name == 'fes_de25_computer_transport.v'):
+                return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport consumers'
             if name == 'fes_computer_mailbox.v':
                 return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 computer mailbox consumers'
             if name == 'fes_display_plane.v':
@@ -761,7 +757,7 @@ def fpga_cores(path):
             return ('menu', 'zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4', 'cdi'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
-        return ('pong', 'ramtest', 'riscv'), 'shared fixed-raster clock consumers'
+        return ('pong', 'ramtest'), 'shared fixed-raster clock consumers'
     if relative.as_posix() == 'cores/fes-ramtest/rtl/sdram_cas3_capture.v':
         return ('ramtest', 'pcxt'), 'shared CAS-3 retained-word consumers'
     if relative.as_posix() == 'cores/fes-ramtest/rtl/sdram_addon_port.v':
@@ -778,7 +774,7 @@ def fpga_cores(path):
                                 'cores/fes-common/sim/cpu6502_vectors.py',
                                 'cores/fes-common/sim/cpu6502_vectors_tb.cpp',
                                 'cores/fes-common/sim/cpu6502_functional_tb.cpp'):
-        return ('c64',), 'shared 6502 testbenches in the C64 CPU group'
+        return ('6502',), 'shared 6502 tests'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -816,14 +812,11 @@ def fpga_cores(path):
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'z80'):
             if parts[2] == 'rtl':
-                return ('z80', 'coleco', 'sg1000', 'sms', 'zx81'), 'shared original Z80 RTL consumers'
+                return ('z80', 'coleco', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
             return ('m68000',), 'shared 68000 and its tests'
-        if (len(parts) >= 4 and parts[1] == 'fes-common'
-                and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
-            return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
             # Dreamcast drives the DE25 PHY directly, without the tester's
             # Avalon adapter. It shares the timing-checking chip model.
@@ -898,7 +891,7 @@ def fpga_cores(path):
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
             if len(parts) >= 5 and parts[3] == 'cpu6502':
-                return ('apple2', 'c64'), 'shared 6502 consumers'
+                return ('6502', 'apple2', 'c64'), 'shared 6502 and its consumers'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
@@ -921,7 +914,7 @@ def fpga_cores(path):
             return ('pc286', 'pc386', 'pcp5'), 'AT firmware and DOS image'
         if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
-        if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
+        if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_pcxt.py',
                         'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py',
                         'sim_fes_cdi.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]

@@ -486,7 +486,7 @@ func (a *App) openCatalogRoomLocked() {
 		return
 	}
 	a.settingsOpen = false
-	a.openRoomLocked("example.catalog")
+	a.openRoomLocked(catalogRoomID)
 }
 
 func clampSettingsIdle(seconds int) int {

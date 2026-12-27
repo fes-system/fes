@@ -23,7 +23,7 @@ public:
 	virtual bool TakesBurst(unsigned slot) const { (void)slot; return false; }
 	// Fills data, which arrives zeroed. A slot with nothing mounted leaves it
 	// so: the core still gets its block, or it waits forever.
-	virtual void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) = 0;
+	virtual Error ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) = 0;
 	virtual Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) = 0;
 };
 
@@ -45,7 +45,7 @@ constexpr std::size_t kMisterSaveMaximumBytes = 1u << 20;
 class MisterSaveImage final : public MisterSdBackend {
 public:
 	explicit MisterSaveImage(std::vector<std::uint8_t> image) : image_(std::move(image)) {}
-	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
 	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
 	const std::vector<std::uint8_t>& image() const { return image_; }
 	// The writes the core has made to the image.
@@ -65,7 +65,7 @@ class MisterDiskImage final : public MisterSdBackend {
 public:
 	MisterDiskImage(unsigned slot, std::vector<std::uint8_t> image, bool read_only)
 		: slot_(slot), image_(std::move(image)), read_only_(read_only) {}
-	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
 	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
 	unsigned slot() const { return slot_; }
 	bool read_only() const { return read_only_; }

@@ -109,7 +109,7 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        for core_id in ('fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'):
+        for core_id in ('fes.coleco', 'fes.apple2'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('2-pending', by_id[core_id]['quality_tier'])
         for row in data['cores']:
@@ -317,10 +317,10 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual('held-back', by_id['fes.coleco']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
         self.assertIn('- **v2:** `fes.pcxt-dos`, `fes.pc386`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        del by_id['fes.sms']['release']
+        del by_id['fes.coleco']['release']
         by_id['z80']['release'] = 'v1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.sms release None is not one of v1, v2, held-back", errors)
+        self.assertIn("fes.coleco release None is not one of v1, v2, held-back", errors)
         self.assertIn('z80 is not a release package but records release', errors)
 
     def test_de25_cells_follow_producers_and_distinguish_partial_groups(self):
@@ -468,14 +468,14 @@ class SupportMatrixTests(unittest.TestCase):
         data['cores'][0]['notes'] += ' Distinct model'
         data['policy'] = []
         by_id['fes.coleco']['notes'] = 'Coleco notes.'
-        by_id['fes.riscv'].update(board='de10', primary_toolchain='quartus')
+        by_id['fes.ramtest'].update(board='de10', primary_toolchain='quartus')
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
 
         self.assertIn(f"{data['cores'][0]['id']} uses unknown tier nonsense", errors)
         self.assertTrue(any(error.startswith('human page cannot be rendered:') for error in errors))
         self.assertIn("support matrix still says 'Distinct model'", errors)
-        self.assertIn("fes.riscv DE10 cell says Quartus without the primary policy", errors)
+        self.assertIn("fes.ramtest DE10 cell says Quartus without the primary policy", errors)
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
         self.assertIn("fes.coleco notes are missing 'Adam'", errors)
 
