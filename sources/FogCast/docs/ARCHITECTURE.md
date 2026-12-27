@@ -704,8 +704,10 @@ native LCD samples in display order. Only unscaled 256×384 RGB24 frames
 from raw FV56 capture qualify. The launcher rejects display fallback.
 
 [External SDL play](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
-keeps one frame read in flight at a time. The frame sequence must change
-to refresh the one-second input window. A successful presentation of
+keeps one frame read in flight at a time. The FV56 sequence must advance
+to refresh the one-second input window. Older slots stay stale across
+reconnects. The sequence wraps from 0xffffffff to 1 and starts afresh
+when the runtime identity or target changes. A successful presentation of
 that frame binds the lower-screen mouse rectangle. The client discards
 input on a change of window geometry, lease, play or attachment. It sends
 the pen and player-one digital controls on one acknowledged input stream

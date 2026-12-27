@@ -20,6 +20,26 @@ type ndsCapture struct {
 	sequence uint32
 }
 
+// Match the FV56 writer and CpuHdmi's IsNewerSequence. With the same
+// producer, a complete but older slot cannot extend input freshness.
+// The writer skips zero at wrap, so the counter has 2^32-1 values.
+func (c ndsCapture) newerThan(prev ndsCapture) bool {
+	if c.target != prev.target || c.runtime != prev.runtime {
+		return true
+	}
+	if c.sequence == prev.sequence || c.sequence == 0 {
+		return false
+	}
+	if prev.sequence == 0 {
+		return true
+	}
+	distance := c.sequence - prev.sequence
+	if c.sequence < prev.sequence {
+		distance--
+	}
+	return distance <= 0x7fffffff
+}
+
 // This local pointer is drawn only by the paired launcher. It never
 // changes the captured frame or the HDMI image.
 type ndsCursor struct {
@@ -90,7 +110,7 @@ func (a *App) runNDSPreview(ctx context.Context, gen int, v *ndsPreview) {
 		// The bridge can serve its last complete capture while the
 		// producer stalls. A successful GET cannot renew that frame.
 		capture := ndsCapture{v.session.TargetID, *v.session.RuntimeInput, sequence}
-		if capture != a.lastNDSCapture {
+		if capture.newerThan(a.lastNDSCapture) {
 			a.lastNDSCapture = capture
 			a.previewImage = img
 			a.previewSeq++
