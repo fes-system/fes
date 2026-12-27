@@ -401,6 +401,20 @@ class CommandLineTests(unittest.TestCase):
         code, result = self.run_main("--core", "fes.pc386", "unused.png")
         self.assertEqual((code, result["checked"]), (3, False))
 
+    def test_pce_waiting_for_a_cartridge_has_no_boot_screen(self):
+        code, result = self.run_main("--core", "mister.fes-pce")
+        self.assertEqual(code, 3)
+        self.assertEqual(result, {"core": "mister.fes-pce", "checked": False})
+
+    def test_a_registered_check_cannot_pass_without_frames(self):
+        for core in boot.CHECKS:
+            with self.subTest(core=core):
+                code, result = self.run_main("--core", core)
+                self.assertEqual((code, result["checked"]), (2, False))
+                self.assertIn("no boot frames", result["error"])
+        code, result = self.run_main("--core", "fes.pcxt-dos", "--pcxt-fes-xt")
+        self.assertEqual((code, result["checked"]), (2, False))
+
     def test_an_unreadable_frame_is_an_error_not_a_pass(self):
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg is not installed")

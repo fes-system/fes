@@ -488,7 +488,7 @@ func (a *App) applyThemePreviewLocked(th theme.Theme, spec string, now time.Time
 	if !strings.EqualFold(strings.TrimSpace(spec), strings.TrimSpace(a.themeRevertPrevSpec)) {
 		a.themeRevertActive = true
 		a.themeRevertDeadline = now.Add(themeRevertDuration)
-		a.status = fmt.Sprintf("Theme %s · A keep / B revert (%ds)", a.settingsThemeBaseNameLocked(), int(themeRevertDuration/time.Second))
+		a.status = fmt.Sprintf("Theme %s · %s (%ds)", a.settingsThemeBaseNameLocked(), a.padHintLocked("A keep  B revert"), int(themeRevertDuration/time.Second))
 	} else {
 		a.themeRevertActive = false
 		a.themeRevertDeadline = time.Time{}

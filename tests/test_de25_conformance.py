@@ -321,15 +321,15 @@ class Fixtures(unittest.TestCase):
             conf.nes_text_rom("X" * 17)
 
     @staticmethod
-    def run_nes(data, frame_cycles, miss=False, limit=2_000_000):
-        """Run an NROM cartridge's CPU on just the opcodes the test cartridges use,
+    def run_nes(data, frame_cycles, miss=False, limit=2_000_000, screen=(0x21C0, 0x2200)):
+        """Run an NROM or UNROM cartridge's CPU on just the opcodes the test cartridges use,
         with a PPU that raises the vblank flag every `frame_cycles` CPU cycles.
-        Returns nametable rows 14 and 15 ($21C0, 64 bytes) once it idles. With
+        Returns `screen` of the PPU's memory, rows 14 and 15, once it idles. With
         miss, the read that meets the third rise sees 0: the timed frame's flag
         is lost, as when a read lands on the cycle it rises."""
-        prg = data[16:16 + 16384]
+        prg = data[16:16 + 16384 * data[4]]
         ram, vram = bytearray(0x800), bytearray(0x4000)
-        state = {"flag": False, "next": frame_cycles, "addr": 0, "latch": [], "rises": 0, "missed": False}
+        state = {"bank": 0, "flag": False, "next": frame_cycles, "addr": 0, "latch": [], "rises": 0, "missed": False}
         a = x = y = 0
         c = z = n = False
         cycles = 0
@@ -344,7 +344,7 @@ class Fixtures(unittest.TestCase):
                     return 0
                 return 0x80 if flag else 0
             if addr >= 0x8000:
-                return prg[addr & 0x3FFF]
+                return prg[addr - 0x10000 if addr >= 0xC000 else 16384 * state["bank"] + (addr & 0x3FFF)]
             raise AssertionError("read %04X" % addr)
 
         def write(addr, value):
@@ -358,6 +358,9 @@ class Fixtures(unittest.TestCase):
             elif addr == 0x2007:
                 vram[state["addr"] & 0x3FFF] = value
                 state["addr"] += 1
+            elif addr >= 0x8000 and data[6] >> 4 == 2:
+                assert read(addr) == value, "bus conflict at %04X" % addr
+                state["bank"] = value & 7
             elif addr not in (0x2000, 0x2001, 0x2005):
                 raise AssertionError("write %04X" % addr)
 
@@ -421,14 +424,39 @@ class Fixtures(unittest.TestCase):
                 value = read(pc); pc += 1; cycles += 2
                 c = reg >= value
                 nz((reg - value) & 0xFF)
-            elif op in (0x10, 0xD0, 0x90, 0xB0):
+            elif op in (0xC9, 0xD1):
+                value = read(pc) if op == 0xC9 else read((read(read(pc)) | read(read(pc) + 1) << 8) + y)
+                pc += 1; cycles += 2 if op == 0xC9 else 5
+                c = a >= value
+                nz((a - value) & 0xFF)
+            elif op in (0x8A, 0x98):
+                a = nz(x if op == 0x8A else y); cycles += 2
+            elif op == 0x9D:
+                write(word(pc) + x, a); pc += 2; cycles += 5
+            elif op in (0xAD, 0xAE, 0xAC):
+                value = nz(read(word(pc))); pc += 2; cycles += 4
+                a, x, y = (value if op == code else reg for code, reg in ((0xAD, a), (0xAE, x), (0xAC, y)))
+            elif op in (0xA5, 0x45, 0x05):
+                value = read(read(pc)); pc += 1; cycles += 3
+                a = nz({0xA5: value, 0x45: a ^ value, 0x05: a | value}[op])
+            elif op == 0x5D:
+                a = nz(a ^ read(word(pc) + x)); pc += 2; cycles += 4
+            elif op in (0xE6, 0xC6):
+                at = read(pc); pc += 1; cycles += 5
+                write(at, nz((read(at) + (1 if op == 0xE6 else -1)) & 0xFF))
+            elif op in (0x06, 0x26):
+                at = read(pc); pc += 1; cycles += 5
+                value = read(at) << 1 | (c and op == 0x26)
+                c = value > 0xFF
+                write(at, nz(value & 0xFF))
+            elif op in (0x10, 0xD0, 0xF0, 0x90, 0xB0):
                 cycles += 2
-                branch({0x10: not n, 0xD0: not z, 0x90: not c, 0xB0: c}[op])
+                branch({0x10: not n, 0xD0: not z, 0xF0: z, 0x90: not c, 0xB0: c}[op])
             elif op == 0x4C:
                 target = word(pc)
                 if target == pc - 1:
                     assert state["missed"] == miss
-                    return bytes(vram[0x21C0:0x2200])
+                    return bytes(vram[slice(*screen)])
                 pc = target; cycles += 3
             else:
                 raise AssertionError("opcode %02X at %04X" % (op, pc - 1))
@@ -454,6 +482,30 @@ class Fixtures(unittest.TestCase):
         # The text cartridge runs on the same model.
         text = conf.nes_text_rom("FES NES OK")
         self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
+
+    def test_nes_data_cartridge_counts_wrong_bytes(self):
+        data = conf.nes_data_rom(1)
+        # iNES UNROM: eight 16 KiB PRG banks, CHR RAM, mapper 2.
+        self.assertEqual(data[:8], b"NES\x1a\x08\x00\x20\x00")
+        self.assertEqual(len(data), 16 + 8 * 16384)
+        tiles, (good, bad) = conf._nes_text_tiles([conf.NES_DATA_GOOD_TEXT, conf.NES_DATA_BAD_TEXT])
+        self.assertEqual(self.run_nes(data, 29781, limit=8_000_000), good)
+        # Three wrong bytes, one in the first bank and two in the last one checked.
+        worn = bytearray(data)
+        for at in (0, 7 * 16384 - 2, 7 * 16384 - 1):
+            worn[16 + at] ^= 0x10
+        screen = self.run_nes(bytes(worn), 29781, limit=8_000_000, screen=(0, 0x2400))
+        self.assertEqual(screen[0x21C0:0x2200], bad)
+        self.assertEqual([bool(tile) for tile in screen[0x2248:0x2258]], [False] * 14 + [True] * 2)
+        # The letters went into CHR RAM, and the count's tile is solid.
+        self.assertEqual(screen[:0x250], tiles[:0x250])
+        self.assertEqual(screen[16 * screen[0x2257]:][:8], b"\xff" * 8)
+        # X and Y of the wait: 30 seconds are 1800 frames.
+        low, high = conf.FIXTURES["nes-fes-data.nes"]()[16 + 7 * 16384 + 0x204:][:2]
+        self.assertEqual(((low or 256) + 256 * (high - 1)), 1800)
+        for seconds in (0, 1001):
+            with self.assertRaises(ValueError):
+                conf.nes_data_rom(seconds)
 
     def test_pce_text_cartridge(self):
         # Execute the HuCard's HuC6280 subset from reset. Sample the display
@@ -971,7 +1023,8 @@ class Spec(unittest.TestCase):
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps2",
+                "pacman", "pengo", "timepilot", "arkanoid")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}

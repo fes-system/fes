@@ -81,9 +81,9 @@ sim-fes-computer-interaction:
 	$(require_local_sim)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module computer_interaction_sim_top -Wall -Wno-DECLFILENAME \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/computer-interaction" \
-		cores/fes-common/sim/computer_interaction_sim_top.sv cores/fes-common/rtl/fes_computer_mailbox_direct.v \
+		$(ST_CORE)/sim/computer_interaction_sim_top.sv $(ST_CORE)/rtl/fes_computer_mailbox_direct.v \
 		$(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_acia.sv \
-		"$(CURDIR)/cores/fes-common/sim/computer_interaction_tb.cpp" -CFLAGS '-O2 -std=c++17'
+		"$(CURDIR)/$(ST_CORE)/sim/computer_interaction_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/computer-interaction/Vcomputer_interaction_sim_top
 
 sim-fes-atari-st-mailbox-direct:
@@ -91,9 +91,9 @@ sim-fes-atari-st-mailbox-direct:
 	@mkdir -p build/sim/fes-atari-st-mailbox-direct
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module mailbox_direct_compare_top -Wall -Wno-DECLFILENAME \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-mailbox-direct" \
-		cores/fes-common/sim/mailbox_direct_compare_top.sv \
-		cores/fes-common/rtl/fes_computer_mailbox.v cores/fes-common/rtl/fes_computer_mailbox_direct.v \
-		"$(CURDIR)/cores/fes-common/sim/mailbox_direct_compare_tb.cpp" -CFLAGS '-O2 -std=c++17'
+		$(ST_CORE)/sim/mailbox_direct_compare_top.sv \
+		cores/fes-common/rtl/fes_computer_mailbox.v $(ST_CORE)/rtl/fes_computer_mailbox_direct.v \
+		"$(CURDIR)/$(ST_CORE)/sim/mailbox_direct_compare_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-mailbox-direct/Vmailbox_direct_compare_top \
 		"$(CURDIR)/cores/fes-common/generated/computer-exchanges.json"
 
@@ -108,7 +108,7 @@ sim-fes-atari-st-media-lifecycle:
 	$(require_local_sim)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module st_media_lifecycle_sim_top -Wall \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-media-lifecycle" \
-		$(ST_CORE)/sim/st_media_lifecycle_sim_top.sv cores/fes-common/rtl/fes_computer_mailbox_direct.v \
+		$(ST_CORE)/sim/st_media_lifecycle_sim_top.sv $(ST_CORE)/rtl/fes_computer_mailbox_direct.v \
 		$(ST_CORE)/rtl/st_floppy_writer.sv $(ST_CORE)/rtl/st_media_writer.sv $(ST_CORE)/rtl/st_media_port.sv \
 		"$(CURDIR)/$(ST_CORE)/sim/media_lifecycle_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-media-lifecycle/Vst_media_lifecycle_sim_top
@@ -216,7 +216,7 @@ sim-fes-atari-st-media:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_media_sim_top -Wall \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-media" \
 		$(ST_CORE)/sim/st_media_sim_top.sv $(ST_CORE)/rtl/st_media_writer.sv \
-		cores/fes-common/rtl/fes_computer_mailbox_direct.v "$(CURDIR)/$(ST_CORE)/sim/media_tb.cpp" -CFLAGS '-O2 -std=c++17'
+		$(ST_CORE)/rtl/fes_computer_mailbox_direct.v "$(CURDIR)/$(ST_CORE)/sim/media_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-media/Vst_media_sim_top
 
 sim-fes-atari-st-media-geometry:
@@ -225,7 +225,7 @@ sim-fes-atari-st-media-geometry:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_media_sim_top -Wall "-GGEOMETRY=1'b1" \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-media-geometry" \
 		$(ST_CORE)/sim/st_media_sim_top.sv $(ST_CORE)/rtl/st_media_writer.sv \
-		cores/fes-common/rtl/fes_computer_mailbox_direct.v "$(CURDIR)/$(ST_CORE)/sim/media_tb.cpp" -CFLAGS '-O2 -std=c++17'
+		$(ST_CORE)/rtl/fes_computer_mailbox_direct.v "$(CURDIR)/$(ST_CORE)/sim/media_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-media-geometry/Vst_media_sim_top geometry
 
 .PHONY: fetch-fes-atari-st-emutos sim-fes-atari-st-io sim-fes-atari-st-emutos-memory build-fes-atari-st
@@ -327,7 +327,7 @@ sim-fes-atari-st-ym-counter:
 .PHONY: sim-fes-atari-st-ym-mixer
 sim-fes-atari-st-ym-mixer:
 	$(require_local_sim)
-	$(PYTHON) scripts/generate_st_ym_mix_rom.py --check
+	$(PYTHON) scripts/generate_atari_st_ym_mix_rom.py --check
 	@mkdir -p build/sim/fes-atari-st-ym-mixer
 	@$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_ym_mixer -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-ym-mixer" \

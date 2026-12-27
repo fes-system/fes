@@ -12,6 +12,7 @@ import (
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const testPadGUID = "030000005e0400008e02000014010000"
@@ -329,11 +330,12 @@ func TestWriteControllersSheet(t *testing.T) {
 		t.Skip("FES_CONTROLLERS_SHEET is not set")
 	}
 	write := func(name string, app *App) {
-		dev, err := gfx.NewSoftware(1280, 720)
+		snap := app.Snapshot()
+		dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 		if err != nil {
 			t.Fatal(err)
 		}
-		drawFrame(dev, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
+		drawFrame(dev, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 		f, err := os.Create(filepath.Join(dir, name+".png"))
 		if err != nil {
 			t.Fatal(err)
@@ -390,6 +392,26 @@ func TestWriteControllersSheet(t *testing.T) {
 	write("learn-review", app)
 	app.LearnPadSource(7, "b2", now)
 	write("layout-mapped", app)
+
+	app = newTestApp(nil, 1920, 1080)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	if err := app.SetPlayerPortController(&fakePlayerPortController{}); err != nil {
+		t.Fatal(err)
+	}
+	openControllersApp(t, app)
+	write("layout-ports-1080", app)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdDown, now)
+	app.HandleCommand(CmdRight, now)
+	app.HandleCommand(CmdRight, now)
+	app.HandleCommand(CmdSelect, now)
+	write("ports-1080", app)
+	for _, th := range []theme.Theme{theme.Paper(), theme.Arcade(), theme.Night()} {
+		app = controllersApp(t)
+		app.SetTheme(th)
+		write("layout-"+th.Name, app)
+	}
 }
 
 // savedRemap compiles the profile saved for guid as an attaching pad does.

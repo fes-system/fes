@@ -14,12 +14,12 @@ the TOS 1.04 desktop. The work toward tier 1 on DE25 is tracked in #2042.
 
 The machine sources under `cores/fes-atari-st/rtl` are compiled as they are,
 including `st_memory` with its phase slots and posted CPU writes.
-`../shared-rtl/fes_atari_st_core.v` replaces the DE10 shell:
+`fes_atari_st_core.v` replaces the DE10 shell:
 
 | DE10 | DE25 |
 | --- | --- |
 | 192 KiB ROM linked into blank M10K lanes at install (format 3) | `fes_st_rom_sdram`: the ROM in SDRAM at halfword `c0000`, filled through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md) and read through the CPU's memory port |
-| MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell | Board SDRAM rank 0 with its own mask pins; `derive.py` swaps the forwarded-clock cell for the inverted clock |
+| MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell | Board SDRAM rank 0 with its own mask pins; `../machine/sdram.py` swaps the forwarded-clock cell for the inverted clock |
 | Native video frame store: 234 hand-chunked 1024x9 memories written from one `case` | `derive.retarget_native_low_stream` keeps the Low-res calibrated `MLAB` line cache on `clk_sys` (`52.222 MHz`) and streams active/border `416x276` (PAL) / `416x255` (NTSC) pixels as `FV56` (`RGB565`), while `fes_st_med_high_capture` emits Medium (`640x200`) and High (`640x400`) frames on `clk_sys` |
 | 720p word straight to HDMI through the video socket | `fes_de25_raw_capture_dyn` + `fes_de25_hps_window_capture` write `FV56` frames into HPS DDR (3 slots) alongside `fes_de25_min_session_display` (`fes_de25_min_scanout`) on `clk_sys`, so CPU-HDMI scales/filters and composites the overlay |
 | One machine reset register, and the 68000's RESET output, each reaching the whole machine | A reset register each for the bus, the processor, the I/O decode, the keyboard and serial chips, the sound chip, and the memory and video raster, all loaded from the same logic on the same clock; `derive.py` adds the RESET register's copies to `m68000` and the group reset ports to `st_system`, `st_machine` and `st_io` |
