@@ -21,32 +21,6 @@ const (
 
 var nameGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 
-// ServeName answers multicast DNS questions for one name ending in .local with
-// this board's IPv4 address, so a browser finds the page by name. It waits for
-// the network, announces the name when it comes up or gets another address, and
-// withdraws it when stop closes. address returns nil without a network.
-func ServeName(stop <-chan struct{}, name string, address func(to net.IP) net.IP, logf func(format string, args ...any)) {
-	last := ""
-	for {
-		if own := address(nameGroup.IP).To4(); own != nil {
-			conn, err := listenName()
-			if err == nil {
-				err = answerName(stop, conn, name, own, address)
-				conn.Close()
-			}
-			if err != nil && err.Error() != last {
-				last = err.Error()
-				logf("name service: %v", err)
-			}
-		}
-		select {
-		case <-stop:
-			return
-		case <-time.After(time.Second):
-		}
-	}
-}
-
 // answerName returns nil when stop closes or the board's address changes.
 func answerName(stop <-chan struct{}, conn *net.UDPConn, name string, own net.IP, address func(to net.IP) net.IP) error {
 	buffer := make([]byte, 9000)
