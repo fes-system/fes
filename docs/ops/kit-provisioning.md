@@ -470,7 +470,7 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 | `fes/` | Its own clone of this repository. |
 | `test-core/` | A sealed DE25 package that the test runs: the `.fcore`, `core-build.result` (`DONE <fcore> <sha256> <slug>`) and `commit`, the full commit that the package names. |
 | `releases/<commit>/` | Tested bundles. The restore records point here, so do not delete one by hand. The script deletes those that no record names. |
-| `runs/` | Logs of the last 30 days. |
+| `runs/` | Logs of the last 30 days, and older ones that a record, a status file or a release names. |
 
 - A kit that is off its restore record is not touched. A kit on which the new
   software does not start goes back to its recorded bundle.

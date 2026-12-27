@@ -224,6 +224,25 @@ class KitUpdateTest(unittest.TestCase):
             self.assertEqual(update.run(), 0)
             self.assertEqual(len(jobs), count)
 
+    def test_documents_and_tests_do_not_make_a_kit_late(self) -> None:
+        fes = self.root / "fes"
+        git = ["git", "-C", str(fes), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "init", "-q"], check=True)
+
+        def commit(name: str) -> str:
+            (fes / name).parent.mkdir(parents=True, exist_ok=True)
+            (fes / name).write_text(name)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-qm", name], check=True)
+            return update.git("rev-parse", "HEAD")
+
+        base = commit("a.py")
+        self.record_file.write_text(json.dumps({**self.record(), "kit_sw_source_commit": base}))
+        kits = {"CBL": {"restore_baseline": self.record_file}}
+        for name in ("docs/a", "tests/a.py", "sources/x/README.md", ".github/a"):
+            self.assertEqual(update.behind(kits, commit(name)), [], name)
+        self.assertEqual(update.behind(kits, commit("scripts/pc386_native_capture_reader.c")), ["CBL"])
+
     def test_only_kits_in_the_list_are_known_and_a_wrong_name_stops(self) -> None:
         (self.root / "kits").write_text("CBL\n")
         self.assertEqual(list(update.listed_kits()), ["CBL"])
@@ -235,8 +254,19 @@ class KitUpdateTest(unittest.TestCase):
         self.release("4" * 40, OLD)
         self.release("5" * 40, "d" * 64)
         self.release("6" * 40, "e" * 64)
+        runs = self.root / "runs"
+        for name in ("old", "new", "evidence", "ledger"):
+            (runs / name).mkdir()
+            (runs / f"{name}.log").touch()
+            if name != "new":
+                os.utime(runs / name, (0, 0))
+                os.utime(runs / f"{name}.log", (0, 0))
+        self.record_file.write_text(json.dumps({**self.record(), "verified_restore_evidence": str(runs / "evidence")}))
+        self.status.write_text(FREE + f"Evidence {runs / 'ledger'}\n")
         with redirect_stdout(io.StringIO()):
             update.prune()
+        self.assertEqual(sorted(path.name for path in runs.iterdir()),
+                         ["evidence", "evidence.log", "ledger", "ledger.log", "new", "new.log"])
         self.assertEqual(sorted(path.name[0] for path in (self.root / "releases").iterdir()), ["4", "6"])
 
 

@@ -3,7 +3,8 @@
 
 ``run`` is one pass, meant for a daily timer on Powerboat:
 
-1. Fetch main. Stop if the kits listed in ``ROOT/kits`` already run its software.
+1. Fetch main. Stop if the kits listed in ``ROOT/kits`` already run its software,
+   or if only documents and tests changed since.
 2. Test it once, on any free DE25 kit: the exact-head runner (hil-de25-core.sh)
    builds main's kit software, runs the retained test core on it and restores
    the kit. A commit that fails is not tried again; the next pass takes a newer one.
@@ -46,9 +47,9 @@ ROOT = Path(os.environ.get("DE25_KIT_UPDATE_DIR") or "/home/deano/fes-hil/de25-k
 REPO = "fes-system/fes"
 OWNER = "de25-kit-update"
 ISSUE_TITLE = "DE25 test kits: the kit software update is failing"
-# What kit_software.py puts into a DE25 bundle, or builds it with.
-INPUTS = ("sources/FogCast", "sources/libmister-runtime", "sources/mister-packages", "image",
-          "scripts/kit_software.py", "scripts/bundled_firmware.py")
+# Changes that cannot reach a kit. Any other change makes a kit late: a list of what
+# kit_software.py reads would go stale without a sign.
+IGNORED = (".", ":(exclude)docs", ":(exclude)tests", ":(exclude).github", ":(exclude)*.md")
 GATE_SECONDS = 3 * 3600
 QUEUE_SECONDS = 6 * 3600
 # A failed activation takes the kit up to three minutes, and going back as long again.
@@ -321,7 +322,7 @@ def behind(kits: dict[str, dict], head: str) -> list[str]:
         if commit == head:
             continue
         if not SHA_RE.fullmatch(commit) or subprocess.run(
-                ["git", "-C", str(ROOT / "fes"), "diff", "--quiet", commit, head, "--", *INPUTS],
+                ["git", "-C", str(ROOT / "fes"), "diff", "--quiet", commit, head, "--", *IGNORED],
                 stderr=subprocess.DEVNULL).returncode:
             late.append(short)
     return late
@@ -336,18 +337,16 @@ def days_old(board: dict) -> float:
 
 
 def prune() -> None:
-    """Delete old run logs, and releases that no restore record names.
+    """Delete releases that no restore record names, and old run logs that nothing names.
 
     A record names its present and its previous bundle.
     """
-    for path in (ROOT / "runs").iterdir():
-        if time.time() - path.stat().st_mtime > RUN_DAYS * 86400:
-            shutil.rmtree(path) if path.is_dir() else path.unlink()
+    records = [path for path in pool.baselines_dir().glob("current-restore-de25*.json")
+               if kit_join.RECORD_RE.fullmatch(path.name)]
     named = set()
-    for path in pool.baselines_dir().glob("current-restore-de25*.json"):
-        if kit_join.RECORD_RE.fullmatch(path.name):
-            record = json.loads(path.read_text())
-            named |= {record.get("kit_sw"), record.get("kit_sw_previous")}
+    for path in records:
+        record = json.loads(path.read_text())
+        named |= {record.get("kit_sw"), record.get("kit_sw_previous")}
     releases = [path for path in (ROOT / "releases").iterdir() if (path / "release.json").is_file()]
     newest = max(releases, key=lambda path: json.loads((path / "release.json").read_text())["tested_at_utc"],
                  default=None)
@@ -355,6 +354,13 @@ def prune() -> None:
         if path != newest and json.loads((path / "release.json").read_text())["id"] not in named:
             log(f"deleting the release of {path.name[:12]}: no kit's record names it")
             shutil.rmtree(path)
+    # Records, the ledgers of the kits and the releases name the runs that are their evidence.
+    evidence = "".join(path.read_text(errors="replace") for path in (
+        *records, *pool.kit_status_dir().glob("*de25-*-STATUS.md"), *(ROOT / "releases").glob("*/release.json")))
+    for path in (ROOT / "runs").iterdir():
+        run_dir = path.with_suffix("") if path.suffix == ".log" else path
+        if time.time() - path.stat().st_mtime > RUN_DAYS * 86400 and str(run_dir) not in evidence:
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
 
 
 def run() -> int:
