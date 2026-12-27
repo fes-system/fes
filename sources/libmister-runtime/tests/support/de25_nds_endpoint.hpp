@@ -4,6 +4,7 @@
 #pragma once
 #include "native/de25_nds_loader.hpp"
 #include "native/hardware.hpp"
+#include "native/sha256.hpp"
 #include "native/linux/mmio.hpp"
 
 #include <fcntl.h>
@@ -50,6 +51,13 @@ inline Bytes Guest(unsigned tail)
 	}
 	data.back() = 0xe3;
 	return data;
+}
+
+inline std::string BackupFile(const std::string& directory, const Bytes& card)
+{
+	Sha256 hash;
+	hash.Update(card.data(), card.size());
+	return directory + "/" + Sha256Hex(hash.Final()) + ".bin";
 }
 
 inline void WriteFile(const std::string& path, const Bytes& data)

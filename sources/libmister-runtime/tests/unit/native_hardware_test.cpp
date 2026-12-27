@@ -9366,6 +9366,7 @@ void TestNdsSession()
 	const auto card = media.File("guest.nds", std::string(guest.begin(), guest.end()));
 	const auto parent = media.path + "/fes.nds";
 	const auto dir = parent + "/" + GameDataNamespace("fes.nds", "guest");
+	const auto path = mister_test::nds::BackupFile(dir, guest);
 	// An installed agent provides the data root, even on a title's first boot.
 	assert(access(parent.c_str(), F_OK) != 0 && errno == ENOENT);
 	const mister::NdsLaunchFiles files{card, 512, "", "", "", media.path, "guest"};
@@ -9459,7 +9460,7 @@ void TestNdsSession()
 	auto unwritable = admit();
 	assert(hardware.PrepareNds(unwritable.get(), files).code == mister::ErrorCode::save_failed);
 	assert(!fail_media_directory_sync && port.running && port.starts == 1 && window.IsOpen());
-	assert(access((dir + "/backup.bin").c_str(), F_OK) != 0 && errno == ENOENT);
+	assert(access(path.c_str(), F_OK) != 0 && errno == ENOENT);
 #endif
 	port.fail_stop = true;
 	assert(!launch(4).ok() && loader.active() && port.starts == 1 && window.IsOpen());
@@ -9475,7 +9476,6 @@ void TestNdsSession()
 	assert(hardware.LoadIdle().error.code == mister::ErrorCode::io_failed);
 	assert(loader.active() && !port.running && window.IsOpen() && fpga.calls == programs);
 	port.fail_addr = 0;
-	const auto path = dir + "/backup.bin";
 	const auto before = mister_test::nds::ReadFile(path);
 	const mister_test::nds::Bytes conflict(512, 0x77);
 	mister_test::nds::WriteFile(path, conflict);
@@ -9495,9 +9495,9 @@ void TestNdsSession()
 	fpga.fail_call = fpga.calls + 1;
 	assert(!launch(7).ok() && fpga.calls == fpga.fail_call);
 	assert(!window.IsOpen() && !port.running && !loader.active());
-	auto backup = mister_test::nds::ReadFile(dir + "/backup.bin");
+	auto backup = mister_test::nds::ReadFile(path);
 	assert(backup.size() == 512 && backup[0] == 0xa5 && backup[1] == 0x64 && backup[2] == 0x35);
-	assert(unlink((dir + "/backup.bin").c_str()) == 0);
+	assert(unlink(path.c_str()) == 0);
 	assert(rmdir(dir.c_str()) == 0 && rmdir(parent.c_str()) == 0);
 }
 

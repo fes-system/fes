@@ -645,9 +645,12 @@ the usual save headroom. It verifies sizes and digests while copying to
 private read-only snapshots, resolves all paths locally, and passes those
 paths, `CoreDataRoot` and game ID to protocol-2 `load_nds_core`. It removes
 the snapshots after dispatch. The runtime owns the backup under
-`fes.nds/<game-data-digest>/`. The runtime derives this directory with
-`GameDataNamespace("fes.nds", game_id)` so the filename survives a
-case-insensitive filesystem and long game IDs.
+`fes.nds/<game-data-digest>/<card-sha256>.bin`. The directory comes from
+`GameDataNamespace("fes.nds", game_id)` and the filename from the entire
+card. Both digests are lowercase hex for case-insensitive filesystems
+and long game IDs. Replacing the card at the same library path gives
+the new card an independent save. An untouched first boot leaves no
+file. Once a save exists, select its exact capacity to reload it.
 
 Stop gives a persistent DS session the same 135-second target budget
 and 150-second HTTP budget as a bound disk. The runtime reads the backup

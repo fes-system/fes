@@ -495,9 +495,19 @@ game identity. During admission the runtime opens the root without following
 links, creates `<data_root>/fes.nds/<game-data-digest>/` when needed
 and syncs each parent. The 64 lowercase hexadecimal characters from
 `GameDataNamespace("fes.nds", game_id)` fit on VFAT even for a 256-byte
-game ID. The runtime retains the title directory descriptor through
-staging. It locks that directory before reading the latest `backup.bin`
-of the exact selected size and holds the lock through publication.
+game ID. During admission the runtime hashes the entire open card in
+bounded reads. Within the game directory each card has its own raw
+`<card-sha256>.bin` file, using the lowercase SHA-256 of exactly the
+card bytes. Replacing a card at the same library path leaves the original
+save available when those bytes return. Package and system image changes
+do not select a different save.
+
+The runtime retains the title directory descriptor through staging.
+It locks that directory before rechecking the file length and loading
+the latest bytes, and holds the lock through publication. A different
+capacity for a saved card is rejected. An erased first boot leaves no
+file, so the capacity can still be corrected. Erasing an existing save
+publishes the erased bytes at the original capacity.
 On stop or replacement the loader stops the guest, waits for drain and
 reads the backup. It checks for changes to the previous save and syncs
 a complete replacement before rename. It then verifies and syncs the

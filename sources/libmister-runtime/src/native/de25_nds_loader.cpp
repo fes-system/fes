@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/core_data.hpp"
+#include "native/sha256.hpp"
 #include "native/de25_nds_display.hpp"
 #include "native/de25_nds_loader.hpp"
 #include "native/generated/fes_de25_nds_loader.hpp"
@@ -30,7 +31,6 @@ constexpr auto kReady = FesDe25NdsLoaderStatusMemoryReady | FesDe25NdsLoaderStat
 constexpr auto kIdle = FesDe25NdsLoaderSessionDrained | FesDe25NdsLoaderSessionWindowIdle;
 constexpr auto kStaged = kReady | FesDe25NdsLoaderStatusStaging | FesDe25NdsLoaderStatusLoaded;
 constexpr int kRead = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
-constexpr char kBackup[] = "backup.bin";
 
 struct Fd {
 	explicit Fd(int value = -1) : fd(value) {}
@@ -78,6 +78,24 @@ struct File {
 		return {};
 	}
 };
+
+// A library ID may survive replacement of the card at the same path.
+// Hash the admitted descriptor before inspecting its save. A different
+// capacity for the same card must still fail the exact-length check.
+std::string BackupName(const File& card)
+{
+	Sha256 hash;
+	Bytes block(65536);
+	for (std::size_t offset = 0; offset < card.file_size();) {
+		const auto n = std::min<std::size_t>(block.size(), card.file_size()-offset);
+		const auto error = card.ReadExact(offset, block.data(), n);
+		if (!error.ok()) throw error;
+		hash.Update(block.data(), n);
+		offset += n;
+	}
+	card.CheckUnchanged();
+	return Sha256Hex(hash.Final()) + ".bin";
+}
 
 Bytes SystemFile(const std::string& path, std::size_t size)
 {
@@ -229,10 +247,10 @@ void ValidateBackup(const struct stat& st, std::size_t capacity)
 		SaveFailed("invalid DS backup type or length");
 }
 
-Bytes ReadBackup(int directory, std::size_t capacity, bool sync = false)
+Bytes ReadBackup(int directory, const std::string& backup, std::size_t capacity, bool sync = false)
 {
 	File file;
-	file.handle.fd = openat(directory, kBackup, kRead);
+	file.handle.fd = openat(directory, backup.c_str(), kRead);
 	if (file.handle.fd < 0) {
 		if (errno == ENOENT) return {};
 		SaveFailed("cannot open DS backup");
@@ -278,7 +296,8 @@ void CheckWritable(int directory)
 
 // The destination remains untouched until the complete snapshot is durable.
 // File and directory syncs can be retried after a successful rename.
-void ReplaceBackup(int directory, const Bytes& before, const Bytes& data, Port& port)
+void ReplaceBackup(int directory, const std::string& backup,
+	const Bytes& before, const Bytes& data, Port& port)
 {
 	if (before == data) return;
 	Fd tmp;
@@ -295,10 +314,10 @@ void ReplaceBackup(int directory, const Bytes& before, const Bytes& data, Port& 
 		const int closed = close(tmp.fd);
 		tmp.fd = -1;
 		if (closed) SaveFailed("cannot close DS backup");
-		if (ReadBackup(directory, data.size()) != before)
+		if (ReadBackup(directory, backup, data.size()) != before)
 			throw Error{ErrorCode::stale_revision, "DS backup changed during play", "save"};
 		port.Budget();
-		if (renameat(directory, name.c_str(), directory, kBackup)) SaveFailed("cannot replace DS backup");
+		if (renameat(directory, name.c_str(), directory, backup.c_str())) SaveFailed("cannot replace DS backup");
 	} catch (...) {
 		unlinkat(directory, name.c_str(), 0);
 		throw;
@@ -310,6 +329,7 @@ void ReplaceBackup(int directory, const Bytes& before, const Bytes& data, Port& 
 struct De25NdsImage::Data {
 	File card;
 	Fd directory;
+	std::string backup_name;
 	std::size_t capacity = 0;
 	std::uint32_t media = 0;
 	std::unique_ptr<nds::LaunchImage<File>> upload;
@@ -339,7 +359,8 @@ Error De25NdsImage::Open(const std::string& card, std::size_t save_bytes, const 
 			// A replacement may be admitted before the outgoing guest stops.
 			// Snapshot neither its bytes nor its lock until LoadImage.
 			struct stat st = {};
-			if (fstatat(data->directory.fd, kBackup, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+			data->backup_name = BackupName(data->card);
+			if (fstatat(data->directory.fd, data->backup_name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
 				ValidateBackup(st, save_bytes);
 				if (st.st_dev == data->card.initial.st_dev && st.st_ino == data->card.initial.st_ino)
 					SaveFailed("DS card and backup must be distinct");
@@ -353,6 +374,7 @@ Error De25NdsImage::Open(const std::string& card, std::size_t save_bytes, const 
 struct De25NdsLoader::Session {
 	enum Phase { staged, running, stopping, draining, publishing, syncing } phase = staged;
 	Fd directory;
+	std::string backup_name;
 	std::uint32_t card_size = 0, media = 0;
 	std::uint16_t adc_x[kNdsWidth], adc_y[kNdsHeight];
 	Bytes original, backup;
@@ -375,6 +397,10 @@ struct De25NdsLoader::Session {
 		if (port.Read(FesDe25NdsLoaderCursorOffset) != FesDe25NdsLoaderSaveBase + backup.size())
 			SaveFailed("wrong DS backup cursor");
 		verify();
+		// An untouched first boot must not pin a guessed capacity.
+		// An erase of a previously saved card still needs publication.
+		if (original.empty() && std::all_of(backup.begin(), backup.end(),
+				[](std::uint8_t b) { return b == 0xff; })) save = false;
 	}
 };
 
@@ -407,7 +433,8 @@ Error De25NdsLoader::LoadImage(const De25NdsImage& image, std::uint64_t deadline
 		pending->media = data.media;
 		if (data.directory.fd >= 0) {
 			pending->directory.fd = Acquire(data.directory.fd);
-			pending->original = ReadBackup(pending->directory.fd, data.capacity);
+			pending->backup_name = data.backup_name;
+			pending->original = ReadBackup(pending->directory.fd, pending->backup_name, data.capacity);
 			pending->backup.resize(data.capacity);
 		}
 		port.Probe();
@@ -492,11 +519,11 @@ Error De25NdsLoader::StopAndSave(std::uint64_t deadline)
 		// Once captured, retries operate on this snapshot, never on a new guest.
 		port.Budget();
 		if (s.save && s.phase == Session::publishing) {
-			ReplaceBackup(s.directory.fd, s.original, s.backup, port);
+			ReplaceBackup(s.directory.fd, s.backup_name, s.original, s.backup, port);
 			s.phase = Session::syncing;
 		}
 		if (s.save) {
-			if (ReadBackup(s.directory.fd, s.backup.size(), true) != s.backup)
+			if (ReadBackup(s.directory.fd, s.backup_name, s.backup.size(), true) != s.backup)
 				throw Error{ErrorCode::stale_revision, "DS backup changed during save", "save"};
 			if (fsync(s.directory.fd)) SaveFailed("cannot sync DS save directory");
 			port.Budget();
