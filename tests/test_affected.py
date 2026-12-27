@@ -1101,6 +1101,9 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 sources.append(root / 'scripts/sim_fes_display_plane.py')
             recipe += ''.join(path.read_text() for path in sources if path.exists())
             references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed|clktest|cdi)/)[A-Za-z0-9_./-]+', recipe))
+            # Every Verilator recipe loads each family's waivers, which name only that family's files.
+            references = {path for path in references
+                          if not re.fullmatch(r'cores/fes-[a-z0-9-]+/sim/verilator-5054\.vlt', path)}
             self.assertTrue(references, core)
             for path in references:
                 with self.subTest(core=core, path=path):
