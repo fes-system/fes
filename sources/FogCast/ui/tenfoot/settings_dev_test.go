@@ -122,3 +122,35 @@ func TestDeveloperModeIsAbsentOnAnOlderKitHost(t *testing.T) {
 		}
 	}
 }
+
+// A kit shows the rows only some cores need while an installed core needs
+// them, and its developer tools only in developer mode.
+func TestSettingsHidesWhatNoInstalledCoreUses(t *testing.T) {
+	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "sha256:0123456789abcdef0123")
+	store := kitdev.New(filepath.Join(t.TempDir(), "dev-mode.json"), filepath.Join(t.TempDir(), "dev-user"))
+	app := devModeApp(t, store)
+	waitFor(t, app, "developer mode and cores read", func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.dev.supported && app.localInstallKnown
+	})
+	app.HandleCommand(CmdSettings, time.Now())
+	for _, id := range []string{"pc-midi-synth", "video-profile", settingsSectionRowPrefix + settingsSectionEffects, "target", "add-target", settingsSectionRowPrefix + settingsSectionDiagnostics, "resolution", "versions"} {
+		if section, ok := settingsSectionOfRow(app, id); ok {
+			t.Errorf("%s shows in %s", id, section)
+		}
+	}
+	if _, ok := settingsSectionOfRow(app, "update-versions"); !ok {
+		t.Error("versions missing from Updates")
+	}
+
+	app.mu.Lock()
+	app.localUses = localCoreUses{cpuPicture: true, midi: true}
+	app.dev.state.Enabled = true
+	app.mu.Unlock()
+	for _, id := range []string{"pc-midi-synth", settingsSectionRowPrefix + settingsSectionEffects, settingsSectionRowPrefix + settingsSectionDiagnostics} {
+		if _, ok := settingsSectionOfRow(app, id); !ok {
+			t.Errorf("%s missing with a core that uses it, in developer mode", id)
+		}
+	}
+}

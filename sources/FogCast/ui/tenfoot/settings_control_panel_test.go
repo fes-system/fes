@@ -65,24 +65,18 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	app.SetKitDisplay("kit-0084")
 	now := time.Now()
 
-	// By default (flag off), Resolution is read-only and Refresh rate is hidden.
+	// By default (flag off), Refresh rate is hidden. The output size is fixed,
+	// so Settings has no Resolution row.
 	app.HandleCommand(CmdSettings, now)
-	focusSettingsRow(t, app, "resolution", now)
-	app.HandleCommand(CmdRight, now)
-	if got := settingsRowByID(t, app, "resolution").Value; got != "1280×720" {
-		t.Fatalf("gated resolution changed to %q, want fixed 1280×720", got)
+	if _, ok := settingsSectionOfRow(app, "resolution"); ok {
+		t.Fatal("a fixed output size must not show as a setting")
 	}
 	if _, ok := settingsSectionOfRow(app, "refresh-rate"); ok {
 		t.Fatal("refresh-rate must be hidden when display modes flag is off")
 	}
 
-	// With experimental display modes enabled, Refresh rate cycles and overrides; Resolution stays fixed.
+	// With experimental display modes enabled, Refresh rate cycles and overrides.
 	app.SetDisplayModesEnabled(true)
-	focusSettingsRow(t, app, "resolution", now)
-	app.HandleCommand(CmdRight, now)
-	if got := settingsRowByID(t, app, "resolution").Value; got != "1280×720" {
-		t.Fatalf("resolution = %q, want fixed 1280×720", got)
-	}
 	focusSettingsRow(t, app, "refresh-rate", now)
 	app.HandleCommand(CmdRight, now)  // 60hz -> 50hz
 	app.HandleCommand(CmdSelect, now) // keep

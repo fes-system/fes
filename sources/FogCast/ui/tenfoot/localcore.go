@@ -190,7 +190,11 @@ func (a *App) supersedeKitInventoryLocked() uint64 {
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]string, len(listed))
 	carts := map[string]string{}
+	var uses localCoreUses
 	for _, core := range listed {
+		uses.videoParts = uses.videoParts || core.VideoParts
+		uses.cpuPicture = uses.cpuPicture || core.CPUPicture
+		uses.midi = uses.midi || core.MIDI
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
 			ids[id] = strings.TrimSpace(core.PackageID)
@@ -206,6 +210,7 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 	}
 	a.localInstalled = ids
 	a.localCartridges = carts
+	a.localUses = uses
 	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
@@ -310,4 +315,12 @@ func systemLabel(system string) string {
 		return row.Label
 	}
 	return strings.ToUpper(strings.TrimSpace(system))
+}
+
+// localCoreUses is what any installed core uses that some Settings rows are
+// only for.
+type localCoreUses struct {
+	videoParts bool // a linked video part (Video preference)
+	cpuPicture bool // a picture the CPU draws (Picture effects)
+	midi       bool // the PC's General MIDI synth
 }
