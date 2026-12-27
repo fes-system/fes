@@ -559,7 +559,7 @@ class ParentAffectedTests(unittest.TestCase):
     def test_tenfoot_video_runs_publication_without_producer_evidence(self):
         suite = unittest.TestSuite([
             case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
-            case('test_factory_video_parts', 'STProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'NativeProducerEvidenceTests', fail=True),
             case('test_factory_video_parts', 'VideoIndexTests'),
             case('test_factory_video_publication', 'FactoryVideoPublicationTests')])
         def plan(paths):

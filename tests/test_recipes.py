@@ -607,6 +607,30 @@ class RecipeDataTest(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.load_document(document)
 
+    def test_a_family_declares_its_own_video_part_producer(self):
+        part = {"adapter": "scripts.example_factory_video", "producer": "scripts/build_example_video_part.py",
+                "output": "build/example-video-parts", "map": "fes.example-video.socket/1",
+                "shell_output": "build/fes-example-oss", "shell_members": ["rom-map.json"], "placer_seed": 5}
+
+        def load(value, profiles=("direct", "scanlines")):
+            document = self.document()
+            coleco = next(row for row in document["recipes"] if row["core_id"] == "fes.coleco")
+            coleco.update(video_part=value, video_profiles=list(profiles))
+            return self.load_document(document)
+
+        self.assertEqual(load(part)["fes.coleco"].video_part, part)
+        self.assertIsNone(recipes.recipe_for("fes.coleco").video_part)
+        for change in ({"adapter": "os.path"}, {"adapter": "scripts/x.py"}, {"producer": "../x.py"},
+                       {"output": "/tmp/x"}, {"shell_output": "build/../x"}, {"map": "fes.example"},
+                       {"shell_members": ["../x.json"]}, {"shell_members": ["a.json", "a.json"]},
+                       {"placer_seed": 0}, {"placer_seed": True}, {"extra": 1}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "video_part"):
+                load({**part, **change})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load({name: value for name, value in part.items() if name != "map"})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load(part, profiles=())
+
     def test_invalid_field_values_rejected(self):
         cases = {
             "core_id": ["", "pong", "fes.Pong", 1],
