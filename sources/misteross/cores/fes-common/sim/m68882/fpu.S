@@ -293,6 +293,51 @@ start:
     fmove.l %fpcr,%d0
     want    0,%d0
 
+| A bus error in the middle of FSAVE or FRESTORE, whose handler saves the FPU, too. The dialogue is done by hand here ---
+    .macro  handler                     | saves the FPU, resets it and restores it
+    fsave   -(%sp)
+    fmovem.l %fpcr/%fpsr/%fpiar,-(%sp)
+    clr.l   -(%sp)
+    frestore (%sp)+
+    fmovem.l (%sp)+,%fpcr/%fpsr/%fpiar
+    frestore (%sp)+
+    .endm
+    test    22
+    fresh
+    moveq   #7,%d0
+    movec   %d0,%sfc
+    movec   %d0,%dfc
+    lea     0x22000,%a2                 | the FPU's registers
+    fmove.l #0x0400,%fpcr
+    fmove.l #3,%fp1
+    fdiv.w  #0,%fp1
+    moves.w 4(%a2),%d1
+    wantw   0x1F38,%d1
+    handler
+    lea     AREA+56,%a1
+    moveq   #13,%d3
+1:  moves.l 0x10(%a2),%d1
+    move.l  %d1,-(%a1)
+    handler
+    dbra    %d3,1b
+    fnop                                | nothing pending now
+    want    0,SEEN
+    want    0x77FFFFFF,AREA+52          | nor does the frame name its own FSAVE
+    move.w  #0x1F38,%d1
+    moves.w %d1,6(%a2)
+    moves.w 6(%a2),%d1
+    wantw   0x1F38,%d1
+    handler
+    moveq   #13,%d3
+1:  move.l  (%a1)+,%d1
+    moves.l %d1,0x10(%a2)
+    handler
+    dbra    %d3,1b
+1:  fnop
+    took    1, 0, 50, 1b
+    want    0x77FFFFFF,BIU
+    want    0,OPERAND+4
+
     move.w  #1,DONE
     bra     .
 fail:

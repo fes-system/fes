@@ -6,25 +6,32 @@ LOG = 0xFFFE00                          | where the next exception goes
 
 COUNT = 0xFFFE04
 
-    .macro  wreck                       | FSAVE, something else, FRESTORE
-    fsave   -(%sp)
-    tst.b   (%sp)
+| FSAVE, something else, FRESTORE. Not on the stack pointer itself: it moves before the processor reads, and the bus
+| errors that also come here would put their frame over what it still has to read.
+    .macro  wreck
+    movem.l %a0,-(%sp)
+    move.l  %sp,%a0
+    lea     -256(%sp),%sp
+    fsave   -(%a0)
+    tst.b   (%a0)
     beq     1f
-    fmovem.x %fp0-%fp7,-(%sp)
-    fmovem.l %fpcr/%fpsr/%fpiar,-(%sp)
-    clr.l   -(%sp)
-    frestore (%sp)+
+    fmovem.x %fp0-%fp7,-(%a0)
+    fmovem.l %fpcr/%fpsr/%fpiar,-(%a0)
+    clr.l   -(%a0)
+    frestore (%a0)+
     fmove.l #0x000000B0,%fpcr
     fmovecr #0,%fp3
     fmove.l #-7,%fp5
     fmul.x  %fp5,%fp3
     fmove.l #0,%fpcr
-    fmove.p %fp3,-(%sp){#5}
-    lea     12(%sp),%sp
+    fmove.p %fp3,-(%a0){#5}
+    lea     12(%a0),%a0
     fsin.x  %fp3,%fp0
-    fmovem.l (%sp)+,%fpcr/%fpsr/%fpiar
-    fmovem.x (%sp)+,%fp0-%fp7
-1:  frestore (%sp)+
+    fmovem.l (%a0)+,%fpcr/%fpsr/%fpiar
+    fmovem.x (%a0)+,%fp0-%fp7
+1:  frestore (%a0)+
+    lea     256(%sp),%sp
+    movem.l (%sp)+,%a0
     .endm
 
     .globl  irq, exception, fault

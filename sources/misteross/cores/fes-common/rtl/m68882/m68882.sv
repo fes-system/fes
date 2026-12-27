@@ -47,6 +47,8 @@ module m68882 (
     logic [31:0] operand;                // the operand register, for the frame
     logic        saving, restoring;
     logic [3:0]  slot;
+    logic [2:0]  opened;                 // FSAVEs that have the format word and nothing else yet. More than one if a
+                                         // bus error came between the two and its handler saves the FPU, too
 
     // The engine.
     logic        go, stop, busy, done, set_cc, set_quotient, reg_we;
@@ -154,11 +156,15 @@ module m68882 (
 
     // The state frame: 14 long words. The processor stores the last one first and loads them in order. The
     // dialogue is in the 32 bytes that belong to the coprocessor's inside, so a handler of a bus error can save it.
+    // A bus error can even interrupt FSAVE or FRESTORE. `interrupted` is where, for the handler's frame, and comes last.
+    localparam logic [6:0] MARK = 7'h55;
     logic [31:0] frame;
+    wire [15:0] interrupted = opened > 3'd1 || saving || restoring ? {MARK, opened - 3'd1, saving, restoring, slot} : 16'hFFFF;
     wire writing = d == D_KDATA || (d == D_DATA && !cmd[13]) || (d == D_MASK && !cmd[13]);
     wire reading = (d == D_DATA || d == D_MASK) && cmd[13];
+    wire [3:0] place = opened != 0 ? 4'd13 : slot;
     always_comb
-        case (slot)
+        case (place)
             4'd0:    frame = {cmd, 16'hFFFF};
             4'd1:    frame = {d, words, at, ask_pc, truth, controls, 1'b0, kfactor, 3'd0, list};
             4'd2:    frame = data[95:64];
@@ -168,7 +174,7 @@ module m68882 (
             4'd10:   frame = exceptional[63:32];
             4'd11:   frame = exceptional[31:0];
             4'd12:   frame = operand;
-            4'd13:   frame = {1'b0, reading ? 3'b110 : writing ? 3'b100 : 3'b111, !pending, 27'h7FFFFFF};
+            4'd13:   frame = {1'b0, reading ? 3'b110 : writing ? 3'b100 : 3'b111, !pending, 11'h7FF, interrupted};
             default: frame = '0;
         endcase
 
@@ -206,7 +212,7 @@ module m68882 (
         if (reg_we) list[predecrement ? reg_sel : 3'd7 - reg_sel] <= 1'b0;
 
         if (command) begin
-            fresh <= 1'b0; saving <= 1'b0; restoring <= 1'b0;
+            fresh <= 1'b0; {opened, saving, restoring} <= '0;
             if (working) d <= D_REFUSED;
             else if (trap && !moves) refuse(vector, 1'b0);
             else if (!legal) refuse(8'd11, enabled);
@@ -237,7 +243,7 @@ module m68882 (
             end
         end
         if (conditional) begin
-            fresh <= 1'b0; saving <= 1'b0; restoring <= 1'b0;
+            fresh <= 1'b0; {opened, saving, restoring} <= '0;
             if (working) d <= D_REFUSED;
             else if (trap) refuse(vector, 1'b0);
             else if (w[5]) refuse(8'd11, enabled);
@@ -253,15 +259,15 @@ module m68882 (
         if (write && addr[4:1] == 4'h1) begin                   // control: an acknowledged exception, or an abort
             // The exception itself stays, as on the MC68882: its handler clears it with FSAVE and FRESTORE.
             if (d != D_STORED || w[0]) d <= D_IDLE;
-            ask_pc <= 1'b0; saving <= 1'b0; restoring <= 1'b0;
+            ask_pc <= 1'b0; {opened, saving, restoring} <= '0;
         end
         if (write && addr[4:2] == 3'h6) begin fpiar <= wdata; ask_pc <= 1'b0; end
 
         // FSAVE and FRESTORE.
-        if (read && addr[4:1] == 4'h2 && !working) begin saving <= !fresh; slot <= 4'd13; end
+        if (read && addr[4:1] == 4'h2 && !working) opened <= fresh ? 3'd0 : opened + 3'd1;
         if (write && addr[4:1] == 4'h3) begin
             bad_format <= !(w[15:8] == 8'd0 || w == IDLE);
-            saving <= 1'b0; restoring <= 1'b0;
+            {opened, saving, restoring} <= '0;
             if (w[15:8] == 8'd0) begin
                 stop <= 1'b1; fresh <= 1'b1; pending <= 1'b0; d <= D_IDLE; ask_pc <= 1'b0; fpcr <= '0; fpsr <= '0; fpiar <= '0;
             end else if (w == IDLE) begin
@@ -272,9 +278,9 @@ module m68882 (
         // Operands.
         if (first && addr[4:2] == 3'h4) begin
             operand <= rw ? data[95:64] : wdata;
-            if (saving) begin
-                slot <= slot - 4'd1; operand <= operand;
-                if (slot == 0) begin saving <= 1'b0; pending <= 1'b0; d <= D_IDLE; ask_pc <= 1'b0; end
+            if (saving || opened != 0) begin
+                saving <= 1'b1; restoring <= 1'b0; opened <= '0; slot <= place - 4'd1; operand <= operand;
+                if (place == 0) begin saving <= 1'b0; pending <= 1'b0; d <= D_IDLE; ask_pc <= 1'b0; end
             end else if (restoring) begin
                 slot <= slot + 4'd1;
                 case (slot)
@@ -290,7 +296,10 @@ module m68882 (
                     4'd10:   exceptional[63:32] <= wdata;
                     4'd11:   exceptional[31:0] <= wdata;
                     4'd12:   ;
-                    4'd13:   begin operand <= operand; pending <= !wdata[27]; restoring <= 1'b0; end
+                    4'd13:   begin
+                        operand <= operand; pending <= !wdata[27]; restoring <= 1'b0;
+                        if (wdata[15:9] == MARK) {opened, saving, restoring, slot} <= wdata[8:0];
+                    end
                     default: ;
                 endcase
             end else if (d == D_KDATA) begin
@@ -339,14 +348,14 @@ module m68882 (
                 4'h0:       rdata <= {2{response}};
                 4'h2:       rdata <= {2{working ? NOT_READY : fresh ? 16'd0 : IDLE}};
                 4'h3:       rdata <= {2{bad_format ? INVALID : fresh ? 16'd0 : IDLE}};
-                4'h8, 4'h9: rdata <= saving ? frame : data[95:64];
+                4'h8, 4'h9: rdata <= saving || opened != 0 ? frame : data[95:64];
                 4'hA:       rdata <= {2{list, 8'd0}};
                 default:    rdata <= '1;
             endcase
         end
 
         if (rst) begin
-            d <= D_IDLE; stop <= 1'b1; go <= 1'b0; clearing <= 1'b0; fresh <= 1'b1; pending <= 1'b0; ask_pc <= 1'b0; saving <= 1'b0; restoring <= 1'b0;
+            d <= D_IDLE; stop <= 1'b1; go <= 1'b0; clearing <= 1'b0; fresh <= 1'b1; pending <= 1'b0; ask_pc <= 1'b0; {opened, saving, restoring} <= '0;
             fpcr <= '0; fpsr <= '0; fpiar <= '0; cs_q <= 1'b0; ready <= 1'b0; bad_format <= 1'b0; exceptional <= '0;
         end
     end

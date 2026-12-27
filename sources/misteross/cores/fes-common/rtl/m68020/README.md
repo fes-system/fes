@@ -183,6 +183,8 @@ still on the bus.
     handler, registers and flags included.
   - An instruction word that failed is always fetched again, also when the handler has
     cleared the rerun bit. It has to repair the memory.
+  - `(A7)+` moves the stack pointer before the read. If that read fails on the supervisor's stack, the frame lies over
+    the operand, and `RTE` reads something else.
   - A bus error while `RTE` reads the frame starts `RTE` again. There is one gap: if the read
     of the data input buffer fails after the rest of the frame was read, the new frame
     overwrites the old one. An access that an MMU refuses cannot cause this, because the

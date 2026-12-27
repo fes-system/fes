@@ -60,8 +60,8 @@ exception is pending. The rest is this design's own.
 There are no busy frames. While an instruction runs, `FSAVE` answers "not ready" and the processor asks again. It
 takes interrupts meanwhile. `FRESTORE` refuses every other format word with a format error.
 
-A handler of a bus error or page fault in the middle of an FPU instruction may save, use and restore the FPU.
-The state of the dialogue is in the frame.
+A handler of a bus error or page fault in the middle of an FPU instruction, also `FSAVE` or `FRESTORE`, may save, use
+and restore the FPU. The state of the dialogue is in the frame.
 
 ## What differs from a real MC68882
 
@@ -96,6 +96,6 @@ All of it runs as programs on the FES 68030.
 | `lint` | Verilator with all warnings, and with mpmath installed that the ROM is what `ucode.py` writes |
 | `random` | 3,000 random instructions with random operands, formats, addressing modes, precisions and rounding modes, run four times: plain; with caches, bursts and interrupts; and with waits, narrow memory and another bus master. The registers, flags, `FPIAR` and memory have to match `model.py`, which works with exact integers and shares nothing with the RTL. Only the last place of a transcendental function may differ |
 | `faults` | 600 of these with bus errors, or with page faults from random translation tables. The handlers save, spoil and restore the FPU, and so does the interrupt's |
-| `program` | 21 directed tests in `fpu.S`: every kind of frame, each way of reporting an exception, handlers that do not clear it, instructions that do not exist, traces, privilege and reset |
+| `program` | 22 directed tests in `fpu.S`: every kind of frame, each way of reporting an exception, handlers that do not clear it, instructions that do not exist, traces, privilege and reset |
 
 `make fresh SEED=7` makes new random programs. It needs mpmath and an m68k assembler.
