@@ -29,6 +29,7 @@ struct Harness {
     BurstState burst;
     bool next_wr_resp = false;
     uint64_t cycle = 0;
+    bool blocked = false;
 
     Harness() : ddr(kWindowBytes, 0xAAu) {
         dut.clk = 0;
@@ -78,7 +79,7 @@ struct Harness {
     void tick() {
         dut.clocks = cycle + 1u;
         // Inject deterministic Avalon-MM waitrequest backpressure periodically.
-        dut.win_waitrequest = ((cycle % 7u) == 3u) ? 1 : 0;
+        dut.win_waitrequest = blocked || (cycle % 7u == 3u);
         dut.win_writeresponsevalid = next_wr_resp ? 1 : 0;
         next_wr_resp = false;
 
@@ -127,8 +128,26 @@ struct Harness {
         ++cycle;
     }
 
+    void stall_beacons(unsigned count) {
+        blocked = true;
+        for (unsigned i = 0; i < count; ++i) {
+            dut.beacon_valid = 1;
+            dut.beacon_word = 0x00420400u + i * 16;
+            tick();
+            dut.beacon_valid = 0;
+            for (int c = 0; c < 8; ++c) tick();
+        }
+    }
+
+    void release() {
+        blocked = false;
+        for (int c = 0; c < 400; ++c) tick();
+    }
+
+    enum End { Separate, WithLastBeat, StallSignature, WithNextStart };
+
     void send_frame(uint32_t width, uint32_t height, uint32_t beats, uint32_t meta,
-                    uint32_t tag, uint32_t rows_to_send, int row_idle = 32) {
+                    uint32_t tag, uint32_t rows_to_send, int row_idle = 32, End end = Separate) {
         dut.frame_width = width;
         dut.frame_height = height;
         dut.frame_beats = beats;
@@ -136,6 +155,7 @@ struct Harness {
         for (uint32_t y = 0; y < rows_to_send; ++y) {
             for (uint32_t b = 0; b < beats; ++b) {
                 dut.line_we = 1;
+                dut.frame_done = end == WithLastBeat && y + 1 == rows_to_send && b + 1 == beats;
                 dut.line_y = y;
                 dut.line_beat = b;
                 for (int w = 0; w < 4; ++w) {
@@ -143,14 +163,28 @@ struct Harness {
                 }
                 tick();
                 dut.line_we = 0;
+                dut.frame_done = 0;
                 // Spread pixels slightly across cycles when not testing overrun.
                 if (row_idle > 0 && (b & 3u) == 3u) tick();
             }
             // Drain pause between scanlines so 2-entry ping-pong queue never drops.
             for (int idle = 0; idle < row_idle; ++idle) tick();
         }
-        dut.frame_done = 1;
+        if (end == StallSignature) {
+            // Complete all rows, then fill both guard entries. The EOF
+            // signature stalls before its commit payload has been latched.
+            for (int c = 0; c < 200; ++c) tick();
+            stall_beacons(2);
+        } else if (end == WithNextStart) {
+            dut.line_we = 1;
+            dut.line_y = dut.line_beat = 0;
+            dut.frame_width = 8;
+            dut.frame_height = dut.frame_beats = 1;
+            dut.line_data[0] = 0xDEADBEEFu;
+        }
+        dut.frame_done = end != WithLastBeat;
         tick();
+        dut.line_we = 0;
         dut.frame_done = 0;
         for (int settle = 0; settle < 400; ++settle) {
             tick();
@@ -246,6 +280,47 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    std::printf("PASS: raw_capture_dyn_rgb565_tb verified 416x276, 640x200, abort, 640x400, beacon\n");
+    // A blocked raster beacon can keep the writer busy until both
+    // line banks overrun, before the next slot has been invalidated.
+    // Fill the two command buffers and leave the third beacon pending.
+    h.stall_beacons(3);
+    h.send_frame(512u, 192u, 64u, 0u, 0x55u, 192u);
+    h.release();
+    // Sequence 2 must still describe the entire old image in slot 1.
+    h.check_slot(1u, 2u, 640u, 200u, 80u, 0x22u);
+    h.send_frame(512u, 192u, 64u, 0u, 0x66u, 192u);
+    h.check_slot(1u, 6u, 512u, 192u, 64u, 0x66u);
+
+    // Drop a shorter incoming frame while the previous signature stalls.
+    // Neither its SOF nor its EOF may change the outstanding descriptor.
+    const auto stamp = h.cycle + 1;
+    h.send_frame(512u, 192u, 64u, 0u, 0x77u, 192u, 32, Harness::StallSignature);
+    h.send_frame(320u, 2u, 40u, 0u, 0x88u, 2u);
+    h.release();
+    h.check_slot(2u, 7u, 512u, 192u, 64u, 0x77u);
+    if (h.read_u32(abort_base + 0x1FFFCu, 2) != stamp) {
+        std::fprintf(stderr, "Stalled EOF timestamp changed\n");
+        return 1;
+    }
+
+    // EOF on the rejected beat of a one-beat-wide third row must
+    // invalidate this slot. Retry with enough spacing for all three.
+    h.send_frame(8u, 3u, 1u, 0u, 0x99u, 3u, 0, Harness::WithLastBeat);
+    if (h.read_u32(kCaptureBase + 0x1FFFCu, 0) != 0u) {
+        std::fprintf(stderr, "Rejected final beat published a partial frame\n");
+        return 1;
+    }
+    h.send_frame(8u, 3u, 1u, 0u, 0xaau, 3u, 32, Harness::WithLastBeat);
+    h.check_slot(1u, 9u, 8u, 3u, 1u, 0xaau);
+
+    // If EOF and the next SOF coincide, preserve the open frame.
+    // Once idle, a complete single-beat frame on one edge is valid.
+    h.send_frame(16u, 2u, 2u, 0u, 0xbbu, 2u, 32, Harness::WithNextStart);
+    h.check_slot(2u, 10u, 16u, 2u, 2u, 0xbbu);
+    h.send_frame(8u, 1u, 1u, 0u, 0xccu, 1u, 32, Harness::WithLastBeat);
+    h.check_slot(0u, 11u, 8u, 1u, 1u, 0xccu);
+
+    std::printf("PASS: raw_capture_dyn_rgb565_tb verified 416x276, 640x200, abort, 640x400, beacon, "
+                "512x192 retry, stalled signature and coincident EOF\n");
     return 0;
 }
