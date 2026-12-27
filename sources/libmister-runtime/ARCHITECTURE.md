@@ -445,6 +445,24 @@ mutation. The selected MENU package supplies idle startup; safe restart adoption
 native factory/MENU acceptance remain open. Scripted-register and selected-driver
 regressions are software evidence. The [2026-11-01 shared-lifecycle diagnostic](../../docs/validation/2026-11-01-de25-shared-lifecycle/README.md) runs this actual driver/video backend through two NativeHardware package loads, BASIC7 and software reboot; that earlier result does not accept the new factory or normal idle/MENU path.
 
+### Nintendo DS image preparation
+
+The DS simulation and host share the [direct entry image](src/native/de25_nds_image.hpp)
+and [streaming uploader](src/native/de25_nds_stream.hpp). These headers have no
+device or filesystem ownership. The caller supplies an immutable, bounded
+file, a clock and the register resource. The uploader checks the loader version
+and both stopped ports before sending LOAD. It transfers and reads back the
+card in 16 KiB chunks and checks each region, including BIOS slots, before
+returning. It never issues RUN or STOP. A failed transfer leaves execution held.
+The caller owns the grant, the deadline and any save transaction.
+
+The [ARM entry stubs](src/native/de25_nds_bootstrap.S) are original source.
+With ARM bare-metal binutils on PATH, run `python3 tools/de25_nds_bootstrap.py`
+from this directory to compare the assembled bytes to the header. Use
+`--write` to regenerate the header after editing the assembly. The runtime
+build needs no assembler. The DS family checks the stubs when building its
+homebrew diagnostics.
+
 ## DE25 PR-control diagnostic
 
 `De25PrControl` is a separate internal diagnostic protocol consumer. Its caller

@@ -369,6 +369,14 @@ seconds after a reload. Other RTC cartridge types remain outside this
 profile. The layout and size are checked against the cartridge and bound to
 the library game and ROM digest.
 
+### DE25 Nintendo DS (`fes.fabric.de25-nds-loader` 1.0)
+
+The shared image library and `de25_nds_stream_test` cover direct entry and
+stopped upload through a simulated loader. The DS loader has its own
+64-byte register range at peripheral offset `0x10800`. The GP mailbox
+ABI stays unchanged. Package admission, runtime launch and hardware
+qualification are pending. No firmware or game is bundled.
+
 ### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0)
 
 DE25 standard-computer packages declaring required

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "native/de25_nds_stream.hpp"
+#include "de25_nds_endpoint.hpp"
+
+namespace {
+using namespace mister_test::nds;
+struct Card {
+    Bytes bytes = Guest(1);
+    bool fail = false;
+    size_t file_size() const { return bytes.size(); }
+    mister::Error ReadExact(size_t offset, std::uint8_t* out, size_t count) {
+        assert(count <= 16384 && offset <= bytes.size() && count <= bytes.size() - offset);
+        if (fail) return {mister::ErrorCode::io_failed, "test short read", "media"};
+        std::copy_n(bytes.data() + offset, count, out);
+        return {};
+    }
+};
+
+template<class F> void Reject(F f) {
+    try {
+        f();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    assert(false);
+}
+
+void TestAdmission() {
+    Card card;
+    using Image = nds::LaunchImage<Card>;
+    Reject([&] { Image bad(card, 4096); });
+    Reject([&] { Image bad(card, 512, {}, Bytes(16384)); });
+    Reject([&] { Image bad(card, 512, Bytes(262143)); });
+    for (auto field : {0x20, 0x30}) {
+        auto wrong = card;
+        Put(wrong.bytes, field, 0xfffffffcu);
+        Reject([&] { Image bad(wrong, 512); });
+        wrong = card;
+        Put(wrong.bytes, field+4, 0);
+        Reject([&] { Image bad(wrong, 512); });
+    }
+    Put(card.bytes, 0x34, 0x02400000);
+    Put(card.bytes, 0x38, 0x02400000);
+    Reject([&] { Image alias(card, 512); });
+}
+
+void TestStream(unsigned tail) {
+    Card card;
+    card.bytes.resize(16384 + tail, 0xa5);
+    TestClock clock;
+    LoaderPort io(clock);
+    io.card.resize(16388, 0x71);
+    nds::LaunchImage<Card> image(card, 512, {}, Bytes(16384, 0x17), Bytes(4096, 0x19));
+    const auto stage = [&] { image.stage(io, clock, 200, nullptr); };
+    io.bad_version = true;
+    Reject(stage);
+    io.bad_version = false;
+    io.running = true;
+    Reject(stage);
+    io.running = false;
+    io.fault = true;
+    Reject(stage);
+    io.fault = false;
+    clock.now = 200;
+    Reject(stage);
+    clock.now = 100;
+    Reject([&] { image.stage(io, clock, 200, nullptr, 0xffffffc4); });
+    assert(!io.writes);
+    const Bytes save(512, 0x5a);
+    image.stage(io, clock, 200, &save);
+    assert(io.loaded() && !io.running && !io.starts && !io.stops);
+    assert(io.reg[4] == 1 && io.progress() == card.bytes.size());
+    assert(std::equal(card.bytes.begin(), card.bytes.end(), io.card.begin()));
+    assert(io.card.at(card.bytes.size()) == 0x71);
+    assert(std::equal(save.begin(), save.end(), io.ram.begin()+0x800000));
+    assert(Get(io.ram, 0) == 0xeafffffe && Get(io.ram, 0x400000) == 0xeafffffe);
+    assert(io.ram.at(0x430000) == 0x17 && io.ram.at(0x434fff) == 0x19);
+    assert(io.ram.at(0x900000) == 0xff && io.ram.at(0x93ffff) == 0xff);
+    assert(std::equal(std::begin(nds::boot9), std::end(nds::boot9), io.ram.begin()+0x3ff900));
+    assert(std::equal(std::begin(nds::boot7), std::end(nds::boot7), io.ram.begin()+0x3ffa00));
+    io.corrupt = true;
+    Reject(stage);
+    io.corrupt = false;
+    card.fail = true;
+    Reject(stage);
+    assert(!io.starts);
+}
+}
+
+int main() {
+    TestAdmission();
+    for (unsigned tail = 0; tail < 4; ++tail) TestStream(tail);
+    std::puts("PASS DS direct entry, version check, staged transfer, readback and card tails");
+}

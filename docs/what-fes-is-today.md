@@ -141,7 +141,10 @@ In development, with no registered recipe and in no published catalog:
   one ARM program reads the buttons and pen state. The other receives the
   sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
   [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. There is no DS board build yet.
+  with both instruction profiles under simulation. The family runs original
+  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
+  tests upload and readback with execution held. DE25 board builds are
+  diagnostic. There is no qualified DS package yet.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their

@@ -133,6 +133,14 @@ Model 3 Step 1.0 DE25-Nano cores. It supplies matching C++ and Go constants; a
 package declares it as a required manifest interface alongside
 `fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window` 1.0.
 
+[`fes.fabric.de25-nds-loader`](packages/fabric/fes_fabric_de25_nds_loader.yaml)
+defines the DS host port at `0x10800`, including the `NDS1` identity, input
+fields, and Bank B cursor ranges. Reads at `+0x08` return version 1.0
+(`0x00010000`). Writes at that offset issue LOAD, RUN! or STOP. It supplies
+matching Verilog, C++ and Go constants. A DS package would require this
+interface alongside `fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window`
+1.0. The constants alone grant no capability or runtime admission.
+
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains
 only declared constants; it does not expand identity/interface metadata into
