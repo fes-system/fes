@@ -115,6 +115,25 @@ func (k GuestKeyboard) hints(snap Snapshot) string {
 	return snap.padHint(hints)
 }
 
+func (k GuestKeyboard) title() string {
+	if k.Machine != "spectrum" {
+		if k.Model != "" {
+			return k.Model
+		}
+		return "COMMODORE  64"
+	}
+	// The catalog can supply either a suffix (48K) or a full model name.
+	const family = "ZX SPECTRUM"
+	model := k.Model
+	if len(model) >= len(family) && strings.EqualFold(model[:len(family)], family) {
+		model = strings.TrimSpace(model[len(family):])
+	}
+	if model == "" {
+		return family
+	}
+	return family + " " + model
+}
+
 func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	k := snap.GuestKeyboard
 	panel := guestKeyboardPanel(snap.Screen)
@@ -130,24 +149,15 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 		}
 	}
 	zx := k.Machine == "spectrum"
-	title := "COMMODORE  64"
 	shell, edge := gfx.RGB(185, 168, 145), gfx.RGB(34, 31, 33)
 	keytop, letters, accent := gfx.RGB(73, 63, 54), gfx.RGB(255, 241, 210), gfx.RGB(175, 231, 187)
 	radius := px(7)
 	if zx {
-		title = "ZX SPECTRUM"
 		shell, edge = gfx.RGB(32, 33, 39), gfx.RGB(16, 15, 20)
 		keytop, letters, accent = gfx.RGB(56, 56, 61), gfx.RGB(246, 247, 238), gfx.RGB(255, 220, 96)
 		radius = px(12)
 	}
 	navy := gfx.RGB(29, 36, 52)
-	if k.Model != "" {
-		if zx {
-			title += " " + k.Model
-		} else {
-			title = k.Model
-		}
-	}
 	dev.SetBlend(gfx.BlendAlpha)
 	fillRoundRect(dev, panel.Add(image.Pt(px(6), px(8))), px(10), gfx.RGBA(6, 9, 21, 112))
 	dev.SetBlend(gfx.BlendNone)
@@ -160,7 +170,7 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 	name := bar
 	// Reserve the full model width, including "ZX SPECTRUM 128K/+2".
 	name.Max.X = name.Min.X + px(350)
-	text(name, title, 25, letters, -1)
+	text(name, k.title(), 25, letters, -1)
 	message := bar
 	message.Min.X = name.Max.X + px(12)
 	if k.Status == "" {

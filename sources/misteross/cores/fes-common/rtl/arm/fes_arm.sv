@@ -19,12 +19,12 @@ module fes_arm #(
 );
     localparam logic [4:0] USR = 5'h10, FIQ = 5'h11, IRQ = 5'h12, SVC = 5'h13,
                            ABT = 5'h17, UND = 5'h1b, SYS = 5'h1f;
-    typedef enum logic [2:0] {FETCH, EXEC, MEMORY, MULTIPLE, SLEEP} state_t;
+    typedef enum logic [2:0] {FETCH, EXEC, MEMORY, MULTIPLE, SLEEP, MUL_WB} state_t;
     typedef enum logic [2:0] {WORD, BYTE, HALF, SBYTE, SHALF} size_t;
     state_t state;
-    // One write port, four asynchronous reads. Reset invalidates all
+    // One write port, four registered reads. Reset invalidates all
     // slots in one cycle without placing a reset on the memory itself.
-    logic [31:0] regs [0:31];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] regs [0:31];
     logic [31:0] written;
     typedef struct packed {
         logic valid;
@@ -61,14 +61,6 @@ module fes_arm #(
             ABT: bank = 3;
             default: bank = 4;
         endcase
-    endfunction
-
-    function automatic [31:0] read_slot(input [4:0] index);
-        read_slot = written[index] ? regs[index] : 0;
-    endfunction
-
-    function automatic [31:0] regval(input [3:0] r);
-        regval = r == 15 ? arch_pc : read_slot(slot(mode, r));
     endfunction
 
     function automatic passes(input [3:0] cond, input [3:0] flags);
@@ -185,12 +177,15 @@ module fes_arm #(
         endcase
     endfunction
 
-    assign op = thumb ? expand(raw[15:0]) : raw;
-    wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0], rs = op[11:8];
+    // Use FETCH for Thumb expansion and all four register reads.
+    wire [15:0] fetch_half = pc[1] ? rdata[31:16] : rdata[15:0];
+    wire [31:0] fetch_op = thumb ? expand(fetch_half) : rdata;
+    wire [31:0] operands [0:3];
+    wire [31:0] rm_value = operands[0], rs_value = operands[1];
+    wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0];
     wire [3:0] alu_op = op[24:21];
-    wire [31:0] rn_value = regval(rn);
-    wire [31:0] rm_value = regval(rm), rs_value = regval(rs);
     wire [4:0] rn_slot = slot(mode,rn), rd_slot = slot(mode,rd), lr_slot = slot(mode,14);
+    wire [31:0] rn_value = operands[2];
     wire [2:0] psr_slot = bank(mode);
     wire [31:0] saved_psr = spsr[psr_slot];
     wire privileged = mode != USR;
@@ -302,8 +297,7 @@ module fes_arm #(
     // A block store and the second half of a Thumb long branch never
     // need Rd, so select their source on that same port.
     wire long_branch = thumb && raw[15:13] == 7;
-    wire [31:0] shared_value = read_slot(state == MULTIPLE ? current_slot :
-                                         long_branch ? lr_slot : rd_slot);
+    wire [31:0] shared_value = operands[3];
     wire [31:0] rd_value = rd == 15 ? arch_pc : shared_value;
     wire [15:0] residue = remaining & (remaining - 1'b1);
     wire [31:0] store_pc = arch_pc + 4;
@@ -340,10 +334,45 @@ module fes_arm #(
     wire ldm_wb = !(|(list & base_bit)) ||
         (ARMV5 && !thumb && (list == base_bit || |(list >> (5'd1 + {1'b0,rn}))));
 
+    wire [4:0] block_mode = op[22] && !(op[20] && list[15]) ? USR : mode;
+
+    // The Rd port also supplies LR to Thumb branches and reads block
+    // stores one beat ahead. EXEC selects the first STM or STRD source.
+    // An accepted store selects the next, so a wait holds the same word.
+    wire [4:0] store_index = state == MULTIPLE ? slot(multi_mode,first(residue)) :
+                             op[27:25] == 4 ? slot(block_mode,first(list)) : rd_slot;
+    wire [3:0] fetch_src [0:3];
+    assign fetch_src[0] = fetch_op[3:0];
+    assign fetch_src[1] = fetch_op[11:8];
+    assign fetch_src[2] = fetch_op[19:16];
+    assign fetch_src[3] = thumb && fetch_half[15:13] == 7 ? 4'd14 : fetch_op[15:12];
+
+    // On a FETCH collision only the forwarded result is consumed. The
+    // data field of pending holds its value through the following EXEC.
+    // A block store never writes a slot, so no RAM read mode is required.
+    for (genvar n = 0; n < 4; ++n) begin : read_port
+        wire store = n == 3 && state != FETCH;
+        wire [4:0] index = store ? store_index : slot(mode,fetch_src[n]);
+        wire advance = store ? state == EXEC || (state == MULTIPLE && !load && ready)
+                             : state == FETCH && ready;
+        logic [31:0] data;
+        logic valid_data, use_pc, forward;
+        always_ff @(posedge clk) begin
+            if (ce && advance) begin
+                data <= regs[index];
+                valid_data <= written[index];
+                use_pc <= !store && fetch_src[n] == 15;
+                forward <= !store && pending.valid && pending.index == index;
+            end
+        end
+        assign operands[n] = use_pc ? arch_pc : forward ? pending.value :
+                             valid_data ? data : 0;
+    end
+
     // The full and signed-halfword multiplies share one multiplier.
-    wire dsp = op[27:23] == 5'b00010 && !op[20] && op[7] && !op[4];
-    wire mul_word = dsp && op[22:21] == 1;
-    wire signed_mul = dsp || (op[23] && op[22]);
+    wire fetch_dsp = ARMV5 && fetch_op[27:23] == 5'b00010 &&
+                     !fetch_op[20] && fetch_op[7] && !fetch_op[4];
+    logic dsp, mul_word, signed_mul;
     wire [15:0] half_x = op[5] ? rm_value[31:16] : rm_value[15:0];
     wire [15:0] half_y = op[6] ? rs_value[31:16] : rs_value[15:0];
     wire [31:0] mul_x = dsp && !mul_word ? {{16{half_x[15]}},half_x} : rm_value;
@@ -353,8 +382,11 @@ module fes_arm #(
     wire mul_long = dsp ? op[22:21] == 2 : op[23];
     wire accumulate = dsp ? op[22:21] == 0 || mul_long || (mul_word && !op[5]) : op[21];
     wire [63:0] acc = mul_long ? {rn_value,rd_value} : {{32{rd_value[31]}},rd_value};
-    wire [63:0] mult = (mul_word ? {{16{product[63]}},product[63:16]} : product)
-                     + (accumulate ? acc : 64'd0);
+    // Keep the 33x33 multiply and the 64-bit accumulator on separate
+    // clocks. Capture Rd here before the store port is reused.
+    logic [63:0] mul_product, mul_addend;
+    wire [63:0] mult = (mul_word ? {{16{mul_product[63]}},mul_product[63:16]} : mul_product)
+                     + mul_addend;
 
     // Return the clipped flag along with the signed 32-bit result.
     function automatic [32:0] sat(input [32:0] x);
@@ -440,9 +472,8 @@ module fes_arm #(
     wire exchange_load = ARMV5 && !cp15_control[15];
 
     // The second destination of a long multiply or block transfer
-    // commits on the next enabled FETCH. FETCH never reads the register
-    // file, even when it takes an interrupt. A fetch wait consumes the
-    // pending write only once. Pauses hold it and reset discards it.
+    // commits on the next enabled FETCH, even on a wait or interrupt.
+    // Pauses hold the pending write and reset discards it.
     always_ff @(posedge clk) begin : execute
         reg_write_t write_port;
         write_port = pending;
@@ -470,7 +501,11 @@ module fes_arm #(
                 if (fiq && !cpsr[6]) exception(FIQ,28,pc+4);
                 else if (irq && !cpsr[7]) exception(IRQ,24,pc+4);
                 else begin
-                    raw <= thumb ? {16'd0,pc[1] ? rdata[31:16] : rdata[15:0]} : rdata;
+                    raw <= thumb ? {16'd0,fetch_half} : rdata;
+                    op <= fetch_op;
+                    dsp <= fetch_dsp;
+                    mul_word <= fetch_dsp && fetch_op[22:21] == 1;
+                    signed_mul <= fetch_dsp || (fetch_op[23] && fetch_op[22]);
                     state <= EXEC;
                 end
             end
@@ -515,14 +550,10 @@ module fes_arm #(
                         write_port = {1'b1, rd_slot, clipped[31:0]};
                         if (clipped[32] || (op[22] && doubled[32])) cpsr[27] <= 1;
                     end else if ((op & 32'h0fc000f0) == 32'h00000090 ||
-                                 (op & 32'h0f8000f0) == 32'h00800090 || (ARMV5 && dsp)) begin
-                        write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
-                        if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
-                        if (op[20]) begin
-                            cpsr[31] <= mul_long ? mult[63] : mult[31];
-                            cpsr[30] <= mul_long ? mult == 0 : mult[31:0] == 0;
-                        end
-                        if (dsp && !mul_long && accumulate && mult[32] != mult[31]) cpsr[27] <= 1;
+                                 (op & 32'h0f8000f0) == 32'h00800090 || dsp) begin
+                        mul_product <= product;
+                        mul_addend <= accumulate ? acc : 64'd0;
+                        state <= MUL_WB;
                     end else if ((op & 32'h0fb00ff0) == 32'h01000090) begin
                         address <= base;
                         dest <= rd;
@@ -590,7 +621,7 @@ module fes_arm #(
                             remaining <= list;
                             size <= WORD;
                             load <= op[20];
-                            multi_mode <= op[22] && !(op[20] && list[15]) ? USR : mode;
+                            multi_mode <= block_mode;
                             restore <= op[22] && has_spsr;
                             stored_pc <= store_pc;
                             updated_base <= !ARMV5 && op[21] && first(list) != rn;
@@ -625,6 +656,16 @@ module fes_arm #(
                         endcase
                     end else undefined_op();
                 end
+            end
+            MUL_WB: begin
+                state <= FETCH;
+                write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
+                if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
+                if (op[20]) begin
+                    cpsr[31] <= mul_long ? mult[63] : mult[31];
+                    cpsr[30] <= mul_long ? mult == 0 : mult[31:0] == 0;
+                end
+                if (dsp && !mul_long && accumulate && mult[32] != mult[31]) cpsr[27] <= 1;
             end
             MEMORY: if (ready) begin
                 if (load) begin

@@ -67,6 +67,12 @@ def menu_screen(ocr):
     # Home navigation on the Library screen, as the restore check accepts it.
     if re.search(r'(?im)^\s*fes[\s|]+library\s*$', ocr) and re.search(r'\bhome\b', text):
         return 'home'
+    # The Games tab of Home has no Home label. On an empty kit the
+    # highlighted FES and GAMES text can disappear from the transcript.
+    # Require both empty states and the surrounding launcher controls.
+    if ('play something and it appears here.' in text and 'no games here yet.' in text
+            and {'systems', 'settings', 'search', 'favourites', 'recent'} <= set(text.split())):
+        return 'home'
     return None
 
 

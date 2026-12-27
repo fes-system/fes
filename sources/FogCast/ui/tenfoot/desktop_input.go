@@ -104,18 +104,31 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"sys-system", "System"},
 			{"sys-storage", "Storage"},
+			{"sys-bios", "BIOS"},
 			{"sys-network", "Network"},
 			{"sys-hardware", "Hardware"},
 			{"sys-boot", "Boot/SSH"},
 			{"sys-refresh", "Refresh"},
-			{"sys-sync", "Sync"},
-			{"sys-shot", "Shot"},
 		}
-		if w.Tab == "storage" && writable {
+		if w.Tab == "bios" {
 			defs = append(defs,
-				[2]string{"sys-expand", "Expand"},
-				[2]string{"sys-cleanup", "Cleanup"},
+				[2]string{"sys-bios-scan", "Scan"},
+				[2]string{"sys-bios-verify", "Verify"},
 			)
+			if writable {
+				defs = append(defs, [2]string{"sys-bios-import", "Import..."})
+			}
+		} else {
+			defs = append(defs,
+				[2]string{"sys-sync", "Sync"},
+				[2]string{"sys-shot", "Shot"},
+			)
+			if w.Tab == "storage" && writable {
+				defs = append(defs,
+					[2]string{"sys-expand", "Expand"},
+					[2]string{"sys-cleanup", "Cleanup"},
+				)
+			}
 		}
 	case winFSCheck:
 		defs = [][2]string{
@@ -948,6 +961,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.runQuickToolLocked("sync", "Sync", now)
 	case "tool-backup":
 		a.runQuickToolLocked("backup", "Backup", now)
+	case "tool-bios":
+		a.openDesktopWindowLocked(winSystem, "bios")
 	case "tool-restore":
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind:   "restore-path",
@@ -1097,6 +1112,21 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadSystemTabLocked(w.ID, "system")
 	case "sys-storage":
 		a.loadSystemTabLocked(w.ID, "storage")
+	case "sys-bios":
+		a.loadSystemTabLocked(w.ID, "bios")
+	case "sys-bios-scan":
+		a.runSystemExecLocked(w.ID, "bios scan", now)
+	case "sys-bios-verify":
+		a.runSystemExecLocked(w.ID, "bios verify", now)
+	case "sys-bios-import":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:    "sys-exec",
+			Title:   "Import BIOS from file/folder (blank scans /usb0 & /smb0):",
+			ExecCmd: "bios import",
+			WinID:   w.ID,
+			Value:   "/usb0",
+			Cursor:  len("/usb0"),
+		}
 	case "sys-network":
 		a.loadSystemTabLocked(w.ID, "network")
 	case "sys-hardware":

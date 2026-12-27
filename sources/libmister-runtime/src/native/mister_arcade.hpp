@@ -24,6 +24,11 @@ namespace mister { namespace native {
 // core whose package declares fes.arcade.rotation.
 constexpr char kMisterArcadeMagic[8] = {'F', 'E', 'S', 'M', 'R', 'A', '1', '\0'};
 constexpr std::size_t kMisterArcadeHeaderBytes = 32;
+constexpr const char* kMisterCps1CoreId = "mister.jtcps1";
+constexpr const char* kMisterCps2CoreId = "mister.jtcps2";
+// A CPS-2 library game can fill most of the board's 64 MiB SDRAM chip.
+// The bound applies to the whole FESMRA1 stream, including its header.
+constexpr std::uint32_t kMisterCps2MaximumBytes = 64u << 20;
 
 struct MisterArcadeDownload {
 	std::uint8_t index = 0;

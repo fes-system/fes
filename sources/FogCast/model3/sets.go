@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -24,6 +25,7 @@ type Set struct {
 	Parent       string
 	InputMode    uint32
 	InitSysP1    uint32
+	InitAdcLo    uint32
 	FixedCrom    [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
 	BankedCrom   [][4]ROM
 	VROM         [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
@@ -57,6 +59,59 @@ func LookupSet(name string) *Set {
 		return s
 	}
 	return nil
+}
+
+// MergedClones returns all Step 1.0 clone sets whose Parent matches parentName,
+// sorted by set name.
+func MergedClones(parentName string) []*Set {
+	key := strings.ToLower(parentName)
+	var out []*Set
+	for _, s := range setsByName {
+		if s.Parent != "" && strings.ToLower(s.Parent) == key {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// HasAllROMs checks ZIP directory metadata (CRC32+size then basename+size) to
+// report whether zr contains every ROM required by s, without decompressing.
+func (s *Set) HasAllROMs(zr *zip.Reader) bool {
+	if s == nil || zr == nil {
+		return false
+	}
+	byCRC := make(map[uint32][]uint64, len(zr.File))
+	byName := make(map[string][]uint64, len(zr.File))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		byCRC[f.CRC32] = append(byCRC[f.CRC32], f.UncompressedSize64)
+		base := strings.ToLower(path.Base(f.Name))
+		byName[base] = append(byName[base], f.UncompressedSize64)
+	}
+	for _, r := range s.allROMs() {
+		found := false
+		for _, sz := range byCRC[r.CRC] {
+			if sz == uint64(r.Size) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			for _, sz := range byName[strings.ToLower(r.Name)] {
+				if sz == uint64(r.Size) {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -139,7 +194,7 @@ var (
 		},
 		"bassdx": {
 			Name: "bassdx", Title: "Sega Bass Fishing Deluxe (USA)",
-			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1, InitAdcLo: BassInitAdcLo,
 			FixedCrom:    [4]ROM{{"epr-20786.20", 512 << 10, 0xb7c7cffb}, {"epr-20785.19", 512 << 10, 0xf390076d}, {"epr-20784.18", 512 << 10, 0xbe8047d9}, {"epr-20783.17", 512 << 10, 0x3ad976f9}},
 			BankedCrom:   bassBanks,
 			VROM:         bassVROM,
@@ -148,7 +203,7 @@ var (
 		},
 		"getbass": {
 			Name: "getbass", Title: "Get Bass (Japan)", Parent: "bassdx",
-			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1, InitAdcLo: BassInitAdcLo,
 			FixedCrom:    [4]ROM{{"epr-20312.20", 512 << 10, 0x9d8b8b58}, {"epr-20311.19", 512 << 10, 0xf721050d}, {"epr-20310.18", 512 << 10, 0x4efcddc9}, {"epr-20309.17", 512 << 10, 0xa42e1033}},
 			BankedCrom:   bassBanks,
 			VROM:         bassVROM,
@@ -157,7 +212,7 @@ var (
 		},
 		"getbassdx": {
 			Name: "getbassdx", Title: "Get Bass Deluxe (Japan)", Parent: "bassdx",
-			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			InputMode: InputModeBass, InitSysP1: BassInitSysP1, InitAdcLo: BassInitAdcLo,
 			FixedCrom:    [4]ROM{{"epr-20837.20", 512 << 10, 0x66fc2084}, {"epr-20836.19", 512 << 10, 0xf8e8ef57}, {"epr-20835.18", 512 << 10, 0xf8f19bb2}, {"epr-20834.17", 512 << 10, 0x17f466a6}},
 			BankedCrom:   bassBanks,
 			VROM:         bassVROM,
@@ -166,7 +221,7 @@ var (
 		},
 		"getbassur": {
 			Name: "getbassur", Title: "Get Bass: Sega Bass Fishing Upright (Japan)", Parent: "bassdx",
-			InputMode: InputModeBass, InitSysP1: BassInitSysP1,
+			InputMode: InputModeBassUpright, InitSysP1: BassUprightInitSysP1, InitAdcLo: BassInitAdcLo,
 			FixedCrom:    [4]ROM{{"epr-20646.20", 512 << 10, 0xd740ae06}, {"epr-20645.19", 512 << 10, 0x8eefa2b0}, {"epr-20644.18", 512 << 10, 0xc28db2b6}, {"epr-20643.17", 512 << 10, 0xdaf02716}},
 			BankedCrom:   bassBanks,
 			VROM:         bassVROM,
@@ -311,12 +366,16 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	copy(sndSamples[:4<<20], s0)
 	copy(sndSamples[4<<20:], s1)
 
+	initAdcLo := s.InitAdcLo
+	if initAdcLo == 0 {
+		initAdcLo = DefaultAdcLo
+	}
 	hdr := Header{
 		Version:   Version,
 		InputMode: s.InputMode,
 		InitSysP1: s.InitSysP1,
 		InitSysB1: DefaultSysB1,
-		InitAdcLo: DefaultAdcLo,
+		InitAdcLo: initAdcLo,
 		InitAdcHi: DefaultAdcHi,
 		Regions: []Region{
 			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},

@@ -158,8 +158,11 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 `--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
-can load programs from read-only 35-track D64 media through the native 1541.
-A user can select original firmware for titles with ROM-specific loaders.
+can load programs from 35-track D64 media through the native 1541.
+Version 1.2 adds disk writes and standard-speed program tapes to the
+firmware. Saving needs a writable drive or a recording transport. The
+existing read-only packages stay write-protected and have no cassette
+input. A user can select original firmware for ROM-specific loaders.
 
 The object includes the GPL v3 and MIT texts and notices for the FES code,
 the FES font and assembler, and the port of

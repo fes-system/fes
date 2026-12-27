@@ -75,3 +75,42 @@ listed = $52
 skip_lines = $54
 saved_x = $56
 result_text = $02d0
+
+; A sequential writer owns both direct pages until CLOSE. The GCR
+; stream in raw is reused for readback, not the source of the comparison.
+write_ptr = $58
+checksum_out = $5a
+file_blocks = $5b
+writer = $5c
+write_pos = $5d
+save_track = $5e
+save_sector = $5f
+first_track = $60
+first_sector = $61
+blocks_used = $62
+save_dir = $64
+save_slot = $65
+write_mode = $66
+write_failed = $67
+write_id = $68
+write_bit = $6a
+write_limit = $6b
+write_mask = $6c
+write_index = $6d
+write_pending = $6e
+mode_replace = $6f
+old_track = $70
+old_sector = $71
+extend_dir = $72
+dir_tail = $73
+next_track = $74
+next_sector = $75
+rename_from = $76
+target_track = $77
+old_blocks = $78
+match_header = $0460
+; Mutually exclusive with the directory reader's visited map. Byte
+; offsets 4..143 mirror the 35 BAM rows, ending at $04ff.
+retire_map = $0470
+output = $0500
+bam = $0600

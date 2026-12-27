@@ -11,6 +11,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path"
@@ -32,6 +33,9 @@ const (
 	arcadeHeaderBytes = 32
 	arcadeDIPIndex    = 254
 	maxMRABytes       = 16 << 20
+	// A CPS-2 set can exceed 32 MiB after the graphics lanes are joined.
+	// This bound includes the header and every download in the stream.
+	maxCPS2StreamBytes = 64 << 20
 )
 
 // IsArcadeGame identifies the files an arcade library lists.
@@ -115,13 +119,14 @@ func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
 // per download, the names, the defaults, and the downloads in the order
 // Main_MiSTer sends them, the DIP switches last.
 //
-// The turn is the MRA's rotation tag, which Main_MiSTer ignores. It is sent
+// coreID is the installed port selected by ArcadeCoreID. The turn is the
+// MRA's rotation tag, which Main_MiSTer ignores. It is sent
 // only when turn is set, for a core that declares fes.arcade.rotation.
 //
 // The MAME zips are looked up as MiSTer lays them out: in a mame folder (or
 // hbmame, for a zip named with that path) beside the MRA or in any folder
 // above it up to the library root. A zip beside the MRA serves too.
-func OpenArcade(ctx context.Context, libraryRoot, mraPath string, turn bool) (*PceCDImage, error) {
+func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn bool) (*PceCDImage, error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -133,7 +138,15 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath string, turn bool) (*P
 	}
 	zips := newArcadeZips(root, path.Dir(mraPath))
 	defer zips.Close()
-	build := arcadeBuild{ctx: ctx, zips: zips}
+	build := arcadeBuild{ctx: ctx, zips: zips, maxBytes: int(protocol.MaxMediaStreamBytes)}
+	switch coreID {
+	case "mister.jtcps2":
+		build.maxBytes = maxCPS2StreamBytes
+		fallthrough
+	case "mister.jtcps1":
+		build.jtCore = coreID
+		zips.preferCRC = true
+	}
 	if err := build.run(decoder); err != nil {
 		return nil, err
 	}
@@ -165,10 +178,11 @@ type arcadeDownload struct {
 
 // arcadeBuild is the state Main_MiSTer keeps over an MRA's elements.
 type arcadeBuild struct {
-	ctx       context.Context
-	zips      *arcadeZips
-	downloads []arcadeDownload
-	size      int
+	ctx            context.Context
+	zips           *arcadeZips
+	downloads      []arcadeDownload
+	size, maxBytes int
+	jtCore, rbf    string
 
 	buttonNames, buttonDefaults string
 	nvramIndex, nvramSize       uint32
@@ -184,18 +198,23 @@ type arcadeBuild struct {
 	insideROM, insideInterleave, insideSwitches bool
 	rom                                         arcadeROM
 	romIndex                                    int
-	romZIP, romMD5                              string
-	hash                                        []byte // the parts' bytes, in order, as the md5 covers them
+	romZIP, romMD5, asmMD5                      string
+	hash                                        hash.Hash // parts in order, before interleaving
+	partBytes                                   int
 
-	part  arcadePart
-	patch struct {
-		offset int
-		xor    bool
-	}
-	text strings.Builder
+	part    arcadePart
+	patch   arcadePatch
+	patches []arcadePatch
+	text    strings.Builder
 
 	dips       int
 	dipDefault uint64
+}
+
+type arcadePatch struct {
+	offset int
+	xor    bool
+	data   []byte
 }
 
 type arcadePart struct {
@@ -229,11 +248,19 @@ func (b *arcadeBuild) run(decoder *xml.Decoder) error {
 			return err
 		}
 	}
+	if b.jtCore != "" && b.rbf != b.jtCore {
+		return fmt.Errorf("the MRA does not name the selected %s core", b.jtCore)
+	}
 	if b.rom0Problem != nil && !b.validROM0 {
 		return b.rom0Problem
 	}
 	if b.problem != nil {
 		return b.problem
+	}
+	if b.jtCore != "" && !slices.ContainsFunc(b.downloads, func(d arcadeDownload) bool {
+		return d.index == 0 && len(d.data) > 0
+	}) {
+		return errors.New("the MRA is missing a nonempty index 0 ROM")
 	}
 	if b.dips > 0 {
 		return b.add(arcadeDIPIndex, binary.LittleEndian.AppendUint64(nil, b.dipDefault))
@@ -243,15 +270,15 @@ func (b *arcadeBuild) run(decoder *xml.Decoder) error {
 
 func (b *arcadeBuild) add(index uint8, data []byte) error {
 	b.size += len(data)
-	if b.size > int(protocol.MaxMediaStreamBytes) {
-		return arcadeTooLarge()
+	if b.size > b.maxBytes {
+		return arcadeTooLarge(b.maxBytes)
 	}
 	b.downloads = append(b.downloads, arcadeDownload{index, data})
 	return nil
 }
 
-func arcadeTooLarge() error {
-	return fmt.Errorf("the game's ROMs exceed the %d MiB media stream", protocol.MaxMediaStreamBytes>>20)
+func arcadeTooLarge(limit int) error {
+	return fmt.Errorf("the game's ROMs exceed the %d MiB media stream", limit>>20)
 }
 
 func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
@@ -270,11 +297,36 @@ func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
 		b.insideROM, b.insideInterleave = true, false
 		b.rom = arcadeROM{unit: 1}
 		b.romIndex = int(cNumber(attribute("index"), 10))
-		b.romZIP, b.romMD5, b.hash = attribute("zip"), attribute("md5"), nil
+		if b.jtCore != "" {
+			index, err := strconv.ParseUint(strings.TrimSpace(attribute("index")), 10, 8)
+			if err != nil {
+				return errors.New("the MRA has an invalid ROM index")
+			}
+			b.romIndex = int(index)
+		}
+		b.romZIP, b.romMD5 = attribute("zip"), attribute("md5")
+		b.hash, b.partBytes, b.patches = nil, 0, nil
+		if b.romMD5 != "" && !strings.EqualFold(b.romMD5, "none") {
+			b.hash = md5.New()
+		}
+		if b.jtCore != "" {
+			b.asmMD5 = attribute("asm_md5")
+			if strings.EqualFold(b.asmMD5, "none") {
+				b.asmMD5 = ""
+			}
+		}
 		if b.romIndex < 0 || b.romIndex > 255 {
 			return fmt.Errorf("the MRA has a ROM with invalid index %d", b.romIndex)
 		}
-		if cNumber(attribute("address"), 0) != 0 {
+		// JTFRAME's MiSTer loader also accepts index 0 as ordinary ioctl
+		// writes. Use that path for the standard DDR staging hint. No
+		// address from the MRA ever goes to the hardware.
+		if address := attribute("address"); b.jtCore != "" && address != "" {
+			value, err := strconv.ParseUint(strings.TrimSpace(address), 0, 32)
+			if err != nil || value != 0 && (value != 0x30000000 || b.romIndex != 0) {
+				return errors.New("unsupported DDR3 address for this MRA download")
+			}
+		} else if cNumber(address, 0) != 0 {
 			return errors.New("this core takes its ROMs straight into DDR3, which FES does not support yet")
 		}
 		if b.romIndex == 0 && b.romZIP != "" {
@@ -312,7 +364,15 @@ func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
 			b.rom.alignLanes()
 		}
 	case "patch":
-		b.patch.offset = int(uint32(cNumber(attribute("offset"), 0)))
+		if b.jtCore != "" {
+			offset, err := strconv.ParseInt(strings.TrimSpace(attribute("offset")), 0, 32)
+			if err != nil || offset < 0 {
+				return errors.New("the MRA has an invalid ROM patch offset")
+			}
+			b.patch.offset = int(offset)
+		} else {
+			b.patch.offset = int(uint32(cNumber(attribute("offset"), 0)))
+		}
 		b.patch.xor = strings.EqualFold(attribute("operation"), "xor")
 	case "switches":
 		b.insideSwitches = true
@@ -338,6 +398,8 @@ func (b *arcadeBuild) start(tag string, attributes []xml.Attr) error {
 
 func (b *arcadeBuild) end(tag string) error {
 	switch tag {
+	case "rbf":
+		b.rbf = "mister." + strings.ToLower(strings.TrimSpace(b.text.String()))
 	case "rom":
 		if !b.insideROM {
 			break
@@ -361,7 +423,13 @@ func (b *arcadeBuild) end(tag string) error {
 		}
 	case "patch":
 		if b.insideROM {
-			b.rom.patch(b.patch.offset, mraHex(b.text.String()), b.patch.xor)
+			b.patch.data = mraHex(b.text.String())
+			if b.jtCore != "" {
+				// JTFRAME computes asm_md5 after interleaving, before patches.
+				b.patches = append(b.patches, b.patch)
+			} else {
+				b.rom.patch(b.patch.offset, b.patch.data, b.patch.xor)
+			}
 		}
 	case "rotation":
 		b.turn = arcadeTurns[strings.ToLower(strings.TrimSpace(b.text.String()))]
@@ -386,7 +454,7 @@ func (b *arcadeBuild) appendPart() error {
 			list = b.romZIP
 		}
 		var err error
-		if data, err = b.zips.read(b.ctx, strings.Split(list, "|"), part); err != nil {
+		if data, err = b.zips.read(b.ctx, strings.Split(list, "|"), part, b.maxBytes); err != nil {
 			if b.ctx.Err() != nil {
 				return b.ctx.Err()
 			}
@@ -394,11 +462,20 @@ func (b *arcadeBuild) appendPart() error {
 			return nil
 		}
 	}
+	if len(data) == 0 {
+		return nil
+	}
+	if part.repeat > (b.maxBytes-b.partBytes)/len(data) {
+		return arcadeTooLarge(b.maxBytes)
+	}
 	for range part.repeat {
-		if len(b.hash)+len(data) > int(protocol.MaxMediaStreamBytes) || !b.rom.append(data, part.laneMap) {
-			return arcadeTooLarge()
+		if !b.rom.append(data, part.laneMap, b.maxBytes) {
+			return arcadeTooLarge(b.maxBytes)
 		}
-		b.hash = append(b.hash, data...)
+		b.partBytes += len(data)
+		if b.hash != nil {
+			b.hash.Write(data)
+		}
 	}
 	return nil
 }
@@ -412,11 +489,13 @@ func (b *arcadeBuild) fail(err error) {
 }
 
 func (b *arcadeBuild) finishROM() error {
-	sum := md5.Sum(b.hash)
-	unchecked := b.romMD5 == "" || strings.EqualFold(b.romMD5, "none")
 	// The md5 of a ROM with no zip of its own is not enforced.
-	matches := b.romZIP == "" || strings.EqualFold(b.romMD5, hex.EncodeToString(sum[:]))
-	if !unchecked {
+	matches := b.hash == nil || b.romZIP == "" || strings.EqualFold(b.romMD5, hex.EncodeToString(b.hash.Sum(nil)))
+	if b.asmMD5 != "" {
+		sum := md5.Sum(b.rom.bytes())
+		matches = matches && strings.EqualFold(b.asmMD5, hex.EncodeToString(sum[:]))
+	}
+	if b.hash != nil || b.asmMD5 != "" {
 		if !matches {
 			if b.romIndex != 0 || b.rom0Problem == nil {
 				b.fail(fmt.Errorf("ROM %d from %s does not match the MRA's md5: the set is a different MAME version",
@@ -426,7 +505,13 @@ func (b *arcadeBuild) finishROM() error {
 			b.validROM0, b.rom0Problem = true, nil
 		}
 	}
-	if data := b.rom.bytes(); len(data) > 0 && (matches || unchecked) {
+	if data := b.rom.bytes(); len(data) > 0 && matches {
+		for _, patch := range b.patches {
+			if patch.offset > len(data)-len(patch.data) {
+				return errors.New("the MRA patch falls outside its ROM")
+			}
+			b.rom.patch(patch.offset, patch.data, patch.xor)
+		}
 		return b.add(uint8(b.romIndex), data)
 	}
 	return nil
@@ -434,8 +519,8 @@ func (b *arcadeBuild) finishROM() error {
 
 func (b *arcadeBuild) stream() ([]byte, error) {
 	size := arcadeHeaderBytes + 8*len(b.downloads) + len(b.buttonNames) + len(b.buttonDefaults) + b.size
-	if size > int(protocol.MaxMediaStreamBytes) {
-		return nil, arcadeTooLarge()
+	if size > b.maxBytes {
+		return nil, arcadeTooLarge(b.maxBytes)
 	}
 	stream := append(make([]byte, 0, size), arcadeMagic...)
 	for _, word := range []uint32{uint32(len(b.downloads)), uint32(len(b.buttonNames)), uint32(len(b.buttonDefaults)),
@@ -473,9 +558,17 @@ func (r *arcadeROM) bytes() []byte { return r.data[:min(r.lanes[0], len(r.data))
 // append writes a part through its map: hex digit n of the map, from the
 // right, says which of the part's bytes (1 is the first) goes to byte n of
 // each unit. It reports whether the ROM still fits the stream.
-func (r *arcadeROM) append(data []byte, laneMap uint32) bool {
+func (r *arcadeROM) append(data []byte, laneMap uint32, limit int) bool {
 	if laneMap == 0 {
 		laneMap = 1
+	}
+	if r.unit == 1 && laneMap == 1 && r.lanes[0] == len(r.data) {
+		if len(data) > limit-len(r.data) {
+			return false
+		}
+		r.data = append(r.data, data...)
+		r.lanes[0] = len(r.data)
+		return true
 	}
 	lane := 0
 	for lane < r.unit && laneMap>>(4*lane)&0xf == 0 {
@@ -498,7 +591,7 @@ func (r *arcadeROM) append(data []byte, laneMap uint32) bool {
 		return true
 	}
 	end := r.lanes[lane] + (units-1)*r.unit + max(r.unit, slices.Max(offsets)+1)
-	if end > int(protocol.MaxMediaStreamBytes) {
+	if end > limit {
 		return false
 	}
 	if end > len(r.data) {
@@ -583,9 +676,10 @@ func cNumber(text string, base int) int64 {
 
 // arcadeZips opens each set zip an MRA names once.
 type arcadeZips struct {
-	root    *os.Root
-	folders []string
-	opened  map[string]*arcadeZip
+	root      *os.Root
+	folders   []string
+	opened    map[string]*arcadeZip
+	preferCRC bool
 }
 
 type arcadeZip struct {
@@ -646,10 +740,11 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	return opened.reader, opened.err
 }
 
-// read finds a part in the first of the zips that holds it, by CRC and then
-// by name, and returns the bytes its offset and length select.
-func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart) ([]byte, error) {
+// read finds a part by CRC and then by name. JTFRAME searches the entire
+// zip chain for the CRC before falling back to the first matching name.
+func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, limit int) ([]byte, error) {
 	var missing, present []string
+	var fallback *zip.File
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
@@ -664,8 +759,16 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart) 
 		}
 		present = append(present, path.Base(name))
 		if member := arcadeMember(reader, part); member != nil {
-			return readArcadeMember(ctx, member, part)
+			if !z.preferCRC || part.crc == 0 || member.CRC32 == part.crc {
+				return readArcadeMember(ctx, member, part, limit)
+			}
+			if fallback == nil {
+				fallback = member
+			}
 		}
+	}
+	if fallback != nil {
+		return readArcadeMember(ctx, fallback, part, limit)
 	}
 	switch {
 	case len(present) > 0:
@@ -692,7 +795,7 @@ func arcadeMember(reader *zip.Reader, part arcadePart) *zip.File {
 	return nil
 }
 
-func readArcadeMember(ctx context.Context, member *zip.File, part arcadePart) ([]byte, error) {
+func readArcadeMember(ctx context.Context, member *zip.File, part arcadePart, limit int) ([]byte, error) {
 	if member.UncompressedSize64 > uint64(protocol.PceCDMaxBytes) || uint64(part.offset) > member.UncompressedSize64 {
 		return nil, fmt.Errorf("%s is shorter than the MRA expects", member.Name)
 	}
@@ -700,8 +803,8 @@ func readArcadeMember(ctx context.Context, member *zip.File, part arcadePart) ([
 	if part.length > 0 {
 		size = min(size, int64(part.length))
 	}
-	if size > protocol.MaxMediaStreamBytes {
-		return nil, arcadeTooLarge()
+	if size > int64(limit) {
+		return nil, arcadeTooLarge(limit)
 	}
 	file, err := member.Open()
 	if err != nil {

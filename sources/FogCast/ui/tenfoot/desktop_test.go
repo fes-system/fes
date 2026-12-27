@@ -2184,3 +2184,91 @@ func TestWorkbenchFolderCopyAndSystemStorageActions(t *testing.T) {
 		waitFor(t, app, tc.cmd+" executed", func(Snapshot) bool { return hasExec(tc.cmd) })
 	}
 }
+
+func TestWorkbenchBIOSCheckerAndImport(t *testing.T) {
+	var mu sync.Mutex
+	var execs []string
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmd string) (string, int) {
+		mu.Lock()
+		execs = append(execs, cmd)
+		mu.Unlock()
+		switch {
+		case cmd == "bios status":
+			return "dc-bios   MISSING  req  /fesdata3/firmware/dc/dc_boot.bin\nSummary: 0/8 installed, 0 invalid, 8 missing\n", 0
+		case cmd == "bios scan":
+			return "dc-bios   /usb0/dc_boot.bin  (2.0 MiB) -> /fesdata3/firmware/dc/dc_boot.bin  [new]\nFound 1 BIOS candidate(s)\n", 0
+		case cmd == "bios verify":
+			return "dc-bios   MISSING   /fesdata3/firmware/dc/dc_boot.bin\n", 0
+		case strings.HasPrefix(cmd, "bios import"):
+			return "imported dc-bios: /usb0/dc_boot.bin -> /fesdata3/firmware/dc/dc_boot.bin\nimported 1, skipped 0, errors 0\n", 0
+		default:
+			return "", 0
+		}
+	}
+	hasExec := func(want string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	now := time.Now()
+
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.runMenuActionLocked("tool-bios", now)
+	var sys *desktopWindow
+	for _, w := range app.console.desktop.windows {
+		if w.Kind == winSystem && w.Tab == "bios" {
+			sys = w
+		}
+	}
+	if sys == nil {
+		app.mu.Unlock()
+		t.Fatal("expected tool-bios to open System window on bios tab")
+	}
+	btns := winToolbarButtons(sys, true)
+	app.mu.Unlock()
+	waitFor(t, app, "bios status loaded", func(Snapshot) bool { return hasExec("bios status") })
+	for _, wantID := range []string{"sys-bios", "sys-bios-scan", "sys-bios-verify", "sys-bios-import"} {
+		found := false
+		for _, b := range btns {
+			if b.ID == wantID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing BIOS toolbar button %q in %+v", wantID, btns)
+		}
+	}
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(sys, "sys-bios-scan", now)
+	app.mu.Unlock()
+	waitFor(t, app, "bios scan executed", func(Snapshot) bool { return hasExec("bios scan") })
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(sys, "sys-bios-verify", now)
+	app.mu.Unlock()
+	waitFor(t, app, "bios verify executed", func(Snapshot) bool { return hasExec("bios verify") })
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(sys, "sys-bios-import", now)
+	p := app.console.desktop.prompt
+	if p == nil || p.Kind != "sys-exec" || p.Value != "/usb0" {
+		app.mu.Unlock()
+		t.Fatalf("unexpected bios import prompt: %+v", p)
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "bios import executed", func(Snapshot) bool { return hasExec(`bios import "/usb0"`) })
+}

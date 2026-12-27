@@ -433,10 +433,14 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     (live cursor, mouse button, last gamepad command, attached pad list, and
     gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
-    (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot` (`Storage` runs `df` and `storage status`, plus
-    confirmation-gated `Expand` (`storage expand`) and `Cleanup`
-    (`storage cleanup`) when writable), plus FAT32/ext4 checks,
+    (`System`, `Storage`, `BIOS`, `Network`, `Hardware`, `Boot/SSH`) with
+    `Refresh`, `Sync`, and `Screenshot` (`Storage` runs `df` and
+    `storage status`, plus confirmation-gated `Expand` (`storage expand`) and
+    `Cleanup` (`storage cleanup`) when writable; `BIOS` runs `bios status` with
+    `Scan`, `Verify`, and writable `Import...` for path-loaded firmware
+    (`dc_boot.bin` / `dc_flash.bin` into `/fesdata3/firmware/dc/` from `/usb0`
+    or `/smb0`; receipt-linked `/FES/*.ROM` images are check/verify only), also
+    accessible from `Tools -> BIOS / Firmware Check`), plus FAT32/ext4 checks,
     confirmation-gated FAT32 repair (`fsck -y fat`), and confirmation-gated
     offline boot repair (`fsck schedule fat --reboot`) with `Status`, `Log`,
     and `Cancel`.
@@ -571,10 +575,16 @@ Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
 `vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
-region descriptors with optional mirror offsets). At scan time `scanner.go`
-recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
-table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
-(with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+region descriptors with optional mirror offsets). At scan time `scanner.go` recognizes supported Step 1.0 `.zip` sets as raw
+games titled from the set table, and also emits merged clone entries
+(`<parent>.zip#<clone>`) when a parent archive's directory metadata contains
+every ROM required by a clone (suppressing duplicates if a standalone
+`<clone>.zip` is present in the same directory). `RemoveScannedGame` returns
+`ErrScannedGameShared` for merged clone rows and parent archives that own
+merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
+`<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by
+CRC32+size then basename+size (with split parent `.zip` fallback) into a
+content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
@@ -591,13 +601,16 @@ After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
 calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
-live `EncodeModel3Input` updates for VF3 and Bass controls, and executes
-`StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM write)
-on stop or replacement. Current hardware status: DE25-Nano kit HIL verified
-native FogCast launch, `source=raw` video progression, live 48 kHz stereo PCM2
-audio, live controller input, and EEPROM/Backup-RAM persistence for `vf3` and
-`bassdx` on `de25-j8g` (`TRWU8J8G`); the other Step 1.0 sets have host unit
-coverage only.
+live `EncodeModel3Input` updates (VF3, Bass Deluxe/Standard with active-high
+Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
+`InputModeBassUpright` with active-low Cast/Select from `0x01FFFFFF`, idle ADC
+`0x00008080`, Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick
+Y/X ch4/ch5, and D-pad fallback when the analog stick is centered), and
+executes `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup
+RAM write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
+verified native FogCast launch, `source=raw` video progression, live 48 kHz
+stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
+`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
@@ -617,10 +630,18 @@ MRA's own button names and defaults and its NVRAM index and size, which the
 runtime sends to the core while holding it in reset. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
 the MRA's `rotation` tag, which the runtime uses in place of the core's own
-rotation; for any other core that word is zero. An unbound stream limits a game
-to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
-is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
-are not saved.
+rotation. For any other core that word is zero. DIP switches keep the MRA's
+defaults. A core with NVRAM receives its saved bytes after those defaults.
+
+The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps2`) can receive ROM
+index 0 over file I/O even when their MRA requests the standard MiSTer
+DDR staging address `0x30000000`. FogCast verifies the selected core against
+the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
+the listed zips before matching by name, checks a supplied `asm_md5` on the
+interleaved bytes, then applies patches within the ROM. It sends no address
+to the kit. Other direct DDR loads are refused.
+A bound CPS-2 library game can carry 64 MiB in total, including the FESMRA1
+header and all downloads. Other arcade streams retain the 32 MiB limit.
 
 Format-6 `.fcore` packages declare their media and firmware slots directly in
 the manifest (`[[media.slots]]` and `[[firmware.slots]]`, ADR 0016). A MiSTer
@@ -5170,7 +5191,9 @@ A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport; for the MiSTer shell this is
 `fes-mister-shell-file-io-stream-v1`. The `de25-mister-shell-v1` profile
-allows streams up to `MaxMediaStreamBytes` (33554432 bytes, or 32 MiB).
+allows unbound streams up to `MaxMediaStreamBytes` (33554432 bytes, or
+32 MiB). A bound library game can use the active port's larger advertised
+limit.
 The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
