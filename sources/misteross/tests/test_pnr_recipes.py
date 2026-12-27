@@ -33,7 +33,7 @@ LOCK_SHA256 = {
     "fes.sms": "324c362d51f49f3500bc27c6e8aef7b81cbd5f521352fe1c32020a8056772640",
     "fes.sg1000": "324c362d51f49f3500bc27c6e8aef7b81cbd5f521352fe1c32020a8056772640",
     "fes.apple2": "48e8f4f453cfd07bb4bbcd0e0552f236bb7a89323e2816093892dba4a3048414",
-    "fes.c64": "445890cf747cc36a028418353f972f417620c82d99800646fe8b2b1484898b30",
+    "fes.c64": "ed100d5bfdbcea7d2dd85494f3d71570c32900abe13db7804a9b3a0c3cc2ac3a",
     "fes.riscv": "cae23b60814676c1b01a1402911a420842079f88ac0edc3e94da7aed085b5b74",
     "fes.ramtest": "710e2afc964f05c5560e276e6acb05c72c7a9e47c033e3ddf7cbbd3e43ad4838",
     "fes.atari-st": "25188e8604ef6d7df4f3805eed967ff87bf796a52273b4042e1bd64fad6c423a",
@@ -119,7 +119,7 @@ GOLDENS = {
     "fes.sms": ("aaa419748321cab16db125a53dd74b54c0240bb5a021b32a3db417b56543bfe5", "9f5b6f7ee3c682d7927ee0ceb03bd307f891431c209d88aa12ac20004cf97126"),
     "fes.sg1000": ("0faae72f9ba02b06832ddf7b537823c87bc61acf31672e43bb9da36a6abd66e1", "abe6012bd8052f8814e813182b95509c08ff3c906e3f926a1c0edb49f4982b85"),
     "fes.apple2": ("57406311d69ef2e121f002c7cf0afbbbfb7b1c26d114acf88e1664a4b482ddd3", "66f49fb8cf973ded993aff3540cba1c3dc01c5d58c2e1c8353eb10003aaee65b"),
-    "fes.c64": ("e1aa288fd4e93210f1297adc09a8ff3ef90820e1b7e0feafef1f699535333192", "86b9d7ef13b01b2ff5c1f2cc2e979d117e8e1470aeaf88ce85483163048b6134"),
+    "fes.c64": ("ec92171eca8a97b9daa5f48a664de07defbd8f671759204f40ee8e2e862a0b01", "86b9d7ef13b01b2ff5c1f2cc2e979d117e8e1470aeaf88ce85483163048b6134"),
     "fes.riscv": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
     "fes.ramtest": ("62b947223d9e20cb1af3487195fc7a6f48857bffe8db866c8f380a79526b05fb", "d8f137bf8876df73c2f88cc42f82f5f65219537ec8b413ff2178d3580d01b3da"),
     "fes.atari-st": ("024942708300607968eb887324d48912d50c96634fe7ea0cd1a74d16776dbfd0", "31597590be7e868a81521a62ceaa190e7af72dfffc106b9c5898646ea56e040a"),
@@ -248,7 +248,14 @@ def check_lock(test, entry, lock_sha):
     test.assertEqual(hashlib.sha256(lock.read_bytes()).hexdigest(), lock_sha)
     pin = load_lock(lock)["nextpnr"].commit
     test.assertEqual(pnr_recipe.nextpnr_pin(core_id), pin)
-    if core_id == "fes.coleco":
+    select_pinned_schema(test, core_id)
+
+
+def select_pinned_schema(test, core_id):
+    """Select the pinned option set even when a golden test runs on its own."""
+    if core_id == "fes.c64":
+        option_count = 134
+    elif core_id == "fes.coleco":
         option_count = 107
     elif core_id in {"fes.zx81", "fes.pong", "fes.riscv", "fes.atari-st"}:
         option_count = 105
@@ -261,6 +268,7 @@ def check_lock(test, entry, lock_sha):
 
 def check_goldens(test, core_id, recipe_sha, argv_sha, matrix_sha):
     """A core's recipe digest, its legacy argv and the argv of every seed/weight pair."""
+    select_pinned_schema(test, core_id)
     recipe = pnr_recipe.recipe_for(core_id)
     test.assertEqual(pnr_recipe.recipe_digest(core_id), recipe_sha)
     flags_sha = hashlib.sha256(json.dumps(
