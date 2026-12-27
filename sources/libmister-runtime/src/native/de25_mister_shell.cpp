@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
+#include "native/de25_core_contract.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/mister_arcade.hpp"
@@ -960,16 +961,19 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 	return options;
 }
 
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names, const std::string& button_defaults)
 {
-	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
 		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
 	// Main_MiSTer takes C and D for the pad's third and fourth buttons.
-	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
+	static const struct { const char* name; std::uint32_t bit; } pad[] = {{"a", kMisterShellPadA},
 		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"c", kMisterShellPadX}, {"y", kMisterShellPadY},
 		{"d", kMisterShellPadY}, {"l", kMisterShellPadL}, {"r", kMisterShellPadR},
-		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart},
+		{"l2", kMisterShellPadL2}, {"r2", kMisterShellPadR2}, {"l3", kMisterShellPadL3}, {"r3", kMisterShellPadR3},
+		{"rs up", kMisterShellPadRightStickUp}, {"rs right", kMisterShellPadRightStickRight},
+		{"rs down", kMisterShellPadRightStickDown}, {"rs left", kMisterShellPadRightStickLeft}};
 	auto field = [&](const char* prefix) {
 		for (std::size_t start = 0; start <= config.size();) {
 			std::size_t end = config.find(';', start);
@@ -996,6 +1000,21 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 		}
 		return items;
 	};
+	// One entry's controls: "rs down/b" is the right stick pushed down, or B.
+	auto controls = [](const std::string& entry) {
+		std::vector<std::string> items;
+		for (std::size_t start = 0; start <= entry.size();) {
+			std::size_t end = entry.find('/', start);
+			if (end == std::string::npos) end = entry.size();
+			std::string item = entry.substr(start, end - start);
+			item.erase(0, item.find_first_not_of(' '));
+			item.erase(item.find_last_not_of(' ') + 1);
+			if (item == "lt" || item == "rt") item.pop_back();
+			items.push_back(std::move(item));
+			start = end + 1;
+		}
+		return items;
+	};
 	std::string named = button_names;
 	if (named.empty()) named = field("J1,");
 	if (named.empty()) named = field("J,");
@@ -1008,12 +1027,13 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 		if (!names.empty() && names[button] == "-") continue;
 		const std::string name = defaults.empty() ? names[button] : given < defaults.size() ? defaults[given] : "";
 		++given;
-		for (const auto& entry : pad) {
-			// A pad button drives one core button: the first that names it.
-			const bool used = std::any_of(map.begin(), map.end(),
-				[&](const auto& m) { return m.first == entry.bit; });
-			if (name == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
-		}
+		for (const std::string& control : controls(name))
+			for (const auto& entry : pad) {
+				// A pad button drives one core button: the first that names it.
+				const bool used = std::any_of(map.begin(), map.end(),
+					[&](const auto& m) { return m.first == entry.bit; });
+				if (control == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
+			}
 	}
 	return map;
 }
@@ -1205,7 +1225,8 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	SetAudioRunning(false);
-	shell_seen_ = identified_ = wide_ = false;
+	shell_seen_ = identified_ = wide_ = analog_ = false;
+	sticks_.fill({});
 	config_.clear();
 	keyboard_.Reset();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
@@ -1223,6 +1244,8 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
 	joystick_ = MisterJoystickMap(config_);
+	analog_ = std::any_of(context.descriptor->interfaces.begin(), context.descriptor->interfaces.end(),
+		[](const auto& interface) { return interface.id == kGamepadAnalogInterfaceID && interface.major == 1; });
 	if (MisterCoreName(config_).empty())
 		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
 	error = Status(true, deadline);
@@ -1259,17 +1282,61 @@ Error De25MisterShellCoreDriver::SetController(std::uint8_t port, std::uint16_t 
 	if (!identified_) return Unidentified();
 	if (port >= kMisterShellPorts || (buttons & ~kControllerButtonMask) != 0 || keypad != 0)
 		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	// A snapshot without sticks leaves them at rest.
+	return SendPad(port, buttons, ControllerAxes{}, deadline);
+}
+
+Error De25MisterShellCoreDriver::SetAnalogController(std::uint8_t port, std::uint16_t buttons,
+	const ControllerAxes& axes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!analog_) return {ErrorCode::unsupported_interface, "the core declares no fes.gamepad.analog", "input"};
+	if (port >= kMisterShellPorts || std::any_of(axes.begin(), axes.end(),
+			[](std::int16_t axis) { return axis < -kControllerAxisMaximum; }))
+		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	return SendPad(port, buttons, axes, deadline);
+}
+
+Error De25MisterShellCoreDriver::SendPad(std::uint8_t port, std::uint32_t buttons, const ControllerAxes& axes,
+	std::uint64_t deadline)
+{
 	// A pad cannot hold opposite directions, and some games misbehave on them.
-	constexpr std::uint16_t across = kMisterShellPadLeft | kMisterShellPadRight,
+	constexpr std::uint32_t across = kMisterShellPadLeft | kMisterShellPadRight,
 		along = kMisterShellPadUp | kMisterShellPadDown;
-	if ((buttons & across) == across) buttons &= std::uint16_t(~across);
-	if ((buttons & along) == along) buttons &= std::uint16_t(~along);
+	if ((buttons & across) == across) buttons &= ~across;
+	if ((buttons & along) == along) buttons &= ~along;
+	// The right stick as four controls: past half way counts as pushed.
+	constexpr std::int16_t pushed = kControllerAxisMaximum / 2;
+	if (axes[3] <= -pushed) buttons |= kMisterShellPadRightStickUp;
+	if (axes[2] >= pushed) buttons |= kMisterShellPadRightStickRight;
+	if (axes[3] >= pushed) buttons |= kMisterShellPadRightStickDown;
+	if (axes[2] <= -pushed) buttons |= kMisterShellPadRightStickLeft;
 	std::uint32_t joystick = 0;
 	for (const auto& entry : joystick_)
 		if (buttons & entry.first) joystick |= entry.second;
 	// UIO_JOYSTICK0 and UIO_JOYSTICK1: the low word, then the high word.
 	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
 		std::uint16_t(joystick >> 16)}, nullptr, deadline);
+	if (analog_ && error.ok()) {
+		// UIO_ASTICK and UIO_ASTICK_2: the port, then Y in the high byte and X in
+		// the low one, each -127..127 with right and down positive.
+		auto word = [](std::int8_t x, std::int8_t y) {
+			return std::uint16_t(std::uint16_t(std::uint8_t(y)) << 8 | std::uint8_t(x));
+		};
+		constexpr int step = (kControllerAxisMaximum + 1) / 127;
+		std::int8_t x = std::int8_t(axes[0] / step), y = std::int8_t(axes[1] / step);
+		// The N64's stick moves in an octagon, which its games expect.
+		if (CaseEqual(MisterCoreName(config_), "N64")) MisterN64Stick(axes[0], axes[1], &x, &y);
+		const std::uint16_t left = word(x, y), right = word(std::int8_t(axes[2] / step), std::int8_t(axes[3] / step));
+		Sticks& sent = sticks_[port];
+		if (!sent.known || sent.left != left)
+			error = shell_.Exchange(kUserIoTarget, {0x1a, port, left}, nullptr, deadline);
+		if (error.ok() && (!sent.known || sent.right != right))
+			error = shell_.Exchange(kUserIoTarget, {0x3d, port, right}, nullptr, deadline);
+		// A failed exchange leaves the core's sticks unknown: the next snapshot sends both.
+		sent = {error.ok(), left, right};
+	}
 	if (!error.ok()) error.phase = "input";
 	return error;
 }
