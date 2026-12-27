@@ -40,8 +40,7 @@ def source_roots() -> set[str]:
         "cores/fes-common/rtl/fes_computer_gp.v",
         "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/fes_z80_ce.sv",
-        "cores/fes-common/rtl/t80pa.v",
-        "cores/fes-common/rtl/tv80",
+        "cores/fes-common/rtl/z80",
         "cores/fes-sms/generated/fes_simple_computer.vh",
         "cores/fes-sms/rtl",
     }
@@ -226,11 +225,10 @@ def stage_sources(project: Path, output: Path) -> str:
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-sms/generated/fes_simple_computer.vh",
-        common_rtl / "tv80/tv80_alu.v",
-        common_rtl / "tv80/tv80_mcode.v",
-        common_rtl / "tv80/tv80_reg.v",
-        common_rtl / "tv80/tv80_core.v",
-        common_rtl / "t80pa.v",
+        common_rtl / "z80/fes_z80_alu.sv",
+        common_rtl / "z80/fes_z80_engine.sv",
+        common_rtl / "z80/fes_z80_bus.sv",
+        common_rtl / "z80/fes_z80_nmos.sv",
         common_rtl / "coleco_vdp.sv",
         sms_rtl / "sms_vdp.sv",
         sms_rtl / "sms_psg.sv",
@@ -246,11 +244,10 @@ def stage_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
-        "tv80_alu.v",
-        "tv80_mcode.v",
-        "tv80_reg.v",
-        "tv80_core.v",
-        "t80pa.v",
+        "fes_z80_alu.sv",
+        "fes_z80_engine.sv",
+        "fes_z80_bus.sv",
+        "fes_z80_nmos.sv",
         "fes_z80_ce.sv",
         "coleco_dpram.v",
         "coleco_video_dpram.v",

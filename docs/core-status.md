@@ -55,14 +55,15 @@ out.
 
 The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
 SMS and SG-1000 retain development recipes but are outside the first-party
 catalog. Spectrum and Atari ST have sealed packages for independent installation.
-`config/cores.toml` currently pins the MiSTer ports `mister.template`,
-`mister.nes`, `mister.snes` and `mister.gba` for `de25-nano`. Runtime and
-FogCast also launch PSX discs on the DE25 MiSTer shell. No native family
-repository is pinned yet ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)).
-C64 remains registered and package-only. Its shared-pin retirement
+The MiSTer ports and their release scopes are listed in
+[What FES is today](what-fes-is-today.md#mister-ports).
+C64 remains registered and package-only. The separately built
+[FES Open C64 firmware](../sources/misteross/firmware/c64/README.md)
+uses the existing 36 KiB ROM input. Earlier package and game tests used
+different firmware and do not qualify this replacement. The shared-pin retirement
 is complete on the recorded CUDA seal, package `1d599353eaef5502…` (build
 `6f865fddebe62184…`). The current 0.5.0 native-drive core is sealed as HIP
 package `668a640d25bfdf7b…` and has exact-artifact game acceptance on Kit B
@@ -103,7 +104,7 @@ falls back to Quartus.
 | `fes.dreamcast` | 0.1.0 | Package-only | `fes.application` 1.0 | `fes.video.fixed-720p60` 1.0, `fes.fabric.de25-scanout` 1.3, `fes.gamepad.ports` 1.0, `fes.memory.hps-ddr` 1.0, `fes.fabric.de25-hps-window` 1.0, `fes.video.session-display` 1.0 | `fes.capture.de25-native` 1.0 | DE25 CPU HDMI, private firmware and [GDI discs](../sources/FogCast/docs/core-package-library.md#dreamcast-gdi). Compatibility testing in progress. |
 | `fes.pcxt-dos` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.media.pcxt-floppy` 1.0, `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0, `fes.pcxt.machine` 1.0, `fes.keyboard.hid` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0 | — | IBM PC/XT FreeDOS machine (GLaBIOS XT/5160, 8088, CGA/MDA/Hercules HGC Direct 720p with monochrome phosphor tints via `fes.pcxt.machine`, PC speaker, writable 360 KiB floppy in SDRAM). DE10 tier 1 (v2 release scope); built by `build_fes_pcxt_quartus.py` (`cores/fes-pcxt/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #2097). Separate DE25 Quartus Pro 26.3 recipe (`#2069`). See [PC/XT development packages](#pcxt-development-packages). |
 | `fes.pc286` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60`, `fes.keyboard.events`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display`, `fes.fabric.video.display-plane`, `fes.media.ata-disk` at 1.0 | — | Experimental DE10 real-mode AT with FES AT/286 BIOS, FES VGA/286 option ROM and PC speaker. See [PC286](#pcat-286-cpu-development). |
-| `fes.pc386` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.events` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.mouse.relative` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0, `fes.media.ata-disk` 1.0, `fes.persistence.words` 1.0, `fes.rtc.wall-clock` 1.0, `fes.pc386.machine` 1.0 | — | 386 AT machine (`fes_i386_cpu`, Bochs BIOS + LGPL VGABios, cycle-exact VGA at 720p + display plane, OPL2, Sound Blaster 2.0, PS/2 keyboard/mouse, up to 128 MiB ATA hard disk on DE10; up to 2 GiB demand-paged ATA with BIOS CMOS `39h` LBA/LARGE translation via `fes.fabric.de25-ata-paged` 1.0 and A:/B: AT floppy drives via `fes.media.pc-floppy` 1.0 on DE25 `486sx`/`486dx`). DE10 tier 1 (v2 release scope, promoted 20–21 Nov with documented timing exceptions); built by `build_pc386_product.py` (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #1984 S4). Separate DE25 Quartus Pro 26.3 recipe registered (`#2368`); the exact-main `3f0965af` `486sx` package passed Kit D25 hardware acceptance ([2026-11-30 re-acceptance](validation/2026-11-30-de25-pc386-reacceptance/summary.md); [smoke receipt](validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json)), while `486dx` and paged-ATA / floppy DE25 reseal / Kit D25 HIL validation remain pending (Verilator simulation and host tests only). See [pc386 machine, phases M1 to M5](#pc386-machine-phases-m1-to-m5). |
+| `fes.pc386` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.events` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.mouse.relative` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0, `fes.media.ata-disk` 1.0, `fes.persistence.words` 1.0, `fes.rtc.wall-clock` 1.0, `fes.pc386.machine` 1.0 | — | 386 AT machine (`fes_i386_cpu`, Bochs BIOS + LGPL VGABios, cycle-exact VGA at 720p + display plane, OPL2, Sound Blaster 2.0, PS/2 keyboard/mouse, up to 128 MiB ATA hard disk on DE10; on DE25, default `486dx` at `125.33 MHz` with `x87`, VBE LFB, up to 2 GiB demand-paged ATA with BIOS CMOS `39h` LBA/LARGE translation via `fes.fabric.de25-ata-paged` 1.0, ATAPI CD-ROM, A:/B: AT floppy drives via `fes.media.pc-floppy` 1.0, SB16/OPL3/MPU-401 GM using bundled `TimGM6mb.sf2`, and `gameport=auto/on/off`; `486sx` remains available as an explicit `--model 486sx` build). DE10 tier 1 (v2 release scope, promoted 20–21 Nov with documented timing exceptions); built by `build_pc386_product.py` (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #1984 S4). Separate DE25 Quartus Pro 26.3 recipe registered (`#2368`), defaulting to `486dx`; the exact-main `3f0965af` `486sx` package passed Kit D25 hardware acceptance ([2026-11-30 re-acceptance](validation/2026-11-30-de25-pc386-reacceptance/summary.md); [smoke receipt](validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json)). `486dx` (`125.33 MHz`) holds a reference 11-game + benchmark baseline on DE25 (live gamepad `gameport=auto` verification pending). See [pc386 machine, phases M1 to M5](#pc386-machine-phases-m1-to-m5). |
 | `fes.pcp5` | 0.1.0 | Package-only | `fes.computer` 1.1 | pc386 machine interfaces plus `fes.fabric.de25-ata-paged` 1.0 and optional `fes.capture.pc386-native` 1.0 | — | DE25-only Pentium-class PC. Format-2 package: lean AT motherboard, P5 U/V integer pipes, x87, L1 caches and paging, BIOS and VGA BIOS linked in the netlist, memory in a `fes.fabric.de25-hps-window`. Registered Quartus Pro 26.3 recipe `boards/de25nano/producers/build_pcp5_package.py` (`boards/de25nano/quartus.lock`). Experimental; listed in the nightly catalog as PC Pentium. See the [PCP5 README](../sources/misteross/cores/fes-pcp5/README.md). |
 | splash / idle | sealed file | Board firmware | none | none | — | `sources/misteross/sealed/fes-splash.rbf`, pinned by image policy for splash and Stop-idle. 720p60 HDMI. No MiSTer user-io: nothing answers Probe `0x0014` or HPS framebuffer `0x002f`. |
 
@@ -481,6 +482,11 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 ## PC/AT 286 CPU development
 
+**Maintenance mode.** Keep PC286 in nightly qualification and fix reported
+bugs and regressions. Use the [Windows 3.11 and OS/2 1.30 regression](../sources/misteross/cores/fes-pc286/README.md#automated-windows-and-os2-regression)
+when the private disks are available. Further timing changes need new
+hardware evidence for the differences below. Package status stays experimental.
+
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party CPU with experimental DE10 protected mode and a separate SPK286 control. The
 default tests match 1,340 selected Harris captures. The [six wider
@@ -669,9 +675,9 @@ Native described cores remain the `fes.*` rows above. Two other core kinds
 now sit beside them:
 
 - **MiSTer ports.** [ADR 0011](adr/0011-mister-ports-as-forks.md) pins each
-  fork in `config/cores.toml`. Main currently pins Template, NES, SNES and
-  GBA for DE25-Nano. The porter procedure is [MiSTer ports](mister-ports.md).
-  Runtime and FogCast also launch PSX discs on the DE25 MiSTer shell.
+  fork in `config/cores.toml`. All are DE25-Nano cores
+  ([list](what-fes-is-today.md#mister-ports)). The porter procedure is
+  [MiSTer ports](mister-ports.md).
 - **Native family repositories.** [ADR 0013](adr/0013-native-cores-in-family-repositories.md)
   moves each family to `fes-system/fes-<family>`. The Spectrum's recipes,
   simulations and HDMI+PR persona now live in

@@ -1,0 +1,764 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/de25_model3_loader.hpp"
+#include "native/linux/mmio.hpp"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <thread>
+#include <chrono>
+
+namespace mister { namespace native {
+namespace {
+
+using namespace generated;
+
+constexpr char kStreamMagic[8] = {'F', 'E', 'S', 'M', '3', 'R', '1', '\0'};
+constexpr std::size_t kHeaderRegionsOffset = 64;
+constexpr std::size_t kRegionDescBytes = 16;
+constexpr std::size_t kChunkBytes = 65536;
+constexpr std::uint32_t kClearDoneMask = 0xFFFFFFFFu;
+constexpr auto kPollSleep = std::chrono::milliseconds(1);
+
+std::uint32_t ReadLE32(const std::uint8_t* p)
+{
+	return static_cast<std::uint32_t>(p[0]) |
+		(static_cast<std::uint32_t>(p[1]) << 8) |
+		(static_cast<std::uint32_t>(p[2]) << 16) |
+		(static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+void WriteLE32(std::uint8_t* p, std::uint32_t v)
+{
+	p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+	p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+	p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+	p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+std::uint8_t StickToAdc(std::int8_t v)
+{
+	const int val = 128 + static_cast<int>(v);
+	if (val < 0) return 0;
+	if (val > 255) return 255;
+	return static_cast<std::uint8_t>(val);
+}
+
+struct Range {
+	std::uint64_t start;
+	std::uint64_t end;
+};
+
+bool RangesOverlap(const Range& a, const Range& b)
+{
+	return a.start < b.end && b.start < a.end;
+}
+
+Error EnsureDirectories(const std::string& path)
+{
+	if (path.empty()) return {};
+	std::string cur;
+	cur.reserve(path.size());
+	for (std::size_t i = 0; i < path.size(); ++i) {
+		const char c = path[i];
+		cur.push_back(c);
+		if (c == '/' && cur.size() > 1) {
+			if (mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST)
+				return {ErrorCode::save_failed, "failed to create Model 3 save directory: " + cur, "save"};
+		}
+	}
+	if (mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST)
+		return {ErrorCode::save_failed, "failed to create Model 3 save directory: " + cur, "save"};
+	return {};
+}
+
+Error WriteFileAtomic(const std::string& path, const void* data, std::size_t size)
+{
+	const std::string tmp = path + ".tmp";
+	const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0) return {ErrorCode::save_failed, "failed to open temp save file: " + path, "save"};
+	const std::uint8_t* ptr = static_cast<const std::uint8_t*>(data);
+	std::size_t off = 0;
+	while (off < size) {
+		const ssize_t n = write(fd, ptr + off, size - off);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
+			close(fd);
+			unlink(tmp.c_str());
+			return {ErrorCode::save_failed, "failed to write temp save file: " + path, "save"};
+		}
+		off += static_cast<std::size_t>(n);
+	}
+	if (fsync(fd) != 0) {
+		close(fd);
+		unlink(tmp.c_str());
+		return {ErrorCode::save_failed, "failed to sync temp save file: " + path, "save"};
+	}
+	if (close(fd) != 0) {
+		unlink(tmp.c_str());
+		return {ErrorCode::save_failed, "failed to close temp save file: " + path, "save"};
+	}
+	if (rename(tmp.c_str(), path.c_str()) != 0) {
+		unlink(tmp.c_str());
+		return {ErrorCode::save_failed, "failed to replace save file: " + path, "save"};
+	}
+	return {};
+}
+
+Error ReadFileExact(const std::string& path, void* out, std::size_t expected_size, bool* exists)
+{
+	*exists = false;
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		if (errno == ENOENT) return {};
+		return {ErrorCode::save_failed, "failed to open save file: " + path, "save"};
+	}
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+		static_cast<std::uint64_t>(st.st_size) != expected_size) {
+		close(fd);
+		return {ErrorCode::save_failed, "save file has unexpected size: " + path, "save"};
+	}
+	std::uint8_t* ptr = static_cast<std::uint8_t*>(out);
+	std::size_t off = 0;
+	while (off < expected_size) {
+		const ssize_t n = read(fd, ptr + off, expected_size - off);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
+			close(fd);
+			return {ErrorCode::save_failed, "incomplete read of save file: " + path, "save"};
+		}
+		off += static_cast<std::size_t>(n);
+	}
+	close(fd);
+	*exists = true;
+	return {};
+}
+
+} // namespace
+
+De25Model3Image::~De25Model3Image()
+{
+	Close();
+}
+
+void De25Model3Image::Close()
+{
+	if (fd_ >= 0) {
+		close(fd_);
+		fd_ = -1;
+	}
+	path_.clear();
+	file_size_ = 0;
+	header_ = {};
+}
+
+Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, Model3Header* out)
+{
+	if (!bytes || !out || size < FesDe25Model3LoaderStreamHeaderBytes)
+		return {ErrorCode::invalid_request, "model3 header is truncated", "admission"};
+	if (std::memcmp(bytes, kStreamMagic, sizeof(kStreamMagic)) != 0)
+		return {ErrorCode::invalid_request, "model3 header has invalid magic", "admission"};
+	Model3Header h;
+	h.version = ReadLE32(bytes + 8);
+	h.input_mode = ReadLE32(bytes + 12);
+	h.init_sys_p1 = ReadLE32(bytes + 16);
+	h.init_sys_b1 = ReadLE32(bytes + 20);
+	h.init_adc_lo = ReadLE32(bytes + 24);
+	h.init_adc_hi = ReadLE32(bytes + 28);
+	const std::uint32_t count = ReadLE32(bytes + 32);
+	const std::uint32_t reserved = ReadLE32(bytes + 36);
+	if (h.version != FesDe25Model3LoaderStreamVersion)
+		return {ErrorCode::invalid_request, "unsupported model3 stream version", "admission"};
+	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
+		h.input_mode != FesDe25Model3LoaderInputModeBass)
+		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
+	if (reserved != 0)
+		return {ErrorCode::invalid_request, "model3 header reserved field must be zero", "admission"};
+	if (count == 0 || count > FesDe25Model3LoaderStreamMaxRegions)
+		return {ErrorCode::invalid_request, "model3 region count out of range", "admission"};
+	for (std::size_t i = 40; i < kHeaderRegionsOffset; ++i) {
+		if (bytes[i] != 0)
+			return {ErrorCode::invalid_request, "model3 header has non-zero padding", "admission"};
+	}
+	const std::size_t used_end = kHeaderRegionsOffset + static_cast<std::size_t>(count) * kRegionDescBytes;
+	for (std::size_t i = used_end; i < FesDe25Model3LoaderStreamHeaderBytes; ++i) {
+		if (bytes[i] != 0)
+			return {ErrorCode::invalid_request, "model3 header has non-zero reserved bytes", "admission"};
+	}
+	std::vector<Range> occupied;
+	occupied.reserve(count * 2);
+	h.regions.reserve(count);
+	for (std::uint32_t i = 0; i < count; ++i) {
+		const std::uint8_t* desc = bytes + kHeaderRegionsOffset + i * kRegionDescBytes;
+		Model3Region r;
+		r.bank_b_offset = ReadLE32(desc + 0);
+		r.byte_len = ReadLE32(desc + 4);
+		r.mirror_offset = ReadLE32(desc + 8);
+		r.flags = ReadLE32(desc + 12);
+		if (r.flags != 0)
+			return {ErrorCode::invalid_request, "model3 region flags must be zero", "admission"};
+		if (r.byte_len == 0 || (r.byte_len & 3u) != 0)
+			return {ErrorCode::invalid_request, "model3 region length must be positive and 4-byte aligned", "admission"};
+		auto check_range = [&](std::uint32_t base) -> Error {
+			if ((base & 3u) != 0)
+				return {ErrorCode::invalid_request, "model3 Bank B offset is not 4-byte aligned", "admission"};
+			const std::uint64_t end = static_cast<std::uint64_t>(base) + r.byte_len;
+			if (end > FesDe25Model3LoaderBankBBytes)
+				return {ErrorCode::invalid_request, "model3 region exceeds 256 MiB Bank B", "admission"};
+			const Range cand{base, end};
+			for (const auto& prev : occupied) {
+				if (RangesOverlap(prev, cand))
+					return {ErrorCode::invalid_request, "model3 Bank B regions overlap", "admission"};
+			}
+			occupied.push_back(cand);
+			return {};
+		};
+		Error err = check_range(r.bank_b_offset);
+		if (!err.ok()) return err;
+		if (r.mirror_offset != 0) {
+			err = check_range(r.mirror_offset);
+			if (!err.ok()) return err;
+		}
+		h.regions.push_back(r);
+	}
+	*out = std::move(h);
+	return {};
+}
+
+Error De25Model3Image::Open(const std::string& path)
+{
+	Close();
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return {ErrorCode::invalid_request, "cannot open model3 image: " + path, "admission"};
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+		close(fd);
+		return {ErrorCode::invalid_request, "model3 image is not a regular file", "admission"};
+	}
+	const std::uint64_t sz = static_cast<std::uint64_t>(st.st_size);
+	if (sz < FesDe25Model3LoaderStreamHeaderBytes || sz > FesDe25Model3LoaderBankBBytes) {
+		close(fd);
+		return {ErrorCode::invalid_request, "model3 image size is out of bounds", "admission"};
+	}
+	fd_ = fd;
+	path_ = path;
+	file_size_ = sz;
+	std::array<std::uint8_t, FesDe25Model3LoaderStreamHeaderBytes> hdr{};
+	Error err = ReadExact(0, hdr.data(), hdr.size());
+	if (err.ok()) err = ParseHeader(hdr.data(), hdr.size(), &header_);
+	if (!err.ok()) {
+		Close();
+		return err;
+	}
+	std::uint64_t expected = FesDe25Model3LoaderStreamHeaderBytes;
+	for (const auto& r : header_.regions) expected += r.byte_len;
+	if (expected != file_size_) {
+		Close();
+		return {ErrorCode::invalid_request, "model3 image payload length does not match header", "admission"};
+	}
+	return {};
+}
+
+Error De25Model3Image::ReadExact(std::uint64_t file_offset, std::uint8_t* out, std::size_t length) const
+{
+	if (fd_ < 0 || !out)
+		return {ErrorCode::invalid_request, "model3 image is not open", "admission"};
+	if (file_offset > file_size_ || length > file_size_ - file_offset)
+		return {ErrorCode::invalid_request, "model3 image read out of bounds", "admission"};
+	std::size_t done = 0;
+	while (done < length) {
+		const ssize_t n = pread(fd_, out + done, length - done,
+			static_cast<off_t>(file_offset + done));
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0)
+			return {ErrorCode::io_failed, "incomplete read from model3 image", "transport"};
+		done += static_cast<std::size_t>(n);
+	}
+	return {};
+}
+
+Model3InputWords EncodeModel3Input(
+	std::uint32_t input_mode,
+	std::uint32_t base_sys_p1,
+	std::uint32_t base_adc_lo,
+	std::uint32_t base_adc_hi,
+	std::uint16_t p1_buttons,
+	std::uint16_t p2_buttons,
+	std::int8_t stick_x,
+	std::int8_t stick_y)
+{
+	Model3InputWords out;
+	out.sys_p1 = base_sys_p1;
+	out.adc_lo = base_adc_lo;
+	out.adc_hi = base_adc_hi;
+
+	std::uint8_t sys_b0 = static_cast<std::uint8_t>(base_sys_p1 & 0xFFu);
+	std::uint8_t p1 = static_cast<std::uint8_t>((base_sys_p1 >> 8) & 0xFFu);
+	std::uint8_t p2 = static_cast<std::uint8_t>((base_sys_p1 >> 16) & 0xFFu);
+	const std::uint8_t dsw = static_cast<std::uint8_t>((base_sys_p1 >> 24) & 0xFFu);
+
+	if (input_mode == FesDe25Model3LoaderInputModeBass) {
+		// Verified on DE25 hardware (bassdx):
+		//   in_sys_b0: b0=Coin1, b4=Start1 (opens Lure Select)
+		//   in_p1:     b4=Cast, b5=Select/Confirm
+		//   adc_lo:    ch0=stick X, ch1=stick Y, ch2=reel (R/X=up, L/Y=down)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // Start -> Start1
+		if (p1_buttons & 0x10u) p1 &= static_cast<std::uint8_t>(~0x10u);     // A -> Cast
+		if (p1_buttons & 0x20u) p1 &= static_cast<std::uint8_t>(~0x20u);     // B -> Select/Confirm
+		const std::uint8_t ch0 = StickToAdc(stick_x);
+		const std::uint8_t ch1 = StickToAdc(stick_y);
+		std::uint8_t ch2 = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (p1_buttons & (kModel3InputR | kModel3InputX)) ch2 = 0xFFu;
+		else if (p1_buttons & (kModel3InputL | kModel3InputY)) ch2 = 0x00u;
+		const std::uint8_t ch3 = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		out.adc_lo = static_cast<std::uint32_t>(ch0) |
+			(static_cast<std::uint32_t>(ch1) << 8) |
+			(static_cast<std::uint32_t>(ch2) << 16) |
+			(static_cast<std::uint32_t>(ch3) << 24);
+	} else {
+		// VF3 active-low 315-5649 mapping:
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
+		//   in_p1/p2:  b0=P(A), b1=K(B), b2=G(X), b3=E(Y), b4=D, b5=U, b6=R, b7=L
+		auto map_fighter = [](std::uint16_t btns, std::uint8_t base) -> std::uint8_t {
+			std::uint8_t v = base;
+			if (btns & 0x10u) v &= static_cast<std::uint8_t>(~0x01u); // A -> P
+			if (btns & 0x20u) v &= static_cast<std::uint8_t>(~0x02u); // B -> K
+			if (btns & kModel3InputX) v &= static_cast<std::uint8_t>(~0x04u); // X -> G
+			if (btns & kModel3InputY) v &= static_cast<std::uint8_t>(~0x08u); // Y -> E
+			if (btns & 0x02u) v &= static_cast<std::uint8_t>(~0x10u); // Down
+			if (btns & 0x01u) v &= static_cast<std::uint8_t>(~0x20u); // Up
+			if (btns & 0x08u) v &= static_cast<std::uint8_t>(~0x40u); // Right
+			if (btns & 0x04u) v &= static_cast<std::uint8_t>(~0x80u); // Left
+			return v;
+		};
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // P1 Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // P1 Start -> Start1
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u); // P2 Select -> Coin2
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u); // P2 Start -> Start2
+		p1 = map_fighter(p1_buttons, p1);
+		p2 = map_fighter(p2_buttons, p2);
+	}
+	out.sys_p1 = static_cast<std::uint32_t>(sys_b0) |
+		(static_cast<std::uint32_t>(p1) << 8) |
+		(static_cast<std::uint32_t>(p2) << 16) |
+		(static_cast<std::uint32_t>(dsw) << 24);
+	return out;
+}
+
+De25Model3Loader::De25Model3Loader(Mmio& mmio, Clock& clock)
+	: mmio_(mmio), clock_(clock) {}
+
+Error De25Model3Loader::RegRead(std::uint32_t reg_offset, std::uint32_t* value)
+{
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, FesDe25Model3LoaderRegPageBit | reg_offset);
+	if (!err.ok()) return err;
+	return mmio_.Read32(FesDe25Model3LoaderDataNoincOffset, value);
+}
+
+Error De25Model3Loader::RegWrite(std::uint32_t reg_offset, std::uint32_t value)
+{
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, FesDe25Model3LoaderRegPageBit | reg_offset);
+	if (!err.ok()) return err;
+	return mmio_.Write32(FesDe25Model3LoaderDataNoincOffset, value);
+}
+
+Error De25Model3Loader::BankRead32(std::uint32_t addr, std::uint32_t* value)
+{
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x0FFFFFFCu);
+	if (!err.ok()) return err;
+	return mmio_.Read32(FesDe25Model3LoaderDataNoincOffset, value);
+}
+
+Error De25Model3Loader::BankWrite32(std::uint32_t addr, std::uint32_t value)
+{
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x0FFFFFFCu);
+	if (!err.ok()) return err;
+	return mmio_.Write32(FesDe25Model3LoaderDataNoincOffset, value);
+}
+
+Error De25Model3Loader::WaitBridgeIdle(std::uint64_t deadline_ms, std::uint32_t* status_out)
+{
+	for (;;) {
+		std::uint32_t st = 0;
+		Error err = mmio_.Read32(FesDe25Model3LoaderBridgeStatusOffset, &st);
+		if (!err.ok()) return err;
+		if (st & FesDe25Model3LoaderBridgeStatusTimedOut)
+			return {ErrorCode::io_failed, "Model 3 loader bridge timed out", "transport"};
+		if ((st & FesDe25Model3LoaderBridgeStatusBusy) == 0) {
+			if (status_out) *status_out = st;
+			return {};
+		}
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "Model 3 loader bridge remained busy", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+}
+
+Error De25Model3Loader::WriteSpan(std::uint32_t dst_addr, const De25Model3Image& image,
+	std::uint64_t file_offset, std::uint32_t byte_len, std::uint64_t deadline_ms)
+{
+	if ((dst_addr & 3u) != 0 || (byte_len & 3u) != 0 || byte_len == 0)
+		return {ErrorCode::invalid_request, "unaligned Model 3 Bank B span", "transport"};
+	std::vector<std::uint8_t> buf(std::min<std::size_t>(kChunkBytes, byte_len));
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, dst_addr);
+	if (!err.ok()) return err;
+
+	std::uint32_t first_word = 0, last_word = 0;
+	std::uint32_t done = 0;
+	while (done < byte_len) {
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out streaming Model 3 ROM to Bank B", "transport"};
+		const std::size_t chunk = std::min<std::size_t>(buf.size(), byte_len - done);
+		err = image.ReadExact(file_offset + done, buf.data(), chunk);
+		if (!err.ok()) return err;
+		if (done == 0) first_word = ReadLE32(buf.data());
+		for (std::size_t off = 0; off < chunk; off += 4) {
+			const std::uint32_t w = ReadLE32(buf.data() + off);
+			err = mmio_.Write32(FesDe25Model3LoaderDataOffset, w);
+			if (!err.ok()) return err;
+			if (done + off + 4 == byte_len) last_word = w;
+		}
+		done += static_cast<std::uint32_t>(chunk);
+	}
+	std::uint32_t st = 0;
+	err = WaitBridgeIdle(deadline_ms, &st);
+	if (!err.ok()) return err;
+	std::uint32_t rb_first = 0, rb_last = 0;
+	err = BankRead32(dst_addr, &rb_first);
+	if (!err.ok()) return err;
+	err = BankRead32(dst_addr + byte_len - 4u, &rb_last);
+	if (!err.ok()) return err;
+	if (rb_first != first_word || rb_last != last_word)
+		return {ErrorCode::io_failed, "Model 3 Bank B readback verification failed", "transport"};
+	return {};
+}
+
+Error De25Model3Loader::WriteBankBytes(std::uint32_t bank_offset, const std::uint8_t* data,
+	std::size_t length, std::uint64_t deadline_ms)
+{
+	if ((bank_offset & 3u) != 0 || (length & 3u) != 0)
+		return {ErrorCode::invalid_request, "unaligned Bank B write", "save"};
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, bank_offset);
+	if (!err.ok()) return err;
+	for (std::size_t off = 0; off < length; off += 4) {
+		if ((off & 0xFFFFu) == 0 && clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out writing Model 3 Backup RAM", "save"};
+		err = mmio_.Write32(FesDe25Model3LoaderDataOffset, ReadLE32(data + off));
+		if (!err.ok()) return err;
+	}
+	return WaitBridgeIdle(deadline_ms, nullptr);
+}
+
+Error De25Model3Loader::ReadBankBytes(std::uint32_t bank_offset, std::uint8_t* out,
+	std::size_t length, std::uint64_t deadline_ms)
+{
+	if ((bank_offset & 3u) != 0 || (length & 3u) != 0)
+		return {ErrorCode::invalid_request, "unaligned Bank B read", "save"};
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, bank_offset);
+	if (!err.ok()) return err;
+	for (std::size_t off = 0; off < length; off += 4) {
+		if ((off & 0xFFFFu) == 0 && clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out reading Model 3 Backup RAM", "save"};
+		std::uint32_t w = 0;
+		err = mmio_.Read32(FesDe25Model3LoaderDataOffset, &w);
+		if (!err.ok()) return err;
+		WriteLE32(out + off, w);
+	}
+	return WaitBridgeIdle(deadline_ms, nullptr);
+}
+
+Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t deadline_ms,
+	const Model3Persistence* saved)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	active_ = false;
+	inputs_initialized_ = false;
+
+	std::uint32_t bridge_id = 0;
+	Error err = mmio_.Read32(FesDe25Model3LoaderBridgeIdOffset, &bridge_id);
+	if (!err.ok()) return err;
+	if (bridge_id != FesDe25Model3LoaderBridgeId)
+		return {ErrorCode::core_mismatch, "Model 3 loader bridge ID mismatch", "identity"};
+
+	std::uint32_t loader_id = 0;
+	err = RegRead(FesDe25Model3LoaderIdOffset, &loader_id);
+	if (!err.ok()) return err;
+	if (loader_id != FesDe25Model3LoaderId)
+		return {ErrorCode::core_mismatch, "Model 3 M3L1 loader ID mismatch", "identity"};
+
+	// Wait for LPDDR4 Bank B memory_ready.
+	for (;;) {
+		std::uint32_t st = 0;
+		err = RegRead(FesDe25Model3LoaderStatusOffset, &st);
+		if (!err.ok()) return err;
+		if (st & FesDe25Model3LoaderStatusAxiFault)
+			return {ErrorCode::io_failed, "Model 3 Bank B AXI fault latched", "transport"};
+		if (st & FesDe25Model3LoaderStatusMemoryReady) break;
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out waiting for Model 3 Bank B memory_ready", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	// Ensure guest is stopped before clearing and uploading ROMs.
+	err = RegWrite(FesDe25Model3LoaderCmdOffset, FesDe25Model3LoaderCmdStop);
+	if (!err.ok()) return err;
+	for (;;) {
+		std::uint32_t st = 0;
+		err = RegRead(FesDe25Model3LoaderStatusOffset, &st);
+		if (!err.ok()) return err;
+		if ((st & FesDe25Model3LoaderStatusRunning) == 0) break;
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out stopping Model 3 guest before load", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	// Trigger hardware RAM clear and wait for completion.
+	err = RegWrite(FesDe25Model3LoaderCmdOffset, FesDe25Model3LoaderCmdClr);
+	if (!err.ok()) return err;
+	for (;;) {
+		std::uint32_t clr = 0;
+		err = RegRead(FesDe25Model3LoaderClearStatusOffset, &clr);
+		if (!err.ok()) return err;
+		if ((clr & kClearDoneMask) == FesDe25Model3LoaderClearStatusDone) break;
+		if ((clr & kClearDoneMask) == FesDe25Model3LoaderClearStatusFail)
+			return {ErrorCode::io_failed, "Model 3 hardware RAM clear failed", "transport"};
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out waiting for Model 3 RAM clear", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	// Stream each FESM3R1 region (+ optional mirror) from file into Bank B.
+	const auto& h = image.header();
+	std::uint64_t file_off = FesDe25Model3LoaderStreamHeaderBytes;
+	for (const auto& r : h.regions) {
+		err = WriteSpan(r.bank_b_offset, image, file_off, r.byte_len, deadline_ms);
+		if (!err.ok()) return err;
+		if (r.mirror_offset != 0) {
+			err = WriteSpan(r.mirror_offset, image, file_off, r.byte_len, deadline_ms);
+			if (!err.ok()) return err;
+		}
+		file_off += r.byte_len;
+	}
+
+	// Restore 128 KiB Backup RAM while stopped if present.
+	if (saved && saved->has_backup_ram) {
+		err = WriteBankBytes(FesDe25Model3LoaderBackupRamOffset,
+			saved->backup_ram.data(), saved->backup_ram.size(), deadline_ms);
+		if (!err.ok()) return err;
+	}
+
+	// Seed default input state from the FESM3R1 header.
+	input_mode_ = h.input_mode;
+	base_sys_p1_ = h.init_sys_p1;
+	base_sys_b1_ = h.init_sys_b1;
+	base_adc_lo_ = h.init_adc_lo;
+	base_adc_hi_ = h.init_adc_hi;
+	p1_buttons_ = 0;
+	p2_buttons_ = 0;
+	stick_x_ = 0;
+	stick_y_ = 0;
+	err = RegWrite(FesDe25Model3LoaderInputSysP1Offset, base_sys_p1_);
+	if (err.ok()) err = RegWrite(FesDe25Model3LoaderInputSysB1Offset, base_sys_b1_);
+	if (err.ok()) err = RegWrite(FesDe25Model3LoaderInputAdcLoOffset, base_adc_lo_);
+	if (err.ok()) err = RegWrite(FesDe25Model3LoaderInputAdcHiOffset, base_adc_hi_);
+	if (!err.ok()) return err;
+	last_written_ = {base_sys_p1_, base_adc_lo_, base_adc_hi_};
+	inputs_initialized_ = true;
+	return {};
+}
+
+Error De25Model3Loader::StartGuest(std::uint64_t deadline_ms, const Model3Persistence* saved)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	// Wait until FesGpCoreDriver::Start() releases mailbox_exec_reset.
+	for (;;) {
+		std::uint32_t bst = 0;
+		Error err = mmio_.Read32(FesDe25Model3LoaderBridgeStatusOffset, &bst);
+		if (!err.ok()) return err;
+		if ((bst & FesDe25Model3LoaderBridgeStatusExecHold) == 0) break;
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out waiting for Model 3 exec_hold release", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	Error err = RegWrite(FesDe25Model3LoaderCmdOffset, FesDe25Model3LoaderCmdRun);
+	if (!err.ok()) return err;
+
+	for (;;) {
+		std::uint32_t st = 0;
+		err = RegRead(FesDe25Model3LoaderStatusOffset, &st);
+		if (!err.ok()) return err;
+		if (st & FesDe25Model3LoaderStatusAxiFault)
+			return {ErrorCode::io_failed, "Model 3 Bank B AXI fault at start", "transport"};
+		if (st & FesDe25Model3LoaderStatusRunning) break;
+		if (clock_.NowMs() >= deadline_ms)
+			return {ErrorCode::io_failed, "timed out waiting for Model 3 running status", "transport"};
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	// Load saved 93C46 EEPROM words while running (outside guest_rst).
+	if (saved && saved->has_eeprom) {
+		for (std::uint32_t addr = 0; addr < FesDe25Model3LoaderEepromWords; ++addr) {
+			err = RegWrite(FesDe25Model3LoaderEepDataOffset, saved->eeprom[addr]);
+			if (!err.ok()) return err;
+			err = RegWrite(FesDe25Model3LoaderEepCtrlOffset, 0x80000000u | addr);
+			if (!err.ok()) return err;
+		}
+	}
+
+	active_ = true;
+	return {};
+}
+
+Error De25Model3Loader::FlushInputsLocked()
+{
+	const Model3InputWords next = EncodeModel3Input(
+		input_mode_, base_sys_p1_, base_adc_lo_, base_adc_hi_,
+		p1_buttons_, p2_buttons_, stick_x_, stick_y_);
+	Error err;
+	if (!inputs_initialized_ || next.sys_p1 != last_written_.sys_p1) {
+		err = RegWrite(FesDe25Model3LoaderInputSysP1Offset, next.sys_p1);
+		if (!err.ok()) return err;
+	}
+	if (!inputs_initialized_ || next.adc_lo != last_written_.adc_lo) {
+		err = RegWrite(FesDe25Model3LoaderInputAdcLoOffset, next.adc_lo);
+		if (!err.ok()) return err;
+	}
+	if (!inputs_initialized_ || next.adc_hi != last_written_.adc_hi) {
+		err = RegWrite(FesDe25Model3LoaderInputAdcHiOffset, next.adc_hi);
+		if (!err.ok()) return err;
+	}
+	last_written_ = next;
+	inputs_initialized_ = true;
+	return {};
+}
+
+Error De25Model3Loader::ApplyInputSnapshot(const InputSnapshot& input, std::uint64_t deadline_ms)
+{
+	(void)deadline_ms;
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!active_) return {};
+	p1_buttons_ = input.buttons;
+	stick_x_ = input.x;
+	stick_y_ = input.y;
+	return FlushInputsLocked();
+}
+
+Error De25Model3Loader::ApplyController(std::uint8_t port, std::uint16_t buttons, std::uint64_t deadline_ms)
+{
+	(void)deadline_ms;
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!active_) return {};
+	if (port == 0) p1_buttons_ = buttons;
+	else if (port == 1) p2_buttons_ = buttons;
+	else return {ErrorCode::unsupported_interface, "Model 3 supports controller ports 0 and 1", "input"};
+	return FlushInputsLocked();
+}
+
+Error De25Model3Loader::StopAndSave(std::uint64_t deadline_ms, Model3Persistence* save_out)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!active_) return {};
+
+	std::uint32_t st = 0;
+	Error err = RegRead(FesDe25Model3LoaderStatusOffset, &st);
+	if (!err.ok()) {
+		active_ = false;
+		return err;
+	}
+
+	// Read 93C46 EEPROM while guest is running (outside guest_rst).
+	if (save_out && (st & FesDe25Model3LoaderStatusRunning)) {
+		for (std::uint32_t addr = 0; addr < FesDe25Model3LoaderEepromWords; ++addr) {
+			err = RegWrite(FesDe25Model3LoaderEepCtrlOffset, addr);
+			if (!err.ok()) return err;
+			std::uint32_t val = 0;
+			err = RegRead(FesDe25Model3LoaderEepDataOffset, &val);
+			if (!err.ok()) return err;
+			save_out->eeprom[addr] = static_cast<std::uint16_t>(val & 0xFFFFu);
+		}
+		save_out->has_eeprom = true;
+	}
+
+	err = RegWrite(FesDe25Model3LoaderCmdOffset, FesDe25Model3LoaderCmdStop);
+	if (!err.ok()) {
+		active_ = false;
+		return err;
+	}
+	for (;;) {
+		err = RegRead(FesDe25Model3LoaderStatusOffset, &st);
+		if (!err.ok()) {
+			active_ = false;
+			return err;
+		}
+		if ((st & FesDe25Model3LoaderStatusRunning) == 0) break;
+		if (clock_.NowMs() >= deadline_ms) {
+			active_ = false;
+			return {ErrorCode::io_failed, "timed out stopping Model 3 guest", "save"};
+		}
+		std::this_thread::sleep_for(kPollSleep);
+	}
+
+	if (save_out) {
+		err = ReadBankBytes(FesDe25Model3LoaderBackupRamOffset,
+			save_out->backup_ram.data(), save_out->backup_ram.size(), deadline_ms);
+		if (err.ok()) save_out->has_backup_ram = true;
+	}
+	active_ = false;
+	return err;
+}
+
+Error De25Model3Loader::LoadPersistenceFiles(const std::string& dir, Model3Persistence* out)
+{
+	if (!out) return {ErrorCode::invalid_request, "null Model 3 persistence output", "save"};
+	*out = {};
+	if (dir.empty()) return {};
+	bool exists = false;
+	Error err = ReadFileExact(dir + "/backup_ram.bin", out->backup_ram.data(), out->backup_ram.size(), &exists);
+	if (!err.ok()) return err;
+	out->has_backup_ram = exists;
+
+	std::array<std::uint8_t, FesDe25Model3LoaderEepromWords * 2> raw{};
+	err = ReadFileExact(dir + "/eeprom.bin", raw.data(), raw.size(), &exists);
+	if (!err.ok()) return err;
+	if (exists) {
+		for (std::size_t i = 0; i < FesDe25Model3LoaderEepromWords; ++i) {
+			out->eeprom[i] = static_cast<std::uint16_t>(raw[i * 2]) |
+				static_cast<std::uint16_t>(static_cast<std::uint16_t>(raw[i * 2 + 1]) << 8);
+		}
+		out->has_eeprom = true;
+	}
+	return {};
+}
+
+Error De25Model3Loader::SavePersistenceFiles(const std::string& dir, const Model3Persistence& state)
+{
+	if (dir.empty()) return {};
+	Error err = EnsureDirectories(dir);
+	if (!err.ok()) return err;
+	if (state.has_backup_ram) {
+		Error err = WriteFileAtomic(dir + "/backup_ram.bin", state.backup_ram.data(), state.backup_ram.size());
+		if (!err.ok()) return err;
+	}
+	if (state.has_eeprom) {
+		std::array<std::uint8_t, FesDe25Model3LoaderEepromWords * 2> raw{};
+		for (std::size_t i = 0; i < FesDe25Model3LoaderEepromWords; ++i) {
+			raw[i * 2] = static_cast<std::uint8_t>(state.eeprom[i] & 0xFFu);
+			raw[i * 2 + 1] = static_cast<std::uint8_t>((state.eeprom[i] >> 8) & 0xFFu);
+		}
+		Error err = WriteFileAtomic(dir + "/eeprom.bin", raw.data(), raw.size());
+		if (!err.ok()) return err;
+	}
+	return {};
+}
+
+} } // namespace mister::native

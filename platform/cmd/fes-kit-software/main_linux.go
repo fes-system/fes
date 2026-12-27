@@ -308,6 +308,7 @@ func supervise(ctx context.Context, output io.Writer, faults *storeFaults) error
 	var store *software.Store
 	var admission *kitsoftware.UnixAdmission
 	var catalogs *kitsoftware.CatalogTransitions
+	var retention *kitsoftware.ReleaseRetention
 	controller := &kitsoftware.ProcessController{RunDir: runDir, BaseIdentity: baseIdentity, Output: output}
 	server.Controller = controller
 	controller.Resolve = func(ctx context.Context, id string) (string, error) {
@@ -352,6 +353,8 @@ func supervise(ctx context.Context, output io.Writer, faults *storeFaults) error
 		}
 		store, repo, admission = next, nextRepo, nextAdmission
 		catalogs = nextCatalogs
+		retention = &kitsoftware.ReleaseRetention{Repository: repo, Store: store, Catalogs: catalogs,
+			Factory: factory.ID, Active: controller.Active, Idle: admission.Idle}
 		server.Store = store
 		server.Repository = repo
 		server.RestartLedger = nextRestartLedger
@@ -600,6 +603,9 @@ func supervise(ctx context.Context, output io.Writer, faults *storeFaults) error
 				}
 				if err := engine.Run(ctx); err != nil && !errors.Is(err, kitsoftware.ErrBusy) {
 					log.Printf("software activation: %v", err)
+				}
+				if err := retention.Step(ctx); err != nil {
+					log.Printf("software release retention: %v", err)
 				}
 			}
 			publish()

@@ -27,10 +27,12 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64Boot, "cartridge"
 	case protocol.DreamcastPlatform:
 		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
+	case protocol.Model3Platform:
+		core, profile, name, media = protocol.Model3Core, protocol.Model3Profile, "Sega Model 3", "arcade set"
 	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
 	}
-	if bios == "" && game.System != protocol.ArcadePlatform {
+	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
 		return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
@@ -119,6 +121,8 @@ func directMediaFile(game catalog.Game) bool {
 	switch game.System {
 	case protocol.DreamcastPlatform:
 		return catalog.IsDreamcastImage(game.RelativePath)
+	case protocol.Model3Platform:
+		return catalog.IsModel3Set(game.RelativePath)
 	case protocol.NeoGeoPlatform:
 		return catalog.IsNeoGeoCartridge(game.RelativePath)
 	case protocol.N64Platform:
@@ -134,6 +138,9 @@ func directMediaFile(game catalog.Game) bool {
 func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
 	if d.Core.ID == protocol.DreamcastCore {
 		return protocol.DeclaresDreamcast(d)
+	}
+	if d.Core.ID == protocol.Model3Core {
+		return protocol.DeclaresModel3(d)
 	}
 	if d.ABI.ID == "fes.mister-shell" {
 		for _, capability := range protocol.DeclaredCoreMediaCapabilities(d) {
@@ -167,6 +174,24 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 		folder, name = root.Path, game.RelativePath
 	}
 	image, err := catalog.OpenDreamcast(ctx, folder, name, s.dreamcastBIOS, s.dreamcastFlash)
+	if err != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
+	}
+	return image, nil
+}
+
+func (s *Service) readModel3(ctx context.Context, id string) (*catalog.PceCDImage, error) {
+	game, err := s.Game(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	root, ok := s.libraryRoot(game.LibraryID)
+	if !ok || root.System != protocol.Model3Platform || game.System != root.System ||
+		game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable ||
+		!directMediaFile(game) {
+		return nil, canonicalError(protocol.CodeROMNotFound, nil)
+	}
+	image, err := catalog.OpenModel3(ctx, root.Path, game.RelativePath)
 	if err != nil {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
 	}
@@ -219,7 +244,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 	case protocol.N64Platform:
 		open, bios, what = catalog.OpenN64, s.n64Boot, "N64 cartridge and boot ROM"
-	case protocol.DreamcastPlatform:
+	case protocol.DreamcastPlatform, protocol.Model3Platform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
 		open, bios = catalog.OpenPsxCD, s.psxBIOS

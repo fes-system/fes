@@ -49,6 +49,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var floppies []*floppySource
 	var cd *cdSource
 	var gd *catalog.PceCDImage
+	var m3 *catalog.PceCDImage
 	var imageSHA string
 	// readDisks opens every filled slot's disk and binds it to the game. The
 	// disks stay open for staging until the launch returns.
@@ -88,6 +89,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
 		if gd != nil {
 			resultErr = errors.Join(resultErr, gd.Close())
+		}
+		if m3 != nil {
+			resultErr = errors.Join(resultErr, m3.Close())
 		}
 		for _, f := range floppies {
 			resultErr = errors.Join(resultErr, f.Close())
@@ -142,6 +146,17 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			}
 			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
 				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
+		}
+		if entry.CoreID == protocol.Model3Core {
+			if !protocol.DeclaresModel3(inspection.Descriptor) || entry.HasMedia() || snap.directCD == nil {
+				return coreLoadSource{}, directCDPackageError("select a DE25 Sega Model 3 package and Step 1.0 ROM set")
+			}
+			m3, err = s.readModel3(ctx, entry.GameID)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, model3: m3, activationBudget: max(5*time.Minute, CdImportBudget(m3.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, Model3Image: m3.Digest}}, nil
 		}
 		if inspection.Descriptor.Format == 5 && entry.FirmwareRequired {
 			return coreLoadSource{}, protocol.FirmwareAdmissionError("static packages contain sealed firmware; a later firmware upload is unsupported")
@@ -500,6 +515,7 @@ type coreLoadSource struct {
 	body              io.Reader
 	entry             *catalog.CoreEntry
 	dreamcast         *catalog.PceCDImage
+	model3            *catalog.PceCDImage
 	// typedMedia says a streamed file loads only as the type its extension
 	// names, so the kit must read that extension.
 	typedMedia bool

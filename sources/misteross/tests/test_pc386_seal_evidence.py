@@ -685,3 +685,8 @@ class EvidenceReuseTests(SealedEntryFixture):
             lockstep = seal.check_lockstep_metadata(self.root, legacy_report_bytes, tool, 'HIP', require_i486=False)
         self.assertNotIn('i486', lockstep)
         self.assertIs(gate.call_args.kwargs['require_i486'], False)
+
+    def test_off_router_is_accepted_by_seal_evidence(self):
+        self.assertEqual(evidence._router({'parameters': {'gpu_backend': 'off'}}), 'OFF')
+        with self.assertRaisesRegex(ValueError, 'OFF, HIP or CUDA'):
+            evidence._router({'parameters': {'gpu_backend': 'metal'}})

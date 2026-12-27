@@ -145,7 +145,9 @@ are rejected without waiting for a writer.
 
 The image is 1..128 MiB in whole sectors on DE10 (`fes.media.ata-disk` only),
 or 1..2048 MiB in whole sectors on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0. Optional `"translation"` (`0` none, `1` LBA,
+`fes.fabric.de25-ata-paged` 1.0. With the optional
+`fes.fabric.de25-ata-paged-large` 1.0 beside it, the limit is 128 GiB less one
+sector, and 65,535 cylinders. Optional `"translation"` (`0` none, `1` LBA,
 `2` LARGE, `3` R-ECHS) is accepted on DE25 paged ATA and passed in `DiskCommit`
 word 7 bits `1:0` to populate CMOS `39h`; DE10 requires `translation == 0`.
 Its geometry must fit the image as DiskCommit requires. Before programming the
@@ -159,7 +161,11 @@ copy the disk into DDR at launch. Instead it grants and maps the 8 KiB shared
 control and sector buffer at window offset `0x08000000`, publishes the magic
 word, starts `De25PagedAtaServer`, sends Prepare and DiskCommit (with `crc=0`
 and word 7 carrying the 2-bit CMOS translation mode), and serves guest sector
-reads and copy-on-write 64 KiB chunk updates on demand. At Stop, Freeze drains
+reads and copy-on-write 64 KiB chunk updates on demand. Each base chunk is
+checked against the image's
+[chunk list](../../mister-packages/docs/media-data.md#staged-image-chunk-list)
+as it is read. Without a valid list, the launch hashes the whole image first
+and writes one. At Stop, Freeze drains
 any in-flight RPC before dirty 64 KiB chunks are written and published to
 `fes.ata-disk.delta`, and execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window.
@@ -244,6 +250,31 @@ at; then Saved. A failed save returns `save_failed`; recovery resumes every
 loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
+
+## Save memory
+
+A package that declares `fes.fabric.de25-save-memory` 1.0
+([protocol](../../mister-packages/docs/computer-io.md#save-memory)) is launched
+with `data_root` in `cd_image`: the absolute media-data root for its record
+`fes.save-memory.image`, bound to the core, `game_id` and `base_media_id`, unit 0.
+`load_library_core` and `load_rom_library_core` refuse such a package without
+`data_root`, and any other package with it. A launch without `cd_image` starts
+with blank memory and keeps nothing.
+
+The runtime restores the image before it releases execution. A core that does not
+answer within the core I/O deadline fails the launch. A record of another size
+fails it with `incompatible_data` and stays as it is.
+
+Stop and replacement publish the newest image against the revision it was read
+at, and skip an unchanged one. A failure there returns `save_failed` and the
+machine runs on. The runtime then holds the machine, waits for the window to
+drain and reads the image again, for a save that ended in between. The log phase
+of that last step is `save_memory`. The machine cannot run on after it, so a failure
+to store that image leaves the held core and its window in place: Stop or the
+replacement reports recovery, nothing is programmed, and `recover_idle` tries to
+store the image again before it loads idle. A disc swapped while the machine runs keeps the record of the
+launch. Status does not list the save memory, and the persistence mode is that of
+a launch without it.
 
 ## ATAPI CD read-ahead and delay events
 

@@ -120,6 +120,8 @@ type programService struct {
 	capabilities              uint32
 	coreV2Active              bool
 	coreV2Capabilities        uint64
+	coreV2KeyEvents           bool
+	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -149,6 +151,7 @@ type programService struct {
 	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
+	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
 	prShellSession        *prshell.Session
@@ -526,6 +529,63 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
 }
 
+// KeyboardUsesEvents reports whether the active running session accepts keyboard
+// input via the event queue instead of HID rows.
+func (s *ProgramService) KeyboardUsesEvents(session ProgramSession) bool {
+	if s == nil || s.state == nil || session.Generation() == 0 {
+		return false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
+		return false
+	}
+	if p.coreV2Active {
+		return p.coreV2KeyEvents
+	}
+	return p.capabilities&cg.FesComputerCapabilityKeyboardEvents != 0
+}
+
+// PointerCapable reports whether the active running session accepts relative pointer input.
+func (s *ProgramService) PointerCapable(session ProgramSession) bool {
+	if s == nil || s.state == nil || session.Generation() == 0 {
+		return false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
+		return false
+	}
+	if p.coreV2Active {
+		return p.coreV2Capabilities&cg.FesCoreCapabilityInputPointer != 0
+	}
+	return p.capabilities&cg.FesComputerCapabilityMouseRelative != 0
+}
+
+// HasMultiMedia reports whether the active running session exposes multi-unit or removable media.
+func (s *ProgramService) HasMultiMedia(session ProgramSession) bool {
+	if s == nil || s.state == nil || session.Generation() == 0 {
+		return false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
+		return false
+	}
+	if p.coreV2Active {
+		return p.coreV2Capabilities&(cg.FesCoreCapabilityStorageRemovable|cg.FesCoreCapabilityStorageBlock) != 0
+	}
+	return p.capabilities&(cg.FesComputerCapabilityMediaC64Disk|
+		cg.FesComputerCapabilityMediaAtariStFloppy|
+		cg.FesComputerCapabilityMediaSpectrumDisk|
+		cg.FesComputerCapabilityMediaPcxtFloppy|
+		cg.FesComputerCapabilityMediaPcFloppy|
+		cg.FesComputerCapabilityMediaAtaDisk) != 0
+}
+
 // IsMisterShell reports whether session is running on fes.mister-shell.
 func (s *ProgramService) IsMisterShell(session ProgramSession) bool {
 	if s == nil || s.state == nil || session.Generation() == 0 {
@@ -544,6 +604,8 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.capabilities = 0
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0
+		p.coreV2KeyEvents = false
+		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -637,6 +699,7 @@ func (p *programService) fail(err error) error {
 		p.atapiCdServer.Stop()
 		p.atapiCdServer = nil
 	}
+	p.saveMemory = nil
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
@@ -694,6 +757,8 @@ func (p *programService) fail(err error) error {
 	p.capabilities = 0
 	p.coreV2Active = false
 	p.coreV2Capabilities = 0
+	p.coreV2KeyEvents = false
+	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -937,14 +1002,20 @@ func (s *ProgramService) launchWithRetainer(
 		p.capabilities = c.Capabilities()
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0
+		p.coreV2KeyEvents = false
+		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 	} else if v2 := p.computer.CoreV2(); v2 != nil {
 		p.capabilities = 0
 		p.coreV2Active = true
 		p.coreV2Capabilities = v2.Capabilities()
+		p.coreV2KeyEvents = v2.KeyboardUsesEvents()
+		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 	} else {
 		p.capabilities = 0
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0
+		p.coreV2KeyEvents = false
+		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
@@ -1087,8 +1158,8 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	capturedDataGameID := p.dataGameID
 	capturedDataLayoutID := p.dataLayoutID
 	capturedDataRev := p.dataRevision
-	var capturedMedia [4][]byte
-	var capturedMediaKeys [4]string
+	var capturedMedia [cg.FesCoreMediaUnitCount][]byte
+	var capturedMediaKeys [cg.FesCoreMediaUnitCount]string
 	type capturedCanonicalMedia struct {
 		present bool
 		id      protocol.MediaRecordIdentity
@@ -1096,15 +1167,41 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		rev     string
 		data    []byte
 	}
-	var capturedCanonical [4]capturedCanonicalMedia
+	var capturedCanonical [cg.FesCoreMediaUnitCount]capturedCanonicalMedia
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
 		} else if v2 := p.computer.CoreV2(); v2 != nil {
+			if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" &&
+				v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 {
+				words, capErr := v2.CapturePersist(control)
+				if capErr != nil {
+					return ComputerObservation{}, p.fail(fmt.Errorf("native program service: fes.core persistence capture failed: %w", capErr))
+				}
+				capturedWords = words
+			}
 			if qErr := v2.Hold(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
+			}
+			if !p.skipPersistence && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+				for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
+					if !p.mediaUnits[u].mounted {
+						continue
+					}
+					data, dirty, capErr := v2.CaptureWritableMedia(control, u)
+					if capErr != nil {
+						if errors.Is(capErr, computer.ErrArgument) {
+							continue
+						}
+						return ComputerObservation{}, p.fail(capErr)
+					}
+					if dirty && len(data) > 0 {
+						capturedMedia[u] = data
+						capturedMediaKeys[u] = p.coreV2MediaSaveKey(view.Identity.CoreID, u, p.mediaUnits[u].baseSHA256)
+					}
+				}
 			}
 		} else if c := p.computer.Computer(); c != nil {
 			if !p.skipPersistence && capturedLayout.WordCount > 0 && (capturedSaveKey != "" || capturedDataCoreID != "") {
@@ -1148,6 +1245,25 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 			if holdErr := c.Hold(control); holdErr != nil {
 				return ComputerObservation{}, p.fail(holdErr)
+			}
+			if p.saveMemory != nil {
+				// The core copies a last write before it reports its window drained.
+				if qErr := p.window.WaitForQuiesce(control); qErr != nil {
+					return ComputerObservation{}, p.fail(qErr)
+				}
+				image, capErr := p.saveMemory.capture()
+				if capErr != nil {
+					return ComputerObservation{}, p.fail(capErr)
+				}
+				if image != nil {
+					capturedCanonical[cg.FesComputerAtapiCdUnit] = capturedCanonicalMedia{
+						present: true,
+						id:      p.saveMemory.id,
+						layout:  packagestore.LayoutSaveMemory,
+						rev:     p.saveMemory.revision,
+						data:    image,
+					}
+				}
 			}
 			if !p.skipPersistence {
 				for u := uint8(0); u < uint8(len(capturedMedia)); u++ {
@@ -1209,6 +1325,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		p.atapiCdServer.Stop()
 		p.atapiCdServer = nil
 	}
+	p.saveMemory = nil
 	if p.ataBaseCloser != nil {
 		_ = p.ataBaseCloser.Close()
 		p.ataBaseCloser = nil
@@ -1414,6 +1531,12 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 }
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			if v2.Capabilities()&cg.FesCoreCapabilityInputKeyboard == 0 {
+				return nil
+			}
+			return v2.Keyboard(ctx, rows)
+		}
 		if p.computer.Computer() == nil {
 			return nil
 		}
@@ -1422,6 +1545,12 @@ func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, r
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			if !v2.KeyboardUsesEvents() {
+				return nil
+			}
+			return v2.KeyboardEvents(ctx, rows)
+		}
 		if p.computer.Computer() == nil {
 			return nil
 		}
@@ -1431,6 +1560,14 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
 	err := s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			if !v2.KeyboardUsesEvents() {
+				return nil
+			}
+			var e error
+			pending, e = v2.ServiceKeyboard(ctx)
+			return e
+		}
 		if p.computer.Computer() == nil {
 			return nil
 		}
@@ -1459,13 +1596,38 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			return m.SetButtons(ctx, mask)
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
-			return v2.GamepadButtons(ctx, port, mask)
+			if err := v2.GamepadButtons(ctx, port, mask); err != nil {
+				return err
+			}
+			if int(port) < len(p.coreV2LastAnalog) && stick != p.coreV2LastAnalog[port] {
+				if stick[0] != p.coreV2LastAnalog[port][0] {
+					if err := v2.GamepadAnalog(ctx, port, 0, int16(stick[0])*256); err != nil {
+						return err
+					}
+				}
+				if stick[1] != p.coreV2LastAnalog[port][1] {
+					if err := v2.GamepadAnalog(ctx, port, 1, int16(stick[1])*256); err != nil {
+						return err
+					}
+				}
+				p.coreV2LastAnalog[port] = stick
+			}
+			return nil
 		}
 		return p.computer.Computer().ControllerButtons(ctx, port, mask)
 	}, nil)
 }
 func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSession, dx, dy int8, buttons uint8) error {
-	return s.control(ctx, session, func(c *computer.Computer) error { return c.MouseRelative(ctx, dx, dy, buttons) }, nil)
+	return s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			return v2.PointerRelative(ctx, 0, dx, dy, buttons)
+		}
+		c := p.computer.Computer()
+		if c == nil {
+			return computer.ErrArgument
+		}
+		return c.MouseRelative(ctx, dx, dy, buttons)
+	}, nil)
 }
 
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an

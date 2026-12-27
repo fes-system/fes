@@ -134,7 +134,7 @@ public:
 		}
 		if (op == FesComputerOpcodeDiskInfo || op == FesComputerOpcodeDiskControl ||
 			op == FesComputerOpcodeDiskCommit || op == FesComputerOpcodeDiskDirty) {
-			if (!(capabilities_ & FesComputerCapabilityMediaAtaDisk)) return {opcode_error, 0};
+			if (!(capabilities_ & (FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityMediaAtapiCd))) return {opcode_error, 0};
 			// fes.media.pc-floppy's drives A: and B: on units 1 and 2.
 			const unsigned unit = op == FesComputerOpcodeDiskControl ? index : index >> 3;
 			if ((capabilities_ & FesComputerCapabilityMediaPcFloppy) && op != FesComputerOpcodeDiskDirty &&
@@ -605,6 +605,8 @@ public:
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
+	// fes.fabric.de25-ata-paged-large
+	bool ata_large = false;
 	unsigned disk_state = 1, verify_left = 0, verify_result = 1;
 	bool disk_frozen = false, disk_saved = false, disk_error = false, writer_busy = false;
 	std::uint32_t pending_sector = 0;
@@ -755,7 +757,7 @@ private:
 			for (const auto& format : formats)
 				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
 			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
-			bad = !known || w[2] * w[3] * arg != (w[0] | w[1] << 16);
+			bad = !known || w[2] * w[3] * arg != (w[0] | std::uint64_t(w[1]) << 16);
 		}
 		if (word == 7) bad = arg & ~1u;
 		if (bad) return {argument_error, 0};
@@ -878,11 +880,11 @@ private:
 			bool bad = false;
 			if (index == 1) {
 				const std::uint32_t size = static_cast<std::uint32_t>(w[0]) | (static_cast<std::uint32_t>(arg) << 16);
-				bad = size < 2048u || size > (ata_paged ? 4194304u : 262144u);
+				bad = size < 2048u || size > (ata_large ? 0x0fffffffu : ata_paged ? 4194304u : 262144u);
 			}
-			if (index == 2) bad = arg < 1 || arg > 16383;
+			if (index == 2) bad = arg < 1 || arg > (ata_large ? 65535u : 16383u);
 			if (index == 3) bad = arg < 1 || arg > 16;
-			if (index == 4) bad = arg < 1 || arg > 63 || std::uint64_t(w[2]) * w[3] * arg > (w[0] | w[1] << 16);
+			if (index == 4) bad = arg < 1 || arg > 63 || std::uint64_t(w[2]) * w[3] * arg > (w[0] | std::uint64_t(w[1]) << 16);
 			if (index == 7) bad = ata_paged ? (arg & ~3u) != 0 : arg != 0;
 			if (bad) return {argument_error, 0};
 			disk_staged.push_back(arg);

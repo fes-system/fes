@@ -41,8 +41,9 @@ those trees (#668).
 - `report` treats a `native-plan` or `native-simulation` failure as a
   nightly regression.
 
-No native family is pinned in `config/cores.toml` yet. Spectrum remains
-in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+No native family is pinned in this repository's `config/cores.toml`. The
+Spectrum has left the tree and is pinned in fes-distribution instead, once its
+fes pin has passed the removal. Without a pinned family,
 `native-plan` writes `matrix=[]` and the `native-simulation` jobs are
 skipped.
 
@@ -322,15 +323,29 @@ the live channel, checks its signature and copies every kit software bundle
 and OS image listed there into the history, so an entry published by hand is
 kept too.
 
-`stage` refuses a feed that lacks a row the live index lists: a core, kit
-software bundle, OS image, room, theme, firmware or starter game. Only a
+Firmware comes only from explicit `[[firmware]]` entries in the official
+distribution spec. Before staging, follow [ADR 0014](adr/0014-firmware-from-the-catalog.md).
+The first entries need Deano's approval and a compatible reader on every
+kit following the channel. To prepare the [catalog objects](bundled-firmware.md#catalog-only-objects),
+check out the pinned, pushed FES commit and run
+`python3 scripts/bundled_firmware.py --catalog --output <empty-directory>`.
+The publisher resolves each relative `dir` from the directory containing
+`official.toml`, even when `stage` writes its temporary spec elsewhere.
+One declaration serves both board variants. The staging report lists the
+verified archive digest for each published object. A spec without firmware
+continues to omit the field.
+
+`stage` protects every live core, kit software bundle, OS image, room,
+theme, firmware object and starter game against accidental removal. Only a
 bundle or image pushed out by newer ones of its platform may go. Some live
 cores were published by hand after a kit trial, before the store had a
 qualified cell for them. Until those cells qualify, publish by hand on top of
 the live index. `--drop ROW` (for example `cores/de25_nano/mister.snes`)
 removes a row on purpose. A dropped bundle or image stays out of later feeds;
 a dropped core comes back while its cell is qualified, so also take its row
-out of the official spec or its port pin. `upload` repeats the check against the index that is
+out of the official spec or its port pin. To retire a firmware object,
+remove its declaration and pass `--drop firmware/<id>`.
+`upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
 
 A live core whose package changes is allowed and listed under `replaced`.
@@ -375,7 +390,8 @@ older image the index still lists.
 
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
-cells, kit software and OS images it published. `upload --feed DIR --host HOST` copies a staged feed to
+cells, firmware, kit software and OS images it published.
+`upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin and
 switches `v2/nightly` to it. Blobs are append-only: the new generation also
 hard-links every blob of the previous one, so a kit still holding the

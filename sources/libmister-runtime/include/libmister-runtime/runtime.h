@@ -253,11 +253,14 @@ struct InitialComputerMedia {
     MediaDataBinding binding;
 };
 
-// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a pc386 launch.
+// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a launch.
 struct Pc386CdImage {
     std::string path;
     std::string base_media_id;
     std::uint64_t size = 0;
+    // The media-data root of the machine's save memory, for a package that
+    // declares fes.fabric.de25-save-memory. Empty otherwise.
+    std::string data_root;
 };
 
 // Optional MPU-401 General MIDI synthesizer settings for a pc386 launch.
@@ -467,7 +470,7 @@ struct MediaDataInspection {
 // root that holds its game's chunk delta.
 struct AtaDiskImage {
 	std::string path;
-	std::uint32_t size = 0;
+	std::uint64_t size = 0;
 	std::string base_media_id;
 	std::string data_root;
 	std::uint16_t cylinders = 0;
@@ -666,6 +669,13 @@ struct Status {
 // The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
 // Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
 constexpr std::uint16_t kControllerButtonMask = 0xfff;
+// fes.gamepad.analog 1.0: a snapshot with sticks. It adds L2, R2, L3 and R3
+// from bit 12 and four axes: left X, left Y, right X, right Y, each from
+// -kControllerAxisMaximum to kControllerAxisMaximum, right and down positive.
+constexpr std::uint16_t kControllerAnalogButtonMask = 0xffff;
+constexpr std::size_t kControllerAxisCount = 4;
+constexpr std::int16_t kControllerAxisMaximum = 32767;
+using ControllerAxes = std::array<std::int16_t, kControllerAxisCount>;
 
 struct InputRecipe {
 	std::uint8_t player_count = 0;
@@ -759,6 +769,12 @@ struct DreamcastLaunchFiles {
     // A staged library image already contains firmware and the complete TOC.
     std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
+};
+
+struct Model3LaunchFiles {
+    std::string image_path;
+    std::string data_root;
+    std::string game_id;
 };
 
 enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };
@@ -962,7 +978,7 @@ public:
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
 	// Optional pc386 ATAPI CD-ROM launch disc (unit 3), attached while held.
-	virtual Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&)
+	virtual Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&)
 	{ return {ErrorCode::unsupported_interface, "pc386 ATAPI CD-ROM unavailable", "admission"}; }
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
@@ -971,6 +987,8 @@ public:
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
+    virtual Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "Model 3 loader unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
 	{ return {ErrorCode::unsupported_interface, "initial computer media unavailable", "admission"}; }
 	virtual Error RefreshInitialComputerMedia(AdmittedCorePackage*)
@@ -1030,6 +1048,11 @@ public:
 	virtual Error SetController(std::uint8_t, std::uint16_t, std::uint16_t)
 	{
 		return {ErrorCode::unsupported_interface, "controller ports are unavailable", "input"};
+	}
+	// A snapshot with sticks, for a core that declares fes.gamepad.analog.
+	virtual Error SetAnalogController(std::uint8_t, std::uint16_t, const ControllerAxes&)
+	{
+		return {ErrorCode::unsupported_interface, "analog controller ports are unavailable", "input"};
 	}
 	virtual Error SetComputerKeyboard(std::uint64_t)
 	{
@@ -1245,6 +1268,8 @@ public:
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
+    Error LoadModel3Core(const std::string& directory, const std::string& package_id,
+        const Model3LaunchFiles&);
 	Error LoadCore(const std::string& directory,
 		const std::string& expected_package_id, const InitialComputerMedia* initial_media = nullptr);
 	// The game ID keys a fes.computer package's per-game record.
@@ -1295,6 +1320,9 @@ public:
 		std::uint64_t matrix);
 	Error SetController(const std::string& package_id, std::uint64_t generation,
 		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad);
+	// The same with sticks (fes.gamepad.analog): buttons may hold bits 12-15.
+	Error SetController(const std::string& package_id, std::uint64_t generation,
+		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes& axes);
 	// Launch-time hold-reset primary bind (optional package/generation when unbound).
 	Error LoadComputerMedia(const std::string& path);
 	Error LoadComputerMedia(const std::string& path, const std::string& expected_package_id,

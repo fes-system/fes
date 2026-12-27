@@ -23,7 +23,7 @@ type ataDiskRequest struct {
 
 func (d ataDiskRequest) valid() bool {
 	geometry := protocol.DiskGeometry{Cylinders: d.Cylinders, Heads: d.Heads, SectorsPerTrack: d.SectorsPerTrack, Translation: d.Translation}
-	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskPagedMaxBytes)
+	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskLargeMaxBytes)
 }
 
 // floppyRequest is one of load_library_core's floppies: a staged disk for
@@ -58,10 +58,12 @@ type cdImageRequest struct {
 	Path        string `json:"path"`
 	Size        int64  `json:"size"`
 	BaseMediaID string `json:"base_media_id"`
+	// DataRoot holds the save memory's record, for a core that has one.
+	DataRoot string `json:"data_root,omitempty"`
 }
 
 func (c cdImageRequest) valid() bool {
-	return validRuntimePath(c.Path) && protocol.AdmitAtapiCdSize(c.Size) && protocol2Hex64.MatchString(c.BaseMediaID)
+	return validRuntimePath(c.Path) && (c.DataRoot == "" || c.DataRoot == MediaDataRoot) && protocol.AdmitAtapiCdSize(c.Size) && protocol2Hex64.MatchString(c.BaseMediaID)
 }
 
 type midiRequest struct {

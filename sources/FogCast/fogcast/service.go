@@ -296,6 +296,8 @@ type Service struct {
 	misterBootROMs    map[string]string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
+	// bundledSoundFonts are the imported General MIDI SoundFonts, at most one per core.
+	bundledSoundFonts []protocol.BundledSoundFont
 	// firmwareBundledDir and firmwareCatalogDir are where the objects come
 	// from (bundledFirmwareMu); firmwareLoadMu runs one import at a time,
 	// firmwareInstallMu one catalog install.

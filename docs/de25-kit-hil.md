@@ -79,7 +79,23 @@ is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 capture device.
 
-Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit
+with a local USB-serial console attached to Powerboat. `de25_pool.py` checks
+`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0` dynamically (override
+with `DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`): pass
+`--needs-serial` (for example `--needs-video no --needs-serial --wait --run`)
+so serial/FesOS jobs route automatically to a serial-attached kit without
+`--kit`, while non-serial Linux jobs (`--needs-video network|no`) continue using
+kits whose USB-serial is attached elsewhere (such as `CBL`). Joined kits never
+advertise `serial`. Automated `hilq` classifies deployed `platform/embedded/`
+PRs as `de25-fesos`, builds `UPLOAD.BIN` with
+[scripts/powerboat/build-de25-fesos.sh](../scripts/powerboat/build-de25-fesos.sh)
+(staging durable inputs from `FESOS_INPUTS_DIR`, default
+`/home/deano/hil-assets/fesos-inputs`), and runs Contract 5 verification via
+[scripts/powerboat/hil-de25-fesos.sh](../scripts/powerboat/hil-de25-fesos.sh).
+Mixed PRs that change `platform/embedded/` alongside other kit-facing
+subsystems are classified `mixed-fesos` and held on the board until per-cell
+dispositions or overrides are recorded, so FesOS HIL is never silently skipped.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.
@@ -282,11 +298,12 @@ It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
 Several MiSTer ports show and play nothing without a game: the Neo Geo,
-PlayStation, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time Pilot and
-Arkanoid boards. Their conformance steps play one from this host's own files,
+PlayStation, Nintendo 64, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time
+Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
 named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
 name other folders). An arcade game's MRA file comes from the port's fork at a
-fixed commit. The runner copies the game to a library that goes when the run
+fixed commit. The Game Boy shows its own boot logo without a game, but plays two
+of them too, one for each of its modes. The runner copies the game to a library that goes when the run
 ends, and does not start when a file is missing. The steps start the game, with
 coins where it needs them, and fail on a black or still picture, on silence,
 and when no sound could be recorded.

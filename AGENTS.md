@@ -4,6 +4,8 @@
 
 Never rebase, force-push, or amend pushed commits on any PR branch or main. Update a PR branch by merging main into it. Don't push to a PR branch you weren't asked to work on.
 
+Running a core never needs a new SD card or OS image. Send its `.fcore` package over the network to a kit that is already running: [Run a core on a kit](docs/run-a-core.md). Don't build an image or write a card to try a core.
+
 GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Full rules: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
@@ -166,6 +168,8 @@ Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, 
    prose against the code and [current boundaries](docs/component-boundaries.md).
    Plans and dated validation records are context, not instructions
    ([documentation index](docs/README.md)).
+   A change that makes [What FES is today](docs/what-fes-is-today.md) wrong
+   (a core, a port, a repository, what is released) updates it in the same PR.
 
 ## Choose the owner
 
@@ -196,7 +200,8 @@ never infer persistence from a display name, package path or raw RBF.
 - Delete superseded code; don't keep it. When a replacement lands, remove the
   old path, its tests, build targets and docs in the same or the next PR. Don't
   add compatibility shims, fallbacks or "kept for older kits" branches: both kits
-  are test kits and an SD reburn is pre-approved. Removal needs no special
+  are test kits and an SD reburn is pre-approved for a change to the OS or boot
+  files (a core change [never needs one](docs/run-a-core.md)). Removal needs no special
   justification. Keeping legacy code does. The current list is tracked as
   archive DeanoC/fes#871. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.

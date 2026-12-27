@@ -842,7 +842,8 @@ public:
 		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const DreamcastLaunchFiles* dreamcast = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr)
+		const Pc386MidiConfig* midi = nullptr,
+		const Model3LaunchFiles* model3 = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -914,6 +915,17 @@ public:
 				return prepared;
 			}
 		}
+		if (model3) {
+			const Error prepared = hardware_.PrepareModel3(package.get(), *model3);
+			if (!prepared.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					busy_ = false;
+				}
+				condition_.notify_all();
+				return prepared;
+			}
+		}
 		if (!data_root.empty() && package->info().declared_core == "fes.menu") {
 			const CorePackageInfo info = package->info();
 			const Error error{ErrorCode::unsupported_interface,
@@ -950,7 +962,7 @@ public:
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
 				prepared = hardware_.PreparePc386Floppies(package.get(), *floppies);
 			if (prepared.ok() && cd_image != nullptr)
-				prepared = hardware_.PreparePc386Cd(package.get(), *cd_image);
+				prepared = hardware_.PreparePc386Cd(package.get(), game_id, *cd_image);
 			if (prepared.ok() && midi != nullptr)
 				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (!prepared.ok()) {
@@ -1277,13 +1289,15 @@ public:
 	}
 
 	Error SetController(const std::string& package_id, std::uint64_t generation,
-		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)
+		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes* axes)
 	{
 		using namespace native::generated;
 		if (!ValidPackageId(package_id) || generation == 0 ||
 			port >= FesApplicationControllerPortCount ||
-			(buttons & ~kControllerButtonMask) != 0 ||
-			(keypad & ~FesApplicationControllerKeypadMask) != 0)
+			(buttons & ~(axes ? kControllerAnalogButtonMask : kControllerButtonMask)) != 0 ||
+			(keypad & ~FesApplicationControllerKeypadMask) != 0 || (axes && keypad != 0) ||
+			(axes && std::any_of(axes->begin(), axes->end(),
+				[](std::int16_t axis) { return axis < -kControllerAxisMaximum; })))
 			return Invalid("invalid controller snapshot");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
@@ -1295,7 +1309,8 @@ public:
 				return Invalid("controller package or generation changed");
 			busy_ = true;
 		}
-		const Error error = hardware_.SetController(port, buttons, keypad);
+		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
+			hardware_.SetController(port, buttons, keypad);
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -3341,6 +3356,15 @@ Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
 		"", nullptr, "", nullptr, &files);
 }
+Error Runtime::LoadModel3Core(const std::string& directory, const std::string& id,
+	const Model3LaunchFiles& files)
+{
+	if (!ValidAbsolutePath(files.image_path) ||
+		(!files.data_root.empty() && !ValidAbsolutePath(files.data_root)))
+		return Invalid("Model 3 media must use absolute paths");
+	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
+		"", nullptr, "", nullptr, nullptr, nullptr, nullptr, &files);
+}
 Error Runtime::LoadCore(const std::string& directory,
 	const std::string& expected_package_id, const InitialComputerMedia* initial_media)
 {
@@ -3366,7 +3390,8 @@ Error CheckLaunchDisks(const std::string& game_id, const AtaDiskImage* disk,
 				return Invalid("invalid launch floppy");
 	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
-		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
+		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes ||
+		(!cd_image->data_root.empty() && (!ValidAbsolutePath(cd_image->data_root) || game_id.empty()))))
 		return Invalid("invalid launch CD image");
 	return {};
 }
@@ -3499,7 +3524,12 @@ Error Runtime::InspectPartsCore(const std::string& directory, const std::string&
 Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)
 {
-	return impl_->SetController(package_id, generation, port, buttons, keypad);
+	return impl_->SetController(package_id, generation, port, buttons, keypad, nullptr);
+}
+Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
+	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes& axes)
+{
+	return impl_->SetController(package_id, generation, port, buttons, keypad, &axes);
 }
 
 Error Runtime::SetComputerKeyboard(const std::string& instance, const std::string& package_id, std::uint64_t generation,

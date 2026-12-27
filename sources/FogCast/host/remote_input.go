@@ -148,6 +148,7 @@ type RemoteInput struct {
 	matrix           joymatrix.Layout
 	controllerPorts  bool
 	keypadPorts      bool
+	sticks           bool
 	mouse            bool
 	colecoOutput     map[remoteinput.Code]bool
 	source           string
@@ -240,6 +241,9 @@ type RemoteInputAttachment struct {
 	Ports    bool
 	Keypad   bool
 	Mouse    bool
+	// Sticks: fes.gamepad.analog 1.0 is active, so the second stick, the
+	// triggers and the stick clicks have somewhere to go.
+	Sticks bool
 	// Matrix is the keyboard-matrix joystick the package declares; pad input
 	// is sent as its keys only with the keyboard active.
 	Matrix joymatrix.Layout
@@ -291,6 +295,7 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	r.matrix = attachment.Matrix
 	r.controllerPorts = ports
 	r.keypadPorts = keypad
+	r.sticks = attachment.Sticks
 	r.mouse = mouse
 
 	bridge, err := r.starter.Start(ctx, BridgeSpec{Session: session, Token: append([]byte(nil), token...), Core: core})

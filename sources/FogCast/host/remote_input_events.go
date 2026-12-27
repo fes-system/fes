@@ -89,7 +89,10 @@ func (r *RemoteInput) sendEventModeLocked(ctx context.Context, event remoteinput
 		}
 	}
 	if event.Player > 1 || (event.Player != 0 && !r.controllerPorts) ||
-		(event.Code >= remoteinput.Keypad0 && event.Code <= remoteinput.KeypadHash && !r.keypadPorts) {
+		(event.Code >= remoteinput.Keypad0 && event.Code <= remoteinput.KeypadHash && !r.keypadPorts) ||
+		(remoteinput.SticksOnly(event) && !r.sticks) {
+		// The kit refuses a control its core does not take and ends the
+		// stream with it, so refuse here and keep the stream.
 		return ErrRemoteInputInvalid
 	}
 	if r.closed {

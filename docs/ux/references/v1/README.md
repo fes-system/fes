@@ -302,7 +302,7 @@ the rows and their order are the map.
 | Network | Wired status; Wi-Fi; Pair with a computer (optional, off) | Partly, developer-facing (targets, Prepare target) | archive DeanoC/fes#1349 |
 | Updates | System image; FES software; Cores; Check for updates; Roll back (previous version kept) | Backend yes; no UI | archive DeanoC/fes#1350 |
 | Storage | Card space; Library media; Unused media (A twice removes media no title uses) | Yes | Kit storage manager |
-| About & help | Versions; Kit ID; Run setup again; Quickstart link; Diagnostics (RAM tester, logs); Factory reset (erases settings, not the user's files) | No | archive DeanoC/fes#1349; Run setup again with archive DeanoC/fes#1345 |
+| About & help | Versions; FES ID; Run setup again; Quickstart link; Diagnostics (RAM tester, logs); Factory reset (erases settings, not the user's files) | No | archive DeanoC/fes#1349; Run setup again with archive DeanoC/fes#1345 |
 
 ![Controllers](settings-1-controllers-1280x720.png)
 

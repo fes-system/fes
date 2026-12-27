@@ -42,8 +42,9 @@
 // window at CD_BASE, held by cd_hold, the window port's reset, until it is
 // granted).
 //
-// Not connected yet: the pointers (both held off the picture). The FMV board's MPEG audio comes
-// in cdi_490's two channels, summed there with the MCD221's.
+// Input. cdi_pointer makes the mailbox's mouse and two pads the player's two
+// pointing devices, both relative; the absolute kind, for a light gun, is not
+// connected.
 // No FPGA-family primitive belongs here.
 module fes_cdi_core #(
     parameter [127:0] BUILD_ID = 128'd0,
@@ -131,15 +132,19 @@ module fes_cdi_core #(
         .write_enable(firmware_write_enable), .write_ready(firmware_write_ready)
     );
 
+    wire        mouse_valid;
+    wire signed [15:0] mouse_dx, mouse_dy;
+    wire [1:0]  mouse_buttons;
+    wire [15:0] controller_buttons;
     /* verilator lint_off PINCONNECTEMPTY */
     // The keyboard is reported because the DE25 standard shell requires it;
     // the player has none, so its rows go nowhere.
     fes_computer_mailbox_core #(
-        .ENABLE_KEYBOARD(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .ENABLE_ATAPI_CD(1)
+        .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .ENABLE_ATAPI_CD(1)
     ) gp_mailbox (
         .clk(clk), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
-        .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
-        .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b1),
+        .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(controller_buttons),
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons), .mouse_ready(1'b1),
         .media_write_addr(), .media_write_data(), .media_write_enable(), .media_write_unit(),
         .media_write_ready(1'b1), .media_write_busy(1'b0), .media_changed(1'b0),
         .media_reset(1'b0), .media_frozen(),
@@ -227,6 +232,16 @@ module fes_cdi_core #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
+    wire [1:0]  pointer_move;
+    wire [31:0] pointer_dx, pointer_dy;
+    wire [3:0]  pointer_buttons;
+    cdi_pointer pointer (
+        .clk(clk), .reset(machine_reset),
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
+        .controller_buttons(controller_buttons),
+        .pointer_move(pointer_move), .pointer_dx(pointer_dx), .pointer_dy(pointer_dy), .pointer_buttons(pointer_buttons)
+    );
+
     wire        mem_ready, req_valid, req_ready, req_write, rd_valid, refresh_allow;
     wire [25:0] req_addr;
     wire [3:0]  refresh_owed;
@@ -242,7 +257,8 @@ module fes_cdi_core #(
         .mem_ready(mem_ready), .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be), .rd_valid(rd_valid), .rd_data(rd_data),
         .refresh_allow(refresh_allow), .refresh_owed(refresh_owed),
-        .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
+        .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(pointer_buttons), .pointer_offscreen(2'b11),
+        .pointer_relative(2'b11), .pointer_move(pointer_move), .pointer_dx(pointer_dx), .pointer_dy(pointer_dy),
         .disc_present(disc_present), .disc_frames(disc_frames), .disc_leadout(disc_leadout),
         .media_req(media_req), .media_frame(media_frame), .media_valid(media_valid), .media_data(media_data),
         .tray_open(),

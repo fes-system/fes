@@ -17,8 +17,8 @@ module fes_z80_ce #(
     reg polarity = 0;
     wire [PHASE_WIDTH:0] next_phase = {1'b0, phase} + INCREMENT;
     wire [PHASE_WIDTH-1:0] wrapped_phase = PHASE_WIDTH'(next_phase - MODULUS);
-    // Publish before the CPU's rising system-clock edge, matching T80pa's
-    // existing CEN_p/CEN_n interface without introducing another clock domain.
+    // Publish before the CPU's rising system-clock edge, matching the CPU enable
+    // timing without introducing another clock domain.
     always @(negedge clk) begin
         positive <= 0;
         negative <= 0;

@@ -208,6 +208,11 @@ new room or network API.
 
 ## Semantic states and copy
 
+Players never see the word "kit": it is our word, from console development
+kits. On screen the running machine is "your FES" or "this FES", the hardware
+is "board", and kit software is "FES software". Developer mode, the
+Diagnostics rows, logs and these docs may say "kit".
+
 Preserve the shared room state names and add a concrete reason:
 
 | State | Example supporting copy | Confirm outcome |

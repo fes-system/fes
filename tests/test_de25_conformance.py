@@ -27,16 +27,17 @@ class Fixtures(unittest.TestCase):
     def test_zx81_p_layout(self):
         data = conf.zx81_p("FES TAPE OK")
         d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
-        self.assertEqual(d_file, 0x407D)
         self.assertEqual(0x4009 + len(data), e_line)
         self.assertEqual(vars_ + 1, e_line)
         self.assertEqual(data[-1], 0x80)
-        display = data[d_file - 0x4009:vars_ - 0x4009]
-        self.assertEqual(len(display), 1 + 24 * 33)
-        self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
-        self.assertEqual(display.count(0x76), 25)
+        # The Sinclair ROM clears a loaded display on 1 and 2 KiB machines, so
+        # the text must come from a program that LOAD starts.
+        program = data[0x407D - 0x4009:d_file - 0x4009]
+        line = b"\xf5\x0b" + conf.zx81_text("FES TAPE OK") + b"\x0b\x76"
+        self.assertEqual(program, b"\x00\x0a" + struct.pack("<H", len(line)) + line)
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
-        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
+        self.assertEqual(nxtlin, 0x407D, "LOAD must run the program")
+        self.assertEqual(data[d_file - 0x4009:vars_ - 0x4009], b"\x76" * 25)
 
     def test_zx80_o_layout(self):
         data = conf.zx80_o("FES TAPE OK")
@@ -874,9 +875,9 @@ class Spec(unittest.TestCase):
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.megacd": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
-            "fes.cdi": [audio, "fes.media.atapi-cd"],
+            "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "neogeo", "psx", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -1913,6 +1914,19 @@ class Main(unittest.TestCase):
                 cli.assert_called_once_with("launch", "/games/a.bin")
                 events = [call.args[1]["event"] for call in req.call_args_list]
                 self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
+                self.assertEqual(report["verdict"], verdict)
+
+    def test_a_pad_step_attaches_input_without_a_launch_or_keys(self):
+        for session, pressed, verdict in (("s1", ["left", "up"], "PASS"), ("", [], "FAIL")):
+            with self.subTest(session=session), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = session
+                host.press.return_value = {}
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.cdi", [{"name": "moves", "pad": ["left", "up"]}], [], host,
+                                      "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual([call.args[0] for call in host.press.call_args_list], pressed)
                 self.assertEqual(report["verdict"], verdict)
 
     def test_game_missing_from_the_library_fails(self) -> None:

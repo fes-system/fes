@@ -612,7 +612,24 @@ request word and transitions to `ready` without scanning the image in DDR.
 The runtime service thread answers every sector request on demand against the
 staged base image and active 64 KiB delta chunks, tracking modified chunks in
 software; `Freeze` waits for any in-flight write RPC to complete before
-publishing `fes.ata-disk.delta` 1.0 and sending `Saved`.
+publishing `fes.ata-disk.delta` and sending `Saved`.
+
+### Images past 2 GiB (`fes.fabric.de25-ata-paged-large` 1.0)
+
+A core whose drive takes larger images also declares
+`fes.fabric.de25-ata-paged-large` 1.0, as an optional interface
+(`required = false`) beside `fes.fabric.de25-ata-paged` 1.0. It adds no
+opcode, capability bit or register, so an older runtime ignores it and still
+serves the core images of up to 2 GiB. It raises two limits:
+
+- `DiskCommit` accepts up to `FesDe25AtaPagedLargeMaxSectors` (`0x0FFFFFFF`,
+  what the request word's 28-bit LBA addresses, 128 GiB less one sector);
+- its geometry may have up to `FesDe25AtaPagedLargeMaxCylinders` (65,535)
+  cylinders, since a driver that only uses CHS reaches no further than
+  cylinders × heads × sectors per track.
+
+`DiskInfo` still reports 2 GiB as the maximum, because its words hold 32 bits.
+Software takes the limit from the manifest.
 
 ## PC floppy
 
@@ -687,6 +704,51 @@ uncached read-write window grant and serves MMC-1 commands through the
   and `Eject` (`2`, drains and clears to `EMPTY`). `Prepare`, `Commit`, and
   `Eject` are valid while execution runs. `Freeze`, `Resume`, `Saved`, and
   `DiskCommit` reject with `InvalidState`.
+
+## Save memory
+
+A CD machine with battery RAM or an EEPROM of its own, such as the Amiga CD32,
+declares `fes.fabric.de25-save-memory` 1.0. It is required when declared, needs
+`fes.media.atapi-cd` 1.0 and adds no unit, operation or capability bit. A DE25
+package can declare it; the DE10 runtime refuses it. The memory is 1..65,536
+bytes and passes through 256 KiB of the HPS window at `0x03000000`:
+
+| Offset | Writer | Contents |
+| --- | --- | --- |
+| `0x00000` | core | `Offer`: the memory's size in bytes |
+| `0x00010` | runtime | `Restore`: 1 blank, 2 image |
+| `0x00020` | core | `Ready`: the `Restore` value it acted on |
+| `0x00030` | core | `Head`: the sequence number of the newest image |
+| `0x10000` | runtime | The image to restore |
+| `0x20000` | core | Images with an even sequence number |
+| `0x30000` | core | Images with an odd sequence number |
+
+A control record is 16 bytes: the magic `0x4D564153`, the value and two zero
+words, little-endian. The core writes a record in one 128-bit write. The runtime
+writes the first eight bytes last, in one store. A record without the magic has
+not been written. The host clears `0x00000..0x0FFFF` before it grants the window.
+
+At launch, while execution is held:
+
+1. The core writes `Offer`.
+2. The runtime writes the saved image, if there is one, and then `Restore`.
+3. The core takes the image, or keeps its own blank contents after `blank`, and
+   writes `Ready`. The runtime releases execution only after that.
+
+While the machine runs, the core copies the whole memory after each write
+transaction that the machine has finished. The copy goes to the area of the next
+sequence number, the first being 1. When the window has answered those writes, the
+core writes `Head`. So the image that `Head` names is always complete.
+
+A held machine finishes no more transactions. The core reports its window drained
+only when it has copied the last finished one and written its `Head`. An
+unfinished one is dropped. The runtime therefore reads the image twice: before it
+stops the machine, so that a failed save leaves the machine running, and again
+once the machine is held and the window drained. It needs no mailbox command. A
+`Head` that was never written means that the game saved nothing.
+
+The record is `fes.save-memory.image` 1.0
+([media data](media-data.md#save-memory)).
 
 ## Persistence words
 

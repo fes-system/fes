@@ -145,6 +145,16 @@ def preflight(drives, model, pair=False, require_media_tools=None):
             require(shutil.which(tool), f"required floppy tool missing: {tool}")
 
 
+# DOOM 1.9 General MIDI overrides written onto the session's copy-on-write disk
+# so pinned pmode.img stays untouched: snd_musicdevice 8 = General MIDI on
+# MPU-401 port 0x330 (816), snd_sfxdevice 3 = Sound Blaster, music_volume 12.
+DOOM_GM_CFG_OVERRIDES = (
+    "snd_musicdevice 8",
+    "snd_mport 816",
+    "music_volume 12",
+)
+
+
 def doom_hud_crop_filter(frame: Path) -> str:
     """Select the Doom E1M1 HUD crop for raw VGA (<= 1.55) vs 16:9 pillarboxed frames."""
     dims = png_dimensions(frame)
@@ -678,7 +688,10 @@ class Smoke:
 
     def doom(self, name, native=False):
         self.dos_command("cd doom")
-        self.dos_command("doom")
+        self.dos_command("copy default.cfg gm.cfg")
+        for line in DOOM_GM_CFG_OVERRIDES:
+            self.dos_command(f"echo {line} >> gm.cfg")
+        self.dos_command("doom -config gm.cfg")
         time.sleep(20)
         self.frame(f"{name}-title")
         for _ in range(4):
@@ -714,7 +727,8 @@ class Smoke:
             audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": HDMI_AUDIO_MIN_RMS})
             require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
         self.record(name + "_e1m1", {"before": before.name, "after": after.name,
-                    "frame_delta": delta, "audio": audio_note, "native_capture_running": native})
+                    "frame_delta": delta, "audio": audio_note, "native_capture_running": native,
+                    "midi_music": "general_midi_330h"})
         if native:
             self.stop_capture(name + "_native", capture)
             self.keys("right", "right", "up")

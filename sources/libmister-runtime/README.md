@@ -124,6 +124,15 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+A port that also declares `fes.gamepad.analog` 1.0 (required) takes the
+pad's sticks, triggers and stick clicks (`SetAnalogController`): the left
+stick reaches `joystick_l_analog_0/1` (user I/O 0x1a) and the right
+`joystick_r_analog_0/1` (0x3d), scaled to -127..127. Its `jn` line may name
+`L2`, `R2`, `L3`, `R3` and the right stick's directions (`RS Up`, `RS Right`,
+`RS Down`, `RS Left`, pressed past half way), and `/` between several controls
+for one core button. For the N64 the left stick is shaped as Main_MiSTer
+shapes it, onto the octagon of the console's own stick: 85 along an axis and
+69 on each axis of a diagonal (`MisterN64Stick`).
 A port that declares `fes.keyboard.hid` 1.0 (required) also takes a keyboard:
 `MisterKeyboard` turns each key's press and release into the PS/2 set 2 bytes
 Main_MiSTer sends (user I/O 0x05), modifiers first on a press and last on a
@@ -638,6 +647,20 @@ MiSTer shell, and `LoadMisterShellMedia` enforces the 4 MiB envelope and 32 MiB
 payload limits separately so raw streams and game payloads past 32 MiB stay
 refused. This path has host software coverage only and adds no hardware
 acceptance claim.
+
+For `fes.core` 2.0 (`de25-core-v2`), `FesGpCoreDriver` also implements the full
+primitive set: `KEYBOARD_MODE` discovery (preferring HID rows when both mode
+bits are set, routing `ServiceKeyboard` with `fes.core` event/status opcodes on
+event-queue-only cores), `SetGamepadAnalog`, `SendPointerRelative` and
+`SendPointerAbsolute`, writable removable `MediaSnapshot` capture/save/resume
+(including odd-byte tails), `Block` storage (`ReadBlockInfo`, `BlockControl`,
+`CommitBlock`, `ReadBlockDirty`, plus `block` slot discovery during `Identify`),
+and `Persist` state words (`PersistCapable`, `persist_layout`, `CaptureData` /
+`RestoreData` / `ResumeData`). `GAMEPAD_ANALOG`, `KEYPAD_STATE`, event-queue
+keyboards, `POINTER_ABSOLUTE`, writable removable snapshots, `Block` ops 48..51,
+and `Persist` ops 56..59 have host unit and Verilator coverage only; sealed DE25
+hardware HIL currently covers the `fes.core-pilot` subset (see
+`docs/support-matrix.md`).
 
 A DE25 firmware-upload package is format 3 without a linker: `load_rom_core`
 and `load_rom_library_core` take `firmware_path`, the ROM source file, in place

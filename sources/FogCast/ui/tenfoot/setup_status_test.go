@@ -152,8 +152,8 @@ func TestFirstRunUpdateStepInstallsKitSoftwareFirst(t *testing.T) {
 	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdSelect, time.Now())
 	snap := waitFor(t, app, "kit software offered", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-update" && roomTextHas(s, "LET'S UPDATE YOUR KIT") &&
-			s.Room.Destination.LauncherAction == "setup_update" && s.Room.Destination.Label == "Update kit software"
+		return s.Room.ID == "example.setup-update" && roomTextHas(s, "LET'S UPDATE YOUR FES") &&
+			s.Room.Destination.LauncherAction == "setup_update" && s.Room.Destination.Label == "Update FES software"
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "update-offered")
@@ -229,6 +229,8 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 				Firmware: []rooms.CatalogFirmwareItem{{ID: "emutos-192us", Name: "EmuTOS 1.4", Licence: "GPL-2.0-or-later"}}},
 			{SourceID: "official", CoreID: "fes.pcxt-dos", System: "pc-xt", FamilyID: "pc-xt", Label: "PC/XT", Status: "ready", Size: 2 << 20,
 				Firmware: []rooms.CatalogFirmwareItem{{ID: "freedos-xt-360", Kind: "disk", Name: "FreeDOS disk", Licence: "GPL-2.0-only"}}},
+			{SourceID: "official", CoreID: "fes.pc386", System: "pc386", FamilyID: "pc386", Label: "PC 386", Status: "ready", Size: 4 << 20,
+				Firmware: []rooms.CatalogFirmwareItem{{ID: "timgm6mb", Kind: "soundfont", Name: "TimGM6mb GM SoundFont", Licence: "GPL-2.0-only"}}},
 			{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "KERNAL, BASIC and character ROMs"},
 			{SourceID: "official", CoreID: "fes.zx81", System: "zx81", FamilyID: "zx81", Label: "ZX81", Status: "ready", Size: 1 << 20,
 				Firmware: []rooms.CatalogFirmwareItem{{ID: "fes-open-zx81", Name: "FES Open ROM", Licence: "GPL-2.0-or-later"}}},
@@ -246,14 +248,14 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 		t.Fatal("Pick your systems did not open")
 	}
 	snap := waitFor(t, app, "Systems listed", func(s Snapshot) bool {
-		return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Install 5")
+		return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Free TimGM6mb GM SoundFont included") && roomTextHas(s, "Install 6")
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "setup-systems")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "Installing", func(s Snapshot) bool { return roomTextHas(s, "Carry on") })
 	svc.mu.Lock()
-	if len(svc.installed) != 5 || slices.Contains(svc.installed, "core:official:fes.c64") || slices.Contains(svc.installed, "core:official:fes.pentagon") {
+	if len(svc.installed) != 6 || slices.Contains(svc.installed, "core:official:fes.c64") || slices.Contains(svc.installed, "core:official:fes.pentagon") {
 		t.Errorf("installed %v", svc.installed)
 	}
 	for i := range svc.snap.Jobs {

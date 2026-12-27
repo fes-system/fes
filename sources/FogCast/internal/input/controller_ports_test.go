@@ -145,7 +145,41 @@ func TestControllerPortsIndependentMasksOverlapAndRelease(t *testing.T) {
 	}
 }
 
-// A MiSTer port's pads have X, Y, L and R; other ports cores refuse them.
+func TestControllerPortsDreamcastFaceButtons(t *testing.T) {
+	var writes []portWrite
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
+		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
+		return nil
+	}}
+	if err := sink.bind(&ControllerBinding{PackageID: "dreamcast", Generation: 3, XY: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []remoteinput.Code{remoteinput.ButtonC, remoteinput.ButtonL, remoteinput.ButtonR} {
+		if err := sink.Apply(protocol.InputFrame{Device: 1, Kind: 1, Action: 1, Code: uint16(code)}); err == nil || len(writes) != 0 {
+			t.Fatalf("unexpected Dreamcast control %d: %v %+v", code, err, writes)
+		}
+	}
+	for i, step := range []struct {
+		code   remoteinput.Code
+		action uint8
+		want   uint16
+	}{
+		{remoteinput.ButtonA, 1, 0x010},
+		{remoteinput.ButtonX, 1, 0x110},
+		{remoteinput.ButtonY, 1, 0x310},
+		{remoteinput.ButtonX, 0, 0x210},
+		{remoteinput.ButtonY, 0, 0x010},
+		{remoteinput.ButtonA, 0, 0},
+	} {
+		if err := sink.Apply(protocol.InputFrame{Device: 1, Kind: 1, Action: step.action, Code: uint16(step.code)}); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		if len(writes) != i+1 || writes[i] != (portWrite{"dreamcast", 3, 0, step.want, 0}) {
+			t.Fatalf("step %d: writes %+v", i, writes)
+		}
+	}
+}
+
 func TestControllerPortsTwelveButtonPads(t *testing.T) {
 	var writes []portWrite
 	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
@@ -159,7 +193,7 @@ func TestControllerPortsTwelveButtonPads(t *testing.T) {
 	if err := press(0, remoteinput.ButtonX); err == nil || len(writes) != 0 {
 		t.Fatalf("an eight-button pad took X: %v %+v", err, writes)
 	}
-	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, Shoulders: true})
+	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, XY: true, Shoulders: true})
 	for _, code := range []remoteinput.Code{remoteinput.ButtonA, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
 		if err := press(1, code); err != nil {
 			t.Fatal(err)
@@ -170,6 +204,74 @@ func TestControllerPortsTwelveButtonPads(t *testing.T) {
 	}
 	if err := press(0, remoteinput.ButtonC); err == nil {
 		t.Fatal("a twelve-button pad took C")
+	}
+}
+
+func TestControllerPortsPadWithSticks(t *testing.T) {
+	type stickWrite struct {
+		port    uint8
+		buttons uint16
+		axes    [4]int16
+	}
+	var writes []portWrite
+	var sticks []stickWrite
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
+		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
+		return nil
+	}, analog: func(_ context.Context, _ string, _ uint64, port uint8, buttons uint16, axes [4]int16) error {
+		sticks = append(sticks, stickWrite{port, buttons, axes})
+		return nil
+	}}
+	press := func(code remoteinput.Code) error {
+		return sink.Apply(protocol.InputFrame{Device: 1, Kind: 1, Action: 1, Code: uint16(code)})
+	}
+	axis := func(code remoteinput.Code, value int32) error {
+		return sink.Apply(protocol.InputFrame{Device: 1, Kind: 2, Action: 2, Code: uint16(code), Value: value})
+	}
+	// A core without the interface: the left stick is its D-pad, and it has
+	// no second stick and no triggers.
+	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 1, Shoulders: true})
+	if err := axis(remoteinput.AxisLeftX, 20000); err != nil {
+		t.Fatal(err)
+	}
+	if len(sticks) != 0 || writes[len(writes)-1] != (portWrite{"twelve", 1, 0, 1 << 3, 0}) {
+		t.Fatalf("writes %+v sticks %+v", writes, sticks)
+	}
+	if err := axis(remoteinput.AxisRightX, 20000); err == nil {
+		t.Fatal("a pad without sticks took the right stick")
+	}
+	if err := press(remoteinput.ButtonL2); err == nil {
+		t.Fatal("a pad without sticks took L2")
+	}
+	if err := sink.ReleaseAll(); err != nil {
+		t.Fatal(err)
+	}
+	// With it every snapshot carries the sticks, and the left one presses nothing.
+	if err := sink.bind(&ControllerBinding{PackageID: "sticks", Generation: 2, Shoulders: true, Analog: true}); err != nil {
+		t.Fatal(err)
+	}
+	writes = nil
+	for _, step := range []func() error{
+		func() error { return axis(remoteinput.AxisLeftX, 20000) },
+		func() error { return axis(remoteinput.AxisLeftY, -32768) },
+		func() error { return axis(remoteinput.AxisRightY, 123) },
+		func() error { return press(remoteinput.ButtonA) },
+		func() error { return press(remoteinput.ButtonL2) },
+		func() error { return press(remoteinput.ButtonR3) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last := sticks[len(sticks)-1]; len(writes) != 0 || last != (stickWrite{0, 1<<4 | 1<<12 | 1<<15, [4]int16{20000, -32767, 0, 123}}) {
+		t.Fatalf("writes %+v last sticks %+v", writes, last)
+	}
+	// Release lets go with a plain snapshot, which also rests the sticks.
+	if err := sink.ReleaseAll(); err != nil {
+		t.Fatal(err)
+	}
+	if len(writes) == 0 || writes[len(writes)-1] != (portWrite{"sticks", 2, 0, 0, 0}) {
+		t.Fatalf("release writes %+v", writes)
 	}
 }
 

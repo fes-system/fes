@@ -105,17 +105,33 @@ cores (up to 2 GiB, 4,194,304 512-byte sectors, with BIOS CHS translation modes
 in `DiskCommit` word 7 bits 1:0). It supplies matching Verilog, C++ and Go
 constants; a DE25 486 package declares it as a required manifest interface
 alongside `fes.media.ata-disk` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+The optional `fes.fabric.de25-ata-paged-large` 1.0 beside it raises the limit
+to 128 GiB less one sector, and 65,535 cylinders
+([computer I/O](docs/computer-io.md#images-past-2-gib-fesfabricde25-ata-paged-large-10)).
 
 [`fes.fabric.pc386-atapi-cd`](packages/fabric/fes_fabric_pc386_atapi_cd.yaml)
 defines the shared-window control page and data ring layout for pc386 ATAPI
 CD-ROM transport (`0x02000000`–`0x024FFFFF`). It supplies matching Verilog and
 C++ constants shared between the RTL transport and the runtime MMC-1 library.
 
+[`fes.fabric.de25-save-memory`](packages/fabric/fes_fabric_de25_save_memory.yaml)
+defines how a core's [save memory](docs/computer-io.md#save-memory) passes
+through the shared window (`0x03000000`–`0x0303FFFF`). It supplies matching
+Verilog, C++ and Go constants; a package declares it as a required manifest
+interface alongside `fes.media.atapi-cd` 1.0.
+
 [`fes.fabric.pc386-mpu401`](packages/fabric/fes_fabric_pc386_mpu401.yaml)
 defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
 (UART mode, `330h`–`331h`, IRQ 2/9) TX/RX byte rings and 48 kHz stereo PCM audio
 return (`0x02500000`–`0x0257FFFF`). It supplies matching Verilog, C++ and Go
 constants shared between the RTL bridge and the runtime transport.
+
+[`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
+defines the HPS LWH2F cursor bridge (`0x10440`), `M3L1` control/input/EEPROM
+registers, Bank B Backup RAM layout, and `FESM3R1` stream constants for Sega
+Model 3 Step 1.0 DE25-Nano cores. It supplies matching C++ and Go constants; a
+package declares it as a required manifest interface alongside
+`fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window` 1.0.
 
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains

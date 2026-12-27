@@ -348,6 +348,26 @@ func main() {
 			programWritableVol = writableVol
 			var ext4Err error
 			ext4Vol, ext4Err = ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
+			if fesData3Writable && errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
+				createdVol, createPlan, createErr := ext4.CreatePartitionByLabel(programBlockMetrics, "FESDATA3")
+				if createErr == nil {
+					refreshCtx, refreshDone := context.WithTimeout(context.Background(), 30*time.Second)
+					refreshErr := writableVol.RefreshMBR(refreshCtx)
+					refreshDone()
+					if refreshErr != nil {
+						fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", refreshErr)
+						ext4Vol = nil
+						ext4Err = refreshErr
+					} else {
+						ext4Vol = createdVol
+						ext4Err = nil
+						info := createdVol.Info()
+						fmt.Printf("FES_NATIVE_FESDATA3_PROVISIONED action=%s blocks=%d block_size=%d\n", createPlan.Action, info.BlockCount, info.BlockSize)
+					}
+				} else if !errors.Is(createErr, ext4.ErrNothingToExpand) {
+					fmt.Printf("FES_NATIVE_FESDATA3_PROVISION_WARN err=%v\n", createErr)
+				}
+			}
 			if ext4Err == nil {
 				var attachErr error
 				if fesData3Writable {

@@ -321,7 +321,9 @@ no expansion, slot card or part; an ST launch may carry its library disk. A
 machine that declares `fes.media.ata-disk` (an Amiga) or `fes.media.atapi-cd` (a
 CD32) instead has its hard disk, floppies and CD staged by digest and bound to the
 game, as an AT does, and the agent sends them as `ata_disk`, `floppies` and
-`cd_image` in the same request. The
+`cd_image` in the same request. For a core with a save memory
+(`fes.fabric.de25-save-memory`) the agent adds the media-data root to
+`cd_image`, where the runtime keeps one record per game and disc. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -432,9 +434,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
-    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
-    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
+    `Sync`, and `Screenshot` (`Storage` runs `df` and `storage status`, plus
+    confirmation-gated `Expand` (`storage expand`) and `Cleanup`
+    (`storage cleanup`) when writable), plus FAT32/ext4 checks,
+    confirmation-gated FAT32 repair (`fsck -y fat`), and confirmation-gated
+    offline boot repair (`fsck schedule fat --reboot`) with `Status`, `Log`,
+    and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -460,6 +465,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
   `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
   safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
+  SMB2/SMB3 NAS shares mount at `/smb0` (`SMB0:` desktop icon and
+  `Windows -> Files: SMB0:`, redirecting to `Prefs -> SMB/NAS` when unmounted)
+  via the `smb` shell command and optional `FES/SMB.JSON` persistence, with
+  `Copy` from `/usb0/` or `/smb0/` supporting both single files (pre-filling
+  scanned `/fesdata3/games/<system>/` paths) and recursive folder copies (`cp -r`
+  / `shell.CopyTree`, pre-filling `/fesdata3/games/<folder>`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -553,6 +564,40 @@ save, and it still refuses a cartridge whose P and sprites do not fit the shell'
 SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
+
+Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
+`model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
+`model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
+encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
+mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
+region descriptors with optional mirror offsets). At scan time `scanner.go`
+recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
+table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
+(with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
+`fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
+`hostclient/session_client.go` with a 5-minute launch timeout) requires a
+DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.0`
+(`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
+store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
+`X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
+verifies the staged file digest (`internal/misterruntime/model3.go`,
+`runtime_core_load.go`) and dispatches protocol-2 `load_model3_core` to
+`mister-runtime`. `ProductionHardware::PrepareModel3` forwards to
+`NativeHardware::PrepareModel3`, which opens the `FESM3R1\0` image and
+validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game_id>/`.
+After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
+captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
+persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
+calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
+live `EncodeModel3Input` updates for VF3 and Bass controls, and executes
+`StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM write)
+on stop or replacement. Current hardware status: DE25-Nano kit HIL verified
+native FogCast launch, `source=raw` video progression, live 48 kHz stereo PCM2
+audio, live controller input, and EEPROM/Backup-RAM persistence for `vf3` and
+`bassdx` on `de25-j8g` (`TRWU8J8G`); the other Step 1.0 sets have host unit
+coverage only.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
@@ -1874,7 +1919,8 @@ reject a concurrent Stop or Launch with `BUSY`.
 The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
 65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
 DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+`fes.fabric.de25-ata-paged` 1.0, or up to 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0 beside it (served on demand over an 8 KiB shared window
 region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
 `DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
@@ -2162,7 +2208,10 @@ running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine; while a disk set runs,
 Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`. LB/RB step the model. Y opens the view's menu: About (the
+`hardware.setup`, also when its installed core is one the kit cannot start
+from the package alone but the host can (`families.host_starts`, the rule
+Home's readiness uses), or one that waits for the user's firmware file, which
+setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
@@ -2193,7 +2242,7 @@ Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
 expansion fitting is a separate operation.
 The `hard-disk` role uses the existing ATA import and purpose-specific storage
-read APIs for 1–128 MiB sector-aligned images, including launcher files and
+read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the
 disk; ordinary media retain their 32 MiB limit and existing timeout.
 **Expansion sockets** reads the package's declared physical topology and saved
@@ -2464,7 +2513,7 @@ display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
 
-Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from another root room opens Home, and Home stays open. No room opens the Library. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
+Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, with extra thread clock checks for long-running built-in callbacks. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; wall deadlines start with it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Linux uses pinned thread CPU for recurring callbacks from embedded packs. The VM checks every 256 instructions once enough wall time has passed to consume the remaining CPU budget, and the engine checks again on return. A wall stall past the hard target is logged even when CPU stayed within budget. Load, installed packs, loose packs and callbacks without CPU measurements retain wall deadlines. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from another root room opens Home, and Home stays open. No room opens the Library. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
 safe-area or layout API. Host attract idle, preferred regions, selected target, library roots, and
 targets use the existing public library settings endpoints. Tenfoot can add,
 edit, and remove targets from the sofa settings overlay. Agent secrets are
@@ -3905,7 +3954,10 @@ product, version and name CRC, and reads it through the matching embedded SDL
 GameControllerDB Linux entry. If the DB does not list the pad, it uses the
 Linux gamepad-API codes plus a generic `BTN_TRIGGER`-range layout. Left stick
 and D-pad share `left-x`/`left-y`, and a held D-pad hat or D-pad axis owns
-that axis until it returns to centre. Logical codes are then remapped with the
+that axis until it returns to centre. The mapper also reads the triggers
+(`l2`, `r2`), the stick clicks (`l3`, `r3`) and the right stick (`right-x`,
+`right-y`); only a core that takes a pad with its sticks gets them, and no
+menu reads them. Logical codes are then remapped with the
 profile `tenfoot.json` saves under the pad's GUID (`ui/inputmap`).
 
 See [kit launcher](kit-launcher.md) and [host connection contract](launcher-host.md)
@@ -4102,7 +4154,9 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. The supervisor keeps at least the
+configuration, package files, media-cache or `library.sqlite3.media` (hard-disk
+images over 2 GiB; a restored catalog reports one that is gone, and importing
+the image again brings it back). The supervisor keeps at least the
 three newest catalog transitions by journal sequence, the pending operation and
 unreleased completion, and bounded rollback/readability records for the current
 and previous selections. A selection maps to `Source`, the bundle that ran
@@ -4491,17 +4545,16 @@ rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
 starts fresh `kit.cores` and `hardware.read` refreshes, publishes Checking, and
 queues every per-family `library.query` read rather than starting any
-inside `on_resume`; `families.update` processes at most one pending response
-batch (64 title rows) per frame and returns, otherwise lazily builds `core_ids`
-for and dispatches at most eight queued family queries per frame, and checks
-scheduled transient retries only when no pending batch or queued query remains.
-Once nothing is pending or queued, an update skips the request walk.
+inside `on_resume`. `families.update` dispatches up to eight queued queries
+per frame and checks scheduled retries once the queue drains.
 `families.generation` changes when the family list or the cores
 `extra_cores` lists change, so Home rebuilds its wall only then and reads
 readiness and counts when it draws. A family without embedded art gets its
 ground colour from a hash of its id when it is first drawn.
-The launcher converts family rows and editions to Lua in batches of at most
-128 items per Step, and Home and setup publish only completed counts.
+Home and setup request `count_only`. The query worker counts matching title
+rows without passing games or editions to Lua or the game cache. At most four
+counts reach Lua per Step. Family queries requesting rows still convert at
+most 128 rows or editions per Step.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A core with no
 library entry yet falls back to its kit row; while the host answers the
@@ -4763,9 +4816,11 @@ controller-to-ZX81-matrix translation. Packages that still declare
 
 A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
 two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
-have twelve buttons, so X, Y, L and R reach it too; on every other ports core
-those four are unsupported controls. `protocol.ControllerPorts` decides this
-from the shell ABI, never from the core ID.
+have twelve buttons, including X, Y, L and R. The DE25 Dreamcast library
+package uses `fes.gamepad.ports` 1.0. With that interface active and the
+descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
+and Y on the Maple pad and sends them in snapshot bits 8 and 9. L and R
+remain exclusive to the MiSTer shell. Other ports cores reject all four.
 
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
@@ -4814,6 +4869,14 @@ it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
 bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
 MiSTer port only; keypad bits are 0–9, `*`, `#`.
+For a MiSTer port whose active interfaces include `fes.gamepad.analog` 1.0 the
+snapshot also carries `axes` (left X, left Y, right X, right Y) and the bits
+L2, R2, L3 and R3 (codes 113 to 116; the right stick is axes 202 and 203), and
+the left stick is no longer folded into the direction bits. For every other
+core the agent refuses those codes, so the host API and Tenfoot do not send
+them: Tenfoot keeps pressing the D-pad from the left stick, and sends a
+machine that takes sticks each stick's whole travel outside a small rest zone
+(`stickTravel`), at most once a pad per input poll.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
@@ -5049,6 +5112,13 @@ resolve to `execution: fpga_native`. `fpga_development` remains the no-ABI
 fallback and the explicit LoadDevelopmentRBF / development-core path. Target
 status may still report `development: true` for the package-load transport;
 the host session and catalog labels follow the ABI policy, not that flag.
+A library launch on the DE25 MiSTer shell (`de25-mister-shell-v1` with
+`fes.mister-shell` 1.x) keeps its game ID and system under the selected
+target, package ID and generation. FileIO replies and later status reads can
+then identify the same title for per-game options and Stop. Removing or replacing
+the package drops that association. Shell sessions keep
+`fpga_development` execution.
+
 After a host restart, an in-progress recognized-ABI package session is
 reconstructed as `fpga_native` from that CorePackage ABI. A raw development
 RBF or unknown ABI still reconstructs as `fpga_development`.
@@ -5432,7 +5502,8 @@ stays volatile, so the agent inspects it without a game ID. A diskless
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
 several minors (unique by id and version). A pc386 library entry binds a raw
-hard-disk image (`hard-disk` role, 1..128 MiB, its own import route) and an
+hard-disk image (`hard-disk` role, its own import route; images over 2 GiB
+are files beside the catalog) and an
 optional CHS override; otherwise the host infers geometry from the image's MBR.
 Operators import the image with `fogcast core-hard-disk-install` or the web
 library panel, both posting to `POST /api/v1/core-media/hard-disk`, which
@@ -5918,7 +5989,8 @@ observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
 floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
 plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
 only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
-2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active (also with
+`fes.fabric.de25-ata-paged-large` 1.0, whose core still reports 2 GiB). On DE25 the runtime
 keeps the plane shown while an HPS-window machine such as pc386 runs and
 answers a close (`visible: false`) with `busy`. A pc386 session can return
 input to the machine through the shown surround; with the surround off,
@@ -6328,8 +6400,8 @@ reads cannot address arbitrary host paths: USB reads use `os.Root`, reject
 escaping paths and nonregular files, and ordinary reads are limited to 32 MiB.
 Expansion archive reads use their declared archive bound. SMB reads stay
 relative to the selected share. Hard-disk pickers request the
-explicit `purpose=hard-disk` file route: it admits only 1–128 MiB raw images
-in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
+explicit `purpose=hard-disk` file route: it admits only raw images of
+1 MiB to under 128 GiB in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
 purpose cannot be combined with the caller-selected expansion-archive limit;
 ordinary reads keep their 32 MiB bound. Directory and connection work runs outside the
 tenfoot app lock. Existing game/session/package admission and captured
@@ -6466,9 +6538,9 @@ active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
 blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
 any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
-(`coreinfo.Store.FirmwareFile`), dropped on a kit whose inventory lists the
-core's installed package as needing no firmware (the DE25 ZX81 carries its ROM
-in the bitstream). Whether a model's firmware is built in comes
+(`coreinfo.Store.FirmwareFile`), dropped on a kit whose inventory, read when
+the card opens, lists the core's installed package as needing no firmware (the
+DE25 ZX81 carries its ROM in the bitstream). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
 `fits_installed` when an installed package of its core names its ROM id at its
 exact size (the match a launch makes), and the card and Settings › Firmware
@@ -6902,13 +6974,18 @@ tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, d
        32-voice cap, ch 10 drum bank 128, GM/GS/XG SysEx resets)
 ```
 
-No SoundFont binary is bundled in the repository or OS image. When `[midi]`
-`soundfont` is empty, `mister-runtime` auto-discovers
+No SoundFont binary is committed to the repository or OS rootfs image. When
+`[midi]` `soundfont` is empty and MIDI is enabled, FogCast stages the
+bundled/catalog free `TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main,
+`kind = "soundfont"` under ADR 0014) for `fes.pc386` before launch (a catalog
+SoundFont overrides a bundled copy). If the host has no bundled/catalog
+SoundFont, `mister-runtime` falls back to auto-discovering
 `/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
 `*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,
 it logs the error and falls back silently to a no-audio sink. An explicitly
-configured `soundfont_path` fails closed during `PreparePc386Midi` admission
-before quiescing or reprogramming any running core. Hardware validation status:
+configured `[midi].soundfont` overrides bundled/catalog objects and fails closed
+during `PreparePc386Midi` admission before quiescing or reprogramming any
+running core. Hardware validation status:
 unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).

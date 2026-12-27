@@ -7,6 +7,10 @@ SD card, updating Linux or FesOS, promoting a HIL baseline, and rolling
 back. Commands, paths and environment variables below were checked against
 the current tree.
 
+Nothing here is needed to run a core. A new or changed core is loaded over the
+network on a kit that is already running:
+[Run a core on a kit](../run-a-core.md).
+
 Kits of the same type are equivalent. DE10-Nano kits A and B are
 interchangeable. DE25-Nano kits are discovered from
 `~/kit-status/de25-<SERIAL>-STATUS.md` (J8G `TRWU8J8G` / `de25-j8g`, CBL
@@ -98,6 +102,16 @@ for that kit.
 | omitted, `yes`, or `hdmi` | Physical HDMI capture. Goes to the capture kit and waits for it. |
 | `network` | Network frame capture. Any free DE25 kit; prefers a kit without HDMI capture. Exports `DE25_VIDEO_MODE=network`. |
 | `no` | Non-video. Prefers a free kit without HDMI capture. |
+
+Add `--needs-serial` for bare-metal FesOS or UART jobs that require a local
+USB-serial console (`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0`).
+The pool checks device presence dynamically (override with
+`DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`) and
+never dispatches `--needs-serial` jobs to joined kits or to kits whose USB
+cable is connected to another host. Automated `hilq` adoption of the
+`de25-fesos` lane also requires staging durable `projects/{computer-project,menu-project}`
+and `inputs/ZX81.ROM` under `/home/deano/hil-assets/fesos-inputs` (or setting
+`FESOS_INPUTS_DIR`).
 
 Capture defaults to J8G (`TRWU8J8G`). CBL (`TRWU8CBL`) is automated-only
 for HDMI: its HDMI capture is unusable (USB fault since 2026-12-15), so

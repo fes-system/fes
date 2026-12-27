@@ -53,7 +53,7 @@ func TestCoreSelectionConflictHasRefreshablePublicError(t *testing.T) {
 
 func TestKitLeaseBusyKeepsPublicCode(t *testing.T) {
 	result := publicAPIError(protocol.CodeKitLeaseBusy)
-	if result.Code != protocol.CodeKitLeaseBusy || result.Message != "Another session owns the kit; release it from that session before retrying." {
+	if result.Code != protocol.CodeKitLeaseBusy || result.Message != "Another session is using this FES; release it from that session before retrying." {
 		t.Fatalf("%+v", result)
 	}
 }
@@ -212,7 +212,7 @@ func TestCoreRemoveAdmissionErrorsUseTrustedActionableCopy(t *testing.T) {
 		want   string
 	}{
 		{"busy", http.StatusConflict, protocol.CodeBusy, "Stop the session or finish recovery"},
-		{"unavailable", http.StatusServiceUnavailable, protocol.CodeMiSTerUnavailable, "Connect the kits and retry"},
+		{"unavailable", http.StatusServiceUnavailable, protocol.CodeMiSTerUnavailable, "Connect them and retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

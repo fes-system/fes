@@ -142,6 +142,19 @@ local on_change = function() end
 
 M.waiting = function() return false end
 
+-- host_starts is true for an installed core this kit cannot start from its
+-- package alone but the host starts from a library entry, which the system
+-- view sets up. firmware is the host's built_in_firmware table. The caller
+-- checks that the host answered.
+function M.host_starts(kit_row, firmware)
+  if kit_row.launchable then return false end
+  -- Firmware the host fills by default (bundled or from the catalog).
+  if kit_row.needs == "firmware" then return firmware[kit_row.core_id] == true end
+  -- A computer's media the kit cannot deliver on its own (a tape it writes,
+  -- a blob).
+  return kit_row.abi == "fes.computer" and kit_row.block == "Needs host media delivery"
+end
+
 -- State of one model: "ready", "firmware", "missing" (not on this kit) or
 -- "blocked", with the reason for "blocked".
 local function model_state(core_id)
@@ -153,17 +166,12 @@ local function model_state(core_id)
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
     if kit_row.launchable then return "ready" end
-    -- Firmware the host fills by default (bundled or from the catalog)
-    -- makes a core ready before any library entry exists for it.
-    if kit_row.needs == "firmware" then return built_in[core_id] and "ready" or "firmware" end
+    if host_answered and M.host_starts(kit_row, built_in) then return "ready" end
+    if kit_row.needs == "firmware" then return "firmware" end
     if kit_row.needs == "unavailable" then return "missing" end
-    -- A computer's media the kit cannot deliver on its own (a tape it
-    -- writes, a blob) the host delivers: with the host answering, the
-    -- machine starts from a library entry, which the system view sets up.
-    if host_answered and kit_row.abi == "fes.computer" and kit_row.block == "Needs host media delivery" then return "ready" end
     return "blocked", kit_row.block ~= "" and kit_row.block or nil
   end
-  if kit_error then return "blocked", "Can't check this kit" end
+  if kit_error then return "blocked", "Can't check this FES" end
   return "missing"
 end
 
@@ -211,11 +219,6 @@ function M.state(f)
 end
 
 local LIBRARY_LIMIT = 2000
--- A query may return 2,000 rows. Process a bounded number of rows or
--- editions per frame so one answer cannot exhaust the room callback budget.
--- A 256-row reduction exceeds 12ms of CPU on the Cortex-A9. Keep each
--- update below that soft budget without changing the callback deadline.
-local FAMILY_BATCH = 64
 -- Family reads are sent at most SEND_BATCH per callback: a kit with a
 -- hundred families would otherwise send them all from one load.
 local SEND_BATCH = 8
@@ -257,11 +260,11 @@ end
 local STATE_WORDS = {
   ready = "Ready",
   firmware = "Needs firmware",
-  missing = "Not on this kit",
+  missing = "Not on this FES",
   checking = "Checking…",
 }
 
--- One line per state, naming its models ("Not on this kit: ZX80, TS1000"),
+-- One line per state, naming its models ("Not on this FES: ZX80, TS1000"),
 -- so Details fits the hero.
 function M.details(f)
   local lines, order, models = {}, {}, {}
@@ -292,8 +295,8 @@ local function blocked_copy(reason)
   if reason == "Needs a video part" then
     return "Display setup incomplete", "Check the video setup in Details."
   end
-  if reason == "Can't check this kit" then
-    return "Can't check this kit", "Wait for the kit to answer, or check Settings."
+  if reason == "Can't check this FES" then
+    return "Can't check this FES", "Wait for it to answer, or check Settings."
   end
   if reason == "Too many systems to check" then
     return "Too many systems to check", "The library returned too many entries to check here."
@@ -310,7 +313,7 @@ function M.tile(f)
   if state == "checking" then return "Checking", "Checking…" end
   if state == "ready" then return "Ready", M.games(f) or "" end
   if state == "firmware" then return "Unavailable", "Add your ROM files" end
-  if state == "missing" then return "Unavailable", "Not on this kit" end
+  if state == "missing" then return "Unavailable", "Not on this FES" end
   local line = blocked_copy(reason)
   return "Unavailable", line
 end
@@ -321,7 +324,7 @@ function M.publish(f)
   local availability, headline, explain, needs = "unavailable", "", "", ""
   if state == "checking" then
     availability = "checking"
-    headline = "Checking what's on this kit…"
+    headline = "Checking what's on this FES…"
   elseif state == "ready" then
     availability = "ready"
     headline = M.games(f) or "Ready to open"
@@ -335,8 +338,8 @@ function M.publish(f)
     explain = "Open it to see which ROM files to add and where they go."
     needs = "firmware"
   elseif state == "missing" then
-    headline = "Not installed on this kit"
-    explain = "This kit's software doesn't include it."
+    headline = "Not installed on this FES"
+    explain = "The FES software here doesn't include it."
   else
     headline, explain = blocked_copy(reason)
   end
@@ -556,9 +559,6 @@ local function publish_library(gen)
       counts[req.family.id] = req.count
       more[req.family.id] = req.more
     end
-    -- The published summaries are small; release the converted page so a
-    -- settled Home does not retain thousands of Lua rows.
-    req.data = nil
   end
   overfull = oversized
   if failed and not retry_enabled then
@@ -585,20 +585,12 @@ local function query_family(req, gen)
     for _, v in ipairs(req.family.variants) do ids[#ids + 1] = v.id end
     req.ids = ids
   end
-  req.cancel = library.query({ platform = "fpga", core_ids = req.ids, limit = LIBRARY_LIMIT, home_family = true }, function(games, err, transient, more)
+  req.cancel = library.query({ platform = "fpga", core_ids = req.ids, limit = LIBRARY_LIMIT, home_family = true, count_only = true }, function(count, err, transient, more)
     if gen ~= library_generation then return end
     req.cancel = nil
     req.err = err
     req.overfull = err and more or nil
-    if err then
-      req.answered = true
-    else
-      req.answered = false
-      req.data, req.index = games or {}, 1
-      req.pending, req.count = req.data, 0
-      work_left = true
-      req.more = more or nil
-    end
+    req.answered, req.count, req.more = true, count, more or nil
     plan_retry(req, err, transient)
     publish_library(gen)
   end)
@@ -635,26 +627,6 @@ local function scan_family(family, gen)
   query_cartridges(req, gen)
 end
 
--- Count one family's titles across updates. Machine admission comes from
--- hardware.computers, so neither machine rows nor their editions establish
--- readiness here. Reload discards any unfinished answer.
-local function process_family(req)
-  for work = 1, FAMILY_BATCH do
-    local g = req.pending[req.index]
-    if not g then
-      req.pending = nil
-      req.answered = true
-      publish_library(library_generation)
-      return
-    end
-    local family = systems.family_by_core[g.core_id or ""]
-    if g.core_entry_kind == "title" and family and family.id == req.family.id then
-      req.count = req.count + 1
-    end
-    req.index = req.index + 1
-  end
-end
-
 local function start_reload(stagger)
   for _, req in ipairs(requests) do
     if req.cancel then req.cancel() end
@@ -689,12 +661,6 @@ end
 -- a closed or suspended room. A reload discards the previous schedule.
 function M.update()
   if work_left then
-    for _, req in ipairs(requests) do
-      if req.pending then
-        process_family(req)
-        return
-      end
-    end
     local sent = 0
     for _, req in ipairs(requests) do
       if req.queued then

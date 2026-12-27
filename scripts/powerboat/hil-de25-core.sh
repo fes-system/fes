@@ -623,11 +623,12 @@ fi
 PRIVATE_API=$SWAP_HOME/bin/fogcast-api; PRIVATE_FOGCAST=$SWAP_HOME/bin/fogcast
 AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
 [[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid $SERIAL API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
-# The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk.
-# Stage the exact-head XT firmware with the disk. Other cores retain their own smoke fixtures.
+# The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk,
+# and pc386 defaults to the bundled free TimGM6mb General MIDI SoundFont.
+# Stage the exact-head XT firmware, FreeDOS disk, and SoundFont.
 BUNDLED=$SWAP_HOME/firmware
-if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
-  fail "could not stage the FES XT firmware and FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
+if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios", "timgm6mb")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
+  fail "could not stage bundled firmware, FreeDOS disk, and SoundFont"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
 HIL_GAMES="$HIL_GAMES" FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
 from pathlib import Path

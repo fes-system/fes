@@ -192,7 +192,7 @@ func (a *App) settingsOSImageValueLocked() string {
 	case "trial":
 		return current + "  ·  Checking the new image"
 	case "software-first":
-		return current + "  ·  " + view.Version + " needs newer kit software first"
+		return current + "  ·  " + view.Version + " needs newer FES software first"
 	case "failed":
 		return current + "  ·  " + view.Version + " did not start  ·  Select to retry"
 	default:

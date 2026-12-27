@@ -208,6 +208,40 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertIn('BIN/KERNL86N.SYS', lock['packages']['kernel']['files'])
         self.assertIn('BIN/COMMAND.COM', lock['packages']['freecom']['files'])
 
+    def test_soundfont_object_uses_licence_path_and_archive_source(self):
+        sf_bytes = b'RIFF\x10\x00\x00\x00sfbk' + b'\x00' * 12
+        sf_tar = tar_gz({'sf/Test.sf2': sf_bytes})
+        archives = dict(self.archives, sf={'url': 'https://example.invalid/sf.orig.tar.gz', 'sha256': sha(sf_tar)})
+        self.blobs[archives['sf']['url']] = sf_tar
+        (self.root / 'tree').mkdir(exist_ok=True)
+        (self.root / 'tree/GPL-2.0.txt').write_bytes(b'GPL-2.0 text')
+        sf = dict(kind='soundfont', id='test-sf', name='Test SoundFont', version='1', core_id='fes.pc386',
+                  file='Test.sf2', archive='sf', members=('sf/Test.sf2',), size=len(sf_bytes),
+                  sha256=sha(sf_bytes), licence='GPL-2.0-only', licence_name='GNU General Public License v2',
+                  licence_path='GPL-2.0.txt', notice='Free.')
+        out = self.root / 'sf-objects'
+        staged = fw.stage(out, self.root / 'cache', (sf,), archives, self.fetcher, self.root / 'tree')
+        manifest = staged[0]
+        self.assertEqual(manifest['kind'], 'soundfont')
+        self.assertNotIn('rom_id', manifest)
+        self.assertEqual(manifest['licence_file'], 'LICENSE.txt')
+        self.assertEqual(manifest['origins'], [archives['sf']])
+        self.assertEqual(manifest['sources'], manifest['origins'])
+        self.assertEqual((out / 'test-sf/Test.sf2').read_bytes(), sf_bytes)
+        self.assertEqual((out / 'test-sf/LICENSE.txt').read_bytes(), b'GPL-2.0 text')
+
+    def test_timgm6mb_soundfont_is_pinned(self):
+        soundfonts = [e for e in fw.FIRMWARE if e['kind'] == 'soundfont']
+        self.assertEqual([e['id'] for e in soundfonts], ['timgm6mb'])
+        sf = soundfonts[0]
+        self.assertEqual(sf['core_id'], 'fes.pc386')
+        self.assertEqual(sf['file'], 'TimGM6mb.sf2')
+        self.assertEqual(sf['licence'], 'GPL-2.0-only')
+        self.assertEqual(sf['size'], 5969788)
+        self.assertEqual(sf['sha256'], 'c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854')
+        self.assertIn(sf['archive'], fw.ARCHIVES)
+        self.assertTrue((ROOT / sf['licence_path']).is_file())
+
     def test_emutos_pins_match_the_simulation_fetch_script(self):
         sim = load(ROOT / 'sources/misteross/scripts/fetch_atari_st_emutos.py', 'fetch_atari_st_emutos')
         emutos = next(e for e in fw.FIRMWARE if e['core_id'] == 'fes.atari-st')
@@ -253,7 +287,7 @@ class CatalogOpenROMTests(unittest.TestCase):
     def stage(self, out='out'):
         with patch.object(fw, 'assemble_open_rom', self.assemble):
             return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] != 'pcxt'))
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
@@ -283,6 +317,48 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.assertEqual(json.loads((directory / 'manifest.json').read_text()), zx81)
         self.assertEqual(zx81['licence_file'], 'LICENSE.txt')
 
+    def test_real_c64_image_stages_from_its_declared_sources_only(self):
+        entry = fw.C64_FIRMWARE
+        self.assertIn(entry, fw.CATALOG_FIRMWARE)
+        self.assertNotIn(entry, fw.FIRMWARE)
+        files = fw.open_rom_files(entry, ROOT)
+        for name in files:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / name).read_bytes())
+        git = ['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+        fw.subprocess.run(git + ['add', '.'], check=True)
+        fw.subprocess.run(git + ['commit', '-q', '-m', 'C64'], check=True)
+        commit = fw.subprocess.run(git + ['rev-parse', 'HEAD'], check=True,
+                                   capture_output=True, text=True).stdout.strip()
+
+        target = Path(self.tmp.name) / 'catalog'
+        staged, = fw.stage_catalog(target, self.root, commit, (entry,))
+        obj = target / 'fes-open-c64'
+        self.assertEqual(json.loads((obj / 'manifest.json').read_text()), staged)
+        self.assertEqual((staged['core_id'], staged['rom_id'], staged['size']),
+                         ('fes.c64', 'c64-firmware', 36864))
+        self.assertEqual(staged['licence'], 'GPL-3.0-or-later AND MIT')
+        licence = (obj / 'LICENSE.txt').read_bytes()
+        for path in ('LICENSE', fw.C64_ROOT + '/LICENSE.microsoft', fw.C64_ROOT + '/LICENSE.fes'):
+            self.assertIn((self.root / path).read_bytes(), licence)
+        self.assertLessEqual(len(licence), 65536)
+        image = (obj / 'c64-firmware.bin').read_bytes()
+        self.assertEqual(len(image), 36864)
+        self.assertEqual(sha(image), staged['sha256'])
+        self.assertEqual(image, fw.assemble_open_rom('c64', ROOT))
+        self.assertEqual(staged['sources'], [
+            {'url': f'{fw.GITHUB_RAW}/{commit}/{f}', 'sha256': sha((ROOT / f).read_bytes())}
+            for f in files])
+        self.assertEqual(staged['origins'], staged['sources'][:1])
+        (self.root / fw.C64_ROOT / 'drive.asm').write_text('drift')
+        with self.assertRaisesRegex(ValueError, 'drive.asm differs from'):
+            fw.stage_catalog(target.parent / 'other', self.root, commit, (entry,))
+
+    def test_rejects_an_unknown_rom_model(self):
+        with self.assertRaisesRegex(ValueError, 'unknown open ROM'):
+            fw.assemble_open_rom('bad-model', ROOT)
+
     def test_refuses_a_tree_that_differs_from_the_commit(self):
         (self.root / 'sources/misteross/scripts/z80asm.py').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'differs from'):
@@ -297,7 +373,7 @@ class CatalogOpenROMTests(unittest.TestCase):
         with patch.object(fw, 'assemble_open_rom', lambda model, root: b'short'), \
                 self.assertRaisesRegex(ValueError, 'built 5 bytes'):
             fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] != 'pcxt'))
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
 
 
 if __name__ == '__main__':

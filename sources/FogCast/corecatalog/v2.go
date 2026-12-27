@@ -377,14 +377,15 @@ type OSImageV2 struct {
 }
 
 // Firmware entry kinds: a core's named ROM, or a disk for a core (the
-// PC/XT's FreeDOS boot disk).
+// PC/XT's FreeDOS boot disk, or a core's General MIDI SoundFont).
 const (
-	FirmwareKindROM  = "firmware"
-	FirmwareKindDisk = "disk"
+	FirmwareKindROM       = "firmware"
+	FirmwareKindDisk      = "disk"
+	FirmwareKindSoundFont = "soundfont"
 )
 
-// MaxFirmwareArchive bounds a firmware entry's archive.
-const MaxFirmwareArchive = 4 << 20
+// MaxFirmwareArchive bounds a firmware entry's archive (including a SoundFont bank).
+const MaxFirmwareArchive = 17 << 20
 
 // FirmwareV2 is one firmware image or disk FES may ship for a core, as the
 // same object a kit software bundle carries beside FES: the archive is a
@@ -905,6 +906,10 @@ func validateFirmwareV2(fw FirmwareV2) error {
 	case FirmwareKindDisk:
 		if fw.ROMID != "" {
 			return errors.New("a disk names no rom_id")
+		}
+	case FirmwareKindSoundFont:
+		if fw.ROMID != "" {
+			return errors.New("a soundfont names no rom_id")
 		}
 	default:
 		return errors.New("invalid kind")

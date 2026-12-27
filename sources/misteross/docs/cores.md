@@ -242,6 +242,15 @@ pins and a program under wait states, interrupts and DMA. It takes about a
 minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
 how to connect it and what each test covers. Atari ST uses it.
 
+## Shared 68EC020 and 68EC030
+
+`make sim-fes-m68020` tests the 68EC020 and 68EC030 in `cores/fes-common/rtl/m68020`: random
+instructions against QEMU's 68020, directed programs and Motorola's clock counts.
+It takes one to two minutes. The [CPU README](../cores/fes-common/rtl/m68020/README.md)
+explains how to connect them and how they differ from the real parts. The Amiga 1200
+and CD32 in [fes-amiga](https://github.com/fes-system/fes-amiga) use the 68EC020.
+The 68EC030 is not finished and no core uses it yet.
+
 ## Original Z80
 
 `make sim-fes-z80` validates original NMOS and documented fast CPU variants in
@@ -266,7 +275,7 @@ zero-build-ID synthesis does not qualify a handoff.
    required on the SMS and SG-1000 OSS sims. `FES_SMS_OSS` or
    `FES_SG1000_OSS` alone does not select the Coleco M10K and VDP wrappers.
 2. Edit that core's RTL, constraints and tests. `cores/fes-common/rtl` is
-   shared. The CPU wrapper, TV80, PLLs, RAMs, TMS9918 path and
+   shared. The CPU enables, NMOS Z80, PLLs, RAMs, TMS9918 path and
    simple-computer mailbox there are used by more than one of Coleco, SMS
    and SG-1000. `fes_video_720p.v` is also on the Pong path. A
    change in `fes-common` is not local to the core directory you opened.

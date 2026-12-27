@@ -37,6 +37,7 @@ module cdi_cd_top (
     cdi_slave slave (
         .clk, .reset, .cs(s_cs), .we(s_we), .rs(s_rs), .wdata(s_wdata), .ack(s_ack), .rdata(s_rdata), .irq(s_irq),
         .pal(1'b1), .pointer_x(32'd0), .pointer_y(32'd0), .pointer_buttons(4'd0), .pointer_offscreen(2'b11),
+        .pointer_relative(2'b00), .pointer_move(2'b00), .pointer_dx(32'd0), .pointer_dy(32'd0),
         .drive_send(send), .drive_wdata(to_host), .drive_sent(sent), .drive_ready(ready), .drive_rdata(from_host),
         .drive_take(take), .reset_request()
     );

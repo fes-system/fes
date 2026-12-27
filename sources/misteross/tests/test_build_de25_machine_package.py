@@ -254,7 +254,7 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(parameters['machine_clock_hz'], 120512821)
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual(json.loads(parameters['guest_rates'])['AUDIO_D'], 32640)
-        self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates())
+        self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates('486sx'))
         capture = json.loads(parameters['native_capture'])
         self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
         self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
@@ -357,8 +357,8 @@ class MachineProducerTests(MachineProducerFixture):
         # One identity per model, and the two models' identities differ.
         self.assertEqual({model: len(ids) for model, ids in identities.items()}, {'486sx': 1, 'clocktwin': 1})
         self.assertNotEqual(identities['486sx'], identities['clocktwin'])
-        # No model named is the first model; an unknown model has no clock.
-        self.assertEqual(board.clocks(spec)[0], 120512821)
+        # No model named is the first model (486dx); an unknown model has no clock.
+        self.assertEqual(board.clocks(spec)[0], 125333333)
         with self.assertRaisesRegex(ValueError, 'no model'):
             spec.model_clock('486dx2')
         # A machine-wide clock spec beside model_clock is refused, not silently preferred.
@@ -459,9 +459,7 @@ class MachineProducerTests(MachineProducerFixture):
                 'Copyright 2012 Paulo Simoes',
             )),
             (c64, 'c64', (
-                'verilog-6502 (Arlet Ottens)',
-                '(C) Arlet Ottens, <arlet@c-scape.nl>',
-                'keep this message, and the copyright notice',
+                'FES NMOS 6502 (GPL-2.0-or-later)',
                 'reSID-derived SID RTL',
                 'VICE 3.10-derived CIA RTL',
             )),
@@ -659,7 +657,8 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': 1})
         interfaces = {i['id']: i for i in manifest['interfaces']}
         self.assertEqual(set(interfaces), {
-            'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
+            'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes.mouse.relative',
+            'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display',
             'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout', 'fes.fabric.firmware-upload',
             'fes.memory.hps-ddr', 'fes.media.atapi-cd', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'})
         self.assertEqual({name for name, i in interfaces.items() if not i['required']}, {'fes.capture.de25-native'})
@@ -677,7 +676,7 @@ class MachineProducerTests(MachineProducerFixture):
             key = name.removeprefix('fes.').replace('.', '_').replace('-', '_').upper()
             if interface['required'] and key in masks:
                 word |= masks[key]
-        self.assertEqual((word & 0xffff, word >> 16), (0x300b, 0x0200))
+        self.assertEqual((word & 0xffff, word >> 16), (0x310f, 0x0200))
 
 
 if __name__ == '__main__':

@@ -1253,15 +1253,18 @@ the core recomputes, and saved at Stop as content-addressed dirty chunks under
 a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
 1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
 window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
-against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+against the staged base image (up to 2 GiB, or 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
 staging files until Stop freezes the guest and publishes the merged manifest;
 when a pending spill is replaced, its old file is removed once no pending or
 committed chunk references its content hash. A per-digest shared staging lease
 keeps an unpublished spill alive across concurrent manifest collection; a
 successful publication or explicit removal releases the writer's lease.
-The server verifies the staged base image against its media identity before
-granting the window. It passes optional BIOS CMOS `39h` translation mode in
+Before granting the window the server loads the base image's chunk list
+(`<image>.chunks`), or without a valid one hashes the whole image against its
+media identity and writes the list; it then checks each base chunk as it reads
+it. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window. Host coverage only.
 
@@ -1289,6 +1292,11 @@ from a same-image replacement. An error in this second read reports a
 admission takes it on `fes.computer` 1.1 only with the HPS window
 (`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
 refuses it optional or at another version.
+
+`fes.fabric.de25-save-memory` 1.0 is a CD core's save memory, as in the Amiga
+CD32. It has no unit and no capability bit. The image is restored before release
+and saved at Stop and replacement, in the record of the launched game and disc
+([computer I/O](docs/computer-io.md#save-memory)).
 
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,

@@ -23,6 +23,9 @@ func (c *Client) Session(ctx context.Context) (SessionResult, error) {
 	return result, err
 }
 
+// coreEntryIDPrefix starts the game ID of every core entry (catalog.CorePlatform).
+const coreEntryIDPrefix = "fpga-"
+
 // Launch posts {game_id} to POST /api/v1/session/launch with client clocks.
 func (c *Client) Launch(ctx context.Context, gameID string) (SessionResult, error) {
 	return c.LaunchStamped(ctx, gameID, ClientStampNow())
@@ -43,10 +46,14 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	client := c.launchHTTP
 	if strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
-		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
+		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
 		discClient := *client
 		discClient.Timeout = max(discClient.Timeout, 5*time.Minute)
 		client = &discClient
+	} else if strings.HasPrefix(gameID, coreEntryIDPrefix) {
+		diskClient := *client
+		diskClient.Timeout = max(diskClient.Timeout, diskLaunchTimeout)
+		client = &diskClient
 	}
 	return c.mutateSession(ctx, http.MethodPost, "/api/v1/session/launch", bytes.NewReader(payload), client, stamp, "launch", "active")
 }

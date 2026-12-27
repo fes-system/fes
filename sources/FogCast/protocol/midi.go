@@ -13,7 +13,7 @@ const (
 	// StagedSoundFontCorruptMessage follows a launch whose staged SoundFont no
 	// longer matched its header or digest; the kit removed it.
 	StagedSoundFontCorruptMessage = "the staged SoundFont was corrupt and has been removed; launch again to stage it again"
-	SoundFontStorageFullMessage   = "the kit's data partition has no room for this SoundFont"
+	SoundFontStorageFullMessage   = "the FES data partition has no room for this SoundFont"
 )
 
 // AdmitSoundFontSize reports a byte size within the SoundFont bounds.

@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'cdi')
+         'de25-combined', 'm68070', 'm68020', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'cdi'})
+                                   'de25-combined', 'm68070', 'm68020', 'arm', 'cdi'})
 # The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
 # nightly covers the shared Z80 it also compiles.
 DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
@@ -617,7 +617,6 @@ SHARED_RTL = {
     'fes_z80_ce.sv': COLECO_CONSUMERS,
     'fes_machine_model.sv': ('zx81', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
-    't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
@@ -651,6 +650,8 @@ def fpga_cores(path):
     """
     relative = Path(path).relative_to(MODULE_ROOTS['fpga'])
     parts = relative.parts
+    if parts[:2] == ('firmware', 'c64'):
+        return ('c64',), 'C64 catalog firmware'
     if relative.as_posix() == 'tools/identity.py':
         return (), 'read-only build record report; no compiler or RTL consumer'
     if relative.as_posix() == 'tools/audit_video_part_reads.py':
@@ -796,6 +797,11 @@ def fpga_cores(path):
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
         return ('menu', 'zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
+    if relative.as_posix() in ('cores/fes-common/sim/cpu6502_arithmetic_tb.cpp',
+                                'cores/fes-common/sim/cpu6502_vectors.py',
+                                'cores/fes-common/sim/cpu6502_vectors_tb.cpp',
+                                'cores/fes-common/sim/cpu6502_functional_tb.cpp'):
+        return ('c64',), 'shared 6502 testbenches in the C64 CPU group'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -833,7 +839,7 @@ def fpga_cores(path):
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'z80'):
             if parts[2] == 'rtl':
-                return ('z80', 'sg1000', 'zx81'), 'shared original Z80 RTL consumers'
+                return ('z80', 'coleco', 'sg1000', 'sms', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
@@ -865,6 +871,10 @@ def fpga_cores(path):
             return ('m68070', 'cdi'), 'original SCC68070 CPU, its bench and the CD-i machine'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'sim' and parts[3] == 'm68070':
             return ('m68070',), 'original SCC68070 CPU bench'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
+            return ('arm',), 'shared ARM processor and its bench'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68020':
+            return ('m68020',), 'shared 68EC020 and 68EC030 and their bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
             if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
@@ -910,8 +920,6 @@ def fpga_cores(path):
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
-            if len(parts) >= 5 and parts[3] == 'tv80':
-                return ('coleco', 'sms'), 'shared TV80 consumers'
             if len(parts) >= 5 and parts[3] == 'cpu6502':
                 return ('apple2', 'c64'), 'shared 6502 consumers'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
@@ -952,6 +960,8 @@ def fpga_cores(path):
             return ('zx81',), 'open ZX81 ROM and its assembler'
         if parts[1] in APPLE2_SCRIPTS:
             return ('apple2',), 'Apple II socket/card recipe'
+        if parts[1] in ('build_c64_openrom.py', 'sim_c64_openrom.py'):
+            return ('c64',), 'C64 open ROM and machine test'
         if parts[1] in C64_SCRIPTS:
             return ('c64',), 'Commodore 64 socket/card recipe'
         if parts[1] in ATARI_ST_SCRIPTS:
@@ -991,6 +1001,11 @@ BENCH_INPUTS = {
     'm68000': frozenset(COMMON + 'rtl/m68000/' + name for name in (
         'm68000.sv', 'm68000_alu.sv', 'm68000_bus.sv', 'm68000_decode.sv', 'm68000_muldiv.sv',
         'm68000_pkg.sv', 'm68000_ucode.sv')),
+    'arm': frozenset({COMMON + 'rtl/arm/fes_arm.sv'}),
+    'm68020': frozenset(COMMON + 'rtl/m68020/' + name for name in (
+        'm68020.sv', 'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv',
+        'm68020_muldiv.sv', 'm68020_pkg.sv', 'm68030_bus.sv', 'm68030_clocks.sv', 'm68030_ram.sv', 'm680x0.sv',
+        'm68ec030.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (

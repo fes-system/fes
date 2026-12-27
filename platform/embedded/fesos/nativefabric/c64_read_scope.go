@@ -127,6 +127,7 @@ func coreV2LiveMailboxWord(value uint32) bool {
 		cg.FesCoreOpcodeKeyboardStatus, cg.FesCoreOpcodePointerRelative,
 		cg.FesCoreOpcodePointerAbsolute, cg.FesCoreOpcodeOverlayInfo,
 		cg.FesCoreOpcodeOverlayConfigure, cg.FesCoreOpcodeOverlayControl,
+		cg.FesCoreOpcodeBlitControl, cg.FesCoreOpcodeHostAudio,
 		cg.FesCoreOpcodeMediaInfo, cg.FesCoreOpcodeMediaBegin,
 		cg.FesCoreOpcodeMediaCommit, cg.FesCoreOpcodeMediaEject,
 		cg.FesCoreOpcodeMediaSnapshotInfo, cg.FesCoreOpcodeMediaSnapshotControl,

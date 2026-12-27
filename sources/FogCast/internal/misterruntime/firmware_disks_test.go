@@ -156,6 +156,9 @@ func TestFirmwareTargetLaunchesWithStagedDisks(t *testing.T) {
 		control.cd == nil || *control.cd != (cdImageRequest{Path: filepath.Join(images, disc+".img"), Size: 4096, BaseMediaID: disc}) {
 		t.Fatalf("CD launch: uploads=%d cd=%+v: %+v", control.uploads, control.cd, apiErr)
 	}
+	if apiErr := launchCD("fes.media.atapi-cd", protocol.SaveMemoryInterfaceID); control.uploads != 1 || control.cd == nil || control.cd.DataRoot != MediaDataRoot {
+		t.Fatalf("CD launch with a save memory: uploads=%d cd=%+v: %+v", control.uploads, control.cd, apiErr)
+	}
 	if apiErr := launchCD("fes.media.ata-disk"); apiErr == nil || control.uploads != 0 {
 		t.Fatalf("a CD for a package without a drive: uploads=%d %+v", control.uploads, apiErr)
 	}

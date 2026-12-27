@@ -21,6 +21,9 @@ import (
 type testPRAtaMemory struct{ region []byte }
 
 func (m *testPRAtaMemory) Slice(offset, length uint64) ([]byte, error) {
+	if offset == uint64(cg.FesDe25SaveMemoryWindowOffset) {
+		return make([]byte, length), nil // cleared before the grant
+	}
 	if offset != uint64(cg.FesDe25AtaPagedWindowOffset) || length != uint64(len(m.region)) {
 		return nil, fmt.Errorf("unexpected ATA grant")
 	}

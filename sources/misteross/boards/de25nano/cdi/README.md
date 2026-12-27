@@ -82,8 +82,10 @@ Mutations it catches:
 
 ## Not done, and what is not known
 
-- **No pointers.** Both pointers are held off the picture.
-  `fes.pointer.absolute` is the next step.
+- **No light gun.** The mouse and the first pad (`fes.mouse.relative`,
+  `fes.gamepad.ports`) are the player's first pointing device and the second
+  pad its second. The pads are digital: a stick arrives as directions, so its
+  deflection does not set the speed.
 - **The standalone `make build` stops before the fit.** The shared machine
   builder asks for the timed reset profile, which only a build with a package
   identity may use. Build through the producer instead.
@@ -115,7 +117,7 @@ Mutations it catches:
 
 The board has run on DE25-Nano kits as sealed development packages, with the
 490's ROMs and discs that are not in this repository. Ten titles have run from
-their start with nothing pressed, because there is no pointer: The 7th Guest,
+their start with nothing pressed, before there was a pointer: The 7th Guest,
 Mad Dog McCree, Mad Dog II, Zelda, Burn:Cycle, Hotel Mario, Flashback, Chaos
 Control, Soccer and Backgammon. Pictures were looked at in captured frames.
 Sound was taken from the mono record in HPS DDR: Flashback's and Backgammon's

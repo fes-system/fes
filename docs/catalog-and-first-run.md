@@ -3,7 +3,7 @@
 This is the practical guide to catalog v2, starter games, firmware from
 the catalog, the Tenfoot first-run flow, and the room catalog API. It
 records what the live tree wires up, and which catalog lists are still
-empty. Checked against this repository on 20 December 2026.
+empty. The catalog lists were checked on 26 December 2026.
 
 Related: [What FES is today](what-fes-is-today.md),
 [catalog spec](../config/catalog-v2/README.md),
@@ -22,9 +22,14 @@ The official catalog is publisher `org.fes.official`, served at
 root key; nightly uses a delegated channel key
 ([ADR 0010](adr/0010-signing-key-hierarchy.md)).
 
-The publisher spec in this tree is
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml).
-It records, per core, only what a sealed `.fcore` does not carry:
+The current publisher spec is
+[`config/catalog-v2/official.toml` in fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
+This tree still has an older copy, which goes when
+[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)'s cut-over is
+done. The older copy still lists one row per ZX81, Spectrum and C64 model;
+those recipes are deleted, and the nightly skips the rows.
+
+The spec records, per core, only what a sealed `.fcore` does not carry:
 `release_scope`, `standing`, `core_class`, licence and media hints.
 `core_id`, version, platform, ABI and interfaces come from each archive
 at publish time. Archives are staged beside the spec; they are not
@@ -37,14 +42,15 @@ catalog entry is held back.
 ### What `official.toml` lists today
 
 The spec currently contains `[[cores]]` rows only. There are no
-`[[firmware]]`, `[[starter_games]]` or `[[os_images]]` tables.
+`[[firmware]]`, `[[starter_games]]` or `[[os_images]]` tables. The nightly
+catalog adds kit software and OS images when it is staged.
 
 DE10-Nano rows (`fcore/de10_nano/…`):
 
 | Core id | Label | Release scope | Standing |
 | --- | --- | --- | --- |
-| `fes.zx81` | Sinclair ZX81 | v1 | supported |
-| `fes.spectrum` | ZX Spectrum 48K | v1 | experimental |
+| `fes.zx81` | ZX81 family | v1 | supported |
+| `fes.spectrum` | ZX Spectrum family | v1 | experimental |
 | `fes.atari-st` | Atari ST | v1 | experimental |
 | `fes.c64` | Commodore 64 | v1 | experimental |
 | `fes.pcxt-dos` | PC/XT | v2 | experimental |
@@ -57,18 +63,16 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pc286` | PC 286 | held-back | experimental |
 
 DE25-Nano rows (`platform = "de25_nano"`, `fcore/de25_nano/…`) repeat a
-subset of those cores: the ZX81 family, Spectrum family, `fes.c64`,
-`fes.atari-st`, `fes.pcxt-dos` and `fes.pc386`. The catalog README says
-only cores with a sealed DE25 package (`de25_tier1` in
-`docs/support-matrix.json`) get a DE25 row.
+subset of those cores: `fes.zx81`, `fes.spectrum`, `fes.c64`,
+`fes.atari-st`, `fes.pcxt-dos` and `fes.pc386`. `fes.pcp5` (v2) and the
+held-back Amiga models have a DE25 row only. No Amiga package is published yet, so
+no catalog lists it.
 
 Absent from `official.toml` today:
 
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
   [config/cores.toml](../config/cores.toml), never from this spec.
-- `fes.pcp5`. The DE25 recipe is registered; the first-party catalog has
-  no PCP5 entry.
 - `fes.sms` and `fes.sg1000`. Their development recipes remain; they are
   outside the first-party catalog.
 - `fes.menu`. MENU is factory display firmware, installed with the
@@ -111,7 +115,10 @@ What is wired up:
   `PUT /api/v1/library/firmware/catalog/{id}`.
 - A catalog object wins over a bundled one for the same core and ROM.
 - [`scripts/bundled_firmware.py --catalog`](../scripts/bundled_firmware.py)
-  stages FES's own clean-room ZX81-family ROMs for catalog publish only.
+  stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
+  [FES Open C64](../sources/misteross/firmware/c64/README.md) image.
+  On a channel carrying that image, a C64 title with no saved firmware
+  selection uses it by default.
 
 What is still pending:
 
@@ -120,10 +127,12 @@ What is still pending:
   run a reader, and publishing the first entries needs Deano's OK.
 - Kit software still stages the bundled set
   ([bundled firmware](bundled-firmware.md)): Amstrad Spectrum 48K, 128K
-  and +3 ROMs, EmuTOS 1.4, and the PC/XT FreeDOS boot disk. Those
-  objects stay until kits on every channel read the catalog's.
-- User-supplied in v1, and not bundled: ZX81, ZX80, TS1000 and TS1500
-  ROMs, the 48 KiB Pentagon image, and the C64 36 KiB image.
+  and +3 ROMs, EmuTOS 1.4, the PC/XT FreeDOS boot disk, and the free
+  `TimGM6mb.sf2` General MIDI SoundFont for `fes.pc386`. Those objects
+  stay until kits on every channel read the catalog's.
+- The ZX81, ZX80, TS1000, TS1500 and C64 still need a user selection
+  until their catalog defaults are published. The 48 KiB Pentagon image
+  remains user-supplied.
 - FesOS has no catalog firmware store and keeps its bundled files
   until it does.
 

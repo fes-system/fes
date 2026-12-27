@@ -48,6 +48,14 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    then turned as the game's MRA says in its `rotation` tag. The core still gives
    the shape of the upright picture, and its menu should offer no turn of its
    own. Kit software from before this interface refuses the package.
+   A core whose machine has an analog stick lists
+   `{ id = "fes.gamepad.analog", major = 1, minor = 0 }`: the pad's left and
+   right stick then reach `hps_io`'s `joystick_l_analog` and
+   `joystick_r_analog`, and the `jn` line may also name `L2`, `R2`, `L3`, `R3`
+   and the right stick's directions (`RS Up`, `RS Right`, `RS Down`, `RS Left`),
+   with `/` between several controls for one core button: `RS Down/B`. Without
+   it the left stick presses the D-pad, as for every other core. Kit software
+   from before this interface refuses the package.
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -77,11 +85,19 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
 5. **Kit smoke** on any free DE25 kit with a freely redistributable test ROM.
+   Load the package over the network ([Run a core on a kit](run-a-core.md)); a
+   port needs no SD card and no image build.
 6. **Register.** A PR adding the port's row to `config/cores.toml`
    (`release_scope = "held-back"` until it is ready to list). Main CI fetches
    the pin and reruns the gate. The next nightly builds, qualifies and
    publishes it to nightly; stable promotion needs Deano's OK as for every
    core.
+7. **Record the games.** Every real game a kit test ran goes into the port's
+   tested file, with the result, how far the test went and the package id. The
+   [website documents the format](https://github.com/fes-system/website/blob/main/docs/tested-toml.md)
+   and holds the file (`src/data/tested-seed/<fork>.toml`) until the fork has
+   its own `fes/tested.toml`. The website rebuilds daily from the forks, so a
+   file merged there goes live without a website PR.
 
 Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the
