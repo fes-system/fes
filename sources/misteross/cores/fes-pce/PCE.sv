@@ -15,7 +15,7 @@ module emu (
         "jn,A,B,Select,Start;"
     };
     wire clk;
-    pll clock_gen (.refclk(CLK_50M), .rst(1'b0), .locked(), .outclk_0(clk));
+    pll pll (.refclk(CLK_50M), .rst(1'b0), .locked(), .outclk_0(clk));
 
     // This fixed PLL runs from configuration and is never reset or retuned.
     // The FES shell holds RESET through host startup, RUN and the DDR grant.
