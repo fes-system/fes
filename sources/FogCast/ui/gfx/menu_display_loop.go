@@ -305,6 +305,7 @@ func (d *MenuDisplay) acceptStatusLocked(frame queuedMenuFrame, status menudispl
 			return ErrSessionDisplayChanged
 		}
 		d.picture = sessionPicture(status)
+		d.pausedButton = status.Paused
 	} else if status.Session {
 		return ErrSessionDisplayChanged
 	}
@@ -324,6 +325,17 @@ func (d *MenuDisplay) SessionPicture() image.Rectangle {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.picture
+}
+
+// SessionPaused is the pad button that ends the bound session's own pause
+// ("l"), from the runtime's latest status. It is empty while the game runs.
+func (d *MenuDisplay) SessionPaused() string {
+	if d == nil {
+		return ""
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pausedButton
 }
 
 func sessionPicture(status menudisplay.Status) image.Rectangle {
@@ -509,7 +521,11 @@ func (d *MenuDisplay) probeDueLocked(now time.Time) bool {
 	if d.lastProbe.IsZero() {
 		return false
 	}
-	return !now.Before(d.lastProbe.Add(menuProbeInterval))
+	interval := menuProbeInterval
+	if d.pausedButton != "" {
+		interval = menuPausedProbeInterval
+	}
+	return !now.Before(d.lastProbe.Add(interval))
 }
 
 func (d *MenuDisplay) clock() time.Time {

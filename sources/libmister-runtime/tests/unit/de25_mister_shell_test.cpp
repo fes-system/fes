@@ -1534,6 +1534,45 @@ void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
 	assert(fake.joystick == (0x10 | 0x40 | 0x80));
 }
 
+void TestAnArcadePauseNamesTheButtonThatEndsIt()
+{
+	FakeShell fake;
+	fake.config = "A.ARKANOID;;J1,Fire,Fast,Start P1,Coin,Start P2,Pause;jn,A,B,Start,Select,R,L;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	auto pads = [&](std::uint16_t first, std::uint16_t second) {
+		assert(driver.SetController(0, first, 0, 100).ok() && driver.SetController(1, second, 0, 100).ok());
+		return driver.PausedButton();
+	};
+	// A console core's Pause need not be a toggle: only an arcade game reports one.
+	assert(pads(kMisterShellPadL, 0).empty() && pads(0, 0).empty());
+	assert(driver.LoadMedia(ArcadeStream("", "", {{0, {1}}}), 100).ok());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadA, 0).empty());
+	assert(pads(kMisterShellPadL, 0) == "l" && pads(kMisterShellPadL | kMisterShellPadA, 0) == "l");
+	assert(pads(0, 0) == "l");
+	// Either pad ends it. A second pad's press during the first's is not another.
+	assert(pads(0, kMisterShellPadL).empty() && pads(kMisterShellPadL, kMisterShellPadL).empty());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadL, 0) == "l");
+	// Holding the core in reset ends the pause.
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Quiesce(context, 100).error.ok() && driver.PausedButton().empty());
+
+	const std::string config = "X;;J1,Fire,Pause;jn,A,L;";
+	auto pause = [&](const std::string& names, const std::string& defaults) {
+		return MisterPauseButton(config, names, MisterJoystickMap(config, names, defaults));
+	};
+	using Entry = std::pair<std::uint32_t, std::uint32_t>;
+	assert(pause("", "") == Entry(kMisterShellPadL, 0x20));
+	assert(pause("Jump,-,Coin, PAUSE", "A,Select,X") == Entry(kMisterShellPadX, 0x80));
+	// No Pause button, one without a control, and one off the twelve buttons.
+	assert(pause("Jump,Coin", "A,B") == Entry() && pause("Jump,Pause", "A") == Entry());
+	assert(pause("Jump,Pause", "A,L2") == Entry());
+}
+
 void TestCps2ByteBurstsAndSixButtons()
 {
 	FakeShell fake;
@@ -2502,6 +2541,7 @@ int main()
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestAnArcadePauseNamesTheButtonThatEndsIt();
 	TestCps2ByteBurstsAndSixButtons();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestMegaCdDriveOverShell();

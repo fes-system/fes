@@ -5954,6 +5954,11 @@ the session is active. The parked frame becomes `drawSurround`:
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
 
+While `menu_display.paused` names a button, an arcade game stands in its own
+pause and `drawSurround` adds "Paused, press L1 to continue" over the picture,
+with the button as the pad in use names it. With the surround off there is no
+plane and no message.
+
 Until the picture is known, the frame is fully clear. The C64 and Spectrum
 profiles in `machine_overlay.go` use the active media interfaces or the
 catalog family and share case art between play and focused controls.

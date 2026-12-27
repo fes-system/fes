@@ -5150,6 +5150,12 @@ Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,
   return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
  return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
 }
+std::string NativeHardware::PausedButton() const
+{
+ // Only a running arcade game sets it, so the active driver need not be asked for.
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
+}
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {
  if(!pcm48k_stereo||frames==0u)return {};

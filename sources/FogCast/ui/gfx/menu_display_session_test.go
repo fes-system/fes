@@ -147,3 +147,48 @@ func TestSessionPictureFollowsTheBoundPlane(t *testing.T) {
 		t.Fatalf("out-of-frame picture accepted: %v", got)
 	}
 }
+
+// A paused game's status is probed often enough for its message to go with
+// the pause, and a rebind forgets it.
+func TestSessionPauseIsProbedFastWhileItLasts(t *testing.T) {
+	pkg := strings.Repeat("a", 64)
+	client := &testMenuClient{generation: 5, session: true, packageID: pkg, coreGeneration: 9}
+	d, err := newMenuDisplayWithClient(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.BindSession(pkg, 9)
+	d.SetChangeDriven(true)
+	clock := time.Unix(1700000000, 0)
+	d.now = func() time.Time { return clock }
+	setPaused := func(button string) {
+		client.mu.Lock()
+		client.pausedButton = button
+		client.mu.Unlock()
+	}
+	after := func(wait time.Duration) string {
+		clock = clock.Add(wait)
+		d.Present()
+		settleSessionFrame(t, d)
+		return d.SessionPaused()
+	}
+	after(0)
+	setPaused("l")
+	if got := after(menuPausedProbeInterval); got != "" {
+		t.Fatalf("a running game was probed early: %q", got)
+	}
+	if got := after(menuProbeInterval); got != "l" {
+		t.Fatalf("paused = %q", got)
+	}
+	setPaused("")
+	if got := after(menuPausedProbeInterval); got != "" {
+		t.Fatalf("the pause outlived the game's: %q", got)
+	}
+	setPaused("l")
+	after(menuProbeInterval)
+	d.BindSession(pkg, 9)
+	if got := d.SessionPaused(); got != "" {
+		t.Fatalf("rebind kept the pause: %q", got)
+	}
+}
