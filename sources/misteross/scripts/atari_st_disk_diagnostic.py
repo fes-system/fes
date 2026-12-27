@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Original GEMDOS disk diagnostic and deterministic 720 KiB FAT12 fixture.
 
-Generate: python3 scripts/atari_st_disk_diagnostic.py --output out/st-disk/test.st --auto
-Inspect a *captured* image: python3 scripts/atari_st_disk_diagnostic.py --inspect saved.st
+Generate: python3 sources/misteross/scripts/atari_st_disk_diagnostic.py --output out/st-disk/test.st --auto
+Inspect a *captured* image: python3 sources/misteross/scripts/atari_st_disk_diagnostic.py --inspect saved.st
 
 DISKTEST.PRG creates A:\\FESDATA.TMP, writes an odd 1537-byte patterned payload,
 closes/reopens/compares it including EOF, renames it, reopens/compares again,

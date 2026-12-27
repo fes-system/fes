@@ -34,7 +34,6 @@ class RegistryTests(unittest.TestCase):
     def test_registered_recipes_are_de25_quartus_pro_producers(self):
         recipes = sp.registered()
         self.assertIn('fes.menu', recipes)
-        self.assertIn('fes.atari-st', recipes)
         self.assertIn('fes.pc386', recipes)
         for recipe in recipes.values():
             self.assertTrue(recipe.producer_script.startswith('boards/de25nano/producers/'))
@@ -101,10 +100,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_auto_selects_only_moved_models(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
-                         'fes.atari-st': {'520st': ids()}})
+                         'fes.pcxt-dos': {'xt': ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
@@ -115,11 +114,11 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(jobs[0]['model'])
 
     def test_a_recipe_the_base_cannot_describe_is_built(self):
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.atari-st': {'520st': ids()}})
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.pcxt-dos': {'xt': ids()}})
         base = probed(**{'fes.menu': {None: ids()}})
-        base['fes.atari-st'] = {'models': None, 'identities': {}, 'error': 'LookupError: missing'}
+        base['fes.pcxt-dos'] = {'models': None, 'identities': {}, 'error': 'LookupError: missing'}
         recipes = {k: self.recipes[k] for k in head}
-        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.atari-st-520st'])
+        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.pcxt-dos-xt'])
 
     def test_no_moved_input_falls_back_to_menu(self):
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
@@ -388,10 +387,10 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
-        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/atari-st/build.py']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-atari-st']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
@@ -464,7 +463,7 @@ def scope_head():
         'fes.menu': {None: ids()},
         'fes.zx81': {None: ids()},
         'fes.c64': {'c64': ids()},
-        'fes.atari-st': {'520st': ids()},
+        'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
     })
@@ -535,33 +534,33 @@ class PrScopeTests(unittest.TestCase):
 
     def test_cap_truncates_and_records_the_drop(self):
         paths = [
-            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/pcxt/build.py',
             'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
             'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
-                         [('fes.atari-st', '520st'), ('fes.c64', 'c64')])
+                         [('fes.c64', 'c64'), ('fes.pc386', '486sx')])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
-        self.assertEqual(scope['dropped'], ['fes.pc386@486sx'])
+        self.assertEqual(scope['dropped'], ['fes.pcxt-dos@xt'])
         self.assertIn(sp.CAP_BANNER, scope['note'])
         self.assertIn('nightly', scope['note'])
         jobs, scope = self.jobs(paths, cap=4)
-        self.assertEqual([j['core_id'] for j in jobs], ['fes.atari-st', 'fes.c64', 'fes.pc386'])
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.c64', 'fes.pc386', 'fes.pcxt-dos'])
         self.assertFalse(scope['capped'])
         with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
             scoped = sp.pr_selection(paths, self.recipes,
                                      {core: self.head[core]['models'] for core in self.head})
         self.assertEqual(scoped['cap'], 1)
-        self.assertEqual(scoped['jobs'], ['fes.atari-st@520st'])
+        self.assertEqual(scoped['jobs'], ['fes.c64@c64'])
         self.assertTrue(scoped['capped'])
 
     def test_nightly_full_plan_is_unchanged(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
-                         'fes.atari-st': {'520st': ids()}})
+                         'fes.pcxt-dos': {'xt': ids()}})
         recipes = {core: self.recipes[core] for core in head if core != 'fes.example'}
         recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
         jobs = sp.plan(recipes, head, None, base)
@@ -579,7 +578,7 @@ class PrScopeTests(unittest.TestCase):
 
     def test_scope_record_is_not_a_package_line(self):
         _, scope = self.jobs([
-            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/pcxt/build.py',
             'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
             'sources/misteross/cores/fes-pc386/rtl/cpu.v'])
         with tempfile.TemporaryDirectory() as directory:

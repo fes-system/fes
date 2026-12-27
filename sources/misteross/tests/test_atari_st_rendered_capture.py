@@ -48,7 +48,7 @@ int main() {
             path=Path(directory)
             (path/'test.cpp').write_text(source)
             subprocess.run([compiler,'-std=c++17','-Wall','-Wextra','-Werror',
-                '-I',str(ROOT/'sources/misteross/cores/fes-atari-st/sim'),
+                '-I',str(ROOT/'cores/fes-atari-st/sim'),
                 str(path/'test.cpp'),'-o',str(path/'test')],check=True,capture_output=True)
             subprocess.run([str(path/'test')],check=True,capture_output=True)
 

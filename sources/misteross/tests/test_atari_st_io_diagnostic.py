@@ -1,14 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Fixture and public-input oracle checks; guest execution has its own RTL run."""
-import importlib.util
-from pathlib import Path
 import struct
-import sys
 import unittest
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'scripts'))
-import atari_st_io_diagnostic as diagnostic
-import atari_st_disk_diagnostic as disk
+
+from scripts import atari_st_disk_diagnostic as disk, atari_st_io_diagnostic as diagnostic
 
 class IoDiagnosticTest(unittest.TestCase):
     def test_auto_disk_contains_exact_original_guest_and_no_pass_marker(self):

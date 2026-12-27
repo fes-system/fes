@@ -438,6 +438,20 @@ class ForkTest(unittest.TestCase):
             self.assertFalse((tree / "sys").exists())
             self.assertTrue((tree / "rtl/t65/T65.vhd").is_file())
 
+    def test_rewritten_mirror_names_the_real_upstream_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q", "-b", "master")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.invalid")
+            real = "c" * 40
+            for message, expected in ((f"Add a pad\n\nFES-Upstream-Commit: {real}", real),
+                                      (f"FES-Upstream-Commit: {real}\n\nQuoted, not the last line", None)):
+                git(tmp, "commit", "-q", "--allow-empty", "-m", message)
+                base = git(tmp, "rev-parse", "HEAD")
+                git(tmp, "update-ref", "refs/fork/master", base)
+                git(tmp, "commit", "-q", "--allow-empty", "-m", "port work")
+                self.assertEqual(mister_port.upstream_commit(tmp, "HEAD", "master"), expected or base)
+
     def test_pin_must_be_on_the_fes_branch(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, _ = forks.make("NES_MiSTer", port_files(), port_branch=False)
