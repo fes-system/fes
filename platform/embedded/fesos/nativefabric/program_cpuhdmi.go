@@ -28,6 +28,7 @@ type programCpuHdmi struct {
 	overlayMask   [cpuhdmi.OutHeight]uint8
 	hasOverlay    bool
 	lastView      cpuhdmi.OverlayView
+	lastRevision  uint64
 	hasLastConfig bool
 	lastConfig    cpuhdmi.Config
 }
@@ -128,12 +129,15 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		p.cpuHdmi.mu.Lock()
 		if p.cpuHdmi.worker == w && w.Status().State != "running" {
 			p.cpuHdmi.hasLastConfig = false
+			if !p.cpuHdmi.lastView.Picture.Empty() {
+				p.cpuHdmi.forgetOverlayLocked()
+				w.SetOverlay(nil)
+			}
 			p.sessionDisplay.mu.Lock()
 			if isPRShell {
 				p.sessionDisplay.state = protocol.SessionDisplayClosed
 				p.sessionDisplay.picture = stdimage.Rectangle{}
-				p.cpuHdmi.hasOverlay = false
-				p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
+				p.cpuHdmi.forgetOverlayLocked()
 			} else if p.sessionDisplay.state.Visible && p.sessionDisplay.direct == nil {
 				if backend, pic, bErr := p.openDirectSessionDisplay(ctx, view); bErr == nil {
 					p.sessionDisplay.direct = backend
@@ -185,7 +189,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 		}
 		if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg); err != nil {
 			return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
-				}
+		}
 		return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
@@ -193,25 +197,17 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 	}
 }
 
-// PresentOverlay converts a completed 1280x720 RGBA8888 Tenfoot UI frame into
-// premultiplied ARGB8888 on smp.Pool (or scalar fallback) and pushes it to any
-// active CpuHdmiWorker. It is a fast no-op when no worker is running.
-func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGBA) error {
-	if s == nil || s.state == nil {
-		return nil
-	}
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
-	p := s.state
-	p.cpuHdmi.mu.Lock()
+func (c *programCpuHdmi) forgetOverlayLocked() {
+	c.hasOverlay = false
+	c.lastView = cpuhdmi.OverlayView{}
+	c.lastRevision = 0
+}
+
+// presentOverlayLocked publishes the scaler geometry and premultiplied
+// pixels together. Hold cpuHdmi.mu until the worker has taken the view.
+func (p *programService) presentOverlayLocked(frame *stdimage.RGBA, picture stdimage.Rectangle) error {
 	w := p.cpuHdmi.worker
-	if w == nil || w.Status().State != "running" {
-		p.cpuHdmi.mu.Unlock()
-		return nil
-	}
 	if err := validateOverlayFrame(frame); err != nil {
-		p.cpuHdmi.mu.Unlock()
 		return err
 	}
 
@@ -227,18 +223,16 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 	dstPtr := unsafe.Pointer(&dst[0])
 	left, right, center, err := convertRGBAToPremultARGB(p.workerPool, frame, dst, &p.cpuHdmi.overlayMask)
 	if err != nil {
-		p.cpuHdmi.mu.Unlock()
 		return err
 	}
 
 	if !left && !right && !center {
-		p.cpuHdmi.hasOverlay = false
-		p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
-		p.cpuHdmi.mu.Unlock()
+		p.cpuHdmi.forgetOverlayLocked()
 		w.SetOverlay(nil)
 		return nil
 	}
 	view := cpuhdmi.OverlayView{
+		Picture:           picture,
 		Pixels:            uintptr(dstPtr),
 		StrideWords:       cpuhdmi.OutWidth,
 		LeftNonEmpty:      left,
@@ -248,7 +242,6 @@ func (s *ProgramService) PresentOverlay(ctx context.Context, frame *stdimage.RGB
 	}
 	p.cpuHdmi.hasOverlay = true
 	p.cpuHdmi.lastView = view
-	p.cpuHdmi.mu.Unlock()
 	w.SetOverlay(&view)
 	return nil
 }
@@ -316,8 +309,7 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 		return nil
 	}
 	p.cpuHdmi.worker = nil
-	p.cpuHdmi.hasOverlay = false
-	p.cpuHdmi.lastView = cpuhdmi.OverlayView{}
+	p.cpuHdmi.forgetOverlayLocked()
 	p.cpuHdmi.hasLastConfig = false
 	bufs := p.cpuHdmi.overlayBufs
 	p.cpuHdmi.overlayBufs = [2][]uint32{}

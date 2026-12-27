@@ -2,6 +2,7 @@
 from pathlib import Path
 import importlib.util
 import re
+from types import SimpleNamespace
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -77,8 +78,7 @@ class BoardTop(unittest.TestCase):
         self.assertIn(".outclk_2(machine_sdram_mem_clk), .outclk_3(machine_sdram_cap_clk),", top)
 
     def test_a_machine_without_stereo_keeps_its_top(self):
-        st = load(BOARD / "atari-st/build.py", "de25_cdi_test_st")
-        self.assertEqual(build.board.top_after(st), build.board.TOP_AFTER)
+        self.assertEqual(build.board.top_after(SimpleNamespace(NAME="mono")), build.board.TOP_AFTER)
         pcxt = load(BOARD / "pcxt/build.py", "de25_cdi_test_pcxt")
         self.assertIn(".right_sample(standard_audio_sample),", build.board.top_after(pcxt))
         self.assertNotIn("standard_audio_right", build.board.top_after(pcxt))

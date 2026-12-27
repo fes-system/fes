@@ -373,10 +373,6 @@ CORES = ('application', 'pong', 'zx81', 'coleco', 'c64', 'menu', 'z80', 'm68000'
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined', 'm68070', 'm68020', 'arm', 'cdi'})
-# The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
-# nightly covers the shared Z80 it also compiles.
-DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
-    'boards/de25nano/link-proof/', 'boards/de25nano/zx81-hps/', 'cores/fes-zx81/rtl/'))
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -705,9 +701,6 @@ def fpga_cores(path):
             owner = DE25_BOARD_OWNERS.get(parts[2])
             return ((owner,) if owner else ()) + ('zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'atari-st':
-            # The PC/XT takes the ST's SDRAM clock and transport derivations.
-            if parts[3:] == ('derive.py',):
-                return ('atari-st', 'pcxt'), 'DE25 Atari ST derivations, shared with the PC/XT'
             return ('atari-st',), 'DE25 Atari ST integration and its derivations'
         if parts[2] == 'c64':
             return ('c64',), 'DE25 C64 integration and its derivations'
@@ -725,8 +718,10 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2:] == ('machine', 'transport.py'):
-            # pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
-            return ('pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
+            # The PC/XT, pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
+            return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
+        if parts[2:] == ('machine', 'sdram.py'):
+            return ('pcxt',), 'DE25 board SDRAM controller derivation'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
@@ -1235,7 +1230,7 @@ def plan(paths, producer=True):
             consumers, reason = fpga_cores(path)
             narrowed = pr_cores(path, consumers)
             cores.update(narrowed)
-            if path.startswith(DE25_COMBINED_PROOF_ROOTS) and not path.endswith('.md'):
+            if de25_combined_proof_captures(path):
                 cores.add('de25-combined')
             deferred = [core for core in consumers if core not in narrowed]
             if deferred:

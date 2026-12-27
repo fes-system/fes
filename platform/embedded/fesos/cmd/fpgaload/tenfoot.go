@@ -843,6 +843,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 			if err == nil && paired {
 				app.SetGuestKeyTap(multiPlatform.TapGuestKey)
+				app.SetProgrammingKeyboard(programService.ProgrammingPicture, multiPlatform.ProgrammingKeys)
 			}
 			platform = multiPlatform
 		default:
@@ -875,6 +876,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					state.Owner, state.Generation, visible, activity.Cycles, state.DiskSHA256)
 			})
 		}
+		menu.SetFrameRevision(renderDevice.Revision)
 		platform = menu
 		display = "fpga-menu"
 	}

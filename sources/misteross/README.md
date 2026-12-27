@@ -243,14 +243,14 @@ oracles retain their current target. The standalone clock/LED diagnostic does
 not implement the managed Linux/core lifecycle; see the FES
 [DE25 integration guide](../../docs/de25-linux.md) for that path.
 
-The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
-runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
+The DE25 combined client proof ([reference computer](boards/de25nano/reference-computer/README.md)) runs the
+runtime's DE25 computer and PR control code against a small machine that belongs
+to no core.
 `make sim-fes-de25-combined` runs it with the native client only; CI runs this
-target for pull requests that change a runtime file it compiles (the set is
+target for pull requests that change a file it compiles (the set is
 declared in `scripts/test_policy.py`). `make sim-fes-de25-combined-full` adds
 the AArch64 client, built with `aarch64-linux-gnu-g++` and run under QEMU; the
-nightly runs it as the `de25-combined` simulation family, and a failure holds
-back only the DE25 ZX81-family cells.
+nightly runs it as the `de25-combined` simulation family.
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

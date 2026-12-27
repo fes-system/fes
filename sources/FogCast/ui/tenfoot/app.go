@@ -345,6 +345,7 @@ type App struct {
 	menuDisplay              *gfx.MenuDisplay
 	nativeSessionDisplay     bool
 	nativeSessionPicture     func() image.Rectangle
+	programming              programmingMode
 	guestKeyboard            GuestKeyboard
 	guestKeyTap              func(context.Context, string, uint64, uint8, uint8) error
 	guestKeyCancel           context.CancelFunc

@@ -6,12 +6,13 @@ import "image"
 // except SHIFT LOCK, which stays latched in the UI until unlocked or closed.
 // No switch is held on the core between taps.
 type GuestKeyboard struct {
-	Machine   string
-	Model     string
-	Setup     bool // X opens the machine's setup room when there is no picker
-	Busy      bool
-	Reference bool // no session-bound keyboard service on this platform
-	Status    string
+	Machine                                  string
+	Model                                    string
+	Setup                                    bool // X opens the machine's setup room when there is no picker
+	Busy                                     bool
+	Reference                                bool // no session-bound keyboard service on this platform
+	Status                                   string
+	ProgrammingAvailable, ProgrammingEnabled bool
 
 	row, col int
 	// Retain the horizontal position across unequal rows and the space bar.
@@ -100,6 +101,8 @@ func (k GuestKeyboard) rows() [][]guestKey {
 		return c64Keyboard
 	case "spectrum":
 		return spectrumKeyboard
+	case "zx81":
+		return zx81Keyboard
 	}
 	return nil
 }
@@ -109,7 +112,7 @@ func newGuestKeyboard(machine string) GuestKeyboard {
 	switch machine {
 	case "c64":
 		k.focus(2, 14) // RETURN
-	case "spectrum":
+	case "spectrum", "zx81":
 		k.focus(2, 6) // J / LOAD
 	default:
 		return GuestKeyboard{}
@@ -187,6 +190,9 @@ func (k *GuestKeyboard) command(cmd Command) (usage, modifiers uint8) {
 	case CmdFilterPrev:
 		usage = guestShift
 	case CmdFilterNext:
+		if k.Machine == "zx81" {
+			return 0, 0
+		}
 		usage = guestAlt
 		if k.Machine == "spectrum" {
 			usage = guestCtrl

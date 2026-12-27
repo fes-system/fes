@@ -249,7 +249,8 @@ class LiveChannelTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.work = Path(tmp.name)
+        self.work = Path(tmp.name) / "catalog-v2"
+        self.work.mkdir()
         self.history = self.work / "history"
         self.live = self.work / "live"
         self.url = self.live.as_uri()
@@ -334,6 +335,45 @@ class LiveChannelTest(unittest.TestCase):
                  ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
         result = self.stage(cells, firmware=["staged/fes-open-c64"])
         self.assertEqual(result["firmware"], [record])
+
+    def test_build_only_declared_firmware_in_private_stage(self):
+        pin = "b" * 40
+        (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
+        # A previous build in the distribution checkout must never be signed.
+        folder = self.work / "generated-firmware/fes-open-c64"
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text("stale")
+        record = dict(id="fes-open-c64", core_id="fes.c64", version="1.2", sha256="d" * 64)
+
+        def build(output, *, root, commit, firmware):
+            self.assertEqual((root, commit), (nightly_catalog.ROOT, pin))
+            self.assertEqual([f["id"] for f in firmware], ["fes-open-c64"])
+            self.assertFalse(output.is_relative_to(self.work / "generated-firmware"))
+            directory = output / record["id"]
+            directory.mkdir(parents=True)
+            (directory / "manifest.json").write_text(json.dumps(record))
+            return [record]
+
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
+                 ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
+        with patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
+            result = self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+        builder.assert_called_once()
+        self.assertEqual(result["firmware"], [record])
+        self.assertFalse(builder.call_args.args[0].exists())
+        self.assertEqual((folder / "manifest.json").read_text(), "stale")
+
+    def test_reject_bad_generated_firmware_before_signing(self):
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
+        (self.work.parent / "fes.toml").write_text('commit = "wrong"\n')
+        known = "generated-firmware/fes-open-c64"
+        for paths, problem in (([known], "pinned FES checkout"), ([known, known], "duplicate"),
+                               (["generated-firmware/unknown"], "unknown"), ([known+"/other"], "unknown")):
+            with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, problem):
+                self.stage(cells, firmware=paths)
+            self.assertFalse((self.work / "feed").is_symlink())
+            self.assertFalse(self.history.exists())
 
     def test_refuses_a_feed_missing_the_first_declared_firmware(self):
         with self.assertRaisesRegex(ValueError, "firmware"):

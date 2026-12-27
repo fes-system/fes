@@ -114,7 +114,7 @@ class SelectTestModesTests(unittest.TestCase):
         for path in ('sources/misteross/scripts/new_helper.py',
                      'sources/misteross/toolchain.lock',
                      'sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v',
-                     'sources/misteross/cores/fes-atari-st/rtl/shifter.sv'):
+                     'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'):
             with self.subTest(path=path):
                 self.assertTrue(test_policy.select_test_modes([path])['video'])
 
