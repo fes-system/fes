@@ -305,6 +305,47 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                     with self.assertRaises(BuildError):
                         bank.review_reports(self.reports)
 
+    def test_retimed_router_block_requires_the_matching_r4(self):
+        router = 'reduce_nor_3~0_'
+        block = router + 'BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y43_N0_I52_dff'
+        r4 = router + 'R4_X73_Y44_N0_I10_dff'
+        files = {}
+        for name in ('topology.tsv', 'paths.tsv'):
+            path = self.reports / name
+            fitted = []
+            for line in path.read_text().splitlines(True):
+                if router not in line:
+                    fitted.append(line)
+                elif router + 'R4_' in line:
+                    fitted.extend(line.replace(router + 'R4_X76_Y40_N0_I13_dff', node)
+                                  for node in (block, r4))
+            files[path] = ''.join(fitted)
+            path.write_text(files[path])
+        bank.review_reports(self.reports)
+        for node in (block, r4):
+            with self.subTest(node=node):
+                for replacement in ('', node.replace('N0', 'N1'), node + '~DUPLICATE', 'mixed'):
+                    for path, text in files.items():
+                        lines = text.splitlines(True)
+                        if replacement == 'mixed':
+                            text += ''.join(line.replace(node, router + 'R6_X69_Y45_N0_I7_dff')
+                                            for line in lines if node in line)
+                        elif replacement:
+                            text = text.replace(node, replacement)
+                        else:
+                            text = ''.join(line for line in lines if node not in line)
+                        path.write_text(text)
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+                for path, text in files.items():
+                    path.write_text(text)
+                report = self.reports / 'paths.tsv'
+                line = next(r for r in files[report].splitlines(True) if node + '\t' in r and '\thold\t' in r)
+                for changed in ('', line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+                    report.write_text(files[report].replace(line, changed))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+
     def test_retimed_discard_requires_both_routes_and_block_input(self):
         discard = 'guest|backing|discard'
         copies = ('~DUPLICATE', '~C4_X91_Y14_N0_I2_dff', '~R4_X88_Y14_N0_I10_dff',
