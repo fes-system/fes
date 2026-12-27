@@ -114,7 +114,7 @@ def check_manifest(test, producer, model, size, core_id, rom_id, interfaces, opt
     payload.write_bytes(b'unqualified payload fixture')
     test.addCleanup(payload.unlink, missing_ok=True)
     record = test.record(producer, model)
-    manifest = tomllib.loads(producer.manifest(record, payload).decode())
+    manifest = tomllib.loads(producer.manifest(record, payload, root=test.root).decode())
     test.assertEqual(manifest['format'], 2)
     test.assertEqual(manifest['core']['id'], core_id)
     test.assertEqual(manifest['target'], {'platform': 'de25_nano', 'device': shared.DEVICE,
