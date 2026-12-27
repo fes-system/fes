@@ -118,7 +118,9 @@ What is wired up:
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
   [FES Open C64](../sources/misteross/firmware/c64/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
-  selection uses it by default.
+  selection uses it by default. A separate [Field Notes 64](bundled-firmware.md#field-notes-64)
+  disk can accompany the C64. On a writable package its disk shelf makes
+  personal notebooks without changing the catalog copy.
 
 What is still pending:
 

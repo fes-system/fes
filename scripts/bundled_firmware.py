@@ -153,7 +153,7 @@ FIRMWARE = (
 )
 
 
-# Stage open ROMs for the catalog with --catalog (ADR 0014). The ZX and
+# Stage open ROMs and the BASIC notebook for the catalog with --catalog (ADR 0014). The ZX and
 # C64 objects are catalog-only. The XT BIOS also ships in kit software.
 # Each manifest binds the assembled bytes to source files at --commit.
 ZX81_SOURCES = (
@@ -180,9 +180,17 @@ C64_FIRMWARE = dict(
            'Disk saves and program tapes need a compatible drive or cassette transport. '
            'BASIC copyright (c) Microsoft Corporation. FES font and assembler copyright (c) 2026 FES contributors. '
            'Programs that rely on private ROM routines or custom disk loaders may need original firmware.')
+C64_NOTEBOOK = dict(
+    kind='disk', id='field-notes-64', name='Field Notes 64',
+    version='1.0', core_id='fes.c64', file='NOTES.d64', size=174848,
+    source_files=(f'{C64_ROOT}/NOTES.bas', 'sources/misteross/scripts/c64_basic_media.py', 'LICENSE'),
+    licence_paths=('LICENSE',), licence='GPL-3.0-or-later', licence_name='GNU GPL v3 or later',
+    notice='A BASIC notebook with eight page slots. In Your disks, make a Field Notes 64 disk. '
+           'Start it and press Shift+Escape at READY. Use W to write and R to read a page.')
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
     C64_FIRMWARE,
+    C64_NOTEBOOK,
     # fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also
     # run, then the 4 KiB ZX80 ROM.
     dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 and ZX80 ROMs',
@@ -269,12 +277,12 @@ def git_file(root, commit, path):
     data = subprocess.run(['git', '-C', str(root), 'show', f'{commit}:{path}'],
                           check=True, capture_output=True).stdout
     if (Path(root) / path).read_bytes() != data:
-        raise ValueError(f'{path} differs from {commit}; stage open ROMs from a clean, pushed commit')
+        raise ValueError(f'{path} differs from {commit}; stage catalog files from a clean, pushed commit')
     return data
 
 
-def open_rom_files(entry, root):
-    """Return all assembler sources and model-specific build inputs."""
+def catalog_source_files(entry, root):
+    """Return all source and model-specific build inputs."""
     if 'source_files' in entry:
         return entry['source_files']
     paths = []
@@ -302,16 +310,19 @@ def assemble_open_rom(model, root):
             return b''.join(build_zx81_openrom.build(Path(out), part) for part in ('zx81', 'zx80'))
 
 
-def build_open_rom(entry, root, commit, images):
-    """Assemble an open ROM from the tree (once per model, kept in images)
-    and return its image and the manifest's origins and sources (the
-    commit's files on GitHub)."""
+def build_catalog_image(entry, root, commit, images):
+    """Build from the verified tree and link to the exact sources on GitHub."""
     sources = [{'url': f'{GITHUB_RAW}/{commit}/{path}', 'sha256': sha256(git_file(root, commit, path))}
-               for path in open_rom_files(entry, root)]
-    model = entry['open_rom']
-    if model not in images:
-        images[model] = assemble_open_rom(model, root)
-    image = images[model]
+               for path in catalog_source_files(entry, root)]
+    if entry['kind'] == 'disk':
+        listing, builder, _ = entry['source_files']
+        disk = runpy.run_path(str(Path(root) / builder))['disk']
+        image = disk([Path(root) / listing], entry['name'])
+    else:
+        model = entry['open_rom']
+        if model not in images:
+            images[model] = assemble_open_rom(model, root)
+        image = images[model]
     if len(image) != entry['size']:
         raise ValueError(f"{entry['id']} built {len(image)} bytes, want {entry['size']}")
     return image, sources[:1], sources
@@ -327,8 +338,10 @@ def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
                             check=True, capture_output=True, text=True).stdout.strip()
     staged, images = [], {}
     for entry in firmware:
-        image, origins, sources = build_open_rom(entry, root, commit, images)
-        keys = ['kind', 'id', 'name', 'version', 'core_id', 'rom_id', 'file', 'licence', 'licence_name', 'notice']
+        image, origins, sources = build_catalog_image(entry, root, commit, images)
+        keys = ['kind', 'id', 'name', 'version', 'core_id', 'file', 'licence', 'licence_name', 'notice']
+        if entry['kind'] == 'firmware':
+            keys.insert(5, 'rom_id')
         data = {key: entry[key] for key in keys}
         data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
         data['licence_file'] = 'LICENSE.txt'
@@ -429,8 +442,8 @@ def main():
     parser.add_argument('--cache', type=Path, default=default_cache_dir())
     parser.add_argument('--sources', type=Path, help='also copy corresponding source archives here')
     parser.add_argument('--catalog', action='store_true',
-                        help="stage the catalog-only objects (FES's open ROMs, built from this tree) instead")
-    parser.add_argument('--commit', help='the pushed commit the open ROMs are built from (default HEAD)')
+                        help="stage the catalog objects (open ROMs and Field Notes 64) instead")
+    parser.add_argument('--commit', help='the pushed commit the catalog files are built from (default HEAD)')
     args = parser.parse_args()
     if args.catalog:
         staged = stage_catalog(args.output, commit=args.commit)

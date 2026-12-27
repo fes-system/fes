@@ -21,6 +21,7 @@ type shelfHost struct {
 	mu        sync.Mutex
 	core      string // the shelf's core; empty is the Atari ST
 	freeDOS   bool   // the host bundles a FreeDOS disk
+	notes     bool
 	pkg       string
 	disks     []hostclient.ShelfDisk
 	keptKnown bool
@@ -70,6 +71,10 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		list := protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{}}
 		if h.freeDOS {
 			list.Disks = []protocol.BundledDisk{{ID: "freedos-xt-360", Name: "FreeDOS boot disk", CoreID: "fes.pcxt-dos", Size: 368640, MediaID: strings.Repeat("f", 64)}}
+		}
+		if h.notes {
+			list.Disks = append(list.Disks, protocol.BundledDisk{ID: protocol.FieldNotes64, Name: "Field Notes 64",
+				CoreID: "fes.c64", Size: protocol.C64DiskBytes, MediaID: strings.Repeat("a", 64)})
 		}
 		json.NewEncoder(w).Encode(list)
 		return
@@ -577,6 +582,47 @@ func TestDiskShelfOnAnOlderHostSaysSo(t *testing.T) {
 	waitCoreLibrary(t, a)
 	if snap := shelfSnap(a); len(snap.Rows) != 0 || !strings.Contains(snap.Status, "doesn't have the disk shelf yet") {
 		t.Fatalf("older host: %+v", snap)
+	}
+}
+
+func TestC64FieldNotesShelf(t *testing.T) {
+	a, h := newShelfAppFor(t, &shelfHost{core: "fes.c64", keptKnown: true, notes: true, freeDOS: true,
+		sizes: [2]int64{protocol.C64DiskBytes, protocol.C64DiskBytes}})
+	if got := shelfKinds(a); got != "shelf-notebook,shelf-new" {
+		t.Fatalf("want notebook and blank disk, got %q", got)
+	}
+	shelfPick(t, a, "shelf-notebook")
+	if snap := shelfSnap(a); snap.Title != "Field Notes 64" || len(snap.Rows) != 2 || snap.Rows[0].Name != "Name · Field Notes 64" || snap.Rows[1].Name != "Make the notebook" {
+		t.Fatalf("notebook form: %+v", snap)
+	}
+	shelfPick(t, a, "shelf-make")
+	want := ` {"contents":"field-notes-64","package_id":"` + h.pkg + `","title":"Field Notes 64"}`
+	if got := h.snapshotCalls(); len(got) < 2 || got[len(got)-2] != want {
+		t.Fatalf("make notebook: %q", got)
+	}
+	if snap := shelfSnap(a); len(snap.Rows) != 3 || !strings.Contains(snap.Status, "Shift+Escape") {
+		t.Fatalf("missing launch help: %+v", snap)
+	}
+	shelfPick(t, a, "shelf-notebook")
+	if got := shelfSnap(a).Rows[0].Name; got != "Name · Field Notes 64 2" {
+		t.Fatal(got)
+	}
+	a.mu.Lock()
+	a.diskShelfBackLocked()
+	a.mu.Unlock()
+	shelfPick(t, a, "shelf-new")
+	shelfPick(t, a, "shelf-name")
+	shelfType(t, a, "Work")
+	shelfPick(t, a, "shelf-make")
+	want = ` {"contents":"blank","package_id":"` + h.pkg + `","title":"Work"}`
+	if got := h.snapshotCalls(); len(got) < 2 || got[len(got)-2] != want {
+		t.Fatalf("new blank disk: %q", got)
+	}
+	inDrive := hostclient.ShelfDisk{Title: "Field Notes 64", Size: protocol.C64DiskBytes, InDrive: true}
+	for _, s := range []string{diskShelfDiskLine(inDrive), diskShelfDiskStatus(inDrive)} {
+		if !strings.Contains(s, "drive 8") {
+			t.Fatal(s)
+		}
 	}
 }
 

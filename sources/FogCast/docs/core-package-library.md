@@ -752,6 +752,15 @@ blocks when blank. The original image stays unchanged. Each game keeps
 its own modifications on the target, tied to the exact original image.
 The 1541 is device 8, media unit 0.
 
+When [Field Notes 64](../../../docs/bundled-firmware.md#field-notes-64)
+is installed, **Your disks** also offers **New Field Notes 64 notebook**.
+Choose **Make the notebook**, start it and press Shift+Escape at READY.
+Press 1 to edit a line, Return to finish it, W then 1 to write the first
+page, and R then 1 to read it. Each notebook has eight slots. New copies
+get their own titles and saved changes. The starter disk stays unchanged.
+
+To try a short program on a blank disk, enter
+
     10 PRINT "SAVED ON DISK"
     SAVE"HELLO",8
     NEW
@@ -939,6 +948,8 @@ from before the shelf, tenfoot says the host needs updating.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json shelf fes.atari-st
+fogcast --api http://127.0.0.1:8787 --json shelf-new fes.c64 "Field notes" PACKAGE_ID field-notes-64
+fogcast --api http://127.0.0.1:8787 --json shelf-new fes.c64 "BASIC work" PACKAGE_ID blank
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.atari-st "Work disk 2" PACKAGE_ID
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.atari-st "Side A" PACKAGE_ID 80 1 9
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.pcxt-dos "FreeDOS boot disk" PACKAGE_ID freedos

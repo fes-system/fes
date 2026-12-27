@@ -960,8 +960,8 @@ def fpga_cores(path):
             return ('zx81',), 'open ZX81 ROM and its assembler'
         if parts[1] in APPLE2_SCRIPTS:
             return ('apple2',), 'Apple II socket/card recipe'
-        if parts[1] in ('build_c64_openrom.py', 'sim_c64_openrom.py', 'c64_tape.py'):
-            return ('c64',), 'C64 open ROM and machine test'
+        if parts[1] in ('build_c64_openrom.py', 'sim_c64_openrom.py', 'c64_tape.py', 'c64_basic_media.py'):
+            return ('c64',), 'C64 open ROM, BASIC media and machine test'
         if parts[1] in C64_SCRIPTS:
             return ('c64',), 'Commodore 64 socket/card recipe'
         if parts[1] in ATARI_ST_SCRIPTS:

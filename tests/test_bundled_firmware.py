@@ -287,7 +287,7 @@ class CatalogOpenROMTests(unittest.TestCase):
     def stage(self, out='out'):
         with patch.object(fw, 'assemble_open_rom', self.assemble):
             return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e.get('open_rom') == 'zx81-family'))
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
@@ -317,11 +317,10 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.assertEqual(json.loads((directory / 'manifest.json').read_text()), zx81)
         self.assertEqual(zx81['licence_file'], 'LICENSE.txt')
 
-    def test_real_c64_image_stages_from_its_declared_sources_only(self):
-        entry = fw.C64_FIRMWARE
+    def stage_c64(self, entry):
         self.assertIn(entry, fw.CATALOG_FIRMWARE)
         self.assertNotIn(entry, fw.FIRMWARE)
-        files = fw.open_rom_files(entry, ROOT)
+        files = fw.catalog_source_files(entry, ROOT)
         for name in files:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -334,7 +333,29 @@ class CatalogOpenROMTests(unittest.TestCase):
 
         target = Path(self.tmp.name) / 'catalog'
         staged, = fw.stage_catalog(target, self.root, commit, (entry,))
-        obj = target / 'fes-open-c64'
+        return target / entry['id'], staged, commit, files
+
+    def test_field_notes_is_a_rebuildable_disk_and_not_a_rom(self):
+        obj, staged, commit, files = self.stage_c64(fw.C64_NOTEBOOK)
+        self.assertEqual(staged['id'], 'field-notes-64')
+        self.assertEqual((staged['kind'], staged['core_id'], staged['size']), ('disk', 'fes.c64', 174848))
+        self.assertNotIn('rom_id', staged)
+        self.assertEqual(staged['licence'], 'GPL-3.0-or-later')
+        self.assertEqual((obj / 'LICENSE.txt').read_bytes(), (ROOT / 'LICENSE').read_bytes())
+        self.assertEqual(json.loads((obj / 'manifest.json').read_text()), staged)
+        self.assertEqual(staged['sources'], [
+            {'url': f'{fw.GITHUB_RAW}/{commit}/{f}', 'sha256': sha((ROOT / f).read_bytes())}
+            for f in files])
+        disk = (obj / staged['file']).read_bytes()
+        self.assertEqual(sha(disk), staged['sha256'])
+        self.assertEqual(sha(disk), '6ee50338ee71d612fa459abdd5531efee0c1535dedd286c6014d649b8120b711')
+        listing = self.root / fw.C64_ROOT / 'NOTES.bas'
+        listing.write_text('10 END\n')
+        with self.assertRaisesRegex(ValueError, 'NOTES.bas differs'):
+            fw.stage_catalog(self.root / 'bad', self.root, commit, (fw.C64_NOTEBOOK,))
+
+    def test_real_c64_image_stages_from_its_declared_sources_only(self):
+        obj, staged, commit, files = self.stage_c64(fw.C64_FIRMWARE)
         self.assertEqual(staged['version'], '1.2')
         self.assertIn('Disk saves and program tapes', staged['notice'])
         self.assertNotIn('read-only 1541', staged['notice'])
@@ -356,7 +377,7 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.assertEqual(staged['origins'], staged['sources'][:1])
         (self.root / fw.C64_ROOT / 'drive.asm').write_text('drift')
         with self.assertRaisesRegex(ValueError, 'drive.asm differs from'):
-            fw.stage_catalog(target.parent / 'other', self.root, commit, (entry,))
+            fw.stage_catalog(obj.parent.parent / 'other', self.root, commit, (fw.C64_FIRMWARE,))
 
     def test_rejects_an_unknown_rom_model(self):
         with self.assertRaisesRegex(ValueError, 'unknown open ROM'):
@@ -376,7 +397,7 @@ class CatalogOpenROMTests(unittest.TestCase):
         with patch.object(fw, 'assemble_open_rom', lambda model, root: b'short'), \
                 self.assertRaisesRegex(ValueError, 'built 5 bytes'):
             fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
+                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e.get('open_rom') == 'zx81-family'))
 
 
 if __name__ == '__main__':

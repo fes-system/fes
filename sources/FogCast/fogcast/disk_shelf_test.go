@@ -919,6 +919,93 @@ func TestShelfFollowsTheDeclaredFloppy(t *testing.T) {
 	}
 }
 
+func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
+	ctx := context.Background()
+	f := newShelf(t)
+	raw := familyCorePackage(t, "fes.c64", "c64-firmware", 36<<10, true, protocol.C64DiskWriteInterface(), protocol.C64TapeInterface())
+	inspection, _, err := f.s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ShelfNewDisk{PackageID: inspection.PackageID, Title: "Birds", Contents: protocol.FieldNotes64}
+	makeDisk := func() (ShelfDisk, error) { return f.s.NewShelfDisk(ctx, "fes.c64", req) }
+	refuse := func() {
+		t.Helper()
+		if _, err := makeDisk(); apiCode(err) != protocol.CodeUnsupportedOperation {
+			t.Fatalf("expected no usable template, got %v", err)
+		}
+	}
+	load := func(id string, data []byte) {
+		t.Helper()
+		root := t.TempDir()
+		addNamedBundledDisk(t, root, "fes.c64", id, data)
+		f.s.LoadFirmware(ctx, "", root)
+	}
+	refuse()
+	template := blankC64Disk()
+	load(protocol.FieldNotes64, template)
+	refuse()
+	bam := template[c64BAM:]
+	copy(bam[258:], []byte{0x82, 17, 0})
+	copy(bam[261:], []byte("NOTES"))
+	copy(bam[266:], bytes.Repeat([]byte{0xa0}, 11))
+	bam[276] = '2'
+	load(protocol.FieldNotes64, template)
+	refuse()
+	bam[276] = 0xa0
+	copy(template[336*256:], []byte{0, 7, 1, 8, 0, 0, 0, 0})
+	load("different-disk", template)
+	refuse()
+	load(protocol.FieldNotes64, template[:len(template)-1])
+	refuse()
+	load(protocol.FieldNotes64, template)
+	source := fmt.Sprintf("%x", sha256.Sum256(template))
+	first, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatalf("duplicate title accepted: %v", err)
+	}
+	req.Title = "Plants"
+	second, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.MediaID == second.MediaID || first.GameID == second.GameID {
+		t.Fatal("notebook copies share an identity")
+	}
+	// Removing or updating the template must not remove an existing book.
+	f.s.LoadFirmware(ctx, "", "")
+	refuse()
+	for _, disk := range []ShelfDisk{first, second} {
+		data := f.media(t, disk.MediaID)
+		if disk.MediaID == source || !disk.Made || disk.Kept != ShelfKeptNone || len(data) != len(template) {
+			t.Fatalf("notebook %+v", disk)
+		}
+		header := data[c64BAM:]
+		if !bytes.Equal(header[144:160], append([]byte(strings.ToUpper(disk.Title)), bytes.Repeat([]byte{0xa0}, 16-len(disk.Title))...)) || header[162] == 0 || header[163] == 0 {
+			t.Fatal("label or ID missing")
+		}
+		copy(header[144:160], bam[144:160])
+		copy(header[162:164], bam[162:164])
+		if !bytes.Equal(data, template) {
+			t.Fatal("copy changed program or directory")
+		}
+	}
+	if !bytes.Equal(template, f.media(t, source)) {
+		t.Fatal("source changed")
+	}
+	st := ShelfNewDisk{PackageID: f.pkg, Title: "Not an ST disk", Contents: protocol.FieldNotes64}
+	if _, err := f.s.NewShelfDisk(ctx, "fes.atari-st", st); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatal(err)
+	}
+	pc := ShelfNewDisk{PackageID: f.withPcxt(t, nil), Title: "Not a PC disk", Contents: protocol.FieldNotes64}
+	if _, err := f.s.NewShelfDisk(ctx, pcxtCoreID, pc); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatal(err)
+	}
+}
+
 func TestC64ShelfCreatesFresh1541Volume(t *testing.T) {
 	ctx := context.Background()
 	f := newShelf(t)

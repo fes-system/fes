@@ -749,6 +749,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_c64_openrom.py': {'c64'},
             'scripts/sim_c64_openrom.py': {'c64'},
             'scripts/c64_tape.py': {'c64'},
+            'scripts/c64_basic_media.py': {'c64'},
             'firmware/c64/keyboard.asm': {'c64'},
             'firmware/c64/characters.py': {'c64'},
             'scripts/build_zx81_openrom.py': {'zx81'},

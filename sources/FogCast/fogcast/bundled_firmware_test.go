@@ -83,8 +83,13 @@ func TestLoadBundledFirmwareImportsAndListsValidObjects(t *testing.T) {
 // addBundledDisk writes a disk object for coreID into a bundled directory.
 func addBundledDisk(t *testing.T, root, coreID string, image []byte) {
 	t.Helper()
+	addNamedBundledDisk(t, root, coreID, "boot-disk-test", image)
+}
+
+func addNamedBundledDisk(t *testing.T, root, coreID, id string, image []byte) {
+	t.Helper()
 	m := bundledfirmware.Manifest{
-		Format: bundledfirmware.Format, Kind: bundledfirmware.KindDisk, ID: "boot-disk-test", Name: "Test boot disk",
+		Format: bundledfirmware.Format, Kind: bundledfirmware.KindDisk, ID: id, Name: "Test boot disk",
 		Version: "1", CoreID: coreID, File: "boot.img", Size: int64(len(image)),
 		SHA256:  fmt.Sprintf("%x", sha256.Sum256(image)),
 		Licence: "GPL-2.0-only", LicenceName: "GNU General Public License v2", LicenceFile: "LICENSE.txt",

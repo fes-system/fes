@@ -60,7 +60,8 @@ const (
 )
 
 // NewShelfDiskRequest asks for a new disk. Drive is the shelf's, as
-// DiskShelf reported it. An ST disk is blank, and zero geometry is the
+// DiskShelf reported it. A C64 disk is blank or a copy of Field Notes 64.
+// An ST disk is blank, and zero geometry is the
 // 720 KiB disk. A PC/XT disk is 360 KiB and takes no geometry; Contents is
 // blank or freedos.
 type NewShelfDiskRequest struct {
@@ -166,10 +167,13 @@ func (c *Client) NewShelfDisk(ctx context.Context, coreID string, req NewShelfDi
 	var want int64
 	switch req.Drive {
 	case ShelfDriveC64:
-		if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 || (req.Contents != "" && req.Contents != ShelfContentsBlank) {
+		if req.Contents == "" {
+			req.Contents = ShelfContentsBlank
+		}
+		if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 || (req.Contents != ShelfContentsBlank && req.Contents != protocol.FieldNotes64) {
 			return ShelfDisk{}, fmt.Errorf("new C64 shelf disk request is invalid")
 		}
-		payload["contents"] = ShelfContentsBlank
+		payload["contents"] = req.Contents
 		want = protocol.C64DiskBytes
 	case ShelfDriveAtariSt:
 		geometry, ok := atarist.Geometry(req.Tracks, req.Heads, req.Sectors)

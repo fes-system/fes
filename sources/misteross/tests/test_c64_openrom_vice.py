@@ -11,6 +11,7 @@ from unittest.mock import patch
 # Keep scripts/test_*.py off the discovery path for other suites.
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     import build_c64_openrom as rom
+    import c64_basic_media
     import c64_tape
     import sim_c64_openrom as sim
     from c64_gcr import offset
@@ -277,6 +278,27 @@ class OpenC64SystemTests(unittest.TestCase):
                 start = offset(t, s)
                 expected[start:start+256] = bytes(range(256))
                 self.assertEqual(self.saved_disk, expected)
+
+    def test_field_notes_disk_reopens_a_page_on_cold_boot(self):
+        listing = Path(__file__).resolve().parents[1] / 'firmware/c64/NOTES.bas'
+        disk = c64_basic_media.disk([listing], 'FIELD NOTES 64')
+        for model in ('pal', 'ntsc'):
+            with self.subTest(model=model):
+                def notebook(image, keys):
+                    return self.boot('LOAD"NOTES",8', 'RUN', keys, disk=image, writable=True,
+                                     model=model, cycles=50_000_000)[1]
+
+                rows = notebook(disk, '1FIRST SNOW\n8RAIN, WIND AND CLOUD\nW1Q')
+                self.assertIn('SAVED FES NOTE 1.', rows)
+                written = self.saved_disk
+                self.assertNotEqual(written, disk)
+                rows = notebook(written, 'R1Q')
+                self.assertIn('LOADED FES NOTE 1.', rows)
+                self.assertTrue(any('RAIN, WIND AND CLOUD' in row for row in rows))
+                self.assertTrue(any('FIRST SNOW' in row for row in rows))
+                self.assertEqual(self.saved_disk, written)
+                self.assertTrue(any('FILE EXISTS' in row for row in notebook(written, 'W1Q')))
+                self.assertEqual(self.saved_disk, written)
 
     def test_cassette_record_and_reopen(self):
         for model in ('pal', 'ntsc'):

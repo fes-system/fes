@@ -130,7 +130,7 @@ type DiskShelf struct {
 }
 
 // ShelfNewDisk asks for a new disk on a shelf. Title is the disk's name in
-// the library. A C64 disk is a blank 35-track D64 with no geometry options.
+// the library. A C64 disk is a 35-track D64, blank or a copy of Field Notes 64.
 // An ST disk is blank, and zero geometry is the 720 KiB disk.
 // A PC/XT disk is 360 KiB and takes no geometry; Contents is blank (the
 // default) or freedos, a copy of the bundled FreeDOS boot disk.
@@ -166,6 +166,7 @@ var (
 	errShelfDisk       = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "that is not a disk on this shelf", Phase: "request"}
 	errShelfFamily     = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "that computer has no disk shelf", Phase: "request"}
 	errShelfContents   = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "that computer cannot make a disk like that", Phase: "request"}
+	errShelfNoNotes    = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "this host has no usable Field Notes 64 disk to copy", Phase: "admission"}
 	errShelfNoFreeDOS  = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "this host has no FreeDOS disk to copy", Phase: "admission"}
 	errShelfName       = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "a game or disk already has that name", Phase: "request"}
 	errShelfKitRunning = &protocol.APIError{Code: protocol.CodeBusy, Message: "stop the running computer before discarding saved changes", Phase: "admission"}
@@ -473,9 +474,6 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	if protocol.ValidateDigest(req.PackageID) != nil {
 		return ShelfDisk{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	if req.Contents != "" && req.Contents != ShelfContentsBlank && req.Contents != ShelfContentsFreeDOS {
-		return ShelfDisk{}, errShelfContents
-	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	inspection, err := s.installedCoreInspection(ctx, req.PackageID)
@@ -512,13 +510,29 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	}, nil
 }
 
-// A blank 1541 volume has a block allocation map in 18/0 and an empty
-// directory in 18/1. Keep the rest of track 18 free for directory growth.
-func newC64ShelfImage(_ *Service, _ context.Context, d corepackage.Descriptor, req ShelfNewDisk) ([]byte, error) {
+// newC64ShelfImage gives a blank disk or a private copy of Field Notes 64
+// its own label and disk ID. No user disk is ever a template.
+func newC64ShelfImage(s *Service, ctx context.Context, d corepackage.Descriptor, req ShelfNewDisk) ([]byte, error) {
 	if drive, ok := shelfDriveOf(d); !ok || drive != ShelfDriveC64 {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 || (req.Contents != "" && req.Contents != ShelfContentsBlank) {
+	if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 {
+		return nil, errShelfContents
+	}
+	var image []byte
+	switch req.Contents {
+	case "", ShelfContentsBlank:
+		image = blankC64Disk()
+	case protocol.FieldNotes64:
+		disk, ok := s.bundledDisk(d.Core.ID)
+		if !ok || !disk.IsFieldNotes64() {
+			return nil, errShelfNoNotes
+		}
+		image, ok = s.bundledDiskImage(ctx, disk)
+		if !ok || !isNotebookDisk(image) {
+			return nil, errShelfNoNotes
+		}
+	default:
 		return nil, errShelfContents
 	}
 	var id [2]byte
@@ -526,8 +540,34 @@ func newC64ShelfImage(_ *Service, _ context.Context, d corepackage.Descriptor, r
 		return nil, canonicalError(protocol.CodeInternal, err)
 	}
 	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	bam := image[c64BAM:]
+	for i := 144; i < 160; i++ {
+		bam[i] = 0xa0
+	}
+	copy(bam[144:160], shelfVolumeLabel(req.Title, 16))
+	bam[162], bam[163] = digits[int(id[0])%len(digits)], digits[int(id[1])%len(digits)]
+	return image, nil
+}
+
+const c64BAM = 17 * 21 * 256 // track 18 sector 0
+
+// The signed template has a standard BAM pointing to 18/1 and NOTES as
+// its first closed PRG. Check the layout before replacing the volume label.
+func isNotebookDisk(image []byte) bool {
+	if int64(len(image)) != protocol.C64DiskBytes {
+		return false
+	}
+	bam, directory := image[c64BAM:c64BAM+256], image[c64BAM+256:c64BAM+512]
+	return bytes.Equal(bam[:4], []byte{18, 1, 'A', 0}) &&
+		directory[2] == 0x82 && directory[3] != 0 &&
+		bytes.Equal(directory[5:21], append([]byte("NOTES"), bytes.Repeat([]byte{0xa0}, 11)...))
+}
+
+// A blank 1541 volume reserves the BAM and an empty directory in 18/1.
+// Keep the rest of track 18 free for directory growth.
+func blankC64Disk() []byte {
 	image := make([]byte, protocol.C64DiskBytes)
-	bam := image[17*21*256:]
+	bam := image[c64BAM:]
 	copy(bam, []byte{18, 1, 'A', 0})
 	for track := 1; track <= 35; track++ {
 		sectors := 17
@@ -548,19 +588,17 @@ func newC64ShelfImage(_ *Service, _ context.Context, d corepackage.Descriptor, r
 			entry[1+sector/8] |= 1 << (sector % 8)
 		}
 	}
-	for i := 144; i < 171; i++ {
+	for i := 160; i < 171; i++ {
 		bam[i] = 0xa0
 	}
-	copy(bam[144:160], shelfVolumeLabel(req.Title, 16))
-	bam[162], bam[163] = digits[int(id[0])%len(digits)], digits[int(id[1])%len(digits)]
 	copy(bam[165:], "2A")
 	bam[257] = 0xff
-	return image, nil
+	return image
 }
 
 // newAtariStShelfImage formats a blank ST disk at the requested geometry.
 func newAtariStShelfImage(_ *Service, _ context.Context, descriptor corepackage.Descriptor, req ShelfNewDisk) ([]byte, error) {
-	if req.Contents == ShelfContentsFreeDOS {
+	if req.Contents != "" && req.Contents != ShelfContentsBlank {
 		return nil, errShelfContents
 	}
 	var serial [3]byte
@@ -591,12 +629,19 @@ func newPcxtShelfImage(s *Service, ctx context.Context, descriptor corepackage.D
 		return nil, canonicalError(protocol.CodeInternal, err)
 	}
 	label := shelfVolumeLabel(req.Title, 11)
-	if req.Contents != ShelfContentsFreeDOS {
+	if req.Contents == "" || req.Contents == ShelfContentsBlank {
 		return pcdisk.Blank(label, serial)
 	}
-	boot, err := s.bundledDiskImage(ctx, descriptor.Core.ID)
-	if err != nil {
-		return nil, err
+	if req.Contents != ShelfContentsFreeDOS {
+		return nil, errShelfContents
+	}
+	disk, ok := s.bundledDisk(descriptor.Core.ID)
+	if !ok {
+		return nil, errShelfNoFreeDOS
+	}
+	boot, ok := s.bundledDiskImage(ctx, disk)
+	if !ok {
+		return nil, errShelfNoFreeDOS
 	}
 	image, err := pcdisk.Named(boot, label, serial)
 	if err != nil {
