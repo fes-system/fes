@@ -133,7 +133,7 @@ void SystemFiles(const std::string& card, const std::string& directory)
 	De25NdsImage image;
 	assert(!image.Open(card, 8192, files).ok());
 	Put(profile,0x20,0x7fc0);
-	// The first calibration endpoint is (64,64), ADC (0x123,0x234).
+	// Screen points (64,64) and (255,191) are one-based in the firmware.
 	Put(profile,0x3fe58,0x02340123);
 	Put(profile,0x3fe5c,0x0eee4040);
 	Put(profile,0x3fe60,0xbfff0ddd);
@@ -150,8 +150,10 @@ void SystemFiles(const std::string& card, const std::string& directory)
 	assert(!loader.SetTouch(64,64,true,deadline).ok());
 	p.grant = true;
 	assert(loader.StartGuest(deadline).ok());
-	assert(loader.SetTouch(64,64,true,deadline).ok() && p.reg[9] == 0x82340123);
-	assert(loader.SetTouch(255,191,true,deadline).ok() && p.reg[9] == 0x8ddd0eee);
+	assert(loader.SetTouch(0,0,true,deadline).ok() && p.reg[9] == 0x80000000);
+	assert(loader.SetTouch(63,63,true,deadline).ok() && p.reg[9] == 0x82340123);
+	assert(loader.SetTouch(254,190,true,deadline).ok() && p.reg[9] == 0x8ddd0eee);
+	assert(loader.SetTouch(255,191,true,deadline).ok() && p.reg[9] == 0x8df40f00);
 	assert(loader.SetTouch(255,191,false,deadline).ok() && !p.reg[9]);
 	assert(loader.StopAndSave(deadline).ok());
 	for (const auto& file : {files.firmware, files.bios7, files.bios9}) assert(!unlink(file.c_str()));

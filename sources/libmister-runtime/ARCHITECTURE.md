@@ -456,6 +456,13 @@ card in 16 KiB chunks and checks each region, including BIOS slots, before
 returning. It never issues RUN or STOP. A failed transfer leaves execution held.
 The caller owns the grant, the deadline and any save transaction.
 
+The host snapshots the two calibration points when it loads the user
+profile. For supplied firmware, screen coordinates start at (1,1). The
+host converts them to zero-based LCD coordinates before interpolation.
+The synthetic profile already uses zero-based coordinates. The native
+loader builds its two ADC tables from that snapshot. The simulator uses
+the same points even if the guest reuses its settings area in main RAM.
+
 The [ARM entry stubs](src/native/de25_nds_bootstrap.S) are original source.
 With ARM bare-metal binutils on PATH, run `python3 tools/de25_nds_bootstrap.py`
 from this directory to compare the assembled bytes to the header. Use

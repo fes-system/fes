@@ -385,6 +385,13 @@ per-title save directories under the supplied data root. CPU HDMI stacks the
 two screens. `set_nds_touch` addresses the lower screen in physical
 HDMI coordinates and checks the active generation.
 
+The native loader and simulator take touchscreen calibration from the
+selected user settings at launch. Supplied firmware stores screen points
+starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-emu.github.io/gbatek/#touchscreen-position).
+The built-in FES profile starts at (0,0) and retains its original ADC
+mapping. Both paths preserve the settings bytes presented to the guest.
+Later writes to the guest RAM copy leave the host calibration unchanged.
+
 Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
