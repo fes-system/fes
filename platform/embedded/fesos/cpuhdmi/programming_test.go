@@ -14,17 +14,27 @@ import (
 
 func TestProgrammingPicture(t *testing.T) {
 	for _, tc := range []struct {
-		mode    PresentMode
-		scale   ScaleMode
-		picture image.Rectangle
+		id            string
+		mode          PresentMode
+		scale         ScaleMode
+		width, height int
 	}{
-		{ModeFrame, ScaleBilinear, image.Rect(320, 0, 960, 480)},
-		{ModeStripe, ScaleNearest, image.Rect(280, 0, 1000, 540)},
+		{"fes.spectrum", ModeFrame, ScaleBilinear, 320, 240},
+		{"fes.zx81", ModeStripe, ScaleNearest, 360, 270},
+		{"fes.c64", ModeBeam, ScaleBilinear, 384, 272},
+		{"fes.c64", ModeStripe, ScaleNearest, 384, 247},
 	} {
-		t.Run(tc.mode.String(), func(t *testing.T) {
+		t.Run(tc.id+"/"+tc.mode.String(), func(t *testing.T) {
 			fb := newFakeWorkerBackend(t)
+			if tc.mode == ModeBeam {
+				fb.capTrailers[0][beaconMagicWord].Store(RasterBeaconMagic)
+				fb.capTrailers[0][beaconWord].Store((1 << 10) | 120)
+			}
 			w := NewWorker(nil, fb)
-			p := tc.picture
+			p := ProgrammingPicture(tc.id)
+			if p.Empty() {
+				t.Fatal("missing programming picture")
+			}
 			ov := make([]uint32, OutWidth*OutHeight)
 			ov[7*OutWidth+4] = 0xff224466
 			ov[7*OutWidth+p.Min.X-1] = 0x80332211
@@ -45,8 +55,12 @@ func TestProgrammingPicture(t *testing.T) {
 			defer w.Stop(context.Background())
 
 			publish := func(seq uint32) {
-				publishFakeSlot(fb, int(seq-1), seq, 2, 2, FormatIndex8, func(s []uint32) {
-					s[0], s[CaptureStrideWordsIndex8] = 0x0201, 0x0403
+				publishFakeSlot(fb, int(seq-1), seq, tc.width, tc.height, FormatIndex8, func(s []uint32) {
+					// Mark the four corners of each full capture, including borders.
+					right := tc.width/4 - 1
+					bottom := (tc.height - 1) * CaptureStrideWordsIndex8
+					s[0], s[right] = 1, 2<<24
+					s[bottom], s[bottom+right] = 3, 4<<24
 					copy(s[CapturePaletteWordOffset+1:], []uint32{0xff0000, 0x00ff00, 0x0000ff, 0xffffff})
 				})
 				waitPresented(t, w, uint64(seq))
@@ -79,7 +93,7 @@ func TestProgrammingPicture(t *testing.T) {
 			setOverlay(view)
 			for seq := uint32(1); seq <= 3; seq++ {
 				if seq > 1 {
-					publish(seq) // exercise both slots and then reuse the first
+					publish(seq) // reuse the active slot in beam mode, alternate otherwise
 				}
 				f := capture("display")
 				check(f, p.Min.X, 0, 0xff0000)
@@ -94,7 +108,7 @@ func TestProgrammingPicture(t *testing.T) {
 				check(f, 640, p.Max.Y, 0x336699)
 				check(f, 640, p.Max.Y+1, 0)
 			}
-			if got := capture("raw"); got.Width != 2 || got.Height != 2 || !bytes.Equal(raw.RGB24, got.RGB24) {
+			if got := capture("raw"); got.Width != uint32(tc.width) || got.Height != uint32(tc.height) || !bytes.Equal(raw.RGB24, got.RGB24) {
 				t.Fatal("dock changed the raw frame")
 			}
 			// A key animation updates the keyboard even if BASIC is idle.
@@ -116,7 +130,8 @@ func TestProgrammingPicture(t *testing.T) {
 func TestProgrammingGeometryAndStripeReadiness(t *testing.T) {
 	if ProgrammingPicture("fes.spectrum") != image.Rect(320, 0, 960, 480) ||
 		ProgrammingPicture("fes.zx81") != image.Rect(280, 0, 1000, 540) ||
-		ProgrammingPicture("fes.c64") != (image.Rectangle{}) {
+		ProgrammingPicture("fes.c64") != image.Rect(256, 0, 1024, 544) ||
+		ProgrammingPicture("mister.c64") != (image.Rectangle{}) {
 		t.Fatal("unexpected core programming layout")
 	}
 	normal := image.Rect(PictureLeft, 0, PictureLeft+PictureWidth, PictureHeight)
@@ -126,7 +141,7 @@ func TestProgrammingGeometryAndStripeReadiness(t *testing.T) {
 			t.Fatalf("unsupported picture %v selected %v", invalid, got)
 		}
 	}
-	for _, h := range []int{480, 540} {
+	for _, h := range []int{480, 540, 544} {
 		_, last := SourceRowsForBand(240, h, ScaleNearest, CRTNone, 0, h/2)
 		if last != 120 {
 			t.Fatalf("%d-line picture: half-frame requires %d source rows, want 120", h, last)
@@ -151,7 +166,7 @@ func TestProgrammingCRTBottomEdge(t *testing.T) {
 	// every filter. In particular full CRT samples beyond the last output row.
 	const w, h = 320, 240
 	fb.capSlots[0][(h-1)*CaptureStrideWordsBGRX+w-1] = 0xffffff
-	for _, id := range []string{"fes.spectrum", "fes.zx81"} {
+	for _, id := range []string{"fes.spectrum", "fes.zx81", "fes.c64"} {
 		p := ProgrammingPicture(id)
 		v := s.prepareOverlay(&OverlayView{Pixels: m.ScanoutSlots[1], Picture: p})
 		for _, crt := range []CRTMode{CRTScanlines, CRTGrille, CRTShadowMask, CRTFull} {
@@ -219,9 +234,9 @@ func TestProgrammingHorizontalDispatch(t *testing.T) {
 	// can hardwire 320/640/720/800 to 960. Check the actual dispatch argument.
 	s := NewScaler(nil)
 	defer s.Close()
-	for _, w := range []int{320, 640, 720, 800} {
+	for _, w := range []int{320, 384, 640, 720, 800} {
 		for _, mode := range []ScaleMode{ScaleNearest, ScaleBilinear} {
-			for _, id := range []string{"fes.spectrum", "fes.zx81", ""} {
+			for _, id := range []string{"fes.spectrum", "fes.zx81", "fes.c64", ""} {
 				v := &OverlayView{Pixels: 1, Picture: ProgrammingPicture(id)}
 				a := s.buildScaleArgs(0, CaptureStrideWordsIndex8, w, mode, CRTNone, FormatIndex8, 0,
 					0, OutWidth, PictureLeft, 0, v.picture().Dy(), true, v, s.scratchA)
