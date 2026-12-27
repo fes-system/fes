@@ -22,6 +22,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -536,33 +537,94 @@ def validate_frame_store(cells: dict) -> None:
         raise BuildError("native frame banks must share one HDMI read clock")
 
 
+def _routed_ddr_graph(design: dict) -> dict:
+    """Recover the HPS input tie-offs that nextpnr writes as inversion bits.
+
+    Mistral's FES_PINMAP_V1 records PIN_SIG=0, PIN_0=1 and PIN_1=2. A
+    disconnected scalar has an empty connection. The JSON writer gives
+    each disconnected bus bit a private integer to preserve its position.
+    Never infer a constant from either representation alone.
+    """
+    top = design["modules"][TOP]
+    cells = top["cells"]
+    memories = [name for name, cell in cells.items()
+                if cell["type"] == "cyclonev_hps_interface_fpga2sdram"]
+    if len(memories) != 1:
+        raise BuildError("routed design must contain exactly one fpga2sdram cell")
+    name = memories[0]
+    memory = cells[name]
+    attrs = memory.get("attributes", {})
+    if attrs.get("NEXTPNR_BEL") != "cyclonev_hps_interface_fpga2sdram.52.53.0":
+        raise BuildError("missing or misplaced routed fpga2sdram")
+    try:
+        mapping = json.loads(bytes.fromhex(attrs["FES_PINMAP_V1"]))
+        pins = mapping["pins"]
+        if not isinstance(pins, dict) or type(mapping["count"]) is not int or mapping["count"] != len(pins):
+            raise ValueError
+    except (KeyError, ValueError, TypeError) as exc:
+        raise BuildError("invalid routed fpga2sdram pin map") from exc
+
+    uses = Counter(bit for cell in cells.values() for bits in cell["connections"].values() for bit in bits)
+    for group in ("ports", "netnames"):
+        for item in top.get(group, {}).values():
+            uses.update(item["bits"])
+    drivers = Counter(bit for cell in cells.values() for port, bits in cell["connections"].items()
+                      if cell["port_directions"].get(port) == "output" for bit in bits)
+    ports = dict(memory["connections"])
+    widths = {port: width for port, (_, width) in fes_de10nano_evidence.HPS_DDR_CFG_PORTS.items()}
+    widths.update(dict.fromkeys(fes_de10nano_evidence.HPS_DDR_COMMAND_INPUTS, 1))
+    widths.update(cmd_data_0=60, cmd_data_1=60)
+    for port, width in widths.items():
+        bits = ports.get(port)
+        if (memory["port_directions"].get(port) != "input" or not isinstance(bits, list)
+                or not (len(bits) == width or (width == 1 and not bits))):
+            raise BuildError(f"invalid routed fpga2sdram input {port}")
+        decoded = []
+        for index, bit in enumerate(bits or [None]):
+            pin = port if width == 1 else f"{port}[{index}]"
+            entry = pins.get(pin)
+            if (not isinstance(entry, list) or entry[1:] != [pin] or type(entry[0]) is not int
+                    or entry[0] not in (0, 1, 2)):
+                raise BuildError(f"invalid routed fpga2sdram pin {pin}")
+            if entry[0] == 0:
+                if type(bit) is not int or drivers[bit] != 1:
+                    raise BuildError(f"routed fpga2sdram {pin} needs one driver")
+                decoded.append(bit)
+            else:
+                if bits and (width == 1 or type(bit) is not int or uses[bit] != 1):
+                    raise BuildError(f"routed fpga2sdram {pin} tie-off conflicts with a connection")
+                decoded.append(str(entry[0] - 1))
+        ports[port] = decoded
+    normalized = {**cells, name: {**memory, "connections": ports}}
+    return {"modules": {TOP: {**top, "cells": normalized}}}
+
+
 def _session_display_evidence(design: dict, label: str, source_root: Path) -> dict:
     """Port 0 reads only the display. Port 1 carries tape reads and writes."""
-    normalized = fes_de10nano_evidence.layout_graph_with_constants(design)
-    evidence = fes_de10nano_evidence.hps_ddr_layout_evidence(normalized, label, source_root, idle=False)
-    cells = normalized["modules"][TOP].get("cells", {})
+    evidence = fes_de10nano_evidence.hps_ddr_layout_evidence(design, label, source_root, idle=False)
+    cells = design["modules"][TOP].get("cells", {})
     memory = next(cell for cell in cells.values()
                   if cell.get("type") == "cyclonev_hps_interface_fpga2sdram")
     ports = memory.get("connections", {})
     unused = tuple(f"cmd_valid_{port}" for port in range(2, 6)) + tuple(
         f"wr_valid_{port}" for port in (0, 1, 3))
-    grounds = [["0"]] + [cell.get("connections", {}).get("Q") for cell in cells.values()
-        if cell.get("type") == "MISTRAL_CONST"
-        and set(str(cell.get("parameters", {}).get("LUT", ""))) == {"0"}
-        and isinstance(cell.get("connections", {}).get("Q"), list)
-        and len(cell["connections"]["Q"]) == 1]
-    if any(ports.get(port) not in grounds for port in unused) or ports.get("cmd_data_0", [])[1:2] not in grounds:
+    display = ports.get("cmd_data_0", [])
+    if any(ports.get(port) != ["0"] for port in unused) or display[1:2] != ["0"]:
         raise BuildError("session display DDR writes and unused ports must be tied low")
+    constants = [cell.get("connections", {}).get("Q") for cell in cells.values()
+                 if cell.get("type") == "MISTRAL_CONST"]
+    if (len(display) != 60 or display[:1] != ports.get("cmd_valid_0")
+            or type(display[0]) is not int or display[:1] in constants):
+        raise BuildError("session display DDR port 0 requires a live read strobe")
     # Tape is the only allowed writer. Command bit 1 and data valid must
     # be the same live net. Neither a tied-off writer nor a spare master
     # may pass just because the plane has its original read-only layout.
     command = ports.get("cmd_data_1", [])
     writes = ports.get("wr_valid_2", [])
     live = (ports.get("cmd_valid_1", []), command[:1], writes)
-    constants = [cell.get("connections", {}).get("Q") for cell in cells.values()
-                 if cell.get("type") == "MISTRAL_CONST"]
     if (len(command) != 60 or command[1:2] != writes or
-            any(len(pin) != 1 or type(pin[0]) is not int or pin in constants for pin in live)):
+            any(len(pin) != 1 or type(pin[0]) is not int or pin in constants for pin in live) or
+            len({display[0], *(pin[0] for pin in live)}) != 4):
         raise BuildError("cassette DDR port 1 requires live read, command and matched write strobes")
     for name, cell in cells.items():
         if (name.startswith("display.scanout.reader.") and cell.get("type") == "MISTRAL_M10K"
@@ -632,7 +694,7 @@ def validate_build_evidence(output: Path, *, gpu_backend: str = C64_GPU_BACKEND,
     synth = validate_synth_evidence(output, source_root=source_root)
     reject_async_m10k_reads(routed)
     _i2c_evidence(routed, "routed")
-    display = _session_display_evidence(routed, "routed", source_root)
+    display = _session_display_evidence(_routed_ddr_graph(routed), "routed", source_root)
     sockets = validate_routed_shell(routed)
     route_text = (output / "nextpnr.log").read_text(encoding="utf-8", errors="replace")
     if "Info: Program finished normally." not in route_text or "unrouted" in route_text.lower():
