@@ -454,8 +454,11 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		extension := strings.ToLower(filepath.Ext(name))
+		var arcadeSet *builtinArcadeGame
 		if root.System == protocol.ArcadePlatform && extension == ".zip" {
-			return nil // A MAME set: the .mra files that read it are the games.
+			if arcadeSet = builtinArcade(name); arcadeSet == nil {
+				return nil // The .mra files that read this MAME set are the games.
+			}
 		}
 		m3Set := model3SetCandidate(root.System, name)
 		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil {
@@ -464,9 +467,9 @@ func (s Scanner) collectRootCandidates(
 		kind := SourceKindRaw
 		recognised := true
 		set := neoGeoSetCandidate(root.System, name)
-		if extension == ".zip" && set == nil && m3Set == nil {
+		if extension == ".zip" && set == nil && m3Set == nil && arcadeSet == nil {
 			kind = SourceKindZIP
-		} else if _, ok := extensions[extension]; !ok && set == nil && m3Set == nil {
+		} else if _, ok := extensions[extension]; !ok && set == nil && m3Set == nil && arcadeSet == nil {
 			recognised = false
 		}
 
@@ -493,6 +496,8 @@ func (s Scanner) collectRootCandidates(
 			title = set.Title
 		} else if m3Set != nil {
 			title = m3Set.Title
+		} else if arcadeSet != nil {
+			title = arcadeSet.title
 		}
 		candidate := Candidate{
 			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
@@ -575,6 +580,11 @@ func (s Scanner) collectRootCandidates(
 				classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
 			} else if set != nil {
 				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
+			} else if arcadeSet != nil {
+				// Missing ROMs are found at launch: another zip may hold them.
+				if _, err := zip.NewReader(source, openedInfo.Size()); err != nil {
+					invalidateZIP(&candidate, reasonZIPCorrupt)
+				}
 			} else if m3Set != nil {
 				classifyModel3Set(source, openedInfo.Size(), &candidate)
 				if candidate.State == SourceStateAvailable {
@@ -604,6 +614,9 @@ func (s Scanner) collectRootCandidates(
 		candidates = append(candidates, candidate)
 		return nil
 	})
+	if root.System == protocol.ArcadePlatform {
+		candidates = dropRepeatedArcadeGames(candidates)
+	}
 	if root.System == protocol.Model3Platform {
 		standalone := make(map[string]struct{}, len(candidates))
 		for _, c := range candidates {

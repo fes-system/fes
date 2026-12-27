@@ -569,5 +569,34 @@ class UploadTest(unittest.TestCase):
         self.assertNotEqual((self.origin / "v2/nightly").resolve().name, first["generation"])
 
 
+    def test_refuses_to_lose_a_live_core_setting(self):
+        def feed(name, package, settings, signed=True):
+            path = self.feed(name, {})
+            index = dict(cores=[dict(core_id="fes.zx81", artifact=dict(package_id=package))], feed=name)
+            (path / "index.json").write_text(json.dumps(index))
+            if settings:
+                (path / "core-options.json").write_text(json.dumps(
+                    dict(packages=[dict(core_id="fes.zx81", package_id=package, options={})])))
+                if signed:
+                    (path / "core-options.json.sig").write_text("signature")
+            return path
+
+        def upload(path):
+            return nightly_catalog.upload(path, "origin-host", str(self.origin))["generation"]
+
+        live = self.origin / "v2/nightly"
+        upload(feed("before settings", "p1", settings=False))
+        first = upload(feed("settings", "p1", settings=True))
+        with self.assertRaisesRegex(ValueError, "fes.zx81"):
+            upload(feed("lost", "p1", settings=False))
+        with self.assertRaisesRegex(FileNotFoundError, "core-options.json.sig"):
+            upload(feed("unsigned", "p1", settings=True, signed=False))
+        self.assertEqual(live.resolve().name, first)
+        upload(feed("kept", "p1", settings=True))
+        self.assertTrue((live / "core-options.json.sig").is_file())
+        # A new package of the core brings its own settings, or none.
+        upload(feed("new package", "p2", settings=False))
+
+
 if __name__ == "__main__":
     unittest.main()

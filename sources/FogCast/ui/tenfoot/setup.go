@@ -178,6 +178,10 @@ func (a *App) openSetupStepLocked(i int) bool {
 		// no catalog is set (a second ask while one runs is dropped).
 		a.refreshKitSoftwareLocked(true)
 	}
+	if setupSteps[i].id == "folders" {
+		// The step names the games web page and its PIN.
+		a.refreshSettingsStorageLocked()
+	}
 	a.publishSetupStatusLocked(a.clockNowLocked())
 	a.openRoomLocked(setupSteps[i].room)
 	return a.room != nil

@@ -159,7 +159,7 @@ func (a *App) chooseDisplayRefreshLocked(hz string, now time.Time) {
 	a.setDisplayRefreshLocked(hz)
 	if hz == displayRefresh50 {
 		a.displayRefreshRevertAt = now.Add(displayRefreshRevertDuration)
-		a.status = fmt.Sprintf("Refresh rate %s · A keep / B revert (%ds)", displayRefreshLabel(hz), int(displayRefreshRevertDuration/time.Second))
+		a.status = fmt.Sprintf("Refresh rate %s · %s (%ds)", displayRefreshLabel(hz), a.padHintLocked("A keep  B revert"), int(displayRefreshRevertDuration/time.Second))
 		return
 	}
 	if !trying {
@@ -204,7 +204,7 @@ func (a *App) settingsDisplayRefreshValueLocked(hz string) string {
 	}
 	if a.settingsScopeKind == SettingsScopeDefault && a.displayRefreshRevertActiveLocked() {
 		left := a.displayRefreshRevertAt.Sub(a.clockNowLocked())
-		return fmt.Sprintf("%s  ·  A keep / B revert (%ds)", base, max(0, int((left+time.Second-1)/time.Second)))
+		return fmt.Sprintf("%s  ·  %s (%ds)", base, a.padHintLocked("A keep  B revert"), max(0, int((left+time.Second-1)/time.Second)))
 	}
 	return base
 }

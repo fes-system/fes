@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -49,6 +51,12 @@ func (r *Instance) installRoom() *lua.LTable {
 			name = r.opts.KitName()
 		}
 		L.Push(lua.LString(name))
+		return 1
+	}))
+	// room.hint(text) draws a hint's button words as the glyphs of the pad
+	// in use.
+	t.RawSetString("hint", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(gfx.PromptHint(L.CheckString(1), r.prompts)))
 		return 1
 	}))
 	// room.dev_mode() is {hold, user} on a kit in developer mode, else nil.
@@ -498,6 +506,17 @@ func (r *Instance) SetPads(gen uint64, pads []Pad) {
 	r.padsGen = gen
 }
 
+// SetPrompts gives the room the button glyphs room.hint draws, by word; none
+// leaves the words. A change drops the presented frame, so the next draw
+// paints the hints again.
+func (r *Instance) SetPrompts(glyphs map[string]string) {
+	if maps.Equal(r.prompts, glyphs) {
+		return
+	}
+	r.prompts = maps.Clone(glyphs)
+	r.presentFrame(false)
+}
+
 // PadsGeneration is the gen of the last SetPads, 0 before it.
 func (r *Instance) PadsGeneration() uint64 { return r.padsGen }
 
@@ -616,7 +635,8 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"os_image": st.OSImage, "os_image_text": st.OSImageText,
 		"cores": st.Cores, "cores_text": st.CoresText,
 		"next": st.Next, "next_label": st.NextLabel,
-		"note": st.Note,
+		"note":       st.Note,
+		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}

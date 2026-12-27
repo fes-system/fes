@@ -109,6 +109,39 @@ var promptSpecs = [promptFamilies][promptControls]promptSpec{
 	},
 }
 
+// PromptHint draws a gamepad hint's button words ("A", "LB") as their glyphs.
+// Only a word that opens a prompt is a button: at the start, after the double
+// space, "·" or "|" that separates prompts, or after "hold". "LB/RB" becomes
+// both glyphs. A word glyphs lacks stays a word.
+func PromptHint(hint string, glyphs map[string]string) string {
+	if len(glyphs) == 0 {
+		return hint
+	}
+	words := strings.Split(hint, " ")
+	for i, w := range words {
+		if i > 0 {
+			switch words[i-1] {
+			case "", "·", "|", "hold", "Hold":
+			default:
+				continue
+			}
+		}
+		var drawn strings.Builder
+		for _, part := range strings.Split(w, "/") {
+			g, ok := glyphs[part]
+			if !ok {
+				drawn.Reset()
+				break
+			}
+			drawn.WriteString(g)
+		}
+		if drawn.Len() > 0 {
+			words[i] = drawn.String()
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // PromptWords replaces every prompt rune in s with the word for its button,
 // for logs, tests and anything that cannot draw glyphs.
 func PromptWords(s string) string {

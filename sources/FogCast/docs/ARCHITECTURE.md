@@ -162,6 +162,10 @@ available. Returning to play leaves the session plane shown with machine
 focus, even with TV surround off. The picture, keyboard, and last chord
 share a single overlay revision bound to the active package and generation.
 Held keys follow input, and presses between frames get a short visible pulse.
+On C64, Alt acts as the Commodore key. Hold it or Ctrl for color legends.
+The two Shift keys light independently. Left, Up and the even function
+keys light the same two switches the C64 core uses. RESTORE and SHIFT
+LOCK are dimmed because neither has a USB binding in this layout.
 Only the per-core opt-in goes into Tenfoot preferences. No keyboard reports
 are saved or sent to the host.
 
@@ -544,9 +548,30 @@ A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
 The launch snapshot keeps the installed IDs. With both packages present,
 FogCast queries the kit bound after placement and requires one matching
-programming profile. The target receives the same bound `FESMCD1` stream
-on either board. The runtime selects the Mega-CD drive and internal
-backup protocol for that package. An unbound stream is rejected.
+programming profile. On either board the runtime binds the `FESMCD1`
+stream to the game and selects its Mega-CD drive and internal backup
+protocol. An unbound stream is rejected.
+
+A format-6 DE25 shell package can declare the optional `sega32x` firmware
+slot. Setting `firmware.mister.sega32x` to a local folder enables the
+expansion for the slot's matching disc extensions. The folder supplies
+`32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
+resolve in that order. FogCast places them in a two-entry `FESBOOT1`
+prefix ahead of the disc. The complete transfer stays within the CD
+stream limit. The digest of the original `FESMCD1` stream still selects
+the 8 KiB save. Leaving the setting unset sends only the disc, as do
+DE10 and packages without the slot.
+
+The `32x` library can use a DE25 `mister.megacd` package that also
+declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+This setting only applies to `.32x`. Raw, big-endian cartridges must
+have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
+sends the three ROMs in one `FESBOOT1` prefix followed by the linear
+cartridge. The game digest covers only the cartridge bytes. The kit
+must accept media extensions so the runtime can select the cartridge
+bus. This mode needs no CD BIOS and has no cartridge saves.
+
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
@@ -628,8 +653,12 @@ console's byte order and joins it with the user's own console boot ROMs from
 the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
 database (`src/native/mister_n64.cpp`).
 
-The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
-zips they read. A launch resolves the installed `mister.<rbf>` package from
+The `arcade` library lists MiSTer `.mra` files and the MAME set zips that a
+built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
+Such a zip launches with that MRA; an `.mra` of the same name in the library
+replaces it, and a ROM that matches only by name is refused as a different MAME
+version. The scanner skips every other zip, and the games page says so when
+one is uploaded. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
@@ -642,8 +671,8 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps2`) can receive ROM
-index 0 over file I/O even when their MRA requests the standard MiSTer
+The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps15` and `mister.jtcps2`)
+can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
 the listed zips before matching by name, checks a supplied `asm_md5` on the
@@ -1035,6 +1064,13 @@ target handlers, runtime lifecycle, image assembly, or FPGA builds. The FES
 parent selects the FogCast revision and owns image integration and release
 evidence.
 
+On a kit's own display (`-gfx menu-display` or `linuxfb`), `fogcast-tenfoot`
+binds its main thread, which runs the UI loop and draws, to the fast CPU cores
+before the UI starts (`cmd/fogcast-tenfoot/fastcpu.go`). It takes the cores
+that `/proc/cpuinfo` does not list as Cortex-A55, so on a DE25 the two
+Cortex-A76; with one kind of core, as on a DE10, it binds nothing. All other
+threads may run on every core.
+
 The host API and catalog CLI share `fogcast.PathsForConfig` when given an
 explicit `--config`, so scans and API reads use the same selected index,
 staging area, media stores, and core-package directory. Relative config paths
@@ -1134,7 +1170,13 @@ SHA-256, inspects the bundle against the entry and the running base, installs
 it and queues activation. Two minutes after start and then hourly, Tenfoot
 does this on its own when the kit runs its factory release or an older
 release of the same channel (requester `catalog-updater-auto`), at most once
-per entry per process. It never retries a release whose switch was recovered
+per entry per process. A factory release records when its source was committed
+(`fogcast_committed` in its manifest's provenance). A channel entry published
+no later than that is older software: the offer reads as current and is not
+downloaded, on its own or from Settings. A factory release without the time
+is of unknown age, so its update is offered in Settings but not automatic.
+After an automatic download the bundle's own commit time is checked the same way before
+it is queued. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
@@ -1158,7 +1200,10 @@ Tenfoot drives these routes on the same managed kits.
 `catalogmanager.PlanOSImage` compares the store with the newest
 `<board>.linux` entry of the enabled official sources, whose descriptor it
 downloads and checks against the entry. An image is automatic when the kit
-boots its factory image or an older image of the same channel; an image the
+boots its factory image or an older image of the same channel. The age of a
+factory image is that of its factory release, which the supervisor names in
+its status (`factory_bundle`): an entry published no later reads as current,
+and with no known age the image is offered but not automatic. An image the
 kit applied and fell back from (`os-images/tried.json` beside the catalog
 cache) is offered but not automatic; an image whose required interfaces the
 running kit software does not accept waits for kit software first. Two minutes
@@ -3059,6 +3104,13 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 (`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
 and reopens on it.
 
+Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
+`gfx.PromptHint` draws that word as the glyph on the pad in use, through its
+saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
+`Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
+`room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
+makes the room paint again when the player picks up another pad.
+
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
@@ -3945,7 +3997,9 @@ Play-on list counts such a game as ready on an installed core with the
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
-that core's package. A
+that core's package. If tenfoot does not know that core yet (it was installed
+after tenfoot last read its inventory), that Start reads the inventory again
+and then starts the game; a refusal shows in the view's footer. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read) makes tenfoot read the inventory again and asks for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this
@@ -4119,6 +4173,18 @@ Tenfoot reads `ProgramBackend`'s `GET /api/v1/content-page` and external tools
 with the bearer token can query the target agent's authenticated
 `GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
 expose the PIN.
+
+On Linux the person can turn the PIN off in Settings › Storage ("Games page
+PIN"): Tenfoot sends loopback `PUT /api/v1/content-page`
+`{"pin_required": false}` and the host saves the choice in
+`/media/fat/fogcast/content-page.json`. With the PIN off, the page's API asks
+only for the `X-FES-Content` header, so anyone on the network can open it, and
+`GET /api/state` reports `pin_off` so the page shows no Sign out. Turning the
+PIN back on ends every session. A missing or unreadable file asks for the PIN.
+`GET /api/v1/content-page` reports `pin_required`; Tenfoot offers the switch
+only where it is present (FesOS doesn't have it yet). First-run setup's games
+folder step names the page's address, and its PIN while it has one
+(`room.setup_status()` `games_page` / `games_page_pin`).
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
@@ -5954,6 +6020,11 @@ the session is active. The parked frame becomes `drawSurround`:
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
 
+While `menu_display.paused` names a button, an arcade game stands in its own
+pause and `drawSurround` adds "Paused, press L1 to continue" over the picture,
+with the button as the pad in use names it. With the surround off there is no
+plane and no message.
+
 Until the picture is known, the frame is fully clear. The C64 and Spectrum
 profiles in `machine_overlay.go` use the active media interfaces or the
 catalog family and share case art between play and focused controls.
@@ -6696,7 +6767,9 @@ channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
 `update_channel` in `tenfoot.json` still accepts it). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
-ready compatible core, room, and theme updates via **Update all compatible**,
+ready compatible core, room, and theme updates via **Update all compatible**
+(with nothing queued yet it checks first, and the status line ends on what the
+check found or why it failed),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to

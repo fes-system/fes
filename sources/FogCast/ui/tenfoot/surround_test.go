@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"image/png"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -323,5 +325,58 @@ func TestKitSurroundTurnsOffInSettingsBetweenSessions(t *testing.T) {
 	}
 	if snap := app.Snapshot(); snap.Surround.Active || !snap.GPUParked || !app.ForwardsPlayHID() || !app.coreOwnsPadInput() {
 		t.Fatalf("next session: surround=%v parked=%v", snap.Surround.Active, snap.GPUParked)
+	}
+}
+
+func TestPausedGameNamesTheButtonOnThePadInUse(t *testing.T) {
+	for _, test := range []struct {
+		button string
+		family gfx.PromptFamily
+		want   string
+	}{
+		{"l", gfx.PromptPlayStation, "Paused, press L1 to continue"},
+		{"l", gfx.PromptXbox, "Paused, press LB to continue"},
+		{"x", gfx.PromptPlayStation, "Paused, press Square to continue"},
+	} {
+		snap := Snapshot{Affinity: InputGamepad, Prompts: NewPadPrompts(test.family, nil)}
+		snap.Surround.Paused = test.button
+		if got := gfx.PromptWords(snap.pauseHint()); got != test.want {
+			t.Errorf("%s: %q, want %q", test.button, got, test.want)
+		}
+	}
+}
+
+// The message covers the middle of the picture and nothing else, also when
+// the picture fills the frame.
+func TestPausedGameShowsItsMessageOverThePicture(t *testing.T) {
+	for _, picture := range []image.Rectangle{image.Rect(370, 0, 910, 720), image.Rect(0, 0, menudisplay.Width, menudisplay.Height), {}} {
+		dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := Snapshot{Affinity: InputGamepad, Prompts: NewPadPrompts(gfx.PromptPlayStation, nil)}
+		snap.Surround = SurroundSnapshot{Active: true, Picture: picture, Paused: "l"}
+		labels := map[string]gpuTexture{}
+		drawSurround(dev, snap, labels)
+		img := dev.Framebuffer()
+		if got := rgba(img, 640, 330); got[3] != 255 {
+			t.Errorf("picture %v: no message, pixel %v", picture, got)
+		}
+		for _, y := range []int{200, 500} {
+			if got := rgba(img, 640, y); got != [4]uint8{} {
+				t.Errorf("picture %v: pixel at %d is covered: %v", picture, y, got)
+			}
+		}
+		if folder := os.Getenv("FES_PAUSE_SHOT"); folder != "" && !picture.Empty() {
+			file, err := os.Create(filepath.Join(folder, "pause.png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(file, img); err != nil {
+				t.Fatal(err)
+			}
+			_ = file.Close()
+		}
+		destroyTextures(dev, labels)
 	}
 }

@@ -351,6 +351,17 @@ class NightlyFesosTests(unittest.TestCase):
                 self.assertEqual(env["DE25_RUN_DIR"], "/r")
                 self.assertEqual(env["FESOS_VERIFY_PY"], "/bin/verify.py")
 
+    def test_default_repo_respects_fes_repo_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            (fake_repo / "scripts").mkdir(parents=True)
+            (fake_repo / "scripts/nightly_catalog.py").write_text("# stub\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FES_REPO": str(fake_repo)}):
+                self.assertEqual(nf._default_repo(), fake_repo)
+            with mock.patch.dict(os.environ, {"FES_REPO": str(Path(tmp) / "missing")}):
+                resolved = nf._default_repo()
+                self.assertIn(resolved, (Path("/home/deano/fes-system-main"), Path("/home/deano/fes")))
+
 
 if __name__ == "__main__":
     unittest.main()

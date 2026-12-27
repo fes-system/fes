@@ -300,12 +300,14 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-Several MiSTer ports show and play nothing without a game: the Neo Geo,
-PlayStation, Nintendo 64, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time
-Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
+Several cores show and play nothing without a game: the Neo Geo,
+PlayStation, Nintendo 64, Mega Drive, SVI-328 and Sega Model 3, and the CPS-1, CPS-2,
+Pac-Man, Pengo, Time Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
 named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
-name other folders). An arcade game's MRA file comes from the port's fork at a
-fixed commit. The Game Boy shows its own boot logo without a game, but plays two
+name other folders). The runner fetches hash-checked MRA metadata from a
+fixed commit in each port's fork or, for Final Fight and Progear, from
+`jotego/jtbin`. Progear uses the host's QSound archive containing
+`dl-1425.bin`. The Game Boy shows its own boot logo without a game, but plays two
 of them too, one for each of its modes. The runner copies the game to a library that goes when the run
 ends, and does not start when a file is missing. The steps start the game, with
 coins where it needs them, and fail on a black or still picture, on silence,
@@ -322,6 +324,11 @@ The Mega Drive first runs two cartridges that the steps make themselves, one for
 each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compare
 every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM
 words too early fails there, although a game on it can look and sound right.
+
+The NES steps end with a cartridge that they make themselves too (`nes_data_rom`).
+It leaves most of its ROM unread for half a minute, then compares it. A core that
+does not refresh its SDRAM fails there. The other NES cartridges read all they
+hold at once, and pass on such a core.
 
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its

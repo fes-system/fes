@@ -191,6 +191,8 @@ module fes_arm #(
     wire [31:0] fetch_op = thumb ? expand(fetch_half) : rdata;
     wire [31:0] operands [0:3];
     wire [31:0] rm_value = operands[0], rs_value = operands[1];
+    wire [7:0] shift_count;
+    wire unwritten_count;
     wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0];
     wire [3:0] alu_op = op[24:21];
     wire [4:0] rn_slot = slot(mode,rn), rd_slot = slot(mode,rd), lr_slot = slot(mode,14);
@@ -209,21 +211,26 @@ module fes_arm #(
         ror = (value >> amount) | (value << (5'd0 - amount));
     endfunction
     function automatic [32:0] barrel(input [31:0] value, input [1:0] kind,
-                                    input [7:0] amount, input by_reg, carry);
-        logic [32:0] tmp;
-        logic [31:0] rotated;
-        tmp = 0;
-        rotated = ror(value, amount[4:0]);
-        if (by_reg && amount == 0) barrel = {carry, value};
-        else case (kind)
-            0: barrel = {carry, value} << amount;
-            1,2: begin
-                if (kind == 1) tmp = {value,carry} >> (amount == 0 ? 8'd32 : amount);
-                else tmp = $signed({value,carry}) >>> (amount == 0 ? 8'd32 : amount);
-                barrel = {tmp[0], tmp[32:1]};
-            end
-            3: barrel = amount == 0 ? {value[0],carry,value[31:1]} : {rotated[31],rotated};
+                                    input [7:0] amount, input by_reg, carry, unwritten);
+        logic [32:0] shifted;
+        logic [31:0] fill;
+        logic sign, large_count;
+        // Only the low five bits drive the barrels. The upper half
+        // supplies zeros for LSR, sign bits for ASR or wraparound for ROR.
+        sign = kind == 2 && value[31];
+        fill = kind == 3 ? value : {32{sign}};
+        shifted = 33'({fill,value,carry} >> amount[4:0]);
+        large_count = |amount[7:5];
+        case (kind)
+            0: barrel = large_count ? {amount == 32 && value[0],32'd0}
+                                    : {carry,value} << amount[4:0];
+            1,2: barrel = large_count || amount == 0 ?
+                {sign || (value[31] && (amount == 0 || amount == 32)), {32{sign}}} :
+                {shifted[0], shifted[32:1]};
+            3: barrel = amount == 0 ? {value[0],carry,value[31:1]} :
+                                     {shifted[32],shifted[32:1]};
         endcase
+        if (by_reg && (unwritten || amount == 0)) barrel = {carry, value};
     endfunction
     logic [31:0] lhs, rhs, alu_value, add_lhs, add_rhs;
     logic carry_in, sh_c, alu_c, alu_v, is_math;
@@ -235,7 +242,8 @@ module fes_arm #(
             sh_c = op[11:8] == 0 ? cpsr[29] : rhs[31];
         end else begin
             {sh_c,rhs} = barrel(reg_shift && rm == 15 ? store_pc : rm_value,
-                op[6:5], reg_shift ? rs_value[7:0] : {3'd0,op[11:7]}, reg_shift, cpsr[29]);
+                op[6:5], reg_shift ? shift_count : {3'd0,op[11:7]},
+                reg_shift, cpsr[29], unwritten_count);
         end
         add_lhs = lhs;
         add_rhs = rhs;
@@ -372,6 +380,12 @@ module fes_arm #(
                 use_pc <= !store && fetch_src[n] == 15;
                 forward <= !store && pending.valid && pending.index == index;
             end
+        end
+        // An unwritten Rs means a zero register count. Use the existing
+        // shifter bypass so the validity mux need not drive the barrel.
+        if (n == 1) begin : shift_source
+            assign shift_count = use_pc ? arch_pc[7:0] : forward ? pending.value[7:0] : data[7:0];
+            assign unwritten_count = !use_pc && !forward && !valid_data;
         end
         assign operands[n] = use_pc ? arch_pc : forward ? pending.value :
                              valid_data ? data : 0;

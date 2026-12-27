@@ -1,4 +1,9 @@
-"""DE25 HDMI+PR persona definition and source staging for Commodore 64 PAL (0xc0030007)."""
+"""DE25 HDMI+PR persona definition and source staging for Commodore 64 PAL (0xc0030007).
+
+The C64 family owns this directory (ADR 0013): the persona wrapper and the
+disk store live here, not in the shell's hdmi_pr_shell directory. The
+family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 import importlib.util
@@ -7,7 +12,7 @@ import shutil
 
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -20,6 +25,8 @@ SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
 
+HERE = Path(__file__).resolve().parent
+
 PERSONA_ID = "c64"
 SPEC = {
     "hardware_id": 0xc0030007,
@@ -29,8 +36,6 @@ SPEC = {
     "capture": "de25-native",
 }
 SHELL_FILES = (
-    "c64_pr_disk_store.v",
-    "persona_c64_wrapper.v",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -38,6 +43,7 @@ SHELL_FILES = (
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/c64/hdmi_pr_persona",
         "boards/de25nano/c64/derive.py",
         "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
@@ -121,10 +127,10 @@ def stage_sources(project: Path, output: Path) -> str:
         c64_rtl / "c64_via.v",
         c64_rtl / "c64_gcr_read.v",
         c64_rtl / "c64_keyboard.v",
-        SHELL_RTL / "c64_pr_disk_store.v",
+        HERE / "c64_pr_disk_store.v",
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
-        SHELL_RTL / "persona_c64_wrapper.v",
+        HERE / "persona_c64_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
 
