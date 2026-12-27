@@ -401,8 +401,8 @@ class RegistryTest(unittest.TestCase):
     def test_hand_written_recipe_cannot_take_a_mister_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             registry = Path(tmp) / "core-recipes.toml"
-            text = recipes.REGISTRY_PATH.read_text().replace('core_id = "fes.zx81"\nboard = "de25-nano"',
-                                                             'core_id = "mister.zx81"\nboard = "de25-nano"', 1)
+            text = recipes.REGISTRY_PATH.read_text().replace('core_id = "fes.ramtest"\nboard = "de25-nano"',
+                                                             'core_id = "mister.ramtest"\nboard = "de25-nano"', 1)
             registry.write_text(text)
             with self.assertRaisesRegex(ValueError, "core_id"):
                 recipes.load_recipes(registry, board="de25-nano", cores_path=self.registry(tmp))
