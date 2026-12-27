@@ -360,7 +360,7 @@ func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
 func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	root := t.TempDir()
 	spectrumDir := filepath.Join(root, "Spectrum")
-	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "pack.zip": "zip"} {
+	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z"} {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

@@ -60,76 +60,174 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 			owners[ext] = append(owners[ext], sys)
 		}
 	}
-	matched := map[string]struct{}{}
-	byFolder := map[protocol.System]bool{}
+	// Pass 1: the first folder whose name matches each system. A folder
+	// counts when it holds that system's files or archives (a zipped
+	// collection is still that system's games).
+	folderOf := map[string]protocol.System{}
+	folderAt := map[protocol.System]int{}
 	for _, sys := range order {
 		for _, m := range MatchSuggestedFolders(root, sys, nil, extensions[sys], maxCount) {
-			if m.GameCount <= 0 {
+			if _, taken := folderOf[m.Path]; taken {
 				continue
 			}
-			if _, taken := matched[m.Path]; taken {
+			if m.GameCount <= 0 && !holdsArchive(m.Path) {
 				continue
 			}
-			matched[m.Path] = struct{}{}
-			byFolder[sys] = true
-			plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: m.Path, RelPath: m.RelPath, GameCount: m.GameCount})
+			folderOf[m.Path] = sys
+			folderAt[sys] = len(plan.Systems)
+			plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: m.Path, RelPath: m.RelPath})
 			break
 		}
 	}
-	loose := map[protocol.System]int{}
-	seen := 0
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
+	// Pass 2: every file once. Inside a matched folder it is that
+	// system's game when the system reads its type or it is a zip (the
+	// scanner reads zips for every system).
+	// Outside, a type only one system reads is that system's loose game.
+	// Hidden files and BIOS folders are not games here, but the scanner
+	// reads them, so they still count against adding a whole root.
+	type file struct {
+		ext     string
+		folder  protocol.System // "" outside every matched folder
+		ignored bool
+	}
+	var files []file
+	seen, truncated := 0, false
+	var walk func(dir string, depth int, in protocol.System, ignored bool)
+	walk = func(dir string, depth int, in protocol.System, ignored bool) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
 		}
 		for _, e := range entries {
 			if seen >= planWalkLimit {
+				truncated = true
 				return
 			}
 			seen++
 			name := e.Name()
-			if name == "" || strings.HasPrefix(name, ".") || e.Type()&os.ModeSymlink != 0 {
+			if name == "" || e.Type()&os.ModeSymlink != 0 {
 				continue
 			}
+			hidden := ignored || strings.HasPrefix(name, ".")
 			path := filepath.Join(dir, name)
 			if e.IsDir() {
-				if _, taken := matched[path]; taken || strings.EqualFold(name, "BIOS") || depth >= 4 {
+				if depth >= 4 {
+					truncated = true
 					continue
 				}
-				walk(path, depth+1)
-				continue
-			}
-			if !e.Type().IsRegular() {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(name))
-			systems := owners[ext]
-			if archiveExt[ext] && len(systems) > 0 {
-				// A zip may hold any system's game: only a folder name
-				// places it.
-				if plan.Unplaced < maxCount {
-					plan.Unplaced++
+				next := in
+				if sys, ok := folderOf[path]; ok {
+					next = sys
 				}
+				walk(path, depth+1, next, hidden || strings.EqualFold(name, "BIOS"))
 				continue
 			}
-			switch {
-			case len(systems) == 1:
-				if !byFolder[systems[0]] && loose[systems[0]] < maxCount {
-					loose[systems[0]]++
-				}
-			case len(systems) > 1 && plan.Unplaced < maxCount:
-				plan.Unplaced++
+			if e.Type().IsRegular() {
+				files = append(files, file{ext: strings.ToLower(filepath.Ext(name)), folder: in, ignored: hidden})
 			}
 		}
 	}
-	walk(root, 0)
+	walk(root, 0, "", false)
+	reads := func(sys protocol.System, ext string) bool {
+		for _, owner := range owners[ext] {
+			if owner == sys {
+				return true
+			}
+		}
+		return false
+	}
+	inFolder := map[protocol.System]int{}
+	loose := map[protocol.System]int{}
+	unplaced := 0
+	for _, f := range files {
+		if f.ignored {
+			continue
+		}
+		switch systems := owners[f.ext]; {
+		case f.folder != "":
+			if f.ext == ".zip" || reads(f.folder, f.ext) {
+				inFolder[f.folder]++
+			}
+		case archiveExt[f.ext], len(systems) > 1:
+			// A zip may hold any system's game, and a shared type names
+			// no system: only a folder name places them.
+			unplaced++
+		case len(systems) == 1:
+			loose[systems[0]]++
+		}
+	}
+	// A system's loose games are added by adding the whole root for it.
+	// The scanner then reads every file under the root of that system's
+	// types and every archive, so that is safe only when each such file is
+	// this system's: none in another system's folder, hidden or of a type
+	// other systems read too, no zip outside its own folder, and nothing
+	// the walk did not reach.
+	safeRoot := func(sys protocol.System) bool {
+		if truncated {
+			return false
+		}
+		for _, f := range files {
+			if f.folder == sys {
+				continue
+			}
+			if f.ext == ".zip" || reads(sys, f.ext) && (f.folder != "" || f.ignored || len(owners[f.ext]) > 1) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := range plan.Systems {
+		plan.Systems[i].GameCount = min(inFolder[plan.Systems[i].System], maxCount)
+	}
 	for _, sys := range order {
-		if n := loose[sys]; n > 0 {
-			plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: root, GameCount: n, Loose: true})
+		n := loose[sys]
+		if n == 0 {
+			continue
+		}
+		if !safeRoot(sys) {
+			unplaced += n
+			continue
+		}
+		whole := PlannedFolder{System: sys, Path: root, GameCount: min(n+inFolder[sys], maxCount), Loose: true}
+		if i, ok := folderAt[sys]; ok {
+			plan.Systems[i] = whole
+		} else {
+			plan.Systems = append(plan.Systems, whole)
 		}
 	}
+	kept := plan.Systems[:0]
+	for _, p := range plan.Systems {
+		if p.GameCount > 0 {
+			kept = append(kept, p)
+		}
+	}
+	plan.Systems = kept
+	plan.Unplaced = min(unplaced, maxCount)
 	sort.SliceStable(plan.Systems, func(i, j int) bool { return plan.Systems[i].GameCount > plan.Systems[j].GameCount })
 	return plan
+}
+
+// holdsArchive reports whether dir holds a zip, up to two levels down: the
+// scanner reads a zip in any system's folder.
+func holdsArchive(dir string) bool {
+	found := false
+	var look func(string, int)
+	look = func(d string, depth int) {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if found || strings.HasPrefix(e.Name(), ".") || e.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			if e.IsDir() && depth < 2 {
+				look(filepath.Join(d, e.Name()), depth+1)
+			} else if e.Type().IsRegular() && strings.EqualFold(filepath.Ext(e.Name()), ".zip") {
+				found = true
+			}
+		}
+	}
+	look(dir, 0)
+	return found
 }

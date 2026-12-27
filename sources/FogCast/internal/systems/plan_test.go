@@ -8,10 +8,19 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
+var planOrder = []protocol.System{protocol.SystemMegaDrive, protocol.SystemSNES, protocol.SystemNES, protocol.SystemAtari2600}
+
+var planExts = map[protocol.System][]string{
+	protocol.SystemMegaDrive: {".md", ".gen", ".bin"},
+	protocol.SystemSNES:      {".sfc", ".smc", ".bin"},
+	protocol.SystemNES:       {".nes"},
+	protocol.SystemAtari2600: {".a26", ".bin"},
+}
+
+func planTree(t *testing.T, rels ...string) string {
+	t.Helper()
 	root := t.TempDir()
-	write := func(rel string) {
-		t.Helper()
+	for _, rel := range rels {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -20,36 +29,61 @@ func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("Genesis/sonic.md")
-	write("Genesis/streets.bin")
-	write("misc/zelda.nes")
-	write("mario.nes")
-	write("unknown.bin")
-	write("pack.zip")
-	write("BIOS/tos.nes")
-	write(".hidden/x.nes")
-	order := []protocol.System{protocol.SystemMegaDrive, protocol.SystemSNES, protocol.SystemNES}
-	exts := map[protocol.System][]string{
-		protocol.SystemMegaDrive: {".md", ".gen", ".bin"},
-		protocol.SystemSNES:      {".sfc", ".smc", ".bin"},
-		protocol.SystemNES:       {".nes", ".zip"},
-	}
-	plan := PlanFolder(root, order, exts, 100)
-	if len(plan.Systems) != 2 {
+	return root
+}
+
+func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
+	root := planTree(t, "Genesis/sonic.md", "Genesis/streets.bin", "Genesis/zipped.zip",
+		"misc/zelda.nes", "mario.nes", "unknown.bin", "BIOS/tos.nes", ".hidden/x.nes")
+	plan := PlanFolder(root, planOrder, planExts, 100)
+	if len(plan.Systems) != 1 {
 		t.Fatalf("plan = %+v", plan)
 	}
-	md, nes := plan.Systems[0], plan.Systems[1]
-	if md.System != protocol.SystemMegaDrive || md.Loose || md.GameCount != 2 || md.Path != filepath.Join(root, "Genesis") {
+	// The zip in Genesis is a Mega Drive game: the scanner reads it so.
+	md := plan.Systems[0]
+	if md.System != protocol.SystemMegaDrive || md.Loose || md.GameCount != 3 || md.Path != filepath.Join(root, "Genesis") {
 		t.Fatalf("mega drive = %+v", md)
 	}
-	if nes.System != protocol.SystemNES || !nes.Loose || nes.GameCount != 2 || nes.Path != root {
-		t.Fatalf("nes = %+v", nes)
-	}
-	// unknown.bin (Mega Drive or SNES) and pack.zip cannot be placed.
-	if plan.Unplaced != 2 {
+	// unknown.bin names no one system, and the loose NES games can't be
+	// added by adding the root: the scanner would read BIOS/tos.nes and
+	// .hidden/x.nes as NES games too.
+	if plan.Unplaced != 3 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
 	}
-	if got := PlanFolder(filepath.Join(root, "missing"), order, exts, 100); len(got.Systems) != 0 || got.Unplaced != 0 {
+	if got := PlanFolder(filepath.Join(root, "missing"), planOrder, planExts, 100); len(got.Systems) != 0 || got.Unplaced != 0 {
 		t.Fatalf("missing root planned %+v", got)
+	}
+}
+
+func TestPlanFolderAddsTheRootOnlyWhenTheScannerWouldReadNothingElse(t *testing.T) {
+	// Loose NES games beside an NES folder: the whole root is NES's.
+	root := planTree(t, "NES/mario.nes", "zelda.nes", "Genesis/sonic.md")
+	plan := PlanFolder(root, planOrder, planExts, 100)
+	if len(plan.Systems) != 2 || plan.Unplaced != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if nes := plan.Systems[0]; nes.System != protocol.SystemNES || !nes.Loose || nes.Path != root || nes.GameCount != 2 {
+		t.Fatalf("nes = %+v", nes)
+	}
+
+	// game.a26 at the top with Genesis/sonic.bin: adding the root for
+	// the Atari 2600 would read sonic.bin as an Atari game.
+	root = planTree(t, "game.a26", "Genesis/sonic.bin")
+	plan = PlanFolder(root, planOrder, planExts, 100)
+	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemMegaDrive || plan.Unplaced != 1 {
+		t.Fatalf("atari beside genesis = %+v", plan)
+	}
+
+	// A zip anywhere outside the system's folder rules the root out too.
+	root = planTree(t, "zelda.nes", "pack.zip")
+	if plan = PlanFolder(root, planOrder, planExts, 100); len(plan.Systems) != 0 || plan.Unplaced != 2 {
+		t.Fatalf("loose beside a zip = %+v", plan)
+	}
+
+	// A folder of zipped games only is still that system's folder.
+	root = planTree(t, "NES/one.zip", "NES/two.zip")
+	plan = PlanFolder(root, planOrder, planExts, 100)
+	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemNES || plan.Systems[0].GameCount != 2 || plan.Systems[0].Loose {
+		t.Fatalf("zipped nes = %+v", plan)
 	}
 }
