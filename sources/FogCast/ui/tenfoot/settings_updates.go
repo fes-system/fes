@@ -144,9 +144,27 @@ func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) 
 	return cores, roomsCount, themes, activeCount
 }
 
-// checkingForUpdates stands on the status line until the check it names ends;
-// finishUpdateCheckLocked then puts the result there.
-const checkingForUpdates = "Checking for updates..."
+// These stand on the status line until the check they name ends; then
+// finishUpdateCheckLocked or finishCheckLocked puts the result there.
+const (
+	checkingForUpdates  = "Checking for updates..."
+	checkingKitSoftware = "Checking FES software..."
+	checkingOSImage     = "Checking system image..."
+)
+
+// finishCheckLocked replaces a checking line with the checked row's value, or
+// with why the check failed.
+func (a *App) finishCheckLocked(checking, name string, value func() string, err error) {
+	if a.settingsStatus != checking {
+		return
+	}
+	if err != nil {
+		a.settingsStatus = name + " check failed: " + err.Error()
+	} else {
+		a.settingsStatus = name + ": " + value()
+	}
+	a.status = a.settingsStatus
+}
 
 func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	// A FesOS kit follows its OS image without a catalog service.

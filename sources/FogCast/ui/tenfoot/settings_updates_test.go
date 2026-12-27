@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1040,5 +1041,54 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 		}
 		close(release)
 		waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Status == tc.want })
+	}
+}
+
+// The FES software and system image rows end their check on a result too.
+func TestSoftwareAndImageChecksEndOnAResult(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	app.SetOSImageService(fakeOSImage{})
+	app.mu.Lock()
+	app.kitSoftware = &fakeKitSoftware{}
+	app.settingsOpen = true
+	app.installKitSoftwareLocked()
+	started := app.settingsStatus
+	app.mu.Unlock()
+	if started != checkingKitSoftware {
+		t.Fatalf("status during the software check = %q", started)
+	}
+	status := func(want string) {
+		t.Helper()
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return app.settingsStatus == want
+		})
+	}
+	status("FES software: 0.1.0  ·  Select to install 0.2.0")
+
+	for range 2 { // before and after the first view
+		app.mu.Lock()
+		app.selectOSImageLocked()
+		started, want := app.settingsStatus, ""
+		app.mu.Unlock()
+		if started != checkingOSImage {
+			t.Fatalf("status during the image check = %q", started)
+		}
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			want = "System image: " + app.settingsOSImageValueLocked()
+			return app.settingsStatus == want
+		})
+	}
+
+	app.mu.Lock()
+	app.settingsStatus = checkingOSImage
+	app.finishCheckLocked(checkingOSImage, "System image", nil, errors.New("no network"))
+	got := app.settingsStatus
+	app.mu.Unlock()
+	if got != "System image check failed: no network" {
+		t.Fatalf("failed check = %q", got)
 	}
 }
