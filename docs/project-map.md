@@ -87,9 +87,10 @@ definitions and external-artifact policy agree, then invokes the FES `image/` re
 the agent, runtime, libraries and ordered package set. FogCast remains an input
 (agent, kit and extra-core selector) via `FOGCAST_DIR`.
 
-The Spectrum lives in its own family repository,
-[fes-spectrum](https://github.com/fes-system/fes-spectrum), with its recipes in
-[fes/core.toml](https://github.com/fes-system/fes-spectrum/blob/main/fes/core.toml). A family is in-tree or pinned, never both.
+The Spectrum and the Atari ST live in their own family repositories,
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+[fes-atari-st](https://github.com/fes-system/fes-atari-st), each with its recipes in
+`fes/core.toml`. A family is in-tree or pinned, never both.
 
 ## Directory guide
 
@@ -137,7 +138,7 @@ recorded cache volume before removing it.
 ## In-tree native cores
 
 `sources/misteross/cores/` has one directory per native family that has not
-moved to its own repository. The Spectrum has moved
+moved to its own repository. The Spectrum and the Atari ST have moved
 ([how a family moves](native-core-repos.md)).
 
 `fes-common` is not a core. It holds the CPUs and other parts that several
@@ -145,7 +146,7 @@ cores share, and it depends on nothing else in fes. A new general-purpose CPU
 starts there.
 
 DE25 board directories under `sources/misteross/boards/de25nano/` include
-`hdmi_pr_shell`, `mister_shell`, `zx81`, `c64`, `atari-st`, `pcxt`, `pc386`,
+`hdmi_pr_shell`, `mister_shell`, `zx81`, `c64`, `pcxt`, `pc386`,
 `pcp5`, `ramtest`, `cdi`, `dreamcast` and the shared scanout/HPS/machine trees.
 
 ## Terms used in the guides

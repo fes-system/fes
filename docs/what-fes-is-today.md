@@ -47,9 +47,10 @@ from two places:
 
 The move out of fes is under way, not finished:
 
-- [fes-spectrum](https://github.com/fes-system/fes-spectrum) is the first
-  family to move. fes no longer has a copy of the Spectrum. Its pin in
-  fes-distribution waits for the fes pin there to pass the removal.
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st) have moved. fes no
+  longer has a copy of either. Their pins in fes-distribution wait for the
+  fes pin there to pass each removal.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -102,7 +103,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
 | `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
-| `fes.atari-st` | Atari 520ST | both | Catalog |
+| `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
