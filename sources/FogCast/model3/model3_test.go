@@ -53,6 +53,29 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || urGot.InputMode != InputModeBassUpright || urGot.InitSysP1 != BassUprightInitSysP1 {
 		t.Fatalf("BassUpright round-trip = %+v, err=%v", urGot, err)
 	}
+	// Accept Step 1.5 + InputModeSoccer header round-trip and reject unknown stepping.
+	soc := want
+	soc.InputMode = InputModeSoccer
+	soc.Stepping = Stepping15
+	soc.InitSysP1 = VS2InitSysP1
+	socRaw, err := EncodeHeader(soc)
+	if err != nil {
+		t.Fatalf("EncodeHeader(Soccer/Step15): %v", err)
+	}
+	socGot, err := ParseHeader(socRaw)
+	if err != nil || socGot.InputMode != InputModeSoccer || socGot.Stepping != Stepping15 {
+		t.Fatalf("Soccer/Step15 round-trip = %+v, err=%v", socGot, err)
+	}
+	badStep := soc
+	badStep.Stepping = 2
+	if _, err := EncodeHeader(badStep); err == nil {
+		t.Fatal("expected error for unsupported stepping 2")
+	}
+	badStepRaw := append([]byte(nil), socRaw...)
+	badStepRaw[36] = 2
+	if _, err := ParseHeader(badStepRaw); err == nil {
+		t.Fatal("expected error for unsupported stepping byte 2")
+	}
 	// Reject bad magic
 	bad := append([]byte(nil), raw...)
 	bad[0] = 'X'
@@ -83,13 +106,29 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 }
 
 func TestLookupSet(t *testing.T) {
-	for _, name := range []string{"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur"} {
+	for _, name := range []string{"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur", "vs215", "vs215o.zip", "vs29815", "vs29915"} {
 		if LookupSet(name) == nil {
 			t.Errorf("LookupSet(%q) = nil", name)
 		}
 	}
 	if LookupSet("scud.zip") != nil {
-		t.Error("expected scud.zip (Step 1.5) to be unsupported in Step 1.0 table")
+		t.Error("expected scud.zip (unregistered Step 1.5) to be unsupported")
+	}
+	if LookupSet("vs2.zip") != nil {
+		t.Error("expected bare vs2.zip (Step 2.0 parent) to stay unsupported")
+	}
+	vs2Clones := MergedClones("vs2.zip")
+	if len(vs2Clones) != 2 || vs2Clones[0].Name != "vs215" || vs2Clones[1].Name != "vs215o" {
+		t.Fatalf("MergedClones(vs2.zip) = %+v", vs2Clones)
+	}
+	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || HasMergedClones("scud.zip") {
+		t.Fatal("unexpected HasMergedClones results")
+	}
+	for _, name := range []string{"vs215", "vs215o", "vs29815", "vs29915"} {
+		s := LookupSet(name)
+		if s.Stepping != Stepping15 || s.InputMode != InputModeSoccer {
+			t.Fatalf("%s stepping/mode = (%d,%d), want (%d,%d)", name, s.Stepping, s.InputMode, Stepping15, InputModeSoccer)
+		}
 	}
 	vf3Clones := MergedClones("vf3")
 	if len(vf3Clones) != 3 || vf3Clones[0].Name != "vf3a" || vf3Clones[1].Name != "vf3c" || vf3Clones[2].Name != "vf3tb" {

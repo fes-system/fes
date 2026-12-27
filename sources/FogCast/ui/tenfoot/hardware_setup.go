@@ -326,6 +326,9 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 		s.Status = "Choose an installed " + label + ". Adding a setup does not start it."
 		if len(cores) == 0 {
 			s.Status = "No " + label + " package is installed. Browse published systems to install one."
+			if a.kitHost {
+				s.Status = label + " isn't installed. Add it in Settings › Updates › Get More."
+			}
 			if skipped > 0 {
 				s.Status = "No usable installed " + label + " package could be checked."
 			}

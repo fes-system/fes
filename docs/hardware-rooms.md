@@ -35,7 +35,8 @@ template with its exact selected core and entry; there is no separate C64 room.
 reads their sealed ROM requirements. Choose the required files and add a
 library entry. The installed-package route needs no published catalogue;
 **Browse published systems** and **Settings → Systems** also provide the
-published installation and setup route. Firmware replacement remains an
+published installation and setup route on a PC host. An FES has neither: it
+installs systems from **Get More**. Firmware replacement remains an
 explicit household action. File selection uses the launcher's existing local
 and saved-drive picker. Setup does not start a machine.
 
