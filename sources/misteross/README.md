@@ -83,14 +83,12 @@ not a playable library entry. A package is not registered merely because its
 producer exists. SMS and SG-1000 retain development recipes but are outside
 the first-party catalog.
 
-The first 16-bit machine is the [Atari 520ST](cores/fes-atari-st/README.md):
+The first 16-bit machine is the [Atari 520ST](https://github.com/fes-system/fes-atari-st/blob/main/cores/fes-atari-st/README.md):
 real 68000, physical SDRAM arbitration, pluggable 192 KiB firmware and
 expansion, peripherals, and all three ST video modes through shared
-direct/scanline parts. Stock EmuTOS reaches GEM in host simulation through
-the SDRAM and video paths. Run `make sim-fes-atari-st`; the registered HIP
-producer is `make build-fes-atari-st`. The library install selects its firmware
-shell and sealed Direct/Scanlines companions. Firmware remains a separate user
-input; the image does not bundle EmuTOS or Atari ROMs.
+direct/scanline parts. It lives in its own repository; its targets, such as
+`make sim-fes-atari-st`, run in the assembled family tree
+([how](../../docs/native-core-repos.md#assemble-a-family-repository)).
 
 The PC/XT development slice runs an original diagnostic ROM on a pinned 8088
 through its motherboard, SDRAM and separate ISA CGA/MDA cards. The assembled

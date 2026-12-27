@@ -20,7 +20,6 @@ def verify(
     no_boot_splash=False,
     default_os="linux",
 ):
-    image.experiment.require_experiment()
     if boot_splash is not None and no_boot_splash:
         raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
     linux_image = Path(linux_image).resolve()

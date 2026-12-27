@@ -44,7 +44,7 @@ validates all ELF segments against owned RAM:
 ## Build example
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py storage \
+python3 platform/embedded/fesos/run.py storage \
   --board de25-nano --profile out/verified-firmware-handoff.json \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --output out/nano-storage-build

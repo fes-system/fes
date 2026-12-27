@@ -18,7 +18,6 @@ APP = Path(__file__).resolve().parent
 ROOT = APP.parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from experiment import require_experiment
 from nano import c64_scope, launcher_ethernet
 
 
@@ -907,7 +906,6 @@ def stage_c64(shell, proof, archive_path, rom, disk, host_go, stage, context, pl
 
 
 def build(args):
-    require_experiment()
     if args.interactive or args.disk is not None or args.qemu is not None or args.display is not None:
         raise ValueError("Nano selection cross-builds only; QEMU/disk/interactive/display options are not accepted")
     if args.program in ("play", "mapcheck", "smp"):
@@ -1308,7 +1306,7 @@ def build(args):
     forbidden_files = {"virtio.go", "xhci_tamago.go", "xhci_tamago.s", "ramfb.go", "nic_tamago.go"}
     if any(forbidden_files.intersection(p.get("GoFiles", []) + p.get("SFiles", [])) for p in packages):
         raise ValueError("Nano selected a QEMU controller implementation")
-    files = {APP.parent / "experiment.py", APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "run_args.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
+    files = {APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "run_args.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
     files.add(Path(launcher_ethernet.__file__))
     if scope_marker:files.add(Path(c64_scope.__file__))
     if paired_mac:
