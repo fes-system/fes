@@ -24,10 +24,12 @@ const (
 	// localInventoryRecheck spaces inventory reads asked for by a cartridge
 	// whose system has no installed core.
 	localInventoryRecheck = 30 * time.Second
-	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
-	machineStatusUnknown  = "Can't tell if this machine is free."
-	sessionStopChordHold  = time.Second
-	sessionSetupHold      = time.Second
+	// cartridgeInventoryWait bounds the inventory read Start waits for.
+	cartridgeInventoryWait = 5 * time.Second
+	localInUseCopy         = rooms.InUseStatus + ". " + rooms.InUseDetail
+	machineStatusUnknown   = "Can't tell if this machine is free."
+	sessionStopChordHold   = time.Second
+	sessionSetupHold       = time.Second
 )
 
 // localPadSender is the kit-local input socket. *localfeed.Feed implements it.
@@ -151,13 +153,9 @@ func (a *App) retryLocalInstall(ctx context.Context, cores rooms.LocalCores, gen
 // refresh through their normal on_resume callback when they become visible.
 func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	if cores := a.localCores; cores != nil {
-		if a.localInstallCancel != nil {
-			a.localInstallCancel()
-		}
+		gen := a.supersedeKitInventoryLocked()
 		ctx, cancel := context.WithCancel(parent)
 		a.localInstallCancel = cancel
-		a.localInstallGen++
-		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
 		a.localCartridges = nil
@@ -176,6 +174,17 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	if a.room != nil && builtinHomeRoom(a.room.ID()) {
 		a.room.Resume()
 	}
+}
+
+// supersedeKitInventoryLocked cancels a running inventory read and returns the
+// generation the next read publishes under.
+func (a *App) supersedeKitInventoryLocked() uint64 {
+	if a.localInstallCancel != nil {
+		a.localInstallCancel()
+		a.localInstallCancel = nil
+	}
+	a.localInstallGen++
+	return a.localInstallGen
 }
 
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
