@@ -164,6 +164,30 @@ func TestChosenPlayersAmongOtherPads(t *testing.T) {
 	}
 }
 
+// Confirming the player a pad already is keeps it, and takes that player from
+// a pad chosen for it before.
+func TestConfirmingAPlayerKeepsIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tenfoot.json")
+	app := choicePrefsApp(path)
+	if err := app.SetPlayerPortController(&padPortRequests{}); err != nil {
+		t.Fatal(err)
+	}
+	app.SetPadInfo(7, PadInfo{Name: "First", GUID: "g", ID: "first", Player: 1})
+	app.mu.Lock()
+	app.padProfilesLocked()
+	app.padPlayers = map[string]int{"first": 2, "gone": 1}
+	app.assignPadPlayerLocked(7, 1)
+	status := app.controllers.status
+	app.mu.Unlock()
+	if status != "First is already Player 1." {
+		t.Fatalf("status = %q", status)
+	}
+	app = choicePrefsApp(path)
+	if first, gone := app.padPlayer("first"), app.padPlayer("gone"); first != 1 || gone != 0 {
+		t.Fatalf("saved players: first = %d, gone = %d", first, gone)
+	}
+}
+
 // What a pad holds comes up on its old port before a swap, and only held
 // directions follow it.
 func TestPlayerSwapReleasesHeldButtons(t *testing.T) {

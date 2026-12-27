@@ -199,6 +199,11 @@ func (a *App) assignPadPlayerLocked(id int, target int) {
 	label := padDisplayName(info)
 	if info.Player == target {
 		c.status = fmt.Sprintf("%s is already Player %d.", label, target)
+		// It may hold the port by arrival order, or be Player 1 only while
+		// it is alone. Choosing the player here makes it stay.
+		if note := a.savePadPlayersLocked(info, PadInfo{}); note != "" {
+			c.status = fmt.Sprintf("This pad is Player %d%s", target, note)
+		}
 		return
 	}
 	if err := a.padPorts.SetPlayerPort(id, target); err != nil {
