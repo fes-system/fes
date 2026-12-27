@@ -513,6 +513,7 @@ NES_FONT = {
     "S": [0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00],
     "A": [0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00],
     "C": [0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00],
+    "D": [0x78, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0x78, 0x00],
     "L": [0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00],
     "P": [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00],
     "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
@@ -587,6 +588,72 @@ def nes_text_rom(message: str) -> bytes:
     prg[0x3FFA:0x4000] = bytes([0x6F, 0xC0, 0x00, 0xC0, 0x6F, 0xC0])  # NMI, RESET, IRQ
     header = b"NES\x1a" + bytes([1, 1, 0, 0]) + bytes(8)
     return header + bytes(prg) + bytes(chr_rom)
+
+
+def pce_text_rom() -> bytes:
+    """Original headerless 32 KiB HuCard. I on the first pad changes the
+    displayed text permanently, so the capture can follow the button release.
+    The HuC6280 runs in bank zero at $E000. All VDC writes use immediate
+    ST0 (register), ST1 (low byte) and ST2 (high byte) instructions.
+    """
+    tiles, (boot, pressed) = _nes_text_tiles(["FES PCE OK", "FES PAD OK"])
+    code = bytearray.fromhex(
+        "78 d4 d8"                      # SEI, CSH (fast clock), CLD
+        "a9ff 5301 a9f8 5302 a2ff 9a"   # TAM: I/O at $0000, RAM at $2000, TXS
+        "9c0004 9c0204 9c0304"          # VCE: 256 pixels, palette address 0
+        "a9ff 8d0404 a901 8d0504"       # white backdrop ($1FF)
+        "9c0404 9c0504"                 # colour 1 black
+    )
+
+    def word(value):
+        code.extend((0x13, value & 255, 0x23, value >> 8))
+
+    def vdc(register, value):
+        code.extend((0x03, register))
+        word(value)
+
+    # 256 x 224, 32 x 32 map. The first free tile after the map is 64.
+    for reg, value in enumerate((0, 0, 0, 0, 0, 0x0202, 0x041F, 0x0F02, 0x00DF, 3), 5):
+        vdc(reg, value)
+    vdc(0, 0)
+    code.extend(bytes.fromhex(
+        "0302 a200 a004"                # select VRAM data, X = 0, Y = 4
+        "1340 2300 ca d0f9 88 d0f6"    # write blank tile 64, 4 x 256 times
+    ))
+    for index in range(1 + max(boot + pressed)):
+        # A PCE tile has eight words for planes 0/1 and eight for 2/3.
+        for bits in tiles[index * 16:index * 16 + 8]:
+            word(bits)
+        for _ in range(8):
+            word(0)
+
+    def show(rows):
+        vdc(0, 13 * 32)
+        code.extend((0x03, 2))
+        for index in rows:
+            word(64 + index)
+
+    show(boot)
+    vdc(5, 0x0080)  # enable background
+    code.extend(bytes.fromhex(
+        "9c0008 a9ff 8d0108 8d0508"    # PSG channel 0, full stereo balance
+        "9c0408 a9e0 8d0208 9c0308"    # waveform mode, 3579545 / (224 * 32) Hz
+    ))
+    for level in (5, 27):
+        code.extend((0xA9, level))
+        code.extend(bytes.fromhex("8d0608") * 16)  # half a square wave
+    code.extend(bytes.fromhex(
+        "a99f 8d0408"                   # sound on, full volume
+        "a901 8d0010 a903 8d0010"       # pad SEL, then SEL + CLR
+        "a901 8d0010 9c0010 ea ea"     # first pad, button nibble, settle
+        "ad0010 2901 d0f9"             # wait for active-low button I
+    ))
+    show(pressed)
+    code.extend((0x80, 0xFE))           # BRA to itself
+    rom = bytearray(32768)
+    rom[:len(code)] = code
+    struct.pack_into("<H", rom, 0x1FFE, 0xE000)
+    return bytes(rom)
 
 
 def snes_text_rom(message: str) -> bytes:
@@ -878,6 +945,7 @@ FIXTURES = {
     "nes-fes-ntsc-timed.nes": lambda: nes_region_rom(pal=False),
     "nes-fes-pal.nes": nes_region_rom,
     "nes-240p-suite.nes": nes_240p_suite,
+    "pce-fes-text.pce": pce_text_rom,
     "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
     "gba-fes-text.gba": lambda: gba_text_rom("FES GBA OK"),
     "megadrive-fes-data.md": megadrive_data_rom,
