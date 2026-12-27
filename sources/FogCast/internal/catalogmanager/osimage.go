@@ -209,8 +209,8 @@ func (m *Manager) OSImageOffer(ctx context.Context) (OSImageOffer, error) {
 					if releases[i].ID == running {
 						selected = &releases[i]
 					}
-					if t, ok := factoryCommitted(releases[i].Manifest); ok && t.After(committed) {
-						committed = t
+					if releases[i].ID == status.FactoryBundle {
+						committed, _ = factoryCommitted(releases[i].Manifest)
 					}
 				}
 			}

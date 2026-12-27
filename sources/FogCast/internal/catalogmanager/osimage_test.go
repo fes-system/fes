@@ -225,8 +225,12 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 	}}
 	kitDir := t.TempDir()
 	card, _ := testSoftwareBundle(t, "de10-nano", "factory-0123456789ab", "fes-base-card")
+	// Factory software of a newer image the kit booted before stays in its
+	// store and says nothing about the image it boots now.
+	other, _ := testSoftwareBundle(t, "de10-nano", "factory-ba9876543210", "fes-base-other")
+	other = withCommitted(other, "2026-12-20T00:00:00Z")
 	mgr, err := New(Config{
-		Software:   &fakeSoftwareKit{status: softwarecontrol.Status{State: softwarecontrol.State{Selected: card.ID}}, releases: []software.Release{card}},
+		Software:   &fakeSoftwareKit{status: softwarecontrol.Status{State: softwarecontrol.State{Selected: card.ID}, FactoryBundle: card.ID}, releases: []software.Release{card, other}},
 		Remote:     &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: filepath.Join(kitDir, "cache")},
 		WorkDir:    filepath.Join(kitDir, "work"),
 		Sources:    []corecatalog.Source{{ID: "official", BaseURL: srv.URL, Channel: "nightly", PublicKey: pub, Official: true, Enabled: true}},

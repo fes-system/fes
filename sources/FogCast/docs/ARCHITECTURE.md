@@ -1134,7 +1134,13 @@ SHA-256, inspects the bundle against the entry and the running base, installs
 it and queues activation. Two minutes after start and then hourly, Tenfoot
 does this on its own when the kit runs its factory release or an older
 release of the same channel (requester `catalog-updater-auto`), at most once
-per entry per process. It never retries a release whose switch was recovered
+per entry per process. A factory release records when its source was committed
+(`fogcast_committed` in its manifest's provenance). A channel entry published
+no later than that is older software: the offer reads as current and is not
+downloaded, on its own or from Settings. A factory release without the time
+is of unknown age, so its update is offered in Settings but not automatic.
+After an automatic download the bundle's own commit time is checked the same way before
+it is queued. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
@@ -1158,7 +1164,10 @@ Tenfoot drives these routes on the same managed kits.
 `catalogmanager.PlanOSImage` compares the store with the newest
 `<board>.linux` entry of the enabled official sources, whose descriptor it
 downloads and checks against the entry. An image is automatic when the kit
-boots its factory image or an older image of the same channel; an image the
+boots its factory image or an older image of the same channel. The age of a
+factory image is that of its factory release, which the supervisor names in
+its status (`factory_bundle`): an entry published no later reads as current,
+and with no known age the image is offered but not automatic. An image the
 kit applied and fell back from (`os-images/tried.json` beside the catalog
 cache) is offered but not automatic; an image whose required interfaces the
 running kit software does not accept waits for kit software first. Two minutes
