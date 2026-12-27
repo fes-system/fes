@@ -54,7 +54,8 @@ title. Existing generated machine titles are presented cleanly; genuine custom
 and game titles remain intact. Core, package, media and saved-selection IDs do
 not depend on these display names.
 
-Home has two tabs, switched with LB/RB. GAMES shows a Continue strip of
+Home has two tabs, GAMES and SYSTEMS, on the top bar with Get More and
+Settings; LB/RB step through all four. GAMES shows a Continue strip of
 recently played titles, a filter rail (All, Favourites, Recent and the core
 classes) and a cover shelf. A game that runs on exactly one Ready system plays
 on Confirm; any other opens Game info, whose Play on list pairs each release

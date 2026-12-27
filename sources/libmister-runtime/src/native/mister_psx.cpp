@@ -199,7 +199,7 @@ bool MisterPsxDisc::TakesBurst(unsigned slot) const
 	return slot == kCdSlot;
 }
 
-void MisterPsxDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+Error MisterPsxDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
 	const std::uint64_t offset = std::uint64_t(lba) * block;
 	if (slot == kCdSlot) {
@@ -209,6 +209,7 @@ void MisterPsxDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, 
 		std::copy_n(memcard_.begin() + offset, std::min<std::uint64_t>(data->size(), memcard_.size() - offset),
 			data->begin());
 	}
+	return {};
 }
 
 Error MisterPsxDisc::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)

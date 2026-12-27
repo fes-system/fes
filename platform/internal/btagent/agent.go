@@ -169,6 +169,8 @@ type agent struct {
 	callUntil map[string]time.Time
 
 	pairingUntil           time.Time
+	pairingKeep            bool   // the window stays open after a device has paired
+	pairedAddress          string // Status.PairedAddress
 	pairingTimer           *time.Timer
 	forgotten              map[string]struct{}
 	controlCh              chan controlRequest

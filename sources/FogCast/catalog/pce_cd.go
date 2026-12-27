@@ -20,7 +20,7 @@ import (
 )
 
 const pceSectorBytes = 2352
-const pceSystemCardBytes = 256 << 10
+const PceSystemCardBytes = 256 << 10
 
 type pceCueTrack struct {
 	file           int
@@ -78,16 +78,16 @@ type rawCDKind struct {
 }
 
 var (
-	pceRawCD  = rawCDKind{"FESPCD2\x00", pceSystemCardBytes, false}
+	pceRawCD  = rawCDKind{"FESPCD2\x00", PceSystemCardBytes, false}
 	megaRawCD = rawCDKind{"FESMCD1\x00", 128 << 10, false}
 	psxRawCD  = rawCDKind{"FESPSX1\x00", 512 << 10, true}
 )
 
 func parsePceCue(data []byte) ([]string, []pceCueTrack, error) {
-	return parseRawCue(data, false)
+	return parseRawCue(data, pceRawCD)
 }
 
-func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
+func parseRawCue(data []byte, kind rawCDKind) ([]string, []pceCueTrack, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	references, err := ParseReferencedMedia("disc.cue", bytes.NewReader(data))
 	if err != nil {
@@ -111,8 +111,10 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 		case "FILE":
 			name, valid := confinedMediaName(cueFileName(line))
 			index := len(files)
+			ext := strings.ToLower(path.Ext(name))
+			rawTrack := ext == ".bin" || (kind == pceRawCD && ext == ".img")
 			if index >= len(references) || !valid || references[index] != name ||
-				!strings.EqualFold(path.Ext(name), ".bin") || !strings.EqualFold(fields[len(fields)-1], "BINARY") ||
+				!rawTrack || !strings.EqualFold(fields[len(fields)-1], "BINARY") ||
 				(index > 0 && (len(tracks) == 0 || tracks[len(tracks)-1].file != index-1)) {
 				return fail()
 			}
@@ -131,7 +133,7 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 			case "MODE1/2352":
 				track.mode = 1
 			case "MODE2/2352":
-				if !mode2 {
+				if !kind.mode2 {
 					return nil, nil, fmt.Errorf("unsupported PC Engine CD track mode %q", fields[2])
 				}
 				track.mode = 1
@@ -190,7 +192,8 @@ func (pceSilence) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// IsPceCDImage identifies the disc formats accepted by the PC Engine CD launch path.
+// IsPceCDImage identifies the raw disc formats shared by the DE10 PC Engine,
+// Sega CD and PlayStation launch paths. DE25 PC Engine uses a data ISO.
 func IsPceCDImage(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".cue", ".chd":
@@ -202,6 +205,35 @@ func IsPceCDImage(name string) bool {
 
 func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
 	return openRawCD(ctx, libraryRoot, discPath, systemCard, pceRawCD)
+}
+
+// OpenPceISO opens one read-only data track. The shell binds the ISO alone
+// to the game, so the caller reserves space for the System Card separately.
+func OpenPceISO(ctx context.Context, libraryRoot, discPath string, limit int64) (_ *PceCDImage, resultErr error) {
+	root, err := os.OpenRoot(libraryRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := openPceRegular(root, discPath)
+	if err != nil {
+		return nil, err
+	}
+	image := &PceCDImage{files: []*os.File{f}}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, image.Close())
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	image.Size = info.Size()
+	if image.Size == 0 || image.Size%2048 != 0 || image.Size > limit {
+		return nil, errors.New("PC Engine ISO requires one nonempty track of 2048-byte sectors within the disc stream limit")
+	}
+	return hashDisc(ctx, image, func() io.Reader { return io.NewSectionReader(f, 0, image.Size) })
 }
 
 func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
@@ -240,7 +272,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 	if err := errors.Join(readErr, cue.Close()); err != nil {
 		return nil, err
 	}
-	names, tracks, err := parseRawCue(data, kind.mode2)
+	names, tracks, err := parseRawCue(data, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +300,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		image.files = append(image.files, f)
 		info, err := f.Stat()
 		if err != nil || info.Size() == 0 || info.Size() > protocol.PceCDMaxBytes || info.Size()%pceSectorBytes != 0 {
-			return nil, errors.New("BIN size is not a supported number of raw CD sectors")
+			return nil, errors.New("track file size is not a supported number of raw CD sectors")
 		}
 		fileSectors[i] = info.Size() / pceSectorBytes
 	}
