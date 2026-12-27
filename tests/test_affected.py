@@ -830,8 +830,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
             'cores/fes-common/sim/arm/Makefile': {'arm'},
-            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020'},
-            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020'},
+            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
+            'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
+            'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1501,6 +1503,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
+                   'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'arm': ['cores/fes-common/sim/arm/Makefile'],
                    'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))

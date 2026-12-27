@@ -94,8 +94,8 @@ MC68030 User's Manual, also with translation off.
 
 Set the parameter `COPROCESSOR` of any of the three to 1 and it talks to coprocessors such as an
 MC68881 or MC68882, as in section 10 of the MC68030 User's Manual. The default is 0: then every such opcode is a line F
-exception without a bus cycle, which is what an A1200 without an FPU does. There is no FPU here,
-only the processor's side.
+exception without a bus cycle, which is what an A1200 without an FPU does. This is only
+the processor's side; the FPU is the [68882](../m68882/README.md).
 
 - **Bus.** The coprocessor's registers are at `0002x0rr` with function code 7; bits 15 to 13 are its number, and
   bits 4 to 0 the register. The FPU is number 1 on every machine that we know of. The port may have any width.

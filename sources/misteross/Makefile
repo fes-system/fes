@@ -107,6 +107,7 @@ help:
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
+		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
@@ -279,6 +280,11 @@ sim-fes-arm:
 sim-fes-m68020:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68020 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68020"
+
+.PHONY: sim-fes-m68882
+sim-fes-m68882:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
