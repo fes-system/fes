@@ -296,7 +296,7 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies eleven source files at the
+Before activating software, the runner verifies twelve source files at the
 package's family revision and builds seven original diagnostics with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.

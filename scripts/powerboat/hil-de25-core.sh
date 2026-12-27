@@ -272,7 +272,7 @@ for i in "${!PKGS[@]}"; do
          ! timeout 240 python3 "$SMOKE_TOOLS/de25_nds_fixture.py" --package "${PKGS[$i]}" "${NDS_OPTIONS[@]}" >>"$D/logs/nds-preflight.log" 2>&1 ||
          ! C_PKG="${PKGS[$i]}" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_DIR="$NDS_DIR" "$NDS_SMOKE" --preflight >>"$D/logs/nds-preflight.log" 2>&1; then
         echo NOTSTARTED > "$D/verdict"
-        echo "DE25 DS needs a pool claim, six reviewed test cards and an exact family package"
+        echo "DE25 DS needs a pool claim, seven reviewed test cards and an exact family package"
         exit 3
       fi
       ;;
