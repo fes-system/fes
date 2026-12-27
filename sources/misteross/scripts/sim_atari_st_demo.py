@@ -27,7 +27,7 @@ import subprocess
 import threading
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
 CPU = "cores/fes-common/rtl/m68000/"
@@ -41,7 +41,7 @@ RTL += [CPU + name for name in (
     "m68000_muldiv.sv", "m68000_bus.sv", "m68000.sv")]
 DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "sim/st_boot_sim_top.sv"
-HELPERS = ["scripts/sim_atari_st_demo.py", "scripts/atari_st_demo_sim.cpp", PREFIX + CORE + "sim/st_audio_capture.hpp", PREFIX + CORE + "sim/st_keyboard_stimulus.hpp"]
+HELPERS = [PREFIX + "scripts/sim_atari_st_demo.py", PREFIX + "scripts/atari_st_demo_sim.cpp", PREFIX + CORE + "sim/st_audio_capture.hpp", PREFIX + CORE + "sim/st_keyboard_stimulus.hpp"]
 
 
 def sha(data):

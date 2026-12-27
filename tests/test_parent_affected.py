@@ -190,13 +190,13 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertIn('test_image_assembly', modules)
         self.assertNotIn('test_media', modules)
         self.assertNotIn('test_kit_sdk', modules)
-        self.assertNotIn('test_atari_st_rendered_capture', modules)
+        self.assertNotIn('test_target_acceptance', modules)
 
     def test_package_and_runtime_consumers_keep_acceptance_regressions(self):
         for path in ('sources/FogCast/corepackage/admit.go',
                      'sources/FogCast/protocol/api.go',
                      'sources/libmister-runtime/src/runtime.cpp',
-                     'sources/misteross/cores/fes-atari-st/rtl/st.v'):
+                     'sources/misteross/cores/fes-pong/rtl/pong.v'):
             with self.subTest(path=path):
                 self.assertEqual(policy.select_groups([path]),
                                  {'policy', 'build', 'packages', 'acceptance'})
@@ -253,7 +253,7 @@ class ParentAffectedTests(unittest.TestCase):
                     self.assertEqual(groups, policy.select_groups([code]))
                     selected = policy.selected_modules(groups, [], paths)
                     self.assertTrue(policy.DOCUMENTATION_MODULES <= selected)
-                    self.assertNotIn('test_atari_st_rendered_capture', selected)
+                    self.assertNotIn('test_target_acceptance', selected)
         self.assertIsNone(policy.select_groups([ROOM, 'docs/guide.md', 'new-root/code']))
         self.assertIsNone(policy.select_groups([ROOM, 'docs/../unknown.md']))
 
@@ -266,13 +266,13 @@ class ParentAffectedTests(unittest.TestCase):
         paths = ['tests/test_receipt.py', 'docs/core-packages.md']
         modules = policy.selected_modules(policy.select_groups(paths), [], paths)
         suite = unittest.TestSuite([case(module) for module in policy.DOCUMENTATION_MODULES] +
-                                  [case('test_atari_st_rendered_capture', fail=True)])
+                                  [case('test_target_acceptance', fail=True)])
         kept, selected, omitted = parent_tests.filter_suite(suite, video=False, media=False, modules=modules)
         result = unittest.TestResult()
         kept.run(result)
         self.assertTrue(result.wasSuccessful())
         self.assertEqual(result.testsRun, len(policy.DOCUMENTATION_MODULES))
-        self.assertEqual(omitted, ['test_atari_st_rendered_capture.Case.test_case'])
+        self.assertEqual(omitted, ['test_target_acceptance.Case.test_case'])
 
     def test_documentation_modules_exist_and_belong_to_reviewed_groups(self):
         assigned = set().union(*policy.GROUPS.values())

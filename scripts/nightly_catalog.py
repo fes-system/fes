@@ -26,6 +26,7 @@ import tomllib
 import urllib.parse
 import urllib.request
 
+import bundled_firmware
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
 import cores
@@ -416,11 +417,56 @@ def family_options(scratch, registry=cores.REGISTRY):
     return paths
 
 
-def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
-    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
+def official_spec(spec_path):
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
         raise ValueError("spec is not the official catalog")
+    firmware = spec.get("firmware", [])
+    if not isinstance(firmware, list):
+        raise ValueError("firmware must be an array of tables")
+    for number, item in enumerate(firmware):
+        directory = item.get("dir") if isinstance(item, dict) else None
+        if not isinstance(directory, str) or not directory.strip():
+            raise ValueError(f"firmware[{number}].dir must name a staged directory")
+        item["dir"] = str(Path(spec_path).resolve().parent / directory)
+    return spec
+
+
+def build_firmware(spec_path, spec, scratch):
+    """Build only generated-firmware/<id> entries, in private publisher scratch."""
+    catalog = Path(spec_path).resolve().parent
+    generated = catalog / "generated-firmware"
+    recipes = {entry["id"]: entry for entry in bundled_firmware.CATALOG_FIRMWARE}
+    selected = {}
+    for item in spec.get("firmware", []):
+        directory = Path(item["dir"])
+        if not directory.is_relative_to(generated):
+            continue
+        name = directory.name
+        if directory.parent != generated or name not in recipes:
+            raise ValueError(f"unknown generated firmware directory: {directory}")
+        if name in selected:
+            raise ValueError(f"duplicate generated firmware: {name}")
+        selected[name] = item
+    if not selected:
+        return []
+
+    pin = tomllib.loads((catalog.parent / "fes.toml").read_text()).get("commit")
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    if pin != head:
+        raise ValueError(f"generated firmware requires the pinned FES checkout {pin}, got {head}")
+    output = Path(scratch).resolve() / "generated-firmware"
+    manifests = bundled_firmware.stage_catalog(output, root=ROOT, commit=head,
+                                               firmware=[recipes[name] for name in selected])
+    for name, item in selected.items():
+        item["dir"] = str(output / name)
+    return manifests
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
+    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
+    spec = official_spec(spec_path)
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
@@ -448,18 +494,9 @@ def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
     nightly = dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows)
-    # ADR 0014 lists staged objects independently of a core's platform
-    # rows. Pass each declaration once, with its path based at official.toml.
-    firmware = spec.get("firmware", [])
-    if not isinstance(firmware, list):
-        raise ValueError("firmware must be an array of tables")
-    for number, item in enumerate(firmware):
-        directory = item.get("dir") if isinstance(item, dict) else None
-        if not isinstance(directory, str) or not directory.strip():
-            raise ValueError(f"firmware[{number}].dir must name a staged directory")
-        item["dir"] = str(spec_dir / directory)
-    if firmware:
-        nightly["firmware"] = firmware
+    # ADR 0014 lists each object once, independent of the platform rows.
+    if spec.get("firmware"):
+        nightly["firmware"] = spec["firmware"]
     return nightly, unlisted
 
 
@@ -484,6 +521,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         # The spec names files in tmp until the publisher has read them.
         spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), family_options(tmp))
+        build_firmware(spec_path, spec, tmp)
         keep_live(live_index, live, history)
         drop_kept(history, drop)
         spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
@@ -593,6 +631,8 @@ def main():
     m = commands.add_parser("mirror", help="copy a remote store's current qualified objects")
     m.add_argument("--remote-store", required=True, metavar="HOST:PATH")
     m.add_argument("--store", type=Path, required=True)
+    f = commands.add_parser("check-firmware", help="build declared catalog objects without signing or publishing")
+    f.add_argument("--spec", type=Path, default=SPEC)
     s = commands.add_parser("stage", help="sign and verify a nightly feed from the qualification store")
     s.add_argument("--store", type=Path, required=True)
     s.add_argument("--spec", type=Path, default=SPEC)
@@ -628,7 +668,11 @@ def main():
     if args.command == "mirror":
         mirror(args.remote_store, args.store)
         return 0
-    if args.command == "kit-software":
+    if args.command == "check-firmware":
+        with tempfile.TemporaryDirectory() as tmp:
+            manifests = build_firmware(args.spec, official_spec(args.spec), tmp)
+            result = [{k: entry[k] for k in ("id", "kind", "version", "size", "sha256")} for entry in manifests]
+    elif args.command == "kit-software":
         history = args.history / KIT_SOFTWARE_HISTORY
         result = (add_tested_bundle(args.bundle, args.evidence, history) if args.bundle
                   else add_kit_software(args.baseline, history))
