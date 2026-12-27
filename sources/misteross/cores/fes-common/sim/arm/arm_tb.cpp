@@ -687,6 +687,33 @@ static void control(Rig &r) {
     expect("reset instruction lockdown",read9(0,1),0);
 }
 
+// The architectural PC belongs to this fetch, even across a carry,
+// a paused EXEC, a redirect or a reset that discards the instruction.
+static void pc_operands(Rig &r) {
+    for (u32 entry : {0x100u,0xfff8u,0x7ffffffcu,0xfffffff8u,0xfffffffcu}) {
+        r.reset(entry);
+        r.issue(0xe1a0200f); // MOV r2,pc
+        r.tick(false,true,~0u);
+        r.tick(true,false,0);
+        expect("R15",r.get(2),entry+8);
+        r.set(1,3);
+        u32 pc = r.cpu.pc;
+        r.step(0xe08f211f); // ADD r2,pc,pc,LSL r1
+        expect("shifted R15",r.get(2),(pc+12)+((pc+12)<<3));
+        pc = r.cpu.pc;
+        r.step(0xe58cf000); // STR pc,[r12]
+        expect("store R15",r.mem[0],pc+12);
+        pc = r.cpu.pc;
+        r.step(0xe88c8004); // STMIA r12,{r2,pc}
+        expect("multiple R15",r.mem[1],pc+12);
+        r.issue(0xe1a0200f);
+        r.reset(entry|3);
+        r.step(0x4678); // MOV r0,pc
+        r.step(0x6008); // STR r0,[r1]
+        expect("Thumb high-half R15",r.mem[0],entry+6);
+    }
+}
+
 int main() {
     Rig rig;
     alu(rig);
@@ -698,6 +725,7 @@ int main() {
     control(rig);
     load_pc(rig);
     paired_writes(rig);
+    pc_operands(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }

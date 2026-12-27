@@ -518,7 +518,9 @@ selections block launch before core activation; the same-contract rebind above
 can repair a stale package binding. Cartridge selections report
 `rom_required` / `rom_ready`; firmware-role selections report
 `firmware_required` / `firmware_ready` and open the package-firmware picker.
-That picker binds the selected binary to the title's ROM requirement. This
+That picker binds the selected binary to the title's ROM requirement. Guided
+setup also takes a zip holding exactly one file of an accepted size, and imports
+that file. This
 per-title firmware is independent of ordinary tape/media selection. Cartridge ROM bytes are consumed by
 linking and are never streamed a second time as media. Linked cartridge
 exports must omit `fes.media.blob-stream` 1.0 and, under `fes.application`
