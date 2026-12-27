@@ -276,6 +276,12 @@ Failures of that Stop stay visible and retain the retry path.
 
 Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json` on the
 external display. Pair with a DE25 and install a compatible DS package.
+In Systems, choose **Go to Home** after installation. Add your card
+folder in **Games folders** on the host. Folder discovery recognises
+both `Nintendo DS` and `NDS`, including under `Games`. Extract ZIP files
+to raw `.nds` files in a configured folder. The folder watcher picks
+them up on its next scan.
+
 Home and Game info show **Set up DS** for an available raw card
 when the host has a package compatible with the paired kit. The launcher
 checks the package list once per room, without reading card contents.

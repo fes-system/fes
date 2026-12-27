@@ -26,6 +26,7 @@ var extraFolderAliases = map[protocol.System][]string{
 	protocol.SystemGameBoy:         {"GB", "GameBoy"},
 	protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color"},
 	protocol.SystemGBA:             {"GBA", "Game Boy Advance"},
+	protocol.NDSPlatform:           {"NDS"},
 	protocol.SystemSMS:             {"SMS", "MasterSystem"},
 	protocol.SystemGameGear:        {"GameGear", "GG"},
 	protocol.SystemPCE:             {"TGFX16", "PCE", "PC Engine"},

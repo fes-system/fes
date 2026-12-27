@@ -15,6 +15,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -49,7 +50,8 @@ func (c *ndsLaunchClient) LoadLibraryMachineCore(_ context.Context, _ int64, _ i
 	return status, nil
 }
 
-func TestLaunchNDSSelectedLocalCard(t *testing.T) {
+func ndsLibraryPackageFixture(t *testing.T, version string) []byte {
+	t.Helper()
 	base, err := os.ReadFile("../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +65,55 @@ func TestLaunchNDSSelectedLocalCard(t *testing.T) {
 		text += fmt.Sprintf("\n[[interfaces]]\nid=%q\nmajor=1\nminor=%d\nrequired=true\n", id, minor)
 	}
 	text += "\n[[interfaces]]\nid=\"fes.capture.de25-native\"\nmajor=1\nminor=0\nrequired=false\n"
-	s, client, _, pkg := newCoreEntryLaunchFixture(t, corePackageArchiveFixture(t, []byte(text)), "Nintendo DS", time.Minute)
+	return corePackageArchiveFixture(t, []byte(strings.Replace(text, "0.1.0", version, 1)))
+}
+
+func TestNDSRejectsBareCoreEntries(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.uploadTimeout = time.Minute
+	_, old := publishSetupFixture(t, s, ndsLibraryPackageFixture(t, "0.1.0"))
+	coreID, pkg := publishSetupFixture(t, s, ndsLibraryPackageFixture(t, "0.2.0"))
+	req := CoreSetupRequest{LibrarySourceID: "test-library", SourceID: "fes-first-party", CoreID: coreID, PackageID: pkg, Title: "Nintendo DS"}
+	if setup, err := s.CoreSetup(ctx, req.SourceID, coreID, pkg); err != nil || !protocol.DeclaresNDS(setup.Descriptor) {
+		t.Fatal("installed package should remain visible", err)
+	}
+	t.Run("published", func(t *testing.T) {
+		_, err := s.CreateCoreSetupEntry(ctx, req)
+		assertServiceErrorCode(t, err, protocol.CodeUnsupportedOperation)
+	})
+	t.Run("installed", func(t *testing.T) {
+		_, err := s.CreateCoreEntry(ctx, "Another DS", pkg)
+		assertServiceErrorCode(t, err, protocol.CodeUnsupportedOperation)
+	})
+	// Older hosts could persist a package without a card. It must still be removable.
+	legacy, err := s.catalog.(*catalog.Store).CreateCoreEntry(ctx, "Old setup", coreID, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("replace", func(t *testing.T) {
+		_, err := s.SelectCoreEntry(ctx, legacy.GameID, old, pkg)
+		assertServiceErrorCode(t, err, protocol.CodeUnsupportedOperation)
+	})
+	if entries, err := s.CoreEntries(ctx); err != nil || len(entries) != 1 || entries[0].PackageID != old {
+		t.Fatalf("unexpected writes: %+v, %v", entries, err)
+	}
+	s.users, err = libraryuser.Open(filepath.Join(t.TempDir(), "user.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.users.Close()
+	s.targetClients[s.selectedTarget].(*packageLibraryClient).statusResult = protocol.Status{State: protocol.StateIdle}
+	if err := s.RemoveCoreEntry(ctx, legacy.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := s.CoreEntries(ctx); err != nil || len(entries) != 0 {
+		t.Fatalf("old setup remains: %+v, %v", entries, err)
+	}
+}
+
+func TestLaunchNDSSelectedLocalCard(t *testing.T) {
+	s, client, pkg := newInstalledPackageFixtureAt(t, t.TempDir(), ndsLibraryPackageFixture(t, "0.1.0"), time.Minute)
 	kit := &ndsLaunchClient{cdMachineClient: &cdMachineClient{defaultMediaPackageClient: client, staged: map[string][]byte{}}, pkg: pkg}
 	s.targetClients[s.selectedTarget] = kit
 	root := catalog.Root{ID: "ds", System: protocol.NDSPlatform, Path: t.TempDir()}

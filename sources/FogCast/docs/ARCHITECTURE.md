@@ -689,6 +689,13 @@ coordinator forwards the game, selection and target to
 has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
 or 1048576 bytes for the card. Generic launches remain disabled.
 
+The `nds` platform maps to the `Nintendo DS` share folder. Suggestions
+also match `NDS`. The usual folder watcher rescans configured roots,
+including raw cards added beside an indexed archive. Installation
+returns the player to card selection on Home. DS packages cannot
+create title-only library entries through generic core setup. Their
+launch identity comes from a scanned card and its explicit selection.
+
 The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
 offers explicit selection on the Details screen of an online raw card.
 Rooms carry the catalog's `kind` as `source_kind` on each game match.

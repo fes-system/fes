@@ -122,6 +122,12 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 		add("Install core", "install")
 		return rows
 	}
+	// A DS game is an indexed card. Its save size and package are
+	// selected in Details, never by creating a title-only entry.
+	if s.Setup.CoreID == protocol.NDSCore {
+		add("Go to Home", "nds-home")
+		return rows
+	}
 	for _, r := range s.Setup.ROMs {
 		// What is chosen comes first: a long row loses its end.
 		status := "choose a file"
@@ -363,6 +369,13 @@ func (a *App) loadCoreSetupLocked(install bool) {
 			}
 		}
 		a.coreLibrary.Index = 0
+		if setup.CoreID == protocol.NDSCore {
+			a.coreLibrary.Status = "Open an .nds card in the paired launcher."
+			if a.externalNDSPickerLocked() {
+				a.coreLibrary.Status = "Open an .nds card in Games and choose Set up DS."
+			}
+			return
+		}
 		a.coreLibrary.Status = "Check the title, then add the game."
 		if len(setup.ROMs) != 0 {
 			a.coreLibrary.Status = "Choose the required ROMs, then add the game."
@@ -519,6 +532,12 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 		if r.ArtifactState == "installed" {
 			a.loadCoreSetupLocked(false)
 		}
+		return
+	}
+	if row.Kind == "nds-home" {
+		s.Gen++
+		s.Open = false
+		a.goHomeNowLocked()
 		return
 	}
 	if row.Kind == "install" {

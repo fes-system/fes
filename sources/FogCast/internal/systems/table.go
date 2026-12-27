@@ -107,7 +107,7 @@ var table = []Row{
 	{PlatformID: "saturn", Label: "Saturn", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Dreamcast", PlatformID: protocol.DreamcastPlatform, Label: "Dreamcast", Extensions: []string{".gdi", ".cdi", ".chd"}, Capability: CapabilityCatalog},
 	{PlatformID: "psp", Label: "PSP", Extensions: []string{".iso", ".cso", ".pbp"}, Capability: CapabilityCatalog},
-	{PlatformID: "nds", Label: "Nintendo DS", Extensions: []string{".nds"}, Capability: CapabilityCatalog},
+	{FolderAlias: "Nintendo DS", PlatformID: protocol.NDSPlatform, Label: "Nintendo DS", Extensions: []string{".nds"}, Capability: CapabilityCatalog},
 	{PlatformID: protocol.ArcadePlatform, Label: "Arcade", Extensions: []string{".mra"}, Capability: CapabilityCatalog},
 	{
 		FolderAlias: "Model3", PlatformID: protocol.Model3Platform, Label: "Sega Model 3",

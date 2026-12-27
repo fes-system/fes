@@ -204,8 +204,8 @@ func TestGamesByGameWindowAndReleasesBareMachine(t *testing.T) {
 func TestNDSGroupedReleases(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	root := filepath.Join(dir, "cards")
-	if err := os.Mkdir(root, 0700); err != nil {
+	root := filepath.Join(dir, "Games", "Nintendo DS")
+	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
 	paths := fogcast.Paths{Config: filepath.Join(dir, "config.toml"), Index: filepath.Join(dir, "catalog.sqlite3"), Staging: filepath.Join(dir, "staging")}
@@ -228,11 +228,6 @@ func TestNDSGroupedReleases(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "Beacon (USA).zip"), archive.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, title := range []string{"Beacon (Europe)", "Beacon (Japan)", "Ribbons (USA)", "Ribbons (Europe)"} {
-		if err := os.WriteFile(filepath.Join(root, title+".nds"), make([]byte, 1024), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	svc, err := fogcast.Open(ctx, paths, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -240,6 +235,28 @@ func TestNDSGroupedReleases(t *testing.T) {
 	defer svc.Close()
 	if _, err := svc.Scan(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// A user extracts cards alongside the already indexed archive. The
+	// normal folder watcher must publish the new editions.
+	for _, title := range []string{"Beacon (Europe)", "Beacon (Japan)", "Ribbons (USA)", "Ribbons (Europe)"} {
+		if err := os.WriteFile(filepath.Join(root, title+".nds"), make([]byte, 1024), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.ReconcileFolderWatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "NDS")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "Kites.NDS"), make([]byte, 1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := svc.SuggestLibraryFolders(ctx, protocol.NDSPlatform, []string{dir})
+	if err != nil || len(folders) != 2 || folders[0].Path != other || folders[0].GameCount != 1 ||
+		folders[0].AlreadyAdded || folders[1].Path != root || !folders[1].AlreadyAdded {
+		t.Errorf("DS suggestions = %+v, %v", folders, err)
 	}
 	srv := httptest.NewServer(hostapi.New(svc))
 	defer srv.Close()
