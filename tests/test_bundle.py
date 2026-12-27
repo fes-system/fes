@@ -617,6 +617,47 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
             self.assertEqual(subprocess.check_output(
                 ['git', '-C', root, 'remote', 'get-url', 'origin'], text=True).strip(), origin)
 
+    def test_only_the_committed_ds_assembly_can_use_the_family_origin(self):
+        module = self.module()
+        import native_core
+        repo = "https://github.com/fes-system/fes-nds"
+        declaration = "cores/fes-nds/fes/core.toml"
+        producer = "boards/de25nano/producers/build_nds_package.py"
+        recipe = replace(module.recipe_for("fes.pc386", board="de25-nano"), core_id="fes.nds",
+                         producer_script=producer, producer_module="boards.de25nano.producers.build_nds_package")
+        pin, base = "d" * 40, "e" * 40
+        record = dict(family="nds", repository=repo, commit=pin, fes_ref=base, files=[declaration, producer])
+        with tempfile.TemporaryDirectory() as temporary:
+            top = Path(temporary)
+            source = top / "sources/misteross"
+            path = source / declaration
+            path.parent.mkdir(parents=True)
+            path.write_text(f'version=1\nfamily="nds"\nfes_ref="{base}"\ncores=["fes.nds"]\n'
+                            f'[de25]\nproducer="{producer}"\ninput_profile="computer"\n'
+                            '[simulations.nds]\nfull=["sim-fes-nds"]\n[[recipes]]\ncore_id="fes.nds"\n')
+            script = source / producer
+            script.parent.mkdir(parents=True)
+            script.write_text("# test producer\n")
+            marker = top / native_core.RECORD
+            marker.write_text(json.dumps(record))
+            native_core._commit_output(top, repo, pin, base)
+            module.authenticate_misteross_origin(source, recipe)
+            for other in (None, replace(recipe, core_id="fes.pc386"), replace(recipe, board="de10-nano"),
+                          replace(recipe, producer_module="scripts.another")):
+                with self.assertRaises(ValueError):
+                    module.authenticate_misteross_origin(source, other)
+            marker.write_text(json.dumps(dict(record, commit="1" * 40)))
+            with self.assertRaisesRegex(ValueError, "differs from its commit"):
+                module.authenticate_misteross_origin(source, recipe)
+            marker.write_text(json.dumps(record))
+            script.write_text("# changed producer\n")
+            with self.assertRaisesRegex(ValueError, "differs from its commit"):
+                module.authenticate_misteross_origin(source, recipe)
+            for bad in (module.FES_REPOSITORY, repo + ".git", "https://example.invalid/fes-nds"):
+                subprocess.run(["git", "-C", top, "remote", "set-url", "origin", bad], check=True)
+                with self.assertRaisesRegex(ValueError, "canonical DE25"):
+                    module.authenticate_misteross_origin(source, recipe)
+
     def test_package_resolution_reuses_only_one_matching_validated_candidate(self):
         module = self.module()
         with tempfile.TemporaryDirectory() as temporary:
