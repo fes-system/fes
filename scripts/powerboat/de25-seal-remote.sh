@@ -69,7 +69,23 @@ printf "OK mem_kib=%s disk_bytes=%s license=%s\n" "$mem" "$disk" "$lic"'
 
 declare -A PROBE_RESULT PROBE_MEM PROBE_OK
 declare -A PREFLIGHT_DONE
-probe_host(){ local h=$1 out rc; record_event probe_time_"$h" "$(stamp)"
+host_excluded(){ local h=${1,,} item items=()
+  local raw=${DE25_EXCLUDE_HOSTS:-}
+  raw=${raw//,/ }
+  read -ra items <<<"$raw"
+  for item in "${items[@]+"${items[@]}"}"; do
+    [ "${item,,}" = "$h" ] && return 0
+  done
+  return 1
+}
+probe_host(){ local h=$1 out rc
+  if host_excluded "$h"; then
+    PROBE_RESULT[$h]="excluded (DE25_EXCLUDE_HOSTS=${DE25_EXCLUDE_HOSTS:-})"
+    PROBE_OK[$h]=0
+    PROBE_MEM[$h]=0
+    return 0
+  fi
+  record_event probe_time_"$h" "$(stamp)"
   if [[ "$h" == "$HOST" ]]; then out=$("${SSH[@]}" "$h" "QUARTUS_ROOTDIR='$QUARTUS_PRO' DE25_PROBE_BUILD='$RW/hilq' bash -c $(printf '%q' "$PROBE")" 2>&1); rc=$?
   else out=$(QUARTUS_ROOTDIR="$QUARTUS_PRO" DE25_PROBE_BUILD="$Q" bash -c "$PROBE" 2>&1); rc=$?; fi
   PROBE_RESULT[$h]="$out"; PROBE_OK[$h]=0; PROBE_MEM[$h]=0
@@ -145,14 +161,21 @@ DEADLINE=$(( $(date +%s) + WAIT_CAP )); ATTEMPTED_LICENSE_HOST=""; LICENSE_RETRI
 while :; do
   probe_host "$HOST"; probe_host powerboat
   ELIGIBLE=()
-  for h in "$HOST" powerboat; do [ "${PROBE_OK[$h]}" = 1 ] && ELIGIBLE+=("$h"); done
+  for h in "$HOST" powerboat; do
+    ! host_excluded "$h" && [ "${PROBE_OK[$h]:-0}" = 1 ] && ELIGIBLE+=("$h")
+  done
   if [ "${#ELIGIBLE[@]}" -eq 0 ]; then
+    if host_excluded "$HOST" && host_excluded powerboat; then
+      fail "no eligible DE25 host: 3090=${PROBE_RESULT[$HOST]}; Powerboat=${PROBE_RESULT[powerboat]}"
+    fi
     [ "$(date +%s)" -lt "$DEADLINE" ] || fail "no eligible DE25 host: 3090=${PROBE_RESULT[$HOST]}; Powerboat=${PROBE_RESULT[powerboat]}"
+    echo "waiting for eligible DE25 host: 3090=${PROBE_RESULT[$HOST]}; Powerboat=${PROBE_RESULT[powerboat]}" >> "$B/logs/seal.log"
   else
     if [ "${#ELIGIBLE[@]}" -eq 2 ] && [ "${PROBE_MEM[$HOST]}" -gt "${PROBE_MEM[powerboat]}" ]; then ORDER=("$HOST" powerboat)
     elif [ "${#ELIGIBLE[@]}" -eq 2 ]; then ORDER=(powerboat "$HOST")
     else ORDER=("${ELIGIBLE[0]}"); fi
     for h in "${ORDER[@]}"; do
+      if host_excluded "$h"; then continue; fi
       if [ -n "$ATTEMPTED_LICENSE_HOST" ] && [ "$h" = "$ATTEMPTED_LICENSE_HOST" ]; then continue; fi
       if [ "${PREFLIGHT_DONE[$h]:-0}" != 1 ]; then
         host_start=$(stamp); copy_runner "$h" || fail "runner setup failed on $h"
@@ -192,7 +215,7 @@ PY
       fi
       if [[ "$r" != DONE* ]] && has_license_119013 "$h" "$r" "$license_log_dir"; then
         other=$HOST; [[ "$h" == "$HOST" ]] && other=powerboat
-        if [ "$LICENSE_RETRIED" = 1 ] || [ "${PROBE_OK[$other]:-0}" != 1 ]; then
+        if [ "$LICENSE_RETRIED" = 1 ] || host_excluded "$other" || [ "${PROBE_OK[$other]:-0}" != 1 ]; then
           fail "DE25 Quartus Pro license rejected on $h (119013); no eligible untried host"
         fi
         echo "DE25 Pro license rejected on $h; retrying once on the other eligible host" | tee -a "$B/logs/seal.log"
