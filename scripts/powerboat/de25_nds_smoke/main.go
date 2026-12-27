@@ -34,6 +34,7 @@ var cardSHA = map[string]string{
 	"companion": "589c36ded10c8d8ae73f82fea6d38af18ab09f378204e8a1d62d470a893465ed",
 	"flash":     "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
 	"kites":     "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+	"regatta":   "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
 	"ribbons":   "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
 	"capacity":  "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
 	"loopback":  "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
@@ -119,9 +120,14 @@ var beaconRGB = [3]string{
 	"359175cfe61fd32c7f057aaf12ca54c7276ad2b3570ff2c40999d5bcaf1f3880", // score 2, target 1
 }
 
-// The two graphics guests have distinct full-frame references. Both
+// The graphics guests have distinct full-frame references. Both
 // Loopback panels must be green, as for a successful initial save.
 var (
+	// With A released, require both right-facing pennant phases in order.
+	regattaRGB = [2]string{
+		"260bade8c57dca5606d9281a9db4bbb49bc39a0cbea6bd170f5a62135d8f0471",
+		"b5007f65e5b6a52a56c19fc37a61b46ad7c3f22e23962e4d99a5ff76ffd44ccd",
+	}
 	kitesRGB    = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
 	capacityRGB = "1bfad1a75e97c49c4c2c9cf2154a2265ccd1c9fbe68b1287df698ae495d13a63" // 64 MiB, 13E0 and 7C04 in RGB555
 	ribbonsRGB  = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
@@ -259,6 +265,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"flash-reload", "flash", blue},
 		{"loopback", "loopback", green},
 		{"capacity", "capacity", capacityRGB},
+		{"regatta", "regatta", regattaRGB[0]},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -311,7 +318,10 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 	if name == "beacon" {
 		return s.beacon(ctx, id)
 	}
-	_, err = s.observe(ctx, id, name, expected, 0)
+	frame, err := s.observe(ctx, id, name, expected, 0)
+	if err == nil && name == "regatta" {
+		_, err = s.observe(ctx, id, "regatta-wave", regattaRGB[1], frame.Meta.Sequence)
+	}
 	return err
 }
 
@@ -425,9 +435,9 @@ func main() {
 		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": cardSHA["touch"], "save_card_sha256": cardSHA["save"],
 		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
-		"capacity_card_sha256": cardSHA["capacity"],
-		"software_revision":    os.Getenv("C_SOFTWARE_HEAD"),
-		"serial":               os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"],
+		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
 	err = run(in, report)
 	if err != nil {

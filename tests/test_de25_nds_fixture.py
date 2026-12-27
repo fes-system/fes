@@ -23,7 +23,7 @@ class TestNDSFixture(unittest.TestCase):
         self.staged = self.work / "prebuilt"
         self.staged.mkdir()
         self.manifest()
-        self.images = {name: name.encode() for name in ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity")}
+        self.images = {name: name.encode() for name in ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta")}
         self.assertEqual(set(self.images), set(fixture.CARDS))
         for name, data in self.images.items():
             (self.staged / (name + ".nds")).write_bytes(data)

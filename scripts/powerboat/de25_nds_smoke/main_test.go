@@ -32,6 +32,7 @@ var launches = [...]struct{ name, card string }{
 	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
 	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
 	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"}, {"capacity", "capacity"},
+	{"regatta", "regatta"},
 }
 
 func mockCard(name string) []byte {
@@ -63,7 +64,7 @@ func mockCards(t *testing.T) map[string][]byte {
 
 func TestReadCards(t *testing.T) {
 	cards := mockCards(t)
-	delete(cards, "companion") // No seventh input file.
+	delete(cards, "companion") // Derived in memory.
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
@@ -79,7 +80,7 @@ func TestReadCards(t *testing.T) {
 	}
 	got, err := readCards(dir)
 	if err != nil || len(got) != len(cardSHA) || !bytes.Equal(got["companion"], mockCard("companion")) {
-		t.Fatal("expected seven cards and the derived companion", err)
+		t.Fatal("expected eight cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -308,6 +309,16 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		g.sequence++
 		m := protocol.DisplayFrameMetadata{CoreID: "fes.nds", PackageID: g.active.CorePackage.PackageID, Generation: g.active.RuntimeInput.Generation, Source: "raw", CaptureFormat: "fv56", PixelFormat: "rgb24", Width: 512, Height: 192, Sequence: g.sequence}
 		name := launches[g.loads-1].name
+		if name == "regatta" {
+			// The first successful capture need not be frame one.
+			m.Sequence += 40
+			if g.sequence > 1 {
+				name = "regatta-wave"
+				if g.fault == "regatta-wave-repeat" {
+					m.Sequence = 41
+				}
+			}
+		}
 		if g.fault == name+"-stale" {
 			m.Generation--
 		}
@@ -327,6 +338,12 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			data = picture(3)
 		case "ribbons":
 			data = picture(4)
+		case "regatta":
+			if g.sequence == 1 || g.fault == "regatta-wave-stuck" {
+				data = picture(5)
+			} else {
+				data = picture(6)
+			}
 		case "capacity":
 			line := append(bytes.Repeat([]byte{0, 255, 33}, 256), bytes.Repeat([]byte{33, 0, 255}, 256)...)
 			data = bytes.Repeat(line, 192)
@@ -385,9 +402,10 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestRun(t *testing.T) {
 	cards := mockCards(t)
-	saved, kites, ribbons := beaconRGB, kitesRGB, ribbonsRGB
-	t.Cleanup(func() { beaconRGB, kitesRGB, ribbonsRGB = saved, kites, ribbons })
+	saved, kites, ribbons, regatta := beaconRGB, kitesRGB, ribbonsRGB, regattaRGB
+	t.Cleanup(func() { beaconRGB, kitesRGB, ribbonsRGB, regattaRGB = saved, kites, ribbons, regatta })
 	kitesRGB, ribbonsRGB = digestOf(picture(3)), digestOf(picture(4))
+	regattaRGB = [2]string{digestOf(picture(5)), digestOf(picture(6))}
 	for i := range beaconRGB {
 		beaconRGB[i] = digestOf(picture(i))
 	}
@@ -397,7 +415,8 @@ func TestRun(t *testing.T) {
 		"flash-write-red", "flash-write-collision", "flash-write-stop", "flash-reload-lost", "flash-reload-unsaved",
 		"flash-reload-stale", "flash-reload-generation", "flash-reload-restarted",
 		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong",
-		"capacity-stale", "capacity-red", "capacity-wrong"} {
+		"capacity-stale", "capacity-red", "capacity-wrong", "regatta-stale", "regatta-wrong",
+		"regatta-wave-stale", "regatta-wave-wrong", "regatta-wave-repeat", "regatta-wave-stuck", "regatta-stop"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
@@ -415,7 +434,8 @@ func TestRun(t *testing.T) {
 			s := smoke{targetclient.NewClient(base, "fixture", client).WithKitLease(lease), g, in, t.TempDir(), map[string]any{}}
 			ctx := t.Context()
 			if fault == "dirty" || fault == "companion-write-shared" || strings.HasSuffix(fault, "-red") || strings.HasSuffix(fault, "-unsaved") ||
-				strings.HasSuffix(fault, "-collision") || strings.HasSuffix(fault, "-wrong") {
+				strings.HasSuffix(fault, "-collision") || strings.HasSuffix(fault, "-wrong") ||
+				fault == "regatta-wave-repeat" || fault == "regatta-wave-stuck" {
 				deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				defer cancel()
 				ctx = deadline
@@ -447,6 +467,24 @@ func TestRun(t *testing.T) {
 				}
 				captured := s.report[step.name] != nil
 				idle := s.report[step.name+"_idle"] == true
+				if step.name == "regatta" {
+					// Keep only verified pictures. A failed Stop follows both.
+					stopFailed := fault == "regatta-stop"
+					wantFirst := stopFailed || strings.HasPrefix(fault, "regatta-wave-")
+					if g.sequence == 0 || (wantFirst && g.sequence < 2) {
+						t.Fatal("did not reach the intended Regatta frame", fault, g.sequence)
+					}
+					if idle == stopFailed || s.report["lease_free"] != true {
+						t.Fatal("incorrect Regatta cleanup after", fault)
+					}
+					for name, want := range map[string]bool{"regatta": wantFirst, "regatta-wave": stopFailed} {
+						_, statErr := os.Stat(filepath.Join(s.out, name+".ppm"))
+						if (s.report[name] != nil) != want || (want && statErr != nil) || (!want && !os.IsNotExist(statErr)) {
+							t.Fatal("incorrect Regatta evidence after", fault, name, statErr)
+						}
+					}
+					continue
+				}
 				if fault == step.name+"-stop" {
 					if !captured || idle {
 						t.Fatal("failed Stop marked idle", step.name)
@@ -460,7 +498,7 @@ func TestRun(t *testing.T) {
 			}
 			if fault == "ok" {
 				files, err := os.ReadDir(s.out)
-				if err != nil || len(files) != len(launches)+3 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
+				if err != nil || len(files) != len(launches)+4 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
 					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", len(launches))+" release" ||
 					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
@@ -473,10 +511,17 @@ func TestRun(t *testing.T) {
 					frames := []string{step.name}
 					if index == 0 {
 						frames = []string{"boot", "a-score", "pen-score", "b-reset"}
+					} else if step.name == "regatta" {
+						frames = []string{"regatta", "regatta-wave"}
 					}
-					for _, name := range frames {
+					var last uint32
+					for phase, name := range frames {
 						rec := s.report[name].(map[string]any)
 						meta := rec["frame"].(protocol.DisplayFrameMetadata)
+						if meta.Sequence <= last || (step.name == "regatta" && rec["rgb_sha256"] != regattaRGB[phase]) {
+							t.Fatal("wrong frame order or phase", name, meta.Sequence, last)
+						}
+						last = meta.Sequence
 						data, err := os.ReadFile(filepath.Join(s.out, name+".ppm"))
 						const header = "P6\n512 192\n255\n"
 						if err != nil || !bytes.HasPrefix(data, []byte(header)) || len(data) != len(header)+512*192*3 ||

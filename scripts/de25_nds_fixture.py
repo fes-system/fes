@@ -1,4 +1,4 @@
-"""Prepare seven original hardware test cards from a sealed DS package's family revision."""
+"""Prepare original hardware test cards from a sealed DS package's family revision."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -26,6 +26,7 @@ SOURCES = {
     "kites9.S": "b159de1a7a1fa76d4c2aea2f10a71179d6ae4a26304fd1bb6f4b97e3c06ce656",
     "loopback7.S": "fe9c171f7ce3a33c9feed46ba67898d04d8095140da089a50eb6eae48658badb",
     "loopback9.S": "ba7e25f9d12e9a5e44690fdf1a46908267b4db80198f09bb31519f87ea7c6ee7",
+    "regatta9.S": "f77fb267f76cb10e56cc6f3703887a7a357386e8563a3b4b302eaf334bf96555",
     "ribbons9.S": "60dccf7bbf8f7d5aa945550c79e01fe40b0d6dce0ded971cb0886a0ba3eca533",
     "save7.S": "f73504a1d712c351ebb7ca1e30e9ac9d20966d1eb844ebc6674bfe01fc04db69",
     "save9.S": "49515fbe89b16785507d9f588793efa55b517967035a8a8b516969da839bd764",
@@ -39,6 +40,7 @@ CARDS = {
     "capacity": "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
     "flash": "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
     "kites": "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+    "regatta": "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
     "ribbons": "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
     "loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
 }
@@ -49,7 +51,7 @@ def build(work, guest):
         subprocess.run(cmd, cwd=work, check=True, timeout=30)
 
     arm9 = "save9" if guest == "flash" else guest + "9"
-    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity") else guest + "7"
+    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity", "regatta") else guest + "7"
     for cpu, address in ((arm9, "0x02000000"), (arm7, "0x03800000")):
         run("arm-none-eabi-as", "-o", cpu + ".o", cpu + ".S")
         run("arm-none-eabi-ld", "-Ttext=" + address, "-o", cpu + ".elf", cpu + ".o")
@@ -110,6 +112,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="new directory for verified cards")
-    parser.add_argument("--prebuilt", type=Path, help="directory with the seven cards on hosts without ARM binutils")
+    parser.add_argument("--prebuilt", type=Path, help="directory with all diagnostic cards on hosts without ARM binutils")
     args = parser.parse_args()
     prepare(args.package, args.output, args.prebuilt)
