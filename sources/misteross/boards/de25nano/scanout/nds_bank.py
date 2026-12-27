@@ -39,6 +39,7 @@ PORT_PIPELINE = {META, SECOND, READY}
 SESSION = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|session|'
 BANK = 'fpga_ddr|bank|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0'
 ARCH = BANK + '|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
+LOCK_CLEAR = {ARCH + 'lock_sync_inst|' + pin for pin in ('din_s1', 'dreg[0]', 'dreg[1]')}
 CAL_IP = BANK + '|emif_arch_top|io0.calip_0|cal_0|cal_arch_0|'
 HARD_FROM = ARCH + 'wrapper_fahmc_wide|gen_hmc_c2p_fa.fa_c2p_hmc~hmc_fa_reg'
 HARD_TO = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
@@ -131,6 +132,12 @@ PORT_CLIENT = re.compile(
     r'pb_cpu_0\|altera_avalon_mm_bridge_inst\|(?:use_reg|(?:cmd|wr_reg)_(?:address|byteenable|read|write|writedata|waitrequest))|'
     r'mm_interconnect_1\|(?:pb_cpu_0_m0_limiter\|(?:has_pending_responses|pending_response_count)|'
     r'fes_scanout_loader_agent_rsp_fifo\|mem_used)))(?:\[\d+\])?(?:~[A-Za-z0-9_.]+)?')
+# The generated Avalon interconnect routes loader waitrequest back to
+# pb_cpu_0. Only these retimed router registers saw the port release.
+PORT_ROUTER = re.compile(
+    r'soc_inst\|subsys_periph\|mm_interconnect_1\|router\|'
+    r'(?:reduce_nor_3~0_R4|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
+    r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
 
 def topology(directory):
@@ -158,7 +165,9 @@ def topology(directory):
         require(take('out', source) == {target}, 'unexpected first consumer of ' + source)
     # Pipeline clears have their own timed release paths.
     def inputs(node):
-        return take('in', node) - {PORT + '[1]'}
+        drivers = take('in', node)
+        require(PORT + '[1]' in drivers, 'missing synchronous port reset at ' + node)
+        return drivers - {PORT + '[1]'}
 
     require(take('out', LEVEL) - {LEVEL} == {META} and inputs(META) == {LEVEL} and
             inputs(SECOND) == {META}, 'unexpected calibration crossing')
@@ -173,9 +182,9 @@ def topology(directory):
     require(REMOTE <= hdmi and VIDEO + 'monitor_ready_source' in hdmi and
             any(n.startswith(VIDEO + 'hdmi_config|') for n in hdmi) and
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
-    require(PORT_PIPELINE <= port and any(n.startswith(SESSION) for n in port) and
-            any(n.startswith(ARCH) for n in port) and
-            all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
+    require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
+            all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
+                n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
     return links, loads, controller
 
@@ -229,8 +238,8 @@ def review_reports(directory):
             asynchronous = kind in ('recovery', 'removal')
             if source == CAL + '[1]' or target == VIDEO + 'monitor_ready_source':
                 require(asynchronous, 'expected asynchronous clear at ' + target)
-            elif source == PORT + '[1]' and not target.startswith(ARCH):
-                require(not asynchronous, 'asynchronous port reset in guest logic')
+            elif source == PORT + '[1]':
+                require(asynchronous == (target in LOCK_CLEAR), 'changed port reset type at ' + target)
         else:
             require(expected.get(key) == (launch, latch), 'unexpected synchronous path ' + target)
             asynchronous = False
@@ -251,6 +260,12 @@ def review_reports(directory):
     require({g[0] for g in coverage} == needed and
             all(seen == {(m, k) for m in video_outputs.MODELS for k in g[3]} for g, seen in coverage.items()),
             'missing fitted endpoint, check or corner')
+    # LNT-30010 counts pins. A register may have both SCLR and ENA.
+    # Both representative loads must be present in the timed inventory.
+    synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
+    require(len(synchronous) >= max(map(int, RESET_ROW[5:7])) and
+            all(pin.rsplit('|', 1)[0] in synchronous for pin in RESET_ROW[2:4]),
+            'missing timed reset or enable consumers')
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
             'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
@@ -261,21 +276,26 @@ def review_reports(directory):
 # a second driver or different fanout counts as this fit.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
+# LNT-30010 reports reset and enable use even with zero asynchronous
+# pins. The controller's internal lock synchronizer is checked separately
+# for recovery and removal. Never accept the prior asynchronous guest clears.
+RESET_ROW = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
+             SESSION + 'loader|w_pending|ENA', '0', '126', '6', '']
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
+    'LNT-30010': ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                  'Number of Clock Enable Signals', 'Waived'],
 }
 
 
 def review(directory, reports):
     coverage = review_reports(reports)
     drc = (Path(directory) / PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
-    # A mixed synchronous/asynchronous reset load is no longer expected.
-    # Reject even a previous fit's exact LNT-30010 counts.
-    require(not re.search(r'^; LNT-30010 - [^;]+;\s*Low\s*;\s*[1-9]', drc, re.M),
-            'unexpected mixed reset loads')
     findings = []
-    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
+    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW),
+                                ('LNT-30010', 'Low', RESET_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
         header, detail = machine_findings.table(drc, rule)
         require(summary == [(str(len(detail)), '0')] and detail.count(row) == 1 and

@@ -16,6 +16,7 @@ def drc():
     for rule, severity, rows in [
         ('CDC-50002', 'High', [bank.CDC_ROW, ['crop', 'armed', 'a', 'b', 'CDC', '']]),
         ('TMC-20021', 'Medium', [bank.IP_ROW]),
+        ('LNT-30010', 'Low', [bank.RESET_ROW]),
     ]:
         columns = bank.HEADERS[rule]
         summary.append(f'; {rule} - rule ; {severity} ; {len(rows)} ; 0 ; tags ;\n')
@@ -71,7 +72,15 @@ def fixture(directory):
         release(bank.PORT, target, reset=False)
         edges.append(['in', target, bank.PORT + '[1]'])
     release(bank.PORT, bank.SESSION + 'loader|rom_bytes[29]', reset=False)
-    release(bank.PORT, bank.ARCH + 'controller_reset')
+    release(bank.PORT, bank.SESSION + 'loader|w_pending', reset=False)
+    for i in range(126):
+        release(bank.PORT, bank.SESSION + f'loader|guest|test_data[{i}]', reset=False)
+    for target in bank.LOCK_CLEAR:
+        release(bank.PORT, target)
+    release(bank.PORT, bank.ARCH + 'controller_reset', reset=False)
+    for node in ('reduce_nor_3~0_R4', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
+        release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
+                node + '_X76_Y40_N0_I13_dff', reset=False)
     release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
     release(bank.PORT, 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|cmd_read', reset=False)
     link(bank.QUALIFIED + '[0]', bank.QUALIFIED + '[1]', video_outputs.CLOCK)
@@ -155,21 +164,55 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
     def test_scanner_row_stays_outside_the_bank_review(self):
         result = bank.review(self.fit, self.reports)
         self.assertEqual(result['calibration_row'], bank.CDC_ROW)
-        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021'])
+        self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021', 'LNT-30010'])
         self.assertEqual(set(result['coverage']['data_delay_slack_ns']), video_outputs.MODELS)
-        self.drc.write_text(drc() + '; LNT-30010 - mixed reset ; Low ; 1 ; 0 ; tags ;\n')
-        with self.assertRaisesRegex(BuildError, 'mixed reset'):
-            bank.review(self.fit, self.reports)
         for old, new in [('; Medium ; 1 ; 0', '; Medium ; 1 ; 1'),
                          ('334 (from IP)', '335 (from IP)'), (bank.META, bank.SECOND)]:
             self.drc.write_text(drc().replace(old, new))
             with self.assertRaises(BuildError):
                 bank.review(self.fit, self.reports)
 
+    def test_require_the_synchronous_reset_and_enable_row(self):
+        for old, new in [
+                ('; -- ;', '; ' + bank.READY + '|CLRN ;'),
+                ('; 0 ; 126 ; 6 ;', '; 3 ; 120 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 127 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 126 ; 7 ;'),
+                ('w_pending|ENA', 'other|ENA'),
+                ('; Low ; 1 ; 0 ;', '; Low ; 1 ; 1 ;')]:
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, drc())
+                self.drc.write_text(drc().replace(old, new))
+                with self.assertRaisesRegex(BuildError, 'LNT-30010'):
+                    bank.review(self.fit, self.reports)
+
+    def test_require_timed_representatives_and_correct_release_types(self):
+        report = self.reports / 'paths.tsv'
+        original = report.read_text()
+        for node in ('i27~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
+            with self.subTest(node=node):
+                # All corners are present, but the check type is wrong.
+                opposite = {'recovery': 'setup', 'removal': 'hold', 'setup': 'recovery', 'hold': 'removal'}
+                lines = [line.split('\t') for line in original.splitlines()]
+                for row in lines:
+                    if row[1] == 'release' and node in row[4]:
+                        row[2] = opposite[row[2]]
+                report.write_text(''.join('\t'.join(row) + '\n' for row in lines))
+                with self.assertRaisesRegex(BuildError, 'port reset type'):
+                    bank.review_reports(self.reports)
+        # Even a complete timing inventory cannot omit the named enable.
+        for path in (report, self.reports / 'topology.tsv'):
+            text = original if path == report else path.read_text()
+            path.write_text(text.replace('loader|w_pending', 'loader|other'))
+        with self.assertRaisesRegex(BuildError, 'reset or enable'):
+            bank.review_reports(self.reports)
+
     def test_reject_unsafe_or_incomplete_fitted_paths(self):
         for name, old, new in [
             ('topology.tsv', 'held_sample', 'unrelated_audio'),
             ('topology.tsv', 'cmd_read', 'unrelated_master'),
+            ('topology.tsv', 'router|i27~0_R12', 'router|i28~0_R12'),
+            ('topology.tsv', 'router|reduce_nor_3~0_R4', 'router|reduce_nor_3~0_R5'),
             ('topology.tsv', bank.SDM, 'warm_reset'),
             ('topology.tsv', bank.CAL_IP, bank.VIDEO),
             ('topology.tsv', bank.VIDEO + 'monitor_ready_source', bank.READER + 'other'),
