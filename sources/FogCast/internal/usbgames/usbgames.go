@@ -58,6 +58,7 @@ type Manager struct {
 	mountDir  string
 	backend   Backend
 	unmount   func(string) error
+	bind      func(source, target string) error
 	// OnMount, when set, runs after a remembered drive is mounted again
 	// (plugged back in, or at start), not after Use.
 	OnMount func()
@@ -77,7 +78,7 @@ func Open(stateDir, mountDir string, backend Backend) (*Manager, error) {
 	if !filepath.IsAbs(stateDir) || !filepath.IsAbs(mountDir) {
 		return nil, errors.New("USB games folders must be absolute paths")
 	}
-	m := &Manager{stateFile: filepath.Join(stateDir, "drives.json"), mountDir: mountDir, backend: backend, unmount: detach,
+	m := &Manager{stateFile: filepath.Join(stateDir, "drives.json"), mountDir: mountDir, backend: backend, unmount: detach, bind: bind,
 		present: map[string]storage.Drive{}, mounts: map[string]string{}, errs: map[string]string{}}
 	data, err := os.ReadFile(m.stateFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -151,7 +152,7 @@ func (m *Manager) Refresh(ctx context.Context) {
 	}
 	mounted := false
 	for _, d := range missing {
-		if _, err := m.mountDrive(ctx, d); err == nil {
+		if _, err := m.mountDrive(ctx, d, true); err == nil {
 			mounted = true
 		}
 	}
@@ -160,18 +161,51 @@ func (m *Manager) Refresh(ctx context.Context) {
 	}
 }
 
-// mountDrive mounts d and records where.
-func (m *Manager) mountDrive(ctx context.Context, d storage.Drive) (string, error) {
-	path, err := m.backend.Mount(ctx, d, filepath.Join(m.mountDir, d.Source))
+// errForgotten is mountDrive's answer when the drive was forgotten while
+// its mount was under way.
+var errForgotten = errors.New("that drive is no longer used for games")
+
+// mountDrive mounts d at its own folder under mountDir and records it. When
+// the storage package already has the volume mounted elsewhere it answers
+// that mount; the drive is then bound at its own folder too, so games
+// folders on it keep one path however it was mounted. With mustBeSaved
+// (remounting a remembered drive), a drive forgotten meanwhile is let go.
+func (m *Manager) mountDrive(ctx context.Context, d storage.Drive, mustBeSaved bool) (string, error) {
+	target := filepath.Join(m.mountDir, d.Source)
+	path, err := m.backend.Mount(ctx, d, target)
+	if err == nil && path != target {
+		if err = os.MkdirAll(target, 0o700); err == nil {
+			err = m.bind(path, target)
+		}
+		if err != nil {
+			_ = os.Remove(target)
+		}
+		path = target
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err != nil {
 		m.errs[d.Source] = err.Error()
+		m.mu.Unlock()
 		return "", err
 	}
+	if mustBeSaved && !m.savedLocked(d.Source) {
+		m.mu.Unlock()
+		m.release(path)
+		return "", errForgotten
+	}
+	defer m.mu.Unlock()
 	delete(m.errs, d.Source)
 	m.mounts[d.Source] = path
 	return path, nil
+}
+
+func (m *Manager) savedLocked(id string) bool {
+	for _, s := range m.saved {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // release unmounts a drive that was pulled out and removes its folder when
@@ -224,7 +258,7 @@ func (m *Manager) Use(ctx context.Context, id string) (Drive, error) {
 			return Drive{}, ErrUnknownDrive
 		}
 	}
-	path, err := m.mountDrive(ctx, d)
+	path, err := m.mountDrive(ctx, d, false)
 	if err != nil {
 		return Drive{}, err
 	}
