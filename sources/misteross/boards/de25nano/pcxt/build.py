@@ -95,7 +95,7 @@ SOURCES = ({BOARD + "pcxt/" + name for name in LOCAL_FILES} |
            set(HEADERS) | {UCODE,
             COMMON + "generated/fes_pcxt_isa.vh",
             RAMTEST + "sdram_addon_port.v", RAMTEST + "sdram_cas3_capture.v",
-            BOARD + "atari-st/derive.py",
+            BOARD + "machine/sdram.py", BOARD + "machine/transport.py",
             BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
@@ -114,7 +114,8 @@ board = load(HERE.parent / "machine/board.py", "de25_pcxt_machine_board")
 def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "pcxt/derive.py", "pcxt_selected_derive")
-    st = board.module(sources, BOARD + "atari-st/derive.py", "pcxt_selected_st_derive")
+    sdram = board.module(sources, BOARD + "machine/sdram.py", "pcxt_selected_sdram")
+    transport = board.module(sources, BOARD + "machine/transport.py", "pcxt_selected_transport")
     files, derived = {}, {}
     for name in ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl"):
         files[name] = sources[BOARD + "pcxt/" + name]
@@ -134,9 +135,9 @@ def component_files(sources):
     files.update(derive.control_rom(sources[UCODE]))
     files["pcxt_system_de25.sv"], derived["pcxt_system_de25.sv"] = derive.strip_unused_video(
         sources[CORE + "rtl/pcxt_system.sv"])
-    files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = st.retarget_sdram(
+    files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = sdram.retarget_sdram(
         sources[RAMTEST + "sdram_addon_port.v"])
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = st.transport(
+    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 

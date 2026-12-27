@@ -2024,8 +2024,9 @@ foreach c $::CALLS {puts $c}
         self.assertIn("fes_audio_capture_fifo.v", (HERE / "fes_de25_mister_shell_hw.tcl").read_text())
 
 
-    def test_window_storage_review_binds_the_compiled_sources(self):
+    def test_shell_storage_review_binds_the_compiled_sources(self):
         for path in ("boards/de25nano/mister_shell/fes_mister_window.v",
+                     "boards/de25nano/mister_shell/fes_mister_ddram.v",
                      "cores/fes-common/rtl/fes_hps_ddr_guard.v"):
             source = "sources/misteross/" + path
             self.assertIn(source, build.SOURCES)

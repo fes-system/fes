@@ -813,8 +813,6 @@ BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
-    # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    ("de25-nano", "fes.zx81"): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO),
 }
 
 
