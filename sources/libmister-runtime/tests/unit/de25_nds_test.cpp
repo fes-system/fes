@@ -63,7 +63,7 @@ void FirstBoot(const std::string& card, const NdsFiles& files)
 	std::thread first(admit);
 	admit();
 	first.join();
-	assert(access((Title(files) + "/backup.bin").c_str(), F_OK) != 0 && errno == ENOENT);
+	assert(access(BackupFile(Title(files), Guest(1)).c_str(), F_OK) != 0 && errno == ENOENT);
 	bad.data_root = files.data_root + "/alias";
 	assert(!symlink(".", bad.data_root.c_str()));
 	assert(image.Open(card, 512, bad).code == ErrorCode::save_failed);
@@ -104,7 +104,7 @@ void Admission(const std::string& card, const NdsFiles& files)
 	auto wrong = files;
 	wrong.bios9 = card;
 	assert(!image.Open(card, 512, wrong).ok());
-	const auto backup = Title(files) + "/backup.bin";
+	const auto backup = BackupFile(Title(files), Guest(1));
 	WriteFile(backup, Bytes(511));
 	assert(!image.Open(card, 512, files).ok());
 	assert(!unlink(backup.c_str()) && !symlink(card.c_str(), backup.c_str()));
@@ -191,10 +191,62 @@ void BadTransfers(const std::string& card)
 	assert(l.StopAndSave(deadline).ok() && !l.active());
 }
 
+void CardIsolation(const std::string& card, const NdsFiles& files)
+{
+	// Same library entry, header and length. Only the last byte differs.
+	const auto a = Guest(65536 - 1024 + 3);
+	auto b = a;
+	b.back() ^= 1;
+	const auto first = BackupFile(Title(files), a);
+	const auto second = BackupFile(Title(files), b);
+	TestClock clock;
+	LoaderPort p(clock);
+	p.card.resize(a.size()+3);
+	p.grant = true;
+	De25NdsLoader loader(p,clock);
+	De25NdsImage image, rival;
+	auto launch = [&](std::size_t capacity, unsigned expected) {
+		assert(image.Open(card,capacity,files).ok());
+		assert(loader.LoadImage(image,deadline).ok());
+		image.Close();
+		assert(Get(p.ram,0x800000) == expected);
+		assert(loader.StartGuest(deadline).ok());
+	};
+	WriteFile(card,a);
+	launch(8192,0xffffffff);
+	assert(loader.StopAndSave(deadline).ok());
+	assert(access(first.c_str(),F_OK) != 0 && errno == ENOENT);
+
+	launch(512,0xffffffff); // A first boot without writes did not fix the size.
+	Put(p.ram,0x800000,0x11223344);
+	assert(rival.Open(card,8192,files).ok()); // No save on disk yet.
+	assert(loader.StopAndSave(deadline).ok());
+	const auto writes = p.writes;
+	assert(loader.LoadImage(rival,deadline).code == ErrorCode::save_failed && p.writes == writes);
+	for (unsigned size : {8192,65536,262144,524288,1048576})
+		assert(rival.Open(card,size,files).code == ErrorCode::save_failed);
+	const auto saved = ReadFile(first);
+	assert(saved.size() == 512 && Get(saved,0) == 0x11223344);
+
+	WriteFile(card,b);
+	launch(512,0xffffffff);
+	Put(p.ram,0x800000,0x55667788);
+	assert(loader.StopAndSave(deadline).ok() && ReadFile(first) == saved);
+	WriteFile(card,a);
+	launch(512,0x11223344);
+	Put(p.ram,0x800000,0xffffffff); // Erasing an existing save is a real write.
+	assert(loader.StopAndSave(deadline).ok() && ReadFile(first) == Bytes(512,0xff));
+	assert(image.Open(card,8192,files).code == ErrorCode::save_failed);
+	WriteFile(card,b);
+	launch(512,0x55667788);
+	assert(loader.StopAndSave(deadline).ok());
+	assert(!unlink(first.c_str()) && !unlink(second.c_str()));
+}
+
 void Persist(const std::string& card, const NdsFiles& files)
 {
-	const auto backup = Title(files) + "/backup.bin";
 	const auto rom = Guest(3);
+	const auto backup = BackupFile(Title(files), rom);
 	WriteFile(card, rom);
 	De25NdsImage image, rival;
 	TestClock clock;
@@ -333,12 +385,13 @@ int main()
 	Admission(card, files);
 	SystemFiles(card, files.data_root);
 	BadTransfers(card);
+	CardIsolation(card, files);
 	Persist(card, files);
-	assert(!unlink((Title(files) + "/backup.bin").c_str()));
+	assert(!unlink(BackupFile(Title(files), Guest(3)).c_str()));
 	assert(!rmdir(Title(files).c_str()));
 	assert(!rmdir((files.data_root + "/fes.nds").c_str()));
 	for (const auto* name : {"/guest.nds","/OWNER"})
 		assert(!unlink((files.data_root+name).c_str()));
 	assert(!rmdir(dir));
-	std::puts("PASS DS card and system files, bounded upload, controls, STOP, atomic save, same-title replacement, retry and fault retention");
+	std::puts("PASS DS card and system files, bounded upload, controls, STOP, atomic save, card isolation, same-title replacement, retry and fault retention");
 }
