@@ -48,8 +48,6 @@ CUDA_PRODUCERS = (
     "build_fes_atari_st_oss",
     "build_fes_c64_oss",
     "build_fes_coleco_socket_v2",
-    "build_fes_sg1000_oss",
-    "build_fes_sms_oss",
     "build_fes_zx81_oss",
 )
 
@@ -126,18 +124,17 @@ def _write_local_zx81_tools(root: Path, *, nextpnr_config: str | None) -> Path:
 
 class FesHipLaneTests(unittest.TestCase):
     def test_producer_cli_defaults_functional_identity_and_rejects_v1(self):
-        from scripts import build_fes_sms_oss, build_fes_sg1000_oss
+        from scripts import build_fes_c64_oss
         for producer in (build_fes_pong, build_fes_zx81_oss, build_fes_coleco_oss,
-                         build_fes_sms_oss, build_fes_sg1000_oss):
+                         build_fes_c64_oss):
             with self.subTest(producer=producer.__name__), patch.object(producer, "build", return_value=Path("/pkg")) as built:
                 self.assertEqual(producer.main([]), 0)
                 self.assertEqual(built.call_args.kwargs["identity_version"], 2)
                 with self.assertRaises(SystemExit):
                     producer.main(["--identity-version", "1"])
-        for producer in (build_fes_sms_oss, build_fes_sg1000_oss):
-            with patch.object(producer, "synth", return_value={"synthesis_cells": {}}) as synth:
-                self.assertEqual(producer.main(["--synth-only"]), 0)
-                synth.assert_called_once()
+        with patch.object(build_fes_c64_oss, "synth", return_value={"synthesis_cells": {}}) as synth:
+            self.assertEqual(build_fes_c64_oss.main(["--synth-only"]), 0)
+            synth.assert_called_once()
 
     def test_producer_clis_forward_cache_root(self) -> None:
         pong = build_fes_pong._parser().parse_args(["--cache-root", "/tmp/fes-cache"])
@@ -488,8 +485,6 @@ class FesHipLaneTests(unittest.TestCase):
             "fes.pong": "toolchain-fes-pong",
             "fes.zx81": "toolchain-fes-zx81",
             "fes.coleco": "toolchain-fes-coleco",
-            "fes.sms": "toolchain-fes-sms",
-            "fes.sg1000": "toolchain-fes-sg1000",
             "fes.apple2": "toolchain-fes-apple2",
             "fes.c64": "toolchain-fes-c64",
             "fes.ramtest": "toolchain-fes-ramtest",
@@ -582,7 +577,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
         import importlib
 
         from scripts import fes_build_common
-        from scripts.build_fes_sms_oss import create_build_record
+        from scripts.build_fes_c64_oss import create_build_record
         from scripts.export_core_package import build_identity
 
         selected = "89"
@@ -609,9 +604,9 @@ class CudaLaneConfigurationTests(unittest.TestCase):
         compiler = {"commands": {"cc": {"path": "/test/cc"}}}
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            sms = importlib.import_module("scripts.build_fes_sms_oss")
+            c64 = importlib.import_module("scripts.build_fes_c64_oss")
             request, _manifest = publish_shared_toolchain(
-                base, lock_path=ROOT / sms.SMS_TOOLCHAIN_LOCK,
+                base, lock_path=ROOT / c64.C64_TOOLCHAIN_LOCK,
                 gpu_router="CUDA", cuda_architectures=selected
             )
             with patch.dict(
@@ -628,7 +623,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
                             producer.gpu_choice("CUDA"),
                             ("cuda", "unused", configuration),
                         )
-                authenticated = sms._authenticate_sms_tools(
+                authenticated = c64._authenticate_c64_tools(
                     ROOT, cache_root=request.cache_root, gpu_router="CUDA"
                 )
             identity = authenticated["nextpnr-mistral"].identity
@@ -637,7 +632,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            publish_shared_toolchain(base, lock_path=ROOT / sms.SMS_TOOLCHAIN_LOCK,
+            publish_shared_toolchain(base, lock_path=ROOT / c64.C64_TOOLCHAIN_LOCK,
                                      gpu_router="CUDA", cuda_architectures="86")
             with patch.dict(
                 os.environ,
@@ -647,7 +642,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
                 toolchain_cache, "compiler_inventory", return_value=compiler
             ):
                 with self.assertRaises(BuildError):
-                    sms._authenticate_sms_tools(
+                    c64._authenticate_c64_tools(
                         ROOT, cache_root=base / "shared-cache", gpu_router="CUDA"
                     )
 
@@ -659,9 +654,9 @@ class CudaLaneConfigurationTests(unittest.TestCase):
             from scripts.source_closure import load_manifest
 
             with patch.object(
-                sms,
+                c64,
                 "source_roots_for_producer",
-                return_value=AuditedRoots(load_manifest()["build_fes_sms_oss"]),
+                return_value=AuditedRoots(load_manifest()["build_fes_c64_oss"]),
             ):
                 return create_build_record(
                     ROOT,

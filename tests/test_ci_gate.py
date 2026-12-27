@@ -293,11 +293,9 @@ class SimulationMatrixTests(unittest.TestCase):
     def test_selected_families_only_and_no_empty_placeholder(self):
         from scripts.ci_simulations import simulation_matrix
         self.assertEqual(simulation_matrix([]), {'include': []})
-        rows = simulation_matrix(['sms', 'sg1000'])['include']
-        self.assertEqual({row['core'] for row in rows}, {'sms', 'sg1000'})
-        self.assertEqual({row['target'] for row in rows},
-                         {'sim-fes-sms sim-fes-sms-oss',
-                          'sim-fes-sg1000 sim-fes-sg1000-oss', 'sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio'})
+        rows = simulation_matrix(['pong', 'atari-st'])['include']
+        self.assertEqual({row['core'] for row in rows}, {'pong', 'atari-st'})
+        self.assertEqual({row['target'] for row in rows}, {'sim-fes-pong', 'sim-fes-atari-st'})
         self.assertEqual({row['core'] for row in simulation_matrix(list(CORES))['include']}, set(CORES))
         for cores in (['unknown'], ['coleco', 'coleco']):
             with self.assertRaises(ValueError):

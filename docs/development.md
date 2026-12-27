@@ -354,8 +354,8 @@ For an image that selects supported playable packages, it checks every selected
 package's exact identity, verifies that it is installed and selected by exactly
 one matching host-library entry, launches each entry through the persistent
 session API, sends its core-specific input sequence, and stops back to idle.
-The full expanded package set retains all seven current Pong, ZX81, Coleco,
-SMS, SG-1000, C64 and Spectrum lanes. Missing or unexpected selection files
+The full expanded package set retains the Pong, ZX81, Coleco,
+C64 and Spectrum lanes. Missing or unexpected selection files
 and selections that disagree with `inputs.json` are errors. `inputs.json` is
 required; older selection directories without it are rejected. The runner
 always stops an active session during cleanup. It does not infer video

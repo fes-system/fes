@@ -21,8 +21,6 @@ TARGETS = {
     ) + ('sim-fes-coleco-expansion', 'sim-fes-coleco-diagnostic', 'sim-fes-video-parts') + tuple(
         'sim-fes-coleco-sgm-' + name for name in
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
-    'sms': ('sim-fes-sms sim-fes-sms-oss',),
-    'sg1000': ('sim-fes-sg1000 sim-fes-sg1000-oss', 'sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio'),
     'apple2': ('sim-fes-apple2',),
     # Four independent groups that together are exactly sim-fes-c64.
     'c64': ('sim-fes-c64-cpu-group', 'sim-fes-c64-video-a-group',

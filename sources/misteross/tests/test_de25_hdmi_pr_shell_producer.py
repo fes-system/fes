@@ -106,8 +106,8 @@ class ProducerUnitTests(unittest.TestCase):
 
     def test_selected_personas_and_control_build_id(self):
         self.assertEqual(
-            producer.selected_personas('sms,coleco,sg1000,pc286,apple2,c64,atari_st,pcxt,486sx,idle,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'),
+            producer.selected_personas('coleco,pc286,apple2,c64,atari_st,pcxt,486sx,idle,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'coleco'),
         )
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'pcxt']), ('idle', 'pong', 'pcxt'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
@@ -203,7 +203,7 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', *sorted(family_persona_ids()), 'c64', 'atari', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms', 'fes_pr_')
+        persona_words = ('pc386', 'zx81', '486', 'pong', *sorted(family_persona_ids()), 'c64', 'atari', 'apple2', 'pc286', 'coleco', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
@@ -228,7 +228,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'])
+                         ['idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -307,17 +307,10 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pc386/firmware/fes_at/COPYING',
             'scripts/test_fes_i386_test386.py',
             'scripts/pc286_pipeline.py',
-            'boards/de25nano/hdmi_pr_shell/persona_sg1000_wrapper.v',
-            'boards/de25nano/producers/hdmi_pr_personas/persona_sg1000.py',
-            'cores/fes-sg1000/rtl/sg1000_machine.sv',
             'boards/de25nano/hdmi_pr_shell/persona_coleco_wrapper.v',
             'boards/de25nano/producers/hdmi_pr_personas/persona_coleco.py',
             'cores/fes-coleco/rtl/coleco_machine.sv',
             'cores/fes-coleco/rtl/coleco_reset_rom.hex',
-            'boards/de25nano/hdmi_pr_shell/persona_sms_wrapper.v',
-            'boards/de25nano/producers/hdmi_pr_personas/persona_sms.py',
-            'cores/fes-sms/rtl/sms_machine.sv',
-            'cores/fes-sms/rtl/sms_vdp.sv',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -1023,9 +1016,7 @@ class ProducerUnitTests(unittest.TestCase):
 
         import importlib.util
         for pid, folder, top_name in (
-            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000'),
             ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco'),
-            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms'),
         ):
             with self.subTest(file=f'persona_{pid}_wrapper.v'):
                 spec = importlib.util.spec_from_file_location(
@@ -3039,7 +3030,7 @@ int main(int argc, char** argv) {
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS pc286_pr_slot', res.stdout)
 
-    def test_sg1000_coleco_sms_pr_slots_sim(self):
+    def test_coleco_pr_slot_sim(self):
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
         import importlib.util
@@ -3051,20 +3042,15 @@ int main(int argc, char** argv) {
             return mod
 
         cases = (
-            ('sg1000', 'fes_sg1000', 'hdmi_pr_realcore_slot_sg1000', '0xc003000cu', '0x4546u', '0x3153u', 3, '0x0936u', False,
-             MISTEROSS / 'cores/fes-sg1000/diagnostic/generate.py'),
-            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x097eu', False,
+            ('coleco', 'fes_coleco', 'hdmi_pr_realcore_slot_coleco', '0xc003000du', '0x4546u', '0x3153u', 3, '0x097eu',
              MISTEROSS / 'cores/fes-coleco/diagnostic/generate.py'),
-            ('sms', 'fes_sms', 'hdmi_pr_realcore_slot_sms', '0xc003000eu', '0x4546u', '0x3153u', 2, '0x011fu', True,
-             MISTEROSS / 'cores/fes-sms/diagnostic/generate.py'),
         )
-        for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, use_stream, diag_path in cases:
+        for pid, folder, top_name, pr_id, magic0, magic1, abi_tag, want_caps, diag_path in cases:
             with self.subTest(persona=pid):
                 diag_mod = load_py(diag_path, f'diag_{pid}')
                 rom = diag_mod.cartridge()
                 mod = load_py(MISTEROSS / f'boards/de25nano/producers/hdmi_pr_personas/persona_{pid}.py', f'sim_{pid}')
                 rom_bytes = ', '.join(f'0x{b:02x}' for b in rom)
-                use_stream_str = 'true' if use_stream else 'false'
                 tb_src = f'''
 #include "V{top_name}.h"
 #include "verilated.h"
@@ -3082,15 +3068,6 @@ static void fail(const char* msg, std::uint64_t tick) {{
 static std::uint32_t read_u32(const std::vector<std::uint8_t>& mem, std::uint32_t off) {{
     return std::uint32_t(mem[off]) | (std::uint32_t(mem[off + 1]) << 8) |
            (std::uint32_t(mem[off + 2]) << 16) | (std::uint32_t(mem[off + 3]) << 24);
-}}
-
-static std::uint32_t ieee_crc32(const std::uint8_t* data, std::size_t n) {{
-    std::uint32_t c = 0xffffffffu;
-    for (std::size_t i = 0; i < n; ++i) {{
-        c ^= data[i];
-        for (int b = 0; b < 8; ++b) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
-    }}
-    return c ^ 0xffffffffu;
 }}
 
 int main(int argc, char** argv) {{
@@ -3201,37 +3178,14 @@ int main(int argc, char** argv) {{
     if (gp(1, 7, 0) != {want_caps}) fail("capabilities mismatch", tick);
 
     gp(2, 0, 0); // HoldReset
-    if ({use_stream_str}) {{
-        std::uint32_t crc = ieee_crc32(kRom, kRomLen);
-        std::uint16_t hdr[4] = {{
-            static_cast<std::uint16_t>(kRomLen),
-            static_cast<std::uint16_t>(kRomLen >> 16),
-            static_cast<std::uint16_t>(crc),
-            static_cast<std::uint16_t>(crc >> 16),
-        }};
-        for (std::uint8_t idx = 0; idx < 4; ++idx) gp(8, idx, hdr[idx]);
-        for (std::size_t off = 0; off < kRomLen; off += 512) {{
-            std::size_t len = (kRomLen - off < 512) ? (kRomLen - off) : 512;
-            gp(9, 0, static_cast<std::uint16_t>(off));
-            gp(9, 1, static_cast<std::uint16_t>(off >> 16));
-            gp(9, 2, static_cast<std::uint16_t>(len));
-            for (std::size_t b = 0; b < len; b += 2) {{
-                std::uint16_t w = static_cast<std::uint16_t>(kRom[off + b]) |
-                    ((b + 1 < len) ? static_cast<std::uint16_t>(kRom[off + b + 1]) << 8 : 0u);
-                gp(10, static_cast<std::uint8_t>(b / 2), w);
-            }}
-        }}
-        gp(11, 0, 0); // StreamCommit
-    }} else {{
-        gp(4, 0, static_cast<std::uint16_t>(kRomLen)); // MediaBegin
-        for (std::size_t off = 0; off + 1 < kRomLen; off += 2) {{
-            std::uint16_t w = static_cast<std::uint16_t>(kRom[off]) |
-                (static_cast<std::uint16_t>(kRom[off + 1]) << 8);
-            gp(5, 0, w);
-        }}
-        if (kRomLen & 1u) gp(5, 1, kRom[kRomLen - 1]);
-        gp(6, 0, 0); // MediaCommit
+    gp(4, 0, static_cast<std::uint16_t>(kRomLen)); // MediaBegin
+    for (std::size_t off = 0; off + 1 < kRomLen; off += 2) {{
+        std::uint16_t w = static_cast<std::uint16_t>(kRom[off]) |
+            (static_cast<std::uint16_t>(kRom[off + 1]) << 8);
+        gp(5, 0, w);
     }}
+    if (kRomLen & 1u) gp(5, 1, kRom[kRomLen - 1]);
+    gp(6, 0, 0); // MediaCommit
     gp(2, 0, 1); // Release
 
     // Clear-VRAM warmup (~715k Z80 cycles at 3.58 MHz ~= 20M 100 MHz ticks) before display enable.
@@ -3436,7 +3390,6 @@ int main(int argc, char** argv) {
     def test_session_display_wrappers_report_quiesced_menu_state(self):
         shell_dir = MISTEROSS / producer.SHELL_DIR
         expectations = (
-            ('persona_sg1000_wrapper.v', 'menu_response_data'),
             ('persona_coleco_wrapper.v', 'display_response_data'),
             ('persona_apple2_wrapper.v', 'display_response_data'),
         )
@@ -3476,9 +3429,7 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_atari_st_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
-            shell_dir / 'persona_sg1000_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
-            shell_dir / 'persona_sms_wrapper.v',
         ]
         for wp in wrappers:
             with self.subTest(wrapper=wp.name):
@@ -3555,9 +3506,7 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_atari_st_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
-            shell_dir / 'persona_sg1000_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
-            shell_dir / 'persona_sms_wrapper.v',
         ]
         for wp in wrappers:
             with self.subTest(wrapper=wp.name):

@@ -715,24 +715,21 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_coleco_native.py': {'coleco'},
             'scripts/sim_fes_coleco_session.py': {'coleco'},
             'scripts/sim_fes_native_socket.py': {'coleco'},
-            'cores/fes-common/rtl/coleco_vdp.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest'},
+            'cores/fes-common/rtl/coleco_vdp.sv': {'coleco'},
+            'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco'},
+            'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco'},
+            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'menu', 'ramtest'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'apple2', 'c64', 'atari-st',
                                                     'pc286', 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
-            'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
+            'cores/fes-common/rtl/fes_sn76489.sv': {'coleco'},
+            'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco'},
             'cores/fes-pong/sim/board_models.v': {'pong'},
             'cores/pong/rtl/pong_game.sv': {'pong'},
-            'cores/fes-sms/rtl/sms_vdp.sv': {'sms'},
             'cores/fes-zx81/rtl/zx81_machine.sv': {'zx81'},
-            'cores/fes-sg1000/diagnostic/generate.py': {'sg1000'},
-            'cores/fes-sms/rtl/new_unit.sv': {'sms'},
             'scripts/sim_fes_application.py': {'application'},
             'cores/fes-common/sim/gp_tb.cpp': {'application'},
             'cores/fes-common/sim/audio_tb.cpp': {'application'},
@@ -771,9 +768,9 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_apple2_slot_card.py': {'apple2'},
             'scripts/c64_slots.py': {'c64'},
             'scripts/build_c64_slot_card.py': {'c64'},
-            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
-            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
-            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco', 'zx81'},
+            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco', 'zx81'},
             'cores/fes-common/sim/z80/cpu_tb.cpp': {'z80'},
             'cores/fes-common/sim/z80/new_fixture.bin': {'z80'},
             'scripts/sim_fes_z80.py': {'z80'},
@@ -843,7 +840,7 @@ class AffectedTests(unittest.TestCase):
     def test_producer_software_does_not_recompile_unchanged_rtl(self):
         for path in ('scripts/build_fes_coleco_oss.py',
                      'scripts/fes_build_common.py', 'scripts/core_package.py',
-                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_sms.py',
+                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_coleco.py',
                      'tests/test_export_core_package.py', 'tests/test_coleco_sim_shards.py',
                      'scripts/rom_map.py', 'scripts/rom_map_oracle.py', 'tests/test_rom_map.py',
                      'tests/test_core_package_v3.py', 'scripts/build_fes_atari_st_oss.py',
@@ -1054,10 +1051,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertFalse(result['test_modes']['video'])
 
     def test_mixed_changes_union_consumers_and_keep_software_lane(self):
-        result = plan(['sources/misteross/scripts/build_fes_sms.py',
-                       'sources/misteross/cores/fes-sms/rtl/sms_vdp.sv',
+        result = plan(['sources/misteross/scripts/build_fes_coleco.py',
+                       'sources/misteross/cores/fes-coleco/rtl/coleco_top.v',
                        'sources/misteross/cores/fes-zx81/sim/machine_tb.cpp'])
-        self.assertEqual(set(result['cores']), {'sms', 'zx81'})
+        self.assertEqual(set(result['cores']), {'coleco', 'zx81'})
         self.assertTrue(result['lanes']['fpga'])
 
     def test_consumer_rules_cover_current_simulation_and_producer_sources(self):
@@ -1076,8 +1073,6 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 # test_de25nano_reference_computer.py checks its RTL inputs.
                 continue
             targets = ['sim-fes-' + core]
-            if core in ('sg1000', 'sms'):
-                targets.append('sim-fes-' + core + '-oss')
             recipe = subprocess.check_output(
                 ['make', '--no-print-directory', '--dry-run', 'VERILATOR=true', *targets],
                 cwd=root, env=environment, text=True)
@@ -1509,8 +1504,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                     self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
 
     def test_reason_names_the_cores_the_nightly_covers(self):
-        reasons = plan(['sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])['reasons']
-        self.assertTrue(reasons[0].endswith('nightly covers sg1000, sms'), reasons)
+        reasons = plan(['sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv'])['reasons']
+        self.assertTrue(reasons[0].endswith('nightly covers coleco, zx81'), reasons)
 
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))

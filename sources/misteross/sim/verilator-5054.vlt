@@ -249,31 +249,17 @@ lint_off -rule SIMILARNAME -file "*/experiments/901_plugged_base/sim/mistral_ff_
 // UNOPTPUBLIC: signals and model modules that testbenches read, marked
 // public on purpose. Losing their optimization is the point.
 lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'media_open'"
-lint_off -rule UNOPTPUBLIC -file "*/fes_sms/fes_computer_gp.v" -match "*'media_open'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'stream_active'"
-lint_off -rule UNOPTPUBLIC -file "*/fes_sms/fes_computer_gp.v" -match "*'stream_active'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'stream_begin_next'"
-lint_off -rule UNOPTPUBLIC -file "*/fes_sms/fes_computer_gp.v" -match "*'stream_begin_next'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'stream_received'"
-lint_off -rule UNOPTPUBLIC -file "*/fes_sms/fes_computer_gp.v" -match "*'stream_received'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/board_models.v" -match "*'cyclonev_hps_interface_mpu_general_purpose'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/hps_ddr_model.v" -match "*'cyclonev_hps_interface_fpga2sdram'"
-//
-// In their ROM-link builds, sg1000_machine.sv and sms_machine.sv drive
-// media_addr from a constant "always @* media_addr = 0;". 5.054 never runs a
-// sensitivity-free always @*, so it reports the block and the undriven
-// signal, and media_addr keeps the zero initial value of the simulation. A
-// continuous assign would fix the RTL.
-lint_off -rule ALWNEVER -file "*/fes-sg1000/rtl/sg1000_machine.sv"
-lint_off -rule UNDRIVEN -file "*/fes-sg1000/rtl/sg1000_machine.sv" -match "*'media_addr'"
-lint_off -rule ALWNEVER -file "*/fes-sms/rtl/sms_machine.sv"
-lint_off -rule UNDRIVEN -file "*/fes-sms/rtl/sms_machine.sv" -match "*'media_addr'"
 //
 // Not lint: 5.054 no longer inlines the two 1541 VIAs, and the drive
 // testbench reads their pcr registers by flattened name.
 inline -module "c64_via"
 //
-// Not lint: the SMS and Coleco stream testbenches write exec_reset and
+// Not lint: the Coleco stream testbench writes exec_reset and
 // media_open from C++ to set up a scenario. Under --public 5.054 treats those
 // registers as read-only and drops the write; public_flat_rw keeps it.
 public_flat_rw -module "fes_computer_gp" -var "exec_reset"
