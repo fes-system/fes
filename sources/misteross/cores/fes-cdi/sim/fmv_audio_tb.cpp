@@ -327,9 +327,41 @@ int sound(const char *mp2_sv) {
     return failures ? 1 : 0;
 }
 
+// Fed as the player's driver feeds it: a pack for each request (AISR bit 11, ATIM 14), once its SCR
+// is no more than 300 ticks of 22.5 kHz ahead of the clock (half of AVR); the stream a disc's fullest,
+// a pack a sector (75 a second), the audio's 192 kbit/s in every other one. None may come later than
+// the request after its time, and the decoder never runs dry.
+void fed_by_driver() {
+    Vcdi_fmv_audio top;
+    long dry = 0; bool wanted = false;
+    auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); dry += (top.a_set >> 8) & 1; wanted |= (top.a_set >> 11) & 1; };
+    auto write = [&](unsigned off, unsigned v) { top.a_write = 1; top.a_off = off; top.a_value = v; clock(); top.a_write = 0; };
+    top.reset = 1; top.in_valid = 0; top.a_write = 0; top.mapped = 0; clock(); clock(); top.reset = 0;
+    write(0x204, 14); write(0x200, 2);
+    const int PACKS = 75 * 20;
+    int64_t worst = 0;
+    for (int p = 0; p < PACKS;) {
+        for (wanted = false; !wanted;) clock();
+        const int64_t late = int64_t(top.a_avr / 2) + 300 - 300ll * p;
+        if (late < 0) continue;
+        worst = std::max(worst, late);
+        std::vector<Byte> o;
+        const uint64_t scr = 1200ull * uint64_t(p);
+        put(o, {0, 0, 1, 0xBA}); stamp(o, 2, scr); put(o, {0x80, 0, 1});
+        const int len = 5 + 640;
+        put(o, {0, 0, 1, p & 1 ? 0xE0 : 0xC0, len >> 8, len & 0xff}); stamp(o, 2, scr + 7200);
+        for (int k = 0; k < 640; ++k) put(o, {k == 0 ? 0xFF : k == 1 ? 0xFD : k == 2 ? 0xA0 : 0x55});
+        for (const Byte &b : o) { top.in_valid = 1; top.in_data = b.b; clock(); top.in_valid = 0; }
+        ++p;
+    }
+    std::printf("     fed by the driver: %d packs, the latest %.1f ms after its time, dry %ld times\n", PACKS, double(worst) / 22.5, dry);
+    check("a stream of 75 packs a second taken in time, a pack a request", worst <= 600 && dry == 0, std::to_string(worst) + " " + std::to_string(dry));
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     if (argc >= 4 && std::string(argv[1]) == "sound") { HZ = std::atoll(argv[2]); return sound(argv[3]); }
+    fed_by_driver();
     Vcdi_fmv_audio top;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
     long told = 0, changes = 0, changed_playing = 0, same = 0, chosen_stopped = 0, others = 0, bad_current = 0;
@@ -404,7 +436,7 @@ int main(int argc, char **argv) {
             if (c == s.dry_at) { n.a_set |= 0x0100; n.dry_at = -1; ++dry; dry_after_end += s.end_done; }
             if (s.level > 0 && lvl == 0) n.dry_at = c + 26 * (HZ / 1000);
             if (s.end_seen && !s.end_done && lvl == 0) { n.a_set |= 0x8000; n.end_done = true; ++ends; }
-            if (lvl <= (8192 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * HZ / 1000; ++units; }
+            if (lvl <= (8192 - 2304) * HZ && c >= s.a_next) { n.a_set |= 0x0800; n.a_next = c + int64_t(s.atim ? s.atim : 1) * (HZ * 64 / 90000); ++units; }
         }
         if (s.payload()) {
             if (s.tell) { n.a_set |= 0x0002; n.tell = false; ++told; }

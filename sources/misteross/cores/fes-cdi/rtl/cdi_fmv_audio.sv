@@ -55,7 +55,13 @@
 //     played, the title's sector buffers filled and the CD driver gave its
 //     read error (244).
 //   - The buffer's level, in bytes, drains at the bit rate once playing.
-//   - AISR bit 11, a unit wanted, at most every ATIM (h204) ms (1 ms for 0),
+//   - AISR bit 11, a unit wanted, at most every ATIM (h204) ticks of
+//     1406.25 Hz (90 kHz / 64; one tick for 0). madriv sends one pack for
+//     each and sets 14 as it plays: a disc gives up to 75 packs a second, so
+//     14 ticks are under 13.3 ms (at 14 ms the two tunes of Chaos Control's
+//     score screen, 75 packs a second, fall behind). Its last sound given,
+//     it sets 31 and stops the play after 45 of them: they must outlast what
+//     is buffered, 0.74 s at 64 kbit/s, so 31 ticks are over 16.4 ms. Asked
 //     while running with no more than 5888 bytes buffered (8192, the
 //     buffer, less 2304: a unit), so with room for a whole unit. Asking
 //     only below 1792 (a stream's own 4096-byte buffer, less a unit) held
@@ -117,6 +123,7 @@ module cdi_fmv_audio #(
     end
     localparam longint HZL = longint'(HZ);
     localparam int LW = 48;                          // the level, bytes x HZ
+    localparam logic [31:0] ATIM_TICK = 32'(HZL * 64 / 90000);   // clocks
     localparam logic [LW-1:0] UNIT_ROOM = LW'(longint'(8192 - 2304) * HZL);
 
     // ---- The stream.
@@ -216,7 +223,7 @@ module cdi_fmv_audio #(
             if (end_seen && !end_done && lvl == '0) begin a_set[15] <= 1'b1; end_done <= 1'b1; end
             if (lvl <= UNIT_ROOM && unit_wait == 32'd0) begin
                 a_set[11] <= 1'b1;
-                unit_wait <= 32'(atim == 16'd0 ? 16'd1 : atim) * 32'(HZ / 1000) - 32'd1;
+                unit_wait <= 32'(atim == 16'd0 ? 16'd1 : atim) * ATIM_TICK - 32'd1;
             end
         end
         // The stream's packs, until the first stamp is known; its payload.
