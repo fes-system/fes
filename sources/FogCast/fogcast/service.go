@@ -3,6 +3,7 @@ package fogcast
 import (
 	"context"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
+	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"io"
 	"net"
 	"net/http"
@@ -306,7 +307,10 @@ type Service struct {
 	firmwareCatalogDir string
 	// networkShares mounts the remembered network shares on a kit host;
 	// nil elsewhere.
-	networkShares     *sharemount.Manager
+	networkShares *sharemount.Manager
+	// usbGames keeps the USB drives chosen for games mounted on a kit
+	// host; nil elsewhere.
+	usbGames          *usbgames.Manager
 	firmwareInstallMu sync.Mutex
 	firmwareLoadMu    sync.Mutex
 	midiMu            sync.Mutex
