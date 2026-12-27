@@ -20,7 +20,10 @@
 // is always free. With the display on, once a picture period (the rate's,
 // at 90 kHz, counted on this clock) the decoded picture with the earliest
 // time is shown; with none, the period is empty (a shorter period after a
-// new sequence can bring two at once: each is shown in turn). When a group
+// new sequence can bring two at once: each is shown in turn). A step shows
+// one picture and stops the periods: the decoded picture with the earliest
+// time, once the decoder is ahead as far as it goes (three decoded, or all
+// it has), waited for if there is none yet, and never an empty period. When a group
 // header comes, the group before's pictures still without a time will never
 // have one: they are let go (one not yet decoded is decoded first, as it may
 // be a reference), so the decoder never waits on them.
@@ -48,6 +51,7 @@ module cdi_fmv_ctrl #(
     input  logic        flush,               // forget the stream (the picture shown stays)
     input  logic        display_on,
     input  logic        display_off,
+    input  logic        display_step,        // show one picture, and stop there
     input  logic        field_start,
     input  logic        clock_given,         // the driver's clock (register 98), x32 ticks of 22.5 kHz
     input  logic [14:0] clock_value,
@@ -87,7 +91,6 @@ module cdi_fmv_ctrl #(
     output logic        empty,               // one clock: a period with none
     // For the registers.
     output logic        have_seq,
-    output logic        seq_event,           // one clock: the first sequence header since a flush
     output logic [11:0] width,
     output logic [11:0] height,
     output logic [3:0]  aspect,
@@ -205,6 +208,9 @@ module cdi_fmv_ctrl #(
     logic [5:0]  i;                          // entries scanned
     logic [4:0]  at;                         // ring index
     logic [1:0]  ticks;                      // periods come and not yet shown (a shorter period can bring two at once)
+    logic        step_pending;               // a step asked and not yet shown
+    logic        step_ready;                 // there is a picture for a step
+    logic        looked;                     // step_ready is this idle spell's
     logic        run_pending;
     logic        best_valid;
     logic [4:0]  best;
@@ -215,8 +221,9 @@ module cdi_fmv_ctrl #(
 
     // The stream waits while the sequencer works, and in the clock it starts
     // a period or a run (what came before that is all in the table first).
-    logic        scan_stall;
-    assign scan_stall = busy || do_header || do_finish || (sq == S_IDLE && (ticks != 2'd0 || run_pending));
+    logic        scan_stall, step_now;
+    assign step_now = step_pending && step_ready;
+    assign scan_stall = busy || do_header || do_finish || (sq == S_IDLE && (ticks != 2'd0 || step_now || run_pending));
     // (a picture end waiting for a place in a full table does not count: the registers do not wait on it, as
     // the stream itself waits until a period frees a place)
     assign settled = !do_header && !(do_finish && count != 6'(N)) &&
@@ -292,11 +299,13 @@ module cdi_fmv_ctrl #(
         logic drop_done, drop_group;         // one let go as its decoding ends; one let go at a group's end
         logic tick, untick;                  // a period comes; one is taken
         tick = 1'b0; untick = 1'b0;
-        show <= 1'b0; empty <= 1'b0; run_done <= 1'b0; seq_event <= 1'b0;
+        show <= 1'b0; empty <= 1'b0; run_done <= 1'b0;
         if (run_req) run_pending <= 1'b1;
 
         // ---- The display clock: off (or a flush), then on, as one register write gives them.
-        if (flush || display_off) displaying <= 1'b0;
+        if (flush || display_off || display_step) displaying <= 1'b0;
+        if (flush || display_off || display_on) step_pending <= 1'b0;
+        if (display_step && !display_on) step_pending <= 1'b1;
         if (display_on && !(displaying && !flush && !display_off)) begin
             displaying <= 1'b1;
             show_acc <= $signed(per) - $signed(48'd1800 * 48'(HZ));
@@ -378,7 +387,6 @@ module cdi_fmv_ctrl #(
                             width <= hbytes[63:52]; height <= hbytes[51:40];
                             aspect <= hbytes[39:36]; rate <= hbytes[35:32];
                             vbv <= 22'(hbytes[12:3]) * 22'd2048;
-                            if (!have_seq) seq_event <= 1'b1;
                             have_seq <= 1'b1;
                         end
                         8'hB8: begin
@@ -403,7 +411,10 @@ module cdi_fmv_ctrl #(
                 end else if (ticks != 2'd0) begin
                     untick = 1'b1; busy <= 1'b1;
                     best_valid <= 1'b0; i <= '0; at <= head; sq <= S_SHOW;
-                end else if (run_pending) begin
+                end else if (step_now) begin
+                    step_pending <= display_step && !display_on; busy <= 1'b1;
+                    best_valid <= 1'b0; i <= '0; at <= head; sq <= S_SHOW;
+                end else if (run_pending && (!step_pending || looked)) begin   // (a step looks first: runs back to back would keep it out)
                     run_pending <= 1'b0; busy <= 1'b1;
                     best_valid <= 1'b0; run_dup <= '0; i <= '0; at <= head; sq <= S_RUN_MIN;
                 end else if (count != 6'd0 && e_state[head] == GONE) begin
@@ -517,6 +528,19 @@ module cdi_fmv_ctrl #(
         endcase
         if (tick && !untick && ticks != 2'd3) ticks <= ticks + 2'd1;
         else if (untick && !tick) ticks <= ticks - 2'd1;
+        begin
+            // Something decoded with a time, and the decoder as far ahead as it goes (as the table stood in an
+            // idle clock: nothing between it and the scan takes a decoded picture away).
+            logic timed;
+            timed = 1'b0;
+            for (int k = 0; k < N; ++k) begin
+                logic [4:0] off;
+                off = 5'(k) - head;
+                if (e_state[k] == DECODED && !e_pts[k][35] && {1'b0, off} < count) timed = 1'b1;
+            end
+            looked <= sq == S_IDLE;
+            step_ready <= sq == S_IDLE && timed && !decoding_valid && (active == 2'd3 || waiting == 6'd0);
+        end
         active <= active + (pic_go ? 2'd1 : 2'd0) - (sq == S_SHOWN && best_valid ? 2'd1 : 2'd0)
                   - (drop_done ? 2'd1 : 2'd0) - (drop_group ? 2'd1 : 2'd0);
 
@@ -527,10 +551,11 @@ module cdi_fmv_ctrl #(
             have_seq <= 1'b0; gop_base <= -36'sd1; mapped <= 1'b0; pack_open <= 1'b0;
             shift <= '1;                     // (a start code cut by a flush is none, as for the parser)
             older_valid <= 1'b0; newer_valid <= 1'b0; decoding_valid <= 1'b0;
-            ticks <= '0; run_pending <= 1'b0;
+            ticks <= '0; run_pending <= 1'b0; step_ready <= 1'b0;
         end
         if (reset) begin
             es_pos <= '0; displaying <= 1'b0; shown_valid <= 1'b0; plane_valid <= 1'b0; pairing_error <= 1'b0;
+            step_pending <= 1'b0; looked <= 1'b0;
             stalls_table <= '0; stalls_store <= '0; width <= '0; height <= '0; aspect <= '0; rate <= '0;
             tc_h <= '0; tc_m <= '0; tc_s <= '0; tc_p <= '0; tc_drop <= 1'b0; vbv <= '0; map_scr <= '0; map_clock <= '0;
         end
