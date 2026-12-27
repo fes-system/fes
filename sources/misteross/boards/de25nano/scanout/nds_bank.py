@@ -145,6 +145,12 @@ PORT_ROUTER = re.compile(
 ROUTER_DECODE = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
 ROUTER_C4 = ROUTER_DECODE + 'C4_X66_Y40_N0_I17_dff'
 ROUTER_R6 = ROUTER_DECODE + 'R6_X69_Y45_N0_I7_dff'
+# In the other split the same decoder feeds a block input and an R4.
+# Both copies must be timed, with no routes from another placement.
+ROUTER_SPLIT = {
+    ROUTER_DECODE + 'BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y43_N0_I52_dff',
+    ROUTER_DECODE + 'R4_X73_Y44_N0_I10_dff',
+}
 
 # The fitted bridge retimed wait_rise into one peripheral register.
 # Its Q drives only ENA on eight bypassed wr_reg_writedata FFs. Those
@@ -202,9 +208,13 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                n in (PORT_WAIT, ROUTER_C4) or PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
+                n in (PORT_WAIT, ROUTER_C4) or n in ROUTER_SPLIT or PORT_BLOCK.fullmatch(n) or
+                n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
     require(ROUTER_C4 not in port or ROUTER_R6 in port, 'missing companion Avalon router register')
+    if ROUTER_SPLIT & port:
+        require({n for n in port if n.startswith(ROUTER_DECODE)} == ROUTER_SPLIT,
+                'changed Avalon router block input or R4 companion')
     data = PORT_BRIDGE + 'wr_reg_writedata'
     direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
     require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
