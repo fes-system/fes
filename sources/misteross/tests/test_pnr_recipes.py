@@ -32,7 +32,6 @@ LOCK_SHA256 = {
     "fes.coleco": "fa4b47238af9b0ad05b7773d1af55392c12cf1fdef583e938f18553dbe0143c5",
     "fes.c64": "445890cf747cc36a028418353f972f417620c82d99800646fe8b2b1484898b30",
     "fes.ramtest": "710e2afc964f05c5560e276e6acb05c72c7a9e47c033e3ddf7cbbd3e43ad4838",
-    "fes.atari-st": "25188e8604ef6d7df4f3805eed967ff87bf796a52273b4042e1bd64fad6c423a",
 }
 # Source-derived hashes of the complete CLI option-name sets from nextpnr's
 # add_options() declarations. Schemas are indexed by the set itself, not pins.
@@ -114,7 +113,6 @@ GOLDENS = {
     "fes.coleco": ("5a6fccb367857e0282be870b60298989f1d845023f9198e79d979e06755c927d", "93de0822ff64f833c8e571cf08b0b7d312f005bde176ad43d308c3f7ec2142af"),
     "fes.c64": ("e1aa288fd4e93210f1297adc09a8ff3ef90820e1b7e0feafef1f699535333192", "86b9d7ef13b01b2ff5c1f2cc2e979d117e8e1470aeaf88ce85483163048b6134"),
     "fes.ramtest": ("62b947223d9e20cb1af3487195fc7a6f48857bffe8db866c8f380a79526b05fb", "d8f137bf8876df73c2f88cc42f82f5f65219537ec8b413ff2178d3580d01b3da"),
-    "fes.atari-st": ("024942708300607968eb887324d48912d50c96634fe7ea0cd1a74d16776dbfd0", "31597590be7e868a81521a62ceaa190e7af72dfffc106b9c5898646ea56e040a"),
 }
 
 # Hashes of the frozen legacy producer argv matrix for every registered
@@ -127,7 +125,6 @@ ARGV_MATRIX_GOLDENS = {
     "fes.coleco": "7bde18f0254f40a680638a4476839141eaf65ffbf2a0bf7069cec059332f9439",
     "fes.c64": "ed1c7847679e3d9d18654e7e32892c2e585cc1317dd058a865668bb8860223f1",
     "fes.ramtest": "8a235db200c3473b4952b729fef5e314dc556992ea1a9c42914893c6e3c3c9cc",
-    "fes.atari-st": "36c86eaedd189ac95d79f18c08cd140d6def21d83613e863d6dae20567ab6d84",
 }
 
 

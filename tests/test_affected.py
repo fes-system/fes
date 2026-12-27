@@ -762,7 +762,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/cpu6502_vectors.py': {'c64'},
             'cores/fes-common/sim/cpu6502_vectors_tb.cpp': {'c64'},
             'cores/fes-common/sim/cpu6502_functional_tb.cpp': {'c64'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'application', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'scripts/c64_slots.py': {'c64'},
             'scripts/build_c64_slot_card.py': {'c64'},
             'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco', 'zx81'},

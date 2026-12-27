@@ -608,7 +608,7 @@ SHARED_RTL = {
     'fes_sn76489.sv': ('coleco',),
     'fes_z80_ce.sv': ('coleco',),
     'fes_machine_model.sv': ('zx81', 'c64', 'pc386'),
-    'fes_computer_mailbox.v': ('c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
+    'fes_computer_mailbox.v': ('application', 'c64', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),

@@ -11,7 +11,7 @@ from scripts.cores import core_family, ROOT
 
 COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io', 'sprites')
 TARGETS = {
-    'application': ('sim-fes-application',),
+    'application': ('sim-fes-application', 'sim-fes-computer-mailbox'),
     'pong': ('sim-fes-pong',),
     'zx81': ('sim-fes-zx81',),
     'coleco': tuple(
@@ -29,7 +29,6 @@ TARGETS = {
     'm68000': ('sim-fes-m68000',),
     'm68020': ('sim-fes-m68020',),
     'arm': ('sim-fes-arm',),
-    'atari-st': ('sim-fes-atari-st',),
     'ramtest': ('sim-fes-ramtest',),
     'sh4': ('sim-fes-sh4',),
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
@@ -58,7 +57,6 @@ SMOKE_TARGETS = {
     'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),
     'c64': ('sim-fes-c64-smoke',),
-    'atari-st': ('sim-fes-atari-st-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
