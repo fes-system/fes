@@ -246,6 +246,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                     bank.review_reports(self.reports)
         for index, clear, enable in ((26, 'SCLR_dff', 'DUPLICATEENA_dff'),
                                      (26, 'DUPLICATESCLR_dff', 'ENA_dff'),
+                                     (25, 'SCLR_dff', 'ENA_dff'),
                                      (29, 'SCLR_dff', 'ENA_dff')):
             split(index, clear, enable)
             with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
