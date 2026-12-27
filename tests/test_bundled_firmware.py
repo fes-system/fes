@@ -335,6 +335,9 @@ class CatalogOpenROMTests(unittest.TestCase):
         target = Path(self.tmp.name) / 'catalog'
         staged, = fw.stage_catalog(target, self.root, commit, (entry,))
         obj = target / 'fes-open-c64'
+        self.assertEqual(staged['version'], '1.2')
+        self.assertIn('Disk saves and program tapes', staged['notice'])
+        self.assertNotIn('read-only 1541', staged['notice'])
         self.assertEqual(json.loads((obj / 'manifest.json').read_text()), staged)
         self.assertEqual((staged['core_id'], staged['rom_id'], staged['size']),
                          ('fes.c64', 'c64-firmware', 36864))
