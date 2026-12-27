@@ -75,6 +75,9 @@ class CardDownloadTest(unittest.TestCase):
         for words in ('Set up this board', 'Done and checked', 'HPS_LED'):
             self.assertIn(words, page)
             self.assertIn(words, readme)
+        # A board that can't read its card shows no page, only a light that doesn't blink.
+        for words in ('has not blinked at all five minutes', 'another SD card'):
+            self.assertIn(words, readme)
         setup = (ROOT / 'platform/cmd/fes-flash-setup/main_linux.go').read_text()
         for name in ('fes-setup.local', 'FLASH-SETUP.TXT'):
             self.assertIn(name, setup)

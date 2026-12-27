@@ -35,11 +35,20 @@ timings of a particular ARM chip.
 
 The 30 physical registers use a single write port and four clocked read
 ports. FETCH selects the banked slots for Rm, Rs, Rn and Rd alongside
-Thumb expansion. Thumb long branches use the Rd port to read LR. A block
+Thumb expansion. The same edge captures R15 with the instruction's
+pipeline bias, including the extra word for ARM stores and register
+shifts. This keeps PC addition out of the shifter path without adding a
+cycle. Thumb long branches use the Rd port to read LR. A block
 store uses that port in EXEC for its first word and on each accepted beat
 for the next word. A stalled store keeps its data. Each reset clears a
 validity mask, so unwritten registers read as zero even when memory
 retains data from a previous run.
+
+The register shifter uses the low byte of Rs and bypasses the shift
+when that register is unwritten. Forwarded values take precedence.
+Only five bits drive the shift distance. The upper three bits select
+the large-count cases. Logical right, arithmetic right and rotate right
+share a shifter with zero, sign or wraparound fill.
 
 A multiply captures its product and addend in EXEC. One additional enabled
 clock performs accumulation, flag updates and writeback with the bus idle.
@@ -66,7 +75,10 @@ access, IRQ, FIQ, software interrupts and exception return.
 signed DSP multiplies, doubleword transfers and BKPT. The CP15 subset
 provides ARM946E-S identification values, control and configuration
 storage, high vectors and wait for interrupt. `cp15_control` starts at
-`0x78` with low vectors and both TCMs disabled. The default ARMv4T
+`0x78` with low vectors and both TCMs disabled. Writes to `c1,c0,0`
+update only mask `0x000ff085`. Bits 6 through 3 always read as ones and
+all other reserved bits read as zeros. Bit 15 disables instruction-set
+exchange on loads to PC, including Thumb POP. The default ARMv4T
 profile has no CP15 and holds all three configuration outputs at zero.
 
 On ARMv5TE, privileged MRC and MCR instructions access these c9 registers.

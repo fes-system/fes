@@ -3,8 +3,9 @@
 // The start script runs it before the normal software, on every start. It
 // writes "go" to its status file as soon as the normal software may start,
 // which takes a few reads on every board that is not new. It writes "hold" for
-// a board with the factory flash or an unfinished change: then it shows the
-// setup page and the light, and stays. It never restarts the board.
+// a board that may have the factory flash or an unfinished change: then it opens
+// the setup page, shows the light, checks the whole flash, and stays if the board
+// does need the setup. It never restarts the board.
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/platform/internal/flashsetup"
@@ -89,7 +91,7 @@ func run(o options) error {
 		return err
 	}
 	if state != flashsetup.Unsure && !pending {
-		return leave(o, setup, flash, state)
+		return leave(o, setup, flash, state, nil)
 	}
 
 	// Without this file the start would go on during the change.
@@ -105,6 +107,8 @@ func run(o options) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go flashsetup.Blink(o.light, page, stop)
+	// The check takes over a minute. Until it ends, the page says so and has no button.
+	open := serve(o.listen, o.name, page)
 
 	state, err = setup.Check()
 	log.Printf("flash: %s%s", state, detail(err))
@@ -112,9 +116,8 @@ func run(o options) error {
 		if pending {
 			report(request, state, err)
 		}
-		return leave(o, setup, flash, state)
+		return leave(o, setup, flash, state, open)
 	}
-	go serve(o.listen, o.name, page)
 	show(page, state, err)
 
 	// The user allowed an unfinished change before, and finishing it is safer
@@ -144,8 +147,9 @@ func run(o options) error {
 }
 
 // leave lets the normal software start. If the FPGA started first, that software
-// can't work, so the page stays to say why.
-func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state flashsetup.State) error {
+// can't work, so the page stays to say why. Otherwise a page that is open closes
+// first, so that nothing of the setup runs beside that software.
+func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state flashsetup.State, open *site) error {
 	explain := ""
 	switch {
 	case state == flashsetup.Unknown && setup.FPGAFirst():
@@ -157,6 +161,9 @@ func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state f
 	if err := flash.Close(); err != nil {
 		log.Print(err)
 	}
+	if explain == "" && open != nil {
+		open.close()
+	}
 	if err := os.WriteFile(o.status, []byte("go\n"), 0o644); err != nil {
 		return err
 	}
@@ -164,10 +171,14 @@ func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state f
 		return nil
 	}
 	log.Print(explain)
-	page := flashsetup.NewPage(o.name)
-	page.Show(flashsetup.View{State: state})
-	serve(o.listen, o.name, page)
-	return nil
+	if open != nil {
+		open.page.Show(flashsetup.View{State: state})
+	} else {
+		page := flashsetup.NewPage(o.name)
+		page.Show(flashsetup.View{State: state})
+		serve(o.listen, o.name, page)
+	}
+	select {}
 }
 
 // report leaves the result on the card, for a user without a network.
@@ -200,28 +211,44 @@ func show(page *flashsetup.Page, state flashsetup.State, err error) {
 	page.Show(view)
 }
 
-// serve keeps trying: the network can come up long after this program.
-func serve(listen, name string, page http.Handler) {
-	go func() {
+// site is the open setup page with its name on the network.
+type site struct {
+	page   *flashsetup.Page
+	server *http.Server
+	stop   chan struct{}
+	ended  sync.WaitGroup
+}
+
+// serve opens the page and keeps trying: the network can come up long after
+// this program.
+func serve(listen, name string, page *flashsetup.Page) *site {
+	s := &site{page: page, stop: make(chan struct{})}
+	s.server = &http.Server{Addr: listen, Handler: page, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10}
+	s.ended.Go(func() { flashsetup.ServeName(s.stop, name, ownAddress, log.Printf) })
+	s.ended.Go(func() {
 		for {
-			conn, err := net.ListenMulticastUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353})
-			if err == nil {
-				err = flashsetup.AnswerName(conn, name, ownAddress)
-				conn.Close()
+			err := s.server.ListenAndServe()
+			if errors.Is(err, http.ErrServerClosed) {
+				return
 			}
-			log.Printf("name service: %v", err)
-			time.Sleep(5 * time.Second)
-		}
-	}()
-	server := &http.Server{Addr: listen, Handler: page, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10}
-	for {
-		if err := server.ListenAndServe(); errors.Is(err, http.ErrServerClosed) {
-			return
-		} else {
 			log.Printf("setup page: %v", err)
+			select {
+			case <-s.stop:
+				return
+			case <-time.After(5 * time.Second):
+			}
 		}
-		time.Sleep(5 * time.Second)
+	})
+	return s
+}
+
+// close withdraws the name, frees the port and returns when both are done.
+func (s *site) close() {
+	close(s.stop)
+	if err := s.server.Close(); err != nil {
+		log.Printf("setup page: %v", err)
 	}
+	s.ended.Wait()
 }
 
 // ownAddress is this board's address on the way to another one.

@@ -2,7 +2,7 @@
 
 This lane puts the [FES CD-i](../../../cores/fes-cdi/README.md) (`cdi_490`,
 a 490 with its FMV board and its memories in one SDRAM) behind the DE25-Nano's standard shell,
-as the [Atari ST](../atari-st/README.md) has it. It provides:
+as the [Atari ST](https://github.com/fes-system/fes-atari-st/blob/main/boards/de25nano/atari-st/README.md) has it. It provides:
 
 - the managed board recipe's computer transport;
 - a launch-time upload of the 490's ROMs as one 640 KiB image: the 512 KiB

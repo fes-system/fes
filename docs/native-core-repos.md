@@ -255,10 +255,26 @@ Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
 
+## The Atari ST
+
+The Atari ST followed the same steps into
+[fes-atari-st](https://github.com/fes-system/fes-atari-st). Two things were new:
+
+- **A factory video part.** Its recipe has a `[recipes.video_part]` table that
+  names the part's producer and an adapter module, so
+  `scripts/factory_video_parts.py` checks the part without importing the core.
+- **Verilator waivers.** A family keeps its own in
+  `cores/fes-<family>/sim/verilator-5054.vlt`; `verilator_waivers.lint_config()`
+  adds that file to fes's.
+
+The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
+fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
+the runtime descriptors.
+
 ## Contributor how-to
 
-No family is in-tree any more: `config/core-recipes.toml` has an empty
-`families` list. A family repository must pin `fes_ref`;
+An in-tree family is one that `config/core-recipes.toml` lists in `families`
+(the C64 while it moves). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word
@@ -281,6 +297,13 @@ python3 scripts/native_core.py assemble \
 `--fes` defaults to this repository and must contain the family's
 `fes_ref`. `--output` must be absent or empty. Assembly writes
 `native-core-assembly.json` at the top of the output.
+
+`core_dev.py prepare` in an assembled tree builds a package only if the tree
+is that one commit unchanged, its origin is
+`https://github.com/fes-system/fes-<family>`, and the core's recipe is a row
+of the family's `fes/core.toml`. It runs the scripts of `fes_ref`, not of the
+fes commit the distribution pins. A recipe's `producer_options` go to the
+producer's `_require_clean_source` and `create_build_record` as keywords.
 
 Plan that repository's CI jobs, and the nightly matrix for whatever
 `config/cores.toml` currently pins:

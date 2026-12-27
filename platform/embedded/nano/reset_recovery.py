@@ -20,8 +20,6 @@ from flash_trial import programmer_success
 from recovery_reset_probe import checked_nonce, observe
 from upload import UploadSession
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from experiment import require_experiment
 
 
 def sha(raw):
@@ -143,7 +141,6 @@ class ResetRecoveryAttempt:
 
     @contextmanager
     def _admitted_session(self, *, restoration=False):
-        require_experiment()
         if not self.lock.acquire(blocking=False):
             raise ValueError('reset/recovery attempt is active')
         session = None

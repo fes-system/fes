@@ -37,6 +37,7 @@ type testMenuClient struct {
 	statusSeen   chan uint64
 	presentBlock <-chan struct{}
 	picture      []int
+	pausedButton string
 }
 
 func (c *testMenuClient) Status(context.Context) (menudisplay.Status, error) {
@@ -48,7 +49,7 @@ func (c *testMenuClient) Status(context.Context) (menudisplay.Status, error) {
 	unavailable := c.unavailable
 	statusErr := c.statusErr
 	hold := c.holdStatus
-	picture := c.picture
+	picture, paused := c.picture, c.pausedButton
 	displayed := c.displayed
 	live := c.live
 	c.mu.Unlock()
@@ -64,7 +65,7 @@ func (c *testMenuClient) Status(context.Context) (menudisplay.Status, error) {
 	if statusErr != nil {
 		return menudisplay.Status{}, statusErr
 	}
-	return menudisplay.Status{Available: !unavailable, Generation: generation, Session: session, PackageID: packageID, CoreGeneration: coreGeneration, Width: 1280, Height: 720, Stride: 5120, ByteCount: menudisplay.FrameBytes, SlotBytes: menudisplay.SlotBytes, Underflows: underflows, Picture: picture, DisplayedSequence: displayed, Live: live}, nil
+	return menudisplay.Status{Available: !unavailable, Generation: generation, Session: session, PackageID: packageID, CoreGeneration: coreGeneration, Width: 1280, Height: 720, Stride: 5120, ByteCount: menudisplay.FrameBytes, SlotBytes: menudisplay.SlotBytes, Underflows: underflows, Picture: picture, Paused: paused, DisplayedSequence: displayed, Live: live}, nil
 }
 func (c *testMenuClient) Present(_ context.Context, generation uint64, pixels []byte) (menudisplay.Result, error) {
 	c.mu.Lock()

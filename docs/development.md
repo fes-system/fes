@@ -80,8 +80,20 @@ from `sources/misteross`, and pass `--fetch DIR` to copy `{run}/package` back.
 Use `run` only for uncommitted bytes, a manual `quartus_sh`, or a job that
 must stay on this host. `--burst` is required to use the paid `fes-gcp-burst`
 host ([Quartus hosts and the lease](design/quartus-hosts.md),
-[GCP burst host setup](gcp-burst-host.md)). Multi-target Verilator runs can
-overflow to the same burst host via `python3 scripts/sim_jobs.py remote --burst`.
+[GCP burst host setup](gcp-burst-host.md)).
+
+Verilator builds and simulations on a listed build host use the
+**Verilator lease** (`sources/misteross/scripts/verilator_jobs.py`). For a
+pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `run` only for uncommitted bytes, a local tree, or a
+job that must stay on this host. Do not run raw unleased `verilator` or `V*`
+simulation binaries on Powerboat or the other listed hosts. Multi-target
+Verilator runs still use `python3 scripts/sim_jobs.py remote`, and can
+overflow to the same burst host with `--burst`
+([Verilator hosts and the lease](design/verilator-hosts.md)).
+`fes-hetzner` is preferred when it has Verilator and capacity; Verilator
+5.032 is installed at `/usr/local/bin/verilator` there.
 
 ## Isolate component work
 
@@ -218,12 +230,12 @@ The update manifest keeps its existing field set; build-pass evidence lives in
 `evidence.json`, bound to the verified image receipts. Source revisions identify
 provenance, not a requirement for matching host software.
 
-An optional core, currently Atari ST, can miss timing without failing
+An optional core (`optional = true` in its recipe) can miss timing without failing
 `make build` or `make dev`. The build prints a `WARNING:` block
 naming the core, the reason (`timing-not-met`, `build-failed`, or `skipped`),
 and any seeds and clock figures, then continues. `FES_SKIP_OPTIONAL_CORES=1`
-or `FES_SKIP_CORES=fes.atari-st` skips that producer before place-and-route,
-which is the fast path for an image of a pull request that does not change ST.
+or `FES_SKIP_CORES=<core id>` skips that producer before place-and-route,
+which is the fast path for an image of a pull request that does not change that core.
 `FES_REQUIRE_ALL_CORES=1` makes any optional miss fatal. Set it for a release
 or factory image that must contain every selected core, and on `make verify`
 when that image must be rejected if an optional core was left out. Verify
@@ -252,6 +264,13 @@ Flex/zlib development libraries, then run:
 bash scripts/ci_verilator.sh "$PWD/out/tools/ci-verilator" "$PWD/out/work/ci-verilator"
 make -C sources/misteross VERILATOR="$PWD/out/tools/ci-verilator/bin/verilator" sim-fes-application
 ```
+
+On a listed build host, wrap that `make` in the Verilator queue:
+`python3 scripts/verilator_jobs.py run --stay -- make VERILATOR=... sim-fes-application`
+from `sources/misteross` for a local tree, or
+`python3 scripts/verilator_jobs.py remote --host auto -- make ...` for a
+pushed commit. CI runners and laptops are not listed hosts, so the lease is
+a no-op there.
 
 CI `parent-tests` (`software` partition) also uses this cached Verilator build
 instead of Ubuntu's apt package. When running local `misteross` or parent unit

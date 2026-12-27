@@ -456,3 +456,40 @@ func TestSystemsSettingsHint(t *testing.T) {
 	}
 	t.Fatal("systems settings row missing")
 }
+
+// An FES has no published core list of its own: it offers no page that
+// reads one, and points to Get More instead.
+func TestKitHostOffersNoPublishedSystems(t *testing.T) {
+	for _, kit := range []bool{false, true} {
+		a := newTestApp(nil, 1280, 720)
+		a.kitHost = kit
+		systems := false
+		for _, row := range a.settingsUpdatesRowsLocked() {
+			systems = systems || row.ID == "systems"
+		}
+		a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, FilterCoreID: "fes.atari-st"}
+		published := false
+		for _, row := range a.coreLibraryRowsLocked() {
+			published = published || row.Kind == "published"
+		}
+		if systems == kit || published == kit {
+			t.Errorf("kitHost %v: installed cores row %v, published systems row %v", kit, systems, published)
+		}
+	}
+}
+
+func TestCoreLibraryErrorsReadAsWords(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{hostclient.APIStatusError(400, []byte(`{"error":{"code":"UNSUPPORTED_OPERATION","message":"requested operation is unsupported"}}`)), "This isn't available here."},
+		{hostclient.APIStatusError(503, []byte(`{"error":{"code":"CORE_PACKAGE_STORE_UNAVAILABLE","message":"core package storage is unavailable"}}`)), "Core package storage is unavailable"},
+		{hostclient.APIStatusError(502, nil), "The library didn't answer. Please retry."},
+		{context.DeadlineExceeded, context.DeadlineExceeded.Error()},
+	} {
+		if got := coreLibraryErrorText(tc.err); got != tc.want {
+			t.Errorf("%v = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

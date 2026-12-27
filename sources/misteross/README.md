@@ -83,14 +83,12 @@ not a playable library entry. A package is not registered merely because its
 producer exists. SMS and SG-1000 retain development recipes but are outside
 the first-party catalog.
 
-The first 16-bit machine is the [Atari 520ST](cores/fes-atari-st/README.md):
+The first 16-bit machine is the [Atari 520ST](https://github.com/fes-system/fes-atari-st/blob/main/cores/fes-atari-st/README.md):
 real 68000, physical SDRAM arbitration, pluggable 192 KiB firmware and
 expansion, peripherals, and all three ST video modes through shared
-direct/scanline parts. Stock EmuTOS reaches GEM in host simulation through
-the SDRAM and video paths. Run `make sim-fes-atari-st`; the registered HIP
-producer is `make build-fes-atari-st`. The library install selects its firmware
-shell and sealed Direct/Scanlines companions. Firmware remains a separate user
-input; the image does not bundle EmuTOS or Atari ROMs.
+direct/scanline parts. It lives in its own repository; its targets, such as
+`make sim-fes-atari-st`, run in the assembled family tree
+([how](../../docs/native-core-repos.md#assemble-a-family-repository)).
 
 The PC/XT development slice runs an original diagnostic ROM on a pinned 8088
 through its motherboard, SDRAM and separate ISA CGA/MDA cards. The assembled
@@ -254,14 +252,14 @@ RISC-V lane; `make sim-fes-riscv` checks it against an independent model and
 runs the [fes.riscv](cores/fes-riscv/README.md) system and board shell.
 `make build-fes-riscv` seals that package through the shared HIP lane.
 
-The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
-runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
+The DE25 combined client proof ([reference computer](boards/de25nano/reference-computer/README.md)) runs the
+runtime's DE25 computer and PR control code against a small machine that belongs
+to no core.
 `make sim-fes-de25-combined` runs it with the native client only; CI runs this
-target for pull requests that change a runtime file it compiles (the set is
+target for pull requests that change a file it compiles (the set is
 declared in `scripts/test_policy.py`). `make sim-fes-de25-combined-full` adds
 the AArch64 client, built with `aarch64-linux-gnu-g++` and run under QEMU; the
-nightly runs it as the `de25-combined` simulation family, and a failure holds
-back only the DE25 ZX81-family cells.
+nightly runs it as the `de25-combined` simulation family.
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

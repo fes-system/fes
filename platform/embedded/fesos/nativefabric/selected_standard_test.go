@@ -815,6 +815,112 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 	return nil
 }
 
+func TestDE25RunningMachineModel(t *testing.T) {
+	for _, tc := range []struct {
+		core, profile, pick string
+		want                uint16
+	}{
+		{"fes.zx81", "fes-zx81", "ts1500", 3},
+		{"fes.c64", "fes-c64", "c64c-ntsc", 5},
+		{"fes.spectrum", "", "", 2}, // The medium selects the +3.
+	} {
+		t.Run(tc.core, func(t *testing.T) {
+			ctx := t.Context()
+			r, _ := mixedMenuTest(t)
+			f := r.f
+			loader, err := f.loader.WithDE25StandardCores()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease := &sharedTestLease{r: f.lease.r}
+			lease.r.Shared = true
+			store, err := packagestore.New(&rwStandardFS{MapFS: f.files.files}, lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.s.state.loader, f.s.state.store = loader, store
+			spec, _ := runtimeadmission.FindDE25StandardCore(tc.core)
+			minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(tc.core)
+			if tc.core == "fes.c64" {
+				// Add the family core's interfaces to the single-model fixture.
+				spec.Interfaces = append(slices.Clone(spec.Interfaces),
+					runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfacePersistenceWordsID, Major: 1, Required: true},
+					runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMachineModelID, Major: 1, Required: true})
+				spec.ABIMinor, minor = 1, 1
+				caps |= cg.FesComputerCapabilityPersistenceWords | cg.FesComputerCapabilityMachineModel
+			}
+			port := newStandardMockPort(f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+			port.fwExpectedBytes = uint32(spec.FirmwareBytes[0])
+			port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+			f.cpu.port = port
+			f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: f.cpu, port: port}
+			var tape packagestore.TapeRequest
+			if tc.core == "fes.spectrum" {
+				sna := makeStandardSNA48()
+				tape = packagestore.TapeRequest{Path: FESData3GamesRoot + "/spectrum-plus3/game.sna", Format: packagestore.SpectrumSnapshotFormat,
+					SHA256: fmt.Sprintf("%x", sha256.Sum256(sna)), Size: int64(len(sna))}
+				f.files.files[tape.Path] = &fstest.MapFile{Data: sna}
+				port.mediaMin, port.mediaMax = cg.FesComputerSpectrumTapeMinBytes, cg.FesComputerSpectrumTapeMaxBytes
+			}
+			req, files, _, _ := standardPackageFixture(t, loader, spec, 0, tape, packagestore.TapeRequest{})
+			for path, data := range files {
+				f.files.files[path] = &fstest.MapFile{Data: data}
+			}
+			prefs := &ProgramPreferences{}
+			if err := f.s.AttachPreferences(prefs); err != nil {
+				t.Fatal(err)
+			}
+			if tc.profile != "" {
+				record := machineOptionRecord(t, tc.profile, tc.core, req.PackageID)
+				b := &ProgramBackend{service: f.s, entries: []ProgramEntry{{ID: "title", Request: req}}}
+				b.SetCoreOptionRecords([]corecatalog.CoreRecord{record})
+				var profiles coreoptions.Profiles
+				pinOption(t, &profiles, b.CoreOptionTargets()[0], coreoptions.Game, "model", tc.pick)
+				writeOptionProfiles(t, prefs, profiles)
+			}
+			session, err := f.s.launchEntry(ctx, 0, ProgramEntry{ID: "title", Request: req})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen := session.Generation()
+			writeOptionProfiles(t, prefs, nil) // A next-launch edit cannot change this session.
+			if got, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen); !ok || got != tc.want || port.dataWords[0] != got {
+				t.Fatalf("model %d, known %t, committed %d, want %d", got, ok, port.dataWords[0], tc.want)
+			}
+			if _, ok := f.s.RunningMachineModel("other", req.PackageID, gen); ok {
+				t.Fatal("model visible to another core")
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, "other", gen); ok {
+				t.Fatal("model visible to another package")
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen+1); ok {
+				t.Fatal("model visible to another generation")
+			}
+			if _, err := f.s.Return(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen); ok {
+				t.Fatal("model still available after Stop")
+			}
+			if tc.core == "fes.zx81" {
+				clear(port.dataWords[:])
+				raw := files[req.Path]
+				up, err := packagestore.ParseUploadedCore(ctx, int64(len(raw)), bytes.NewReader(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				next, err := f.s.LaunchUploaded(ctx, f.s.Status().Generation, up, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, ok := f.s.RunningMachineModel(tc.core, req.PackageID, next.Generation()); !ok || got != 0 {
+					t.Fatalf("fresh volatile launch got %d, known %t", got, ok)
+				}
+			}
+		})
+	}
+}
+
 func TestDE25StandardFirmwareBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1397,6 +1503,9 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 
 	if resp := postJSON("/api/v1/session/launch", `{"game_id":"spec-sna48"}`); resp.StatusCode != 200 {
 		t.Fatalf("spec-sna48 launch failed: %d", resp.StatusCode)
+	}
+	if _, ok := svc.RunningMachineModel(specSpec.ID, reqSpec48.PackageID, svc.Status().Generation); ok {
+		t.Fatal("single-model package reported a machine setting")
 	}
 	if len(specPort.mediaUnits[0].data) < 8 || string(specPort.mediaUnits[0].data[:4]) != "ZXRS" {
 		t.Fatalf("expected .sna to convert to ZXRS stream, got %x", specPort.mediaUnits[0].data[:min(8, len(specPort.mediaUnits[0].data))])

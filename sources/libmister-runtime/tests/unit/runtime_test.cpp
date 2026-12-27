@@ -3520,6 +3520,10 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(pong_pic.x == mister::CpuHdmiScaler::kPictureLeft && pong_pic.y == 0 &&
 		pong_pic.w == mister::CpuHdmiScaler::kPictureWidth &&
 		pong_pic.h == mister::CpuHdmiScaler::kPictureHeight);
+	assert(runtime.status().menu_display.paused.empty());
+	hw.paused_button = "l";
+	assert(runtime.status().menu_display.paused == "l");
+	hw.paused_button.clear();
 
 	// 2. Live overlay toggle works while CPU-HDMI runs on the persistent shell.
 	const std::uint64_t pong_gen = runtime.status().generation;

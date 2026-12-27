@@ -14,6 +14,44 @@ import de25_hil_games as hil_games  # noqa: E402
 
 
 class GamesTest(unittest.TestCase):
+    def test_cps_stages_pinned_jtbin_descriptions_with_local_sets(self):
+        spec = hil_games.load()
+        cores = {"mister.jtcps1": ("ffight",), "mister.jtcps2": ("progear", "qsound")}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hil_games.urllib.request, "urlopen") as opened:
+            root = Path(tmp)
+            for core, sets in cores.items():
+                entry = spec["cores"][core]
+                for item in entry["files"]:
+                    path = root / "games" / item["from"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(path.stem.encode())
+                mra = entry["mra"]
+                data = b"<mra/>"
+                mra["sha256"] = hashlib.sha256(data).hexdigest()
+                opened.return_value.__enter__.return_value.read.return_value = data
+                cfg = hil_games.stage(spec, [core], root / "out", root / "games", root / "bios")
+                library = root / "out" / core
+                self.assertEqual(cfg["libraries"][0]["system"], "arcade")
+                self.assertEqual(cfg["libraries"][0]["root"], str(library))
+                self.assertEqual((library / Path(mra["path"]).name).read_bytes(), data)
+                self.assertEqual({p.name: p.read_bytes() for p in (library / "mame").iterdir()},
+                                 {name + ".zip": name.encode() for name in sets})
+                url = opened.call_args.args[0]
+                self.assertTrue(url.startswith("https://raw.githubusercontent.com/jotego/jtbin/"
+                                               + mra["commit"] + "/mra/"), url)
+
+    def test_model3_stages_vf3_zip_for_model3_system(self):
+        spec = hil_games.load()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "games" / spec["cores"]["fes.model3"]["files"][0]["from"]
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"vf3")
+            cfg = hil_games.stage(spec, ["fes.model3"], root / "out", root / "games", root / "bios")
+            library = root / "out" / "fes.model3"
+            self.assertEqual(cfg["libraries"], [{"id": "smoke-model3", "system": "model3", "root": str(library)}])
+            self.assertEqual((library / "vf3.zip").read_bytes(), b"vf3")
+
     def test_every_game_has_steps_and_a_step_finds_each_file(self):
         steps = json.loads((ROOT / "config/de25-conformance.json").read_text())["cores"]
         for core, entry in hil_games.load()["cores"].items():
