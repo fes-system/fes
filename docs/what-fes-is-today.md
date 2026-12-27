@@ -110,15 +110,17 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.apple2` | Apple II | DE10 | Held back |
-| `fes.sms` | Master System | DE10 | Early; not in a catalog |
-| `fes.sg1000` | SG-1000 | DE10 | Early; not in a catalog |
 | `fes.pong` | Pong | DE10 | Held back; demo |
-| `fes.riscv` | RISC-V computer | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
 the core only under Show all cores.
+
+The RISC-V demo core (`fes.riscv`) and our own Master System (`fes.sms`) and
+SG-1000 (`fes.sg1000`) cores were removed on 27 December 2026. Commit `031009ae`
+is the last one with their source. The published DE10 RISC-V package stays in
+the catalogs until they are changed; the other two were never in one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older

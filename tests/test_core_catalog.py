@@ -135,17 +135,15 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
 
     def test_wrong_core_candidate_rejected(self):
         candidate = self.candidate()
-        self.metadata.write_text(self.metadata.read_text().replace('fes.pong', 'fes.sms'))
+        self.metadata.write_text(self.metadata.read_text().replace('fes.pong', 'fes.ramtest'))
         with self.assertRaises(ValueError):
-            core_catalog.publish(ROOT, self.metadata, {'fes.sms': candidate}, self.root / 'out')
+            core_catalog.publish(ROOT, self.metadata, {'fes.ramtest': candidate}, self.root / 'out')
         self.assertFalse((self.root / 'out').exists())
 
     def test_curated_metadata_covers_offered_registered_cores(self):
         value = core_catalog.publish(ROOT, ROOT / 'config/core-library.toml', {}, self.root / 'all')
         rows = {row['core_id']: row for row in value['entries']}
-        retired = {'fes.sms', 'fes.sg1000'}
         recipes = set(core_catalog.recipes.load_recipes())
-        self.assertTrue(retired <= recipes)
         self.assertTrue(set(rows) <= recipes)
         self.assertNotIn('fes.menu', rows)
         self.assertNotIn('fes.pcxt', rows)
@@ -160,11 +158,10 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
         self.assertEqual(rows['fes.ramtest']['system'], 'ramtest')
         self.assertEqual(rows['fes.pcxt-dos']['system'], 'pcxt')
         self.assertEqual(rows['fes.pcxt-dos']['standing'], 'experimental')
-        self.assertTrue(retired.isdisjoint(rows))
         self.assertTrue(all('package_id' not in row for row in rows.values()))
 
-    def test_first_party_catalog_rejects_retired_candidates(self):
-        for core_id in ('fes.sms', 'fes.sg1000'):
+    def test_first_party_catalog_rejects_unlisted_candidates(self):
+        for core_id in ('fes.menu', 'fes.pcxt'):
             with self.subTest(core_id=core_id):
                 output = self.root / core_id
                 with self.assertRaisesRegex(ValueError, 'candidate core is not in catalog'):
