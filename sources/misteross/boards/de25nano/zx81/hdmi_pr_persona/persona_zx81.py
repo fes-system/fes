@@ -1,4 +1,8 @@
-"""DE25 HDMI+PR persona definition and source staging for ZX81 (0xc0030002)."""
+"""DE25 HDMI+PR persona definition and source staging for ZX81 (0xc0030002).
+
+The ZX81 family owns this directory (ADR 0013), persona wrapper included. The
+family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 import importlib.util
@@ -6,7 +10,7 @@ from pathlib import Path
 import shutil
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -15,9 +19,10 @@ def _load_common():
 
 _common = _load_common()
 BOARD = _common.BOARD
-SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
+
+HERE = Path(__file__).resolve().parent
 
 PERSONA_ID = "zx81"
 SPEC = {
@@ -27,7 +32,7 @@ SPEC = {
     "entity": "hdmi_pr_realcore_slot_zx81",
     "capture": "de25-native",
 }
-SHELL_FILES = ("persona_zx81_wrapper.v",)
+SHELL_FILES = ()
 
 
 def source_roots() -> set[str]:
@@ -92,7 +97,7 @@ def stage_sources(project: Path, output: Path) -> str:
     shutil.copyfile(BOARD / "zx81-hps/tape_store.v", dst / "zx81_tape_store.v")
     dpram_derived, _ = zx81_bld.retarget_ram((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_dpram.v").read_bytes())
     (dst / "zx81_dpram.v").write_bytes(dpram_derived)
-    shutil.copyfile(SHELL_RTL / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
+    shutil.copyfile(HERE / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
 
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_zx81',

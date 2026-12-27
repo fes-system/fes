@@ -76,7 +76,7 @@ MIN_FREE_BYTES = 30 * 10**9
 SDC = 'cores/fes-zx81/clocks.sdc'
 QSF_PINS = 'cores/fes-zx81/constraints.qsf'
 ROM_LINK = 'cores/fes-zx81/quartus/zx81_rom_link.v'
-REGISTRY = 'config/core-recipes.toml'  # parent-owned, relative to the repository root
+REGISTRY = 'sources/misteross/cores/fes-zx81/fes/core.toml'  # the family's rows, relative to the repository root
 PARENT_CONFIG = (REGISTRY,)
 VERILOG_SOURCES = (
     'cores/fes-zx81/rtl/sys_pll.v', 'cores/fes-zx81/rtl/pixel_pll.v',

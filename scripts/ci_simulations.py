@@ -13,7 +13,6 @@ COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io'
 TARGETS = {
     'application': ('sim-fes-application',),
     'pong': ('sim-fes-pong',),
-    'zx81': ('sim-fes-zx81',),
     'coleco': tuple(
         'sim-fes-coleco-' + scenario + suffix
         for suffix in ('', '-oss')
@@ -54,7 +53,6 @@ SMOKE_TARGETS = {
     # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
-    'zx81': ('sim-fes-zx81-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
