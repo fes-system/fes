@@ -249,8 +249,8 @@ class CoreBuildTest(unittest.TestCase):
     def test_build_environment_drops_ambient_optional_package_inputs(self):
         ambient = {
             'FES_UNAVAILABLE_CORES': '/tmp/previous-unavailable-cores.json',
-            'FES_ATARI_ST_PACKAGE_DIR': '/tmp/previous-package',
-            'FES_ATARI_ST_PACKAGE_SELECTION': '/tmp/previous-selection',
+            'FES_COLECO_PACKAGE_DIR': '/tmp/previous-package',
+            'FES_COLECO_PACKAGE_SELECTION': '/tmp/previous-selection',
             'FES_RAMTEST_PACKAGE_DIR': '/tmp/previous-ramtest',
             'FES_RAMTEST_PACKAGE_SELECTION': '/tmp/previous-ramtest-selection',
             'CC': 'clang',

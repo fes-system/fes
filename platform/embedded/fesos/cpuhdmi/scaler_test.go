@@ -59,17 +59,17 @@ func TestComputeAxisSampleAndSourceRows(t *testing.T) {
 		t.Fatalf("o=2 320->960 = (%d,%d,%d), want (0,1,85)", i0, i1, w)
 	}
 
-	sy0, sy1 := SourceRowsForBand(240, ScaleBilinear, CRTNone, 0, 90)
+	sy0, sy1 := SourceRowsForBand(240, PictureHeight, ScaleBilinear, CRTNone, 0, 90)
 	if sy0 != 0 || sy1 <= sy0 || sy1 > 32 {
 		t.Fatalf("SourceRowsForBand(none 0..90) = [%d,%d)", sy0, sy1)
 	}
-	syFull0, syFull1 := SourceRowsForBand(240, ScaleBilinear, CRTFull, 0, 90)
+	syFull0, syFull1 := SourceRowsForBand(240, PictureHeight, ScaleBilinear, CRTFull, 0, 90)
 	if syFull0 != 0 || syFull1 <= sy1 {
 		t.Fatalf("SourceRowsForBand(crt_full 0..90) = [%d,%d), expected larger halo than [%d,%d)",
 			syFull0, syFull1, sy0, sy1)
 	}
 
-	if g := ComputeScanlineGain(0, 240); g < 120 {
+	if g := ComputeScanlineGain(0, 240, PictureHeight); g < 120 {
 		t.Fatalf("scanline gain=%d < 120", g)
 	}
 }

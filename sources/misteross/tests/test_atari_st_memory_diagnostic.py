@@ -73,7 +73,7 @@ class MemoryDiagnosticTests(unittest.TestCase):
             self.assertEqual(record["pass_display"], "green 00")
             self.assertEqual(record["failure_display"], "red 01..05")
             for source in record["source_files"]:
-                self.assertEqual(source["sha256"], hashlib.sha256((ROOT / source["path"]).read_bytes()).hexdigest())
+                self.assertEqual(source["sha256"], hashlib.sha256((diag.ROOT / source["path"]).read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":

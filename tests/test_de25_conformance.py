@@ -455,6 +455,99 @@ class Fixtures(unittest.TestCase):
         text = conf.nes_text_rom("FES NES OK")
         self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
 
+    def test_pce_text_cartridge(self):
+        # Execute the HuCard's HuC6280 subset from reset. Sample the display
+        # while pressing II, then I, then after the cartridge stops polling.
+        spec = conf.load_spec()["cores"]["mister.fes-pce"]
+        self.assertIn("no_media_video", spec)
+        steps = {step["name"]: step for step in spec["steps"]}
+        fixture = steps["rom_imported"]["cli"][1].removeprefix("fixture:")
+        self.assertEqual(steps["rom_entry"]["cli"][-1], "{rom}=" + fixture)
+        rom = conf.FIXTURES[fixture]()
+        self.assertEqual(len(rom), 32768)
+        pc = struct.unpack_from("<H", rom, 0x1FFE)[0] - 0xE000
+        io, vdc, vram, screens = {}, {}, [None] * 32768, []
+        a = x = y = reg = lo = address = 0
+        zero = False
+
+        def fetch():
+            nonlocal pc
+            self.assertTrue(0 <= pc < 0x1FFE)
+            pc += 1
+            return rom[pc - 1]
+
+        for _ in range(10_000):
+            op = fetch()
+            if op in (0x78, 0xD4, 0xD8, 0x9A, 0xEA):  # SEI, CSH, CLD, TXS, NOP
+                continue
+            if op == 0x53:
+                self.assertEqual(a, {1: 0xFF, 2: 0xF8}[fetch()])
+            elif op == 0xA9: a = fetch()
+            elif op == 0xA2: x = fetch()
+            elif op == 0xA0: y = fetch()
+            elif op == 0x03: reg = fetch()
+            elif op == 0x13: lo = fetch()
+            elif op == 0x23:
+                value = lo | fetch() << 8
+                vdc[reg] = value
+                if reg == 0:
+                    address = value
+                if reg == 2:
+                    vram[address] = value
+                    address += 1
+            elif op in (0x8D, 0x9C):
+                io.setdefault(fetch() | fetch() << 8, []).append(a if op == 0x8D else 0)
+            elif op == 0xAD:
+                self.assertEqual(fetch() | fetch() << 8, 0x1000)
+                self.assertEqual(io[0x1000], [1, 3, 1, 0])
+                screens.append(vram[:1024])
+                a = (0xFD, 0xFE)[len(screens) - 1]  # buttons II and I, active low
+            elif op == 0x29:
+                a &= fetch()
+                zero = a == 0
+            elif op == 0xCA:
+                x = (x - 1) & 255
+                zero = x == 0
+            elif op == 0x88:
+                y = (y - 1) & 255
+                zero = y == 0
+            elif op == 0xD0:
+                offset = fetch()
+                if not zero:
+                    pc += offset - 256 if offset >= 128 else offset
+            elif op == 0x80:
+                self.assertEqual(fetch(), 0xFE)
+                break
+            else:
+                self.fail(f"unexpected opcode {op:02x} at {pc - 1:04x}")
+        else:
+            self.fail("never reached the idle loop")
+
+        pad = steps["pad_and_tone"]
+        self.assertEqual(pad["pad"], ["a"])
+        tiles, (boot, pressed) = conf._nes_text_tiles(
+            [steps["rom_runs"]["expect"]["ocr"], pad["expect"]["ocr"]])
+        self.assertNotEqual(boot, pressed)
+        self.assertEqual(vdc[5], 0x80)
+        self.assertEqual(io[0x404], [255, 0])
+        self.assertEqual(io[0x405], [1, 0])
+        self.assertEqual(len(screens), 2)
+        for screen, rows in zip([*screens, vram[:1024]], [boot, boot, pressed]):
+            expected = [64] * 1024
+            expected[13 * 32:15 * 32] = [64 + t for t in rows]
+            self.assertEqual(screen, expected)
+        for i in range(1 + max(boot + pressed)):
+            self.assertEqual(vram[1024 + i * 16:1040 + i * 16], list(tiles[i * 16:i * 16 + 8]) + [0] * 8)
+        audio = pad["expect"]["audio"]
+        self.assertTrue(audio["required"])
+        self.assertEqual(io[0x800], [0])
+        self.assertEqual(io[0x801], [0xFF])
+        self.assertEqual(io[0x804], [0, 0x9F])
+        self.assertEqual(io[0x805], [0xFF])
+        self.assertEqual(io[0x806], [5] * 16 + [27] * 16)
+        period = io[0x802][0] | io[0x803][0] << 8
+        self.assertEqual(audio["tone_hz"], round(3579545 / (32 * period)))
+
     @staticmethod
     def run_snes(rom, limit=200_000):
         """Run a LoROM cartridge's 65816 on just the opcodes the text cartridge
@@ -872,6 +965,7 @@ class Spec(unittest.TestCase):
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.fes-pce": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.megacd": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],

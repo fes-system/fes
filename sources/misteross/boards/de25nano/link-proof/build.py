@@ -975,7 +975,7 @@ def main() -> int:
     try:
         if args.action == "sim":
             if PROFILE is not None:
-                raise BuildError("run " + ("zx81-ram/sim.py" if args.profile == "zx81-ram" else "zx81-computer/proof.py") + " for the actual ZX81 profile")
+                raise BuildError("run zx81-ram/sim.py for the actual ZX81 machine")
             simulate(args.output.resolve())
         elif args.action == "verify":
             tools, version = toolchain(args.quartus_root)
