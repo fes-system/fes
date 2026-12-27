@@ -464,9 +464,9 @@ the smallest power of two in that range that fits the file. Only the
 changes. The loader still transfers the original bytes and exact length.
 
 The host snapshots the two calibration points when it loads the user
-profile. For supplied firmware, screen coordinates start at (1,1). The
-host converts them to zero-based LCD coordinates before interpolation.
-The synthetic profile already uses zero-based coordinates. The native
+profile. Both supplied firmware and the built-in SPI profile count
+screen coordinates from (1,1). The host subtracts one from each
+coordinate before interpolating over zero-based LCD pixels. The native
 loader builds its two ADC tables from that snapshot. The simulator uses
 the same points even if the guest reuses its settings area in main RAM.
 

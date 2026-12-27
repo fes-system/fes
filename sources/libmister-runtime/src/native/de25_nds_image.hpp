@@ -100,10 +100,10 @@ struct BootImage {
         store(ram, 0x3ffc88, 0x00530045);
         ram[0x3ffc9a] = 3;
         store(ram, 0x3ffcd8, 0x01000100);
-        store(ram, 0x3ffcdc, 0x0ef20000);
-        store(ram, 0x3ffce0, 0xbfff0e6e);
+        store(ram, 0x3ffcdc, 0x0ee40101);
+        store(ram, 0x3ffce0, 0xbfff0e5c);
         ram[0x3ffce4] = 1;
-        capture_calibration(0); // FES synthetic profile uses zero-based pixels.
+        capture_calibration();
     }
 
     void bios(bool arm7, const Bytes& data) {
@@ -121,7 +121,7 @@ struct BootImage {
         store(ram, 0x3ff874, word(firmware, 0x26), 3);
         if (((firmware[base+0x70]+1) & 127) == firmware[base+0x170]) base += 256;
         std::copy_n(firmware.begin()+base, 0x70, ram.begin()+0x3ffc80);
-        capture_calibration(1); // GBATEK, Touchscreen Position: firmware points start at (1,1).
+        capture_calibration();
     }
 
     unsigned adc(unsigned axis, int pixel) const {
@@ -147,11 +147,12 @@ private:
     struct Axis { int adc1, adc2, pixel1, pixel2; };
     std::array<Axis, 2> touch;
 
-    void capture_calibration(int origin) {
+    // GBATEK, Touchscreen Position: both profiles use one-based screen points.
+    void capture_calibration() {
         constexpr size_t base = 0x3ffcd8;
         for (size_t i = 0; i < 2; ++i) {
             touch[i] = {int(word(ram, base+2*i) & 4095), int(word(ram, base+6+2*i) & 4095),
-                        ram[base+4+i]-origin, ram[base+10+i]-origin};
+                        ram[base+4+i]-1, ram[base+10+i]-1};
         }
     }
 

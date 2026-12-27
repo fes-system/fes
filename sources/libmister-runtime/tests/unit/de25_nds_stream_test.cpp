@@ -76,6 +76,21 @@ void TestTouchCalibration() {
     for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 256u + 14*x);
     for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 256u + 18*y);
 
+    // Invert the ADC table using only the guest's one-based settings.
+    auto round_trip = [&] {
+        for (int axis : {0, 1}) {
+            const size_t base = 0x3ffcd8;
+            const int a1 = nds::word(image.ram, base+2*axis) & 4095;
+            const int a2 = nds::word(image.ram, base+6+2*axis) & 4095;
+            const int p1 = image.ram[base+4+axis], p2 = image.ram[base+10+axis];
+            assert(a2 != a1);
+            for (int p = 0; p < (axis ? 192 : 256); ++p) {
+                const int raw = image.adc(axis, p);
+                assert((raw-a1)*(p2-p1)/(a2-a1) + p1-1 == p);
+            }
+        }
+    };
+    round_trip();
     Put(image.ram, 0x3ffcd8, 0);
     assert(image.adc(0, 0) == 256 && image.adc(1, 0) == 256);
 
@@ -89,6 +104,7 @@ void TestTouchCalibration() {
     Put(firmware, 0x3ff60, 3272 | (225 << 16) | (169u << 24));
     image.profile(firmware);
     assert(std::equal(firmware.begin()+0x3ff00, firmware.begin()+0x3ff70, image.ram.begin()+0x3ffc80));
+    round_trip();
     auto verify = [&] {
         for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 320u + 13*x);
         for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 416u + 17*y);
