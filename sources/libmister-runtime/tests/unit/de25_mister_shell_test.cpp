@@ -119,11 +119,13 @@ public:
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
-			if (open && files.size() >= 3 && files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 64}) {
+			if (open && file_index == 64) {
 				cartridge_while_running |= run != 0;
-				if (fail_cartridge) return {mister::ErrorCode::io_failed, "32X cartridge transfer failure"};
+				if (fail_cartridge && cartridge_words == fail_at_word)
+					return {mister::ErrorCode::io_failed, "32X cartridge transfer failure"};
+				cartridge_words += value;
 			}
-			if (open && files.size() >= 3 && files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6}) {
+			if (open && file_index == 6) {
 				expansion_while_running |= run != 0;
 				if (fail_expansion) return {mister::ErrorCode::io_failed, "32X file transfer failure"};
 			}
@@ -181,6 +183,8 @@ public:
 			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
 			dout = 0;
 			const auto& command = files.back();
+			// The selected index persists across all 0x54 commands in a file.
+			if (count == 1 && command[0] == 0x55) file_index = word;
 			if (command == std::vector<std::uint16_t>{0x53, 0xaa}) { uploading = true; upload_at = 0; }
 			if (command == std::vector<std::uint16_t>{0x53, 0}) uploading = false;
 			if (uploading && command[0] == 0x54 && count >= 1)
@@ -283,6 +287,8 @@ public:
 	std::vector<std::uint32_t> run_changes;
 	bool expansion_while_running = false, ignore_run_write = false;
 	bool cartridge_while_running = false, fail_cartridge = false;
+	std::uint16_t file_index = 0;
+	std::size_t cartridge_words = 0, fail_at_word = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
@@ -1879,8 +1885,8 @@ void TestMegaCd32XCartridge()
 	CoreDescriptor descriptor = Descriptor();
 	descriptor.core.id = kMisterMegaCdCoreId;
 	descriptor.abi.minor = 6;
-	enum { success, fail_hold, fail_cart, fail_boot };
-	for (int mode = success; mode <= fail_boot; ++mode) {
+	enum { success, fail_hold, fail_cart, fail_boot, fail_last, maximum };
+	for (int mode = success; mode <= maximum; ++mode) {
 		FixedClock clock;
 		FakeShell fake;
 		fake.wide = true;
@@ -1908,35 +1914,57 @@ void TestMegaCd32XCartridge()
 			changed.Update(bad.data() + offset, size);
 			invalid(bad, Sha256Hex(changed.Final()));
 		}
+		// A full cartridge needs four FileIO data commands under one download.
+		// Distinct page data makes an offset reset at a command boundary visible.
+		auto image = stream;
+		if (mode == maximum || mode == fail_last) {
+			image.resize(offset + (4u << 20));
+			for (std::size_t i = 4096; i < (4u << 20); ++i)
+				image[offset + i] = std::uint8_t(i + (i >> 9) + (i >> 20));
+		}
+		Sha256 payload;
+		payload.Update(image.data() + offset, image.size() - offset);
+		const auto id = Sha256Hex(payload.Final());
 		fake.ignore_run_write = mode == fail_hold;
-		fake.fail_cartridge = mode == fail_cart;
+		fake.fail_cartridge = mode == fail_cart || mode == fail_last;
+		if (mode == fail_last) fake.fail_at_word = (image.size() - offset) / 2 - FesMisterShellFileBankWords;
 		fake.fail_expansion = mode == fail_boot;
-		assert(driver.Load32XCartridge(stream, digest, 100).ok() == (mode == success));
+		const bool ok = mode == success || mode == maximum;
+		assert(driver.Load32XCartridge(image, id, 100).ok() == ok);
 		assert(!fake.expansion_while_running && !fake.cartridge_while_running);
 		assert(!fake.mounted);
 		const auto before = fake.files;
-		assert(!driver.Load32XCartridge(stream, digest, 100).ok() && fake.files == before);
-		if (mode != success) {
+		assert(!driver.Load32XCartridge(image, id, 100).ok() && fake.files == before);
+		if (!ok) {
 			assert(fake.status_word & 1);
 			if (mode == fail_hold) assert(fake.files.empty());
 			else assert(!fake.run);
 			if (mode == fail_cart) assert(fake.files.size() == 4);
+			if (mode == fail_last) assert(fake.files.size() == 7 && fake.cartridge_words == fake.fail_at_word);
 			continue;
 		}
 		assert(!(fake.status_word & 1));
 		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
-		assert(fake.files.size() == 8);
-		auto download = [&](unsigned at, std::uint16_t index, std::size_t start, std::size_t size) {
-			assert((fake.files[at] == std::vector<std::uint16_t>{0x55, index}));
-			assert((fake.files[at+1] == std::vector<std::uint16_t>{0x53, 0xff}));
-			assert((fake.files[at+3] == std::vector<std::uint16_t>{0x53, 0}));
-			const auto& words = fake.files[at+2];
-			assert(words.size() == size / 2 + 1 && words[0] == 0x54);
-			for (std::size_t i = 0; i < size; i += 2)
-				assert(words[1 + i/2] == (stream[start+i] | (stream[start+i+1] << 8)));
+		assert(fake.files.size() == (mode == maximum ? 11 : 8));
+		assert(fake.cartridge_words == (image.size() - offset) / 2);
+		std::size_t command = 0;
+		auto download = [&](std::uint16_t index, std::size_t start, std::size_t size) {
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x55, index}));
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0xff}));
+			for (std::size_t base = 0; base < size; base += 1u << 20) {
+				const auto& words = fake.files.at(command++);
+				const auto length = std::min<std::size_t>(size - base, 1u << 20);
+				assert(words.size() == length / 2 + 1 && words[0] == 0x54);
+				for (std::size_t i = 0; i < length; i += 2) {
+					const auto p = start + base + i;
+					assert(words[1 + i/2] == (image[p] | (image[p+1] << 8)));
+				}
+			}
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0}));
 		};
-		download(0, 64, offset, stream.size() - offset);
-		download(4, 6, 36, kSega32XBootBytes);
+		download(64, offset, image.size() - offset);
+		download(6, 36, kSega32XBootBytes);
+		assert(command == fake.files.size());
 	}
 }
 
