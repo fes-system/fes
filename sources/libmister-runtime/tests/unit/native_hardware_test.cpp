@@ -38,6 +38,7 @@
 #include "native/linux/menu_window.hpp"
 #include "native/core_data.hpp"
 #include "native/media_data.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/input.hpp"
 #include "native/linux/fpga_manager.hpp"
 #include "native/linux/i2c.hpp"
@@ -8456,6 +8457,76 @@ std::string Zx81CaptureDirectoryErrorForTest(const std::string&, std::string*);
 bool HasSessionDisplayForTest(const mister::CoreDescriptor&);
 }}
 
+static void TestCpsRequiresRomZero(mister::Runtime& runtime, RecordingDriver& shell,
+	const std::string& package_id, const std::string& core_id)
+{
+	using namespace mister;
+	using namespace mister::native;
+	TempDirectory saves, upload;
+	std::string stream(kMisterArcadeHeaderBytes, 0);
+	std::memcpy(&stream[0], kMisterArcadeMagic, 8);
+	for (const std::string name : {"empty", "aux-only", "zero-length"}) {
+		if (name == "aux-only") {
+			stream[8] = 1;
+			stream.resize(kMisterArcadeHeaderBytes + 8 + 1);
+			stream[32] = 1;
+			stream[36] = 1;
+		} else if (name == "zero-length") {
+			stream[32] = stream[36] = 0;
+			stream.pop_back();
+		}
+		const auto path = upload.File(name, stream);
+		Sha256 hash;
+		hash.Update(stream.data(), stream.size());
+		const MediaDataQuery binding{saves.path, core_id, "a-game", Sha256Hex(hash.Final()), 0, {}};
+		for (const auto& query : {MediaDataQuery{}, binding}) {
+			const Error error = runtime.LoadComputerMediaStream(path, package_id,
+				runtime.status().generation, stream.size(), query);
+			assert(error.code == ErrorCode::invalid_request && error.message.find("arcade launch") != std::string::npos);
+		}
+	}
+	assert(!shell.media_calls && !shell.cartridge_calls);
+}
+
+static void TestCps2BoundArcadeStream(mister::Runtime& runtime, RecordingDriver& shell,
+	const std::string& package_id)
+{
+	using namespace mister;
+	using namespace mister::native;
+	TempDirectory saves, upload;
+	assert(runtime.status().capabilities.media_stream.max_bytes == kMisterCps2MaximumBytes);
+
+	// One synthetic download larger than both the 32 MiB raw limit and
+	// the 36 MiB boot envelope path. The digest covers the entire stream.
+	std::string stream(kMisterArcadeHeaderBytes + 8, 0);
+	std::memcpy(&stream[0], kMisterArcadeMagic, 8);
+	stream[8] = 1;
+	constexpr std::uint32_t rom_size = 37u << 20;
+	for (int i = 0; i < 4; ++i) stream[36 + i] = char(rom_size >> (i * 8));
+	stream.append(rom_size, 'a');
+	const auto path = upload.File("game", stream);
+	Sha256 hash;
+	hash.Update(stream.data(), stream.size());
+	const MediaDataQuery binding{saves.path, kMisterCps2CoreId, "a-game", Sha256Hex(hash.Final()), 0, {}};
+	const auto launch = [&](const MediaDataQuery& query, std::uint32_t size) {
+		return runtime.LoadComputerMediaStream(path, package_id, runtime.status().generation, size, query);
+	};
+	auto wrong = binding;
+	wrong.base_media_id = std::string(64, '0');
+	assert(!launch({}, stream.size()).ok());
+	assert(!launch(binding, kMisterCps2MaximumBytes + 1).ok());
+	assert(launch(wrong, stream.size()).phase == "media_data");
+	assert(!shell.media_calls && !shell.cartridge_calls);
+	assert(launch(binding, stream.size()).ok() && shell.media_calls == 1);
+	assert(shell.media.size() == stream.size() && !std::memcmp(shell.media.data(), stream.data(), stream.size()));
+	const std::string raw = "not an MRA";
+	Sha256 raw_hash;
+	raw_hash.Update(raw.data(), raw.size());
+	wrong.base_media_id = Sha256Hex(raw_hash.Final());
+	assert(!runtime.LoadComputerMediaStream(upload.File("raw", raw), package_id,
+		runtime.status().generation, raw.size(), wrong).ok() && shell.media_calls == 1);
+}
+
 // LoadCore binds the session display, and SetSessionDisplay accepts the
 // running package, only for the ABIs this recognizes: a MiSTer core behind
 // fes.mister-shell is one, as are the FES computers.
@@ -8466,7 +8537,10 @@ static void TestDe25MisterShellPortOffersItsFileStream()
  using namespace mister;using namespace mister::native;using namespace mister::native::generated;
  namespace dm=mister_test::de25_menu;
  for(bool windowed:{false,true}) {
-  for(bool files:{false,true}) {
+  for(const std::string file_core:{"","mister.nes",kMisterCps1CoreId,kMisterCps2CoreId}) {
+   const bool files=!file_core.empty();
+   const bool cps=file_core==kMisterCps1CoreId||file_core==kMisterCps2CoreId;
+   if(cps&&!windowed)continue;
    Fixture base;dm::Operations operations;
    LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
    dm::SessionControl shell_display(operations);presenter.SetMisterShellEndpoint(shell_display);
@@ -8503,7 +8577,7 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
    menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
    auto port_manifest=manifest;
-   ReplaceAll(&port_manifest,"fes.pong","mister.nes");ReplaceAll(&port_manifest,"fes-gp-v1","de25-mister-shell-v1");
+   ReplaceAll(&port_manifest,"fes.pong",files?file_core:"mister.nes");ReplaceAll(&port_manifest,"fes-gp-v1","de25-mister-shell-v1");
    ReplaceAll(&port_manifest,"fes.simple-game","fes.mister-shell");ReplaceAll(&port_manifest,"fes.gamepad","fes.audio.pcm-s16-stereo-48k");
    const std::uint16_t minor=windowed?generated::FesMisterShellABIMinor:2;
    ReplaceAll(&port_manifest,"id = \"fes.mister-shell\"\nmajor = 1\nminor = 0",
@@ -8539,6 +8613,12 @@ static void TestDe25MisterShellPortOffersItsFileStream()
     [](const SupportedInterface& item){return item.id=="fes.capture.de25-native"&&item.major==1&&item.minor==0;});
    assert(cap==windowed);
    assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
+   if(cps) {
+    TestCpsRequiresRomZero(runtime,shell,port_package.package_id,file_core);
+    if(file_core==kMisterCps2CoreId)TestCps2BoundArcadeStream(runtime,shell,port_package.package_id);
+    assert(runtime.Stop().ok());
+    continue;
+   }
    if(files)
     assert(capabilities.media_stream.max_bytes==
      generated::FesSimpleComputerMediaStreamMaxBytes+mister::native::kMisterBootOverheadBytes&&
