@@ -11,12 +11,12 @@ from boards.de25nano.scanout import async_inputs, nds_bank as bank, video_output
 from scripts.fes_build_common import BuildError
 
 
-def drc():
+def drc(reset=bank.FITTED_RESETS[0]):
     summary, sections = [], []
     for rule, severity, rows in [
         ('CDC-50002', 'High', [bank.CDC_ROW, ['crop', 'armed', 'a', 'b', 'CDC', '']]),
         ('TMC-20021', 'Medium', [bank.IP_ROW]),
-        ('LNT-30010', 'Low', [bank.RESET_ROW]),
+        ('LNT-30010', 'Low', [reset]),
     ]:
         columns = bank.HEADERS[rule]
         summary.append(f'; {rule} - rule ; {severity} ; {len(rows)} ; 0 ; tags ;\n')
@@ -108,6 +108,8 @@ class BankTests(unittest.TestCase):
         self.drc = self.fit / bank.PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
         self.drc.parent.mkdir(parents=True)
         self.drc.write_text(drc())
+        self.synth = self.drc.with_name('golden_top.drc.synthesized.rpt')
+        self.synth.write_text(drc(bank.SYNTH_RESET))
         fixture(self.reports)
 
     @unittest.skipUnless(shutil.which('tclsh'), 'requires Tcl')
@@ -172,11 +174,44 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.assertRaises(BuildError):
                 bank.review(self.fit, self.reports)
 
+    def test_bind_each_fitted_count_to_the_same_synthesized_port(self):
+        for count in ('126', '135'):
+            self.drc.write_text(drc().replace('; 0 ; 126 ; 6 ;', f'; 0 ; {count} ; 6 ;'))
+            result = bank.review(self.fit, self.reports)
+            self.assertEqual(result['synthesized_reset'][4:7], ['0', '98', '4'])
+            self.assertEqual(result['findings'][-1]['row'][4:7], ['0', count, '6'])
+        # The smaller release inventory still covers 126 but cannot cover 135.
+        for name in ('topology.tsv', 'paths.tsv'):
+            path = self.reports / name
+            path.write_text(''.join(line for line in path.read_text().splitlines(True)
+                                    if not any(f'test_data[{i}]' in line for i in range(123, 126))))
+        with self.assertRaisesRegex(BuildError, 'reset or enable'):
+            bank.review(self.fit, self.reports)
+        self.drc.write_text(drc())
+        bank.review(self.fit, self.reports)
+
+    def test_check_the_synthesized_row_even_when_the_final_row_matches(self):
+        original = self.synth.read_text()
+        for old, new in [('; 0 ; 98 ; 4 ;', '; 0 ; 99 ; 4 ;'),
+                         ('; 0 ; 98 ; 4 ;', '; 0 ; 126 ; 6 ;'),
+                         ('; 0 ; 98 ; 4 ;', '; 1 ; 98 ; 4 ;'),
+                         ('rom_bytes[29]', 'rom_bytes[28]'),
+                         ('; Low ; 1 ; 0 ;', '; Low ; 1 ; 1 ;')]:
+            with self.subTest(new=new), self.assertRaisesRegex(BuildError, 'LNT-30010'):
+                self.synth.write_text(original.replace(old, new))
+                bank.review(self.fit, self.reports)
+        self.synth.unlink()
+        with self.assertRaisesRegex(BuildError, 'synthesis DRC'):
+            bank.review(self.fit, self.reports)
+
     def test_require_the_synchronous_reset_and_enable_row(self):
         for old, new in [
                 ('; -- ;', '; ' + bank.READY + '|CLRN ;'),
                 ('; 0 ; 126 ; 6 ;', '; 3 ; 120 ; 6 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 127 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 134 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 136 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 135 ; 7 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 126 ; 7 ;'),
                 ('w_pending|ENA', 'other|ENA'),
                 ('; Low ; 1 ; 0 ;', '; Low ; 1 ; 1 ;')]:
@@ -199,13 +234,13 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                         row[2] = opposite[row[2]]
                 report.write_text(''.join('\t'.join(row) + '\n' for row in lines))
                 with self.assertRaisesRegex(BuildError, 'port reset type'):
-                    bank.review_reports(self.reports)
+                    bank.review_reports(self.reports, bank.FITTED_RESETS[0])
         # Even a complete timing inventory cannot omit the named enable.
         for path in (report, self.reports / 'topology.tsv'):
             text = original if path == report else path.read_text()
             path.write_text(text.replace('loader|w_pending', 'loader|other'))
         with self.assertRaisesRegex(BuildError, 'reset or enable'):
-            bank.review_reports(self.reports)
+            bank.review_reports(self.reports, bank.FITTED_RESETS[0])
 
     def test_reject_unsafe_or_incomplete_fitted_paths(self):
         for name, old, new in [
@@ -231,7 +266,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 self.assertIn(old, original)
                 report.write_text(original.replace(old, new, 1))
                 with self.assertRaises(BuildError):
-                    bank.review_reports(self.reports)
+                    bank.review_reports(self.reports, bank.FITTED_RESETS[0])
                 report.write_text(original)
 
     def test_require_every_corner_and_reject_duplicate_paths(self):
@@ -242,13 +277,13 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             for changed in ([row for row in lines if row != target], lines + [target]):
                 report.write_text(''.join(changed))
                 with self.assertRaises(BuildError):
-                    bank.review_reports(self.reports)
+                    bank.review_reports(self.reports, bank.FITTED_RESETS[0])
 
     def test_source_has_no_unreviewed_consumers(self):
         with (self.reports / 'topology.tsv').open('a') as f:
             f.write(f'out\t{bank.META}\t{bank.SESSION}data\n')
         with self.assertRaises(BuildError):
-            bank.review_reports(self.reports)
+            bank.review_reports(self.reports, bank.FITTED_RESETS[0])
 
     def test_replay_authenticates_the_query_and_reports(self):
         def query(command, **kwargs):
@@ -257,7 +292,18 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         with (mock.patch.object(async_inputs, 'bindings', return_value={'qdb': 'fit'}),
               mock.patch.object(bank, 'compiled_source', return_value={'reset': 'reviewed'}),
               mock.patch.object(bank.subprocess, 'run', side_effect=query)):
-            bank.collect(self.fit, self.base / 'project-inputs' / bank.PROJECT, self.out, '/bin/false')
+            copied = self.base / 'project-inputs' / bank.PROJECT
+            target = copied / 'output_files' / self.synth.name
+            target.parent.mkdir(parents=True)
+            target.write_text(self.synth.read_text() + 'changed')
+            with self.assertRaisesRegex(BuildError, 'query copy'):
+                bank.collect(self.fit, copied, self.out, '/bin/false')
+            shutil.copyfile(self.synth, target)
+            bank.collect(self.fit, copied, self.out, '/bin/false')
+            self.synth.write_text(self.synth.read_text() + 'changed')
+            with self.assertRaisesRegex(BuildError, 'changed result'):
+                bank.verify(self.fit, self.out)
+            shutil.copyfile(target, self.synth)
             self.assertEqual(bank.verify(self.fit, self.out)['policy'], bank.POLICY)
             path = self.out / 'receipt.json'
             original = path.read_text()

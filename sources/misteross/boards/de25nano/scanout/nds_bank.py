@@ -6,6 +6,7 @@ controller-ready output is synchronous to that port. The HDMI configuration
 release shares clock50 but must have no loads in the calibration controller.
 The combined RDC and CDC tables are checked by their respective owners.
 """
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ from boards.de25nano.scanout import bridge_reset, machine_findings, output_reset
 from scripts.fes_build_common import BuildError
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-nds-bank-b-v1'
+POLICY = 'de25-nds-bank-b-v2'
 PROJECT = Path('combined/hps/project')
 REF = 'fes_video_inst|video_clock|iopll_0_refclk'
 BUS = bridge_reset.PERIPHERAL
@@ -212,7 +213,7 @@ def calibration_delay(directory):
     return delays
 
 
-def review_reports(directory):
+def review_reports(directory, reset_row):
     """Cross-check independent inventories and timing paths, never just counts."""
     from boards.de25nano.scanout import async_inputs as a
     directory = Path(directory)
@@ -263,8 +264,8 @@ def review_reports(directory):
     # LNT-30010 counts pins. A register may have both SCLR and ENA.
     # Both representative loads must be present in the timed inventory.
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
-    require(len(synchronous) >= max(map(int, RESET_ROW[5:7])) and
-            all(pin.rsplit('|', 1)[0] in synchronous for pin in RESET_ROW[2:4]),
+    require(len(synchronous) >= max(map(int, reset_row[5:7])) and
+            all(pin.rsplit('|', 1)[0] in synchronous for pin in reset_row[2:4]),
             'missing timed reset or enable consumers')
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
@@ -272,15 +273,19 @@ def review_reports(directory):
             'worst_slack_ns': {name: str(value) for name, value in sorted(worst.items())}}
 
 
-# The exact observed rows. Do not treat other partial delays, omitted checks,
-# a second driver or different fanout counts as this fit.
+# The exact observed rows. Reject other partial delays, omitted checks,
+# additional drivers and unreviewed pin counts.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
 # LNT-30010 reports reset and enable use even with zero asynchronous
 # pins. The controller's internal lock synchronizer is checked separately
 # for recovery and removal. Never accept the prior asynchronous guest clears.
-RESET_ROW = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
-             SESSION + 'loader|w_pending|ENA', '0', '126', '6', '']
+# The two final layouts have the same synthesized reset net. Count pins
+# separately from the much larger transitive timing endpoint inventory.
+RESET_PINS = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
+              SESSION + 'loader|w_pending|ENA', '0']
+SYNTH_RESET = RESET_PINS + ['98', '4', '']
+FITTED_RESETS = (RESET_PINS + ['126', '6', ''], RESET_PINS + ['135', '6', ''])
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
@@ -290,12 +295,29 @@ HEADERS = {
 }
 
 
+def synthesis_report(project):
+    path = Path(project) / 'output_files/golden_top.drc.synthesized.rpt'
+    require(path.is_file() and not path.is_symlink(), 'missing or linked synthesis DRC')
+    return path.read_bytes()
+
+
+def reset_row(drc, expected):
+    summary = re.findall(r'^; LNT-30010 - [^;]+;\s*(\w+)\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
+    header, detail = machine_findings.table(drc, 'LNT-30010')
+    require(summary == [('Low', '1', '0')] and header == HEADERS['LNT-30010'] and
+            len(detail) == 1 and detail[0] in expected, 'changed or waived LNT-30010')
+    return detail[0]
+
+
 def review(directory, reports):
-    coverage = review_reports(reports)
-    drc = (Path(directory) / PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    project = Path(directory) / PROJECT
+    synthesized = synthesis_report(project)
+    initial = reset_row(synthesized.decode(), (SYNTH_RESET,))
+    drc = (project / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    fitted = reset_row(drc, FITTED_RESETS)
+    coverage = review_reports(reports, fitted)
     findings = []
-    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW),
-                                ('LNT-30010', 'Low', RESET_ROW)]:
+    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
         header, detail = machine_findings.table(drc, rule)
         require(summary == [(str(len(detail)), '0')] and detail.count(row) == 1 and
@@ -305,7 +327,9 @@ def review(directory, reports):
             continue  # Calibration is one row. The scanner owns the other crossing.
         require(detail == [row], 'additional ' + rule + ' finding')
         findings.append({'id': rule, 'basis': POLICY, 'violations': 1, 'row': row})
-    return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings}
+    findings.append({'id': 'LNT-30010', 'basis': POLICY, 'violations': 1, 'row': fitted})
+    return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings,
+            'synthesized_reset': initial, 'synthesis_drc_sha256': hashlib.sha256(synthesized).hexdigest()}
 
 
 def collect(directory, copied_project, output, quartus_sta):
@@ -314,6 +338,8 @@ def collect(directory, copied_project, output, quartus_sta):
     project = Path(copied_project).resolve()
     require(project == output.parent / 'project-inputs' / PROJECT, 'expected private fitted copy')
     before = a.bindings(directory)
+    synthesized = synthesis_report(Path(directory) / PROJECT)
+    require(synthesized == synthesis_report(project), 'query copy differs from synthesis DRC')
     output.mkdir(exist_ok=False)
     reports = output / 'reports'
     reports.mkdir()
@@ -326,6 +352,8 @@ def collect(directory, copied_project, output, quartus_sta):
     sources = compiled_source(directory)
     require(sources == compiled_source(output.parent / 'project-inputs'), 'query copy differs from original')
     result = review(directory, reports)
+    require(result['synthesis_drc_sha256'] == hashlib.sha256(synthesized).hexdigest() and
+            synthesized == synthesis_report(project), 'synthesis DRC changed during query')
     require(a.bindings(directory) == before and all(a.sha(p) == d for p, d in tools.items()),
             'fit/tool/source changed during query')
     receipt = {'bindings': before, 'compiled_source': sources, 'tools_sha256': tools, 'command': command,
