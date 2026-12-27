@@ -701,7 +701,7 @@ class PrScopeTests(unittest.TestCase):
             cpu,
             'sources/misteross/boards/de25nano/producers/build_c64_package.py',
             'sources/misteross/boards/de25nano/scanout/machine_findings.py',
-            'sources/misteross/boards/de25nano/shared-rtl/fes_c64_core.v',
+            'sources/misteross/boards/de25nano/c64/fes_c64_core.v',
             'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
             'sources/misteross/boards/de25nano/machine/board.py'])
         self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'c64')])
