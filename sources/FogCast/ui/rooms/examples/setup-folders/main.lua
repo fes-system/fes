@@ -456,40 +456,50 @@ local function use_folder(path)
       changed(); publish()
       return
     end
-    local roots, have = {}, {}
-    for _, lib in ipairs(libraries) do
-      roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
-      have[(lib.system or "") .. "\0" .. (lib.root or "")] = true
-    end
-    local added = 0
-    for _, p in ipairs(plan.systems or {}) do
-      if not p.already_added and not have[p.system .. "\0" .. p.path] then
-        roots[#roots + 1] = { system = p.system, root = p.path }
-        added = added + 1
-      end
-    end
     if #(plan.systems or {}) == 0 then
       busy = false
       note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
       changed(); publish()
       return
     end
-    if added == 0 then
-      busy = false
-      note = ""
-      go("found")
-      return
-    end
-    local prev = scan.generation or 0
-    library.save_folders(roots, function(saved, save_err)
-      if save_err then
+    -- Save on top of the folders as they are now: the games page may have
+    -- added some since this screen last read them.
+    library.folders_state(function(state, state_err)
+      if state_err or not state then
         busy = false
-        note = said(save_err)
+        note = said(state_err or "Can't read the games folders right now.")
         changed(); publish()
         return
       end
-      libraries = (saved and saved.libraries) or libraries
-      follow_scan(prev)
+      libraries = state.libraries or {}
+      local roots, have = {}, {}
+      for _, lib in ipairs(libraries) do
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
+        have[(lib.system or "") .. "\0" .. (lib.root or "")] = true
+      end
+      local added = 0
+      for _, p in ipairs(plan.systems) do
+        if not p.already_added and not have[p.system .. "\0" .. p.path] then
+          roots[#roots + 1] = { system = p.system, root = p.path }
+          added = added + 1
+        end
+      end
+      if added == 0 then
+        busy = false
+        go("found")
+        return
+      end
+      local prev = scan.generation or 0
+      library.save_folders(roots, function(saved, save_err)
+        if save_err then
+          busy = false
+          note = said(save_err)
+          changed(); publish()
+          return
+        end
+        libraries = (saved and saved.libraries) or libraries
+        follow_scan(prev)
+      end)
     end)
   end)
 end

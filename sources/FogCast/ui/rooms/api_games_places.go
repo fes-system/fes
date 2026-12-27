@@ -109,7 +109,7 @@ func (r *Instance) libraryAddShare(L *lua.LState) int {
 		return 0
 	}
 	server, share := optString(opts, "server"), optString(opts, "share")
-	username, password, domain := optString(opts, "username"), optString(opts, "password"), optString(opts, "domain")
+	username, password, domain := optString(opts, "username"), rawString(opts, "password"), optString(opts, "domain")
 	r.gamesPlaceCall("library.add_share", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		return svc.AddNetworkShare(ctx, server, share, username, password, domain)
 	})
@@ -145,7 +145,7 @@ func (r *Instance) libraryListShares(L *lua.LState) int {
 	opts := L.CheckTable(1)
 	cb := L.CheckFunction(2)
 	address := optString(opts, "address")
-	username, password, domain := optString(opts, "username"), optString(opts, "password"), optString(opts, "domain")
+	username, password, domain := optString(opts, "username"), rawString(opts, "password"), optString(opts, "domain")
 	r.gamesPlaceCall("library.list_shares", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		names, err := svc.ListShares(ctx, address, username, password, domain)
 		var status *hostclient.HTTPStatusError
@@ -211,4 +211,12 @@ func (r *Instance) libraryPlanFolder(L *lua.LState) int {
 		return svc.PlanGamesFolder(ctx, path)
 	})
 	return 0
+}
+
+// rawString is a string field as given: a password keeps its spaces.
+func rawString(t *lua.LTable, key string) string {
+	if v, ok := t.RawGetString(key).(lua.LString); ok {
+		return string(v)
+	}
+	return ""
 }

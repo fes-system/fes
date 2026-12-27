@@ -24,6 +24,7 @@ type fakeGamesPlaces struct {
 	plans       map[string]hostclient.GamesFolderPlan
 	planned     []string
 	gotUsername string
+	gotPassword string
 }
 
 func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
@@ -47,13 +48,13 @@ func (f *fakeGamesPlaces) FindShareServers(context.Context) ([]hostclient.ShareS
 	return f.servers, nil
 }
 
-func (f *fakeGamesPlaces) ListShares(_ context.Context, address, username, _, _ string) ([]string, error) {
+func (f *fakeGamesPlaces) ListShares(_ context.Context, address, username, password, _ string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if address == f.loginFor && username == "" {
 		return nil, &hostclient.HTTPStatusError{StatusCode: 403, Code: "SHARE_LOGIN_FAILED"}
 	}
-	f.gotUsername = username
+	f.gotUsername, f.gotPassword = username, password
 	return f.shareNames[address], nil
 }
 
@@ -186,6 +187,10 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 	}}
 	r := gamesRoom(t, svc)
 	waitText(t, r, "NAS\n")
+	// Meanwhile a phone adds games through the games page.
+	svc.mu.Lock()
+	svc.settings.Libraries = []hostclient.LibraryRoot{{ID: "phone", System: "spectrum", Root: "/media/fat/games/Spectrum"}}
+	svc.mu.Unlock()
 	press(t, r, "up") // to the network share card
 	if d := r.Destination(); d.Set() {
 		t.Fatalf("a server should be picked by the room, got %+v", d)
@@ -214,7 +219,7 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 	if len(added) != 1 || added[0] != "192.168.10.5/Games" {
 		t.Fatalf("added shares = %v", added)
 	}
-	if len(saved) != 1 || len(saved[0]) != 2 || saved[0][0].Root != "/run/fogcast/shares/Games/NES" {
+	if len(saved) != 1 || len(saved[0]) != 3 || saved[0][0].Root != "/media/fat/games/Spectrum" || saved[0][1].Root != "/run/fogcast/shares/Games/NES" {
 		t.Fatalf("saved roots = %+v", saved)
 	}
 	// The NES core is installed in the test presentations; a system with
@@ -250,8 +255,8 @@ func TestSetupGamesAsksForALoginAndTypesItOnScreen(t *testing.T) {
 	r.Text("player")
 	r.Input("text_done")
 	waitText(t, r, "PASSWORD FOR NAS")
-	r.Text("secret")
-	text = waitText(t, r, "••••••")
+	r.Text(" secret ")
+	text = waitText(t, r, "••••••••")
 	if strings.Contains(text, "secret") {
 		t.Fatalf("password shown in clear:\n%s", text)
 	}
@@ -259,8 +264,8 @@ func TestSetupGamesAsksForALoginAndTypesItOnScreen(t *testing.T) {
 	waitText(t, r, "SHARES ON NAS", "Games\n", "SIGNED IN AS player\n")
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if svc.gotUsername != "player" {
-		t.Fatalf("listed shares as %q", svc.gotUsername)
+	if svc.gotUsername != "player" || svc.gotPassword != " secret " {
+		t.Fatalf("listed shares as %q with password %q", svc.gotUsername, svc.gotPassword)
 	}
 }
 
