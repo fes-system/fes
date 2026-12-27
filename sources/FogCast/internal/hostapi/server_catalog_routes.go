@@ -39,6 +39,7 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		writeJSON(w, http.StatusOK, result)
 	})
 	registerMonitorStatusRoutes(mux, service)
+	registerNetSettingsRoutes(mux, service)
 	mux.HandleFunc("GET /api/v1/mesh/nodes", func(w http.ResponseWriter, r *http.Request) {
 		nodes := []fogcast.MeshNode{}
 		if provider, ok := service.(interface{ MeshNodes() []fogcast.MeshNode }); ok {

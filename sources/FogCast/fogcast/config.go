@@ -70,6 +70,7 @@ type Config struct {
 	Media               MediaConfig
 	Firmware            FirmwareConfig
 	Midi                MidiConfig
+	Net                 protocol.NetSettings
 	CorePackages        CorePackagesConfig
 	FolderWatch         FolderWatchConfig
 	Metadata            MetadataConfig
@@ -257,6 +258,7 @@ type fileConfig struct {
 	Media              fileMedia             `toml:"media"`
 	Firmware           *fileFirmware         `toml:"firmware"`
 	Midi               *fileMidi             `toml:"midi"`
+	Net                *fileNet              `toml:"net"`
 	CorePackages       *fileCorePackages     `toml:"core_packages"`
 	Metadata           *fileMetadata         `toml:"metadata"`
 	LibraryMedia       []fileLibraryMedia    `toml:"library_media"`
@@ -288,6 +290,13 @@ type MidiConfig struct {
 type fileMidi struct {
 	SoundFont string `toml:"soundfont"`
 	Enabled   *bool  `toml:"enabled"`
+}
+
+type fileNet struct {
+	Mode       string `toml:"mode"`
+	Remote     string `toml:"remote"`
+	ListenPort uint16 `toml:"listen_port"`
+	Mac        string `toml:"mac"`
 }
 
 type fileCorePackages struct {
@@ -415,6 +424,10 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	netCfg, err := normalizeNet(raw.Net)
+	if err != nil {
+		return Config{}, err
+	}
 	if (raw.RemoteInput.Enabled || media.Enabled) && !selected.Enabled {
 		return Config{}, fmt.Errorf("selected target %q must be enabled when remote input or media is enabled", selectedTarget)
 	}
@@ -474,6 +487,7 @@ func LoadConfig(path string) (Config, error) {
 		Media:               media,
 		Firmware:            firmware,
 		Midi:                midi,
+		Net:                 netCfg,
 		CorePackages:        corePackagesFrom(raw.CorePackages),
 		FolderWatch:         folderWatch,
 		Metadata:            metadata,

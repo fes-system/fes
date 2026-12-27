@@ -354,6 +354,18 @@ func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
 	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
 }
 
+func normalizeNet(raw *fileNet) (protocol.NetSettings, error) {
+	if raw == nil {
+		return protocol.NetSettings{Mode: "off"}, nil
+	}
+	return (protocol.NetSettings{
+		Mode:       raw.Mode,
+		Remote:     raw.Remote,
+		ListenPort: raw.ListenPort,
+		Mac:        raw.Mac,
+	}).Normalized()
+}
+
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {
 	roots := make([]librarymedia.Root, 0, len(raw))
 	ids := make(map[string]struct{}, len(raw))

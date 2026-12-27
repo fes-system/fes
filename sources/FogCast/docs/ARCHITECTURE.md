@@ -7095,3 +7095,31 @@ running core. Hardware validation status:
 unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).
+
+### DE25 PC386 paravirtualized Ethernet frame ring
+
+DE25 `fes.pc386` packages declaring optional `fes.fabric.pc386-net` `1.0` expose
+a paravirtualized Ethernet frame ring (`0x300`–`0x30F`, IRQ 10, HPS DDR window
+`0x025A0000`–`0x025BFFFF`, 16-slot TX/RX rings, paired with the Crynwr DOS
+packet driver `FESPKT.COM`):
+
+```text
+hostclient / internal/hostapi (GET/PUT /api/v1/settings/net)
+  -> fogcast.Service ([net] mode/remote/listen_port/mac in fogcast.toml)
+  -> LibraryMachineBinding.Net -> X-FogCast-Net-* launch headers
+  -> misterruntime (gated on protocol.DeclaresPc386Net)
+  -> mister-runtime Pc386NetService (off | nat | ipx_client | ipx_server | udp_l2)
+```
+
+Supported modes:
+- `off`: NIC disabled (`0x300` reads `0xFF`, zero DDR writes).
+- `nat`: User-mode Ethernet/ARP/DHCP (`10.0.2.15/24`, router `10.0.2.2`, DNS
+  `10.0.2.3` forwarded to `/etc/resolv.conf` or `1.1.1.1`), local ICMP echo on
+  `10.0.2.2`/`10.0.2.3` (plus unprivileged `SOCK_DGRAM` `IPPROTO_ICMP` with
+  graceful fallback), and non-blocking UDP/TCP NAT flows.
+- `ipx_client`: Wire-compatible DOSBox `IPXNET` UDP client translating Ethernet
+  II (`0x8137`), raw Novell 802.3, and 802.2 LLC IPX frames with automatic MAC ↔
+  assigned node rewriting.
+- `ipx_server`: Wire-compatible DOSBox `IPXNET` UDP hub serving up to 16 remote
+  peers plus the local guest simultaneously.
+- `udp_l2`: Raw Ethernet frames tunneled directly over UDP between two peers.
