@@ -421,13 +421,17 @@ func (s *Service) shelfNameFree(ctx context.Context, coreID, title string) error
 	return nil
 }
 
+func shelfSlots(mediaID string) []catalog.SlotMedia {
+	return []catalog.SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: mediaID}}
+}
+
 // Caller holds lifecycle admission.
-func (s *Service) addShelfDiskLocked(ctx context.Context, title, packageID, mediaID string) (catalog.CoreEntry, error) {
+func (s *Service) addShelfDiskLocked(ctx context.Context, title, packageID string, inputs coreEntryInputs) (catalog.CoreEntry, error) {
 	marks, ok := s.catalog.(shelfDiskCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, []catalog.SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: mediaID}}, "", false, nil)
+	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, inputs, false, nil)
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
@@ -495,18 +499,14 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	if err := s.shelfNameFree(ctx, family.coreID, req.Title); err != nil {
 		return ShelfDisk{}, err
 	}
-	media, _, err := s.ImportCoreMedia(ctx, int64(len(image)), bytes.NewReader(image))
-	if err != nil {
-		return ShelfDisk{}, err
-	}
-	entry, err := s.addShelfDiskLocked(ctx, req.Title, req.PackageID, media.MediaID)
+	entry, err := s.addShelfDiskLocked(ctx, req.Title, req.PackageID, coreEntryInputs{newDisk: image})
 	if err != nil {
 		return ShelfDisk{}, err
 	}
 	slot, _ := entry.Slot(family.unit)
 	return ShelfDisk{
 		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: slot.MediaID,
-		Size: media.Size, Made: true, Kept: ShelfKeptNone,
+		Size: int64(len(image)), Made: true, Kept: ShelfKeptNone,
 	}, nil
 }
 

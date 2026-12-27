@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -246,11 +247,19 @@ func (s *Service) writeCoreEntry(parent context.Context, gameID, title, expected
 		return catalog.CoreEntry{}, err
 	}
 	defer release()
-	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, media, cartridgeMediaID, firmwareRequired, kit)
+	inputs := coreEntryInputs{slots: media, cartridgeID: cartridgeMediaID}
+	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, inputs, firmwareRequired, kit)
+}
+
+type coreEntryInputs struct {
+	slots       []catalog.SlotMedia
+	cartridgeID string
+	newDisk     []byte // fresh shelf image, imported only after the kit accepts the package
 }
 
 // Caller holds lifecycle admission.
-func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, media []catalog.SlotMedia, cartridgeMediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, inputs coreEntryInputs, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+	media, cartridgeMediaID := inputs.slots, inputs.cartridgeID
 	store, ok := s.catalog.(coreEntryCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -340,6 +349,16 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 				return catalog.CoreEntry{}, mapCoreEntryError(err)
 			}
 			if err := s.cleanupRetainedEntry(ctx, newID); err != nil {
+				return catalog.CoreEntry{}, err
+			}
+		}
+		if image := inputs.newDisk; image != nil {
+			stored, _, err := s.ImportCoreMedia(ctx, int64(len(image)), bytes.NewReader(image))
+			if err != nil {
+				return catalog.CoreEntry{}, err
+			}
+			media = shelfSlots(stored.MediaID)
+			if err := s.validateCoreEntrySlots(ctx, check.Descriptor, media); err != nil {
 				return catalog.CoreEntry{}, err
 			}
 		}

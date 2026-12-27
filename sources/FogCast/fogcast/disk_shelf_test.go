@@ -919,6 +919,16 @@ func TestShelfFollowsTheDeclaredFloppy(t *testing.T) {
 	}
 }
 
+type shelfImportCounter struct {
+	*catalog.Store
+	imports int
+}
+
+func (c *shelfImportCounter) ImportCoreMediaStream(ctx context.Context, size int64, body io.Reader) (catalog.CoreMedia, bool, error) {
+	c.imports++
+	return c.Store.ImportCoreMediaStream(ctx, size, body)
+}
+
 func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
 	ctx := context.Background()
 	f := newShelf(t)
@@ -960,6 +970,27 @@ func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
 	refuse()
 	load(protocol.FieldNotes64, template)
 	source := fmt.Sprintf("%x", sha256.Sum256(template))
+
+	// Each attempt has a fresh volume ID. Refusing the request after
+	// importing the image would strand a new D64 on each failed retry.
+	counter := &shelfImportCounter{Store: f.store}
+	f.s.catalog = counter
+	f.kit.healthErr = errors.New("kit offline")
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeMiSTerUnavailable {
+		t.Fatalf("offline kit: %v", err)
+	}
+	f.kit.healthErr = nil
+	f.kit.inspection = protocol.CoreInspection{
+		PackageID: inspection.PackageID, Descriptor: inspection.Descriptor,
+		CompatibilityError: &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "identity"},
+	}
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeUnsupportedOperation {
+		t.Fatalf("incompatible kit: %v", err)
+	}
+	f.kit.inspection = protocol.CoreInspection{}
+	if counter.imports != 0 {
+		t.Fatalf("rejected notebook creation left %d imports", counter.imports)
+	}
 	first, err := makeDisk()
 	if err != nil {
 		t.Fatal(err)
@@ -967,6 +998,10 @@ func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
 	if _, err := makeDisk(); apiCode(err) != protocol.CodeBadRequest {
 		t.Fatalf("duplicate title accepted: %v", err)
 	}
+	if counter.imports != 1 {
+		t.Fatalf("expected just one notebook import after reconnect, got %d", counter.imports)
+	}
+	f.s.catalog = f.store
 	req.Title = "Plants"
 	second, err := makeDisk()
 	if err != nil {
