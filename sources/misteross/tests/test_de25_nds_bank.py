@@ -218,17 +218,25 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.subTest(node=node), self.assertRaisesRegex(BuildError, 'missing'):
                 bank.review_reports(self.reports)
 
-    def test_retimed_write_data_flag_needs_the_clocked_reset_load(self):
+    def test_retimed_write_flags_need_the_clocked_reset_load(self):
         files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
-        flag = 'loader|w_pending'
         originals = {p: p.read_text() for p in files}
-        for path, text in originals.items():
-            path.write_text(text.replace(flag, flag + '~SCLR_dff'))
-        bank.review_reports(self.reports)
-        for suffix in ('~.comb', '~ENA_dff', '~SCLR_dff~DUPLICATE'):
+
+        def write(address, data):
             for path, text in originals.items():
-                path.write_text(text.replace(flag, flag + suffix))
-            with self.subTest(suffix=suffix), self.assertRaisesRegex(BuildError, 'synchronous reset consumer'):
+                text = text.replace('loader|aw_pending', 'loader|aw_pending' + address)
+                path.write_text(text.replace('loader|w_pending', 'loader|w_pending' + data))
+
+        clear = '~SCLR_dff'
+        copies = '~DUPLICATESCLR_dff'
+        for address, data in (('', clear), (copies, clear), ('', copies)):
+            write(address, data)
+            bank.review_reports(self.reports)
+        invalid = ('~.comb', '~ENA_dff', '~SCLR_dff~DUPLICATE', '~DUPLICATE',
+                   '~DUPLICATE.comb', '~DUPLICATEENA_dff', copies + '~DUPLICATE')
+        for address, data in [(clear, '')] + [(s, clear) for s in invalid] + [(copies, s) for s in invalid]:
+            write(address, data)
+            with self.subTest(address=address, data=data), self.assertRaisesRegex(BuildError, 'synchronous reset consumer'):
                 bank.review_reports(self.reports)
 
     def test_port_size_bit_has_both_halves_or_one_complete_load(self):

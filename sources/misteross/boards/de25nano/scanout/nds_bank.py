@@ -283,12 +283,15 @@ def review_reports(directory):
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
     loader = SESSION + 'loader|'
     required = {SESSION + f'clocks[{i}]' for i in range(64)}
-    required.update(loader + n for n in ('abandoned', 'bad_read', 'aw_pending', 'guest|backing|discard'))
-    # In the retimed loader, w_pending~SCLR_dff.Q drives the synchronous
-    # clear on w_pending~.comb. The reset path ends at the former's D.
-    data_flag = loader + 'w_pending'
-    require(required <= synchronous and (data_flag in synchronous or data_flag + '~SCLR_dff' in synchronous),
-            'missing synchronous reset consumer')
+    required.update(loader + n for n in ('abandoned', 'bad_read', 'guest|backing|discard'))
+    require(required <= synchronous, 'missing synchronous reset consumer')
+    # The reset path may end at the D pin of a retimed clear register.
+    # Its Q drives SCLR on the corresponding bypassed flag, including
+    # both copies when the fitter duplicates the address or data flag.
+    for flag, names in (('aw_pending', ('', '~DUPLICATESCLR_dff')),
+                        ('w_pending', ('', '~SCLR_dff', '~DUPLICATESCLR_dff'))):
+        require(any(loader + flag + suffix in synchronous for suffix in names),
+                'missing synchronous reset consumer ' + flag)
     for i in range(30):
         bit = loader + f'rom_bytes[{i}]'
         # Fitted bit 26 uses two unduplicated control registers. Their
