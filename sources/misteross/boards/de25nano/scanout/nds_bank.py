@@ -34,8 +34,8 @@ READER = 'fpga_ddr|bank|calibration|'
 LEVEL = READER + 'calibrated'
 META = 'fpga_ddr|calibrated_sync[0]'
 SECOND = 'fpga_ddr|calibrated_sync[1]'
-READY = 'fpga_ddr|memory_ready'
-PORT_ASYNC = {META, SECOND, READY}
+READY = 'fpga_ddr|ready_q'
+PORT_PIPELINE = {META, SECOND, READY}
 SESSION = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|session|'
 BANK = 'fpga_ddr|bank|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0'
 ARCH = BANK + '|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
@@ -49,7 +49,7 @@ REPORTS = {'topology.tsv', 'paths.tsv', *(f'calibration-{i}.rpt' for i in range(
 # Compiled paths, including the derived board wrapper that checks AXI-Lite
 # RRESP and connects the port reset to EMIF independently of guest reset.
 PINNED = {
-    'fes_fpga_ddr/nds_emif.sv': 'b8f41397f1b1326f4a5fe28032e51955d7e62b87d6b1ba21d94a94ebce22037f',
+    'fes_fpga_ddr/nds_emif.sv': '0d2c8f8247717b0905730f8e57a86cfc7579883797e9ebf7c8d3b6ea60a1de95',
     'fes_fpga_ddr/nds_emif_board.v': '1265b5968a4ba7245082bd009f6d451911dc33051a489f8c2aae13d528815198',
     'fes_fpga_ddr/fes_mister_lpddr_calibration.v': 'f9cd325706d911a88dab832a6fafd03b4f070a283452a84e8357a60ec0531800',
     'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
@@ -123,6 +123,16 @@ def rows(directory, name, width):
             yield fields
 
 
+# Backpressure reaches the loader's Avalon bridge and its response
+# accounting. The audio source registers also see the hold. These are
+# synchronous endpoints on the peripheral clock, before the I2S CDC.
+PORT_CLIENT = re.compile(
+    r'(?:fes_audio_inst\|(?:mute|audio\|held_sample)|soc_inst\|subsys_periph\|(?:'
+    r'pb_cpu_0\|altera_avalon_mm_bridge_inst\|(?:use_reg|(?:cmd|wr_reg)_(?:address|byteenable|read|write|writedata|waitrequest))|'
+    r'mm_interconnect_1\|(?:pb_cpu_0_m0_limiter\|(?:has_pending_responses|pending_response_count)|'
+    r'fes_scanout_loader_agent_rsp_fifo\|mem_used)))(?:\[\d+\])?(?:~[A-Za-z0-9_.]+)?')
+
+
 def topology(directory):
     edges = {}
     for role, node, other in rows(directory, 'topology.tsv', 3):
@@ -146,11 +156,13 @@ def topology(directory):
         loads[last] = take('out', last)
     for source, (target, _) in links.items():
         require(take('out', source) == {target}, 'unexpected first consumer of ' + source)
-    for node in PORT_ASYNC:
-        require(take('clear', node) == {PORT + '[1]'}, 'wrong port release at ' + node)
-    require(take('out', LEVEL) - {LEVEL} == {META} and take('in', META) == {LEVEL} and
-            take('in', SECOND) == {META}, 'unexpected calibration crossing')
-    fanin = take('in', READY)
+    # Pipeline clears have their own timed release paths.
+    def inputs(node):
+        return take('in', node) - {PORT + '[1]'}
+
+    require(take('out', LEVEL) - {LEVEL} == {META} and inputs(META) == {LEVEL} and
+            inputs(SECOND) == {META}, 'unexpected calibration crossing')
+    fanin = inputs(READY)
     controller = fanin - {SECOND}
     require(SECOND in fanin and controller and all(n.startswith(ARCH) for n in controller),
             'missing or non-EMIF controller ready')
@@ -161,8 +173,9 @@ def topology(directory):
     require(REMOTE <= hdmi and VIDEO + 'monitor_ready_source' in hdmi and
             any(n.startswith(VIDEO + 'hdmi_config|') for n in hdmi) and
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
-    require(PORT_ASYNC <= port and
-            all(n in PORT_ASYNC or n == 'fes_audio_inst|mute' or n.startswith((SESSION, ARCH)) for n in port),
+    require(PORT_PIPELINE <= port and any(n.startswith(SESSION) for n in port) and
+            any(n.startswith(ARCH) for n in port) and
+            all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
     return links, loads, controller
 
@@ -214,7 +227,7 @@ def review_reports(directory):
             require(launch == clock and (latch == clock or (slow and latch == 'adv7513_config')),
                     'wrong reset clock at ' + target)
             asynchronous = kind in ('recovery', 'removal')
-            if source == CAL + '[1]' or target in PORT_ASYNC or target == VIDEO + 'monitor_ready_source':
+            if source == CAL + '[1]' or target == VIDEO + 'monitor_ready_source':
                 require(asynchronous, 'expected asynchronous clear at ' + target)
             elif source == PORT + '[1]' and not target.startswith(ARCH):
                 require(not asynchronous, 'asynchronous port reset in guest logic')
@@ -238,13 +251,6 @@ def review_reports(directory):
     require({g[0] for g in coverage} == needed and
             all(seen == {(m, k) for m in video_outputs.MODELS for k in g[3]} for g, seen in coverage.items()),
             'missing fitted endpoint, check or corner')
-    # One register can have both SCLR and ENA pins. Require the exact DRC
-    # row separately and enough timed receivers even if those pins overlap.
-    sync = {target for (_, source, target), _, _, checks in coverage
-            if source == PORT + '[1]' and 'setup' in checks}
-    require(len(sync) >= max(map(int, RESET_ROW[5:7])) and
-            all(pin.rsplit('|', 1)[0] in sync for pin in RESET_ROW[2:4]),
-            'reported reset loads missing from fitted topology')
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
             'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
@@ -255,27 +261,21 @@ def review_reports(directory):
 # a second driver or different fanout counts as this fit.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
-# The 100 MHz fit of fes-nds 56c76c7 has 120 synchronous clears. The
-# earlier failed fit reported 132 with the same representative pins.
-RESET_ROW = [PORT + '[1]', READY + '|CLRN', SESSION + 'loader|rom_bytes[29]|SCLR',
-             SESSION + 'loader|w_pending|ENA', '3', '120', '6', '']
-
-
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
-    'LNT-30010': ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
-                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
-                  'Number of Clock Enable Signals', 'Waived'],
 }
 
 
 def review(directory, reports):
     coverage = review_reports(reports)
     drc = (Path(directory) / PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    # A mixed synchronous/asynchronous reset load is no longer expected.
+    # Reject even a previous fit's exact LNT-30010 counts.
+    require(not re.search(r'^; LNT-30010 - [^;]+;\s*Low\s*;\s*[1-9]', drc, re.M),
+            'unexpected mixed reset loads')
     findings = []
-    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW),
-                                ('LNT-30010', 'Low', RESET_ROW)]:
+    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
         header, detail = machine_findings.table(drc, rule)
         require(summary == [(str(len(detail)), '0')] and detail.count(row) == 1 and
