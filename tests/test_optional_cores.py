@@ -1,4 +1,5 @@
 """Optional cores stay out of an image without a stale package."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import stat
@@ -12,7 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build
 import bundle
 import optional_cores
+import recipes
 from recipes import recipe_for
+
+# An optional core with factory video parts, so no test here depends on which
+# real core happens to be optional.
+EXAMPLE = replace(recipe_for("fes.coleco"), core_id="fes.example", optional=True)
+
+
+def setUpModule():
+    patcher = patch.object(recipes, "FORMAT2_RECIPES", {**recipes.FORMAT2_RECIPES, "fes.example": EXAMPLE})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 FIGURE = {
@@ -52,17 +64,17 @@ class OptionalCoreTests(unittest.TestCase):
         self.assertFalse(optional_cores.skip_all_optional({"FES_SKIP_OPTIONAL_CORES": "yes"}))
 
     def test_skip_list_rejects_required_unknown_and_strict_release(self):
-        selected = (recipe_for("fes.pong"), recipe_for("fes.atari-st"))
+        selected = (recipe_for("fes.pong"), recipe_for("fes.example"))
         with self.assertRaisesRegex(ValueError, "required"):
             optional_cores.parse_skip_list({"FES_SKIP_CORES": "fes.pong"}, selected)
         with self.assertRaisesRegex(ValueError, "unknown"):
             optional_cores.parse_skip_list({"FES_SKIP_CORES": "fes.missing"}, selected)
         with self.assertRaisesRegex(ValueError, "unselected"):
             optional_cores.parse_skip_list(
-                {"FES_SKIP_CORES": "fes.atari-st"}, (recipe_for("fes.pong"),))
+                {"FES_SKIP_CORES": "fes.example"}, (recipe_for("fes.pong"),))
         for env in (
             {"FES_REQUIRE_ALL_CORES": "1", "FES_SKIP_OPTIONAL_CORES": "1"},
-            {"FES_REQUIRE_ALL_CORES": "1", "FES_SKIP_CORES": "fes.atari-st"},
+            {"FES_REQUIRE_ALL_CORES": "1", "FES_SKIP_CORES": "fes.example"},
         ):
             with self.assertRaisesRegex(ValueError, "conflicts"):
                 optional_cores.parse_skip_list(env, selected)
@@ -77,23 +89,23 @@ class OptionalCoreTests(unittest.TestCase):
         env = {"FES_SKIP_OPTIONAL_CORES": "1"}
         with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
             packages, unavailable = build.resolve_packages_for_action(
-                REVISIONS, Path("/out"), env, "build", ("fes.pong", "fes.atari-st"))
+                REVISIONS, Path("/out"), env, "build", ("fes.pong", "fes.example"))
         self.assertEqual(resolved, ["fes.pong"])
         self.assertEqual(packages[0]["inputs"]["selection"]["core_id"], "fes.pong")
-        self.assertEqual(unavailable[0]["core_id"], "fes.atari-st")
+        self.assertEqual(unavailable[0]["core_id"], "fes.example")
         self.assertEqual(unavailable[0]["reason"], "skipped")
         self.assertEqual(unavailable[0]["seeds"], [])
 
     def test_named_skip_and_required_failure_stay_strict(self):
         def fake_resolve(revisions, output, env, action, recipe):
-            if recipe.core_id == "fes.atari-st":
+            if recipe.core_id == "fes.example":
                 raise AssertionError("skipped core was resolved")
             return _package(recipe.core_id)
 
         with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
             _, unavailable = build.resolve_packages_for_action(
-                REVISIONS, Path("/out"), {"FES_SKIP_CORES": "fes.atari-st"}, "image",
-                ("fes.pong", "fes.atari-st"))
+                REVISIONS, Path("/out"), {"FES_SKIP_CORES": "fes.example"}, "image",
+                ("fes.pong", "fes.example"))
         self.assertEqual(unavailable[0]["reason"], "skipped")
 
         def fail_required(revisions, output, env, action, recipe):
@@ -109,10 +121,10 @@ class OptionalCoreTests(unittest.TestCase):
 
         def fake_resolve(revisions, output, env, action, recipe):
             calls.append(recipe.core_id)
-            if recipe.core_id == "fes.atari-st":
-                failure = optional_cores.OptionalBuildFailure("selected fes.atari-st recipe failed")
+            if recipe.core_id == "fes.example":
+                failure = optional_cores.OptionalBuildFailure("selected fes.example recipe failed")
                 failure.unavailable = {
-                    "core_id": "fes.atari-st",
+                    "core_id": "fes.example",
                     "reason": "timing-not-met",
                     "seeds": [4, 5],
                     "figures": [dict(FIGURE)],
@@ -124,31 +136,31 @@ class OptionalCoreTests(unittest.TestCase):
         with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve), \
              patch.object(bundle.artifact_cache, "publish") as publish:
             packages, unavailable = build.resolve_packages_for_action(
-                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.atari-st"))
-        self.assertEqual(calls, ["fes.pong", "fes.atari-st"])
+                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.example"))
+        self.assertEqual(calls, ["fes.pong", "fes.example"])
         publish.assert_not_called()
         self.assertEqual([package["inputs"]["selection"]["core_id"] for package in packages],
                          ["fes.pong"])
         row = unavailable[0]
         self.assertEqual(row["reason"], "timing-not-met")
-        self.assertEqual(row["name"], "Atari ST")
+        self.assertEqual(row["name"], "fes.example")
         self.assertEqual(row["seeds"], [4, 5])
         self.assertEqual(row["figures"][0]["clocks"]["clk_sys"]["achieved_mhz"], 40.0)
         self.assertNotIn("log", row)
 
     def test_missing_report_and_strict_release_are_build_failures(self):
         def fail(revisions, output, env, action, recipe):
-            if recipe.core_id == "fes.atari-st":
-                raise optional_cores.OptionalBuildFailure("selected fes.atari-st recipe failed")
+            if recipe.core_id == "fes.example":
+                raise optional_cores.OptionalBuildFailure("selected fes.example recipe failed")
             return _package(recipe.core_id)
 
         with patch.object(build, "resolve_package_for_action", side_effect=fail):
             _, unavailable = build.resolve_packages_for_action(
-                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.atari-st"))
-            with self.assertRaisesRegex(ValueError, "fes.atari-st"):
+                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.example"))
+            with self.assertRaisesRegex(ValueError, "fes.example"):
                 build.resolve_packages_for_action(
                     REVISIONS, Path("/out"), {"FES_REQUIRE_ALL_CORES": "1"}, "build",
-                    ("fes.pong", "fes.atari-st"))
+                    ("fes.pong", "fes.example"))
         self.assertEqual(unavailable[0]["reason"], "build-failed")
         self.assertEqual(unavailable[0]["figures"], [])
 
@@ -161,8 +173,8 @@ class OptionalCoreTests(unittest.TestCase):
 
         def fail(*args, **kwargs):
             calls["build"] += 1
-            error = ValueError("selected fes.atari-st recipe failed")
-            error.unavailable = {"reason": "timing-not-met", "core_id": "fes.atari-st",
+            error = ValueError("selected fes.example recipe failed")
+            error.unavailable = {"reason": "timing-not-met", "core_id": "fes.example",
                                  "seeds": [4], "figures": [dict(FIGURE)]}
             raise error
 
@@ -177,7 +189,7 @@ class OptionalCoreTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 bundle.resolve_core_package(
                     temporary, "b" * 40, Path(temporary) / "selection.toml",
-                    recipe=recipe_for("fes.atari-st"))
+                    recipe=recipe_for("fes.example"))
             self.assertEqual(calls["build"], 1)
             self.assertEqual(calls["candidates"], 2)
             publish.assert_not_called()
@@ -191,7 +203,7 @@ class OptionalCoreTests(unittest.TestCase):
             report = root / "build" / optional_cores.PRODUCER_REPORT_NAME
             report.parent.mkdir(parents=True)
             report.write_text(json.dumps({
-                "version": 1, "core_id": "fes.atari-st", "reason": "timing-not-met",
+                "version": 1, "core_id": "fes.example", "reason": "timing-not-met",
                 "seeds": [4], "figures": [FIGURE], "log": "/tmp/placer.log",
             }))
             raise subprocess.CalledProcessError(1, args)
@@ -200,7 +212,7 @@ class OptionalCoreTests(unittest.TestCase):
              patch.object(subprocess, "run", side_effect=fake_run):
             source = Path(temporary)
             with self.assertRaises(ValueError) as caught:
-                bundle._build_package(source, recipe=recipe_for("fes.atari-st"))
+                bundle._build_package(source, recipe=recipe_for("fes.example"))
             self.assertFalse((source / "build" / optional_cores.PRODUCER_REPORT_NAME).exists())
         self.assertEqual(caught.exception.unavailable["seeds"], [4])
         self.assertNotIn("log", caught.exception.unavailable)
@@ -209,14 +221,14 @@ class OptionalCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             row = optional_cores.unavailable_record(
-                "fes.atari-st", "timing-not-met", seeds=(4,), figures=(FIGURE,))
+                "fes.example", "timing-not-met", seeds=(4,), figures=(FIGURE,))
             path = optional_cores.publish_manifest(output, (row,))
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
             optional_cores.verify_manifest(output, (row,))
             encoded = json.loads(path.read_text())
             self.assertEqual(encoded["version"], 1)
             self.assertEqual(encoded["cores"][0]["reason"], "timing-not-met")
-            skipped = optional_cores.unavailable_record("fes.atari-st", "skipped")
+            skipped = optional_cores.unavailable_record("fes.example", "skipped")
             package = _package("fes.pong")
             first, info = build.image_fingerprint("base", {"sources": {}}, (package,), (row,))
             second, _ = build.image_fingerprint("base", {"sources": {}}, (package,), (skipped,))
@@ -236,17 +248,17 @@ class OptionalCoreTests(unittest.TestCase):
 
             with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
                 _, unavailable = build.resolve_packages_for_action(
-                    REVISIONS, output, {}, "verify", ("fes.pong", "fes.atari-st"))
+                    REVISIONS, output, {}, "verify", ("fes.pong", "fes.example"))
                 with self.assertRaisesRegex(ValueError, "FES_REQUIRE_ALL_CORES=1"):
                     build.resolve_packages_for_action(
                         REVISIONS, output, {"FES_REQUIRE_ALL_CORES": "1"}, "verify",
-                        ("fes.pong", "fes.atari-st"))
+                        ("fes.pong", "fes.example"))
             self.assertEqual(resolved, [("verify", "fes.pong"), ("verify", "fes.pong")])
-            self.assertNotIn(("verify", "fes.atari-st"), resolved)
+            self.assertNotIn(("verify", "fes.example"), resolved)
             self.assertEqual(unavailable[0]["reason"], "timing-not-met")
             lines = optional_cores.warning_lines(unavailable)
             self.assertTrue(lines[0].startswith("WARNING:"))
-            self.assertIn("fes.atari-st", "\n".join(lines))
+            self.assertIn("fes.example", "\n".join(lines))
             self.assertIn("timing-not-met", "\n".join(lines))
             self.assertIn("FES_REQUIRE_ALL_CORES=1", "\n".join(lines))
             self.assertIn("FES_SKIP_OPTIONAL_CORES=1", "\n".join(lines))
@@ -256,13 +268,13 @@ class OptionalCoreTests(unittest.TestCase):
             return _package(recipe.core_id)
 
         def fail(*args, **kwargs):
-            raise subprocess.CalledProcessError(1, ["scripts/build_atari_st_video_part.py"])
+            raise subprocess.CalledProcessError(1, ["scripts/build_example_video_part.py"])
 
         with patch.object(build, "source_checkout", return_value=Path("/work/misteross")), \
              patch.object(build.core_bundle, "resolve_core_package", side_effect=fake_core), \
              patch("factory_video_parts.resolve_video_parts", side_effect=fail):
             packages, unavailable = build.resolve_packages_for_action(
-                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.atari-st"))
+                REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.example"))
             with self.assertRaisesRegex(ValueError, "status 1"):
                 build.resolve_packages_for_action(
                     REVISIONS, Path("/out"), {}, "build", ("fes.coleco",))
@@ -278,23 +290,23 @@ class OptionalCoreTests(unittest.TestCase):
         with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
             packages, unavailable = build.resolve_packages_for_action(
                 REVISIONS, Path("/out"), {"FES_SKIP_CORES": "fes.unknown"}, "verify",
-                ("fes.pong", "fes.atari-st"))
+                ("fes.pong", "fes.example"))
         self.assertEqual(unavailable, ())
         self.assertEqual([package["inputs"]["selection"]["core_id"] for package in packages],
-                         ["fes.pong", "fes.atari-st"])
+                         ["fes.pong", "fes.example"])
 
     def test_cache_validation_failure_is_not_an_omission(self):
         def fake_resolve(revisions, output, env, action, recipe):
-            if recipe.core_id == "fes.atari-st":
+            if recipe.core_id == "fes.example":
                 raise ValueError("video artifact is not sealed with the required mode: /cache/direct")
             return _package(recipe.core_id)
 
         with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
             with self.assertRaisesRegex(ValueError, "not sealed"):
                 build.resolve_packages_for_action(
-                    REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.atari-st"))
+                    REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.example"))
 
-    def test_atari_st_clock_names_round_trip(self):
+    def test_indexed_clock_names_round_trip(self):
         figure = {
             "seed": 4,
             "weight": 10,
@@ -310,7 +322,7 @@ class OptionalCoreTests(unittest.TestCase):
             path = Path(temporary) / optional_cores.PRODUCER_REPORT_NAME
             path.write_text(json.dumps({
                 "version": 1,
-                "core_id": "fes.atari-st",
+                "core_id": "fes.example",
                 "reason": "timing-not-met",
                 "seeds": [4],
                 "figures": [figure],
@@ -322,7 +334,7 @@ class OptionalCoreTests(unittest.TestCase):
         self.assertEqual(clocks["system_clock.clocks[1]"]["constraint_mhz"], 12.288)
         self.assertEqual(clocks["pixel_clk"]["achieved_mhz"], 80)
         row = optional_cores.unavailable_record(
-            "fes.atari-st", "timing-not-met", seeds=(4,), figures=(figure,))
+            "fes.example", "timing-not-met", seeds=(4,), figures=(figure,))
         stored = json.loads(optional_cores.encode_document((row,)))
         self.assertIn("system_clock.clocks[0]", stored["cores"][0]["figures"][0]["clocks"])
         for name in ("clocks[0];rm", "foo[bar]", "system_clock.clocks[0][1]",
@@ -331,7 +343,7 @@ class OptionalCoreTests(unittest.TestCase):
             broken["clocks"] = {name: figure["clocks"]["pixel_clk"]}
             with self.assertRaises(ValueError):
                 optional_cores.canonical_cores([{
-                    "core_id": "fes.atari-st",
+                    "core_id": "fes.example",
                     "reason": "timing-not-met",
                     "seeds": [4],
                     "figures": [broken],
@@ -341,7 +353,7 @@ class OptionalCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             row = optional_cores.unavailable_record(
-                "fes.atari-st", "timing-not-met", seeds=(4,), figures=(FIGURE,))
+                "fes.example", "timing-not-met", seeds=(4,), figures=(FIGURE,))
             path = optional_cores.publish_manifest(output, (row,))
             original = path.read_bytes()
             _, info = build.image_fingerprint(
@@ -356,10 +368,10 @@ class OptionalCoreTests(unittest.TestCase):
             with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
                 _, unavailable = build.resolve_packages_for_action(
                     REVISIONS, output, {"FES_SKIP_OPTIONAL_CORES": "1"}, "verify",
-                    ("fes.pong", "fes.atari-st"))
+                    ("fes.pong", "fes.example"))
                 _, named_skip = build.resolve_packages_for_action(
-                    REVISIONS, output, {"FES_SKIP_CORES": "fes.atari-st"}, "verify",
-                    ("fes.pong", "fes.atari-st"))
+                    REVISIONS, output, {"FES_SKIP_CORES": "fes.example"}, "verify",
+                    ("fes.pong", "fes.example"))
             self.assertEqual(resolved, ["fes.pong", "fes.pong"])
             self.assertEqual(unavailable[0]["reason"], "timing-not-met")
             self.assertEqual(unavailable[0]["seeds"], [4])
@@ -375,13 +387,13 @@ class OptionalCoreTests(unittest.TestCase):
             resolved.clear()
             with patch.object(build, "resolve_package_for_action", side_effect=fake_resolve):
                 packages, omitted = build.resolve_packages_for_action(
-                    REVISIONS, included, {"FES_SKIP_CORES": "fes.atari-st"}, "verify",
-                    ("fes.pong", "fes.atari-st"))
-            self.assertEqual(resolved, ["fes.pong", "fes.atari-st"])
+                    REVISIONS, included, {"FES_SKIP_CORES": "fes.example"}, "verify",
+                    ("fes.pong", "fes.example"))
+            self.assertEqual(resolved, ["fes.pong", "fes.example"])
             self.assertEqual(omitted, ())
             self.assertEqual(
                 [package["inputs"]["selection"]["core_id"] for package in packages],
-                ["fes.pong", "fes.atari-st"])
+                ["fes.pong", "fes.example"])
             self.assertIsNone(build.unavailable_manifest_for_action(output, "image", ()))
             self.assertFalse(path.exists())
 

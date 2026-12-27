@@ -110,8 +110,8 @@ help:
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
-		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
-		"  sim-fes-de25-combined-full  Run the DE25 combined ZX81 client proof with the native and AArch64 clients" \
+		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
+		"  sim-fes-de25-combined-full  Run the DE25 client proof on the reference computer with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -344,14 +344,14 @@ sim-fes-de25-x87:
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
 
 # The DE25 combined client proof: the runtime's DE25 computer and PR control
-# code against the ZX81 RTL. Pull requests that change its inputs run the native
+# code against the reference computer's RTL. Pull requests that change its inputs run the native
 # client; the nightly's full target adds the AArch64 client under QEMU (Ubuntu:
 # g++-aarch64-linux-gnu qemu-user-static).
 .PHONY: sim-fes-de25-combined sim-fes-de25-combined-full
 sim-fes-de25-combined sim-fes-de25-combined-full:
 	$(require_local_sim)
 	rm -rf build/sim/$@
-	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --allow-working-copy \
+	$(PYTHON) boards/de25nano/reference-computer/proof.py --jobs 4 \
 		$(if $(filter %-full,$@),,--native-only) --verilator "$(VERILATOR)" --output build/sim/$@
 
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
