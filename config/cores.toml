@@ -193,6 +193,6 @@ release_scope = "v2"
 core_id = "mister.fes-pce"
 origin = "mister-port"
 repo = "https://github.com/fes-system/fes-pce"
-commit = "7f6daa081f64ba84b149198273f56bae371322af"
+commit = "95db428e9fab58629a49c52444cb90be51f33424"
 boards = ["de25-nano"]
 release_scope = "held-back"
