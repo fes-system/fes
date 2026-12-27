@@ -1,7 +1,7 @@
 # DE25-Nano native boot, flash packaging and recovery
 
 Host-side build, packaging, recovery, JTAG-gate, and serial-observer tooling
-for the opt-in Linux-free DE25-Nano stack (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`).
+for the Linux-free DE25-Nano FesOS stack.
 
 - For system architecture and runtime delegation, see
   [../ARCHITECTURE.md](../ARCHITECTURE.md).
@@ -86,7 +86,7 @@ with `boot_flash_image.py` to emit matching native and factory-rollback JICs
 from an independently verified 16 MiB factory backup:
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/nano/boot_flash_image.py \
+python3 platform/embedded/nano/boot_flash_image.py \
   --composition "$matched_composition" --launcher-image "$launcher_image_directory" \
   --factory-backup "$factory_main_array" --factory-sha256 "$factory_sha256" \
   --quartus-pfg "$quartus_pfg" --quartus-lock "$shared_quartus_lock" \

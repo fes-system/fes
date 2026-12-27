@@ -52,12 +52,17 @@ func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
 		t.Fatal(inst.Err())
 	}
 
-	// Cycle tabs via page_right -> Rooms -> Themes -> Activity.
-	inst.Input("filter_next")
+	// Up reaches the tabs: Rooms, Themes, then Activity.
+	nextTab := func() {
+		inst.Input("up")
+		inst.Input("right")
+		inst.Input("down")
+	}
+	nextTab()
 	inst.Input("select") // install room
-	inst.Input("filter_next")
+	nextTab()
 	inst.Input("select") // apply installed theme
-	inst.Input("filter_next")
+	nextTab()
 	inst.Input("select") // cancel active job
 
 	stepUntil(t, inst, func(Frame) bool {
@@ -79,8 +84,9 @@ func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
 	if err := inst.Load(); err != nil {
 		t.Fatal(err)
 	}
-	inst.Input("filter_next")
-	inst.Input("filter_next")
+	for _, cmd := range []string{"up", "up", "right", "right", "down"} {
+		inst.Input(cmd)
+	}
 	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Paper Light") })
 	inst.Input("select")
 	stepUntil(t, inst, func(Frame) bool {
@@ -146,6 +152,11 @@ func TestCatalogRoomKeepsAFailureOverALaterSuccess(t *testing.T) {
 		t.Helper()
 		stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), want) })
 	}
+	press := func(cmds ...string) {
+		for _, cmd := range cmds {
+			inst.Input(cmd)
+		}
+	}
 	shows("NES")
 	nes := CatalogJobItem{ID: "job-1", Kind: "core", TargetID: "mister.nes", Label: "NES", Phase: "downloading"}
 	shelf := CatalogJobItem{ID: "job-2", Kind: "room", TargetID: "example.console", Label: "Shelf", Phase: "downloading"}
@@ -153,16 +164,14 @@ func TestCatalogRoomKeepsAFailureOverALaterSuccess(t *testing.T) {
 	inst.Input("select")
 	shows("NES: downloading")
 	set(nes, shelf)
-	inst.Input("filter_next")
-	inst.Input("select")
+	press("up", "up", "right", "down", "select") // past the filters to the tabs, then Rooms
 	shows("Shelf: downloading")
 	nes.Phase, nes.Error = "failed", "no space left"
 	set(nes, shelf)
 	shows("NES didn't install: no space left")
 	shelf.Phase = "ready"
 	set(nes, shelf)
-	inst.Input("filter_next") // Themes, then Activity, which lists the job as ready
-	inst.Input("filter_next")
+	press("up", "right", "right", "down") // Activity lists the job as ready
 	shows("ready")
 	shows("NES didn't install: no space left")
 }

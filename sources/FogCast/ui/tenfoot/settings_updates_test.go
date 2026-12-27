@@ -73,7 +73,7 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 
 	app.HandleCommand(CmdRight, now)
 	prefs, err = loadTenfootPrefs(prefsPath)
-	if err != nil || prefs.UpdateChannel != "experimental" {
+	if err != nil || prefs.UpdateChannel != "nightly" {
 		t.Fatalf("persisted update_channel = %q, err=%v", prefs.UpdateChannel, err)
 	}
 
@@ -826,13 +826,13 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	if len(diskEntries) != 2 || diskEntries[0].ID != corecatalog.OfficialSourceID || diskEntries[0].BaseURL != "" || diskEntries[0].PublicKeyHex != "" || diskEntries[0].Channel != "" || diskEntries[0].Enabled {
 		t.Fatalf("built-in official entry should persist only enabled state, got %+v", diskEntries)
 	}
-	// Cycle Update channel to experimental and verify catalog-sources.json preserves it across reload.
+	// Cycle Update channel to nightly and verify catalog-sources.json preserves it across reload.
 	app.HandleCommand(CmdBack, now) // Updates
 	focusSettingsRow(t, app, "update-channel", now)
 	app.HandleCommand(CmdRight, now)
 	reloadedCh, err := loadCatalogSources(sourcesPath, "stable")
-	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "experimental" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
-		t.Fatalf("expected custom source channel=experimental and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
+	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "nightly" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
+		t.Fatalf("expected custom source channel=nightly and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
 	}
 	reloadedNightly, err := loadCatalogSources(sourcesPath, "nightly")
 	if err != nil || reloadedNightly[0].Channel != "nightly" || reloadedNightly[0].Enabled {
@@ -1005,6 +1005,28 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	}
 }
 
+// Settings offers Stable and Nightly. A kit set to Experimental by hand shows
+// it and leaves it for Stable.
+func TestSettingsDoesNotOfferExperimental(t *testing.T) {
+	for from, want := range map[string]string{"stable": "nightly", "nightly": "stable", "experimental": "stable"} {
+		for _, cmd := range []Command{CmdLeft, CmdRight, CmdSelect} {
+			app := catalogApp()
+			app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+			app.SetUpdateChannel(from)
+			now := time.Now()
+			app.mu.Lock()
+			app.settingsOpen = true
+			app.openSettingsSectionLocked(settingsSectionUpdates)
+			app.focusSettingsRowLocked("update-channel")
+			app.mu.Unlock()
+			app.HandleCommand(cmd, now)
+			if got := app.UpdateChannel(); got != want {
+				t.Errorf("command %v from %s = %q, want %q", cmd, from, got, want)
+			}
+		}
+	}
+}
+
 // A check started with nothing to update ends on its result.
 func TestUpdateCheckEndsOnAResult(t *testing.T) {
 	ready := func(id string) rooms.CatalogCoreItem {
@@ -1021,6 +1043,7 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 	} {
 		svc := &fakeUpdatesCatalogSvc{}
 		app := newTestApp(nil, 1280, 720)
+		app.client.paired = true // as on a kit: no host settings fetch to fail over the result
 		app.SetCatalogService(svc)
 		now := time.Now()
 		app.HandleCommand(CmdSettings, now)

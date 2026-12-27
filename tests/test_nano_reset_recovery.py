@@ -16,7 +16,6 @@ from test_nano_upload import Model
 from upload import UploadSession
 
 
-@patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'})
 class ResetRecoveryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -124,12 +123,6 @@ class ResetRecoveryTests(unittest.TestCase):
             second=self.attempt(name);second.path=Path(name)/'new-operation.json'
             with self.assertRaises(FileExistsError):second.run()
             self.assertEqual(self.calls,[])
-
-    def test_explicit_opt_in_precedes_even_operation_reservation(self):
-        with tempfile.TemporaryDirectory() as name:
-            attempt=self.attempt(name)
-            with patch.dict(os.environ,{'FES_EXPERIMENTAL_DE25_EMBEDDED':'0'}), self.assertRaises(ValueError):attempt.run()
-            self.assertFalse(attempt.path.exists());self.assertEqual(self.calls,[])
 
 
 if __name__=='__main__':unittest.main()

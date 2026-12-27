@@ -39,6 +39,7 @@
 #include "native/core_data.hpp"
 #include "native/media_data.hpp"
 #include "native/mister_arcade.hpp"
+#include "native/mister_pce_cd.hpp"
 #include "native/input.hpp"
 #include "native/linux/fpga_manager.hpp"
 #include "native/linux/i2c.hpp"
@@ -8527,6 +8528,72 @@ static void TestCps2BoundArcadeStream(mister::Runtime& runtime, RecordingDriver&
 		runtime.status().generation, raw.size(), wrong).ok() && shell.media_calls == 1);
 }
 
+static void TestPceDiscBinding(mister::Runtime& runtime, RecordingDriver& shell, const std::string& package_id)
+{
+	using namespace mister;
+	using namespace mister::native;
+	TempDirectory saves, upload;
+	assert(runtime.status().capabilities.media_stream.max_bytes == kPceCdMaximumBytes);
+	std::string stream = std::string("FESBOOT1") + std::string("\1\0\0\0\0\0\0\0\0\0\4\0", 12);
+	stream.append(kPceCdBiosBytes, 'C');
+	const auto base = stream.size();
+	stream.append(37u << 20, 'I'); // Above the generic shell cap.
+	const auto path = upload.File("disc", stream);
+	Sha256 hash;
+	hash.Update(stream.data() + base, stream.size() - base);
+	MediaDataQuery binding{saves.path, kMisterPceCoreId, "a-game", Sha256Hex(hash.Final()), 0, "iso"};
+	const auto launch = [&](const MediaDataQuery& query, std::uint32_t size) {
+		return runtime.LoadComputerMediaStream(path, package_id, runtime.status().generation, size, query);
+	};
+	auto wrong = binding;
+	wrong.game_id.clear();
+	assert(!launch(wrong, stream.size()).ok());
+	assert(!launch(binding, kPceCdMaximumBytes + 1).ok());
+	wrong = binding;
+	wrong.extension = "pce";
+	assert(!launch(wrong, stream.size()).ok()); // No larger cartridges.
+	wrong.extension = "pcd";
+	assert(!launch(wrong, stream.size()).ok()); // Raw tracks only.
+	wrong = binding;
+	wrong.base_media_id.assign(64, '0');
+	assert(launch(wrong, stream.size()).code == ErrorCode::invalid_request);
+	// A verified disc needs the actual shell. Never send it to the fallback
+	// cartridge or disk loader, even if a driver offers backups.
+	shell.keeps_save = true;
+	assert(launch(binding, stream.size()).code == ErrorCode::unsupported_interface);
+	assert(!shell.media_calls && !shell.cartridge_calls);
+	shell.keeps_save = false;
+	const auto cart = upload.File("card", "a-cart");
+	for (const char* extension : {"pce", "sgx"}) {
+		MediaDataQuery query;
+		query.extension = extension;
+		assert(runtime.LoadComputerMediaStream(cart, package_id, runtime.status().generation, 6, query).ok());
+		assert(shell.extension == extension);
+	}
+	assert(shell.media_calls == 2 && !shell.cartridge_calls);
+
+	// A future cartridge with backup RAM must finish its save before a disc
+	// can take over, and retain its binding if the drive refuses the disc.
+	shell.keeps_save = true;
+	Sha256 cart_hash;
+	cart_hash.Update("a-cart", 6);
+	MediaDataQuery previous{saves.path, kMisterPceCoreId, "a-cart", Sha256Hex(cart_hash.Final()), 0, "pce"};
+	assert(runtime.LoadComputerMediaStream(cart, package_id, runtime.status().generation, 6, previous).ok());
+	shell.control_error = {ErrorCode::save_failed, "unavailable"};
+	assert(launch(binding, stream.size()).code == ErrorCode::save_failed);
+	shell.control_error = {};
+	shell.backup.assign(512, 0x71);
+	assert(launch(binding, stream.size()).code == ErrorCode::unsupported_interface);
+	const MediaDataIdentity identity{previous.core_id, previous.game_id, previous.base_media_id, 0};
+	MediaDataInspection saved;
+	assert(InspectMediaData(saves.path, identity, &saved).ok() && saved.state == "present");
+	shell.control_error = {ErrorCode::save_failed, "unavailable"};
+	assert(launch(binding, stream.size()).code == ErrorCode::save_failed);
+	shell.control_error = {};
+	assert(runtime.Stop().ok());
+	assert(DiscardMediaData(saves.path, identity, saved.revision, &saved).ok());
+}
+
 // LoadCore binds the session display, and SetSessionDisplay accepts the
 // running package, only for the ABIs this recognizes: a MiSTer core behind
 // fes.mister-shell is one, as are the FES computers.
@@ -8537,10 +8604,10 @@ static void TestDe25MisterShellPortOffersItsFileStream()
  using namespace mister;using namespace mister::native;using namespace mister::native::generated;
  namespace dm=mister_test::de25_menu;
  for(bool windowed:{false,true}) {
-  for(const std::string file_core:{"","mister.nes",kMisterCps1CoreId,kMisterCps15CoreId,kMisterCps2CoreId}) {
+  for(const std::string file_core:{"","mister.nes",kMisterCps1CoreId,kMisterCps15CoreId,kMisterCps2CoreId,kMisterPceCoreId}) {
    const bool files=!file_core.empty();
    const bool cps=file_core==kMisterCps1CoreId||file_core==kMisterCps15CoreId||file_core==kMisterCps2CoreId;
-   if(cps&&!windowed)continue;
+   if((cps||file_core==kMisterPceCoreId)&&!windowed)continue;
    Fixture base;dm::Operations operations;
    LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
    dm::SessionControl shell_display(operations);presenter.SetMisterShellEndpoint(shell_display);
@@ -8613,6 +8680,10 @@ static void TestDe25MisterShellPortOffersItsFileStream()
     [](const SupportedInterface& item){return item.id=="fes.capture.de25-native"&&item.major==1&&item.minor==0;});
    assert(cap==windowed);
    assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
+   if(file_core==kMisterPceCoreId) {
+    TestPceDiscBinding(runtime,shell,port_package.package_id);
+    continue;
+   }
    if(cps) {
     TestCpsRequiresRomZero(runtime,shell,port_package.package_id,file_core);
     if(file_core==kMisterCps2CoreId)TestCps2BoundArcadeStream(runtime,shell,port_package.package_id);
@@ -8638,6 +8709,9 @@ static void TestDe25MisterShellPortOffersItsFileStream()
     };
     assert(launch(binding).ok()&&shell.media_calls==1&&shell.cartridge_calls==0);
     assert(shell.extension.empty());
+    // The PCE disc marker must not divert extensions belonging to other ports.
+    auto other_port=binding;other_port.extension="pcd";
+    assert(launch(other_port).ok()&&shell.extension=="pcd");
     shell.keeps_save=true;binding.extension="fds";
     auto other=binding;other.base_media_id=std::string(64,'a');
     assert(launch(other).code==mister::ErrorCode::invalid_request&&shell.cartridge_calls==0);

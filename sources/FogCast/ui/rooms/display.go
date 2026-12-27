@@ -80,6 +80,7 @@ type Action struct {
 	InitialCoreID     string
 	CoreID            string
 	RoomID            string
+	Place             string
 	Platform          string
 	CoreIDs           []string
 	FamilyID          string
@@ -97,6 +98,14 @@ type Action struct {
 	HasMediaUnit bool
 }
 
+// The launcher's places, in top bar order (Action.Place).
+const (
+	PlaceGames    = "games"
+	PlaceSystems  = "systems"
+	PlaceCatalog  = "catalog"
+	PlaceSettings = "settings"
+)
+
 // ActionKind names a launcher request.
 type ActionKind uint8
 
@@ -108,6 +117,8 @@ const (
 	ActionOpenTape
 	ActionResumeSession
 	ActionHome
+	// ActionPlace opens one of the launcher's places (Place).
+	ActionPlace
 	ActionHardwareSetup
 	ActionHardwareTapes
 	ActionHardwareImportExpansion
