@@ -359,8 +359,12 @@ Each Stop must return idle and a second status read must confirm it.
 11. Capacity must report the size of a trimmed 64 MiB image. The
     fixture sets header offset 0x14 to 9 before checking the card digest.
     ARM9 compares all four RAM IDs and the 0x90 and 0xB8 replies to
-    0x3FC2. The upper LCD must be RGB555 0x13E0 and the lower 0x7C04
-    by frame 2 in simulation. A mismatch leaves both panels red.
+    0x3FC2. The guest checks three plain reads at the end of the
+    4,194,815-byte upload. The last three bytes must survive, an
+    unaligned read must join them with the preceding byte, and a word
+    after the end must be all ones. The upper LCD must be RGB555
+    0x13E0 and the lower 0x7C04 by frame 2 in simulation. A mismatch
+    leaves both panels red.
 
 For Kites, Ribbons, Loopback and Capacity select a 512-byte backup, give no input
 and use the same FV56 conversion as for Beacon. Keep `boot.ppm`,
