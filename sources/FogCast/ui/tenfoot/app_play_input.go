@@ -16,18 +16,25 @@ func (a *App) ForwardsCoreKeyboard() bool {
 	return a.forwardsCoreKeyboardLocked()
 }
 
-func (a *App) forwardsCoreKeyboardLocked() bool {
-	if !a.session.CoreKeyboard && !a.session.CoreKeyboardHID {
-		return false
+// A paired DS package also advertises fes.keyboard.hid for the local
+// keyboard. The paired input stream carries DS buttons and pen reports.
+// Keep the advertised interfaces intact for session identity checks.
+func (a *App) playKeyboardLocked() (hid, keyboard bool) {
+	if a.pairedDSLocked() {
+		return false, false
 	}
-	return a.forwardsPlayHIDLocked()
+	return a.session.CoreKeyboardHID, a.session.CoreKeyboard || a.session.CoreKeyboardHID
 }
 
-// forwardsKeyboardHIDLocked reports an attached fes.keyboard.hid session.
-// Every physical key, including Esc and Backspace, goes to the core; Stop
-// stays on the session chrome and the controller Select+Start chord.
+func (a *App) forwardsCoreKeyboardLocked() bool {
+	_, keyboard := a.playKeyboardLocked()
+	return keyboard && a.forwardsPlayHIDLocked()
+}
+
+// On a raw HID route, Esc and Backspace also go to the core.
 func (a *App) forwardsKeyboardHIDLocked() bool {
-	return a.session.CoreKeyboardHID && a.forwardsPlayHIDLocked()
+	hid, _ := a.playKeyboardLocked()
+	return hid && a.forwardsPlayHIDLocked()
 }
 
 // HandlePlayHIDScancode consumes one USB key with its HID usage (an SDL
@@ -219,7 +226,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 	if !strings.EqualFold(strings.TrimSpace(name), "escape") {
 		return false
 	}
-	return a.session.State == "active" && !(a.session.CoreKeyboardHID && a.forwardsKeyboardHIDLocked()) &&
+	return a.session.State == "active" && !a.forwardsKeyboardHIDLocked() &&
 		!a.roomDuringPlay && !a.sessionDisplayBusy && !a.sessionDisplayUncertain &&
 		!a.launcherDisplayFocusedLocked() && !a.tapePickerOpen && !a.firmwarePickerOpen &&
 		!a.retryStopLock && a.stopPhase != "stopping"
@@ -231,8 +238,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 func (a *App) releaseStoppedPlayKey(source int, name string, usage uint8) {
 	a.mu.Lock()
 	blocked := a.playHIDInputBlockedLocked()
-	hid := a.session.CoreKeyboardHID
-	keyboard := a.session.CoreKeyboard || hid
+	hid, keyboard := a.playKeyboardLocked()
 	a.mu.Unlock()
 	if !blocked {
 		return

@@ -13,11 +13,17 @@ import (
 // One capture at a time. Leave time for input and panel updates on the kit.
 const ndsFrameAge = time.Second
 
+// An input or HTTP reconnect does not restart the frame producer.
+type ndsCapture struct {
+	target   string
+	runtime  protocol.RuntimeInputIdentity
+	sequence uint32
+}
+
 type ndsPreview struct {
 	session  hostclient.SessionResult
 	lease    string
 	captured time.Time
-	sequence uint32
 	shown    time.Time
 	screen   Screen
 	pen      *ndsStroke
@@ -25,7 +31,11 @@ type ndsPreview struct {
 }
 
 func (a *App) pairedDSLocked() bool {
-	return a.client != nil && a.client.paired && !a.kitHost && a.session.CorePackage != nil && a.session.CorePackage.CoreID == protocol.NDSCore
+	return a.pairedDSPlayLocked(a.session)
+}
+
+func (a *App) pairedDSPlayLocked(play hostclient.SessionResult) bool {
+	return a.client != nil && a.client.paired && !a.kitHost && play.CorePackage != nil && play.CorePackage.CoreID == protocol.NDSCore
 }
 
 func (a *App) ndsFocusedLocked() bool {
@@ -71,12 +81,14 @@ func (a *App) runNDSPreview(ctx context.Context, gen int, v *ndsPreview) {
 		}
 		// The bridge can serve its last complete capture while the
 		// producer stalls. A successful GET cannot renew that frame.
-		if v.captured.IsZero() || sequence != v.sequence {
+		capture := ndsCapture{v.session.TargetID, *v.session.RuntimeInput, sequence}
+		if capture != a.lastNDSCapture {
+			a.lastNDSCapture = capture
 			a.previewImage = img
 			a.previewSeq++
 			a.previewFails = 0
 			a.previewNext = time.Time{}
-			v.captured, v.sequence = started, sequence
+			v.captured = started
 		} else if now.Sub(v.captured) >= ndsFrameAge {
 			v.cancelPen()
 			a.previewImage = nil

@@ -306,14 +306,18 @@ screen ends the stroke. Start a new press to touch again.
 | Tab and Shift | Start and Select |
 | Backspace | Stop the session |
 
-Player one's mapped digital gamepad buttons also work. Guide and the
-configured Select + Start shortcut open Settings. Release held buttons
-after changing focus or reconnecting a controller. The keyboard, pad and
-pen share one paired input stream, so you can hold a direction while
-drawing. The launcher waits for a new frame before accepting input if
-capture stalls for a second. Losing window focus, switching sessions or
-losing the lease ends control. A missing acknowledgment closes the stream
-without replaying input. The separate monitor remains read-only.
+Player one's mapped digital gamepad buttons also work. Guide stops DS play,
+as does Select + Start when that shortcut is enabled. Both work even if
+capture stalls. If Stop fails, release the buttons and press the shortcut
+again to retry. Release held buttons after changing focus or reconnecting
+a controller.
+
+The keyboard, pad and pen share one paired input stream, so you can hold
+a direction while drawing. The launcher waits for a new frame before
+accepting input if capture stalls for a second. Losing window focus,
+switching sessions or losing the lease ends control. A missing
+acknowledgment closes the stream without replaying input. The separate
+monitor remains read-only.
 
 ## DS stylus
 

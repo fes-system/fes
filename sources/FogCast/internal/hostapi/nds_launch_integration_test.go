@@ -154,7 +154,7 @@ target_id = %q
 		t.Fatalf("stale launch %+v %v", denied, err)
 	}
 	result, err := client.LaunchNDSStamped(ctx, id, sel, hostclient.ClientStampNow())
-	if err != nil || result.ErrorCode != "" || result.ID == "" || result.GameID != id || result.TargetID != launcherIDB || result.Target != "paired" ||
+	if err != nil || result.ErrorCode != "" || !result.CoreKeyboardHID || result.ID == "" || result.GameID != id || result.TargetID != launcherIDB || result.Target != "paired" ||
 		result.RuntimeInput == nil || result.RuntimeInput.PackageID != pkg.PackageID || result.CorePackage == nil ||
 		result.RuntimeInput.Generation != result.CorePackage.Generation || result.CorePackage.PersistenceMode != "persistent" {
 		t.Fatalf("launch %+v %v", result, err)

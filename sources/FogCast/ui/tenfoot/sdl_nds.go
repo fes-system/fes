@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
@@ -28,9 +29,9 @@ func sdlNDSKeysFor(buttons []remoteinput.Code) (keys sdlNDSKeys) {
 }
 
 type sdlNDSSample struct {
-	pad      *sdlPad
-	keys     sdlNDSKeys
-	settings bool
+	pad  *sdlPad
+	keys sdlNDSKeys
+	stop bool
 }
 
 // Only the first player owns the DS. Never let a held button cross into
@@ -40,6 +41,8 @@ type sdlNDSPad struct {
 	view             *ndsPreview
 	held             sdlNDSKeys
 	armed, consuming bool
+	play             hostclient.SessionResult
+	stopArmed        bool
 }
 
 func (s *sdlPadSet) ndsFocus(a *App, focused bool) {
@@ -74,7 +77,7 @@ func (s *sdlNDSPad) sendLocked(a *App, keys sdlNDSKeys) {
 	s.held = keys
 }
 
-func (s *sdlNDSPad) resetLocked(a *App) {
+func (s *sdlNDSPad) releaseKeysLocked(a *App) {
 	if s.held != (sdlNDSKeys{}) && s.view != nil {
 		if a.ndsPenReadyLocked(s.view, time.Now()) {
 			s.sendLocked(a, sdlNDSKeys{})
@@ -84,13 +87,22 @@ func (s *sdlNDSPad) resetLocked(a *App) {
 			s.view.cancelPen()
 		}
 	}
+	s.view, s.held, s.armed = nil, sdlNDSKeys{}, false
+}
+
+func (s *sdlNDSPad) resetLocked(a *App) {
+	s.releaseKeysLocked(a)
 	*s = sdlNDSPad{consuming: s.consuming}
 }
 
 func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool, active bool, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	paired := a.pairedDSLocked() && a.sessionStopOfferedLocked()
+	play := a.session
+	if a.retryStopLock {
+		play = a.stopExpected
+	}
+	paired := a.pairedDSPlayLocked(play) && a.sessionStopOfferedLocked()
 	if paired {
 		delete(commands, CmdQuit)
 	}
@@ -107,21 +119,38 @@ func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool
 	}
 	clear(commands)
 	s.consuming = true
-	if !a.ndsPenReadyLocked(a.nds, time.Now()) {
+	if sample.pad == nil || a.ndsUnfocused || a.stopPhase == "stopping" {
 		s.resetLocked(a)
 		return true
 	}
-	if s.view != a.nds || s.pad != sample.pad {
+	if s.pad != sample.pad || !samePlayHIDSession(s.play, play) {
 		s.resetLocked(a)
-		s.view, s.pad = a.nds, sample.pad
+		s.pad, s.play = sample.pad, play
+	}
+	// Stop belongs to the displayed play, even without a current frame.
+	// Capture it under the same lock. Require neutral before a new attempt.
+	if sample.stop {
+		if s.stopArmed && packageStopIdentity(play) {
+			s.resetLocked(a)
+			a.noteActivityLocked(now)
+			a.startStopLocked()
+		}
+		return true
+	}
+	neutral := sample.keys == (sdlNDSKeys{})
+	if neutral {
+		s.stopArmed = true
+	}
+	if !a.ndsPenReadyLocked(a.nds, time.Now()) {
+		s.releaseKeysLocked(a)
+		return true
+	}
+	if s.view != a.nds {
+		s.releaseKeysLocked(a)
+		s.view = a.nds
 	}
 	if !s.armed {
-		s.armed = !sample.settings && sample.keys == (sdlNDSKeys{})
-		return true
-	}
-	if sample.settings {
-		s.resetLocked(a)
-		commands[CmdSettings] = true
+		s.armed = neutral
 		return true
 	}
 	if sample.keys != s.held {

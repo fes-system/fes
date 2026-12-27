@@ -146,17 +146,17 @@ func TestSDLNDSGamepad(t *testing.T) {
 	button(second, remoteinput.ButtonStart, false)
 	button(second, remoteinput.ButtonB, false)
 	poll()
+	// With the shortcut disabled the buttons remain independent.
+	entry.settingsCombo = false
 	button(first, remoteinput.ButtonSelect, true)
 	poll(down(remoteinput.ButtonSelect))
 	button(first, remoteinput.ButtonStart, true)
-	poll(up(remoteinput.ButtonSelect))
-	if !held[CmdSettings] {
-		t.Fatal("configured chord was lost")
-	}
+	poll(down(remoteinput.ButtonStart))
 	button(first, remoteinput.ButtonSelect, false)
-	poll()
+	poll(up(remoteinput.ButtonSelect))
 	button(first, remoteinput.ButtonStart, false)
-	poll()
+	poll(up(remoteinput.ButtonStart))
+	entry.settingsCombo = true
 	button(first, remoteinput.ButtonX, true)
 	poll(down(remoteinput.ButtonX))
 	pads.ndsFocus(a, false)

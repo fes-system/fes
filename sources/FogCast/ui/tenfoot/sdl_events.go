@@ -382,7 +382,7 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		}
 		if entry.info.Player == 1 {
 			ds.pad = entry
-			ds.settings = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
+			ds.stop = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
 			ds.keys = sdlNDSKeysFor(padButtons)
 		}
 		if entry.settingsCombo {
@@ -828,6 +828,14 @@ func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code
 	default:
 		return fmt.Errorf("unsupported test button %v", btn)
 	}
+	return setVirtualSDLPhysicalButton(pads, id, sdlBtn, down)
+}
+
+func setVirtualSDLGuideForTest(pads *sdlPadSet, id uint32, down bool) error {
+	return setVirtualSDLPhysicalButton(pads, id, C.SDL_GAMEPAD_BUTTON_GUIDE, down)
+}
+
+func setVirtualSDLPhysicalButton(pads *sdlPadSet, id uint32, sdlBtn C.int, down bool) error {
 	v := C.int(0)
 	if down {
 		v = 1

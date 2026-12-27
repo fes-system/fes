@@ -498,6 +498,7 @@ type App struct {
 	attractMediaCancel context.CancelFunc
 
 	nds                *ndsPreview
+	lastNDSCapture     ndsCapture
 	ndsUnfocused       bool
 	previewGen         int
 	previewCancel      context.CancelFunc

@@ -47,6 +47,22 @@ func TestNDSPanelGeometry(t *testing.T) {
 	}
 }
 
+func TestNDSPairedKeyboardStop(t *testing.T) {
+	a := NewApp(NewClient("http://localhost", launcherHTTPClient("pen-only", "paired")), 1280, 720)
+	a.session = hostclient.SessionResult{
+		Target: "bench", TargetID: "paired", State: "active", System: "fpga",
+		CoreKeyboardHID: true,
+		Input:           &hostclient.SessionInput{State: "attached"},
+		CorePackage:     &hostclient.SessionCorePackage{CoreID: protocol.NDSCore},
+	}
+	// Queue the bound Stop as if the previous input were still in flight.
+	a.inputBusy = true
+	if a.ForwardsCoreKeyboard() || !a.HandlePlayHIDScancode("backspace", 0x2a, true, time.Now()) ||
+		!a.stopQueued || !a.stopCaptured || !a.stopExpected.CoreKeyboardHID {
+		t.Fatal("paired DS Backspace should stop the negotiated HID session")
+	}
+}
+
 func TestNDSPairedStroke(t *testing.T) {
 	id := protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: strings.Repeat("a", 32), PackageID: strings.Repeat("1", 64), Generation: 17}
 	binding := ndsframe.Binding{Target: "bench", TargetID: "paired", Session: "game", Input: "ab", Runtime: id}
@@ -115,7 +131,10 @@ func TestNDSPairedStroke(t *testing.T) {
 					return
 				}
 				if msg.Sequence == 0 && msg.Event == (remoteinput.Event{}) {
-					ping <- struct{}{}
+					select {
+					case ping <- struct{}{}:
+					default:
+					}
 					i--
 					continue
 				}
@@ -142,10 +161,11 @@ func TestNDSPairedStroke(t *testing.T) {
 	a.gpuParked = true
 	a.session = hostclient.SessionResult{
 		Target: binding.Target, TargetID: binding.TargetID, ID: binding.Session, State: "active", RuntimeInput: &id,
+		System: "fpga", CoreKeyboardHID: true,
 		Input: &hostclient.SessionInput{State: "attached", SessionID: binding.Input},
 		CorePackage: &hostclient.SessionCorePackage{CoreID: protocol.NDSCore, ProgrammingProfile: protocol.NDSProfile, PackageID: id.PackageID, Generation: id.Generation,
 			ABI:              hostclient.SessionCoreABI{ID: protocol.ComputerABIID, Major: 1},
-			ActiveInterfaces: []hostclient.SessionCoreInterface{{ID: protocol.NDSLoaderInterface, Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.fabric.de25-hps-window", Major: 1}},
+			ActiveInterfaces: []hostclient.SessionCoreInterface{{ID: "fes.keyboard.hid", Major: 1}, {ID: protocol.NDSLoaderInterface, Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.fabric.de25-hps-window", Major: 1}},
 		},
 	}
 	a.kitLeaseHave = true
@@ -200,8 +220,9 @@ func TestNDSPairedStroke(t *testing.T) {
 		a.mu.Lock()
 		snap.Preview = a.previewSnapshotLocked()
 		a.mu.Unlock()
-		presentFrame(dev, snap, textures, labels, false)
-		a.ndsPresented(snap, textures["preview"])
+		// The first presentation checked the framebuffer and both
+		// panel boundaries. Subsequent strokes only need its binding.
+		a.ndsPresented(snap, gpuTexture{src: snap.Preview.Image})
 	}
 	if press(x, y-1) || press(r.Max.X, y) || press(x, r.Max.Y) {
 		t.Fatal("contact outside screen")
