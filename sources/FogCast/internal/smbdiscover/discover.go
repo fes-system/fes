@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"sort"
@@ -85,8 +86,10 @@ func findMDNS(ctx context.Context, wait time.Duration, add func(address, name, v
 	go func() {
 		defer close(done)
 		for e := range entries {
-			name := strings.TrimSuffix(e.Name, "._smb._tcp.local.")
-			if e.AddrV4 != nil {
+			// The client hands over every record it hears, not only
+			// answers for SMB: printers and AirPlay receivers too.
+			name, ok := strings.CutSuffix(e.Name, "._smb._tcp.local.")
+			if ok && name != "" && e.AddrV4 != nil {
 				add(e.AddrV4.String(), unescapeInstance(name), "mdns")
 			}
 		}
@@ -243,11 +246,28 @@ func Shares(ctx context.Context, address, user, password, domain string) ([]stri
 	}
 	out := make([]string, 0, len(names))
 	for _, n := range names {
-		if n == "" || strings.HasSuffix(n, "$") {
+		if n == "" || strings.HasSuffix(n, "$") || !diskShare(ctx, session, n) {
 			continue
 		}
 		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
 	return out, nil
+}
+
+// diskShare reports whether name is a folder share. The share list carries
+// each share's type but go-smb2 drops it, so this opens the share and asks
+// for its root: a printer or a named pipe has no folder. A folder this
+// account may not read still counts, since another account may.
+func diskShare(ctx context.Context, session *smb2.Session, name string) bool {
+	share, err := session.WithContext(ctx).Mount(name)
+	if err != nil {
+		return errors.Is(err, fs.ErrPermission)
+	}
+	defer share.Umount()
+	info, err := share.Stat("")
+	if err != nil {
+		return errors.Is(err, fs.ErrPermission)
+	}
+	return info.IsDir()
 }
