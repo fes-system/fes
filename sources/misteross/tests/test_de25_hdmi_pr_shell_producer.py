@@ -228,7 +228,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'riscv', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'])
+                         ['idle', 'zx81', '486sx', 'pong', 'riscv', 'c64', 'pcxt', 'apple2', 'pc286', 'sg1000', 'coleco', 'sms'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
