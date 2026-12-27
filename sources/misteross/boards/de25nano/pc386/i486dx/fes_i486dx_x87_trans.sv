@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // DE25 i486DX-only fork of cores/fes-common/rtl/i386/fes_x87_trans.sv.
 // Pipelines the 16x80 temporaries RAM output into its M20K hard output
-// register (2-clock read latency via S_RDB2 and S_SEC2) for 120.5 MHz closure.
+// register (2-clock read latency via S_RDB2 and S_SEC2) with no_rw_check
+// (no read-during-write hazard: every write state steps through S_FETCH,
+// S_NORM or S_TW2 before S_DEC reads temps) and splits S_WAIT -> S_WRT so
+// slow_sticky -> bk_raw -> wide_res -> t_wdata_c no longer lands in one cycle.
 // The x87 transcendentals' engine, on the DE25 arithmetic backend (#1958).
 //
 // FSIN, FCOS, FSINCOS, FPTAN, F2XM1, FYL2X, FYL2XP1 and FPATAN are short
@@ -79,7 +82,7 @@ module fes_i486dx_x87_trans (
     import fes_x87_trans_pkg::*;
 
     typedef enum logic [4:0] {
-        S_IDLE, S_INIT, S_FETCH, S_FETCH2, S_DEC, S_RDB, S_RDB2, S_EX, S_ISSUE, S_WAIT, S_NORM, S_TDIV, S_TFIX, S_TW2,
+        S_IDLE, S_INIT, S_FETCH, S_FETCH2, S_DEC, S_RDB, S_RDB2, S_EX, S_ISSUE, S_WAIT, S_WRT, S_NORM, S_TDIV, S_TFIX, S_TW2,
         S_SEC, S_SEC2, S_DONE, S_PFIX, S_PFIX2
     } state_e;
     state_e state;
@@ -100,7 +103,7 @@ module fes_i486dx_x87_trans (
         uw  <= uw_raw;
         c_q <= c_q_raw;
     end
-    logic [79:0] temps [0:15];
+    (* ramstyle = "M20K, no_rw_check" *) logic [79:0] temps [0:15];
     logic [3:0]  t_raddr, t_waddr_c;
     // Pipeline temps output by one extra clock with no reset or enable so
     // Quartus packs it into the M20K hard output register (2-clock read latency).
@@ -140,6 +143,7 @@ module fes_i486dx_x87_trans (
     logic signed [17:0] e, exp_r;
     logic [66:0]        acc;
     logic               sign_r;
+    logic               raw_spec_r;
     logic               f_swap, f_sneg, f_cneg, f_c, f_m1;
     logic [1:0]         init_n;
     logic [79:0]        a_val, b_val, b_now;
@@ -221,12 +225,12 @@ module fes_i486dx_x87_trans (
     assign fin_backend = u_op == U_FIN && fin_kind <= UF_DIV;
 
     logic       r_inexact, up;
-    assign r_inexact = |raw.significand[2:0];
+    assign r_inexact = |acc[2:0];
     always_comb begin
         if (u_op != U_ADDRC || rc == 2'd0)
-            up = raw.significand[2] && (raw.significand[1] || raw.significand[0] || raw.significand[3]);
+            up = acc[2] && (acc[1] || acc[0] || acc[3]);
         else
-            up = r_inexact && (rc == 2'd1 ? raw.sign : rc == 2'd2 ? !raw.sign : 1'b0);
+            up = r_inexact && (rc == 2'd1 ? sign_r : rc == 2'd2 ? !sign_r : 1'b0);
     end
 
     logic [63:0] lspl_m;
@@ -243,9 +247,9 @@ module fes_i486dx_x87_trans (
                 wide_a = {5'd0, ym};
                 wide_b = {5'd0, xm};
             end
-            S_WAIT: begin
+            S_WRT: begin
                 wide_sub = 1'b0;
-                wide_a = {5'd0, raw.significand[66:3]};
+                wide_a = {5'd0, acc[66:3]};
                 wide_b = {68'd0, up};
             end
             S_TFIX, S_PFIX2: begin
@@ -298,12 +302,12 @@ module fes_i486dx_x87_trans (
                 exp_a1 = init_n == 2'd0 ? xe_r : ye_r;
                 exp_b1 = 18'sd16383;
             end
-            S_WAIT: begin
+            S_WRT: begin
                 if (u_op == U_FIN) begin
-                    exp_a1 = raw.exponent;
+                    exp_a1 = exp_r;
                     exp_b1 = u_use_e ? e : 18'sd0;
                 end else begin
-                    exp_a1 = raw.exponent;
+                    exp_a1 = exp_r;
                     exp_b1 = {17'd0, wide_res[64]};
                 end
             end
@@ -364,9 +368,9 @@ module fes_i486dx_x87_trans (
     always_comb begin
         logic [64:0] sum;
         sum = wide_res[64:0];
-        if (raw.special) rounded = raw.value;
-        else if (raw.significand == 67'd0) rounded = {raw.sign, 79'd0};
-        else rounded = {raw.sign, exp_add1[14:0], sum[64] ? 64'h8000_0000_0000_0000 : sum[63:0]};
+        if (raw_spec_r) rounded = b_val;
+        else if (acc == 67'd0) rounded = {sign_r, 79'd0};
+        else rounded = {sign_r, exp_add1[14:0], sum[64] ? 64'h8000_0000_0000_0000 : sum[63:0]};
     end
 
     // y truncated toward zero, for FSCALE.
@@ -449,7 +453,7 @@ module fes_i486dx_x87_trans (
                         default: ;
                     endcase
                 end
-                S_WAIT: if (raw_valid && u_op != U_FIN) begin
+                S_WRT: if (u_op != U_FIN) begin
                     t_we_c = 1'b1;
                     t_waddr_c = u_dst;
                     t_wdata_c = rounded;
@@ -659,18 +663,25 @@ module fes_i486dx_x87_trans (
                 end
                 S_ISSUE: if (req_ready) state <= S_WAIT;
                 S_WAIT: if (raw_valid) begin
+                    acc        <= raw.significand;
+                    exp_r      <= raw.exponent;
+                    sign_r     <= raw.sign;
+                    raw_spec_r <= raw.special;
+                    b_val      <= raw.value;
+                    state      <= S_WRT;
+                end
+                S_WRT: begin
                     if (u_op == U_FIN) begin
-                        fin_zero <= raw.special || raw.significand == 67'd0;
-                        sign_r <= (raw.special ? raw.value[79] : raw.sign) ^ negate;
-                        exp_r <= exp_add1;
-                        acc <= raw.significand;
-                        state <= S_SEC;
+                        fin_zero <= raw_spec_r || acc == 67'd0;
+                        sign_r   <= (raw_spec_r ? b_val[79] : sign_r) ^ negate;
+                        exp_r    <= exp_add1;
+                        state    <= S_SEC;
                     end else begin
                         if (u_op == U_ADDRC) begin
                             rnd_pe <= r_inexact;
                             rnd_c1 <= up;
                         end
-                        pc <= pc + 9'd1;
+                        pc    <= pc + 9'd1;
                         state <= S_FETCH;
                     end
                 end
