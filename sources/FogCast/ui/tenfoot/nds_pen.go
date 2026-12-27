@@ -77,6 +77,10 @@ func (a *App) ndsKey(name string, down bool) (remoteinput.Event, bool) {
 		code = remoteinput.ButtonL
 	case "e":
 		code = remoteinput.ButtonR
+	case "l":
+		code = remoteinput.ButtonL3
+	case "m":
+		code = remoteinput.ButtonR3
 	default:
 		return remoteinput.Event{}, false
 	}

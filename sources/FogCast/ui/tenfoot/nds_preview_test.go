@@ -308,8 +308,9 @@ func TestNDSPairedStroke(t *testing.T) {
 		guest uint8
 	}{
 		{"c", 6, 4}, {"v", 25, 22}, {"q", 20, 20}, {"e", 8, 26},
+		{"l", 15, 15}, {"m", 16, 16},
 	} {
-		// X, Y, L and R use the board's HID A, S, Q and W.
+		// The extra buttons, lid and simulated mic use the board's HID rows.
 		down, _ := hidkeys.Event(key.guest, true)
 		up, _ := hidkeys.Event(key.guest, false)
 		if !a.handlePlayHIDScancode(1, key.name, key.usage, true, time.Now()) || !a.handlePlayHIDScancode(1, key.name, key.usage, false, time.Now()) {

@@ -5,6 +5,7 @@ import (
 	"image"
 	"testing"
 
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
@@ -37,14 +38,25 @@ func TestNDSButtonRoutes(t *testing.T) {
 			t.Fatalf("pad %v got %+v %v", code, got, err)
 		}
 	}
-	for _, code := range []remoteinput.Code{remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
+	for _, code := range []remoteinput.Code{remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR, remoteinput.ButtonL3, remoteinput.ButtonR3} {
 		button.Code = code
 		if in.Button(button, false) != ErrNDSPenSession {
 			t.Fatal("missing HID", code)
 		}
 	}
+	for _, tc := range []struct {
+		code  remoteinput.Code
+		usage remoteinput.Code
+	}{{remoteinput.ButtonL3, 15}, {remoteinput.ButtonR3, 16}} {
+		for _, act := range []remoteinput.Action{remoteinput.ActionPress, remoteinput.ActionRelease} {
+			button.Code, button.Action = tc.code, act
+			if err := in.Button(button, true); err != nil || got.Device != remoteinput.DeviceKeyboard || got.Kind != remoteinput.KindKey || got.Code != hidkeys.Base+tc.usage || got.Action != act {
+				t.Fatal("DS lid or microphone", tc, got, err)
+			}
+		}
+	}
 	button.Code = remoteinput.ButtonC
-	if in.Button(button, true) != ErrNDSPenSession || writes != 8 {
+	if in.Button(button, true) != ErrNDSPenSession || writes != 12 {
 		t.Fatal("unexpected control sent", got, writes)
 	}
 }

@@ -313,7 +313,7 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		pad := entry.handle
 		used := false
 		var (
-			padBuf     [13]remoteinput.Code
+			padBuf     [14]remoteinput.Code
 			padButtons = padBuf[:0]
 			selectDown bool
 			startDown  bool
@@ -383,7 +383,16 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		if entry.info.Player == 1 {
 			ds.pad = entry
 			ds.stop = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
-			ds.keys = sdlNDSKeysFor(padButtons)
+			// Stick clicks operate the lid and microphone only in DS play.
+			// Keep them out of the launcher's ordinary command list.
+			dsButtons := padButtons
+			if bool(C.SDL_GetGamepadButton(pad, C.SDL_GAMEPAD_BUTTON_LEFT_STICK)) {
+				dsButtons = append(dsButtons, remoteinput.ButtonL3)
+			}
+			if bool(C.SDL_GetGamepadButton(pad, C.SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
+				dsButtons = append(dsButtons, remoteinput.ButtonR3)
+			}
+			ds.keys = sdlNDSKeysFor(dsButtons)
 		}
 		if entry.settingsCombo {
 			if selectDown && startDown {
@@ -809,6 +818,10 @@ func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code
 		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_LEFT
 	case remoteinput.ButtonDPadRight:
 		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_RIGHT
+	case remoteinput.ButtonL3:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_LEFT_STICK
+	case remoteinput.ButtonR3:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_RIGHT_STICK
 	case remoteinput.ButtonL:
 		sdlBtn = C.SDL_GAMEPAD_BUTTON_LEFT_SHOULDER
 	case remoteinput.ButtonR:

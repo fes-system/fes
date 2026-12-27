@@ -101,13 +101,13 @@ func drawNDSGuide(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, u
 		}
 		return
 	}
-	if bottom-y >= 15*size {
+	if bottom-y >= 17*size {
 		line(y, size, true, loungeAccent, "Keyboard")
 		y += size * 2
 	}
 	keys := [][2]string{
 		{"Arrow keys", "D-pad"}, {"Z  X  C  V", "A  B  X  Y"}, {"Q  E", "L  R"},
-		{"Tab", "Start"}, {"Shift", "Select"}, {"Backspace", "Stop game"},
+		{"Tab", "Start"}, {"Shift", "Select"}, {"L", "Close lid"}, {"M", "Blow"}, {"Backspace", "Stop game"},
 	}
 	keyW := w / 2
 	n := size * 9 / 10

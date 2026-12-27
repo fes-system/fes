@@ -303,6 +303,8 @@ screen ends the stroke. Start a new press to touch again.
 | C | X |
 | V | Y |
 | Q and E | L and R |
+| Hold L or press the left stick | Close the lid |
+| Hold M or press the right stick | Simulate blowing into the microphone |
 | Tab and Shift | Start and Select |
 | Backspace | Stop the session |
 
@@ -314,7 +316,10 @@ a controller.
 
 The DS board has eight gamepad bits. The launcher combines keyboard and
 pad holds before sending X, Y, L and R through the active HID keyboard
-interface as A, S, Q and W.
+interface as A, S, Q and W. On packages with lid and microphone controls,
+stick clicks and the L and M keys use HID L and M. Release to open the
+lid or stop blowing. The microphone uses synthesized noise. The launcher
+does not record audio.
 
 The keyboard, pad and pen share one paired input stream, so you can hold
 a direction while drawing. The launcher waits for a new frame before

@@ -78,6 +78,7 @@ func (in *NDSInput) Lift() error {
 // Button takes a merged DS control after the launcher has accounted for
 // all physical contributors. The computer's pad has only eight bits.
 // The board reads X, Y, L and R from HID usages A, S, Q and W.
+// The two stick clicks drive the lid and microphone keys.
 func (in *NDSInput) Button(e remoteinput.Event, keyboardHID bool) error {
 	if e.Device != remoteinput.DeviceGamepad || e.Kind != remoteinput.KindButton || e.Player != 0 ||
 		(e.Action != remoteinput.ActionPress && e.Action != remoteinput.ActionRelease) || e.Value != 0 {
@@ -96,6 +97,10 @@ func (in *NDSInput) Button(e remoteinput.Event, keyboardHID bool) error {
 		usage = 20
 	case remoteinput.ButtonR:
 		usage = 26
+	case remoteinput.ButtonL3:
+		usage = 15 // L closes the lid
+	case remoteinput.ButtonR3:
+		usage = 16 // M simulates blowing
 	default:
 		return ErrNDSPenSession
 	}

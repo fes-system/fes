@@ -17,6 +17,7 @@ var sdlNDSCodes = [...]remoteinput.Code{
 	remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight,
 	remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonX, remoteinput.ButtonY,
 	remoteinput.ButtonL, remoteinput.ButtonR, remoteinput.ButtonStart, remoteinput.ButtonSelect,
+	remoteinput.ButtonL3, remoteinput.ButtonR3,
 }
 
 type sdlNDSKeys [len(sdlNDSCodes)]bool

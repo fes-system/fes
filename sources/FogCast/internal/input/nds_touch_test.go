@@ -121,17 +121,17 @@ func TestNDSTouchAcrossAuthenticatedBridge(t *testing.T) {
 		}
 	}
 	// These are the reports from the paired launcher. The board sees
-	// X/Y/L/R in the HID A/S/Q/W rows alongside its eight pad bits.
+	// X/Y/L/R, lid and microphone alongside the eight pad bits.
 	a := remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: remoteinput.ButtonA, Action: remoteinput.ActionPress}
 	send(a)
-	for _, usage := range []uint8{4, 22, 20, 26} {
+	for _, usage := range []uint8{4, 22, 20, 26, 15, 16} {
 		key, _ := hidkeys.Event(usage, true)
 		send(key)
 	}
 	send(press)
 	expect(sample{1279, 719, true})
-	checkControls(16, hidkeys.Rows{0x10, 0x450})
-	for _, usage := range []uint8{4, 22, 20, 26} {
+	checkControls(16, hidkeys.Rows{0x8010, 0x451})
+	for _, usage := range []uint8{4, 22, 20, 26, 15, 16} {
 		key, _ := hidkeys.Event(usage, false)
 		send(key)
 	}
