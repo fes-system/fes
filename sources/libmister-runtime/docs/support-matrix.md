@@ -393,16 +393,22 @@ stopped upload through a simulated loader. The DS loader has its own
 ABI stays unchanged. Package admission, runtime launch and hardware
 qualification are pending. No firmware or game is bundled.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
 
 DE25 standard-computer packages declaring required
-`fes.fabric.de25-model3-loader` 1.0 alongside `fes.memory.hps-ddr` 1.0 and
+`fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
 `fes.fabric.de25-hps-window` 1.0 are served by `De25Model3Loader` over a
 dedicated `LinuxMmio` instance mapped to `m3_hps_loader_bridge`
 (`0x20010440`). Protocol 2 `load_model3_core` validates `FESM3R1` stream
-headers, clears and populates Bank B while `guest_hold` is asserted, starts the
-guest after `FesGpCoreDriver::Start` releases `exec_hold`, maps live
-controller/analog inputs (`InputModeVF3` and `InputModeBass`) while preserving
+headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5),
+programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`) before clearing and populating
+Bank B while `guest_hold` is asserted, and refuses Step 1.5 streams cleanly
+with `unsupported_target` if `CFG` readback does not latch bit 0 (existing 1.0
+packages continue to accept Step 1.0 streams). It starts the guest after
+`FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
+inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
 header DSW bits, and saves/restores 93C46 EEPROM (64x16) and 128 KiB Backup RAM
 on clean stop. Host unit coverage is in `de25_model3_test`; hardware
-acceptance awaits exact-head DE25-Nano HIL through FogCast.
+qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
+on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.
