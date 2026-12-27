@@ -2458,6 +2458,77 @@
         }
       ]
     },
+    "mister.fes-pce": {
+      "no_media_video": "The PC Engine stays in reset until a HuCard has finished loading.",
+      "steps": [
+        {
+          "name": "rom_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:pce-fes-text.pce"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "rom_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES PC Engine text {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=pce-fes-text.pce"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "rom_runs",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "FES PCE OK"
+          }
+        },
+        {
+          "name": "pad_and_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "a"
+          ],
+          "settle": 3,
+          "expect": {
+            "ocr": "FES PAD OK",
+            "audio": {
+              "tone_hz": 499,
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.snes": {
       "not_applicable": {
         "fes.audio.pcm-s16-stereo-48k": "the text cartridge is silent; SNES sound is upstream's audio path through the shell"

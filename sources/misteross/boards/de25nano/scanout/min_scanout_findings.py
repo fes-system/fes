@@ -128,7 +128,7 @@ def selected(directory):
     return False
 
 
-def _bind_compiled_sources(directory, record):
+def _bind_compiled_sources(directory, record, *, nds=False):
     directory = Path(directory)
     mailbox = directory / 'combined/hps/project/fes_mailbox'
     inputs = record.get('source_inputs', {})
@@ -138,14 +138,24 @@ def _bind_compiled_sources(directory, record):
         ('fes_de25_min_scanout.v', 'boards/de25nano/scanout/fes_de25_min_scanout.v', HERE / 'fes_de25_min_scanout.v'),
         ('clocks.sdc', 'boards/de25nano/scanout/clocks_min.sdc', HERE / 'clocks_min.sdc'),
     ]
-    if params.get('standard_core') is True:
+    std_sdc_text = None
+    if nds:
+        # The family generates this file. The independently source-bound
+        # stereo review checks its only QSF selection and exact bytes.
+        from boards.de25nano.scanout import audio_reference
+        path = mailbox / 'nds-clocks.sdc'
+        _require(path.is_file() and not path.is_symlink() and
+                 _sha(path.read_bytes()) == audio_reference.NDS_SDC,
+                 'unreviewed DS clock constraints')
+        digests[path.name] = audio_reference.NDS_SDC
+        std_sdc_text = path.read_text()
+    elif params.get('standard_core') is True:
         pairs.append((
             'standard-clocks.sdc',
             'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
             HERE.parent / 'zx81-hps/standard-min-clocks.sdc',
         ))
     sdc_text = None
-    std_sdc_text = None
     for compiled_name, input_key, reference_path in pairs:
         compiled_path = mailbox / compiled_name
         _require(compiled_path.is_file() and not compiled_path.is_symlink(),
@@ -266,10 +276,33 @@ def _rule_reports_violations(drc, rule):
     return bool(counts) and counts[0] != '0'
 
 
-def findings(directory, drc):
+# In the DS build the shared scanner, Bank B and the stereo serializer
+# report crossings under two of the same rule IDs. Compare their complete
+# tables once, including width, direction, synchronizer depth and waivers.
+NDS_CAL = ('fpga_ddr|bank|calibration|calibrated', 'fpga_ddr|calibrated_sync[0]',
+           'fes_video_inst|video_clock|iopll_0_refclk', SYS_CLOCK, 'Asynchronous transfer', '')
+NDS_PCM = ('fes_audio_inst|audio|held_sample[*]', 'fes_audio_inst|audio|pcm[*]',
+           SYS_CLOCK, 'fes_audio_pll|iopll_0_outclk0', '2', 'CE-Type CDC Bus', '20', '')
+NDS_PCM_QUALIFIER = (
+    'fes_audio_output holds both channels until a new request has returned through the '
+    'two-stage synchronizer. The audio domain samples after the two-stage acknowledge. '
+    'The reviewed nds-clocks.sdc bounds flight and skew to 10 ns, below one audio period.'
+)
+
+
+def findings(directory, drc, *, bank=None, stereo=None):
     _require(selected(directory), 'minimal scanout CDC review policy not selected')
     record = _read_record(directory)
-    digests = _bind_compiled_sources(directory, record)
+    nds = record['parameters'].get('core_id') == 'fes.nds'
+    if nds:
+        from boards.de25nano.scanout import nds_bank, vendor_reference
+        _require(vendor_reference.nds_audio(record) and bank and bank.get('policy') == nds_bank.POLICY and
+                 tuple(bank.get('calibration_row', ())) == NDS_CAL and stereo and
+                 stereo.get('policy') == vendor_reference.NDS_AUDIO_POLICY,
+                 'DS requires the fitted calibration and stereo clock reviews')
+    else:
+        _require(bank is None and stereo is None, 'DS review supplied to another core')
+    digests = _bind_compiled_sources(directory, record, nds=nds)
     standard_core = record.get('parameters', {}).get('standard_core') is True
     prefix = STANDARD_BASE if standard_core else BASE
     rows_50001, rows_50008, rows_50102 = _expected_rows(prefix)
@@ -296,12 +329,17 @@ def findings(directory, drc):
     )
     # The crop crossing is in exactly one of CDC-50102 and CDC-50002 (#622).
     crop_single_path = _rule_reports_violations(drc, 'CDC-50002')
+    _require(not nds or crop_single_path, 'DS calibration crossing missing')
     if crop_single_path:
         single_path_crossings = _verify_rule_table(
-            drc, 'CDC-50002', CDC_50002_HEADER, (_crop_single_path_row(prefix),),
-            {prefix + 'arm_crop_sys': ARM_CROP_SINGLE_PATH_QUALIFIER},
+            drc, 'CDC-50002', CDC_50002_HEADER,
+            (_crop_single_path_row(prefix),) + ((NDS_CAL,) if nds else ()),
+            {prefix + 'arm_crop_sys': ARM_CROP_SINGLE_PATH_QUALIFIER,
+             **({NDS_CAL[0]: bank['policy']} if nds else {})},
         )
         rows_50102 = rows_50102[1:]
+    if nds:
+        rows_50102 += (NDS_PCM,)
     held_crossings = _verify_rule_table(
         drc, 'CDC-50102', CDC_50102_HEADER, rows_50102,
         {
@@ -309,6 +347,7 @@ def findings(directory, drc):
             prefix + 'fault_h_pix[*]': FAULT_META_QUALIFIER,
             prefix + 'fault_v_pix[*]': FAULT_META_QUALIFIER,
             prefix + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
+            **({NDS_PCM[0]: NDS_PCM_QUALIFIER} if nds else {}),
         },
     )
     if crop_single_path:

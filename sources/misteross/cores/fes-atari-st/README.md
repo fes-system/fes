@@ -506,11 +506,11 @@ make -C sources/misteross sim-fes-atari-st-emutos \
   EMUTOS_ROM=build/roms/emutos-1.4/etos192us.img
 make -C sources/misteross sim-fes-atari-st-emutos-memory \
   EMUTOS_ROM=build/roms/emutos-1.4/etos192us.img
-python3 scripts/sim_atari_st_disk_diagnostic.py \
+python3 sources/misteross/scripts/sim_atari_st_disk_diagnostic.py \
   --rom sources/misteross/build/roms/emutos-1.4/etos192us.img \
   --output out/validation/atari-st/disk-guest --seconds 8
-python3 scripts/atari_st_io_diagnostic.py --output out/validation/atari-st/io-media
-python3 scripts/sim_atari_st_io_diagnostic.py \
+python3 sources/misteross/scripts/atari_st_io_diagnostic.py --output out/validation/atari-st/io-media
+python3 sources/misteross/scripts/sim_atari_st_io_diagnostic.py \
   --rom sources/misteross/build/roms/emutos-1.4/etos192us.img \
   --output out/validation/atari-st/io-guest --seconds 10 --audio-phase-ticks 20
 ```
@@ -550,7 +550,7 @@ are not the hardware fixture, physical SDRAM or HDMI acceptance.
 Before importing a demo, inspect an independently acquired classic MSA image:
 
 ```sh
-python3 scripts/atari_st_demo_media.py /absolute/demo.msa --raw-output /absolute/demo.st
+python3 sources/misteross/scripts/atari_st_demo_media.py /absolute/demo.msa --raw-output /absolute/demo.st
 ```
 
 This offline tool checks every compressed track and reports original geometry
@@ -560,7 +560,7 @@ the geometry extension. Admission and sector correctness do not qualify their
 loaders or raster/border effects.
 
 
-`scripts/sim_atari_st_demo.py` runs an original raw disk with independently
+`sources/misteross/scripts/sim_atari_st_demo.py` runs an original raw disk with independently
 pinned 192 KiB firmware on the actual CPU/chipset model. Its default ROM
 digest selects stock EmuTOS; an explicit `--rom-sha256` admits an independently
 identified original TOS image without changing its bytes. It freezes source,
@@ -612,7 +612,7 @@ sound-bus wait. These overrides change the recorded compiled model.
 
 `--mfp-wait-states 0..8` explicitly overrides the standard four-state MFP access policy;
 its selected value is recorded in the source-bound result. Run
-`python3 scripts/analyse_atari_st_raster_trace.py OUTPUT --output SUMMARY.json`
+`python3 sources/misteross/scripts/analyse_atari_st_raster_trace.py OUTPUT --output SUMMARY.json`
 from the FES root after completion to check artifact digests and summarize
 logo equality, connected-bit palette repeats and interrupt positions. `--shared-memory` instead uses the existing `st_boot_memory_sim_top` fixture:
 the original disk is preloaded into the separate SDRAM buffer before CPU release,

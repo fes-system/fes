@@ -380,6 +380,30 @@ class CorePlanTest(unittest.TestCase):
         finally:
             case.tearDown()
 
+    def test_ds_tools_in_family_and_nightly_simulations(self):
+        import yaml
+        workflows = Path(native_core.__file__).resolve().parents[1] / ".github/workflows"
+        for filename, job in (("core-ci.yml", "simulation"), ("nightly.yml", "native-simulation")):
+            with self.subTest(workflow=filename):
+                config = yaml.safe_load((workflows / filename).read_text())["jobs"][job]
+                self.assertIn("matrix.simulation == 'nds' && 'debian:trixie-slim' || ''", config["container"])
+                steps = config["steps"]
+                commands = [step.get("run", "") for step in steps]
+                install, = (i for i, cmd in enumerate(commands) if "binutils-arm-none-eabi" in cmd)
+                self.assertEqual(steps[install]["if"], "matrix.simulation == 'nds'")
+                self.assertEqual(install, 0)  # git must be available before checkout
+                self.assertIn("apt-get update", commands[install])
+                self.assertIn("make -C ", "\n".join(commands[install + 1:]))
+                self.assertIn("apt-get install", commands[install])
+                for package in ("git", "g++", "python3", "libsdl2-dev", "tcl", "yosys"):
+                    self.assertIn(package, commands[install].split())
+                self.assertNotIn("verilator", commands[install])
+                if job == "simulation":
+                    self.assertIn("'trixie' || 'ubuntu24'", str(steps))
+                    for step in steps:
+                        if "sudo apt-get" in step.get("run", ""):
+                            self.assertEqual(step["if"], "matrix.simulation != 'nds'")
+
     def test_reusable_workflow_assembles_at_fes_ref_and_runs_the_plan(self):
         workflow = (Path(native_core.__file__).resolve().parents[1] / ".github/workflows/core-ci.yml").read_text()
         import yaml

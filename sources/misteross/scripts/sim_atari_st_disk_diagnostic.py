@@ -9,7 +9,7 @@ native FPGA compilation or electrical hardware. Requires Verilator and C++17.
 The ROM must be the independently verified stock EmuTOS 192US 1.4 image.
 
 Example (no FPGA/compiler/GPU operation):
-python3 scripts/sim_atari_st_disk_diagnostic.py --rom /absolute/etos192us.img \\
+python3 sources/misteross/scripts/sim_atari_st_disk_diagnostic.py --rom /absolute/etos192us.img \\
   --output out/validation/atari-st/disk-guest-REV --revision HEAD --seconds 15
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ import subprocess
 import threading
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
 CPU = "cores/fes-common/rtl/m68000/"
@@ -40,7 +40,7 @@ RTL += [CPU + name for name in (
 DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "sim/st_boot_disk_sim_top.sv"
 TEST = PREFIX + CORE + "sim/boot_disk_tb.cpp"
-HELPERS = ["scripts/atari_st_disk_diagnostic.py", "scripts/sim_atari_st_disk_diagnostic.py"]
+HELPERS = [PREFIX + "scripts/atari_st_disk_diagnostic.py", PREFIX + "scripts/sim_atari_st_disk_diagnostic.py"]
 
 
 def sha(data):

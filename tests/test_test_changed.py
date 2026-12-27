@@ -63,14 +63,13 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(targets, ["sim-fes-pcxt", "sim-fes-pcxt-fdc", "sim-fes-pcxt-write",
                                    "sim-fes-pcxt-media", "sim-fes-pcxt-mailbox", "sim-fes-pcxt-dos"])
 
-    def test_atari_st_and_68000_changes_select_machine_and_video_simulation(self):
+    def test_shared_68000_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/m68000/m68000.sv")
-        self.change("sources/misteross/cores/fes-atari-st/rtl/st_machine.sv")
         result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["atari-st", "m68000"])
+        self.assertEqual(result["impact"]["cores"], ["m68000"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        self.assertEqual(targets, ["sim-fes-atari-st", "sim-fes-m68000"])
+        self.assertEqual(targets, ["sim-fes-m68000"])
 
     def test_original_z80_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv")
