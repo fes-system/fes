@@ -395,7 +395,10 @@ starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-e
 The built-in profile maps LCD pixels to the same raw coordinates as
 before, X = 256 + 14x and Y = 256 + 18y. Its second stored point is
 (255,191), so the last column and row extrapolate by one pixel.
-Supplied settings reach the guest unchanged.
+The loader uses the newest valid firmware settings record for boot RAM.
+If both CRC or counter checks fail it marks the settings bad and uses the
+built-in calibration. SPI reads always return the supplied flash bytes
+when firmware is present.
 Later writes to the guest RAM copy leave the host calibration unchanged.
 
 Host tests use synthetic media, mock registers and simulated display

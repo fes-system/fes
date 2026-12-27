@@ -463,6 +463,14 @@ the smallest power of two in that range that fits the file. Only the
 [chip size byte](https://mgba-emu.github.io/gbatek/#ds-cartridge-protocol)
 changes. The loader still transfers the original bytes and exact length.
 
+The host checks both [firmware settings records](https://mgba-emu.github.io/gbatek/#ds-firmware-user-settings)
+before copying either to boot RAM. A valid record has a matching CRC16
+over its first 112 bytes and a 16-bit counter in the range 0–127. With
+two valid records the second wins only if its counter follows the first
+modulo 128. A single valid record wins regardless of its counter. If
+neither passes, direct entry sets the bad-settings word at `0x027ff864`
+and supplies the built-in profile. The SPI flash stays byte-for-byte intact.
+
 The host snapshots the two calibration points when it loads the user
 profile. Both supplied firmware and the built-in SPI profile count
 screen coordinates from (1,1). The host subtracts one from each
