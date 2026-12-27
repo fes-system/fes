@@ -174,6 +174,21 @@ func TestFirstRunNetworkStepWaitsOrGoesOffline(t *testing.T) {
 	waitRoom(t, app, "example.setup-update")
 }
 
+// Set a static address on the Network step opens Settings › Network.
+func TestFirstRunNetworkStepOpensStaticAddressSettings(t *testing.T) {
+	app := startFirstRun(t, t.TempDir(), 1280, 720)
+	app.SetKitWiredStatus(func() string { return "Not connected" })
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-network")
+	app.mu.Lock()
+	app.runLauncherActionLocked("setup_static")
+	app.mu.Unlock()
+	if s := app.Snapshot(); !s.Settings.Open || s.Settings.Title != "Network" {
+		t.Fatalf("setup_static opened settings=%v title=%q status=%q", s.Settings.Open, s.Settings.Title, s.Status)
+	}
+}
+
 // An unfinished first run reopens at the step it was on, as after a
 // restart for an update.
 func TestFirstRunResumesAtTheSavedStep(t *testing.T) {
