@@ -633,6 +633,33 @@ func TestC64FieldNotesShelf(t *testing.T) {
 	}
 }
 
+func TestC64NotebookStartsOnlyTheNewCopyOnConfirm(t *testing.T) {
+	a, _ := newShelfAppFor(t, &shelfHost{core: "fes.c64", keptKnown: true, notes: true,
+		sizes: [2]int64{protocol.C64DiskBytes, protocol.C64DiskBytes}})
+	a.mu.Lock()
+	a.room = &rooms.Instance{}
+	a.mu.Unlock()
+	shelfPick(t, a, "shelf-notebook")
+	shelfPick(t, a, "shelf-make")
+	a.mu.Lock()
+	a.diskShelfBackLocked()
+	a.mu.Unlock()
+	shelfPick(t, a, "shelf-notebook")
+	shelfPick(t, a, "shelf-make")
+
+	// Confirm the preselected action without moving the cursor. The first
+	// notebook is still on the shelf and has the same template.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.coreLibrary.Open || a.launch.GameID != "" {
+		t.Fatal("creating a notebook started the computer")
+	}
+	a.handleCoreLibraryLocked(CmdSelect)
+	if a.coreLibrary.Open || a.launch.GameID != "fpga-field-notes-64-2" {
+		t.Fatalf("wanted the second notebook, got %q", a.launch.GameID)
+	}
+}
+
 func TestC64NotebookKeepsShelfWhenChangesUnknown(t *testing.T) {
 	a, _ := newShelfAppFor(t, &shelfHost{core: "fes.c64", keptKnown: false, notes: true,
 		sizes: [2]int64{protocol.C64DiskBytes, protocol.C64DiskBytes}})
