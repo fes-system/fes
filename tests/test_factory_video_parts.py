@@ -585,6 +585,7 @@ class ResolverTransactionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(lambda: self.unseal())
+        self.part = video.recipes.recipe_for(self.core_id).video_part or {}
         self.source = self.root / "source"
         self.source.mkdir()
         self.package_id = "a" * 64
@@ -616,9 +617,9 @@ class ResolverTransactionTests(unittest.TestCase):
                 "recipe_sha256": "2" * 64}
 
     def shell(self):
-        shell = self.source / video.VIDEO_OUTPUTS[self.current["map"]]
+        shell = self.source / (self.part["shell_output"] if self.part else video.VIDEO_OUTPUTS[self.current["map"]])
         shell.mkdir(parents=True)
-        for name in (video.ST_SHELL_MEMBERS if self.core_id == "fes.atari-st" else video.SHELL_MEMBERS):
+        for name in (*video.SHELL_MEMBERS, *self.part.get("shell_members", [])):
             (shell / name).write_bytes(b"fixture evidence")
 
     def build_part(self, source, shell, package, profile, recipe, env):
@@ -721,7 +722,19 @@ class STResolverTransactionTests(ResolverTransactionTests):
 
     def setUp(self):
         super().setUp()
-        self.current["map"] = video.ST_MAP
+        self.current["map"] = self.part["map"]
+
+    def test_raster_cache_keeps_its_original_member_set(self):
+        self.shell()
+        self.resolve()
+        self.assertEqual(list(self.cache.glob("*/direct/cart-synth.json")), [])
+
+    def test_another_cores_profile_is_refused(self):
+        self.shell()
+        self.current["map"] = "fes.coleco-video.socket/1"
+        with self.assertRaisesRegex(ValueError, "unsupported factory video profile"):
+            self.resolve()
+        self.assertEqual(self.builder.call_count, 0)
 
     def test_sealed_companion_and_parts_are_reused_without_producer_invocation(self):
         self.shell()

@@ -31,6 +31,17 @@ package_selection_env = "FES_ATARI_ST_PACKAGE_SELECTION"
 quartus_role = "no oracle required"
 optional = true
 
+# How the factory builds and checks this core's direct and scanlines parts.
+# Seed 5 routes both against the current sealed shell.
+[recipes.video_part]
+adapter = "scripts.atari_st_factory_video"
+producer = "scripts/build_atari_st_video_part.py"
+output = "build/atari-st-video-parts"
+map = "fes.atari-st-video.socket/1"
+shell_output = "build/fes-atari-st-oss"
+shell_members = ["rom-map.json"]
+placer_seed = 5
+
 [recipes.pnr]
 seeds = [4, 5, 2, 1, 3, 6, 7, 8, 9, 10]
 timing_weights = [2000]
