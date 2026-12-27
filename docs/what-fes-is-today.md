@@ -170,6 +170,7 @@ says how one is made.
 | `mister.svi328` | Spectravideo SVI-328 | v2 |
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | held-back |
+| `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
