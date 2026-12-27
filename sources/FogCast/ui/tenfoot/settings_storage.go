@@ -97,6 +97,13 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 	}
 	if st.page.Port != 0 {
 		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games from a computer", Value: a.contentPageValueLocked()})
+		if st.page.PINRequired != nil {
+			pin := "On"
+			if !*st.page.PINRequired {
+				pin = "Off · anyone on your network can open it"
+			}
+			rows = append(rows, SettingsRow{ID: "storage-page-pin", Label: "Games page PIN", Value: pin})
+		}
 	}
 	return rows
 }
@@ -105,11 +112,59 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 // network and the PIN that page asks for.
 func (a *App) contentPageValueLocked() string {
 	page := a.storage.page
-	address := kitWiredAddressFrom(a.kitWiredStatusLocked())
-	if address == "" {
-		return fmt.Sprintf("no network  ·  PIN %s", page.PIN)
+	pin := "PIN " + page.PIN
+	if !contentPagePINRequired(page) {
+		pin = "no PIN"
 	}
-	return fmt.Sprintf("http://%s:%d  ·  PIN %s", address, page.Port, page.PIN)
+	address := contentPageURL(page, kitWiredAddressFrom(a.kitWiredStatusLocked()))
+	if address == "" {
+		return "no network  ·  " + pin
+	}
+	return address + "  ·  " + pin
+}
+
+func contentPagePINRequired(page hostclient.ContentPage) bool {
+	return page.PINRequired == nil || *page.PINRequired
+}
+
+// contentPageURL is the page's address for a browser on the same network, or
+// "" without a page or an address.
+func contentPageURL(page hostclient.ContentPage, address string) string {
+	if page.Port == 0 || address == "" {
+		return ""
+	}
+	return fmt.Sprintf("http://%s:%d", address, page.Port)
+}
+
+// toggleContentPagePINLocked turns the games page PIN off or back on.
+func (a *App) toggleContentPagePINLocked() {
+	st := &a.storage
+	if st.busy || st.page.PINRequired == nil || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	required := !*st.page.PINRequired
+	st.busy = true
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		page, err := client.SetContentPagePIN(ctx, required)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.busy = false
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't change the games page PIN."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.page = page
+		a.publishSetupStatusLocked(a.clockNowLocked())
+	}()
 }
 
 // kitWiredAddressFrom parses the kit's IPv4 address from a wired-link status string.

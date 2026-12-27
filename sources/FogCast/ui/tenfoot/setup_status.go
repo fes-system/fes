@@ -142,6 +142,12 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 	if a.setup.updateNoted {
 		st.Note = a.settingsStatus
 	}
+	if page := a.storage.page; a.kitDisplay {
+		st.GamesPage = contentPageURL(page, st.Address)
+		if st.GamesPage != "" && contentPagePINRequired(page) {
+			st.GamesPagePIN = page.PIN
+		}
+	}
 	return st
 }
 
