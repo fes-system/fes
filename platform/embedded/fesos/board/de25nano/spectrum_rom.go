@@ -30,6 +30,14 @@ func (FabricCPUTransport) WithLiveMediaBatch(base uint64, send func(computer.IO)
 	return withMailboxDataBatch(base, g.FesComputerOpcodeMediaData, send)
 }
 
+// WithMediaInfoBatch permits the six read-only queries for one fes.computer
+// media unit. Eject and the subsequent state check use the ordinary mailbox.
+func (FabricCPUTransport) WithMediaInfoBatch(base uint64, send func(computer.IO) error) error {
+	return withOpcodeBatch(base, maxMediaInfoBatchWrites, "media info", func(opcode uint32) bool {
+		return opcode == g.FesComputerOpcodeMediaInfo
+	}, send)
+}
+
 // WithCoreV2MediaBatch exposes only the fixed fes.core 2.0 chunk and data
 // opcodes to the already-owned session under the caller's bridge observations.
 func (FabricCPUTransport) WithCoreV2MediaBatch(base uint64, send func(computer.IO) error) error {
@@ -107,6 +115,7 @@ func (p *misterShellBatchPort) Write32(offset, value uint32) error {
 }
 
 const (
+	maxMediaInfoBatchWrites      = 6
 	maxInputBatchWrites          = 12
 	maxSessionDisplayBatchWrites = 24
 )

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestGuestKeyboardPhysicalSwitches(t *testing.T) {
@@ -153,6 +154,43 @@ func TestGuestKeyboardReferenceAndBusy(t *testing.T) {
 		if key, mods := k.command(cmd); key != 0 || mods != 0 || k != before {
 			t.Fatal("busy keyboard admitted another input")
 		}
+	}
+}
+
+func TestGuestKeyboardSpectrumHeading(t *testing.T) {
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	snap := Snapshot{
+		Screen: Screen{Width: 1280, Height: 720}, GuestKeyboard: newGuestKeyboard("spectrum"),
+		Affinity: InputGamepad, Prompts: NewPadPrompts(gfx.PromptXbox, nil),
+	}
+	snap.Session.LoadTape = true
+	for model, want := range map[string]string{
+		"":                    "ZX SPECTRUM",
+		"ZX Spectrum":         "ZX SPECTRUM",
+		"48K":                 "ZX SPECTRUM 48K",
+		"128K/+2":             "ZX SPECTRUM 128K/+2",
+		"ZX Spectrum 128K/+2": "ZX SPECTRUM 128K/+2",
+	} {
+		snap.GuestKeyboard.Model = model
+		labels := map[string]gpuTexture{}
+		drawGuestKeyboard(dev, snap, labels, map[string]struct{}{})
+		check := func(text string, size, width int) {
+			t.Helper()
+			key := roomTextKey(rooms.Op{Text: text, Size: size, Face: gfx.WeightBold, MaxW: width})
+			if _, ok := labels[key]; !ok {
+				t.Errorf("model %q missing %q in keyboard bar", model, text)
+			}
+			if _, _, w := gfx.UIText(text, size, gfx.WeightBold, 0); w > width {
+				t.Errorf("%q needs %d px, only %d available", text, w, width)
+			}
+		}
+		check(want, 25, 350)
+		check(snap.GuestKeyboard.message(snap), 20, 299)
+		check(snap.GuestKeyboard.hints(snap), 18, 475)
 	}
 }
 

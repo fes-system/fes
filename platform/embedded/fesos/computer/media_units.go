@@ -237,6 +237,23 @@ func (c *Computer) InsertMedia(ctx context.Context, unit uint8, data []byte, exp
 	return o.transferMediaUnit(unit, data, expectedMin, expectedMax, requireEmpty, send)
 }
 
+// With a live MAC, checking ownership per register for all six info fields
+// can consume the eject deadline. Only these read-only queries may share a
+// guard. The eject and its empty-state check retain their own observations.
+func (o *operation) checkEjectUnit(unit uint8) error {
+	if batch, ok := o.io.(interface{ WithMediaInfoBatch(func(IO) error) error }); ok && !o.c.resetHeld {
+		return batch.WithMediaInfoBatch(func(port IO) error {
+			prev := o.io
+			o.io = port
+			defer func() { o.io = prev }()
+			_, err := o.readMediaUnitInfo(unit)
+			return err
+		})
+	}
+	_, err := o.readMediaUnitInfo(unit)
+	return err
+}
+
 // EjectMedia ejects the medium from the specified unit and verifies empty state.
 func (c *Computer) EjectMedia(ctx context.Context, unit uint8) (err error) {
 	if uint32(unit) >= g.FesComputerMediaUnitCount {
@@ -247,7 +264,7 @@ func (c *Computer) EjectMedia(ctx context.Context, unit uint8) (err error) {
 		return err
 	}
 	defer func() { o.finish(err) }()
-	if _, err = o.readMediaUnitInfo(unit); err != nil {
+	if err = o.checkEjectUnit(unit); err != nil {
 		return err
 	}
 	if err = o.mutate(g.FesComputerOpcodeMediaEject, uint32(unit), 0); err != nil {
