@@ -69,6 +69,17 @@ class DiagnosticChecks(unittest.TestCase):
                 self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
         self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
 
+    def test_systems_tab_is_home_before_and_after_play(self):
+        self.caption = ('Hold kit\nGet More\nFES\nGAMES\nSettings\n2\nPC COMPATIBLE\nComputers\n'
+                        'Consoles\n0\nHandhelds\n0\nArcade\n0\nNo games\nUtilities\n0\n'
+                        'Y Info\nB Back\nA Open\nLB/RB Tab')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        for missing in ('Get More', 'FES', 'Utilities', 'A Open', 'LB/RB Tab'):
+            with self.subTest(missing=missing):
+                self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
     def test_interleaved_diagnostics_use_independent_claims_and_live_reads(self):
         for phase in ('before', 'restore'):
             for serial in fb.KITS:
