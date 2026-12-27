@@ -2342,8 +2342,9 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	std::vector<std::uint8_t> bios;
 	std::unique_ptr<RawCdFile> media;
+	const auto* boot = ActiveMisterShell() ? MisterMegaCdBoot(active_package_->info().descriptor) : nullptr;
 	auto error = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, size,
-		binding.base_media_id, clock_, deadline, &bios, &media);
+		binding.base_media_id, clock_, deadline, &bios, &media, boot);
 	if (!error.ok()) return error;
 	if (!media || !media->tracks().front().data || media->tracks().front().start != 0)
 		return {ErrorCode::invalid_request, "Sega CD requires a Mode 1 boot track at LBA zero", "request"};
@@ -5149,6 +5150,12 @@ Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,
  if(!driver||active_driver_!=driver)
   return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
  return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
+}
+std::string NativeHardware::PausedButton() const
+{
+ // Only a running arcade game sets it, so the active driver need not be asked for.
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

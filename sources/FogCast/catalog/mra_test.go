@@ -383,10 +383,10 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 }
 
-func TestAnArcadeLibraryListsItsMRAsOnly(t *testing.T) {
+func TestAnArcadeLibrarySkipsTheZipsItsMRAsRead(t *testing.T) {
 	rootPath := t.TempDir()
-	writeArcadeZip(t, filepath.Join(rootPath, "mame", "puckman.zip"), zipMember{"a", []byte("A")})
-	if err := os.WriteFile(filepath.Join(rootPath, "Pac-Man (Midway).mra"), []byte("<x><rbf>pacman</rbf></x>"), 0o644); err != nil {
+	writeArcadeZip(t, filepath.Join(rootPath, "mame", "dkong.zip"), zipMember{"a", []byte("A")})
+	if err := os.WriteFile(filepath.Join(rootPath, "Donkey Kong.mra"), []byte("<x><rbf>dkong</rbf></x>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	store := openScannerStore(t)

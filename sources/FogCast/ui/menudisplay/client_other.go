@@ -32,6 +32,7 @@ type Status struct {
 	Format                                      string
 	DisplayedSequence, Underflows               uint64
 	Picture                                     []int
+	Paused                                      string
 	Live                                        *Live
 }
 

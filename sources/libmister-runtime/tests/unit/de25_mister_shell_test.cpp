@@ -92,7 +92,11 @@ public:
 	}
 	mister::Error Write32(std::uint32_t offset, std::uint32_t value) override
 	{
-		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
+		if (offset == FesMisterShellControlOffset) {
+			if (!ignore_run_write) run = value & 1;
+			run_changes.push_back(run);
+			return {};
+		}
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
 		if (offset == FesMisterShellAudioCapCsrOffset) {
 			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
@@ -115,6 +119,10 @@ public:
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
+			if (open && files.size() >= 3 && files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6}) {
+				expansion_while_running |= run != 0;
+				if (fail_expansion) return {mister::ErrorCode::io_failed, "32X file transfer failure"};
+			}
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
 			files.back().insert(files.back().end(), bank.begin(), bank.begin() + value);
 			count += int(value);
@@ -268,6 +276,8 @@ public:
 	std::vector<std::vector<std::uint8_t>> keys;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
+	std::vector<std::uint32_t> run_changes;
+	bool expansion_while_running = false, ignore_run_write = false;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
@@ -275,7 +285,7 @@ public:
 	std::vector<std::array<std::uint16_t, 3>> sticks;
 	std::vector<std::uint16_t> status_words;
 	std::array<std::uint16_t, 8> status{};
-	bool dropped = false, video_ready = true;
+	bool dropped = false, video_ready = true, fail_expansion = false;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
@@ -1565,6 +1575,45 @@ void TestCps15SettingsAndTwoButtons()
 	assert(driver.SetController(1, kMisterShellPadSelect, 0, 100).ok() && fake.second == 0x800);
 }
 
+void TestAnArcadePauseNamesTheButtonThatEndsIt()
+{
+	FakeShell fake;
+	fake.config = "A.ARKANOID;;J1,Fire,Fast,Start P1,Coin,Start P2,Pause;jn,A,B,Start,Select,R,L;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	auto pads = [&](std::uint16_t first, std::uint16_t second) {
+		assert(driver.SetController(0, first, 0, 100).ok() && driver.SetController(1, second, 0, 100).ok());
+		return driver.PausedButton();
+	};
+	// A console core's Pause need not be a toggle: only an arcade game reports one.
+	assert(pads(kMisterShellPadL, 0).empty() && pads(0, 0).empty());
+	assert(driver.LoadMedia(ArcadeStream("", "", {{0, {1}}}), 100).ok());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadA, 0).empty());
+	assert(pads(kMisterShellPadL, 0) == "l" && pads(kMisterShellPadL | kMisterShellPadA, 0) == "l");
+	assert(pads(0, 0) == "l");
+	// Either pad ends it. A second pad's press during the first's is not another.
+	assert(pads(0, kMisterShellPadL).empty() && pads(kMisterShellPadL, kMisterShellPadL).empty());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadL, 0) == "l");
+	// Holding the core in reset ends the pause.
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Quiesce(context, 100).error.ok() && driver.PausedButton().empty());
+
+	const std::string config = "X;;J1,Fire,Pause;jn,A,L;";
+	auto pause = [&](const std::string& names, const std::string& defaults) {
+		return MisterPauseButton(config, names, MisterJoystickMap(config, names, defaults));
+	};
+	using Entry = std::pair<std::uint32_t, std::uint32_t>;
+	assert(pause("", "") == Entry(kMisterShellPadL, 0x20));
+	assert(pause("Jump,-,Coin, PAUSE", "A,Select,X") == Entry(kMisterShellPadX, 0x80));
+	// No Pause button, one without a control, and one off the twelve buttons.
+	assert(pause("Jump,Coin", "A,B") == Entry() && pause("Jump,Pause", "A") == Entry());
+	assert(pause("Jump,Pause", "A,L2") == Entry());
+}
+
 void TestCps2ByteBurstsAndSixButtons()
 {
 	FakeShell fake;
@@ -1711,6 +1760,7 @@ void TestMegaCdMountAndSave()
 		bios[0] = 0x12;
 		bios[1] = 0x34;
 		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).ok());
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1}));
 		assert(driver.SetOption(6, 2, 100).ok());
 		std::vector<CoreOption> options;
 		assert(driver.Options(&options, 100).ok());
@@ -1738,6 +1788,122 @@ void TestMegaCdMountAndSave()
 		assert((end[-2] == std::vector<std::uint16_t>{0x53, 0xff}));
 		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
 		assert(!driver.ReadBackup(&saved, 100).ok());
+	}
+}
+
+void TestMegaCd32XBoot()
+{
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterMegaCdCoreId;
+	descriptor.target.programming_profile = "de25-mister-shell-v1";
+	descriptor.abi.minor = 6;
+	descriptor.format = 6;
+	assert(!MisterMegaCdBoot(descriptor));
+	descriptor.has_firmware = true;
+	CoreFirmwareSlot slot;
+	slot.id = "sega32x";
+	slot.delivery = "mister-ioctl";
+	slot.files = {{"master", 6, {"32x_m_bios.bin"}, {2048}}, {"slave", 6, {"32x_s_bios.bin"}, {1024}}};
+	descriptor.firmware.slots.push_back(slot);
+	const auto* boot = MisterMegaCdBoot(descriptor);
+	assert(boot && boot->payload_bytes == 3072);
+	auto wrong = descriptor;
+	wrong.firmware.slots.front().files[1].target_index = 5;
+	assert(!MisterMegaCdBoot(wrong));
+	wrong = descriptor;
+	wrong.target.programming_profile = "mister-megacd-v1";
+	assert(!MisterMegaCdBoot(wrong));
+
+	// Keep the same digest, BIOS, sector zero and save slot whether or not
+	// firmware is supplied. Include two tracks to catch shifted table offsets.
+	using Bytes = std::vector<std::uint8_t>;
+	Bytes cd{'F','E','S','M','C','D','1',0};
+	cd.resize(40);
+	cd[8] = 2;
+	cd[12] = 10;
+	cd[24] = 1;
+	cd[28] = cd[32] = 4;
+	cd.resize(40 + kMegaCdBiosBytes, 0x5a);
+	cd.resize(cd.size() + 10 * kRawSectorBytes, 0x81);
+	Sha256 hash;
+	hash.Update(cd.data(), cd.size());
+	const auto digest = Sha256Hex(hash.Final());
+	Bytes stream{'F','E','S','B','O','O','T','1', 2,0,0,0, 6,0,0,0, 0,8,0,0, 6,0,0,0, 0,4,0,0};
+	for (unsigned i = 0; i != 3072; ++i) stream.push_back(std::uint8_t((i >> 8) ^ i));
+	stream.insert(stream.end(), cd.begin(), cd.end());
+	FixedClock clock;
+	Bytes bios;
+	auto open = [&](const Bytes& data, const RawCdBoot* declared) {
+		char path[] = "/tmp/de25_megacd_XXXXXX";
+		const int fd = mkstemp(path);
+		assert(fd >= 0 && write(fd, data.data(), data.size()) == ssize_t(data.size()));
+		close(fd);
+		std::unique_ptr<RawCdFile> media;
+		const auto result = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, data.size(), digest,
+			clock, 100, &bios, &media, declared);
+		unlink(path);
+		assert(!media || result.ok());
+		return media;
+	};
+	assert(!open(stream, nullptr));
+	assert(open(cd, boot)->boot().empty());
+	for (auto offset : {0, 8, 12, 16, 20, 24, 3100, 3140, int(stream.size()) - 1}) {
+		auto broken = stream;
+		broken[offset] ^= 1;
+		assert(!open(broken, boot));
+	}
+	assert(!open(Bytes(stream.begin(), stream.begin() + 3099), boot));
+	{
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		fake.ignore_run_write = true;
+		Bytes ram(kMegaCdBackupBytes);
+		auto media = open(stream, boot);
+		assert(media && !driver.LoadMegaCd(bios, std::move(media), ram, 100).ok());
+		assert(fake.run && (fake.status_word & 1) && fake.files.empty() && !fake.mounted);
+	}
+	for (bool fail : {false, true}) {
+		auto media = open(stream, boot);
+		assert(media && media->tracks().size() == 2 && media->tracks()[1].start == 4);
+		assert(bios == Bytes(kMegaCdBiosBytes, 0x5a));
+		std::uint8_t first = 0;
+		assert(media->Read(0, &first, 1) && first == 0x81);
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		fake.ram.resize(kMegaCdBackupBytes);
+		fake.fail_expansion = fail;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		Bytes ram(kMegaCdBackupBytes, 0x42);
+		const auto result = driver.LoadMegaCd(bios, std::move(media), ram, 100);
+		assert(fake.ram == ram && fake.mounted == 1);
+		assert(!fake.expansion_while_running);
+		if (fail) {
+			assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0}));
+			assert(!result.ok() && (fake.status_word & 1));
+			assert(!driver.LoadMegaCd(bios, open(stream, boot), ram, 100).ok());
+			assert(fake.status_word & 1);
+			continue;
+		}
+		assert(result.ok() && !(fake.status_word & 1));
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+		const auto end = fake.files.end();
+		assert((end[-7] == std::vector<std::uint16_t>{0x55, 5}));
+		assert((end[-4] == std::vector<std::uint16_t>{0x55, 6}));
+		assert((end[-3] == std::vector<std::uint16_t>{0x53, 0xff}));
+		assert(end[-2].size() == 1537 && end[-2][0] == 0x54);
+		for (unsigned i = 0; i < 3072; i += 2)
+			assert(end[-2][1 + i / 2] == (stream[28 + i] | (stream[29 + i] << 8)));
+		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
 	}
 }
 
@@ -2534,10 +2700,12 @@ int main()
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
 	TestCps15SettingsAndTwoButtons();
+	TestAnArcadePauseNamesTheButtonThatEndsIt();
 	TestCps2ByteBurstsAndSixButtons();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestMegaCdDriveOverShell();
 	TestMegaCdMountAndSave();
+	TestMegaCd32XBoot();
 	TestMegaCdRequiresWideMegaCdCore();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();

@@ -269,9 +269,9 @@ an interface without the ones it extends, or any other format or version is
 refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
-`misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
-DE25 transport against the Verilated RTL of all three machines. Host software
-coverage only; DE25 hardware acceptance of these machines does not exist.
+The Atari ST family's `boards/de25nano/atari-st/driver_proof.py` runs this
+driver and its DE25 transport against that machine's Verilated RTL. Host
+software coverage only; no hardware is involved.
 
 The static format5 variant additionally requires the optional
 `fes.expansion.zx81-bus` 2.0 declaration. It retains all nine required standard

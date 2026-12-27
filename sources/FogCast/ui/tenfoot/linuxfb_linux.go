@@ -211,6 +211,7 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			snap := app.Snapshot()
 			if display, ok := dev.(*gfx.MenuDisplay); ok && (snap.Surround.Active || snap.Surround.Machine != "") {
 				snap.Surround.Picture = display.SessionPicture()
+				snap.Surround.Paused = display.SessionPaused()
 			}
 			snapped := time.Now()
 			wasPaused := hold.paused
