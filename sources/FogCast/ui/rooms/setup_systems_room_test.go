@@ -206,3 +206,44 @@ func TestSetupSystemsRoomTicksEveryFreeSystemWithNoGamesFound(t *testing.T) {
 		t.Fatalf("no games found screen:\n%s", text)
 	}
 }
+
+func TestSetupSystemsRoomKeepsTheFocusedSystemAsTheScanGoesOn(t *testing.T) {
+	svc := &fakeStarterCatalogSvc{fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
+		{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+		{SourceID: "official", CoreID: "mister.vectrex", System: "vectrex", FamilyID: "vectrex", Label: "Vectrex", Status: "ready"},
+	}}}}
+	folders := &fakeFolderServices{scan: hostclient.LibraryScanStatus{Running: true, Roots: []hostclient.LibraryScanRoot{
+		{RootID: "a", System: "nes", State: "done", Games: 4},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: folders, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "4 games found") })
+	// NES, Atari ST, Vectrex: move to Vectrex.
+	inst.Input("down")
+	inst.Input("down")
+	folders.mu.Lock()
+	folders.scan = hostclient.LibraryScanStatus{Roots: []hostclient.LibraryScanRoot{
+		{RootID: "a", System: "nes", State: "done", Games: 4},
+		{RootID: "b", System: "vectrex", State: "done", Games: 2},
+	}}
+	folders.mu.Unlock()
+	// The Vectrex moves up beside the NES and is ticked; the focus follows
+	// it, so X unticks the Vectrex and A installs the NES alone.
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 2") })
+	inst.Input("sort")
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 1") })
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.installed[0] != "core:official:mister.nes" {
+		t.Fatalf("installed %v", svc.installed)
+	}
+}

@@ -34,6 +34,8 @@ local found_any, scan_running, touched = false, false, false
 local scan_elapsed, scan_reading = 0, false
 
 local function changed() generation = generation + 1 end
+-- publish is defined below; scan results arrive before it in the file.
+local publish
 
 local function plural(n, one, many)
   if n == 1 then return "1 " .. one end
@@ -145,7 +147,7 @@ end
 -- apply_found sets each row's game count from FOUND and, until the person
 -- changes a tick, ticks just the rows with games (when any were found),
 -- with those rows first.
-local function apply_found()
+local function apply_found(fresh)
   for _, row in ipairs(ROWS) do
     local n = 0
     for sys in pairs(row.systems) do n = n + (FOUND[sys] or 0) end
@@ -158,6 +160,8 @@ local function apply_found()
     local free = not row.installed and not row.needs_rom
     row.ticked = free and (not found_any or row.found > 0)
   end
+  -- Keep the focus on the same system when the order changes.
+  local focused = not fresh and ROWS[row_focus] or nil
   local function rank(row)
     if row.found == 0 then return 3 end
     return row.ticked and 1 or 2
@@ -167,6 +171,9 @@ local function apply_found()
     return string.lower(a.label) < string.lower(b.label)
   end)
   row_focus = 1
+  for i, row in ipairs(ROWS) do
+    if row == focused then row_focus = i end
+  end
 end
 
 -- read_found reads the library scan's per-system game counts.
@@ -184,6 +191,8 @@ local function read_found()
     FOUND, found_any, scan_running = counts, any, sc.running == true
     apply_found()
     changed()
+    -- The ticks can change which buttons there are.
+    publish()
   end)
 end
 
@@ -236,7 +245,7 @@ local function buttons()
   return { { label = "Skip", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
 end
 
-local function publish()
+publish = function()
   if section == "rows" and (phase ~= "pick" or #ROWS == 0) then section = "buttons" end
   if section == "rows" then
     row_focus = math.max(1, math.min(row_focus, #ROWS))
@@ -263,7 +272,7 @@ local function fetch(refresh)
     else
       ROWS = build_rows(snap)
       phase = "pick"
-      apply_found()
+      apply_found(true)
       if #ROWS == 0 then
         local why = "The catalog lists no systems for this FES."
         for _, s in ipairs(snap.sources or {}) do
