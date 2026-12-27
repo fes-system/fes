@@ -367,6 +367,10 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if !ok {
 		return
 	}
+	if machineMediaPanel(snap) {
+		drawMachineMedia(dev, snap, panel, labels, used)
+		return
+	}
 	rows := snap.TapePicker.Rows
 	title := strings.TrimSpace(snap.TapePicker.Title)
 	if title == "" {

@@ -29,6 +29,40 @@ func TestSetControllerUsesBoundFullSnapshot(t *testing.T) {
 	}
 }
 
+func TestSetControllerWithSticksCarriesAxes(t *testing.T) {
+	responseLine := fixtureLines(t, "protocol-v2.jsonl")[5]
+	fixture := newSequenceSocketFixture(t, []string{responseLine + "\n"})
+	client := NewClient(fixture.path)
+	for _, bad := range []ControllerRequest{
+		{PackageID: fixturePackageID, Generation: 1, Buttons: 0x1000},
+		{PackageID: fixturePackageID, Generation: 1, Keypad: 1, Axes: &[4]int16{}},
+		{PackageID: fixturePackageID, Generation: 1, Axes: &[4]int16{0, -32768, 0, 0}},
+	} {
+		if _, err := client.SetController(context.Background(), bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	request := ControllerRequest{PackageID: fixturePackageID, Generation: 1, Port: 1, Buttons: 0xf010, Axes: &[4]int16{32767, -32767, 0, -1}}
+	if _, err := client.SetController(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	requests := fixture.wait(t)
+	if len(requests) != 1 {
+		t.Fatal("incorrect request count")
+	}
+	var got struct {
+		Buttons uint16  `json:"buttons"`
+		Keypad  uint16  `json:"keypad"`
+		Axes    []int16 `json:"axes"`
+	}
+	if err := json.Unmarshal([]byte(requests[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Buttons != 0xf010 || got.Keypad != 0 || len(got.Axes) != 4 || got.Axes[0] != 32767 || got.Axes[1] != -32767 || got.Axes[3] != -1 {
+		t.Fatalf("request %s", requests[0])
+	}
+}
+
 type controllerRetirementControl struct {
 	Control
 	status    Protocol2Response

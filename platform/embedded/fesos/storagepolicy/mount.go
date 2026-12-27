@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -288,6 +289,23 @@ func (v *Volume) hasWritableMountCollision(cleanLower, rawName string) bool {
 		}
 	}
 	return false
+}
+
+// IsCaseInsensitivePath reports whether the backing filesystem for name
+// resolves path components case-insensitively (true for root FAT32, false
+// for attached mounts such as FESDATA3 ext4 unless the mount declares otherwise).
+func (v *Volume) IsCaseInsensitivePath(name string) bool {
+	clean := path.Clean(strings.TrimPrefix(name, "/"))
+	if clean == "" || clean == "." {
+		return true
+	}
+	if sub, subPath, _, ok := v.routeMount(clean); ok {
+		if ci, ok := sub.(interface{ IsCaseInsensitivePath(string) bool }); ok {
+			return ci.IsCaseInsensitivePath(subPath)
+		}
+		return false
+	}
+	return true
 }
 
 // Open implements fs.FS, routing attached mounts before FAT32.

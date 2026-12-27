@@ -251,7 +251,7 @@ local function refresh_state()
     if err then
       -- Older or paired hosts may not serve folders_state; keep Continue
       -- focused and say so in words rather than the transport error.
-      err_note = "Can't read the games folders on this kit right now. Continue, and add them later in Settings."
+      err_note = "Can't read the games folders on this FES right now. Continue, and add them later in Settings."
       generation = generation + 1
       publish()
       return
@@ -676,7 +676,7 @@ function draw()
   fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
   local single = false
   if #SPECS == 0 then
-    S.text(g, "No machine on this kit reads games from a folder yet.", x, y, w)
+    S.text(g, "No machine on this FES reads games from a folder yet.", x, y, w)
   end
   -- The list scrolls to keep the focused row in view.
   local first = 1

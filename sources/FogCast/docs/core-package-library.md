@@ -1195,18 +1195,31 @@ The experimental PC286 follows these same hard-disk commands. Its fixed
 12 MHz profile needs no machine settings. Use Stop to save disk changes
 and reopen the same game with the same base disk to restore them.
 
-A pc386 library entry binds one immutable raw hard-disk image (`.img`): 1 to
-128 MiB in whole 512-byte sectors, with the `hard-disk` media role. Import it
-through its own route, the only one that stores media above 32 MiB:
+A pc386 library entry binds one immutable raw hard-disk image (`.img`) in
+whole 512-byte sectors, with the `hard-disk` media role: 1 to 128 MiB on DE10,
+up to 2 GiB on DE25 cores with `fes.fabric.de25-ata-paged` 1.0, and under
+128 GiB on those that also declare `fes.fabric.de25-ata-paged-large` 1.0. An
+Amiga entry follows the same commands. Import an image through its own route,
+the only one besides the CD route that stores media above 32 MiB:
 
 ```sh
 curl -sS -X POST -H 'Content-Type: application/octet-stream' \
   --data-binary @freedos.img http://127.0.0.1:8787/api/v1/core-media/hard-disk
 ```
 
-or with the CLI, which snapshots the file, checks it is a whole number of
-sectors within the limit before uploading, and waits the host's hard-disk
-import budget:
+or with the CLI, which checks the file is a whole number of sectors within the
+limit, hashes it, uploads it from where it is, and waits the host's hard-disk
+import budget. It fails if the host stored other bytes than it hashed.
+
+The import takes any size some core takes; selection and launch check the
+package's limit. The host stores an image of more than 2 GiB as a file in the
+directory `<catalog>.media` beside the catalog database, not in the database,
+so allow for its full size there. It checks the digest at import. After that it
+checks only that the file is there with the right size, and opens it in place
+at launch; the kit checks the digest again when it receives the image. If the
+file is missing or damaged, for example after a catalog was copied or restored
+without its `.media` directory, import the same image again. Removing unused
+media deletes the files of images that no entry uses.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-hard-disk-install /absolute/path/freedos.img
@@ -1228,7 +1241,8 @@ that does not end on a cylinder still names the heads and sectors per track it
 was written with. When several geometries fit, the first entry's end CHS read
 as the last head and sector of a cylinder picks one. A table with no filled
 CHS takes 16 heads and 63 sectors. Cylinders follow from the size, capped at
-16383. A table that fits no geometry, fits only geometries with more than 16
+16383, or at 65535 for a core that takes large images. An override goes up to
+16383 cylinders. A table that fits no geometry, fits only geometries with more than 16
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is
@@ -1264,9 +1278,12 @@ At launch the host stages the image on the kit by SHA-256 (`POST
 `X-FogCast-Disk-Image`, and the upload needs the kit lease). The kit verifies
 the digest, keeps the four most recently launched images under
 `/media/fat/fogcast/disk-images/`, and reuses a staged copy, so relaunching
-does not move the image again. Before writing an upload it removes unfinished
-uploads and all but the three most recent other images; a card that is still
-full answers `CACHE_FULL`. A staged copy that no longer matches its digest
+does not move the image again. Beside each image it writes the
+[chunk list](../../mister-packages/docs/media-data.md#staged-image-chunk-list)
+that lets the runtime check a DE25 disk as it is read. Before writing an
+upload it removes unfinished uploads, all but the three most recent other
+images, and more of those, oldest first, while the upload does not fit; a card
+that is still full answers `CACHE_FULL`. A staged copy that no longer matches its digest
 fails the runtime's base check at launch (`corrupt_data`, phase `identity`);
 the kit then removes it, so the next launch stages it again. A CRC mismatch
 reported by the core (phase `input`) leaves the staged copy alone, since the
@@ -1323,3 +1340,4 @@ fogcast --api http://127.0.0.1:8787 --json eject-floppy A
 Catalog schema 27 admits the `floppy` role. Catalog schema 28 adds
 `disk_translation` (`0` none, `1` LBA, `2` LARGE, `3` R-ECHS) on `core_entries`
 for DE25 paged ATA hard disks up to 2 GiB (`fes.fabric.de25-ata-paged` 1.0).
+A core with `fes.fabric.de25-ata-paged-large` 1.0 takes images under 128 GiB.

@@ -349,3 +349,112 @@ func TestExpandPartitionRetryAfterIncompleteMBRGrow(t *testing.T) {
 	}
 	verifyPartitionE2fsck(t, diskPath, p3Start, plan.TargetSectors)
 }
+
+func TestCreatePartitionByLabel(t *testing.T) {
+	t.Run("creates partition and preserves p1/p2", func(t *testing.T) {
+		const diskBytes = int64(512) << 20
+		bf, diskPath, _, _ := buildSparseMBRDisk(t, 0, diskBytes, nil, "")
+
+		// Seed p1 and p2 sectors so we can verify they are untouched.
+		p1Seed := bytes.Repeat([]byte("P1"), 256)
+		p2Seed := bytes.Repeat([]byte("P2"), 256)
+		if err := bf.WriteSectors(2048, p1Seed); err != nil {
+			t.Fatal(err)
+		}
+		if err := bf.WriteSectors(2048+4096, p2Seed); err != nil {
+			t.Fatal(err)
+		}
+		var mbrBefore [512]byte
+		if err := bf.ReadSectors(0, mbrBefore[:]); err != nil {
+			t.Fatal(err)
+		}
+
+		vol, plan, err := ext4.CreatePartitionByLabel(bf, "FESDATA3")
+		if err != nil {
+			t.Fatalf("CreatePartitionByLabel: %v", err)
+		}
+		if plan.Action != ext4part.ActionCreate || plan.PartitionIndex != 3 {
+			t.Fatalf("got plan %+v, want create in slot 3", plan)
+		}
+		ctx := context.Background()
+		if err := vol.CreateFile(ctx, "hello.txt", []byte("first-boot")); err != nil {
+			t.Fatalf("CreateFile: %v", err)
+		}
+		if err := vol.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+		verifyPartitionE2fsck(t, diskPath, plan.StartLBA, plan.TargetSectors)
+
+		var mbrAfter [512]byte
+		if err := bf.ReadSectors(0, mbrAfter[:]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(mbrBefore[:478], mbrAfter[:478]) || !bytes.Equal(mbrBefore[494:], mbrAfter[494:]) {
+			t.Fatal("CreatePartitionByLabel modified MBR bytes outside slot 3")
+		}
+		p1After := make([]byte, 512)
+		p2After := make([]byte, 512)
+		if err := bf.ReadSectors(2048, p1After); err != nil {
+			t.Fatal(err)
+		}
+		if err := bf.ReadSectors(2048+4096, p2After); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(p1Seed, p1After) || !bytes.Equal(p2Seed, p2After) {
+			t.Fatal("CreatePartitionByLabel modified p1 or p2 contents")
+		}
+
+		// Calling again must return ErrNothingToExpand without mutating MBR.
+		if _, _, err := ext4.CreatePartitionByLabel(bf, "FESDATA3"); !errors.Is(err, ext4.ErrNothingToExpand) {
+			t.Fatalf("second create got %v, want ErrNothingToExpand", err)
+		}
+		var mbrSecond [512]byte
+		if err := bf.ReadSectors(0, mbrSecond[:]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(mbrAfter[:], mbrSecond[:]) {
+			t.Fatal("second CreatePartitionByLabel call mutated MBR")
+		}
+	})
+
+	t.Run("refuses to resize existing smaller partition", func(t *testing.T) {
+		p3Raw := makeExt4Image(t, "FESDATA3", 64, 4096, "")
+		bf, _, _, _ := buildSparseMBRDisk(t, 64<<20, 256<<20, p3Raw, "")
+		var mbrBefore [512]byte
+		if err := bf.ReadSectors(0, mbrBefore[:]); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, _, err := ext4.CreatePartitionByLabel(bf, "FESDATA3"); !errors.Is(err, ext4.ErrNothingToExpand) {
+			t.Fatalf("got err=%v, want ErrNothingToExpand", err)
+		}
+		var mbrAfter [512]byte
+		if err := bf.ReadSectors(0, mbrAfter[:]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(mbrBefore[:], mbrAfter[:]) {
+			t.Fatal("CreatePartitionByLabel mutated MBR when existing p3 was smaller than disk")
+		}
+	})
+
+	t.Run("returns ErrNothingToExpand when no trailing free space", func(t *testing.T) {
+		// p1 ends at sector 6144, p2 ends at sector 10240 (5 MiB total disk).
+		const diskBytes = int64(10240) * block.SectorSize
+		bf, _, _, _ := buildSparseMBRDisk(t, 0, diskBytes, nil, "")
+		var mbrBefore [512]byte
+		if err := bf.ReadSectors(0, mbrBefore[:]); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, _, err := ext4.CreatePartitionByLabel(bf, "FESDATA3"); !errors.Is(err, ext4.ErrNothingToExpand) {
+			t.Fatalf("got err=%v, want ErrNothingToExpand", err)
+		}
+		var mbrAfter [512]byte
+		if err := bf.ReadSectors(0, mbrAfter[:]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(mbrBefore[:], mbrAfter[:]) {
+			t.Fatal("CreatePartitionByLabel mutated MBR when disk had no trailing space")
+		}
+	})
+}

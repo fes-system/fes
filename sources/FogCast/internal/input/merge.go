@@ -26,6 +26,11 @@ const (
 
 const controllerPortCount = 2
 
+// stickAxes are a pad's axes in the order of a snapshot with sticks: left X,
+// left Y, right X, right Y. Only a core that declares fes.gamepad.analog gets
+// the second pair.
+var stickAxes = [...]remoteinput.Code{remoteinput.AxisLeftX, remoteinput.AxisLeftY, remoteinput.AxisRightX, remoteinput.AxisRightY}
+
 func frameEvent(f protocol.InputFrame) remoteinput.Event {
 	return remoteinput.Event{
 		Player: f.Player,
@@ -73,9 +78,9 @@ func mergeSnapshots(local, remote remoteinput.Snapshot) remoteinput.Snapshot {
 		codes = append(codes, code)
 	}
 	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
-	axes := map[remoteinput.Code]int16{
-		remoteinput.AxisLeftX: mergeAxis(axisValue(local, remoteinput.AxisLeftX), axisValue(remote, remoteinput.AxisLeftX)),
-		remoteinput.AxisLeftY: mergeAxis(axisValue(local, remoteinput.AxisLeftY), axisValue(remote, remoteinput.AxisLeftY)),
+	axes := make(map[remoteinput.Code]int16, len(stickAxes))
+	for _, code := range stickAxes {
+		axes[code] = mergeAxis(axisValue(local, code), axisValue(remote, code))
 	}
 	return remoteinput.Snapshot{Pressed: codes, Axes: axes}
 }
@@ -155,7 +160,7 @@ func sendSnapshotDiff(inner bridge.Sink, prev, next remoteinput.Snapshot) error 
 			}
 		}
 	}
-	for _, code := range []remoteinput.Code{remoteinput.AxisLeftX, remoteinput.AxisLeftY} {
+	for _, code := range stickAxes {
 		if axisValue(prev, code) != axisValue(next, code) {
 			if err := inner.Apply(axisFrame(code, axisValue(next, code))); err != nil {
 				return err

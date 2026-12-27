@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,10 +22,13 @@ const (
 	AtaDiskUnit uint8 = uint8(generated.FesComputerAtaDiskUnit)
 	// AtaDiskMinBytes and AtaDiskMaxBytes bound a raw image on DE10, a whole
 	// number of AtaDiskSectorBytes sectors. AtaDiskPagedMaxBytes bounds a raw
-	// image on DE25 cores that declare fes.fabric.de25-ata-paged 1.0 (2 GiB).
+	// image on DE25 cores that declare fes.fabric.de25-ata-paged 1.0 (2 GiB),
+	// and AtaDiskLargeMaxBytes one on cores that also declare
+	// fes.fabric.de25-ata-paged-large 1.0 (128 GiB less a sector, all LBA28 has).
 	AtaDiskMinBytes      int64 = int64(generated.FesComputerAtaDiskMinBytes)
 	AtaDiskMaxBytes      int64 = int64(generated.FesComputerAtaDiskMaxBytes)
 	AtaDiskPagedMaxBytes int64 = int64(generated.FesDe25AtaPagedMaxBytes)
+	AtaDiskLargeMaxBytes int64 = int64(generated.FesDe25AtaPagedLargeMaxSectors) * AtaDiskSectorBytes
 	AtaDiskSectorBytes   int64 = int64(generated.FesComputerAtaDiskSectorBytes)
 	// AtaDiskChunkBytes is the dirty-map and delta chunk size.
 	AtaDiskChunkBytes uint32 = generated.FesComputerAtaDiskChunkBytes
@@ -57,6 +61,10 @@ func AtaDiskInterface() RuntimeContract {
 func De25AtaPagedInterface() RuntimeContract {
 	return RuntimeContract{ID: "fes.fabric.de25-ata-paged", Major: 1, Minor: 0}
 }
+
+// De25AtaPagedLargeInterfaceID is the optional interface of a paged ATA disk
+// that takes images past 2 GiB.
+const De25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large"
 
 func PersistenceWordsInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesComputerInterfacePersistenceWordsID, Major: generated.FesComputerInterfacePersistenceWordsMajor, Minor: generated.FesComputerInterfacePersistenceWordsMinor}
@@ -93,9 +101,19 @@ func DeclaresDe25AtaPaged(descriptor corepackage.Descriptor) bool {
 	return DeclaresAtaDisk(descriptor) && declaresRequired(descriptor, De25AtaPagedInterface())
 }
 
+// DeclaresDe25AtaPagedLarge reports a paged ATA disk that takes images past 2 GiB.
+func DeclaresDe25AtaPagedLarge(descriptor corepackage.Descriptor) bool {
+	return DeclaresDe25AtaPaged(descriptor) && slices.ContainsFunc(descriptor.Interfaces, func(i corepackage.Interface) bool {
+		return i.ID == De25AtaPagedLargeInterfaceID && i.Major == 1 && i.Minor == 0
+	})
+}
+
 // AtaDiskMaxBytesFor returns the hard-disk size ceiling for descriptor:
-// 2 GiB on DE25 paged ATA, 128 MiB on DE10.
+// 128 MiB on DE10, 2 GiB on DE25 paged ATA, more when it takes large images.
 func AtaDiskMaxBytesFor(descriptor corepackage.Descriptor) int64 {
+	if DeclaresDe25AtaPagedLarge(descriptor) {
+		return AtaDiskLargeMaxBytes
+	}
 	if DeclaresDe25AtaPaged(descriptor) {
 		return AtaDiskPagedMaxBytes
 	}
@@ -111,15 +129,36 @@ func DeclaresPc386Machine(descriptor corepackage.Descriptor) bool {
 
 // AdmitAtaDiskSizeFor reports a raw image length admitted up to maxBytes.
 func AdmitAtaDiskSizeFor(size, maxBytes int64) bool {
-	return maxBytes >= AtaDiskMinBytes && maxBytes <= AtaDiskPagedMaxBytes &&
+	return maxBytes >= AtaDiskMinBytes && maxBytes <= AtaDiskLargeMaxBytes &&
 		size >= AtaDiskMinBytes && size <= maxBytes && size%AtaDiskSectorBytes == 0
 }
 
 // AdmitHardDiskImportSize reports a raw image length any FogCast hard-disk
-// target admits (1 MiB to 2 GiB in whole 512-byte sectors). Launch admission
-// still enforces each package's exact limit via AtaDiskMaxBytesFor.
+// target admits (1 MiB to 128 GiB less a sector, in whole 512-byte sectors).
+// Launch admission still enforces each package's exact limit via
+// AtaDiskMaxBytesFor.
 func AdmitHardDiskImportSize(size int64) bool {
-	return AdmitAtaDiskSizeFor(size, AtaDiskPagedMaxBytes)
+	return AdmitAtaDiskSizeFor(size, AtaDiskLargeMaxBytes)
+}
+
+// HardDiskImportSizeMessage says what AdmitHardDiskImportSize takes.
+const HardDiskImportSizeMessage = "hard-disk image must be at least 1 MiB and under 128 GiB, in whole 512-byte sectors"
+
+// AtaDiskStatusMaxBytesFor is the limit descriptor's live disk unit reports.
+// The core's DiskInfo has 32 bits for it, so a disk that takes large images
+// reports the paged limit.
+func AtaDiskStatusMaxBytesFor(descriptor corepackage.Descriptor) int64 {
+	return min(AtaDiskMaxBytesFor(descriptor), AtaDiskPagedMaxBytes)
+}
+
+// ataDiskMaxCylinders is the most cylinders a disk of a target whose limit is
+// maxBytes reports. Only large disks go past 16,383, for guests that address
+// the whole disk by cylinder, as Kickstart 3.1 does.
+func ataDiskMaxCylinders(maxBytes int64) int64 {
+	if maxBytes > AtaDiskPagedMaxBytes {
+		return int64(generated.FesDe25AtaPagedLargeMaxCylinders)
+	}
+	return int64(generated.FesComputerAtaDiskMaxCylinders)
 }
 
 // DiskGeometry is the physical CHS geometry the disk reports in IDENTIFY
@@ -141,7 +180,7 @@ func (g DiskGeometry) ValidFor(size, maxBytes int64) bool {
 	if maxBytes <= AtaDiskMaxBytes && g.Translation != AtaDiskTranslationNone {
 		return false
 	}
-	return AdmitAtaDiskSizeFor(size, maxBytes) && g.Cylinders >= 1 && uint32(g.Cylinders) <= generated.FesComputerAtaDiskMaxCylinders &&
+	return AdmitAtaDiskSizeFor(size, maxBytes) && g.Cylinders >= 1 && int64(g.Cylinders) <= ataDiskMaxCylinders(maxBytes) &&
 		g.Heads >= 1 && uint32(g.Heads) <= generated.FesComputerAtaDiskMaxHeads &&
 		g.SectorsPerTrack >= 1 && uint32(g.SectorsPerTrack) <= generated.FesComputerAtaDiskMaxSectorsPerTrack &&
 		int64(g.Cylinders)*int64(g.Heads)*int64(g.SectorsPerTrack) <= size/AtaDiskSectorBytes
@@ -318,10 +357,7 @@ func InferDiskGeometryFor(mbr []byte, size, maxBytes int64) (DiskGeometry, error
 	}
 	if len(fields) == 0 {
 		heads, sectors := uint16(16), uint16(63)
-		cylinders := sectorsTotal / int64(heads) / int64(sectors)
-		if max := int64(generated.FesComputerAtaDiskMaxCylinders); cylinders > max {
-			cylinders = max
-		}
+		cylinders := min(sectorsTotal/int64(heads)/int64(sectors), ataDiskMaxCylinders(maxBytes))
 		translation := AtaDiskTranslationNone
 		if allowTranslation && cylinders > 1024 {
 			// Prefer Bochs LBA when it does not clip cylinders past 1024;
@@ -507,7 +543,7 @@ func (d StagedDisk) ValidFor(maxBytes int64) bool {
 }
 
 func (d StagedDisk) Valid() bool {
-	return d.ValidFor(AtaDiskPagedMaxBytes)
+	return d.ValidFor(AtaDiskLargeMaxBytes)
 }
 
 // LibraryMachineBinding keys the staged disks and any machine settings
@@ -515,6 +551,7 @@ func (d StagedDisk) Valid() bool {
 type LibraryMachineBinding struct {
 	GameID         string
 	DreamcastImage string
+	Model3Image    string
 	Disk           *StagedDisk
 	Floppies       []StagedFloppy
 	CD             *StagedCD
@@ -525,6 +562,10 @@ type LibraryMachineBinding struct {
 func (b LibraryMachineBinding) Valid() bool {
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
+			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
+	if b.Model3Image != "" {
+		return ValidMediaGameID(b.GameID) && ValidateDigest(b.Model3Image) == nil &&
 			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
 	}
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
@@ -546,6 +587,9 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
 	if b.DreamcastImage != "" {
 		h.Set(DreamcastImageHeader, b.DreamcastImage)
+	}
+	if b.Model3Image != "" {
+		h.Set(Model3ImageHeader, b.Model3Image)
 	}
 	if b.Disk != nil {
 		h.Set(DiskImageHeader, b.Disk.SHA256)
@@ -575,16 +619,27 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 // the kit to fill from its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	gd := h.Values(DreamcastImageHeader)
+	m3 := h.Values(Model3ImageHeader)
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
 	if len(gd) > 0 {
-		if len(gd) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
+		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
 			return nil, false
 		}
 		b := &LibraryMachineBinding{GameID: games[0], DreamcastImage: gd[0]}
+		if !b.Valid() {
+			return nil, false
+		}
+		return b, true
+	}
+	if len(m3) > 0 {
+		if len(m3) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || m3[0] == "" {
+			return nil, false
+		}
+		b := &LibraryMachineBinding{GameID: games[0], Model3Image: m3[0]}
 		if !b.Valid() {
 			return nil, false
 		}
@@ -647,7 +702,7 @@ const (
 
 func HardDiskRequestErrorFor(maxBytes int64) *APIError {
 	return &APIError{Code: CodeBadRequest, Phase: "request",
-		Message: fmt.Sprintf("hard-disk media requires a raw image of 1 to %d MiB in whole 512-byte sectors, with at most 16383 cylinders, 16 heads and 63 sectors per track inside it", maxBytes>>20)}
+		Message: fmt.Sprintf("hard-disk media requires a raw image of 1 to %d MiB in whole 512-byte sectors, with at most %d cylinders, 16 heads and 63 sectors per track inside it", (maxBytes+AtaDiskSectorBytes)>>20, ataDiskMaxCylinders(maxBytes))}
 }
 
 func HardDiskRequestError() *APIError {

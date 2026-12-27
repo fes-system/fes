@@ -1253,15 +1253,18 @@ the core recomputes, and saved at Stop as content-addressed dirty chunks under
 a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
 1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
 window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
-against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+against the staged base image (up to 2 GiB, or 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
 staging files until Stop freezes the guest and publishes the merged manifest;
 when a pending spill is replaced, its old file is removed once no pending or
 committed chunk references its content hash. A per-digest shared staging lease
 keeps an unpublished spill alive across concurrent manifest collection; a
 successful publication or explicit removal releases the writer's lease.
-The server verifies the staged base image against its media identity before
-granting the window. It passes optional BIOS CMOS `39h` translation mode in
+Before granting the window the server loads the base image's chunk list
+(`<image>.chunks`), or without a valid one hashes the whole image against its
+media identity and writes the list; it then checks each base chunk as it reads
+it. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window. Host coverage only.
 
@@ -1924,7 +1927,7 @@ Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
 
-### DE10-Nano MiSTer Sega CD
+### MiSTer Sega CD on DE10 and DE25 Linux
 
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
 bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
@@ -1932,6 +1935,14 @@ track and optional CD audio. The shared raw-disc reader verifies and
 retains the staged file. The Mega-CD worker answers the core's drive
 commands and sends data and CDDA through its two file slots. It shares the
 cartridge driver's SPI lock with input and backup transfers.
+
+On DE25 the same media identity selects the same drive on the active
+MiSTer shell. The core must identify itself as wide MegaCD with file bursts
+(shell 1.6 or newer). The shell driver owns reset and serializes drive
+polls, controller traffic and saves with its existing mutex. It uses file
+index 0 for the BIOS, 2 for data sectors and 4 for CD audio. The worker
+waits for the core's audio FIFO before priming two sectors. Region changes
+apply to the next load because they can retune the SDRAM clock.
 
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it

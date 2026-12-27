@@ -156,8 +156,12 @@ func launcherGamepadEvent(e remoteinput.Event) bool {
 	if e.Device != remoteinput.DeviceGamepad {
 		return false
 	}
+	// The right stick, the triggers and the stick clicks pass here for every
+	// core. The host refuses them unless the running core takes a pad with its
+	// sticks (fes.gamepad.analog).
 	if e.Kind == remoteinput.KindAxis {
-		return e.Action == remoteinput.ActionAbsolute && (e.Code == remoteinput.AxisLeftX || e.Code == remoteinput.AxisLeftY) && e.Value >= -32768 && e.Value <= 32767
+		return e.Action == remoteinput.ActionAbsolute && e.Value >= -32768 && e.Value <= 32767 &&
+			(e.Code == remoteinput.AxisLeftX || e.Code == remoteinput.AxisLeftY || e.Code == remoteinput.AxisRightX || e.Code == remoteinput.AxisRightY)
 	}
 	if e.Kind != remoteinput.KindButton || (e.Action != remoteinput.ActionPress && e.Action != remoteinput.ActionRelease) || e.Value != 0 {
 		return false
@@ -166,7 +170,8 @@ func launcherGamepadEvent(e remoteinput.Event) bool {
 		return true
 	}
 	switch e.Code {
-	case remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight, remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonC, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR, remoteinput.ButtonStart, remoteinput.ButtonSelect:
+	case remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight, remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonC, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR, remoteinput.ButtonStart, remoteinput.ButtonSelect,
+		remoteinput.ButtonL2, remoteinput.ButtonR2, remoteinput.ButtonL3, remoteinput.ButtonR3:
 		return true
 	}
 	return false

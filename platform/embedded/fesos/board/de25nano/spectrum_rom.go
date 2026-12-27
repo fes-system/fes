@@ -219,13 +219,21 @@ func (p *spectrumROMPort) admitWrite(value uint32) bool {
 		return false
 	}
 	if p.writes == 0 {
-		if p.opcode == g.FesCoreOpcodeMediaData {
+		switch p.opcode {
+		case g.FesCoreOpcodeMediaData:
 			if index%g.FesCoreMediaHeaderStride != 0 || index/g.FesCoreMediaHeaderStride >= g.FesCoreMediaUnitCount {
 				return false
 			}
 			p.chunkBase = index
-		} else if index != 0 {
-			return false
+		case g.FesComputerOpcodeMediaData:
+			if index%g.FesComputerMediaHeaderStride != 0 || index/g.FesComputerMediaHeaderStride >= g.FesComputerMediaUnitCount {
+				return false
+			}
+			p.chunkBase = index
+		default:
+			if index != 0 {
+				return false
+			}
 		}
 	}
 	if index != p.chunkBase+p.writes {

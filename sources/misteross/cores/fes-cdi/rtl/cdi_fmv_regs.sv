@@ -44,6 +44,8 @@
 //   h11E      a word of the audio stream     h200 bit 15: DMA to the audio
 //   h210/h212 AVR, the audio's clock: reading h212 takes the whole of it,
 //             h212 gives its low half and h210 the high half taken then
+//   h208      the audio stream wanted (cdi_fmv_audio takes it from the
+//             strobe); h20A reads the one playing (`a_current`)
 //   h21A      AISR, cleared by its read (its bits set by a_set)
 //   h21C      AIER: the AISR bits that interrupt
 //
@@ -147,13 +149,14 @@ module cdi_fmv_regs #(
     output logic [15:0] a_value,
     input  logic [15:0] a_set,              // AISR bits to set
     input  logic [31:0] a_avr,
+    input  logic [4:0]  a_current,          // the audio stream playing
     input  logic        a_drained           // the audio's bytes given are all in its state (cdi_fmv_audio)
 );
     localparam logic [12:0] W_WIDTH = 13'h29, W_HEIGHT = 13'h2A, W_ASPECT = 13'h2B, W_TC0 = 13'h2C, W_TC1 = 13'h2D,
                             W_ROOM = 13'h2F, W_VIER = 13'h30, W_VISR = 13'h31, W_VTIM = 13'h32, W_RUN = 13'h46,
                             W_CLOCK = 13'h4C, W_NEWEST = 13'h50, W_AFTER = 13'h52, W_PERIOD = 13'h54, W_PERIOD2 = 13'h55,
                             W_VCMD = 13'h60, W_VSEL = 13'h62, W_GCR = 13'h6D, W_ICR = 13'h6E, W_VDATA = 13'h6F,
-                            W_ADATA = 13'h8F, W_ACMD = 13'h100, W_AVR_HI = 13'h108, W_AVR_LO = 13'h109,
+                            W_ADATA = 13'h8F, W_ACMD = 13'h100, W_ACURS = 13'h105, W_AVR_HI = 13'h108, W_AVR_LO = 13'h109,
                             W_AISR = 13'h10D, W_AIER = 13'h10E,
                             W_BORDER_R = 13'h33, W_BORDER_G = 13'h34, W_BORDER_B = 13'h35, W_WIN_Y = 13'h3A,
                             W_WIN_X = 13'h3B, W_WIN_H = 13'h3C, W_WIN_W = 13'h3D, W_SRC_Y = 13'h3E, W_SRC_X = 13'h3F;
@@ -239,6 +242,7 @@ module cdi_fmv_regs #(
             W_AFTER:  value = run_a4;
             W_PERIOD, W_PERIOD2: value = {4'd0, v_period90};
             W_AISR:   value = aisr;
+            W_ACURS:  value = {11'd0, a_current};
             W_AVR_LO: value = a_avr[15:0];
             W_AVR_HI: value = avr_high;
             default:  value = q;

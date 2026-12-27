@@ -171,3 +171,72 @@ func TestInventoryAndUseWaitForInstallPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func versionedFixture(t *testing.T, version string) (Manifest, []byte) {
+	t.Helper()
+	return fixtureWith(t, map[string]string{"runtime": "2", "fixture": version})
+}
+
+func TestInstalledOrderSurvivesAClockThatWentBack(t *testing.T) {
+	ctx := context.Background()
+	m, first := versionedFixture(t, "1")
+	c := compatibility(m)
+	c.Interfaces = map[string]string{"runtime": "2"}
+	store, err := New(privateRoot(t), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := store.Install(ctx, bytes.NewReader(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first install happened while the clock was ahead of the present one.
+	future := time.Now().Add(24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(store.Root(), "releases", a.ID), future, future); err != nil {
+		t.Fatal(err)
+	}
+	_, second := versionedFixture(t, "2")
+	b, _, err := store.Install(ctx, bytes.NewReader(second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Installed(ctx); err != nil || len(got) != 2 || got[0] != b.ID || got[1] != a.ID {
+		t.Fatalf("installed = %v, %v; want %s first", got, err, b.ID)
+	}
+	if _, created, err := store.Install(ctx, bytes.NewReader(first)); err != nil || created {
+		t.Fatalf("reinstall created=%v err=%v", created, err)
+	}
+	if got, err := store.Installed(ctx); err != nil || got[0] != a.ID {
+		t.Fatalf("installed after reinstall = %v, %v; want %s first", got, err, a.ID)
+	}
+}
+
+func TestRemoveDeletesOneReleaseAndLeavesNoStaging(t *testing.T) {
+	ctx := context.Background()
+	m, archive := fixture(t)
+	store, err := New(privateRoot(t), compatibility(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, _, err := store.Install(ctx, bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", "../incoming", string(bytes.Repeat([]byte("a"), 64))} {
+		if err := store.Remove(ctx, id); err == nil {
+			t.Fatalf("removed %q", id)
+		}
+	}
+	if err := store.Remove(ctx, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := store.List(ctx); err != nil || len(listed) != 0 {
+		t.Fatalf("inventory after removal = %v, %v", listed, err)
+	}
+	if left, err := os.ReadDir(filepath.Join(store.Root(), "incoming")); err != nil || len(left) != 0 {
+		t.Fatalf("staging after removal = %v, %v", left, err)
+	}
+	if _, created, err := store.Install(ctx, bytes.NewReader(archive)); err != nil || !created {
+		t.Fatalf("install after removal: created=%v err=%v", created, err)
+	}
+}

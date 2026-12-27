@@ -46,7 +46,7 @@ func KitNetworkHandler(n KitNetwork) http.Handler {
 		case errors.Is(err, kitnetwork.ErrInvalid):
 			writeError(w, http.StatusBadRequest, "INVALID_NETWORK", strings.TrimPrefix(err.Error(), kitnetwork.ErrInvalid.Error()+": "))
 		case err != nil:
-			writeError(w, http.StatusInternalServerError, "NETWORK_APPLY_FAILED", "the address could not be applied; the kit is back on DHCP")
+			writeError(w, http.StatusInternalServerError, "NETWORK_APPLY_FAILED", "the address could not be applied; your FES is back on DHCP")
 		default:
 			writeJSON(w, http.StatusOK, st)
 		}

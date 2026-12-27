@@ -42,7 +42,7 @@ const (
 	// CheckingStatus is the sofa sentence while play is still unresolved.
 	CheckingStatus = "Still resolving whether this title can play here."
 	// CorePendingStatus is a remembered core while the kit lists its cores.
-	CorePendingStatus = "Still checking this kit's machines."
+	CorePendingStatus = "Still checking the machines on this FES."
 	// CheckingAction is Confirm on Checking: wait, never launch.
 	CheckingAction = "Wait. Do not launch."
 	// EditionChoiceStatus is Needs a choice among playable editions.

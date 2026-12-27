@@ -655,7 +655,7 @@ local function picture(part)
   end
   if part == "upper" then return end
 
-  local setup_notice=pending() and "Restart needed: the running machine still uses its old setup." or (readonly and "Inspect only. This kit cannot save Next start." or "Changing the setup needs a restart.")
+  local setup_notice=pending() and "Restart needed: the running machine still uses its old setup." or (readonly and "Inspect only. This FES cannot save Next start." or "Changing the setup needs a restart.")
   local ny = ty + 108
   if ny + 24 <= upper_end + 4 then
     bevel(rx, ny, rw, 24, T.surface, true)
@@ -693,7 +693,7 @@ local function picture(part)
       text(fit_name(card_status, 8, cw - 24, BODY), x+20, sy+16, 8, (looking and K.secondary_surface_dim or K.secondary_raised_dim), cw - 24, BODY)
       hit(id, x, sy, cw, 30)
       local preview_note="Previewing. Choose Fit & save setup to use it at the next start."
-      if data and data.expansion_selection == false then preview_note="Previewing. This kit cannot save it." end
+      if data and data.expansion_selection == false then preview_note="Previewing. This FES cannot save it." end
       controls[#controls+1]={id=id,x=x+cw/2,y=sy+15,enabled=true,fn=function() inspected=item.expansion_id message=item.ready and preview_note or item.unavailable_reason remember() end}
     end
   end

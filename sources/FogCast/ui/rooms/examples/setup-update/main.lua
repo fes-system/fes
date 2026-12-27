@@ -81,15 +81,15 @@ local function draw_screen()
   local t = room.theme
   local x, y, w = g.left, g.top, g.right - g.left
   S.frame(g, room.title, "A Choose   B Back   D-pad Move")
-  local title = "LET'S UPDATE YOUR KIT"
+  local title = "LET'S UPDATE YOUR FES"
   if st.next == "" then
     local waiting = st.kit_software == "pending" or st.os_image == "pending"
-    title = waiting and "AN UPDATE IS ON ITS WAY" or "YOUR KIT IS UP TO DATE"
+    title = waiting and "AN UPDATE IS ON ITS WAY" or "YOUR FES IS UP TO DATE"
   end
   y = S.title(g, title, x, y, w)
   y = S.text(g, "Stable gets tested releases. Nightly gets each day's tested build first, and changes more often.", x, y, w, { color = t.secondary, dim = true }) + 6
   y = row(g, x, y, w, "Storage", st.storage, st.storage_text)
-  y = row(g, x, y, w, "Kit software", st.kit_software, st.kit_software_text)
+  y = row(g, x, y, w, "FES software", st.kit_software, st.kit_software_text)
   y = row(g, x, y, w, "System image", st.os_image, st.os_image_text)
   y = row(g, x, y, w, "Installed", st.cores, st.cores_text)
   if st.note and st.note ~= "" then

@@ -30,26 +30,26 @@ module lockstep (
     ref68k old  (`INPUTS, `PINS(a));
     m68020 dut  (`INPUTS, `PINS(b));
     assign {as_n, rw, halt_out, fc} = {a.as_n, a.rw, a.halt_out, a.fc};
-    assign ir = old.r.ir;
+    assign ir = `OLD.r.ir;
 
     logic regs, pins, state, start;
     always_comb begin
-        start = old.r.st == 0;                              // S_START
-        regs = old.r.ccr != dut.r.ccr;
-        for (int i = 0; i < 18; i++) if (old.rf[i] != dut.rf[i]) regs = 1'b1;
+        start = `OLD.r.st == 0;                              // S_START
+        regs = `OLD.r.ccr != dut.cpu.r.ccr;
+        for (int i = 0; i < 18; i++) if (`OLD.rf[i] != dut.cpu.rf[i]) regs = 1'b1;
         pins = {a.fc, a.siz, a.as_n, a.ds_n, a.rw, a.rmc_n, a.data_oe, a.bg_n, a.bus_oe, a.reset_out, a.halt_out} !=
                {b.fc, b.siz, b.as_n, b.ds_n, b.rw, b.rmc_n, b.data_oe, b.bg_n, b.bus_oe, b.reset_out, b.halt_out} ||
                (!a.as_n && a.addr != b.addr) || (a.data_oe && a.data != b.data);
-        state = {old.r.ir, old.r.t1, old.r.t0, old.r.s, old.r.ms, old.r.im} !=
-                {dut.r.ir, dut.r.t1, dut.r.t0, dut.r.s, dut.r.ms, dut.r.im} || old.pcq != dut.pcq;
+        state = {`OLD.r.ir, `OLD.r.t1, `OLD.r.t0, `OLD.r.s, `OLD.r.ms, `OLD.r.im} !=
+                {dut.cpu.r.ir, dut.cpu.r.t1, dut.cpu.r.t0, dut.cpu.r.s, dut.cpu.r.ms, dut.cpu.r.im} || `OLD.pcq != dut.cpu.pcq;
     end
     always_ff @(posedge clk) begin
         bad  <= !init && !rst && (pins || state || (start && regs));
         insn <= clk_en_p && start;
-        fault <= old.flt || dut.flt || old.r.fmt == 4'hB;
+        fault <= `OLD.flt || dut.cpu.flt || `OLD.r.fmt == 4'hB;
         if (init) for (int i = 0; i < 18; i++) begin
-            old.rf[i] <= seed * (2 * i + 3);
-            dut.rf[i] <= seed * (2 * i + 3);
+            `OLD.rf[i] <= seed * (2 * i + 3);
+            dut.cpu.rf[i] <= seed * (2 * i + 3);
         end
     end
 endmodule

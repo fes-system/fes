@@ -79,9 +79,6 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
             if texts is None:
                 texts = script_texts()
             expand(row, core_consumers(row['path'], texts))
-        elif row['path'] in SHARED_CONSUMERS and row['class'] == 'overlay':
-            expand(row, [{'class': 'overlay', 'component': component, 'path': row['path']}
-                         for component in SHARED_CONSUMERS[row['path']]])
         elif row['path'] == 'sources/misteross/toolchain.lock' and row['class'] == 'overlay':
             if texts is None:
                 texts = script_texts()
@@ -91,6 +88,10 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
             if texts is None:
                 texts = script_texts()
             expand(row, script_importers(row['path'], texts))
+        if row['class'] == 'overlay' and row['rule'] in SHARED_CONSUMERS:
+            consumers = (*row.get('consumers', ()), *SHARED_CONSUMERS[row['rule']])
+            expand(row, [{'class': 'overlay', 'component': component, 'path': row['path']}
+                         for component in consumers])
     possible = [row for row in rows if row['path'].startswith(GO_ROOTS) and
                 row['path'] not in EMBEDDED_ONLY_GO_INPUTS]
     commands, unknown = [], []

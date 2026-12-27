@@ -1,0 +1,302 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/de25_model3_loader.hpp"
+#include "native/linux/mmio.hpp"
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace mister;
+using namespace mister::native;
+using namespace mister::native::generated;
+
+class FakeClock final : public Clock {
+public:
+	std::uint64_t now = 100;
+	std::uint64_t NowMs() const override { return now; }
+};
+
+class FakeModel3Bridge final : public Mmio {
+public:
+	std::uint32_t cursor = 0;
+	std::uint32_t status = FesDe25Model3LoaderStatusMemoryReady;
+	std::uint32_t bridge_status = FesDe25Model3LoaderBridgeStatusMemoryReady |
+		FesDe25Model3LoaderBridgeStatusExecHold;
+	std::uint32_t clear_status = 0;
+	std::uint32_t sys_p1 = 0xFFFFFFFFu;
+	std::uint32_t sys_b1 = 0x000000FFu;
+	std::uint32_t adc_lo = 0x80808080u;
+	std::uint32_t adc_hi = 0x80808080u;
+	std::uint32_t eep_ctrl = 0;
+	std::uint32_t eep_wdata = 0;
+	std::array<std::uint16_t, FesDe25Model3LoaderEepromWords> eeprom{};
+	std::map<std::uint32_t, std::uint32_t> bank_b;
+	std::vector<std::uint32_t> cmds;
+
+	Error Read32(std::uint32_t offset, std::uint32_t* value) override
+	{
+		switch (offset) {
+		case FesDe25Model3LoaderBridgeIdOffset:
+			*value = FesDe25Model3LoaderBridgeId;
+			return {};
+		case FesDe25Model3LoaderAddrOffset:
+			*value = cursor;
+			return {};
+		case FesDe25Model3LoaderBridgeStatusOffset:
+			*value = bridge_status;
+			return {};
+		case FesDe25Model3LoaderDataOffset:
+		case FesDe25Model3LoaderDataNoincOffset: {
+			if (cursor & FesDe25Model3LoaderRegPageBit) {
+				*value = RegRead(cursor & 0xFFu);
+			} else {
+				auto it = bank_b.find(cursor);
+				*value = (it == bank_b.end()) ? 0u : it->second;
+				if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+			}
+			return {};
+		}
+		default:
+			return {ErrorCode::io_failed, "unexpected read offset"};
+		}
+	}
+
+	Error Write32(std::uint32_t offset, std::uint32_t value) override
+	{
+		switch (offset) {
+		case FesDe25Model3LoaderAddrOffset:
+			cursor = value & 0x1FFFFFFCu;
+			return {};
+		case FesDe25Model3LoaderDataOffset:
+		case FesDe25Model3LoaderDataNoincOffset:
+			if (cursor & FesDe25Model3LoaderRegPageBit) {
+				RegWrite(cursor & 0xFFu, value);
+			} else {
+				bank_b[cursor] = value;
+				if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
+			}
+			return {};
+		default:
+			return {ErrorCode::io_failed, "unexpected write offset"};
+		}
+	}
+
+private:
+	std::uint32_t RegRead(std::uint32_t r) const
+	{
+		switch (r) {
+		case FesDe25Model3LoaderIdOffset: return FesDe25Model3LoaderId;
+		case FesDe25Model3LoaderStatusOffset: return status;
+		case FesDe25Model3LoaderClearStatusOffset: return clear_status;
+		case FesDe25Model3LoaderInputSysP1Offset: return sys_p1;
+		case FesDe25Model3LoaderInputSysB1Offset: return sys_b1;
+		case FesDe25Model3LoaderInputAdcLoOffset: return adc_lo;
+		case FesDe25Model3LoaderInputAdcHiOffset: return adc_hi;
+		case FesDe25Model3LoaderEepDataOffset: return eeprom[eep_ctrl & 0x3Fu];
+		default: return 0;
+		}
+	}
+
+	void RegWrite(std::uint32_t r, std::uint32_t v)
+	{
+		switch (r) {
+		case FesDe25Model3LoaderCmdOffset:
+			cmds.push_back(v);
+			if (v == FesDe25Model3LoaderCmdClr) {
+				clear_status = FesDe25Model3LoaderClearStatusDone;
+			} else if (v == FesDe25Model3LoaderCmdRun) {
+				assert((bridge_status & FesDe25Model3LoaderBridgeStatusExecHold) == 0);
+				status |= FesDe25Model3LoaderStatusRunning;
+				bridge_status |= FesDe25Model3LoaderBridgeStatusRunning;
+			} else if (v == FesDe25Model3LoaderCmdStop) {
+				status &= ~FesDe25Model3LoaderStatusRunning;
+				bridge_status &= ~FesDe25Model3LoaderBridgeStatusRunning;
+			}
+			break;
+		case FesDe25Model3LoaderInputSysP1Offset: sys_p1 = v; break;
+		case FesDe25Model3LoaderInputSysB1Offset: sys_b1 = v; break;
+		case FesDe25Model3LoaderInputAdcLoOffset: adc_lo = v; break;
+		case FesDe25Model3LoaderInputAdcHiOffset: adc_hi = v; break;
+		case FesDe25Model3LoaderEepDataOffset: eep_wdata = v & 0xFFFFu; break;
+		case FesDe25Model3LoaderEepCtrlOffset:
+			eep_ctrl = v;
+			if (v & 0x80000000u) eeprom[v & 0x3Fu] = static_cast<std::uint16_t>(eep_wdata);
+			break;
+		default: break;
+		}
+	}
+};
+
+void WriteLE32(std::uint8_t* p, std::uint32_t v)
+{
+	p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+	p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+	p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+	p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+std::string MakeTempDir()
+{
+	char tmpl[] = "/tmp/m3-test-XXXXXX";
+	char* dir = mkdtemp(tmpl);
+	assert(dir != nullptr);
+	return std::string(dir);
+}
+
+std::string WriteSyntheticStream(const std::string& dir)
+{
+	const std::string path = dir + "/game.fesm3";
+	std::vector<std::uint8_t> data(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+	std::memcpy(data.data(), "FESM3R1\0", 8);
+	WriteLE32(data.data() + 8, FesDe25Model3LoaderStreamVersion);
+	WriteLE32(data.data() + 12, FesDe25Model3LoaderInputModeBass);
+	WriteLE32(data.data() + 16, 0x01FFFFFFu);
+	WriteLE32(data.data() + 20, 0x000000FFu);
+	WriteLE32(data.data() + 24, 0x80808080u);
+	WriteLE32(data.data() + 28, 0x80808080u);
+	WriteLE32(data.data() + 32, 1u);
+	// Region 0: 16 bytes at 0x06200000 mirrored to 0x06300000.
+	WriteLE32(data.data() + 64, 0x06200000u);
+	WriteLE32(data.data() + 68, 16u);
+	WriteLE32(data.data() + 72, 0x06300000u);
+	WriteLE32(data.data() + 76, 0u);
+	for (std::uint32_t i = 0; i < 4; ++i) {
+		WriteLE32(data.data() + FesDe25Model3LoaderStreamHeaderBytes + i * 4, 0xA0B0C000u + i);
+	}
+	const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	assert(fd >= 0);
+	assert(write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
+	close(fd);
+	return path;
+}
+
+} // namespace
+
+int main()
+{
+	// 1. Header validation rejects bad magic & overlapping mirror.
+	{
+		std::array<std::uint8_t, FesDe25Model3LoaderStreamHeaderBytes> bad{};
+		Model3Header h;
+		assert(!De25Model3Image::ParseHeader(bad.data(), bad.size(), &h).ok());
+
+		std::memcpy(bad.data(), "FESM3R1\0", 8);
+		WriteLE32(bad.data() + 8, FesDe25Model3LoaderStreamVersion);
+		WriteLE32(bad.data() + 12, FesDe25Model3LoaderInputModeVf3);
+		WriteLE32(bad.data() + 32, 1u);
+		WriteLE32(bad.data() + 64, 0x01000000u);
+		WriteLE32(bad.data() + 68, 0x100u);
+		WriteLE32(bad.data() + 72, 0x01000080u); // overlaps
+		assert(!De25Model3Image::ParseHeader(bad.data(), bad.size(), &h).ok());
+	}
+
+	// 2. Input encoding for VF3 and Bass Fishing.
+	{
+		const auto vf3 = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVf3, 0xFFFFFFFFu, 0x80808080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x01u, 0x20u, 0, 0);
+		assert((vf3.sys_p1 & 0xFFu) == 0xEEu);         // Start1 + Coin1 low
+		assert(((vf3.sys_p1 >> 8) & 0xFFu) == 0xDEu);  // P1 Up(b5) + P(b0) low
+		assert(((vf3.sys_p1 >> 16) & 0xFFu) == 0xFDu); // P2 K(b1) low
+		assert(((vf3.sys_p1 >> 24) & 0xFFu) == 0xFFu); // DSW preserved
+
+		const auto bass = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeBass, 0x01FFFFFFu, 0x80808080u, 0x80808080u,
+			0x80u | 0x10u | kModel3InputR, 0, 127, -128);
+		assert((bass.sys_p1 & 0xFFu) == 0xEFu);        // Start1 low
+		assert(((bass.sys_p1 >> 8) & 0xFFu) == 0xEFu); // Cast(b4) low
+		assert(((bass.sys_p1 >> 24) & 0xFFu) == 0x01u);// DSW=0x01 preserved
+		assert((bass.adc_lo & 0xFFu) == 255u);         // X = +127 -> 255
+		assert(((bass.adc_lo >> 8) & 0xFFu) == 0u);    // Y = -128 -> 0
+		assert(((bass.adc_lo >> 16) & 0xFFu) == 255u); // R -> reel high
+	}
+
+	// 3. Full LoadImage -> StartGuest -> Input -> StopAndSave -> Persistence round-trip.
+	{
+		const std::string dir = MakeTempDir();
+		const std::string img_path = WriteSyntheticStream(dir);
+		De25Model3Image img;
+		assert(img.Open(img_path).ok());
+
+		FakeModel3Bridge bridge;
+		FakeClock clock;
+		De25Model3Loader loader(bridge, clock);
+
+		Model3Persistence initial;
+		initial.has_backup_ram = true;
+		initial.backup_ram[0] = 0x5Au;
+		initial.backup_ram[initial.backup_ram.size() - 1] = 0xA5u;
+		initial.has_eeprom = true;
+		initial.eeprom[0] = 0x1234u;
+		initial.eeprom[63] = 0xBEEFu;
+
+		assert(loader.LoadImage(img, 500, &initial).ok());
+		// Mirror region written identically.
+		assert(bridge.bank_b[0x06200000u] == 0xA0B0C000u);
+		assert(bridge.bank_b[0x0620000Cu] == 0xA0B0C003u);
+		assert(bridge.bank_b[0x06300000u] == 0xA0B0C000u);
+		assert(bridge.bank_b[0x0630000Cu] == 0xA0B0C003u);
+		// Backup RAM restored.
+		assert((bridge.bank_b[FesDe25Model3LoaderBackupRamOffset] & 0xFFu) == 0x5Au);
+		// Defaults seeded from header.
+		assert(bridge.sys_p1 == 0x01FFFFFFu);
+		assert(bridge.adc_lo == 0x80808080u);
+
+		// Simulate FesGpCoreDriver::Start releasing exec_hold, then StartGuest.
+		bridge.bridge_status &= ~FesDe25Model3LoaderBridgeStatusExecHold;
+		assert(loader.StartGuest(500, &initial).ok());
+		assert(loader.active());
+		assert((bridge.status & FesDe25Model3LoaderStatusRunning) != 0);
+		assert(bridge.eeprom[0] == 0x1234u);
+		assert(bridge.eeprom[63] == 0xBEEFu);
+
+		// Live input update.
+		InputSnapshot snap;
+		snap.buttons = 0x10u;
+		snap.x = 64;
+		snap.y = -64;
+		assert(loader.ApplyInputSnapshot(snap, 500).ok());
+		assert(((bridge.sys_p1 >> 8) & 0xFFu) == 0xEFu);
+		assert((bridge.adc_lo & 0xFFu) == 192u);
+		assert(((bridge.adc_lo >> 8) & 0xFFu) == 64u);
+
+		// Mutate EEPROM and Backup RAM as guest would, then StopAndSave.
+		bridge.eeprom[1] = 0x5678u;
+		bridge.bank_b[FesDe25Model3LoaderBackupRamOffset + 4] = 0xCAFEBABEu;
+		Model3Persistence saved;
+		assert(loader.StopAndSave(500, &saved).ok());
+		assert(!loader.active());
+		assert((bridge.status & FesDe25Model3LoaderStatusRunning) == 0);
+		assert(saved.has_eeprom && saved.eeprom[1] == 0x5678u && saved.eeprom[63] == 0xBEEFu);
+		assert(saved.has_backup_ram && saved.backup_ram[0] == 0x5Au && saved.backup_ram[4] == 0xBEu);
+
+		const std::string save_dir = dir + "/nested/fes.model3/game1";
+		assert(De25Model3Loader::SavePersistenceFiles(save_dir, saved).ok());
+		Model3Persistence reloaded;
+		assert(De25Model3Loader::LoadPersistenceFiles(save_dir, &reloaded).ok());
+		assert(reloaded.has_eeprom && reloaded.eeprom[1] == 0x5678u);
+		assert(reloaded.has_backup_ram && reloaded.backup_ram[0] == 0x5Au && reloaded.backup_ram[4] == 0xBEu);
+
+		unlink(img_path.c_str());
+		unlink((save_dir + "/eeprom.bin").c_str());
+		unlink((save_dir + "/backup_ram.bin").c_str());
+		rmdir(save_dir.c_str());
+		rmdir((dir + "/nested/fes.model3").c_str());
+		rmdir((dir + "/nested").c_str());
+		rmdir(dir.c_str());
+	}
+
+	std::printf("de25_model3_test: PASS\n");
+	return 0;
+}

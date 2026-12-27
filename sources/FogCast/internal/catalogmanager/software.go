@@ -125,7 +125,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		}
 	}
 	if newest < 0 {
-		offer.Reason = "no kit software published for this base image"
+		offer.Reason = "no FES software published for this base image"
 		return offer, nil
 	}
 	offer.Entry, offer.SourceID = entries[newest], sourceIDs[newest]
@@ -133,7 +133,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 	switch {
 	case offer.PendingID != "":
 		offer.State = SoftwarePending
-		offer.Reason = "switch pending until the kit is idle"
+		offer.Reason = "switch pending until your FES is idle"
 		return offer, nil
 	case offer.Entry.ID == running:
 		offer.State = SoftwareCurrent
@@ -163,7 +163,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 			return offer, nil
 		}
 	}
-	offer.Reason = "the running kit software is not an older release of this channel"
+	offer.Reason = "the running FES software is not an older release of this channel"
 	return offer, nil
 }
 
@@ -226,7 +226,7 @@ func (m *Manager) EnqueueKitSoftware(offer SoftwareOffer, requester string) (Job
 	if !ok || !src.Official {
 		return JobSnapshot{}, fmt.Errorf("catalog manager: kit software source %q is not an official source", offer.SourceID)
 	}
-	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "Kit software "+entry.Version, func(ctx context.Context, id string) error {
+	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "FES software "+entry.Version, func(ctx context.Context, id string) error {
 		tmpDir, releaseStage, err := m.acquireStagingDir(JobSoftware, offer.SourceID, entry.ID, entry.SHA256)
 		if err != nil {
 			return err

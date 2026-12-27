@@ -3,6 +3,7 @@
 
 #include "native/hardware.hpp"
 #include "native/de25_core_driver.hpp"
+#include "native/de25_model3_loader.hpp"
 #include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
 
@@ -375,6 +376,17 @@ Error SendControllerInput(CoreDriver& driver, const CoreDriverContext& context,
 	return driver.SetButtons(context, input.buttons, deadline).error;
 }
 
+InputRecipe Model3GamepadRecipe(std::uint32_t input_mode)
+{
+	InputRecipe recipe = GamepadRecipe(ProgrammingProfile::fes_gp_v1);
+	recipe.x = kModel3InputX;
+	recipe.y = kModel3InputY;
+	recipe.l = kModel3InputL;
+	recipe.r = kModel3InputR;
+	recipe.analog_stick = (input_mode == generated::FesDe25Model3LoaderInputModeBass);
+	return recipe;
+}
+
 struct PreparedInitialMedia {
 	ComputerMediaSnapshot base;
 	std::unique_ptr<ComputerMediaSnapshot> restored;
@@ -407,6 +419,9 @@ public:
 	// The verified firmware source of a launch-time upload package.
 	std::unique_ptr<ComputerMediaSnapshot> firmware_;
 	std::unique_ptr<De25DreamcastMedia> dreamcast_;
+	std::unique_ptr<De25Model3Image> model3_image_;
+	std::string model3_save_dir_;
+	Model3Persistence model3_saved_;
 	std::unique_ptr<PreparedAtaDisk> ata_disk_;
 	// pc386 launch disks, inserted held after the ATA disk.
 	std::vector<InitialComputerMedia> launch_floppies_;
@@ -882,6 +897,7 @@ Error NativeHardware::RestoreInput(std::uint64_t generation)
 		return {};
 	}
 	CoreDriver* const driver = active_driver_;
+	De25Model3Loader* const model3 = (active_package_ && DeclaresDe25Model3Loader(active_package_->info().descriptor)) ? model3_loader_ : nullptr;
 	const CoreDriverContext context = active_context_;
 	const std::shared_ptr<std::atomic<bool>> identity_verified =
 		std::make_shared<std::atomic<bool>>(false);
@@ -889,10 +905,12 @@ Error NativeHardware::RestoreInput(std::uint64_t generation)
 		std::make_shared<std::atomic<bool>>(!session_display_focused_);
 	Error error = input_.Open(input_identity_, active_input_recipe_,
 		Deadline(clock_, timeouts_.core_io_ms),
-		[driver, context, identity_verified, delivery_enabled](const InputSnapshot& input,
+		[driver, model3, context, identity_verified, delivery_enabled](const InputSnapshot& input,
 			std::uint64_t deadline) {
 			if (!identity_verified->load() ||
 				(!input.IsNeutral() && !delivery_enabled->load())) return Error{};
+			if (model3)
+				return model3->ApplyInputSnapshot(input, deadline);
 			return SendControllerInput(*driver, context, input, deadline);
 		});
 	if (!error.ok()) return WithPhase(std::move(error), "input");
@@ -944,6 +962,17 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 {
 	if (!game_video_.SupportsPlatform(platform_))
 		return {{ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"}, false, ""};
+	if (model3_pending_save_) {
+		const Error persist_err = De25Model3Loader::SavePersistenceFiles(
+			model3_pending_save_dir_, *model3_pending_save_);
+		log_.Write({operation, system, core, "model3_stop_save", persist_err});
+		if (!persist_err.ok()) {
+			ObserveHandoff(operation, persist_err);
+			return {WithPhase(persist_err, "save"), true, ""};
+		}
+		model3_pending_save_.reset();
+		model3_pending_save_dir_.clear();
+	}
 	// A live HPS window goes first: the owner's REAP (the menu's revoke) revokes
 	// the window before the scanout and answers EAGAIN while a guest port still
 	// runs, so the machine is quiesced and its window released before REAP.
@@ -965,6 +994,29 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 					return {WithPhase(stopped, "quiesce"), true, ""};
 				}
 				exposure_stopped = true;
+			}
+			if (model3_loader_ && model3_loader_->active()) {
+				std::unique_ptr<Model3Persistence> saved;
+				if (!model3_save_dir_.empty()) saved.reset(new Model3Persistence);
+				const Error m3err = model3_loader_->StopAndSave(
+					Deadline(clock_, timeouts_.media_io_ms),
+					saved.get());
+				Error persist_err = m3err;
+				if (persist_err.ok() && saved)
+					persist_err = De25Model3Loader::SavePersistenceFiles(model3_save_dir_, *saved);
+				log_.Write({operation, system, core, "model3_stop_save", persist_err});
+				if (!m3err.ok()) {
+					ObserveHandoff(operation, m3err);
+					return {WithPhase(m3err, "save"), true, ""};
+				}
+				if (!persist_err.ok()) {
+					model3_pending_save_ = std::move(saved);
+					model3_pending_save_dir_ = std::move(model3_save_dir_);
+					model3_save_dir_.clear();
+					ObserveHandoff(operation, persist_err);
+					return {WithPhase(persist_err, "save"), true, ""};
+				}
+				model3_save_dir_.clear();
 			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
@@ -1438,6 +1490,7 @@ Capabilities NativeHardware::capabilities() const
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({kGamepadAnalogInterfaceID,1,0});
    shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
@@ -1563,12 +1616,12 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
+     // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
      // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
-     result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
+     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
       generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
@@ -1846,6 +1899,11 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_package_ && DeclaresDe25Model3Loader(active_package_->info().descriptor)) {
+		if (!model3_loader_ || !model3_loader_->active() || keypad != 0)
+			return {ErrorCode::unsupported_interface, "Model 3 loader supports two gamepad ports without keypad", "input"};
+		return model3_loader_->ApplyController(port, buttons, Deadline(clock_, timeouts_.core_io_ms));
+	}
 	if (active_package_ && HasDe25DreamcastWindow(active_package_->info().descriptor)) {
 		auto* dreamcast = dynamic_cast<De25DreamcastCoreDriver*>(active_driver_);
 		if (!dreamcast || port != 0 || keypad != 0)
@@ -1859,6 +1917,17 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
 	return driver->SetController(
 		port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+// A snapshot with sticks reaches only a MiSTer port that declares
+// fes.gamepad.analog: its driver refuses it for any other core.
+Error NativeHardware::SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes)
+{
+	if (session_display_focused_ && (buttons != 0 || axes != ControllerAxes{}))
+		return {}; // UI focus never sends the pad to the running machine.
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetAnalogController(port, buttons, axes, Deadline(clock_, timeouts_.core_io_ms));
+	return {ErrorCode::unsupported_interface, "analog controller ports are inactive", "input"};
 }
 
 // ReleaseControllers lets go of every controller port. A core without
@@ -1946,6 +2015,8 @@ Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId)
+		return LoadMegaCd(path, size, cartridge);
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
 	// Put the running game's save away first: this may be the same game again.
@@ -2266,8 +2337,13 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 		};
 		std::copy(std::begin(footer), std::end(footer), record.bytes.end() - sizeof(footer));
 	}
-	auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
-	error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	if (ActiveMisterShell()) {
+		auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	} else {
+		auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	}
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
 		cartridge_record_ = std::move(record);
@@ -2442,9 +2518,8 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		declared |= interface.id == generated::FesComputerInterfaceMediaAtaDiskID && interface.required;
 	if (!declared || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
-	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
-		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
-	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, De25AtaDiskMaxBytes(descriptor),
+		&admitted->ata_disk_);
 }
 
 Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
@@ -2456,7 +2531,7 @@ Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
 }
 
 Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
-	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+	const AtaDiskImage& image, std::uint64_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
 {
 	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
@@ -2519,7 +2594,6 @@ Error NativeHardware::ClearPc386GuestMemory()
 // the base SHA-256 and image CRC-32; Commit with that CRC.
 Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
 {
-	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 	Error error = disk.file->Read(&ata_delta_);
 	if (!error.ok()) return error;
 	if (driver.AtaDiskPagedCapable()) {
@@ -2528,9 +2602,12 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 		std::unique_ptr<De25PagedAtaServer> server(new De25PagedAtaServer);
 		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_,
 			disk.image.size, disk.identity.base_media_id);
+		// The mailbox deadline starts here: an image without its chunk list
+		// was just hashed, which takes minutes for a large one.
+		const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 		if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 		if (error.ok())
-			error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+			error = driver.CommitAtaDisk(static_cast<std::uint32_t>(disk.image.size / generated::FesComputerAtaDiskSectorBytes),
 				disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, 0, deadline,
 				disk.image.translation);
 		if (!error.ok()) {
@@ -2540,6 +2617,7 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 		ata_paged_server_ = std::move(server);
 		return {};
 	}
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 	error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 	if (!error.ok()) return error;
 	constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
@@ -2555,15 +2633,16 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 	std::uint32_t crc = 0xffffffffu;
 	std::vector<unsigned char> chunk(kChunk), replaced;
 	std::size_t next = 0;
-	for (std::uint32_t offset = 0; offset < disk.image.size && error.ok(); offset += kGrant) {
-		const std::uint32_t span = std::min(kGrant, disk.image.size - offset);
+	const std::uint32_t image_size = static_cast<std::uint32_t>(disk.image.size);  // 128 MiB at most
+	for (std::uint32_t offset = 0; offset < image_size && error.ok(); offset += kGrant) {
+		const std::uint32_t span = std::min(kGrant, image_size - offset);
 		// Grants are page aligned; the image is whole sectors, so round up.
 		const std::uint32_t mapped = (span + 4095u) & ~4095u;
 		error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + offset, mapped,
 			[&](unsigned char* window) {
 				for (std::uint32_t at = 0; at < span; at += kChunk) {
 					const std::uint32_t index = (offset + at) / kChunk;
-					const std::uint32_t length = AtaDiskChunkLength(disk.image.size, index);
+					const std::uint32_t length = AtaDiskChunkLength(image_size, index);
 					Error read = disk.base->Read(offset + at, chunk.data(), length);
 					if (!read.ok()) return read;
 					base_hash.Update(chunk.data(), length);
@@ -2585,7 +2664,7 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 	if (error.ok() && Sha256Hex(base_hash.Final()) != disk.identity.base_media_id)
 		error = {ErrorCode::corrupt_data, "ATA disk image differs from its base identity", "identity"};
 	if (error.ok())
-		error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+		error = driver.CommitAtaDisk(static_cast<std::uint32_t>(disk.image.size / generated::FesComputerAtaDiskSectorBytes),
 			disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, crc ^ 0xffffffffu, deadline);
 	return error;
 }
@@ -3830,6 +3909,29 @@ Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const Dream
 	return e;
 }
 
+Error NativeHardware::PrepareModel3(AdmittedCorePackage* package, const Model3LaunchFiles& files)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || !DeclaresDe25Model3Loader(admitted->opened_.descriptor))
+		return {ErrorCode::unsupported_programming_profile, "package does not declare fes.fabric.de25-model3-loader", "admission"};
+	if (!model3_loader_)
+		return {ErrorCode::unsupported_interface, "Model 3 loader is unavailable on this platform", "admission"};
+	std::unique_ptr<De25Model3Image> img(new De25Model3Image);
+	Error e = img->Open(files.image_path);
+	if (!e.ok()) return e;
+	Model3Persistence saved;
+	std::string save_dir;
+	if (!files.data_root.empty() && !files.game_id.empty()) {
+		save_dir = files.data_root + "/fes.model3/" + files.game_id;
+		e = De25Model3Loader::LoadPersistenceFiles(save_dir, &saved);
+		if (!e.ok()) return e;
+	}
+	admitted->model3_image_ = std::move(img);
+	admitted->model3_save_dir_ = std::move(save_dir);
+	admitted->model3_saved_ = std::move(saved);
+	return {};
+}
+
 Error NativeHardware::RecheckProgrammedBitstream(AdmittedCorePackage* package)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
@@ -3936,16 +4038,22 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		identity_verified = std::make_shared<std::atomic<bool>>(false);
 		input_delivery_enabled = std::make_shared<std::atomic<bool>>(true);
 		CoreDriver* const input_driver = admitted->driver_;
+		De25Model3Loader* const model3 = admitted->model3_image_ ? model3_loader_ : nullptr;
+		const InputRecipe recipe = admitted->model3_image_ ?
+			Model3GamepadRecipe(admitted->model3_image_->header().input_mode) :
+			GamepadRecipe(admitted->profile_);
 		CoreDriverContext input_context;
 		input_context.generation = generation;
-		error = input_.Open(input_identity_, GamepadRecipe(admitted->profile_),
+		error = input_.Open(input_identity_, recipe,
 			Deadline(clock_, timeouts_.core_io_ms),
-			[input_driver, input_context, identity_verified, input_delivery_enabled](const InputSnapshot& input,
+			[input_driver, model3, input_context, identity_verified, input_delivery_enabled](const InputSnapshot& input,
 				std::uint64_t deadline) {
 				// Identity admission gates every write. Focus suppresses nonzero
 				// snapshots but still permits neutralization.
 				if (!identity_verified->load() ||
 					(!input.IsNeutral() && !input_delivery_enabled->load())) return Error{};
+				if (model3)
+					return model3->ApplyInputSnapshot(input, deadline);
 				return SendControllerInput(*input_driver, input_context, input, deadline);
 			});
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -4150,6 +4258,28 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			Error{ErrorCode::unsupported_interface, "Dreamcast boot loader is unavailable", "transport"};
 		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
 	}
+	if (admitted->model3_image_) {
+		// Refresh persistence after QuiesceForReplacement saved any outgoing guest
+		// so reloading the currently running game restores its latest save state.
+		if (!admitted->model3_save_dir_.empty()) {
+			Model3Persistence fresh;
+			error = De25Model3Loader::LoadPersistenceFiles(admitted->model3_save_dir_, &fresh);
+			if (!error.ok()) {
+				log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+					identified.observed_core, "model3_load", error});
+				return {WithPhase(error, "save"), true, identified.observed_core};
+			}
+			admitted->model3_saved_ = std::move(fresh);
+		}
+		// Load RAM/ROMs while FesGpCoreDriver is still held (guest_hold == 1).
+		error = model3_loader_ ?
+			model3_loader_->LoadImage(*admitted->model3_image_, Deadline(clock_, timeouts_.media_io_ms),
+				admitted->model3_saved_.has_backup_ram ? &admitted->model3_saved_ : nullptr) :
+			Error{ErrorCode::unsupported_interface, "Model 3 loader is unavailable", "transport"};
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "model3_load", error});
+		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+	}
 	if (admitted->firmware_) {
 		// Identity proved the package's build; its endpoint names the image
 		// size. The machine is still held, and stays held until Start below.
@@ -4232,6 +4362,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			"transport"), true, identified.observed_core,
 			(media_data_file_ != nullptr || ata_delta_file_ != nullptr) &&
 				started.execution_may_have_run};
+		if (admitted->model3_image_) {
+			// Now that FesGpCoreDriver::Start released exec_hold, issue RUN!
+			// and preload saved 93C46 EEPROM words outside guest_rst.
+			error = model3_loader_->StartGuest(Deadline(clock_, timeouts_.media_io_ms),
+				admitted->model3_saved_.has_eeprom ? &admitted->model3_saved_ : nullptr);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "model3_start", error});
+			if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+			model3_save_dir_ = std::move(admitted->model3_save_dir_);
+		}
   if(menu) {
    error=menu_display_->Enable(Deadline(clock_,timeouts_.core_io_ms));
    MenuDisplayInfo info;if(error.ok())error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
@@ -4286,7 +4426,9 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		}
 	}
 	if (fes_gamepad) {
-		active_input_recipe_ = GamepadRecipe(admitted->profile_);
+		active_input_recipe_ = admitted->model3_image_ ?
+			Model3GamepadRecipe(admitted->model3_image_->header().input_mode) :
+			GamepadRecipe(admitted->profile_);
 		has_active_input_recipe_ = true;
 	} else {
 		has_active_input_recipe_ = false;

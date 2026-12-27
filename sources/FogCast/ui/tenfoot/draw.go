@@ -208,7 +208,16 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 	dev.BeginFrame()
 	used := map[string]struct{}{}
 	if snap.Session.MediaSelector && snap.Session.ControlsOpen {
+		dev.SetBlend(gfx.BlendNone)
 		dev.Clear(gfx.Color{})
+		drawMachineSurround(dev, snap)
+		dev.SetBlend(gfx.BlendAlpha)
+		if snap.GuestKeyboard.Machine != "" {
+			drawGuestKeyboard(dev, snap, labels, used)
+			dropUnusedLabels(labels, used)
+			dev.Present()
+			return
+		}
 		if !snap.TapePicker.Open {
 			drawLabel(dev, labels, used, "media-return", 48, 48, snap.Screen.Width-96, 20, snap.Status)
 		}

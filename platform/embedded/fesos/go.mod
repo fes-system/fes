@@ -5,6 +5,7 @@ go 1.26.5
 require (
 	github.com/fes-system/fes/sources/software v0.0.0
 	github.com/google/uuid v1.6.0
+	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/soypat/lneto v0.3.2
 	github.com/usbarmory/tamago v1.26.5
 	golang.org/x/crypto v0.53.0
@@ -36,7 +37,6 @@ require (
 	github.com/fes-system/fes/sources/software/appliance v0.0.0 // indirect
 	github.com/fes-system/fes/sources/fpga/expansion v0.0.0 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
-	github.com/hirochachacha/go-smb2 v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/usbarmory/go-net v0.0.0-20260924083839-356cbf14db9e
 	github.com/yuin/gopher-lua v1.1.2 // indirect

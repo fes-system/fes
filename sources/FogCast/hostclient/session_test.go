@@ -13,6 +13,16 @@ import (
 	"testing"
 )
 
+func TestDecodeSessionMountedMediaIsPresentationOnly(t *testing.T) {
+	s, err := DecodeSession(http.StatusOK, []byte(`{"state":"active","core_package":{"core_id":"fes.spectrum"},"media_units":[{"unit":1,"mounted":true,"format":"spectrum-dsk","bytes":123}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.MountedMedia, []MountedMedium{{Unit: 1, Mounted: true, Format: "spectrum-dsk"}}) || RemovableMediaCapable(s.CorePackage) {
+		t.Fatalf("mounted media %+v package %+v", s.MountedMedia, s.CorePackage)
+	}
+}
+
 func TestReadResponseBodyRejectsOversize(t *testing.T) {
 	response := &http.Response{
 		Body:          io.NopCloser(strings.NewReader("12345")),

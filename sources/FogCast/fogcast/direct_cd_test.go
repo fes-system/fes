@@ -40,6 +40,63 @@ func misterShellPort(id, core string, files bool) corepackage.Inspection {
 	return corepackage.Inspection{PackageID: id, Descriptor: d}
 }
 
+type discKitClient struct {
+	*fakeServiceClient
+	profiles []string
+}
+
+func (c discKitClient) Capabilities(context.Context) (protocol.TargetCapabilities, error) {
+	return protocol.TargetCapabilities{ProgrammingProfiles: c.profiles}, nil
+}
+
+func TestMegaCDChoosesPackageOnBoundKit(t *testing.T) {
+	ctx := context.Background()
+	de10 := misterShellPort("de10", protocol.MisterMegaCDCore, true)
+	de10.Descriptor.ABI = corepackage.Contract{ID: "fes.application", Major: 1}
+	de10.Descriptor.Target.ProgrammingProfile = protocol.MegaCDProfile
+	de25 := misterShellPort("de25", protocol.MisterMegaCDCore, true)
+	de25.Descriptor.ABI.Minor = 6
+	old := de25
+	old.Descriptor.ABI.Minor = 5
+	game := catalog.Game{ID: "sega-disc", Title: "Disc", System: protocol.MegaCDPlatform, RelativePath: "Disc/Disc.cue",
+		Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true}
+	kit := func(profiles ...string) serviceClient {
+		return discKitClient{fakeServiceClient: &fakeServiceClient{}, profiles: profiles}
+	}
+	s := &Service{megaCDBIOS: "/firmware/bios.bin", selectedTarget: "de10", targetClients: map[string]serviceClient{
+		"de10": kit(protocol.MegaCDProfile), "de25": kit("de25-linux-menu-v1", protocol.MisterShellProfile),
+		"neither": kit("other"), "both": kit(protocol.MegaCDProfile, protocol.MisterShellProfile),
+	}}
+	for _, list := range [][]corepackage.Inspection{{de10}, {de25}, {de10, de25}, {de25, de10}} {
+		s.corePackages = directCDPackages{list: list}
+		disc, err := s.directCDEntry(ctx, game)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, packageInfo := range list {
+			s.boundKitTarget = packageInfo.PackageID
+			got, err := s.boundDiscEntry(ctx, &disc)
+			if err != nil || got.PackageID != s.boundKitTarget || got.GameID != game.ID || got.CoreID != protocol.MisterMegaCDCore {
+				t.Fatalf("bound to %s, got %+v, %v", s.boundKitTarget, got, err)
+			}
+		}
+		if len(list) == 2 {
+			for _, target := range []string{"neither", "both"} {
+				s.boundKitTarget = target
+				if _, err := s.boundDiscEntry(ctx, &disc); apiCode(err) != protocol.CodeUnsupportedOperation {
+					t.Fatalf("target %s: %v", target, err)
+				}
+			}
+		}
+	}
+	for _, list := range [][]corepackage.Inspection{{old}, {de25, de25}, {de10, de10}, {de10, de25, de10}} {
+		s.corePackages = directCDPackages{list: list}
+		if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeUnsupportedOperation {
+			t.Fatalf("invalid packages accepted: %v", err)
+		}
+	}
+}
+
 func TestAPsxDiscLaunchesOnTheMisterShellPsxPort(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))

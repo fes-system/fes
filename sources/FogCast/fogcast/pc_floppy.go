@@ -88,7 +88,7 @@ func launchFloppiesInserted(status protocol.Status, machine protocol.LibraryMach
 
 func launchFloppyMissingError() *protocol.APIError {
 	return &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Phase: "recovery",
-		Message: "the kit started the machine without its launch floppy; update the kit software"}
+		Message: "FES started the machine without its launch floppy; update the FES software"}
 }
 
 // EjectPcFloppy empties pc386's A: or B:. The runtime saves a writable disk

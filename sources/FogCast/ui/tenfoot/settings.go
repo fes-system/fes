@@ -547,7 +547,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 		}
 	} else if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && id != settingsSectionCoreOptions && !settingsSectionOverridable(id) {
 		a.settingsScopeKind = SettingsScopeDefault
-		a.settingsStatus = settingsSectionTitles[id] + " is kit-wide — switched to All Systems"
+		a.settingsStatus = settingsSectionTitles[id] + " applies to all systems — switched to All Systems"
 	}
 	a.settingsSection = id
 	a.settingsIndex = 0

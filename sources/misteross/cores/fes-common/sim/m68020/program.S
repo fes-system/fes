@@ -7,6 +7,7 @@
     .cpu 68020
 DONE = 0xFFFFF0
 LEVEL = 0xFFFFE0
+BRIEF = 0xFFFFC8
 LATE = 0xFFFFC0
 BAD = 0xE00000
     .long   0x00700000, start
@@ -323,6 +324,20 @@ r27: wait
     move.w  #7,LEVEL
     wait
     want    l, 1, count
+    test    74                      | also if it has gone when the instruction ends
+    moveq   #1,%d1
+    moveq   #0,%d2
+    moveq   #0,%d3
+    move.w  #7,BRIEF
+    nop
+    divs.l  %d1,%d2:%d3
+    divs.l  %d1,%d2:%d3
+    wait
+    want    l, 1, count
+    want    w, 0x007C, frame+6
+    move.w  %sr,%d0
+    and.w   #0x0700,%d0
+    want    w, 0x0700, %d0
 
     test    30                      | bus error on a read
     move.l  #r30,resume

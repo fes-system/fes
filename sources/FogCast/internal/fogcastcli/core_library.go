@@ -406,7 +406,7 @@ func parseDiskGeometryCommand(args []string) (diskGeometryCommand, error) {
 		// ceiling. Untranslated geometry keeps the legacy DE10 limit.
 		maxBytes := protocol.AtaDiskMaxBytes
 		if geometry.Translation != protocol.AtaDiskTranslationNone {
-			maxBytes = protocol.AtaDiskPagedMaxBytes
+			maxBytes = protocol.AtaDiskLargeMaxBytes
 		}
 		if !geometry.ValidFor(maxBytes, maxBytes) {
 			return diskGeometryCommand{}, bad
