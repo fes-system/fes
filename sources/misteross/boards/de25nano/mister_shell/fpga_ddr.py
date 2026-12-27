@@ -382,7 +382,7 @@ class Board:
         sources = self.board.capture(spec, revision, model=model or next(iter(spec.MODELS)))
         result = self.board.prepare(spec, archive, output, revision, model, **options)
         integrate(spec, sources, archive, result[0], ramtest=self.ramtest, hps=result[3], sha=self.board.sha,
-                  staged_sources=self.board.ZX81.standard_staged_sources, machine_record=self.board.RECORD)
+                  staged_sources=self.board.staged_sources, machine_record=self.board.RECORD)
         self.hps = result[3]
         return result
 

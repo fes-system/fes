@@ -130,7 +130,7 @@ class ZX81ProducerTests(unittest.TestCase):
 
     def test_capture_contains_the_real_profile_and_hdmi_helpers(self):
         captured=producer.computer(ROOT).capture_standard_board()
-        for name in ('zx81-hps/managed_bram.py','scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
+        for name in ('scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
                      'zx81-hps/fes_de25_zx81_min_standard.v','zx81-hps/fes_de25_audio.v',
                      'zx81-hps/standard-min-clocks.sdc','shared-rtl/fes_zx81_min_core.v',
                      'shared-rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):

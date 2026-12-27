@@ -710,7 +710,7 @@ def fpga_cores(path):
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
                 return ('c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
-            return ('c64', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 standard machine builder'
+            return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest'), 'DE25 standard machine builder'
         if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
             # The ramtest producer suite tests these; the Dreamcast build loads them.
             return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
@@ -747,10 +747,9 @@ def fpga_cores(path):
                 return ('zx81', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine_clock.v', 'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
-        if parts[2] == 'zx81':
-            # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.
-            return ('menu', 'zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
-        if (parts[2] in ('scanout', 'zx81-hps', 'display', 'combined', 'hps')
+        if parts[2] in ('zx81', 'zx81-hps'):
+            return ('zx81',), 'DE25 ZX81 integration and its derivations'
+        if (parts[2] in ('scanout', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
             return ('menu', 'zx81', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4', 'cdi'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'

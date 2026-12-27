@@ -376,7 +376,7 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_pc386_package.py', ['pc386']),
                             ('producers/build_cdi_package.py', ['cdi']),
                             ('producers/build_machine_package.py', ['c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/board.py', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/board.py', ['c64', 'cdi', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('machine/machine_pll.ip', ['c64', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
@@ -397,10 +397,10 @@ class AffectedTests(unittest.TestCase):
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
                             ('scanout/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('scanout/fes_de25_min_scanout.v', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
-                            ('zx81/build.py', ['c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('zx81/build.py', ['zx81']),
                             ('producers/__init__.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
-                            ('zx81-hps/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
-                            ('zx81-hps/fes_de25_computer.v', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
+                            ('zx81-hps/build.py', ['zx81']),
+                            ('zx81-hps/fes_de25_computer.v', ['zx81']),
                             ('display/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('combined/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('hps/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
@@ -919,6 +919,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         shell = re.search(r'SHELL_FILES = \(([^)]*)\)', text).group(1)
         machine.update('shared-rtl/' + name for name in re.findall(r'"([\w.]+)"', shell))
         self.assertIn('shared-rtl/fes_computer_mailbox.v', machine)
+        self.assertFalse([path for path in machine if path.startswith('zx81')])
         machine.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
                         'producers/build_machine_package.py', 'producers/build_menu_package.py',
                         'producers/review_audio_clocks.py', 'package/core_package.py'))
@@ -926,7 +927,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         dreamcast.update(re.findall(r"'boards/de25nano/([A-Za-z0-9_./-]+)'",
                                     (board / 'producers/build_menu_package.py').read_text()))
         dreamcast.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
-                          'zx81-hps/managed_bram.py', 'producers/__init__.py',
+                          'producers/__init__.py',
                           'package/core_package.py', 'package/export_core_package.py'))
         self.assertIn('machine/machine_pll.ip', machine & dreamcast)
         self.assertIn('ramtest/build.py', dreamcast)
@@ -946,8 +947,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertEqual(result['producer_tests'], 'all')
         result = plan(['sources/misteross/boards/de25nano/ramtest/build.py'])
         self.assertEqual(result['producer_tests'], {'families': ['de25-ramtest', 'sh4'], 'modules': []})
-        # Dreamcast reads neither the ZX81 board nor the standard machine shell.
-        for path in ('zx81/build.py', 'machine/board.py', 'shared-rtl/fes_menu_control.v',
+        # Dreamcast does not read the standard machine shell.
+        for path in ('machine/board.py', 'shared-rtl/fes_menu_control.v',
                      'shared-rtl/fes_firmware_upload.v', 'shared-rtl/fes_computer_mailbox.v'):
             with self.subTest(path=path):
                 self.assertNotIn('sh4', graph(['sources/misteross/boards/de25nano/' + path])['cores'])
