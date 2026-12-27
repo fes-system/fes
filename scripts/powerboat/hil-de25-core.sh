@@ -298,7 +298,7 @@ fi
 # (docs/native-core-repos.md). Other packages keep hil_rom.py's table.
 SMOKE_ROMS=$TMPDIR_PATH/smoke-roms; mkdir -p "$SMOKE_ROMS"
 for i in "${!PKGS[@]}"; do
-  [ "${CORE_IDS[$i]}" != fes.nds ] || continue  # All six diagnostic cards were verified above.
+  [ "${CORE_IDS[$i]}" != fes.nds ] || continue  # All seven diagnostic cards were verified above.
   tar -xOf "${PKGS[$i]}" manifest.toml | grep '^repository = "https://github.com/fes-system/fes-' >/dev/null || continue
   if ! python3 "$SMOKE_TOOLS/native_core.py" smoke-rom --package "${PKGS[$i]}" --output "$SMOKE_ROMS/${CORE_IDS[$i]}" >"$D/logs/smoke-rom.log" 2>&1; then
     echo NOTSTARTED > "$D/verdict"; echo "could not fetch the smoke ROM of ${CORE_IDS[$i]}: $(tail -n 1 "$D/logs/smoke-rom.log")"; exit 3

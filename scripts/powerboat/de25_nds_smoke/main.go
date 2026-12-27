@@ -35,6 +35,7 @@ var cardSHA = map[string]string{
 	"flash":     "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
 	"kites":     "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
 	"ribbons":   "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
+	"capacity":  "dc7b000219b7220dfcc3c562c2aa65d5fc509830c98768386618743b005fdfdc",
 	"loopback":  "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
 }
 
@@ -121,8 +122,9 @@ var beaconRGB = [3]string{
 // The two graphics guests have distinct full-frame references. Both
 // Loopback panels must be green, as for a successful initial save.
 var (
-	kitesRGB   = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
-	ribbonsRGB = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
+	kitesRGB    = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
+	capacityRGB = "1bfad1a75e97c49c4c2c9cf2154a2265ccd1c9fbe68b1287df698ae495d13a63" // 64 MiB, 13E0 and 7C04 in RGB555
+	ribbonsRGB  = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
 )
 
 func session(s protocol.Status, in inputs) bool {
@@ -256,6 +258,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"ribbons", "ribbons", ribbonsRGB},
 		{"flash-reload", "flash", blue},
 		{"loopback", "loopback", green},
+		{"capacity", "capacity", capacityRGB},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -381,7 +384,10 @@ func run(in inputs, report map[string]any) error {
 	transport := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Minute}
 	lease := targetclient.NewKitLease(base, target.Agent, transport, "fogcast@nds-smoke", "DS package check")
 	client := targetclient.NewClient(base, target.Agent, transport).WithKitLease(lease)
-	bridge, err := host.NewHTTPBridgeStarter(host.HTTPBridgeStarterConfig{KitLease: lease, BaseURL: base, Token: target.Agent, HTTPClient: transport})
+	// An attach failure can invoke a background detach. Bound that
+	// request separately so the runner has time to Stop and restore.
+	control := &http.Client{Transport: transport.Transport, Timeout: 5 * time.Second}
+	bridge, err := host.NewHTTPBridgeStarter(host.HTTPBridgeStarterConfig{KitLease: lease, BaseURL: base, Token: target.Agent, HTTPClient: control})
 	if err != nil {
 		return err
 	}
@@ -419,8 +425,9 @@ func main() {
 		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": cardSHA["touch"], "save_card_sha256": cardSHA["save"],
 		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
-		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
-		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"capacity_card_sha256": cardSHA["capacity"],
+		"software_revision":    os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":               os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
 	err = run(in, report)
 	if err != nil {

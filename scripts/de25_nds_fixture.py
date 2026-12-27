@@ -1,4 +1,4 @@
-"""Prepare six original hardware test cards from a sealed DS package's family revision."""
+"""Prepare seven original hardware test cards from a sealed DS package's family revision."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -21,6 +21,7 @@ REPOSITORY = "https://github.com/fes-system/fes-nds"
 # downloaded Makefile or allow an unreviewed assembler include or packer.
 SOURCES = {
     "arm7.S": "280e569046a690b33fa1efcae3512b843f817b3459ef7f86adf64e1e3298ca25",
+    "capacity9.S": "6e3df90d4ab1fbd1bbd141d2b72ae361979afe996053d3bfe15dfdde0771ec8f",
     "flash7.S": "5d3f1d946264816642f189cc45059a88fdf5416fd843b7a519e75ae383dc495b",
     "kites9.S": "b159de1a7a1fa76d4c2aea2f10a71179d6ae4a26304fd1bb6f4b97e3c06ce656",
     "loopback7.S": "fe9c171f7ce3a33c9feed46ba67898d04d8095140da089a50eb6eae48658badb",
@@ -35,6 +36,7 @@ SOURCES = {
 CARDS = {
     "touch": "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
     "save": "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
+    "capacity": "dc7b000219b7220dfcc3c562c2aa65d5fc509830c98768386618743b005fdfdc",
     "flash": "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
     "kites": "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
     "ribbons": "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
@@ -47,13 +49,18 @@ def build(work, guest):
         subprocess.run(cmd, cwd=work, check=True, timeout=30)
 
     arm9 = "save9" if guest == "flash" else guest + "9"
-    arm7 = "arm7" if guest in ("kites", "ribbons") else guest + "7"
+    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity") else guest + "7"
     for cpu, address in ((arm9, "0x02000000"), (arm7, "0x03800000")):
         run("arm-none-eabi-as", "-o", cpu + ".o", cpu + ".S")
         run("arm-none-eabi-ld", "-Ttext=" + address, "-o", cpu + ".elf", cpu + ".o")
         run("arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", cpu + ".elf", cpu + ".bin")
     run(sys.executable, "-I", "-S", "image.py", arm9 + ".bin", arm7 + ".bin", guest + ".nds")
-    return (work / (guest + ".nds")).read_bytes()
+    data = (work / (guest + ".nds")).read_bytes()
+    if guest == "capacity":
+        # A trimmed 64 MiB image. Both the 32 MiB constant and a
+        # capacity computed solely from the upload length must fail.
+        return data[:0x14] + bytes([9]) + data[0x15:]
+    return data
 
 
 def prepare(package, output, prebuilt=None):
@@ -100,6 +107,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="new directory for verified cards")
-    parser.add_argument("--prebuilt", type=Path, help="directory with the six cards on hosts without ARM binutils")
+    parser.add_argument("--prebuilt", type=Path, help="directory with the seven cards on hosts without ARM binutils")
     args = parser.parse_args()
     prepare(args.package, args.output, args.prebuilt)

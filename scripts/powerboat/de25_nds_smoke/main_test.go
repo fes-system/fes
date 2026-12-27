@@ -31,7 +31,7 @@ func picture(score int) []byte {
 var launches = [...]struct{ name, card string }{
 	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
 	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
-	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"},
+	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"}, {"capacity", "capacity"},
 }
 
 func mockCard(name string) []byte {
@@ -78,8 +78,8 @@ func TestReadCards(t *testing.T) {
 		t.Fatal("accepted missing fixture directory", err)
 	}
 	got, err := readCards(dir)
-	if err != nil || len(got) != 7 || !bytes.Equal(got["companion"], mockCard("companion")) {
-		t.Fatal("expected six cards and the derived companion", err)
+	if err != nil || len(got) != len(cardSHA) || !bytes.Equal(got["companion"], mockCard("companion")) {
+		t.Fatal("expected seven cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -327,6 +327,9 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			data = picture(3)
 		case "ribbons":
 			data = picture(4)
+		case "capacity":
+			line := append(bytes.Repeat([]byte{0, 255, 33}, 256), bytes.Repeat([]byte{33, 0, 255}, 256)...)
+			data = bytes.Repeat(line, 192)
 		case "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
 		case "save", "companion", "flash":
@@ -393,7 +396,8 @@ func TestRun(t *testing.T) {
 		"companion-write-shared", "companion-reload-unsaved", "companion-reload-stale",
 		"flash-write-red", "flash-write-collision", "flash-write-stop", "flash-reload-lost", "flash-reload-unsaved",
 		"flash-reload-stale", "flash-reload-generation", "flash-reload-restarted",
-		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong"} {
+		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong",
+		"capacity-stale", "capacity-red", "capacity-wrong"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
@@ -456,8 +460,8 @@ func TestRun(t *testing.T) {
 			}
 			if fault == "ok" {
 				files, err := os.ReadDir(s.out)
-				if err != nil || len(files) != 13 || g.loads != 10 || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
-					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", 10)+" release" ||
+				if err != nil || len(files) != len(launches)+3 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
+					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", len(launches))+" release" ||
 					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
 				}

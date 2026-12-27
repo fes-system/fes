@@ -297,7 +297,7 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
 ```
 
 Before activating software, the runner verifies eleven source files at the
-package's family revision and builds six original diagnostics with ARM
+package's family revision and builds seven original diagnostics with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +308,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the six programs fails preflight.
+of the seven programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +317,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers ten launches of the same archive and thirteen raw
+One target lease covers eleven launches of the same archive and fourteen raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -356,13 +356,18 @@ Each Stop must return idle and a second status read must confirm it.
 10. Loopback must turn both panels green after verifying the PCM16 and
     PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
     the output, so this checks internal capture only.
+11. Capacity must report the size of a trimmed 64 MiB image. The
+    fixture sets header offset 0x14 to 9 before checking the card digest.
+    ARM9 compares all four RAM IDs and the 0x90 and 0xB8 replies to
+    0x3FC2. The upper LCD must be RGB555 0x13E0 and the lower 0x7C04
+    by frame 2 in simulation. A mismatch leaves both panels red.
 
-For Kites, Ribbons and Loopback select a 512-byte backup, give no input
+For Kites, Ribbons, Loopback and Capacity select a 512-byte backup, give no input
 and use the same FV56 conversion as for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
-`companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm` and
-`loopback.ppm` as private 512×192 raw evidence.
+`companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
+`loopback.ppm` and `capacity.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
