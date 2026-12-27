@@ -16,6 +16,7 @@ ADR 0009 gives base OS images no nightly. Deano asked on 2026-12-15 for channel-
 - An entry's URL names an `fes.os-image` descriptor blob, not the image. The descriptor carries the payload (kind, URL, SHA-256, size), what must already be on the card (`requires`: Linux bootstrap ABI and kernel; FesOS dual-boot selector ABI) and, for Linux, the release manifest and the image's software base record. Its `format_version` is `major.minor`; a reader ignores optional fields of a higher minor and passes over an unknown major. The index schema does not change.
 - Nightly lists an image built from main once it has trial-booted, confirmed and passed kit smoke on a kit of that board. Stable lists an exact nightly image when Deano promotes it. This replaces ADR 0009's base OS image row; the experimental channel is unchanged.
 - A kit applies an image only through its OS's existing trial path. It downloads in the background and applies after 15 minutes with no use and no game running, or when the user chooses Restart to update (Deano, 2026-12-15).
+- An update never goes backwards on its own (2026-12-27). A card's factory image and factory software record when their source was committed. An image or software release published before that is not offered, and a software bundle whose own source is not newer is refused after download. A card that does not record the time waits for a person.
 - Each OS updates only its own image. U-Boot, the Linux bootstrap and kernel, and the DE25 selector are never channel updates.
 
 ## Consequences

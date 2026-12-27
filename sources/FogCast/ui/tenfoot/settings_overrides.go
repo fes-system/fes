@@ -774,7 +774,7 @@ func (a *App) settingsOverrideRowsLocked() []SettingsRow {
 			ID:          "override-system-" + k,
 			Label:       "System · " + a.settingsSystemDisplayNameLocked(k),
 			Value:       strings.Join(ov.summaryParts(), "  ·  "),
-			Description: "A edit scope · X clear all overrides for this system",
+			Description: a.padHintLocked("A edit scope · X clear all overrides for this system"),
 			IsCustom:    true,
 		})
 	}
@@ -794,7 +794,7 @@ func (a *App) settingsOverrideRowsLocked() []SettingsRow {
 			ID:          "override-game-" + k,
 			Label:       "Game · " + lbl,
 			Value:       strings.Join(ov.summaryParts(), "  ·  "),
-			Description: "A edit scope · X clear all overrides for this game",
+			Description: a.padHintLocked("A edit scope · X clear all overrides for this game"),
 			IsCustom:    true,
 		})
 	}
@@ -803,7 +803,7 @@ func (a *App) settingsOverrideRowsLocked() []SettingsRow {
 			ID:          "override-none",
 			Label:       "No active overrides",
 			Value:       "All systems and games use defaults",
-			Description: "Press LB / RB on Settings to choose a system or game and customize Display or Screen FX.",
+			Description: "Press " + a.padHintLocked("LB/RB") + " on Settings to choose a system or game and customize Display or Screen FX.",
 		})
 	}
 	return rows

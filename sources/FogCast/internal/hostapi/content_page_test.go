@@ -137,7 +137,7 @@ func contentPageFixture(t *testing.T) (*ContentPage, *contentFake, *contentClien
 	t.Cleanup(func() { contentPageFailureDelay = previous })
 	games := t.TempDir()
 	fake := &contentFake{}
-	page, err := NewContentPage(context.Background(), fake, games)
+	page, err := NewContentPage(context.Background(), fake, games, filepath.Join(t.TempDir(), "content-page.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestContentPageDoesNotCreateMissingFolderThroughEscapingSymlink(t *testing.
 	}
 
 	fake := &contentFake{}
-	page, err := NewContentPage(t.Context(), fake, gamesLink)
+	page, err := NewContentPage(t.Context(), fake, gamesLink, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	}
 	t.Cleanup(func() { _ = service.Close() })
 
-	page, err := NewContentPage(t.Context(), service, gamesDir)
+	page, err := NewContentPage(t.Context(), service, gamesDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,5 +602,63 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	}
 	if len(updated.Libraries) != 1 || updated.LibrariesRevision == "" || updated.LibrariesRevision == currentRev {
 		t.Fatalf("updated = %+v, want 1 library and updated revision != %q", updated, currentRev)
+	}
+}
+
+func setContentPIN(t *testing.T, page *ContentPage, required bool) ContentPageInfo {
+	t.Helper()
+	body := fmt.Sprintf(`{"pin_required":%v}`, required)
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	var info ContentPageInfo
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &info) != nil || info.PINRequired != required {
+		t.Fatalf("set pin_required=%v: %d %s", required, recorder.Code, recorder.Body.String())
+	}
+	return info
+}
+
+func TestContentPageWithThePINOff(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	setContentPIN(t, page, false)
+	if response := client.do(http.MethodGet, "/api/state", nil, false); response.StatusCode != http.StatusForbidden {
+		t.Fatalf("state without the header = %d", response.StatusCode)
+	}
+	response := client.do(http.MethodGet, "/api/state", nil, true)
+	var state contentState
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil || !state.PINOff {
+		t.Fatalf("state with the PIN off = %d %+v", response.StatusCode, state)
+	}
+	// The choice is saved: a new page on the same file keeps it.
+	again, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), page.settingsPath)
+	if err != nil || again.pinRequired() {
+		t.Fatalf("saved choice not read back: %v required=%v", err, again.pinRequired())
+	}
+	// Back on: the browser needs the PIN again.
+	setContentPIN(t, page, true)
+	if response := client.do(http.MethodGet, "/api/state", nil, true); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("state after the PIN came back = %d", response.StatusCode)
+	}
+}
+
+func TestContentPageSessionsEndWhenThePINComesBack(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	if code := client.login(contentPIN(t, page)); code != http.StatusOK {
+		t.Fatalf("login = %d", code)
+	}
+	setContentPIN(t, page, false)
+	setContentPIN(t, page, true)
+	if response := client.do(http.MethodGet, "/api/state", nil, true); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old session after the PIN came back = %d", response.StatusCode)
+	}
+}
+
+func TestContentPageAsksForThePINByDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "content-page.json")
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), path)
+	if err != nil || !page.pinRequired() {
+		t.Fatalf("unreadable choice: %v required=%v", err, page.pinRequired())
 	}
 }

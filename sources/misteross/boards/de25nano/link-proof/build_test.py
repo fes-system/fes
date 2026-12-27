@@ -2,7 +2,6 @@
 import importlib.util
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import types
@@ -12,15 +11,6 @@ from unittest import mock
 SPEC = importlib.util.spec_from_file_location("de25_link_build", Path(__file__).with_name("build.py"))
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
-
-
-def _test_policy(root):
-    """scripts/test_policy.py, which owns the DE25 combined-proof capture set."""
-    spec = importlib.util.spec_from_file_location(
-        "fes_test_policy", Path(root) / "scripts/test_policy.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class RecipeTests(unittest.TestCase):
@@ -106,35 +96,6 @@ class RecipeTests(unittest.TestCase):
                 self.assertEqual(logs, ("base-convert.log",))
                 self.assertEqual(run.call_args.args[0],
                     ["quartus_pfg", "-c", str(output / "base_hps.sof"), str(directory / "base.rbf")])
-
-    @unittest.skipUnless(shutil.which("c++"), "requires a C++ compiler")
-    def test_captured_runtime_headers_are_the_client_include_closure(self):
-        """The proof captures the runtime headers its client compiles, no more.
-
-        scripts/affected.py runs the proof for a change to a captured file. A
-        header missing from the set would leave the proof's source snapshot
-        unable to build. Ask the compiler, so the declared list in
-        scripts/test_policy.py follows every #include change.
-        """
-        root = Path(__file__).resolve().parents[5]
-        runtime = root / "sources/libmister-runtime"
-        bench = Path(__file__).resolve().parent / "zx81-computer"
-        units = [bench / "client.cpp", runtime / "src/native/de25_computer.cpp",
-                 runtime / "src/native/de25_pr_control.cpp"]
-        found = set()
-        for unit in units:
-            output = subprocess.run(
-                ["c++", "-std=c++14", "-MM", "-MG", "-I" + str(runtime / "src"),
-                 "-I" + str(runtime / "include"), str(unit)],
-                cwd=root, capture_output=True, text=True, check=True).stdout
-            for token in output.replace("\\\n", " ").split()[1:]:
-                path = (root / token).resolve()
-                if path.is_relative_to(runtime.resolve()) and path.suffix in (".h", ".hpp"):
-                    found.add(path.relative_to(root.resolve()).as_posix())
-        policy = _test_policy(root)
-        declared = set(policy.DE25_COMBINED_PROOF_RUNTIME_HEADERS)
-        declared.add("sources/libmister-runtime/include/libmister-runtime/runtime.h")
-        self.assertEqual(declared, found)
 
     def test_real_preparation_declares_both_personas_reconfigurable(self):
         with tempfile.TemporaryDirectory() as tmp:

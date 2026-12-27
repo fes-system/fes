@@ -1828,14 +1828,14 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // Store FADD alignment distance in p2_d.smaller? No, align right into p2 register
     // on p1->p2 OR keep a 18-bit distance field? Use a dedicated 18-bit p2_dist FF so
     // FADD right-shift sits cleanly in stage 2 (balanced timing with 68-bit add/sub).
-    logic [17:0] p2_dist;
+    logic [6:0] p2_dist;
 
     // Stage 2 combinational: FADD align + add/sub, narrow-24 normalize.
     p3_t p3_d;
     always_comb begin
         logic [66:0] s2_sm;
         logic [67:0] s2_sum;
-        s2_sm  = fes_x87_pkg::shr_sticky(p2.smaller, p2_dist);
+        s2_sm  = fes_x87_pkg::shr_sticky(p2.smaller, {11'd0, p2_dist});
         s2_sum = p2.subtract ? ({1'b0, p2.larger} - {1'b0, s2_sm})
                              : ({1'b0, p2.larger} + {1'b0, s2_sm});
         p3_d           = '0;
@@ -4205,7 +4205,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                                 mul_b      <= p1_ub.significand;
                                 mul_sign   <= p2_d.sign;
                                 mul_de     <= p2_d.flags[1];
-                                mul_exp    <= p2_d.exponent;
+                                mul_exp    <= p1_ua.exponent + p1_ub.exponent - 18'sd16383;
                                 dsp_p_reg  <= 48'd0;
                                 mul_sh_reg <= 3'd0;
                                 mul_acc    <= 128'd0;
@@ -4224,7 +4224,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             M_LAST: begin
                                 p2_valid  <= 1'b1;
                                 p2        <= p2_d;
-                                p2_dist   <= p1_distance;
+                                p2_dist   <= (p1_distance >= 18'd67) ? 7'd67 : p1_distance[6:0];
                                 mul_state <= M_IDLE;
                             end
                             default: begin
@@ -4235,7 +4235,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     end else begin
                         p2_valid <= p1_valid && !p1.is_cmp && !p1_pass_wb;
                         p2       <= p2_d;
-                        p2_dist  <= p1_distance;
+                        p2_dist  <= (p1_distance >= 18'd67) ? 7'd67 : p1_distance[6:0];
                         if (p1_valid && p1_is_mul && !p2_d.special && p1_narrow24)
                             dsp_p_reg <= dsp_p_comb;
                     end

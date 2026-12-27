@@ -714,7 +714,7 @@ local function onboarding_box(g, t)
       ty = ty + 10
     end
   end
-  retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
+  retro.text(g, onboarding.busy and "Adding folder and scanning…" or room.hint("A Scan now   B Dismiss"), mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
 end
 
 local function chrome(g, top, bottom, lw, dx, dw)
@@ -814,7 +814,10 @@ function draw()
   if room.presented and not ready(g, tab, items, last, rw, dw, ph) and gfx.reuse() then return end
   opened = not opening
 
-  gfx.clear(t.background)
+  -- As a paint, this keeps the picture even when the draw was too slow, so
+  -- the next draw copies it. Dropped, it would be drawn in full again, just as
+  -- slowly, until the room is closed.
+  gfx.paint({ { "c", t.background } })
   gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
   gfx.segment("tabs|" .. tab_i, draw_tabs, g)
   if focus == "tabs" then button_focus(g, TABS, tab_width, tab_i, 26, 14) end

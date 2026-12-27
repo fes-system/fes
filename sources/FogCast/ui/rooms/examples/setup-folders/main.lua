@@ -669,6 +669,16 @@ function draw()
   local sub = "Choose a folder for each computer, on a USB drive, the SD card or a network share. FES only reads these folders; it never moves, renames or creates files."
   if err_note ~= "" then sub = err_note end
   y = S.text(g, sub, x, y, w, { color = err_note ~= "" and t.highlight or t.secondary, dim = err_note == "", max_lines = 2 })
+  -- The kit's own web page takes games from a computer's browser, so
+  -- nobody has to type a folder address on a pad.
+  if phase == "configure" then
+    local st = room.setup_status()
+    if (st.games_page or "") ~= "" then
+      local line = "Or add games from a computer: open " .. st.games_page
+      if (st.games_page_pin or "") ~= "" then line = line .. "  ·  PIN " .. st.games_page_pin end
+      y = S.text(g, line, x, y, w, { color = t.highlight, max_lines = 1 })
+    end
+  end
   y = y + 4
 
   local buttons_y = g.bottom - S.BUTTON_H
