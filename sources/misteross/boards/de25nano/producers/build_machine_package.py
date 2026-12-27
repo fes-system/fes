@@ -176,6 +176,12 @@ class Machine:
                       'guest_memory': 'hps-window',
                       'window_contract': '%s %d.%d' % WINDOW_INTERFACE,
                       'window_bridge_reset_review_policy': bridge_reset.POLICY}
+            if self.core_id_for(model) == 'fes.nds':
+                from boards.de25nano.scanout import machine_findings, min_scanout_findings
+                memory.update(guest_memory='fpga-lpddr4-b',
+                              minimal_scanout_cdc_review_policy=min_scanout_findings.POLICY,
+                              signoff_findings_review_policy=machine_findings.POLICY,
+                              window_bridge_reset_review_policy=bridge_reset.NDS_POLICY)
         else:
             memory = {'f2sdram_master_profile': 'scanout-only',
                       'f2sdram_data_width': 256, 'guest_memory': self.guest_memory}
@@ -205,7 +211,10 @@ class Machine:
         if type(seed) is not int or not 1 <= seed <= 2 ** 31 - 1:
             raise BuildError(self.label + ' records a positive fitter seed')
         source_roots = SOURCE_ROOTS if self.abi_definition == ABI else sorted([*SOURCE_ROOTS, self.abi_definition])
-        roots, closure = common.captured_source_closure(root, source_roots, captured, self.recipe, REVIEW_INPUTS)
+        review_inputs = REVIEW_INPUTS
+        if self.core_id_for(model) == 'fes.nds':
+            review_inputs += ('boards/de25nano/scanout/nds_bank.py', 'boards/de25nano/scanout/nds_bank.tcl')
+        roots, closure = common.captured_source_closure(root, source_roots, captured, self.recipe, review_inputs)
         fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
             'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
             'recipe': self.recipe, 'recipe_sha256': sha(root / self.recipe), 'abi_definition': self.abi_definition,
@@ -227,7 +236,8 @@ class Machine:
                 'hdmi_output_policy': async_inputs.vendor_reference.POLICY,
                 'hdmi_video_timing_policy': async_inputs.video_outputs.POLICY,
                 'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
-                'audio_clock_reference_policy': audio_reference.MACHINE_POLICY,
+                'audio_clock_reference_policy': (audio_reference.NDS_AUDIO_POLICY if self.core_id_for(model) == 'fes.nds'
+                                                 else audio_reference.MACHINE_POLICY),
                 'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
                 'execution_sha256': execution_digest(execution)}}
         if execution.get('selection_only'):
@@ -303,7 +313,8 @@ class Machine:
         fields = json.loads(record)
         parameters = fields['parameters']
         board = ((FIRMWARE_UPLOAD, 1, 0),) if 'firmware_delivery' in parameters else ()
-        if parameters['guest_memory'] == 'hps-window':
+        if (parameters['guest_memory'] == 'hps-window' or
+                parameters.get('window_bridge_reset_review_policy') == bridge_reset.NDS_POLICY):
             board += (WINDOW_INTERFACE,)
         manifest_fields = {'format': self.manifest_format,
             'core': {'id': fields['parameters']['core_id'], 'name': self.name, 'version': self.version,
