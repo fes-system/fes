@@ -10,6 +10,7 @@ finished = 3
 direct = 4
 listing = 5
 raw_directory = 6
+creating = 7
 
 dos_init:
         ldx #15
@@ -22,11 +23,26 @@ clear_slots:
         sta reply_len
         sta pending_read
         sta lookup_channel
+        sta writer
+        sta write_pending
         rts
 dos_close:
         ldx channel
         cpx #15
+        bne close_file_channel
+        ; Closing the command channel closes every file. The writer
+        ; owns the pending block and BAM until finish_write returns.
+        lda writer
         beq dos_init
+        jsr finish_write
+        jmp dos_init
+close_file_channel:
+        lda state,x
+        cmp #creating
+        bne close_slot
+        jsr finish_write
+        ldx channel
+close_slot:
         lda #closed
         sta state,x
         rts
@@ -36,24 +52,28 @@ dos_listen:
         bne file_open
         jmp command
 file_open:
+        lda writer
+        beq open_idle
+        lda #70
+        sta error
+        rts
+open_idle:
         lda #0
         sta error
+        sta reply_len
+        sta write_mode
+        sta mode_replace
         sta positions,x
         sta state,x
         lda #255
         sta owner
-        lda action
-        cmp #$f0
-        bne writing
         lda rx
         cmp #35
         beq buffer
         cpx #1
         bne parse_name
-writing:
-        lda #26
-        sta error
-        rts
+        inc write_mode
+        bne parse_name
 buffer: jmp buffer_open
 
 parse_name:
@@ -64,6 +84,10 @@ parse_name:
         lda #named
         sta state,x
         lda rx
+        cmp #64
+        bne check_directory
+        inc mode_replace
+check_directory:
         cmp #36
         bne check_prefix
         lda #raw_directory
@@ -113,7 +137,7 @@ suffix: inx
         cmp #87
         beq writing_name
         cmp #65
-        beq writing_name
+        beq unsupported_mode
         cmp #83
         beq sequential
         cmp #80
@@ -134,7 +158,10 @@ save_type:
         ldx offset
         jmp suffix
 writing_name:
-        lda #26
+        inc write_mode
+        bne suffix
+unsupported_mode:
+        lda #64
         bne reject_name
 name_too_long:
         lda #33
@@ -159,6 +186,19 @@ padding:
         bne padding
 name_complete:
         ldx channel
+        lda write_mode
+        beq read_name
+        cpx #0
+        beq unsupported_mode
+        lda state,x
+        cmp #named
+        bne unsupported_mode
+        lda #creating
+        sta state,x
+        stx lookup_channel
+        rts
+read_name:
+        cpx #0
         beq no_lookup
         lda state,x
         cmp #named
@@ -171,9 +211,15 @@ pending_open:
         beq no_lookup
         lda #0
         sta lookup_channel
-        sta state,x
         stx channel
         jsr name_address
+        lda state,x
+        cmp #creating
+        bne lookup_read
+        jmp prepare_write
+lookup_read:
+        lda #closed
+        sta state,x
         jmp find
 name_address:
         txa
@@ -192,6 +238,11 @@ dos_talk:
         bne talk_file
         jmp command_reply
 talk_file:
+        lda writer
+        beq allow_read
+        lda #70
+        jmp talk_error
+allow_read:
         jsr name_address
         lda state,x
         cmp #named

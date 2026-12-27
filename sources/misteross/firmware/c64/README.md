@@ -84,11 +84,65 @@ RUN
 
 Expect `1 8 1 1 0 0 18`. The first two bytes encode $0801. The next
 five begin the title line. The catalog identifies this firmware as
-version 1.1. The drive identification on channel 15 stays `FES DOS 1.0`.
+version 1.2. The drive identification on channel 15 stays `FES DOS 1.0`.
 
-The FES drive medium is read-only. SAVE and disk-modifying DOS commands
-report write protection. There is no tape transport, RS-232, printer
-emulation, REL record positioning or writable disk backend. Programs
+## Saving programs
+
+The firmware can write through the 1541 VIA and use a Datasette on
+device 1. Both need corresponding hardware. A FES package that holds
+the drive write-protected still returns `?WRITE PROTECT ERROR`. A package
+without a cassette transport cannot play or record a tape. Updating
+firmware alone does not change those capabilities.
+
+On a writable 1541, start with a blank disk or a copy. To make a fresh
+35-track image, run this from the FES root. It refuses to overwrite a file.
+
+```sh
+python3 sources/misteross/scripts/sim_c64_openrom.py --blank-disk work.d64
+```
+
+Mount it as drive 8. Type these commands, pressing RETURN after each.
+
+```basic
+10 PRINT "SAVED ON DISK"
+SAVE"HELLO",8
+VERIFY"HELLO",8
+NEW
+LOAD"HELLO",8
+RUN
+```
+
+SAVE refuses duplicate names. Use `SAVE"@0:HELLO",8` for an intentional
+replacement with enough free space for both programs. The drive verifies
+each GCR write by reading it back. It reserves new blocks, publishes the
+directory entry and only then releases the old chain. Leave the disk in
+the drive until the command finishes. An interrupted metadata update
+can still leave allocated blocks. Keep a backup.
+
+One writer can use PRG, SEQ or USR channels. Use
+`OPEN2,8,2,"NOTES,S,W"`, `PRINT#2,"ONE"` and `CLOSE2` to finish a
+sequential file. Close the writer before using other files or direct
+buffers. Closing channel 15 also finishes the open writer before
+closing all drive channels. It accepts exact-name `R:NEW=OLD` and `S:NAME`, and
+direct sector commands U2, UB and B-W. Direct sector commands can
+overwrite the directory or allocation map. Format, append and wildcard
+scratch are unsupported.
+
+## Program tapes
+
+For a standard-speed recording use `SAVE"HELLO",1` and press RECORD and
+PLAY on a recordable tape. Rewind, enter `LOAD"HELLO",1` and press PLAY.
+Bare `LOAD` reads the next program. A named file defaults to drive 8
+unless you specify device 1. Use `VERIFY"HELLO",1` on a rewound tape to
+compare against RAM. RUN/STOP cancels a transfer. The screen blanks
+during cassette I/O and the motor stops on completion.
+
+The KERNAL reads and writes type 1 (relocatable) and type 3 (absolute)
+program blocks with an odd parity bit, XOR checksum and a second copy.
+To make a TAP v1 image from a PRG with its two-byte load address, run
+`python3 sources/misteross/scripts/c64_tape.py hello.prg hello.tap`.
+Add `--absolute` for a type 3 header. Sequential tape files, RS-232,
+printer emulation and REL positioning are unavailable. Programs
 that patch a specific ROM, jump to private routines, rely on exact glyph
 shapes, or upload loaders that assume a particular drive memory map or
 timing may require a user's original firmware. A working interpreter
@@ -125,7 +179,10 @@ licences, source paths and hashes.
   [character assignments](https://www.pagetable.com/c64ref/charset/),
   [PETSCII symbols](https://en.wikipedia.org/wiki/PETSCII),
   [SYS calls](https://www.c64-wiki.com/wiki/SYS),
-  [interrupts](https://www.c64-wiki.com/wiki/Interrupt) and
+  [interrupts](https://www.c64-wiki.com/wiki/Interrupt),
+  [cassette framing](https://www.c64-wiki.com/wiki/Datassette_Encoding),
+  [TAP format](https://vice-emu.sourceforge.io/vice_17.html),
+  [GCR coding](https://www.c64-wiki.com/wiki/GCR) and
   [IEC bus protocol](https://janderogee.com/projects/1541-III/files/pdf/IEC_disected-IEC_1541_info.pdf).
   The system ROM, glyph generator and drive code are original FES work.
 
@@ -168,7 +225,11 @@ is outside the normal search path. These tests run with the four built
 ROMs and true drive emulation. They check the interpreter, directory
 resumption after an interleaved file read, end-of-file status,
 wildcards, DOS status, block reads, repeated GET#, error paths and a
-cyclic disk. VICE is optional and is never part of a build.
+cyclic disk. They write disposable D64 images, compare sectors, test
+replacement and a full disk, then reload in a fresh process. The cassette
+tests check PAL and NTSC recordings against independent pulse sequences,
+reopen them and inject parity and checksum errors into test copies.
+VICE is optional and is never part of a build.
 
 For a separate hardware run, write the same disk to a local file
 with `python3 sources/misteross/scripts/sim_c64_openrom.py --disk-only open.d64`.

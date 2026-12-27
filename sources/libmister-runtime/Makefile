@@ -116,6 +116,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/menu_window_test \
 	$(BUILD_DIR)/tests/unit/de25_menu_test \
 	$(BUILD_DIR)/tests/unit/de25_ata_paged_test \
+	$(BUILD_DIR)/tests/unit/de25_nds_stream_test \
 	$(BUILD_DIR)/tests/unit/de25_model3_test \
 	$(BUILD_DIR)/tests/unit/de25_hps_window_test \
 	$(BUILD_DIR)/tests/unit/menu_display_test \
@@ -582,7 +583,7 @@ archive-audit: $(ARCHIVE)
 			printf '%s\n' "$${object#"$(BUILD_DIR)/"}"; \
 		fi; \
 	done < <(printf '%s\n' $(LIB_OBJECTS) | LC_ALL=C sort))"; \
-	expected_raw_owners=$$'src/linux/audio_tap.o\nsrc/linux/cpu_hdmi.o\nsrc/linux/native_capture.o\nsrc/native/artifacts.o\nsrc/native/ata_disk.o\nsrc/native/atapi_cd.o\nsrc/native/core_composition.o\nsrc/native/core_data.o\nsrc/native/core_package.o\nsrc/native/de25_core_driver.o\nsrc/native/de25_hdmi_pr_shell.o\nsrc/native/de25_model3_loader.o\nsrc/native/diagnostic.o\nsrc/native/hardware.o\nsrc/native/linux/de25_fpga_manager.o\nsrc/native/linux/de25_menu.o\nsrc/native/linux/fpga_manager.o\nsrc/native/linux/i2c.o\nsrc/native/linux/linux_input.o\nsrc/native/linux/menu_window.o\nsrc/native/linux/mmio.o\nsrc/native/linux/window_driver.o\nsrc/native/media_data.o\nsrc/native/mister_n64.o\nsrc/native/mister_neogeo.o\nsrc/native/raw_cd_file.o'; \
+	expected_raw_owners=$$'src/linux/audio_tap.o\nsrc/linux/cpu_hdmi.o\nsrc/linux/native_capture.o\nsrc/native/artifacts.o\nsrc/native/ata_disk.o\nsrc/native/atapi_cd.o\nsrc/native/core_composition.o\nsrc/native/core_data.o\nsrc/native/core_package.o\nsrc/native/de25_core_driver.o\nsrc/native/de25_hdmi_pr_shell.o\nsrc/native/de25_mister_shell.o\nsrc/native/de25_model3_loader.o\nsrc/native/diagnostic.o\nsrc/native/hardware.o\nsrc/native/linux/de25_fpga_manager.o\nsrc/native/linux/de25_menu.o\nsrc/native/linux/fpga_manager.o\nsrc/native/linux/i2c.o\nsrc/native/linux/linux_input.o\nsrc/native/linux/menu_window.o\nsrc/native/linux/mmio.o\nsrc/native/linux/window_driver.o\nsrc/native/media_data.o\nsrc/native/mister_neogeo.o\nsrc/native/raw_cd_file.o'; \
 	if ! $(CXX) -dM -E -x c++ /dev/null | grep -Fx '#define __linux__ 1' >/dev/null; then \
 		expected_raw_owners="$$(printf '%s\n' "$$expected_raw_owners" | grep -Fxv -e 'src/native/linux/de25_menu.o' -e 'src/linux/cpu_hdmi.o' -e 'src/linux/native_capture.o' -e 'src/linux/audio_tap.o')"; \
 	fi; \
@@ -657,6 +658,10 @@ $(BUILD_DIR)/tests/unit/de25_menu_test: tests/unit/de25_menu_test.cpp src/native
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
 $(BUILD_DIR)/tests/unit/de25_ata_paged_test: tests/unit/de25_ata_paged_test.cpp src/native/de25_ata_paged.cpp src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
+
+$(BUILD_DIR)/tests/unit/de25_nds_stream_test: tests/unit/de25_nds_stream_test.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 

@@ -47,11 +47,4 @@ std::vector<std::uint8_t> MisterN64BlankSave(const MisterN64Game&);
 // core's joystick_l_analog takes, right and down positive.
 void MisterN64Stick(std::int16_t x, std::int16_t y, std::int8_t* out_x, std::int8_t* out_y);
 
-class Clock;
-// Reads a library cartridge's FESBOOT1 stream whole from the agent's staged
-// file. The 32 MiB stream snapshot cannot hold the larger cartridges; the
-// caller checks the game in it against the library's digest.
-Error MisterN64ReadBound(const std::string& path, std::uint32_t size, Clock& clock, std::uint64_t deadline,
-	std::vector<std::uint8_t>* stream);
-
 } } // namespace mister::native

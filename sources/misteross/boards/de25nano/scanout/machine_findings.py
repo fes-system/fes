@@ -307,6 +307,12 @@ def findings(directory, drc):
     table = bases(record['parameters']['core_id'])
     bound = sources(record, table)
     sdc, qsf = directory / SDC, directory / QSF
+    if record['parameters']['core_id'] == 'fes.nds':
+        from boards.de25nano.scanout import audio_reference, vendor_reference
+        sdc = sdc.with_name('nds-clocks.sdc')
+        require(vendor_reference.nds_audio(record) and sdc.is_file() and not sdc.is_symlink() and
+                hashlib.sha256(sdc.read_bytes()).hexdigest() == audio_reference.NDS_SDC,
+                'unreviewed DS clock constraints')
     require(all(p.is_file() and not p.is_symlink() for p in (sdc, qsf)), 'missing/linked compiled SDC or QSF')
     toggle = table.toggle_assignment(record) if hasattr(table, 'toggle_assignment') else table.TOGGLE_ASSIGNMENT
     selected_bases = table.select_bases(record) if hasattr(table, 'select_bases') else table.BASES

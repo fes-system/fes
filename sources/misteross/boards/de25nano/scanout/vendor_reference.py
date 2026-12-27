@@ -15,6 +15,8 @@ from scripts.fes_build_common import BuildError
 
 REPOSITORY = Path(__file__).resolve().parents[5]
 POLICY = 'de25-terasic-hdmi-reference-v1'
+NDS_AUDIO_POLICY = 'de25-nds-stock-pll-stereo-v1'
+NDS_RECIPE = 'boards/de25nano/producers/build_nds_package.py'
 ARCHIVE_SHA256 = 'f79f0eff3b0f9d042fdb61ddcf43efec77b0ebc13248eea100b94e47a1189b66'
 PREFIX = 'Demonstration/FPGA/HDMI_ASx4/'
 MEMBERS = {
@@ -170,7 +172,9 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'derived_hdmi_sha256': expected['derived_hdmi_sha256'],
             'compiled_files_sha256': {p.relative_to(project).as_posix(): sha(p.read_bytes()) for p in paths},
             'independent_pcb_timing_qualified': False,
-            'acceptance_basis': ('User-selected Terasic board setup; stock pins/PLL and exact Dreamcast stereo derivation checked'
+            'acceptance_basis': ('Terasic board with stock pins and PLL and exact DS stereo derivation'
+                                 if expected.get('transmitter_audio', {}).get('policy') == NDS_AUDIO_POLICY else
+                                 'User-selected Terasic board setup; stock pins/PLL and exact Dreamcast stereo derivation checked'
                                  if 'transmitter_audio' in expected else
                                  'User-selected stock Terasic Linux/resources board setup; pins/PLL/values retained; functional clear-first order checked'),
             **({'transmitter_audio': expected['transmitter_audio']} if 'transmitter_audio' in expected else {}),
@@ -208,12 +212,40 @@ def output_findings(drc, *, timed_video=False, dreamcast_stereo=False):
     return sorted(expected)
 
 
+def nds_audio(record):
+    """The DS uses the stock audio PLL and only the three stereo transmitter writes."""
+    params = record['parameters']
+    if (params.get('core_id') != 'fes.nds' and record.get('recipe') != NDS_RECIPE and
+            params.get('audio_clock_reference_policy') != NDS_AUDIO_POLICY):
+        return False
+    expected = {'core_id': 'fes.nds', 'model': 'nds', 'programming_profile': 'de25-linux-computer-v1',
+                'standard_core': True, 'minimal_scanout': True, 'expansion_socket': False,
+                'hps_initialization': 'HPS FIRST', 'hdmi_output_policy': POLICY,
+                'system_clock_hz': 100000000, 'machine_clock_hz': 100000000,
+                'audio_clock_requested_hz': 12288000, 'audio_clock_reference_policy': NDS_AUDIO_POLICY}
+    require(record.get('recipe') == NDS_RECIPE and
+            not {'dreamcast_audio', 'dreamcast_aica_wet_dsp'} & params.keys() and
+            all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
+            'unsupported DS audio selection')
+    from boards.de25nano.dreamcast import audio
+    require(record.get('source_inputs', {}).get('boards/de25nano/dreamcast/audio.py') ==
+            sha(Path(audio.__file__).read_bytes()) == 'a04a7844a37f3a1b3f68d869b35cceccabc35340c4a2675d7ad2b65a8eeacd59',
+            'DS stereo derivation differs from captured or reviewed source')
+    return True
+
+
 def project_reference(directory, members):
     directory = Path(directory)
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
     parameters = record['parameters']
     require(parameters.get('hdmi_output_policy') == POLICY, 'build did not select the vendor board profile')
     stereo = None
+    if nds_audio(record):
+        from boards.de25nano.dreamcast import audio
+        expected = profile(members, stereo=audio)
+        expected['transmitter_audio']['policy'] = NDS_AUDIO_POLICY
+        expected['transmitter_order'] = 'reviewed clear-first permutation with DS stereo rows 6, 16, 17'
+        return validate_project(directory / 'combined/hps/project', expected, 'fes.nds', standard_core=True)
     if 'dreamcast_audio' in parameters:
         from boards.de25nano.dreamcast import audio
         require(parameters['dreamcast_audio'] == audio.POLICY and

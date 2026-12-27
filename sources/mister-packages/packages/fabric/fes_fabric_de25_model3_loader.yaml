@@ -54,3 +54,4 @@ constants:
   - {name: FesDe25Model3LoaderStreamVersion, value: 1}
   - {name: FesDe25Model3LoaderInputModeVf3, value: 0}
   - {name: FesDe25Model3LoaderInputModeBass, value: 1}
+  - {name: FesDe25Model3LoaderInputModeBassUpright, value: 2}

@@ -382,8 +382,9 @@ func TestSwapAndEjectMediaWithScopedMACCoexistence(t *testing.T) {
 
 type liveBatchedScopedCPU struct {
 	*standardScopedCPU
-	port       *standardMockPort
-	liveWrites int
+	port        *standardMockPort
+	liveWrites  int
+	infoBatches int
 }
 
 func (c *liveBatchedScopedCPU) WithSpectrumROMBatch(base uint64, send func(computer.IO) error) error {
@@ -396,6 +397,11 @@ func (c *liveBatchedScopedCPU) WithHeldMediaBatch(base uint64, send func(compute
 
 func (c *liveBatchedScopedCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
 	c.liveWrites++
+	return send(c.port)
+}
+
+func (c *liveBatchedScopedCPU) WithMediaInfoBatch(base uint64, send func(computer.IO) error) error {
+	c.infoBatches++
 	return send(c.port)
 }
 
@@ -503,6 +509,7 @@ func TestCombinedSpectrumAndC64LiveMediaKeepsScopedMACLive(t *testing.T) {
 
 	postDevMedia := func(path string, binding protocol.MediaUnitBinding, body []byte) protocol.Status {
 		t.Helper()
+		before := scopeCPU.infoBatches
 		var rdr io.Reader
 		if body != nil {
 			rdr = bytes.NewReader(body)
@@ -526,6 +533,13 @@ func TestCombinedSpectrumAndC64LiveMediaKeepsScopedMACLive(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s status=%d body=%s", path, resp.StatusCode, raw.String())
+		}
+		want := 0
+		if path == "/v1/development/eject-media" {
+			want = 1
+		}
+		if got := scopeCPU.infoBatches - before; got != want {
+			t.Fatalf("%s used %d media info batches, want %d", path, got, want)
 		}
 		var st protocol.Status
 		if err := json.Unmarshal(raw.Bytes(), &st); err != nil {
@@ -692,6 +706,9 @@ func TestLiveMediaFailsClosedWhenScopedMACRetired(t *testing.T) {
 			}
 			if !errors.Is(err, ErrProgramRetired) {
 				t.Fatalf("%s with retired/uncertain MAC = %v, want ErrProgramRetired", op, err)
+			}
+			if scopeCPU.infoBatches != 0 {
+				t.Fatalf("%s entered a media info batch with uncertain MAC ownership", op)
 			}
 			if f.s.Status().State != ProgramRebootRequired || scopeCPU.liveWrites != writesBefore {
 				t.Fatalf("%s expected reboot-required containment without live writes: state=%v writes=%d/%d",

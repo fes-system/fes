@@ -168,6 +168,11 @@ std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
 // GBA cores leave the last game's battery RAM in place unless a save loads;
 // MisterSaveImage reads as erased RAM past its end.
 std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std::uint8_t>& game);
+// The agent stages some bound streams larger than a ComputerMediaSnapshot.
+// Read the exact file whole under the port's own limit. The caller verifies
+// the game digest before passing any bytes to the core.
+Error ReadBoundMisterMedia(const std::string& path, std::uint32_t size, std::uint32_t maximum,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* stream);
 // A MiSTer port's boot ROMs ahead of its file, as Main_MiSTer sends a core's
 // boot.rom (index 0) to boot3.rom (0xC0) before the user picks a game. The
 // host builds the stream from the user's own firmware ([firmware.mister]):

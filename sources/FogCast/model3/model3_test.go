@@ -19,7 +19,7 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 		InputMode: InputModeBass,
 		InitSysP1: BassInitSysP1,
 		InitSysB1: DefaultSysB1,
-		InitAdcLo: DefaultAdcLo,
+		InitAdcLo: BassInitAdcLo,
 		InitAdcHi: DefaultAdcHi,
 		Regions: []Region{
 			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},
@@ -38,8 +38,20 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseHeader: %v", err)
 	}
-	if got.InputMode != want.InputMode || got.InitSysP1 != want.InitSysP1 || len(got.Regions) != len(want.Regions) {
+	if got.InputMode != want.InputMode || got.InitSysP1 != want.InitSysP1 || got.InitAdcLo != want.InitAdcLo || len(got.Regions) != len(want.Regions) {
 		t.Fatalf("round-trip mismatch: got %+v, want %+v", got, want)
+	}
+	// Accept InputModeBassUpright header round-trip.
+	ur := want
+	ur.InputMode = InputModeBassUpright
+	ur.InitSysP1 = BassUprightInitSysP1
+	urRaw, err := EncodeHeader(ur)
+	if err != nil {
+		t.Fatalf("EncodeHeader(BassUpright): %v", err)
+	}
+	urGot, err := ParseHeader(urRaw)
+	if err != nil || urGot.InputMode != InputModeBassUpright || urGot.InitSysP1 != BassUprightInitSysP1 {
+		t.Fatalf("BassUpright round-trip = %+v, err=%v", urGot, err)
 	}
 	// Reject bad magic
 	bad := append([]byte(nil), raw...)
@@ -78,6 +90,14 @@ func TestLookupSet(t *testing.T) {
 	}
 	if LookupSet("scud.zip") != nil {
 		t.Error("expected scud.zip (Step 1.5) to be unsupported in Step 1.0 table")
+	}
+	vf3Clones := MergedClones("vf3")
+	if len(vf3Clones) != 3 || vf3Clones[0].Name != "vf3a" || vf3Clones[1].Name != "vf3c" || vf3Clones[2].Name != "vf3tb" {
+		t.Fatalf("MergedClones(vf3) = %+v", vf3Clones)
+	}
+	bassClones := MergedClones("bassdx")
+	if len(bassClones) != 3 || bassClones[0].Name != "getbass" || bassClones[1].Name != "getbassdx" || bassClones[2].Name != "getbassur" {
+		t.Fatalf("MergedClones(bassdx) = %+v", bassClones)
 	}
 }
 
@@ -154,12 +174,13 @@ func TestRealROMReferenceSHA256(t *testing.T) {
 		set      string
 		zipName  string
 		wantSHA  [5]string // fixed, vrom, sound_prg, sound_samples, banked
-		wantMode uint32
-		wantP1   uint32
+		wantMode  uint32
+		wantP1    uint32
+		wantAdcLo uint32
 	}{
 		{
 			set: "vf3", zipName: "vf3.zip",
-			wantMode: InputModeVF3, wantP1: VF3InitSysP1,
+			wantMode: InputModeVF3, wantP1: VF3InitSysP1, wantAdcLo: DefaultAdcLo,
 			wantSHA: [5]string{
 				"b4aa835254d22c790bf5f65f98c1aa1c2401a3e5132bc9664e34d44aee220945",
 				"f6218b9d51574ab2466ebb7ef1c24ea5dd55bb063060b8b8e77e5558329b9abe",
@@ -170,7 +191,7 @@ func TestRealROMReferenceSHA256(t *testing.T) {
 		},
 		{
 			set: "bassdx", zipName: "bassdx.zip",
-			wantMode: InputModeBass, wantP1: BassInitSysP1,
+			wantMode: InputModeBass, wantP1: BassInitSysP1, wantAdcLo: BassInitAdcLo,
 			wantSHA: [5]string{
 				"d04e85a0557f4b80dbcce7925816333a3c2e4c7e8f9bbb5cc89c520c63a46dbc",
 				"5de96858a877df2e7bb06e121ab7042fb715420efdd80777761819e8c2945916",
@@ -198,8 +219,8 @@ func TestRealROMReferenceSHA256(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s ParseHeader: %v", tc.set, err)
 		}
-		if hdr.InputMode != tc.wantMode || hdr.InitSysP1 != tc.wantP1 {
-			t.Fatalf("%s header mode/p1 = (%d, 0x%08x), want (%d, 0x%08x)", tc.set, hdr.InputMode, hdr.InitSysP1, tc.wantMode, tc.wantP1)
+		if hdr.InputMode != tc.wantMode || hdr.InitSysP1 != tc.wantP1 || hdr.InitAdcLo != tc.wantAdcLo {
+			t.Fatalf("%s header mode/p1/adcLo = (%d, 0x%08x, 0x%08x), want (%d, 0x%08x, 0x%08x)", tc.set, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo, tc.wantMode, tc.wantP1, tc.wantAdcLo)
 		}
 		if len(built.Sections) != 5 {
 			t.Fatalf("%s sections = %d, want 5", tc.set, len(built.Sections))

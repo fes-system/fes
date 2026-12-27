@@ -11,7 +11,8 @@ from unittest.mock import patch
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'scripts'), *sys.path]):
     import build_c64_openrom as rom
     import sim_c64_openrom as sim
-    from c64_gcr import offset
+    import c64_tape
+    from c64_gcr import encode, offset, sector_count
 
 
 class Matrix(bytearray):
@@ -210,6 +211,52 @@ class OpenC64Tests(unittest.TestCase):
                             scan(memory, (), (), 0, interrupts)
                             self.assertEqual(memory[0x0277:0x0277+memory[0xc6]], bytes([code]))
                             self.assertEqual((memory[0xc5], memory[0x028d]), (64, 0))
+
+    @unittest.skipUnless(find_spec('py65'), 'install py65 to exercise the sector writer')
+    def test_gcr_write_buffer(self):
+        from py65.devices.mpu6502 import MPU
+
+        memory = bytearray(65536)
+        memory[0xc000:] = self.parts['drive']
+        cpu = MPU(memory=memory)
+        for data in (bytes(range(256)), bytes([0xa9]) * 255 + b'\x11'):
+            memory[0x500:0x600] = data
+            struct.pack_into('<H', memory, self.drive['write_ptr'], 0x500)
+            cpu.pc = self.drive['encode']
+            cpu.stPushWord(0xc000 - 1)
+            for _ in range(60000):
+                if cpu.pc == 0xc000:
+                    break
+                cpu.step()
+            self.assertEqual((cpu.pc, cpu.sp), (0xc000, 255))
+            check = 0
+            for value in data:
+                check ^= value
+            self.assertEqual(memory[0x300:0x445], encode(b'\x07' + data + bytes([check, 0, 0])))
+            self.assertEqual(memory[0x500:0x600], data)
+
+    def test_empty_disk_and_tape_frames(self):
+        disk = sim.disk(blank=True)
+        self.assertEqual(len(disk), 174848)
+        directory = offset(18, 1)
+        self.assertEqual(disk[directory:directory+256], b'\0\xff' + bytes(254))
+        for track in range(1, 36):
+            pos = offset(18, 0) + 4 * track
+            free = (1 << sector_count(track)) - 1
+            if track == 18:
+                free &= ~3
+            self.assertEqual(int.from_bytes(disk[pos+1:pos+4], 'little'), free)
+            self.assertEqual(disk[pos], bin(free).count('1'))
+        tape = c64_tape.tape(sim.program(), b'START')
+        self.assertEqual(tape[:16], b'C64-TAPE-RAW\1\0\0\0')
+        self.assertEqual(len(tape) - 20, int.from_bytes(tape[16:20], 'little'))
+        self.assertEqual(tape[20:40], bytes([45] * 20))
+        self.assertEqual(tape[20 + 106*256:40 + 106*256],
+                         bytes([86, 65, 65, 45, 45, 65, 45, 65, 65, 45,
+                                45, 65, 45, 65, 45, 65, 65, 45, 45, 65]))  # $89
+        for prg, name in ((b'\1\x08', b'N'), (b'\xff\xffX', b'N'), (sim.program(), b'N' * 17)):
+            with self.assertRaises(ValueError):
+                c64_tape.tape(prg, name)
 
     def test_synthetic_media_visits_every_zone_and_reaches_the_last_routine(self):
         d64 = sim.disk()

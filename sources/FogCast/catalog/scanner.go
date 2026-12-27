@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/model3"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -519,8 +520,45 @@ func (s Scanner) collectRootCandidates(
 		checked++
 		emitProgress()
 		if reuseUnchangedSource(previous, kind, relativePath, info, &candidate) {
-			candidates = append(candidates, candidate)
-			return nil
+			if m3Set == nil || candidate.State != SourceStateAvailable {
+				candidates = append(candidates, candidate)
+				return nil
+			}
+			clones := model3.MergedClones(m3Set.Name)
+			var reusedClones []Candidate
+			allCached := true
+			for _, clone := range clones {
+				cloneRelPath := relativePath + "#" + clone.Name
+				prevClone, ok := previous[cloneRelPath]
+				if !ok || prevClone.Kind != SourceKindRaw ||
+					prevClone.Fingerprint.SourceSize != info.Size() ||
+					prevClone.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
+					allCached = false
+					break
+				}
+				reusedClones = append(reusedClones, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: info.Size(),
+						ModifiedNS: info.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			if allCached {
+				candidates = append(candidates, candidate)
+				candidates = append(candidates, reusedClones...)
+				return nil
+			}
+			// Fall through to inspect the parent ZIP when any merged clone is
+			// missing or stale (e.g. pre-upgrade catalog or removed standalone zip).
+			candidate.Reason = ""
+			candidate.Fingerprint = Fingerprint{}
 		}
 		candidate.State = SourceStateAvailable
 
@@ -539,6 +577,24 @@ func (s Scanner) collectRootCandidates(
 				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
 			} else if m3Set != nil {
 				classifyModel3Set(source, openedInfo.Size(), &candidate)
+				if candidate.State == SourceStateAvailable {
+					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set) {
+						cloneRelPath := relativePath + "#" + clone.Name
+						candidates = append(candidates, Candidate{
+							ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+							Title:        clone.Title,
+							RelativePath: cloneRelPath,
+							System:       root.System,
+							Kind:         SourceKindRaw,
+							State:        SourceStateAvailable,
+							Fingerprint: Fingerprint{
+								SourceSize: openedInfo.Size(),
+								ModifiedNS: openedInfo.ModTime().UnixNano(),
+								ZIPMember:  clone.Name,
+							},
+						})
+					}
+				}
 			}
 			if err := source.Close(); err != nil && candidate.State == SourceStateAvailable {
 				candidate.State = SourceStateInvalid
@@ -548,6 +604,27 @@ func (s Scanner) collectRootCandidates(
 		candidates = append(candidates, candidate)
 		return nil
 	})
+	if root.System == protocol.Model3Platform {
+		standalone := make(map[string]struct{}, len(candidates))
+		for _, c := range candidates {
+			if strings.Contains(c.RelativePath, "#") {
+				continue
+			}
+			key := strings.ToLower(pathpkg.Join(pathpkg.Dir(c.RelativePath), strings.TrimSuffix(pathpkg.Base(c.RelativePath), pathpkg.Ext(c.RelativePath))))
+			standalone[key] = struct{}{}
+		}
+		filtered := candidates[:0]
+		for _, c := range candidates {
+			if zipRel, cloneName, hasClone := strings.Cut(c.RelativePath, "#"); hasClone {
+				key := strings.ToLower(pathpkg.Join(pathpkg.Dir(zipRel), cloneName))
+				if _, exists := standalone[key]; exists {
+					continue
+				}
+			}
+			filtered = append(filtered, c)
+		}
+		candidates = filtered
+	}
 	return candidates, checked, unrecognised, err
 }
 

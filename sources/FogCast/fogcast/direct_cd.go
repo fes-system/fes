@@ -250,7 +250,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		open, bios = catalog.OpenPsxCD, s.psxBIOS
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
-			return catalog.OpenArcade(ctx, root, mra, protocol.DeclaresArcadeRotation(core))
+			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))
 		}
 		bios, what = "", "arcade game"
 	}
