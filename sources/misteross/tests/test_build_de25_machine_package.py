@@ -33,7 +33,8 @@ CASES = (
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
     (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
-     {'fes.media.c64-disk', 'fes.persistence.words', 'fes.machine.model'}),
+     {'fes.media.c64-disk', 'fes.media.c64-disk-write', 'fes.media.c64-tape',
+      'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
