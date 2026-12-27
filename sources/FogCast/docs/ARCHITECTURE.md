@@ -162,6 +162,10 @@ available. Returning to play leaves the session plane shown with machine
 focus, even with TV surround off. The picture, keyboard, and last chord
 share a single overlay revision bound to the active package and generation.
 Held keys follow input, and presses between frames get a short visible pulse.
+On C64, Alt acts as the Commodore key. Hold it or Ctrl for color legends.
+The two Shift keys light independently. Left, Up and the even function
+keys light the same two switches the C64 core uses. RESTORE and SHIFT
+LOCK are dimmed because neither has a USB binding in this layout.
 Only the per-core opt-in goes into Tenfoot preferences. No keyboard reports
 are saved or sent to the host.
 
@@ -1035,6 +1039,13 @@ target handlers, runtime lifecycle, image assembly, or FPGA builds. The FES
 parent selects the FogCast revision and owns image integration and release
 evidence.
 
+On a kit's own display (`-gfx menu-display` or `linuxfb`), `fogcast-tenfoot`
+binds its main thread, which runs the UI loop and draws, to the fast CPU cores
+before the UI starts (`cmd/fogcast-tenfoot/fastcpu.go`). It takes the cores
+that `/proc/cpuinfo` does not list as Cortex-A55, so on a DE25 the two
+Cortex-A76; with one kind of core, as on a DE10, it binds nothing. All other
+threads may run on every core.
+
 The host API and catalog CLI share `fogcast.PathsForConfig` when given an
 explicit `--config`, so scans and API reads use the same selected index,
 staging area, media stores, and core-package directory. Relative config paths
@@ -1134,7 +1145,13 @@ SHA-256, inspects the bundle against the entry and the running base, installs
 it and queues activation. Two minutes after start and then hourly, Tenfoot
 does this on its own when the kit runs its factory release or an older
 release of the same channel (requester `catalog-updater-auto`), at most once
-per entry per process. It never retries a release whose switch was recovered
+per entry per process. A factory release records when its source was committed
+(`fogcast_committed` in its manifest's provenance). A channel entry published
+no later than that is older software: the offer reads as current and is not
+downloaded, on its own or from Settings. A factory release without the time
+is of unknown age, so its update is offered in Settings but not automatic.
+After an automatic download the bundle's own commit time is checked the same way before
+it is queued. It never retries a release whose switch was recovered
 or cancelled. Settings > Kit software shows the offer and installs it on
 request (requester `catalog-updater`).
 
@@ -1158,7 +1175,10 @@ Tenfoot drives these routes on the same managed kits.
 `catalogmanager.PlanOSImage` compares the store with the newest
 `<board>.linux` entry of the enabled official sources, whose descriptor it
 downloads and checks against the entry. An image is automatic when the kit
-boots its factory image or an older image of the same channel; an image the
+boots its factory image or an older image of the same channel. The age of a
+factory image is that of its factory release, which the supervisor names in
+its status (`factory_bundle`): an entry published no later reads as current,
+and with no known age the image is offered but not automatic. An image the
 kit applied and fell back from (`os-images/tried.json` beside the catalog
 cache) is offered but not automatic; an image whose required interfaces the
 running kit software does not accept waits for kit software first. Two minutes
@@ -3059,6 +3079,13 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 (`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
 and reopens on it.
 
+Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
+`gfx.PromptHint` draws that word as the glyph on the pad in use, through its
+saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
+`Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
+`room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
+makes the room paint again when the player picks up another pad.
+
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
@@ -3945,7 +3972,9 @@ Play-on list counts such a game as ready on an installed core with the
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
-that core's package. A
+that core's package. If tenfoot does not know that core yet (it was installed
+after tenfoot last read its inventory), that Start reads the inventory again
+and then starts the game; a refusal shows in the view's footer. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read) makes tenfoot read the inventory again and asks for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this
@@ -4119,6 +4148,18 @@ Tenfoot reads `ProgramBackend`'s `GET /api/v1/content-page` and external tools
 with the bearer token can query the target agent's authenticated
 `GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
 expose the PIN.
+
+On Linux the person can turn the PIN off in Settings › Storage ("Games page
+PIN"): Tenfoot sends loopback `PUT /api/v1/content-page`
+`{"pin_required": false}` and the host saves the choice in
+`/media/fat/fogcast/content-page.json`. With the PIN off, the page's API asks
+only for the `X-FES-Content` header, so anyone on the network can open it, and
+`GET /api/state` reports `pin_off` so the page shows no Sign out. Turning the
+PIN back on ends every session. A missing or unreadable file asks for the PIN.
+`GET /api/v1/content-page` reports `pin_required`; Tenfoot offers the switch
+only where it is present (FesOS doesn't have it yet). First-run setup's games
+folder step names the page's address, and its PIN while it has one
+(`room.setup_status()` `games_page` / `games_page_pin`).
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned

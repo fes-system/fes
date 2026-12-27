@@ -273,7 +273,10 @@ function render() {
   const m = state.maintenance;
   const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
   $("tabs").classList.toggle("hidden", !hasMaint);
-  $("logout").classList.toggle("hidden", hasMaint);
+  // With the PIN turned off on the TV there is nothing to sign out of.
+  const noPin = !!state.pin_off;
+  $("logout").classList.toggle("hidden", hasMaint || noPin);
+  $("logout-tabs").classList.toggle("hidden", noPin);
   $("maint-shot").classList.toggle("hidden", !(m && m.screenshot));
   $("maint-dmesg").classList.toggle("hidden", !(m && m.dmesg));
   $("maint-backup").classList.toggle("hidden", !(m && (m.backup || m.restore)));

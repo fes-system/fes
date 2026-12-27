@@ -75,6 +75,9 @@ func (c *programmingChord) press(usage uint8) {
 // partner and does not also assert CAPS.
 func programmingKeys(machine string, rows [9]uint16) programmingChord {
 	c := programmingChord(rows)
+	if machine == "c64" {
+		return c64ProgrammingKeys(c)
+	}
 	c[8] = 0
 	shift := rows[8]&guestEitherShift != 0
 	if c.has(0x2a) { // Backspace
@@ -123,6 +126,9 @@ func programmingKeys(machine string, rows [9]uint16) programmingChord {
 }
 
 func (c programmingChord) legend(machine string, col int, key guestKey) string {
+	if machine == "c64" {
+		return c.c64Legend(key, false)
+	}
 	if key.usage == 0x28 && !(machine == "zx81" && c.has(guestShift)) {
 		return "↵"
 	}
@@ -143,7 +149,12 @@ func (c programmingChord) readout(machine string, rows [][]guestKey) (string, st
 			for col, key := range row {
 				if (key.usage >= guestCtrl) == modifiers && c.has(key.usage) {
 					labels = append(labels, key.label)
-					legend = c.legend(machine, col, key)
+					if machine == "c64" {
+						// Only the keycap shows dormant alternatives like F2 on F1.
+						legend = c.c64Legend(key, true)
+					} else {
+						legend = c.legend(machine, col, key)
+					}
 				}
 			}
 		}
