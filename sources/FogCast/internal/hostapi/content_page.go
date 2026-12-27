@@ -24,6 +24,7 @@ import (
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
+	"github.com/fes-system/fes/sources/software/internal/sharemount"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -233,6 +234,10 @@ func (p *ContentPage) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/upload", p.authorized(p.upload))
 	mux.HandleFunc("DELETE /api/games/{id}", p.authorized(p.deleteGame))
 	mux.HandleFunc("POST /api/cleanup", p.authorized(p.cleanup))
+	mux.HandleFunc("GET /api/shares/servers", p.authorized(p.findShareServers))
+	mux.HandleFunc("POST /api/shares/list", p.authorized(p.listShares))
+	mux.HandleFunc("POST /api/shares", p.authorized(p.addShare))
+	mux.HandleFunc("DELETE /api/shares/{id}", p.authorized(p.removeShare))
 	return noStore(mux)
 }
 
@@ -368,6 +373,9 @@ type contentState struct {
 	// PINOff is set when the page opens without the PIN, so it offers no
 	// Sign out.
 	PINOff bool `json:"pin_off,omitempty"`
+	// NetworkShares is set on a kit host, which mounts shares itself: the
+	// page then has a Network share tab.
+	NetworkShares *fogcast.NetworkShares `json:"network_shares,omitempty"`
 }
 
 func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
@@ -414,6 +422,14 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(state.Games[i].Title) < strings.ToLower(state.Games[j].Title)
 	})
+	if shares, ok := p.service.(networkShareService); ok {
+		if list, err := shares.ListNetworkShares(); err == nil {
+			if list.Shares == nil {
+				list.Shares = []sharemount.Status{}
+			}
+			state.NetworkShares = &list
+		}
+	}
 	p.scanMu.Lock()
 	state.Scanning = p.scanning || p.scanPending
 	p.scanMu.Unlock()

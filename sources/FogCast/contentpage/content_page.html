@@ -30,6 +30,10 @@ td.actions { text-align: right; white-space: nowrap; }
 pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; max-height: 360px; overflow: auto; font: 12px/1.35 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
 #shot-preview { display: block; max-width: 100%; height: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; }
 #tabs { margin-bottom: 12px; }
+.field { display: block; margin: 0 0 12px; }
+.field > span { display: block; color: var(--muted); margin-bottom: 4px; }
+.field > input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+#share-servers button, #share-names button { margin: 0 6px 6px 0; }
 .hidden { display: none; }
 </style>
 </head>
@@ -48,6 +52,7 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
 <div id="app" class="hidden">
   <nav id="tabs" class="row hidden" role="tablist">
     <button id="tab-btn-games" class="primary" role="tab">Games</button>
+    <button id="tab-btn-shares" role="tab" class="hidden">Network share</button>
     <button id="tab-btn-maint" role="tab">Maintenance</button>
     <button id="logout-tabs" style="margin-left: auto">Sign out</button>
   </nav>
@@ -83,6 +88,40 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
     <tbody id="games"></tbody>
   </table>
   <input id="replace-file" type="file" class="hidden">
+  </div>
+
+  <div id="tab-shares" class="hidden">
+    <section id="shares-unsupported" class="hidden">
+      <b>Network shares need a newer card</b>
+      <p class="muted">This FES's card was made before it could open network shares, and updates can't add that. A card made from a newer FES image can. Until then, copy games here on the Games tab or use a USB drive.</p>
+    </section>
+    <section id="shares-form-box">
+      <b>Add a network share</b>
+      <p class="muted">A shared folder on a computer or NAS on your network. Your FES reads the games from it and keeps the password.</p>
+      <div id="share-servers-box" class="hidden">
+        <div class="muted" style="margin-bottom: 6px">Found on your network:</div>
+        <div id="share-servers"></div>
+      </div>
+      <form id="share-form" autocomplete="off">
+        <label class="field"><span>Address</span>
+          <input id="share-address" placeholder="\\nas\Games  or  smb://nas/Games" autocapitalize="off" spellcheck="false" required></label>
+        <label class="field"><span>Name (leave empty if the share needs none)</span>
+          <input id="share-user" autocapitalize="off" spellcheck="false" autocomplete="username"></label>
+        <label class="field"><span>Password</span>
+          <input id="share-password" type="password" autocomplete="current-password"></label>
+        <button id="share-add" class="primary">Add to FES</button>
+      </form>
+      <div id="share-names-box" class="hidden" style="margin-top: 12px">
+        <div class="muted" style="margin-bottom: 6px">Shares on this server. Choose one:</div>
+        <div id="share-names"></div>
+      </div>
+      <p class="muted">Once it is added, choose the games folder inside it on the TV.</p>
+    </section>
+    <h2>Network shares on this FES</h2>
+    <table>
+      <thead><tr><th>Share</th><th>State</th><th></th></tr></thead>
+      <tbody id="shares"></tbody>
+    </table>
   </div>
 
   <div id="tab-maint" class="hidden">
@@ -138,6 +177,7 @@ let refreshTimer = 0;
 let activeTab = "games";
 let shotURL = "";
 let lastDmesg = "";
+let serversLoaded = false;
 
 function size(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -180,11 +220,12 @@ function clearMaintState() {
 function setTab(name) {
   const m = state && state.maintenance;
   const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
-  activeTab = name === "maint" && hasMaint ? "maint" : "games";
-  $("tab-games").classList.toggle("hidden", activeTab !== "games");
-  $("tab-maint").classList.toggle("hidden", activeTab !== "maint");
-  $("tab-btn-games").classList.toggle("primary", activeTab === "games");
-  $("tab-btn-maint").classList.toggle("primary", activeTab === "maint");
+  const hasShares = !!(state && state.network_shares);
+  activeTab = (name === "maint" && hasMaint) || (name === "shares" && hasShares) ? name : "games";
+  for (const tab of ["games", "shares", "maint"]) {
+    $("tab-" + tab).classList.toggle("hidden", activeTab !== tab);
+    $("tab-btn-" + tab).classList.toggle("primary", activeTab === tab);
+  }
 }
 
 function showLogin() {
@@ -272,10 +313,15 @@ function render() {
 
   const m = state.maintenance;
   const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
-  $("tabs").classList.toggle("hidden", !hasMaint);
+  const shares = state.network_shares;
+  const hasTabs = hasMaint || !!shares;
+  $("tabs").classList.toggle("hidden", !hasTabs);
+  $("tab-btn-maint").classList.toggle("hidden", !hasMaint);
+  $("tab-btn-shares").classList.toggle("hidden", !shares);
+  if (shares) renderShares(shares);
   // With the PIN turned off on the TV there is nothing to sign out of.
   const noPin = !!state.pin_off;
-  $("logout").classList.toggle("hidden", hasMaint || noPin);
+  $("logout").classList.toggle("hidden", hasTabs || noPin);
   $("logout-tabs").classList.toggle("hidden", noPin);
   $("maint-shot").classList.toggle("hidden", !(m && m.screenshot));
   $("maint-dmesg").classList.toggle("hidden", !(m && m.dmesg));
@@ -283,6 +329,131 @@ function render() {
   $("backup-dl").classList.toggle("hidden", !(m && m.backup));
   $("restore-controls").classList.toggle("hidden", !(m && m.restore));
   setTab(activeTab);
+}
+
+function renderShares(shares) {
+  $("shares-unsupported").classList.toggle("hidden", shares.supported);
+  $("shares-form-box").classList.toggle("hidden", !shares.supported);
+  $("share-add").disabled = busy;
+  const body = $("shares");
+  body.replaceChildren();
+  if (!shares.shares.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 3;
+    cell.className = "muted";
+    cell.textContent = "No network shares yet.";
+  }
+  for (const share of shares.shares) {
+    const row = body.insertRow();
+    row.insertCell().textContent = "\\\\" + share.server + "\\" + share.share + (share.username ? "  (" + share.username + ")" : "");
+    const status = row.insertCell();
+    status.textContent = share.mounted ? "Connected" : "Not connected" + (share.error ? ": " + share.error : "");
+    status.className = share.mounted ? "" : "muted";
+    const actions = row.insertCell();
+    actions.className = "actions";
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.className = "danger";
+    remove.disabled = busy;
+    remove.onclick = () => removeShare(share);
+    actions.append(remove);
+  }
+}
+
+// parseShareAddress reads \\server\share, //server/share, smb://server/share
+// or a bare server name. A folder below the share is chosen on the TV.
+function parseShareAddress(text) {
+  let rest = text.trim().replace(/^smb:/i, "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = rest.split("/").filter((part) => part !== "");
+  if (!parts.length) return null;
+  return { server: parts[0], share: parts[1] || "", below: parts.slice(2).join("\\") };
+}
+
+// shareLogin splits DOMAIN\name, as Windows writes it.
+function shareLogin() {
+  const user = $("share-user").value.trim();
+  const slash = user.indexOf("\\");
+  return slash < 0
+    ? { username: user, domain: "", password: $("share-password").value }
+    : { username: user.slice(slash + 1), domain: user.slice(0, slash), password: $("share-password").value };
+}
+
+async function findServers() {
+  serversLoaded = true;
+  try {
+    const result = await call("GET", "/api/shares/servers");
+    const box = $("share-servers");
+    box.replaceChildren();
+    for (const server of result.servers) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = server.name || server.address;
+      button.title = server.address;
+      button.onclick = () => { $("share-address").value = "\\\\" + (server.name || server.address); $("share-names-box").classList.add("hidden"); $("share-user").focus(); };
+      box.append(button);
+    }
+    $("share-servers-box").classList.toggle("hidden", !result.servers.length);
+  } catch (_) {
+    serversLoaded = false;
+  }
+}
+
+async function addShare(server, share, below) {
+  setBusy(true);
+  say("Connecting to \\\\" + server + "\\" + share + "…");
+  try {
+    await call("POST", "/api/shares", JSON.stringify(Object.assign({ server, share }, shareLogin())), { "Content-Type": "application/json" });
+    $("share-address").value = "";
+    $("share-password").value = "";
+    $("share-names-box").classList.add("hidden");
+    say("Added \\\\" + server + "\\" + share + ". Choose the games folder inside it on the TV" + (below ? " (" + below + ")." : "."));
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function submitShare(event) {
+  event.preventDefault();
+  const address = parseShareAddress($("share-address").value);
+  if (!address) { say("Type the share's address, such as \\\\nas\\Games.", true); return; }
+  if (address.share) { await addShare(address.server, address.share, address.below); return; }
+  setBusy(true);
+  say("Asking " + address.server + " for its shares…");
+  try {
+    const result = await call("POST", "/api/shares/list", JSON.stringify(Object.assign({ address: address.server }, shareLogin())), { "Content-Type": "application/json" });
+    const box = $("share-names");
+    box.replaceChildren();
+    for (const name of result.shares) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.onclick = () => addShare(address.server, name);
+      box.append(button);
+    }
+    $("share-names-box").classList.toggle("hidden", !result.shares.length);
+    say(result.shares.length ? "" : address.server + " shares no folders with this name and password.", !result.shares.length);
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function removeShare(share) {
+  if (!confirm("Remove \\\\" + share.server + "\\" + share.share + " from your FES? Nothing on the share is deleted.")) return;
+  setBusy(true);
+  try {
+    await call("DELETE", "/api/shares/" + encodeURIComponent(share.id));
+    say("Removed \\\\" + share.server + "\\" + share.share + ".");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
 }
 
 function showTypes() {
@@ -498,6 +669,8 @@ const doLogout = async () => { try { await call("POST", "/api/logout"); } catch 
 $("logout").onclick = doLogout;
 $("logout-tabs").onclick = doLogout;
 $("tab-btn-games").onclick = () => setTab("games");
+$("tab-btn-shares").onclick = () => { setTab("shares"); if (!serversLoaded) findServers(); };
+$("share-form").onsubmit = submitShare;
 $("tab-btn-maint").onclick = () => { setTab("maint"); if (state && state.maintenance && state.maintenance.dmesg && !lastDmesg) loadDmesg(); };
 $("shot-capture").onclick = () => captureScreenshot(false);
 $("shot-download").onclick = () => captureScreenshot(true);
