@@ -257,8 +257,9 @@ and press **F** on USB or **Y** on a pad. Use the same controls for **Full
 screen**. Tenfoot remembers each machine separately. During play, the HID
 poller mirrors successful guest keyboard writes before any controller
 mappings. The keyboard shows held chords, a short pulse for taps and the
-last key with its shifted legend. The mirror clears on focus, device and
-generation changes.
+last key with its shifted legend. The mirror clears on focus and generation
+changes. Device disconnects follow the hub's merged keyboard report, so
+unplugging one device preserves the keys still held on the others.
 
 The CPU-HDMI worker scales the complete guest raster above the keyboard
 to 640×480 on Spectrum or 720×540 on ZX81. Raw capture stays at the source

@@ -10,9 +10,9 @@ type programmingKeyState struct {
 	held, pressed, last [9]uint16
 }
 
-// ResetProgrammingKeys forgets the display state on a device disconnect or
-// input boundary. The hub and guest retain sole ownership of input delivery.
-func (p *ProgramMultiInputPlatform) ResetProgrammingKeys() {
+// Forget the mirror at an input boundary. Device disconnects instead go
+// through the hub's merged keyboard report, just like ordinary releases.
+func (p *ProgramMultiInputPlatform) resetProgrammingKeys() {
 	p.programmingKeys.Store(nil)
 }
 

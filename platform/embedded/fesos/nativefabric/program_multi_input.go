@@ -477,7 +477,7 @@ func (p *ProgramMultiInputPlatform) writeCoreRows(ctx context.Context, rows [9]u
 }
 
 func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
-	p.ResetProgrammingKeys()
+	p.resetProgrammingKeys()
 	if p.prActive {
 		if err := p.backend.service.PRShellNeutralizeInput(ctx); err != nil {
 			return err

@@ -37,6 +37,13 @@ func TestProgrammingKeysDeliveredRowsAndBinding(t *testing.T) {
 	check("other", gen, empty, empty, empty)
 	check(pkg, gen+1, empty, empty, empty)
 	check(pkg, gen, ab, ab, b)
+	// The hub sends a neutral gamepad update on detach. The keyboard's
+	// contribution is unchanged, so there is no new keyboard report.
+	src.pads(usbhub.GamepadUpdate{State: usb.GamepadState{Hat: -1}})
+	multiNext(t, p, "detach controller with keyboard held")
+	if f.cpu.keyboardRows != ab {
+		t.Fatalf("guest keys after detach %x, want %x", f.cpu.keyboardRows, ab)
+	}
 	check(pkg, gen, ab, empty, b)
 	src.keys([8]byte{2, 0, 4}, [8]byte{2}, [8]byte{})
 	multiNext(t, p, "release the chord")
@@ -53,7 +60,7 @@ func TestProgrammingKeysDeliveredRowsAndBinding(t *testing.T) {
 	apostrophe := [9]uint16{3: 1 << 4}
 	check(pkg, gen, empty, apostrophe, apostrophe)
 
-	p.ResetProgrammingKeys()
+	p.resetProgrammingKeys()
 	check(pkg, gen, empty, empty, empty)
 }
 

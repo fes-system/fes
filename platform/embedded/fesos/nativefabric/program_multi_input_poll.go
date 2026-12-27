@@ -30,7 +30,7 @@ func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error 
 	}
 	_, err := p.poll(ctx, true)
 	if err != nil {
-		p.ResetProgrammingKeys()
+		p.resetProgrammingKeys()
 		p.fault = err
 	}
 	return err
@@ -70,7 +70,7 @@ func (p *ProgramMultiInputPlatform) runGameplayFastPath(ctx context.Context) (te
 }
 
 func (p *ProgramMultiInputPlatform) handleInputFault(err error) (tenfoot.PlatformInput, error) {
-	p.ResetProgrammingKeys()
+	p.resetProgrammingKeys()
 	p.fault = err
 	if p.session.Generation() != 0 && p.backend.service.Status().State == ProgramRunning {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -112,7 +112,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 	v := b.service.Status()
 	if v.State != ProgramReady && v.State != ProgramRunning {
-		p.ResetProgrammingKeys()
+		p.resetProgrammingKeys()
 		return nil, nil
 	}
 	if b.service.PRShellBusy() {
@@ -123,7 +123,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	gameplay := v.State == ProgramRunning || prRunning
 	boundaryChanged := p.boundary != b.inputBoundary || p.mode != v.State || p.generation != v.Generation || p.prActive != prRunning || p.prGen != prGen
 	if boundaryChanged {
-		p.ResetProgrammingKeys()
+		p.resetProgrammingKeys()
 		p.pending = nil
 		p.returnRequested = false
 		p.pendingTogglePairing = false
