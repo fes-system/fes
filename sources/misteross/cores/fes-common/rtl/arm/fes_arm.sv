@@ -19,7 +19,7 @@ module fes_arm #(
 );
     localparam logic [4:0] USR = 5'h10, FIQ = 5'h11, IRQ = 5'h12, SVC = 5'h13,
                            ABT = 5'h17, UND = 5'h1b, SYS = 5'h1f;
-    typedef enum logic [2:0] {FETCH, EXEC, MEMORY, MULTIPLE, SLEEP} state_t;
+    typedef enum logic [2:0] {FETCH, EXEC, MEMORY, MULTIPLE, SLEEP, MUL_WB} state_t;
     typedef enum logic [2:0] {WORD, BYTE, HALF, SBYTE, SHALF} size_t;
     state_t state;
     // One write port, four registered reads. Reset invalidates all
@@ -382,8 +382,11 @@ module fes_arm #(
     wire mul_long = dsp ? op[22:21] == 2 : op[23];
     wire accumulate = dsp ? op[22:21] == 0 || mul_long || (mul_word && !op[5]) : op[21];
     wire [63:0] acc = mul_long ? {rn_value,rd_value} : {{32{rd_value[31]}},rd_value};
-    wire [63:0] mult = (mul_word ? {{16{product[63]}},product[63:16]} : product)
-                     + (accumulate ? acc : 64'd0);
+    // Keep the 33x33 multiply and the 64-bit accumulator on separate
+    // clocks. Capture Rd here before the store port is reused.
+    logic [63:0] mul_product, mul_addend;
+    wire [63:0] mult = (mul_word ? {{16{mul_product[63]}},mul_product[63:16]} : mul_product)
+                     + mul_addend;
 
     // Return the clipped flag along with the signed 32-bit result.
     function automatic [32:0] sat(input [32:0] x);
@@ -548,13 +551,9 @@ module fes_arm #(
                         if (clipped[32] || (op[22] && doubled[32])) cpsr[27] <= 1;
                     end else if ((op & 32'h0fc000f0) == 32'h00000090 ||
                                  (op & 32'h0f8000f0) == 32'h00800090 || dsp) begin
-                        write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
-                        if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
-                        if (op[20]) begin
-                            cpsr[31] <= mul_long ? mult[63] : mult[31];
-                            cpsr[30] <= mul_long ? mult == 0 : mult[31:0] == 0;
-                        end
-                        if (dsp && !mul_long && accumulate && mult[32] != mult[31]) cpsr[27] <= 1;
+                        mul_product <= product;
+                        mul_addend <= accumulate ? acc : 64'd0;
+                        state <= MUL_WB;
                     end else if ((op & 32'h0fb00ff0) == 32'h01000090) begin
                         address <= base;
                         dest <= rd;
@@ -657,6 +656,16 @@ module fes_arm #(
                         endcase
                     end else undefined_op();
                 end
+            end
+            MUL_WB: begin
+                state <= FETCH;
+                write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
+                if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
+                if (op[20]) begin
+                    cpsr[31] <= mul_long ? mult[63] : mult[31];
+                    cpsr[30] <= mul_long ? mult == 0 : mult[31:0] == 0;
+                end
+                if (dsp && !mul_long && accumulate && mult[32] != mult[31]) cpsr[27] <= 1;
             end
             MEMORY: if (ready) begin
                 if (load) begin

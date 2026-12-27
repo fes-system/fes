@@ -322,6 +322,43 @@ static void multiply(Rig &r) {
     expect("sticky Q",r.status() & 0x08000000,0x08000000);
 }
 
+// A multiply has a dedicated accumulation clock. Ready, input data and
+// interrupt requests cannot cause a transfer or change the latched operands.
+static void finish_multiply(Rig &r) {
+    expect("idle accumulate",r.cpu.valid,0);
+    r.tick(false,true,0xffffffff);
+    expect("paused accumulate",r.cpu.valid,0);
+    r.tick(true,true,0xdeadbeef);
+    expect("fetch after multiply",r.cpu.valid && r.cpu.fetch,1);
+}
+
+static void multiply_control(Rig &r) {
+    r.reset();
+    r.set(1,0xffffffff);
+    r.set(2,0xffffffff);
+    r.issue(0xe0943291); // UMULLS r3,r4,r1,r2
+    r.tick(true,false,0);
+    expect("reset during multiply",r.cpu.valid,0);
+    r.reset();
+    expect("cancelled high",r.get(4),0);
+    expect("cancelled low",r.get(3),0);
+    expect("cancelled flags",r.status() >> 30,0);
+    r.issue(0x00130291); // MULEQS r3,r1,r2 with Z clear
+    r.tick(true,false,0);
+    expect("failed predicate skips accumulate",r.cpu.fetch,1);
+    expect("no flag update",r.status() >> 30,0);
+    r.set(1,0x80000000);
+    r.set(2,2);
+    r.issue(0xe0943291); // UMULLS r3,r4,r1,r2
+    r.tick(true,false,0);
+    finish_multiply(r);
+    expect("64-bit nonzero",r.status() >> 30,0);
+    r.issue(0xe0130291); // MULS r3,r1,r2
+    r.tick(true,false,0);
+    finish_multiply(r);
+    expect("32-bit zero",r.status() >> 30,1);
+}
+
 // A two-register result must not add an idle cycle ahead of FETCH. Exercise
 // the very first fetch edge, including when exception entry also writes LR.
 static void paired_writes(Rig &r) {
@@ -354,6 +391,10 @@ static void paired_writes(Rig &r) {
                     expect("LDM address",r.cpu.addr,address);
                     r.tick(true,true,address == 0x200 ? r8 : lr);
                 }
+            } else {
+                r.cpu.irq = next == Irq || next == StalledIrq;
+                r.cpu.fiq = next == Fiq || next == StalledFiq;
+                finish_multiply(r);
             }
             expect("immediate fetch",r.cpu.valid && r.cpu.fetch,1);
             expect("successor",r.cpu.addr,resume);
@@ -379,6 +420,7 @@ static void paired_writes(Rig &r) {
                 r.issue(op == ldm ? 0xe0050d9d : 0xe0050898,false);
                 r.tick(false,true,0xffffffff); // hold EXEC with poisoned data
                 r.tick(true,false,0);
+                finish_multiply(r);
                 expect("forwarded multiply operands",r.get(5),src * src);
             } else if (next == Store) {
                 // STR sp,[r0] or STR r8,[r0] reads the deferred value on Rd.
@@ -609,6 +651,7 @@ int main() {
     alu(rig);
     memory(rig);
     multiply(rig);
+    multiply_control(rig);
     thumb(rig);
     exceptions(rig);
     control(rig);
