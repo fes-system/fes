@@ -199,6 +199,10 @@ BASIC without a disk.
 
 The `field-notes-64` object is a 35-track disk for `fes.c64` with
 `kind = "disk"` and no ROM ID. It needs `fes.media.c64-disk-write`.
+The publisher checks the sealed package for each board. A C64 shelf
+requires writable disk support. A cassette label or a `.tap` extension
+requires `fes.media.c64-tape`. If qualification keeps an older package
+without those interfaces, publishing the new profile fails.
 The [BASIC listing](../sources/misteross/firmware/c64/examples/NOTES.bas) and
 [builder](../sources/misteross/scripts/c64_basic_media.py) ship under
 GPL-3.0-or-later. The catalog manifest pins both files and the licence
