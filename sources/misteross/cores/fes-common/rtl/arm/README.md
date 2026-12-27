@@ -66,7 +66,10 @@ access, IRQ, FIQ, software interrupts and exception return.
 signed DSP multiplies, doubleword transfers and BKPT. The CP15 subset
 provides ARM946E-S identification values, control and configuration
 storage, high vectors and wait for interrupt. `cp15_control` starts at
-`0x78` with low vectors and both TCMs disabled. The default ARMv4T
+`0x78` with low vectors and both TCMs disabled. Writes to `c1,c0,0`
+update only mask `0x000ff085`. Bits 6 through 3 always read as ones and
+all other reserved bits read as zeros. Bit 15 disables instruction-set
+exchange on loads to PC, including Thumb POP. The default ARMv4T
 profile has no CP15 and holds all three configuration outputs at zero.
 
 On ARMv5TE, privileged MRC and MCR instructions access these c9 registers.

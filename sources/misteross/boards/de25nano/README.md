@@ -11,6 +11,9 @@ Quartus-built fixed shell with two interchangeable PR personas and a static
 AArch64 offline bundle composer. It is diagnostic-only; production expansion
 admission and physical PR loading remain closed.
 
+The [reference computer](reference-computer/README.md) is the small machine that
+the runtime's DE25 clients are tested against. It is simulation-only.
+
 The [Dreamcast VRAM diagnostic](dreamcast/README.md) connects the combined
 SH-4 and Holly RTL to the FPGA-side LPDDR4 B user port and targets a 200 MHz
 fabric clock. Other diagnostic endpoints use virtual pins.
