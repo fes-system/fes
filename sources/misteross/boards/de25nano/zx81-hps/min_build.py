@@ -27,11 +27,10 @@ def load(path, name):
 legacy = load(HERE / "build.py", "de25_zx81_legacy_helpers")
 machine_board = load(HERE.parent / "machine/board.py", "de25_zx81_machine_board")
 
-sha = legacy.sha
-identity = legacy.identity
-replace_once = legacy.replace_once
-standard_audio_paths = legacy.standard_audio_paths
-standard_staged_sources = legacy.standard_staged_sources
+sha = machine_board.sha
+identity = machine_board.identity
+replace_once = machine_board.replace_once
+standard_staged_sources = machine_board.staged_sources
 retarget_ram = legacy.retarget_ram
 retarget_tape = legacy.retarget_tape
 core_source_path = legacy.core_source_path
@@ -72,6 +71,11 @@ COMPONENT_SOURCES = (
     BOARD + "zx81/build.py",
     BOARD + "zx81/firmware.py",
 )
+
+
+def standard_audio_paths():
+    return [BOARD + "zx81-hps/fes_de25_audio.v"] + [
+        "sources/misteross/cores/fes-common/rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")]
 
 
 def _read_path(path, revision=None):
