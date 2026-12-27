@@ -157,9 +157,9 @@ three family cores, starts again there.
 All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
-The JTFRAME projects `mister.jtcps1` and `mister.jtcps2` are in development
-for DE25 Linux. They have no release pins yet. They use matching JTCPS1
-or JTCPS2 MRA metadata and the user's own ROM sets.
+The experimental CPS-1 and CPS-2 ports for DE25 Linux share one JTFRAME
+revision. Each has its own package and uses matching JTCPS1 or JTCPS2
+MRA metadata with the user's own ROM sets.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -179,6 +179,8 @@ or JTCPS2 MRA metadata and the user's own ROM sets.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.jtcps1` | Capcom CPS-1 | held-back |
+| `mister.jtcps2` | Capcom CPS-2 | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
