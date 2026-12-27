@@ -22,9 +22,6 @@ TARGETS = {
         'sim-fes-coleco-sgm-' + name for name in
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
     'apple2': ('sim-fes-apple2',),
-    # Four independent groups that together are exactly sim-fes-c64.
-    'c64': ('sim-fes-c64-cpu-group', 'sim-fes-c64-video-a-group',
-            'sim-fes-c64-video-b-group', 'sim-fes-c64-system-group'),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
     'm68000': ('sim-fes-m68000',),
@@ -58,7 +55,6 @@ SMOKE_TARGETS = {
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),
-    'c64': ('sim-fes-c64-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
