@@ -46,7 +46,7 @@ type serverController interface {
 }
 
 func (s *Server) PublishStatus() {
-	snapshot := &Server{Repository: s.Repository, Controller: s.Controller, BaseIdentity: s.BaseIdentity, StorageError: s.StorageError, HeldBack: s.HeldBack, HeldBackReason: s.HeldBackReason}
+	snapshot := &Server{Repository: s.Repository, Factory: s.Factory, Controller: s.Controller, BaseIdentity: s.BaseIdentity, StorageError: s.StorageError, HeldBack: s.HeldBack, HeldBackReason: s.HeldBackReason}
 	s.snapshot.Store(snapshot)
 }
 
@@ -98,6 +98,9 @@ func (s *Server) finishFence(ctx context.Context) {
 
 func (s *Server) status() (softwarecontrol.Status, error) {
 	out := softwarecontrol.Status{BaseIdentity: s.BaseIdentity, StorageError: s.StorageError, HeldBack: s.HeldBack, HeldBackReason: s.HeldBackReason}
+	if s.Factory != nil {
+		out.FactoryBundle = s.Factory.ID
+	}
 	if s.Controller != nil {
 		out.ActiveBundle = s.Controller.Active()
 		out.ServiceFault = s.Controller.ServiceFault()

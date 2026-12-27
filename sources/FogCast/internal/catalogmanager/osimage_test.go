@@ -17,8 +17,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
@@ -85,14 +88,18 @@ func TestPlanOSImage(t *testing.T) {
 			Images: []appliance.StoredImage{{ImageSHA256: running, Version: version, ProtectionReasons: reasons}},
 		}
 	}
+	cardCommitted := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name      string
 		state     appliance.ImageState
+		committed time.Time
 		tried     map[string]bool
 		want      OSImageState
 		automatic bool
 	}{
-		{name: "factory image follows the channel", state: stored(factory, "factory", "factory"), want: OSImageAvailable, automatic: true},
+		{name: "factory image follows the channel", state: stored(factory, "factory", "factory"), committed: cardCommitted, want: OSImageAvailable, automatic: true},
+		{name: "factory image newer than the channel stays", state: stored(factory, "factory", "factory"), committed: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), want: OSImageCurrent},
+		{name: "factory image of unknown age waits for a person", state: stored(factory, "factory", "factory"), want: OSImageAvailable},
 		{name: "older channel image follows the channel", state: stored(older.Payload.SHA256, older.Version), want: OSImageAvailable, automatic: true},
 		{name: "operator image is offered, not automatic", state: stored(strings.Repeat("e", 64), "operator"), want: OSImageAvailable},
 		{name: "newest image is current", state: stored(newer.Payload.SHA256, newer.Version), want: OSImageCurrent},
@@ -100,7 +107,7 @@ func TestPlanOSImage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			offer := PlanOSImage(tc.state, "de10-nano.linux", candidates, tc.tried, nil)
+			offer := PlanOSImage(tc.state, "de10-nano.linux", candidates, tc.tried, nil, tc.committed)
 			if offer.State != tc.want || offer.Automatic != tc.automatic {
 				t.Fatalf("offer = %s automatic=%v (%s), want %s automatic=%v", offer.State, offer.Automatic, offer.Reason, tc.want, tc.automatic)
 			}
@@ -109,22 +116,22 @@ func TestPlanOSImage(t *testing.T) {
 
 	staged := stored(factory, "factory", "factory")
 	staged.Images = append(staged.Images, appliance.StoredImage{ImageSHA256: newer.Payload.SHA256, Version: newer.Version})
-	if offer := PlanOSImage(staged, "de10-nano.linux", candidates, nil, nil); offer.State != OSImageStaged || !offer.Automatic {
+	if offer := PlanOSImage(staged, "de10-nano.linux", candidates, nil, nil, cardCommitted); offer.State != OSImageStaged || !offer.Automatic {
 		t.Fatalf("staged offer = %+v", offer)
 	}
 	trial := stored(newer.Payload.SHA256, newer.Version)
 	trial.Status.Trial = true
-	if offer := PlanOSImage(trial, "de10-nano.linux", candidates, nil, nil); offer.State != OSImageTrial {
+	if offer := PlanOSImage(trial, "de10-nano.linux", candidates, nil, nil, cardCommitted); offer.State != OSImageTrial {
 		t.Fatalf("trial offer = %+v", offer)
 	}
-	if offer := PlanOSImage(stored(factory, "factory", "factory"), "de10-nano.linux", nil, nil, nil); offer.State != OSImageNone {
+	if offer := PlanOSImage(stored(factory, "factory", "factory"), "de10-nano.linux", nil, nil, nil, cardCommitted); offer.State != OSImageNone {
 		t.Fatalf("empty channel offer = %+v", offer)
 	}
 	// Kit software for the same base that lacks an interface the image needs
 	// is updated first.
 	selected, _ := testSoftwareBundle(t, "de10-nano", "kit-old")
 	selected.Manifest.Interfaces = map[string]string{"runtime": "1"}
-	if offer := PlanOSImage(stored(factory, "factory", "factory"), "de10-nano.linux", candidates, nil, &selected); offer.State != OSImageSoftwareFirst {
+	if offer := PlanOSImage(stored(factory, "factory", "factory"), "de10-nano.linux", candidates, nil, &selected, cardCommitted); offer.State != OSImageSoftwareFirst {
 		t.Fatalf("software-first offer = %+v", offer)
 	}
 }
@@ -217,7 +224,13 @@ func TestOSImageFollowsTheSignedChannel(t *testing.T) {
 		Images: []appliance.StoredImage{{ImageSHA256: factory, Version: "factory", ProtectionReasons: []string{"factory"}}},
 	}}
 	kitDir := t.TempDir()
+	card, _ := testSoftwareBundle(t, "de10-nano", "factory-0123456789ab", "fes-base-card")
+	// Factory software of a newer image the kit booted before stays in its
+	// store and says nothing about the image it boots now.
+	other, _ := testSoftwareBundle(t, "de10-nano", "factory-ba9876543210", "fes-base-other")
+	other = withCommitted(other, "2026-12-20T00:00:00Z")
 	mgr, err := New(Config{
+		Software:   &fakeSoftwareKit{status: softwarecontrol.Status{State: softwarecontrol.State{Selected: card.ID}, FactoryBundle: card.ID}, releases: []software.Release{card, other}},
 		Remote:     &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: filepath.Join(kitDir, "cache")},
 		WorkDir:    filepath.Join(kitDir, "work"),
 		Sources:    []corecatalog.Source{{ID: "official", BaseURL: srv.URL, Channel: "nightly", PublicKey: pub, Official: true, Enabled: true}},
