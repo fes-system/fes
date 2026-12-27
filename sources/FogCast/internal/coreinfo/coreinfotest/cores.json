@@ -169,8 +169,11 @@
    "mark": "C64",
    "model": "C64 PAL",
    "media": "Disk .d64 and tape .tap",
+   "disk": "Disk .d64",
+   "cassette": "Tape .tap",
    "hint": "1541 drive  ·  Datassette",
    "drive": "Drive 8",
+   "shelf": true,
    "maker": "Commodore",
    "year": "1982",
    "facts": [

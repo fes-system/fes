@@ -240,6 +240,15 @@ Insert again to rewind. With a tape in place, enter `LOAD` and then
 malformed fields, stalls and reset. `make sim-fes-c64-tape` checks both
 formats, motor pause and end of tape.
 
+Run `make sim-fes-c64-openrom-media` for PAL or
+`make sim-fes-c64-openrom-media-ntsc` for NTSC. These longer tests
+send HID keys to the open firmware. They check a complete saved disk
+against the expected data, directory and allocation map, start another
+process to load and run it, then load a different program from cassette
+with the disk still inserted. To retain the snapshots and screen captures,
+run `python3 scripts/sim_c64_writable_media.py --output NEW_DIRECTORY`
+after building the simulator. Add `--ntsc` for the NTSC simulator.
+
 `make sim-fes-c64-medium` compares complete revolutions on all 35 tracks with
 an independent flux model. `make sim-fes-c64-medium-mailbox` exercises the
 actual mailbox, D64 store and medium through upload, CRC/commit, replacement

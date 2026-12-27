@@ -89,6 +89,7 @@ help:
 		"  sim-fes-machine-model  Check a core refuses a model or memory size it does not have" \
 		"  sim-fes-zx81-variants  Probe family variants and verify the ZX80 tape load address" \
 		"  c64-openrom  Assemble FES Open C64 into build/c64-openrom/c64-firmware.bin (36864 bytes)" \
+		"  sim-fes-c64-openrom-media[-ntsc]  Write and reboot a D64, then load a C64 program tape" \
 		"  sim-fes-c64-openrom[-ntsc]  Boot the free C64 firmware and run BASIC and a D64 through the native 1541" \
 		"  zx81-openrom  Assemble the open ZX81 ROM: build/zx81-openrom/zx81-openrom.bin (8192 bytes)" \
 		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD, autostarted system-variable code" \
@@ -1522,6 +1523,13 @@ sim-fes-c64-openrom: sim-fes-c64-boot-build
 
 sim-fes-c64-openrom-ntsc: sim-fes-c64-boot-ntsc-build
 	@$(PYTHON) scripts/sim_c64_openrom.py --ntsc
+
+.PHONY: sim-fes-c64-openrom-media sim-fes-c64-openrom-media-ntsc
+sim-fes-c64-openrom-media: sim-fes-c64-boot-build
+	@$(PYTHON) scripts/sim_c64_writable_media.py
+
+sim-fes-c64-openrom-media-ntsc: sim-fes-c64-boot-ntsc-build
+	@$(PYTHON) scripts/sim_c64_writable_media.py --ntsc
 
 C64_BOOT_SIM_NAME = $(patsubst sim-%-build,%,$@)
 C64_BOOT_TARGETS := sim-fes-c64-boot-build sim-fes-c64-boot-ntsc-build \

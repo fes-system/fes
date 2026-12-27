@@ -816,7 +816,7 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 		shelf            bool
 	}{
 		{name: "C64 reads only", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": no}, wantTag: "Read only", newDiskOff: true},
-		{name: "C64 saves", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": yes}, wantTag: "Saves changes"},
+		{name: "C64 saves", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": yes, "cassette": no}, wantTag: "Saves changes", shelf: true},
 		{name: "ST saves", core: "fes.atari-st", role: "disk", facts: map[string]bool{"disk": yes}, wantTag: "Saves changes", shelf: true},
 		{name: "ST reads only", core: "fes.atari-st", role: "disk", facts: map[string]bool{"disk": no}, wantTag: "Read only", newDiskOff: true},
 		{name: "ST old host", core: "fes.atari-st", role: "disk", absent: true, shelf: true},

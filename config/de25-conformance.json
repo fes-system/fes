@@ -1122,6 +1122,136 @@
           }
         },
         {
+          "name": "work_disk_made",
+          "requires_interface": "fes.media.c64-disk-write",
+          "covers": [
+            "fes.media.c64-disk-write"
+          ],
+          "cli": [
+            "shelf-new",
+            "{core_id}",
+            "SAVE {nonce}",
+            "{package_id}",
+            "blank"
+          ],
+          "bind": {
+            "work": "game_id",
+            "base": "media_id"
+          }
+        },
+        {
+          "name": "work_disk_inserted",
+          "requires_interface": "fes.media.c64-disk-write",
+          "covers": [
+            "fes.media.c64-disk",
+            "fes.media.c64-disk-write"
+          ],
+          "cli": [
+            "insert-library-disk",
+            "{work}",
+            "{base}"
+          ],
+          "expect": {
+            "units": true
+          },
+          "settle": 2
+        },
+        {
+          "name": "basic_saves",
+          "requires_interface": "fes.media.c64-disk-write",
+          "covers": [
+            "fes.media.c64-disk-write"
+          ],
+          "keys": [
+            "text:new",
+            "enter",
+            "text:10 print 1234",
+            "enter",
+            "text:save",
+            "shift+2",
+            "a",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ],
+          "settle": 12
+        },
+        {
+          "name": "drive_checkpoint",
+          "requires_interface": "fes.media.c64-disk-write",
+          "covers": [
+            "fes.media.c64-disk-write"
+          ],
+          "cli": [
+            "save-disk"
+          ]
+        },
+        {
+          "name": "fresh_disk_changed",
+          "requires_interface": "fes.media.c64-disk-write",
+          "covers": [
+            "fes.media.c64-disk-write"
+          ],
+          "cli": [
+            "shelf",
+            "{core_id}"
+          ],
+          "expect": {
+            "shelf_kept": "{work}"
+          }
+        },
+        {
+          "name": "c64_tape_mounts",
+          "requires_interface": "fes.media.c64-tape",
+          "covers": [
+            "fes.media.c64-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "c64-fes-play.tap"
+          ]
+        },
+        {
+          "name": "c64_tape_loads",
+          "requires_interface": "fes.media.c64-tape",
+          "covers": [
+            "fes.media.c64-tape"
+          ],
+          "keys": [
+            "text:new",
+            "enter",
+            "text:load",
+            "enter"
+          ],
+          "settle": 35
+        },
+        {
+          "name": "c64_tape_runs",
+          "requires_interface": "fes.media.c64-tape",
+          "covers": [
+            "fes.media.c64-tape"
+          ],
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "settle": 2,
+          "expect": {
+            "ocr": "REAL TAPE 42"
+          }
+        },
+        {
+          "name": "c64_tape_ejects",
+          "requires_interface": "fes.media.c64-tape",
+          "covers": [
+            "fes.media.c64-tape"
+          ],
+          "media": [
+            "eject-cassette"
+          ]
+        },
+        {
           "keys": [
             "text:poke54296,15",
             "enter",

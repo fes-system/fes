@@ -610,8 +610,10 @@ local function picture(part)
     local extra = game and extra_line(game) or ""
     if extra ~= "" then text(extra, rx, sy, 8, K.text_background, rw, BODY) end
     if family().id == "fes.c64" then
-      text("Tape .tap and .t64: not on this core", rx, bottom - 26, 8, K.secondary_background_dim, rw, BODY)
-      text("Cartridge file .crt: not on this core", rx, bottom - 14, 8, K.secondary_background_dim, rw, BODY)
+      if spec().cassette then
+        text("Tape .tap  ·  LOAD then RUN", rx, bottom - 26, 8, K.secondary_background_dim, rw, BODY)
+      end
+      text("Unsupported files  ·  .crt and .t64", rx, bottom - 14, 8, K.secondary_background_dim, rw, BODY)
     end
   end
   if part == "upper" then return end
@@ -644,7 +646,7 @@ local function picture(part)
   x, y = at(2, 1)
   button("resume", "Return to play", x, y, bw, 16, state == "active" and not hardware_unavailable, function() session.resume() end)
   x, y = at(3, 1)
-  button("disk", family().id == "fes.c64" and "Choose disk" or "Change media", x, y, bw, 16, this_machine() and live.removable_available, function()
+  button("disk", "Change media", x, y, bw, 16, this_machine() and live.removable_available, function()
     session.open_tape(live)
   end)
   x, y = at(1, 2)

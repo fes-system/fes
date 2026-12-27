@@ -244,8 +244,11 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   mark = "C64"
   model = "C64 PAL"
   media = "Disk .d64 and tape .tap"
+  disk = "Disk .d64"
+  cassette = "Tape .tap"
   hint = "1541 drive  ·  Datassette"
   drive = "Drive 8"
+  shelf = true
   room = "example.core"
 
   [[cores.presentation.facts]]
@@ -1098,8 +1101,11 @@ archive = "fcore/de25_nano/fes.c64.fcore"
   mark = "C64"
   model = "C64 PAL"
   media = "Disk .d64 and tape .tap"
+  disk = "Disk .d64"
+  cassette = "Tape .tap"
   hint = "1541 drive  ·  Datassette"
   drive = "Drive 8"
+  shelf = true
   room = "example.core"
 
   [[cores.presentation.facts]]
