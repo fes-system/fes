@@ -195,6 +195,14 @@ func (r *Instance) Resume() {
 	r.callOptionalInput("on_resume")
 }
 
+// ShowPlace asks Home to show its GAMES or SYSTEMS tab (on_place).
+func (r *Instance) ShowPlace(place string) {
+	if r.fatal != nil || !r.loaded {
+		return
+	}
+	r.callOptionalInput("on_place", lua.LString(place))
+}
+
 // Resize updates room.width/room.height after the launcher's content box
 // changes (safe-area nudge) and calls on_resize(w, h) when the script has one.
 func (r *Instance) Resize(width, height int) {
