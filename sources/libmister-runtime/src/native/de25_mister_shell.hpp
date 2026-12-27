@@ -229,6 +229,12 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 // for one core button with "/" between them: "RS Down/B".
 std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names = "", const std::string& button_defaults = "");
+// The map entry of the button an arcade game calls Pause, or zeros when it has
+// none on an ordinary pad button. Every such core pauses on one press and runs
+// on at the next, and a reset ends the pause.
+std::pair<std::uint32_t, std::uint32_t> MisterPauseButton(const std::string& config,
+	const std::string& button_names,
+	const std::vector<std::pair<std::uint32_t, std::uint32_t>>& joystick);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
 // fes.mister-shell. Identify proves the shell, the core magic and a
@@ -295,6 +301,9 @@ public:
 	// register read, so it does not wait for a lifecycle call. An arcade
 	// game's own turn replaces the rotation the core reports, not its shape.
 	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
+	// The pad button that ends the arcade game's pause ("a", "l", "start"), or
+	// empty while it is not paused. Any thread may ask.
+	std::string PausedButton() const;
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -369,6 +378,11 @@ private:
 	// The launched game's MisterArcadeLoad::turn, read by the presenter.
 	std::atomic<std::uint8_t> turn_{0};
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> joystick_;
+	// The arcade game's Pause button, which ports hold it, and its pad bit
+	// while the game is paused.
+	std::pair<std::uint32_t, std::uint32_t> pause_{};
+	std::array<bool, kMisterShellPorts> pause_held_{};
+	std::atomic<std::uint32_t> paused_{0};
 	// The core declares fes.gamepad.analog, and the stick words each port has.
 	bool analog_ = false;
 	struct Sticks { bool known = false; std::uint16_t left = 0, right = 0; };

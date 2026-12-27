@@ -34,7 +34,7 @@ class GameError(ValueError):
 def load(path: Path = SPEC) -> dict:
     spec = tomllib.loads(path.read_text())
     for core, entry in spec["cores"].items():
-        if not re.fullmatch(r"mister\.[a-z0-9]+", core) or set(entry) - KEYS or not entry.get("files"):
+        if not re.fullmatch(r"(?:fes|mister)\.[a-z0-9-]+", core) or set(entry) - KEYS or not entry.get("files"):
             raise ValueError(f"{core}: unknown setting or no files")
         names = [Path(f["to"]) for f in entry["files"]] + [Path(f["from"]) for f in entry["files"]]
         for key in ("firmware", "mister"):

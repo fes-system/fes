@@ -228,7 +228,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'pc286', 'coleco'])
+                         ['idle', 'zx81', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -263,8 +263,8 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/atari-st/fes_st_med_high_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
             'cores/fes-common/rtl/ay/zonx_ay.v',
-            'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
-            'boards/de25nano/hdmi_pr_shell/persona_c64_wrapper.v',
+            'boards/de25nano/c64/hdmi_pr_persona/c64_pr_disk_store.v',
+            'boards/de25nano/c64/hdmi_pr_persona/persona_c64_wrapper.v',
             'boards/de25nano/c64/derive.py',
             'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
             'cores/fes-c64/rtl/c64_machine.sv',
@@ -585,7 +585,7 @@ class ProducerUnitTests(unittest.TestCase):
         rtl_dir = MISTEROSS / producer.SHELL_DIR
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_audio_mux.v',
                      'personas_realcore.v',
-                     'c64_pr_disk_store.v', 'pcxt_pr_window_memory.v',
+                     *family_persona_files('*_pr_disk_store.v'), 'pcxt_pr_window_memory.v',
                      *family_persona_files('*_pr_window_memory.v'), 'fes_pr_window_capture_arbiter.v'):
             with self.subTest(file=Path(name).name):
                 extra = []
@@ -2872,7 +2872,7 @@ int main(int argc, char** argv) {{
 
         persona_paths = {
             'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
-            'c64': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_c64.py',
+            'c64': MISTEROSS / 'boards/de25nano/c64/hdmi_pr_persona/persona_c64.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
             'atari_st': MISTEROSS / 'boards/de25nano/atari-st/hdmi_pr_persona/persona_atari_st.py',
         }
@@ -3019,7 +3019,6 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),
-            shell_dir / 'persona_c64_wrapper.v',
             shell_dir / 'persona_pcxt_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
@@ -3094,7 +3093,6 @@ int main(int argc, char** argv) {
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),
-            shell_dir / 'persona_c64_wrapper.v',
             shell_dir / 'persona_pcxt_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
