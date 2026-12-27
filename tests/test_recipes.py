@@ -128,8 +128,7 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(zx81.producer_module, 'boards.de25nano.producers.build_zx81_package')
         self.assertEqual(zx81.toolchain, 'quartus')
         self.assertEqual(recipes.recipe_for('fes.zx81').board, 'de10-nano')
-        for core, name in (('fes.atari-st', 'atari_st'), ('fes.c64', 'c64'),
-                           ('fes.pcxt-dos', 'pcxt'), ('fes.pc386', 'pc386')):
+        for core, name in (('fes.c64', 'c64'), ('fes.pcxt-dos', 'pcxt'), ('fes.pc386', 'pc386')):
             machine = recipes.recipe_for(core, board='de25-nano')
             self.assertEqual(machine.producer_module, f'boards.de25nano.producers.build_{name}_package')
             self.assertEqual((machine.toolchain, machine.board), ('quartus', 'de25-nano'))
@@ -240,17 +239,6 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(recipe.hil_check, "scripts/pcxt_dos_hil_acceptance.py")
         self.assertEqual(recipe.hil_kits, ("DE10",))
         self.assertEqual(recipe.quartus["seeds"], [1, 2, 3])
-
-    def test_atari_st_registered_producer_has_bounded_selection(self):
-        recipe = recipes.recipe_for("fes.atari-st")
-        self.assertEqual(recipe.producer_module, "scripts.build_fes_atari_st_oss")
-        self.assertEqual(recipe.authenticate, "_authenticate_atari_st_tools")
-        self.assertEqual(recipe.lock_path, "cores/fes-atari-st/toolchain.lock")
-        self.assertEqual(recipe.selection_filename, "fes-atari-st.package-selection.toml")
-        self.assertEqual(recipe.package_dir_env, "FES_ATARI_ST_PACKAGE_DIR")
-        self.assertEqual(build.selected_packages(
-            {"fpga_packages": [{"core_id": "fes.atari-st"}]}, "native-integration-dev"),
-            ("fes.atari-st",))
 
     def test_ramtest_and_menu_have_their_own_core_locks(self):
         self.assertEqual(recipes.recipe_for("fes.ramtest").lock_path,
@@ -449,7 +437,7 @@ class RecipeDataTest(unittest.TestCase):
         families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
                     if row.get('board') == 'de25-nano'}
         self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
-                         {'fes.menu', 'fes.zx81', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.zx81', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.
@@ -561,13 +549,14 @@ class RecipeDataTest(unittest.TestCase):
             self.assertEqual(env["FES_TOOLCHAIN_GPU_ROUTER"], "HIP")
             self.assertEqual(env["KEEP"], "yes")
 
-    def test_atari_st_is_the_only_optional_core(self):
-        for core_id, recipe in recipes.FORMAT2_RECIPES.items():
-            self.assertIs(type(recipe.optional), bool)
-            self.assertEqual(recipe.optional, core_id == "fes.atari-st")
+    def test_the_registrys_own_cores_are_required_and_optional_is_a_boolean(self):
         document = self.document()
-        atari = next(entry for entry in document["recipes"] if entry["core_id"] == "fes.atari-st")
-        atari["optional"] = "true"
+        for entry in document["recipes"]:
+            if entry.get("board", "de10-nano") == "de10-nano":
+                self.assertIs(recipes.FORMAT2_RECIPES[entry["core_id"]].optional, False)
+        document["recipes"][0]["optional"] = True
+        self.assertIs(self.load_document(document)[document["recipes"][0]["core_id"]].optional, True)
+        document["recipes"][0]["optional"] = "true"
         with self.assertRaisesRegex(ValueError, "optional must be a boolean"):
             self.load_document(document)
 
@@ -617,6 +606,30 @@ class RecipeDataTest(unittest.TestCase):
             document["recipes"][0][field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.load_document(document)
+
+    def test_a_family_declares_its_own_video_part_producer(self):
+        part = {"adapter": "scripts.example_factory_video", "producer": "scripts/build_example_video_part.py",
+                "output": "build/example-video-parts", "map": "fes.example-video.socket/1",
+                "shell_output": "build/fes-example-oss", "shell_members": ["rom-map.json"], "placer_seed": 5}
+
+        def load(value, profiles=("direct", "scanlines")):
+            document = self.document()
+            coleco = next(row for row in document["recipes"] if row["core_id"] == "fes.coleco")
+            coleco.update(video_part=value, video_profiles=list(profiles))
+            return self.load_document(document)
+
+        self.assertEqual(load(part)["fes.coleco"].video_part, part)
+        self.assertIsNone(recipes.recipe_for("fes.coleco").video_part)
+        for change in ({"adapter": "os.path"}, {"adapter": "scripts/x.py"}, {"producer": "../x.py"},
+                       {"output": "/tmp/x"}, {"shell_output": "build/../x"}, {"map": "fes.example"},
+                       {"shell_members": ["../x.json"]}, {"shell_members": ["a.json", "a.json"]},
+                       {"placer_seed": 0}, {"placer_seed": True}, {"extra": 1}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "video_part"):
+                load({**part, **change})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load({name: value for name, value in part.items() if name != "map"})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load(part, profiles=())
 
     def test_invalid_field_values_rejected(self):
         cases = {

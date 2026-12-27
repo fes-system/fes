@@ -128,7 +128,7 @@ func TestDisplayRefreshRevertsUnlessKept(t *testing.T) {
 	// Nobody can see the menu: it comes back by itself, and nothing was saved.
 	app.HandleCommand(CmdRight, t0)
 	out.want(t, app, 60, 50)
-	if val := settingsRowByID(t, app, "refresh-rate").Value; !strings.Contains(val, "A keep / B revert (15s)") {
+	if val := settingsRowByID(t, app, "refresh-rate").Value; !strings.Contains(val, "A keep  B revert (15s)") {
 		t.Fatalf("row = %q", val)
 	}
 	app.Tick(t0.Add(14 * time.Second))

@@ -262,9 +262,11 @@ changes. Device disconnects follow the hub's merged keyboard report, so
 unplugging one device preserves the keys still held on the others.
 
 The CPU-HDMI worker scales the complete guest raster above the keyboard
-to 640×480 on Spectrum or 720×540 on ZX81. Raw capture stays at the source
-resolution. Each changed overlay and its picture rectangle are published
-together. The worker snapshots the pixels once per revision so a subsequent
+to 640×480 on Spectrum, 720×540 on ZX81 or 768×544 on C64. This doubles
+the C64 PAL raster in both directions. The NTSC raster uses the same
+viewport and vertical filter. Raw capture stays at the source resolution.
+Each changed overlay and its picture rectangle are published together.
+The worker snapshots the pixels once per revision so a subsequent
 keypress cannot change a frame halfway through scanout. Fixed scanout
 and other machines keep their ordinary display controls.
 

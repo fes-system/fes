@@ -86,6 +86,6 @@ func drawConsole(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuT
 		}
 	}
 
-	hint := "Type commands  ·  exit or Ctrl-D to close  ·  Esc / B to close"
+	hint := "Type commands  ·  exit or Ctrl-D to close  ·  Esc / " + snap.padHint("B") + " to close"
 	drawFESLabel(dev, labels, used, "console-hint", x+14, y+h-footerH+7, w-28, 18, hint)
 }

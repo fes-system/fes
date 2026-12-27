@@ -261,6 +261,17 @@ class SoftwareABI(unittest.TestCase):
                                                        'menu.fes.video.menu-blitter': '1.0', 'kit-host': '1.0',
                                                        'kit-launcher-host': '1.0'})
             self.assertNotIn('requires', packed[0])
+            self.assertEqual(packed[0]['provenance'], {'fogcast': 'b' * 40, 'runtime': 'a' * 40})
+            committed = root / 'bin/kit-software.committed'
+            committed.write_text('2026-12-27T06:57:10Z\n')
+            with patch.object(software, 'run', side_effect=run), \
+                 patch.object(software, 'base_contract', return_value=contract):
+                software.pack_update(root, payload, root / 'dated.tar', 'new', root, 'a' * 40)
+                self.assertEqual(packed.pop()['provenance']['fogcast_committed'], '2026-12-27T06:57:10Z')
+                committed.write_text('yesterday\n')
+                with self.assertRaisesRegex(ValueError, 'commit time'):
+                    software.pack_update(root, payload, root / 'undated.tar', 'new', root, 'a' * 40)
+            committed.unlink()
             with patch.object(software, 'run', side_effect=lambda *args: run(*args, dump='  [     0]  fes.video.fixed-720p60=1.0\n')), \
                  patch.object(software, 'base_contract', return_value=contract):
                 with self.assertRaisesRegex(ValueError, 'menu.fes.video.menu-display 1.0'):

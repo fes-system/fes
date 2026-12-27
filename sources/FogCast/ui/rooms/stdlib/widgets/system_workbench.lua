@@ -521,8 +521,9 @@ local function footer()
   rect(0, H - 16, W, 16, T.footer_bar)
   local x = 8
   for _, p in ipairs({{"A Choose"}, {"B Back", "back"}, {"Hold B Home", "home"}}) do
-    local w = text_width(p[1], 8, BODY)
-    text(p[1], x, H - 15, 8, K.text_footer_bar, 0, BODY)
+    local word = room.hint(p[1])
+    local w = text_width(word, 8, BODY)
+    text(word, x, H - 15, 8, K.text_footer_bar, 0, BODY)
     if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
     x = x + w + 16
   end
