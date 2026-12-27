@@ -178,9 +178,6 @@ module m680x0
             cpu_rst <= &rst_pins;
         end
 
-    // Frames are written even if a write from before has failed; it is reported afterwards.
-    assign in_exc = r.st inside {[S_INT:S_X5]} || (r.st inside {S_RDI, S_WRI} && r.ret inside {[S_INT:S_X5]});
-
     // Prefetch, bus, decoder. -------------------------------------------------------
     logic        flush, cclear, centry;
     logic [31:0] flush_pc, pcq, pcn;
@@ -203,6 +200,9 @@ module m680x0
     logic [31:0] baddr, bdata, now_addr, now_part, f_addr, f_data;
     logic [2:0]  bn, bfc, now_left, f_fc, f_left;
     logic        dclear, dentry, look_hit;       // a waiting read that the data cache can answer
+    logic        probing;                        // PTEST, PLOAD or PFLUSH; declared before the port that takes it
+    // Frames are written even if a write from before has failed; it is reported afterwards.
+    assign in_exc = r.st inside {[S_INT:S_X5]} || (r.st inside {S_RDI, S_WRI} && r.ret inside {[S_INT:S_X5]});
     wire  [31:0] bpart = (r.st == S_RTH && !r.c_wait) || (r.st == S_RDI && r.part) ? fd : '0;
     // The end of these reads does part of the next step too, which only S_RDW knows: CMPM, and a
     // MOVE from memory that has its destination already. So they wait for the bus.
@@ -481,7 +481,7 @@ module m680x0
     // The MMU's instructions. PTEST, PLOAD and PFLUSH go through the bus controller, as a read
     // without a bus cycle; PMOVE's operand is an ordinary one.
     wire probe_op = ext[15:13] == 3'b100 || ext[15:13] == 3'b001;
-    wire probing  = MMU && d.cls == C_MMU && probe_op;
+    assign probing = MMU && d.cls == C_MMU && probe_op;
     wire probe    = probing && go_ret == S_MMU;
     wire mmu_ea   = d.eam != E_NONE;
     wire mmu_wide = ext[15:11] == 5'b01001;                      // CRP and SRP
