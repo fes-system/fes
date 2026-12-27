@@ -24,6 +24,7 @@ func TestProgrammingKeyboardKeepsTheWholePictureClear(t *testing.T) {
 	}{
 		{"spectrum", image.Rect(320, 0, 960, 480), true},
 		{"zx81", image.Rect(280, 0, 1000, 540), true},
+		{"c64", image.Rect(256, 0, 1024, 544), true},
 		{"spectrum", image.Rect(280, 0, 1000, 540), false},
 		{"zx81", image.Rectangle{}, false},
 		{"c64", image.Rect(320, 0, 960, 480), false},
@@ -62,14 +63,17 @@ func TestProgrammingCachedFramesMatchFullRepaint(t *testing.T) {
 	defer dev.Close()
 	cache := gfx.NewFrameCache(dev)
 	labels := map[string]gpuTexture{}
-	for _, machine := range []string{"spectrum", "zx81"} {
+	for _, machine := range []string{"spectrum", "zx81", "c64"} {
 		s := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: image.Rect(320, 0, 960, 480)}}
 		if machine == "zx81" {
 			s.Surround.Picture = image.Rect(280, 0, 1000, 540)
+		} else if machine == "c64" {
+			s.Surround.Picture = image.Rect(256, 0, 1024, 544)
 		}
 		s.Programming.Machine = machine
 		for i, rows := range [][9]uint16{
 			{1: 8}, {}, {1: 2}, {1: 2, 8: guestShiftBit}, {}, {2: 1 << 10}, {},
+			{2: 1, 8: guestCtrlBit}, {2: 1, 8: guestAltBit}, {8: 32}, {3: 1 << 11}, {},
 		} {
 			s.Programming.Held = rows
 			if rows != ([9]uint16{}) {
@@ -100,10 +104,15 @@ func TestProgrammingKeyPressAndReleaseRefreshOnlyChangedFrames(t *testing.T) {
 	}{
 		{"spectrum", image.Rect(320, 0, 960, 480), [4]uint8{255, 226, 101, 255}},
 		{"zx81", image.Rect(280, 0, 1000, 540), [4]uint8{255, 204, 94, 255}},
+		{"c64", image.Rect(256, 0, 1024, 544), [4]uint8{255, 215, 106, 255}},
 	} {
 		snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: tc.picture}}
-		panel := programmingPanel{zx81: tc.machine == "zx81"}
-		r := panel.keyRect(tc.picture.Max.Y, 1, 9) // P
+		panel := programmingPanel{machine: tc.machine}
+		col := 9
+		if tc.machine == "c64" {
+			col = 10
+		}
+		r := panel.keyRect(tc.picture.Max.Y, 1, col) // P
 		k := &snap.Programming
 		k.Machine = tc.machine
 		k.Last = [9]uint16{1: 8}

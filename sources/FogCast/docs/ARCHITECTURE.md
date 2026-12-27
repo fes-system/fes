@@ -162,6 +162,10 @@ available. Returning to play leaves the session plane shown with machine
 focus, even with TV surround off. The picture, keyboard, and last chord
 share a single overlay revision bound to the active package and generation.
 Held keys follow input, and presses between frames get a short visible pulse.
+On C64, Alt acts as the Commodore key. Hold it or Ctrl for color legends.
+The two Shift keys light independently. Left, Up and the even function
+keys light the same two switches the C64 core uses. RESTORE and SHIFT
+LOCK are dimmed because neither has a USB binding in this layout.
 Only the per-core opt-in goes into Tenfoot preferences. No keyboard reports
 are saved or sent to the host.
 
@@ -3945,7 +3949,9 @@ Play-on list counts such a game as ready on an installed core with the
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
-that core's package. A
+that core's package. If tenfoot does not know that core yet (it was installed
+after tenfoot last read its inventory), that Start reads the inventory again
+and then starts the game; a refusal shows in the view's footer. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read) makes tenfoot read the inventory again and asks for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this

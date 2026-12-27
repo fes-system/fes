@@ -177,7 +177,7 @@ RULES = [
     *[('sources/misteross/boards/de25nano/' + path, 'none', None) for path in (
         'blinky.v', 'blinky.sv', 'blinky_tb.cpp', 'pins.qsf', 'clocks.sdc',
         'Makefile', 'test_build.py', 'test_de25nano.py', 'sim/**',
-        'ramtest/**', 'link-proof/**', 'zx81/**',
+        'ramtest/**', 'link-proof/**', 'reference-computer/**', 'zx81/**',
     )],
     ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
     ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
