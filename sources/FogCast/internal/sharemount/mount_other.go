@@ -12,3 +12,5 @@ func MountShare(context.Context, Share, string) (*Mount, error) { return nil, Er
 
 // Close does nothing off Linux.
 func (m *Mount) Close() error { return nil }
+
+func detachStale(string) {}

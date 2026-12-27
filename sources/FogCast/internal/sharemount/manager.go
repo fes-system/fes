@@ -166,17 +166,18 @@ func (m *Manager) isSaved(id string) bool {
 	return false
 }
 
-// mountAt makes the share's folder and mounts it there. The folder exists
-// only while mounted, so a scan of an unmounted share finds its root
-// missing and keeps its games rather than finding an empty folder.
+// mountAt mounts the share at its folder. The folder exists only while
+// mounted, so a scan of an unmounted share finds its root missing and keeps
+// its games rather than finding an empty folder.
 func (m *Manager) mountAt(ctx context.Context, s saved) (*Mount, error) {
 	dir := filepath.Join(m.mountDir, s.ID)
 	if err := os.MkdirAll(m.mountDir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
+	// A folder left by a host that was killed, with its dead mount, goes
+	// first; the mount makes the folder again once the server answers.
+	detachStale(dir)
+	_ = os.Remove(dir)
 	mount, err := m.mount(ctx, s.share(), dir)
 	if err != nil {
 		_ = os.Remove(dir)

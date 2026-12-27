@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"syscall"
 	"time"
@@ -19,8 +20,8 @@ type Mount struct {
 	remote tree
 }
 
-// MountShare logs in to share and serves it read-only at dir, an existing empty
-// folder. It returns ErrLogin when the server refuses the account.
+// MountShare logs in to share and serves it read-only at dir, which it makes
+// once the server has answered. It returns ErrLogin when the server refuses the account.
 func MountShare(ctx context.Context, share Share, dir string) (*Mount, error) {
 	if !Supported() {
 		return nil, ErrUnsupported
@@ -44,6 +45,14 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 		remote.Close()
 		return nil, errors.New("the share is not a folder")
 	}
+	// The folder appears only now that the server answered: a scan meanwhile
+	// finds the root missing (offline), not an empty folder that would mark
+	// its games gone.
+	detachStale(dir)
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		remote.Close()
+		return nil, err
+	}
 	root := &node{remote: remote}
 	timeout := attrTimeout
 	server, err := gofs.Mount(dir, root, &gofs.Options{
@@ -61,6 +70,7 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 	})
 	if err != nil {
 		remote.Close()
+		_ = os.Remove(dir)
 		return nil, fmt.Errorf("mount %s: %w", dir, err)
 	}
 	return &Mount{Dir: dir, server: server, remote: remote}, nil
@@ -83,4 +93,11 @@ func (m *Mount) Close() error {
 	}
 	m.remote.Close()
 	return err
+}
+
+// detachStale lazily unmounts whatever is mounted at dir: a host that was
+// killed leaves its FUSE mount behind with no server, and nothing can be
+// mounted over it. Unmounting a folder that is not a mount does nothing.
+func detachStale(dir string) {
+	_ = syscall.Unmount(dir, syscall.MNT_DETACH)
 }

@@ -2197,7 +2197,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/hanwen/go-fuse/v2 v2.12.1
+github.com/hanwen/go-fuse/v2 v2.11.0
 
 --- LICENSE ---
 

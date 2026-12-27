@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -68,6 +69,13 @@ func TestManagerRemembersMountsAndForgetsShares(t *testing.T) {
 	}
 	if _, err := os.Stat(st.Path); !os.IsNotExist(err) {
 		t.Fatalf("folder while unmounted: %v", err)
+	}
+	// A mount left behind by a host that was killed is detached first.
+	if err := os.Mkdir(st.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mount("tmpfs", st.Path, "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
 	}
 	refuse = false
 	m.mountMissing(context.Background())

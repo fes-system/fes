@@ -238,6 +238,11 @@ func (f *smbFile) Close() error {
 	if f.file == nil {
 		return nil
 	}
+	// Bounded like every other call, so a silent server can't hold the
+	// FUSE release.
+	conn := f.conn
+	watchdog := time.AfterFunc(opTimeout, func() { conn.Close() })
+	defer watchdog.Stop()
 	err := f.file.Close()
 	f.file = nil
 	return err
