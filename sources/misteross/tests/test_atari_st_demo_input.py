@@ -13,7 +13,7 @@ from unittest.mock import patch
 from scripts import sim_atari_st_demo as demo
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADER = ROOT / 'sources/misteross/cores/fes-atari-st/sim/st_keyboard_stimulus.hpp'
+HEADER = ROOT / 'cores/fes-atari-st/sim/st_keyboard_stimulus.hpp'
 
 
 class KeyboardScheduleTests(unittest.TestCase):

@@ -41,6 +41,28 @@ class DE25MenuPackageTests(unittest.TestCase):
         text = re.sub(r'(?m)^Status:\s*FAIL', 'Status:\t\tPASS', text)
         return re.sub(r'(?m)^Number of violations:\s*\d+', 'Number of violations:\t0', text)
 
+    def test_ds_compile_only_retains_raw_rules_and_cannot_admit_without_fitted_reviews(self):
+        from boards.de25nano.scanout import vendor_reference
+        identifications = (dict(parameters=dict(core_id='fes.nds'), recipe=producer.RECIPE),
+                           dict(parameters={}, recipe=vendor_reference.NDS_RECIPE),
+                           dict(parameters=dict(audio_clock_reference_policy=vendor_reference.NDS_AUDIO_POLICY),
+                                recipe=producer.RECIPE))
+        for record in identifications:
+            with self.subTest(record=record):
+                (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+                self.write_reports()
+                evidence = producer.timing_evidence(self.root)
+                self.assertEqual(evidence['unreviewed_failed_rules'], 4)
+                self.assertEqual(evidence['reviewed_findings'], [])
+                self.assertFalse(evidence['package_timing_admission'])
+                self.write_reports(signoff=self.passing_signoff())
+                evidence = producer.timing_evidence(self.root)
+                self.assertEqual(evidence['unreviewed_failed_rules'], 0)
+                self.assertFalse(evidence['package_timing_admission'])
+                with patch.object(producer.async_inputs, 'verify', return_value={}):
+                    with self.assertRaisesRegex(producer.BuildError, 'requires all clock'):
+                        producer.timing_evidence(self.root, async_review=self.root)
+
     def test_actual_compiler_report_preserves_all_four_failed_rule_families(self):
         evidence = producer.timing_evidence(self.root)
         self.assertEqual(evidence['signoff_rules'], 85)

@@ -13,7 +13,7 @@ ticks(0.1s), recording its different PRG/disk identity explicitly. Use
 --audio-phase-ticks 600 for the exact default3-second hardware guest. Both run
 unmodified production CPU/chipset RTL and retain actual PCM and fetch traces.
 
-python3 scripts/sim_atari_st_io_diagnostic.py --rom /absolute/etos192us.img \\
+python3 sources/misteross/scripts/sim_atari_st_io_diagnostic.py --rom /absolute/etos192us.img \\
   --output out/validation/atari-st/io-guest-REV --revision HEAD --seconds 10
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ import math
 import statistics
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
 CPU = "cores/fes-common/rtl/m68000/"
@@ -47,7 +47,8 @@ RTL += [CPU + name for name in (
 DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "tests/io_guest_sim_top.sv"
 TEST = PREFIX + CORE + "tests/io_guest_tb.cpp"
-HELPERS = ["scripts/atari_st_io_diagnostic.py", "scripts/sim_atari_st_io_diagnostic.py", "scripts/atari_st_disk_diagnostic.py"]
+HELPERS = [PREFIX + name for name in (
+    "scripts/atari_st_io_diagnostic.py", "scripts/sim_atari_st_io_diagnostic.py", "scripts/atari_st_disk_diagnostic.py")]
 
 
 def sha(data):
@@ -127,7 +128,7 @@ def run(args) -> dict:
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
     identities = selected | private
-    sys.path.insert(0, str(source / "scripts"))
+    sys.path.insert(0, str(source / PREFIX / "scripts"))
     spec = importlib.util.spec_from_file_location("frozen_st_disk_diagnostic", source / HELPERS[0])
     diagnostic = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(diagnostic)

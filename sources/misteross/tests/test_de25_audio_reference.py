@@ -130,6 +130,64 @@ class AudioReferenceTests(unittest.TestCase):
     def write_record(self):
         (self.root / 'build-inputs.json').write_text(json.dumps(self.record))
 
+    def test_ds_clock_policy_requires_exact_stereo_wrapper_and_compiled_sources(self):
+        params = dict(core_id='fes.nds', model='nds', programming_profile='de25-linux-computer-v1',
+                      standard_core=True, minimal_scanout=True, expansion_socket=False,
+                      hps_initialization='HPS FIRST', hdmi_output_policy=vendor_reference.POLICY,
+                      machine_clock_hz=100000000, system_clock_hz=100000000, audio_clock_requested_hz=12288000,
+                      audio_clock_reference_policy=audio.NDS_AUDIO_POLICY)
+        derivation = 'boards/de25nano/dreamcast/audio.py'
+        sources = {**audio.MACHINE_SOURCES, derivation: audio.async_inputs.sha(ROOT / derivation)}
+        self.record = dict(recipe=vendor_reference.NDS_RECIPE, parameters=params, source_inputs=sources)
+        self.write_record()
+        top = self.project / 'golden_top.v'
+        top.write_text("""wire [15:0] nds_audio_left, nds_audio_right;
+            wire nds_audio_reset, nds_audio_clk, nds_audio_locked;
+            av_pll fes_audio_pll (
+              .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(nds_audio_clk), .locked(nds_audio_locked)
+            );
+            fes_de25_machine_audio fes_audio_inst (
+              .source_clk(system_clk_100_internal), .audio_clk(nds_audio_clk), .locked(nds_audio_locked),
+              .hold(nds_audio_reset), .fault(scanout_clock_fault),
+              .left_sample(nds_audio_left), .right_sample(nds_audio_right),
+              .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+              .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)
+            );
+            qsys_top soc_inst (
+                .fes_scanout_audio_left(nds_audio_left), .fes_scanout_audio_right(nds_audio_right),
+                .fes_scanout_audio_reset(nds_audio_reset), .clk(clock));""")
+        qsf = self.project / 'golden_top.qsf'
+        pll, sdc = self.local / 'av_pll.ip', self.local / 'nds-clocks.sdc'
+        pll.write_text('synthetic stock PLL')
+        sdc.write_text('synthetic DS SDC')
+        lines = ['IP_FILE fes_mailbox/av_pll.ip', 'SDC_FILE fes_mailbox/nds-clocks.sdc']
+        for name in audio.MACHINE_SOURCES:
+            (self.local / Path(name).name).write_bytes((ROOT / name).read_bytes())
+            lines.append('VERILOG_FILE fes_mailbox/' + Path(name).name)
+        qsf.write_text(''.join(f'set_global_assignment -name {line}\n' for line in lines))
+        with mock.patch.object(audio, 'NDS_SDC', audio.async_inputs.sha(sdc)), \
+                mock.patch.object(audio, 'NDS_PLL', audio.async_inputs.sha(pll)):
+            self.assertEqual(audio.policy(self.fit), audio.NDS_AUDIO_POLICY)
+            self.assertEqual(len(audio.eligible(self.fit)), 6)
+            self.check_receipt(audio.NDS_AUDIO_POLICY)
+            for path, before, after in (
+                    (top, 'CLOCK1_50', 'CLOCK0_50'), (top, 'system_clk_100_internal', 'machine_clk'),
+                    (top, 'av_pll fes_audio_pll', '// av_pll fes_audio_pll'),
+                    (top, '.left_sample(nds_audio_left)', '.left_sample(nds_audio_right)'),
+                    (top, '.hold(nds_audio_reset)', '.hold(reset)'),
+                    (top, '.fes_scanout_audio_right', '.fes_scanout_audio_left'),
+                    (qsf, 'av_pll.ip', 'machine_pll.ip'), (qsf, 'SDC_FILE', 'MISSING'),
+                    (pll, 'stock', 'other'), (sdc, 'DS', 'different'), (self.local / 'fes_audio_i2s.v', 'module', 'other')):
+                original = path.read_text()
+                path.write_text(original.replace(before, after))
+                with self.subTest(path=path, pin=before), self.assertRaises(audio.BuildError):
+                    audio.eligible(self.fit)
+                path.write_text(original)
+            self.record['source_inputs']['cores/fes-common/rtl/fes_audio_i2s.v'] = '0' * 64
+            self.write_record()
+            with self.assertRaises(audio.BuildError):
+                audio.eligible(self.fit)
+
     def test_only_reviewed_standard_stock_ram_is_eligible(self):
         self.assertIn('golden_top.v', audio.eligible(self.fit))
         for key, value in (('core_id', 'fes.menu'), ('standard_core', 1),
@@ -377,6 +435,9 @@ class AudioReferenceTests(unittest.TestCase):
             audio.output_findings(report + '; HDMI_SCLK ; No output delay was set on the output port. ; ;\n')
 
     def test_receipt_binding_inventory_budgets_and_receiver_cannot_drift(self):
+        self.check_receipt(audio.MINIMAL_POLICY)
+
+    def check_receipt(self, policy):
         self.record['revision'] = 'a' * 40
         self.write_record()
         review = self.root / 'review'
@@ -386,7 +447,7 @@ class AudioReferenceTests(unittest.TestCase):
             (reports / name).write_text('synthetic report: ' + name)
         tool = self.root / 'quartus_sta'
         tool.write_text('synthetic identity; never executed')
-        selected = {'policy': audio.MINIMAL_POLICY, 'compiled_files_sha256': audio.eligible(self.fit),
+        selected = {'policy': policy, 'compiled_files_sha256': audio.eligible(self.fit),
                     'archive': '/synthetic-unused-vendor.zip'}
         (review / 'approved-reference.json').write_text(json.dumps(selected))
         output = self.project / 'output_files'
@@ -405,6 +466,9 @@ class AudioReferenceTests(unittest.TestCase):
             tools_sha256={str(p): audio.async_inputs.sha(p) for p in (
                 tool, audio.fitted.TCL.resolve(), Path(audio.fitted.__file__).resolve())},
             reports_sha256={p.name: audio.async_inputs.sha(p) for p in reports.iterdir()})
+        if policy == audio.NDS_AUDIO_POLICY:
+            receipt['command'].append(audio.fitted.NDS_MASTER)
+
         def verify(candidate):
             (review / 'receipt.json').write_text(json.dumps(candidate))
             return audio.verify(self.fit, review)
@@ -413,6 +477,10 @@ class AudioReferenceTests(unittest.TestCase):
                 mock.patch.object(audio.fitted, 'stock_audio', return_value={'stock': 'one'}), \
                 mock.patch.object(audio.vendor_reference, 'verify', return_value={'receiver': 'one'}):
             self.assertEqual(verify(receipt)['fitted_path_count'], 32)
+            if policy == audio.NDS_AUDIO_POLICY:
+                for extra in ([], [audio.fitted.MASTER], [audio.fitted.MACHINE_MASTER]):
+                    with self.assertRaises(audio.BuildError):
+                        verify({**receipt, 'command': receipt['command'][:-1] + extra})
             for field, value in (('bindings', {'fit': 'other'}), ('source_revision', 'b' * 40),
                     ('tools_sha256', {}), ('reports_sha256', {}),
                     ('stock_audio', {'stock': 'other'}),

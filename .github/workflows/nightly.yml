@@ -49,12 +49,20 @@ jobs:
     needs: [regression, native-plan]
     if: ${{ !cancelled() && needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix != '[]' }}
     runs-on: ubuntu-24.04
+    # DS uses packed multidimensional arrays, supported by Yosys since 0.39.
+    container: ${{ matrix.simulation == 'nds' && 'debian:trixie-slim' || '' }}
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.native-plan.outputs.matrix) }}
     steps:
+      - name: Nintendo DS simulation dependencies
+        if: matrix.simulation == 'nds'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git make g++ python3 perl \
+            binutils-arm-none-eabi libsdl2-dev tcl yosys zlib1g-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Assembly exports fes at the family's fes_ref from this history.

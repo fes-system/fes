@@ -59,6 +59,14 @@ class CheckDocLinksTests(unittest.TestCase):
             '| `fes.spectrum` | Spectrum | both | Catalog; built from fes-spectrum |\n'
             '| `mister.nes` | NES | v2 |\n'), [])
 
+    def test_overview_reads_in_tree_family_files(self):
+        family = 'sources/misteross/cores/fes-toy/fes/core.toml'
+        root = self.repo({
+            'docs/what-fes-is-today.md': '| `fes.zx81` | ZX81 | both | Catalog |\n',
+            'config/core-recipes.toml': f'families = ["{family}"]\n' + self.RECIPES,
+            family: '[[recipes]]\ncore_id = "fes.toy"\n'})
+        self.assertEqual(overview_errors(root), ['fes.toy is in config/core-recipes.toml but not listed'])
+
     def test_overview_reports_missing_extra_and_wrong_rows(self):
         self.assertEqual(self.overview('| `fes.old` | Old | DE10 | Catalog |\n'), [
             'fes.zx81 is in config/core-recipes.toml but not listed',
@@ -69,14 +77,6 @@ class CheckDocLinksTests(unittest.TestCase):
             '| `mister.nes` | NES | held-back |\n| `mister.nes` | NES | held-back |\n'), [
             'mister.nes is listed twice',
             'mister.nes is v2 in config/cores.toml but listed as held-back'])
-
-    def test_overview_counts_in_tree_family_cores(self):
-        family = 'sources/misteross/cores/fes-c64/fes/core.toml'
-        root = self.repo({
-            'docs/what-fes-is-today.md': '| `fes.zx81` | ZX81 | both | Catalog |\n| `fes.c64` | C64 | both | Catalog |\n',
-            'config/core-recipes.toml': f'families = ["{family}"]\n' + self.RECIPES,
-            family: 'cores = ["fes.c64"]\n'})
-        self.assertEqual(overview_errors(root), [])
 
     def test_overview_check_skips_absent_files(self):
         self.assertEqual(overview_errors(self.repo({'a.md': 'x\n'})), [])

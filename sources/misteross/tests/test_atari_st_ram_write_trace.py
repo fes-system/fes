@@ -12,7 +12,7 @@ from unittest.mock import patch
 from scripts import sim_atari_st_demo as demo
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADER = ROOT/'sources/misteross/cores/fes-atari-st/sim/st_ram_write_trace.hpp'
+HEADER = ROOT/'cores/fes-atari-st/sim/st_ram_write_trace.hpp'
 
 class RamWriteTraceTests(unittest.TestCase):
     def test_ranges_and_shared_fixture_admission(self):

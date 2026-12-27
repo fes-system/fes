@@ -244,7 +244,6 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.zx80': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.ts1000': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.ts1500': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
-                 'fes.atari-st': ('computer', 'boards/de25nano/producers/build_atari_st_package.py'),
                  'fes.pc386': ('computer', 'boards/de25nano/producers/build_pc386_package.py'),
                  'fes.pcp5': ('computer', 'boards/de25nano/producers/build_pcp5_package.py'),
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
@@ -320,6 +319,9 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
         require(output_reset.selected(directory), 'the window bridge review needs the output-reset review')
         bridge_reset.collect(directory, copied / 'combined/hps/project',
                              output / 'window-bridge-reset', tool)
+        if bridge_reset.selected(directory) == bridge_reset.NDS_POLICY:
+            from boards.de25nano.scanout import nds_bank
+            nds_bank.collect(directory, copied / 'combined/hps/project', output / 'nds-bank', tool)
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
     return output
 
@@ -349,4 +351,8 @@ def verify(directory, review, *, dreamcast_reset_rows=(), retained_source_inputs
         require('output_reset_review' in result, 'the window bridge review needs the output-reset review')
         result['window_bridge_reset_review'] = bridge_reset.verify(
             directory, Path(review) / 'window-bridge-reset', result['output_reset_review']['finding'])
+        if bridge_reset.selected(directory) == bridge_reset.NDS_POLICY:
+            from boards.de25nano.scanout import nds_bank
+            result['nds_bank_review'] = nds_bank.verify(
+                directory, Path(review) / 'nds-bank', retained_source_inputs=retained_source_inputs)
     return result

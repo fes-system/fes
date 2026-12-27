@@ -110,6 +110,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.ReducedMotion = a.reducedMotion
 	case "menu-sounds":
 		existing.MenuSounds = a.menuSounds
+	case "programming":
+		existing.Programming = a.programming.enabled
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
 	case "pc-midi-synth":

@@ -85,6 +85,18 @@ The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
 describes what fes publishes, not how a core is built.
 
+For `fes.nds`, the DE25 computer uses FPGA LPDDR4 Bank B for guest
+memory. Its HPS window holds video and stereo capture buffers. Both
+ends of the window bridge use the 100 MHz peripheral clock. The DS
+family owns its project, constraints and placement advisory table.
+The [Bank B review](../sources/misteross/boards/de25nano/scanout/nds_bank.py)
+checks the generated EMIF constraints, reset release paths and calibration
+transfer on a copy of the fitted database. The shared producer also
+requires the FIFO, scanout, HDMI and stereo clock reviews on the same fit.
+It counts each failed rule once, including rules with both a display
+crossing and a memory or audio crossing. A compile-only run retains the
+raw findings and cannot qualify a package.
+
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
 reads that file from the family repository at its pin.
@@ -217,6 +229,15 @@ PR in the family repository, and that PR's CI is the check that the family
 still works on the newer fes. The fes nightly runs each pinned family's full
 simulations at its pin (see Farm cells).
 
+The `nds` simulation also needs ARM bare-metal binutils for the guest
+programs, SDL2 development headers for the runner, Tcl for the component
+checks and Yosys for the memory assertions. Packed multidimensional
+arrays require Yosys 0.39 or newer. Both simulation jobs use Debian 13
+for `nds` only. Family CI caches its Verilator build separately for that
+image. Nightly keeps the regression's Verilator artifact. Families
+needing this setup must call a workflow release that includes it and
+set `tools_ref` to that same release.
+
 ## The Spectrum pilot
 
 The Spectrum was the first family to move. Its files were first made
@@ -260,6 +281,13 @@ python3 scripts/native_core.py assemble \
 `--fes` defaults to this repository and must contain the family's
 `fes_ref`. `--output` must be absent or empty. Assembly writes
 `native-core-assembly.json` at the top of the output.
+
+`core_dev.py prepare` in an assembled tree builds a package only if the tree
+is that one commit unchanged, its origin is
+`https://github.com/fes-system/fes-<family>`, and the core's recipe is a row
+of the family's `fes/core.toml`. It runs the scripts of `fes_ref`, not of the
+fes commit the distribution pins. A recipe's `producer_options` go to the
+producer's `_require_clean_source` and `create_build_record` as keywords.
 
 Plan that repository's CI jobs, and the nightly matrix for whatever
 `config/cores.toml` currently pins:
