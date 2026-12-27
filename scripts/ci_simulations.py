@@ -23,6 +23,8 @@ TARGETS = {
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
+    # The shared 6502's own tests (cores/fes-common/sim/cpu6502_*).
+    '6502': ('sim-fes-6502',),
     'm68000': ('sim-fes-m68000',),
     'm68020': ('sim-fes-m68020',),
     'm68882': ('sim-fes-m68882',),

@@ -364,13 +364,13 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'c64', 'menu', 'z80', 'm68000', 'ramtest', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'c64', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
@@ -772,7 +772,7 @@ def fpga_cores(path):
                                 'cores/fes-common/sim/cpu6502_vectors.py',
                                 'cores/fes-common/sim/cpu6502_vectors_tb.cpp',
                                 'cores/fes-common/sim/cpu6502_functional_tb.cpp'):
-        return ('c64',), 'shared 6502 testbenches in the C64 CPU group'
+        return ('6502',), 'shared 6502 tests'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -889,7 +889,7 @@ def fpga_cores(path):
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
             if len(parts) >= 5 and parts[3] == 'cpu6502':
-                return ('c64',), 'shared 6502 consumers'
+                return ('6502', 'c64'), 'shared 6502 and its consumers'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':

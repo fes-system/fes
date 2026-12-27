@@ -266,6 +266,60 @@ function M.hit(g, id, x, y, w, h)
   gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
 end
 
+-- The launcher's places in top bar order: Home's two tabs, Get More with a
+-- catalog, and Settings. LB/RB step through them.
+function M.places()
+  local out = { { id = "games", label = "GAMES" }, { id = "systems", label = "SYSTEMS" } }
+  if room.has_catalog then out[#out + 1] = { id = "catalog", label = "Get More" } end
+  out[#out + 1] = { id = "settings", label = "Settings" }
+  return out
+end
+
+-- The place delta along the bar from the place named here.
+function M.step_place(here, delta)
+  local places = M.places()
+  for i, p in ipairs(places) do
+    if p.id == here then return places[(i - 1 + delta) % #places + 1].id end
+  end
+end
+
+-- The top bar: FES, the tabs GAMES and SYSTEMS, and routes (id, label) from
+-- the right end. The place named here is lit, and so is route opts.focus.
+-- opts.tab and opts.route name the pointer regions ("<tab>:N", "<route>:N").
+-- It returns where each route was drawn.
+function M.top_bar(g, here, routes, opts)
+  local th = theme()
+  M.rect(g, 0, 0, g.w, 20, th.header_bar)
+  M.rect(g, 0, 20, g.w, 1, th.secondary)
+  M.text(g, "FES", 8, 6, { title = true, color = th.highlight, on = "header_bar" })
+  local x = 52
+  for i, tab in ipairs(M.places()) do
+    if i > 2 then break end
+    local w = M.measure(g, tab.label, 8, th.title_face) + 12
+    if tab.id == here then
+      M.select_bar(g, x - 6, 3, w, 14)
+      M.text(g, tab.label, x, 6, { title = true, color = th.on_accent, on = "highlight" })
+    else
+      M.text(g, tab.label, x, 6, { title = true, color = th.bevel_light, on = "header_bar", dim = true })
+    end
+    M.hit(g, opts.tab .. ":" .. i, x - 6, 3, w, 14)
+    x = x + w + 12
+  end
+  local spans = {}
+  local rx = g.w - 8
+  for i = #routes, 1, -1 do
+    local w = M.measure(g, routes[i].label, 8, th.body_face)
+    local x0 = rx - w
+    local lit = routes[i].id == here or i == opts.focus
+    if lit then M.select_bar(g, x0 - 4, 3, w + 8, 14) end
+    M.text(g, routes[i].label, x0, 3, { color = lit and th.on_accent or th.bevel_light, on = lit and "highlight" or "header_bar", dim = not lit })
+    M.hit(g, opts.route .. ":" .. i, x0 - 4, 3, w + 8, 14)
+    spans[i] = { x = x0 - 4, w = w + 8 }
+    rx = x0 - 16
+  end
+  return spans
+end
+
 -- The bottom bar: a secondary rule over footer_bar with the button legend,
 -- and optional right-aligned text (Home puts the kit name there).
 function M.footer(g, legend, right)

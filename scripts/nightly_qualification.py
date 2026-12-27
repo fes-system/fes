@@ -804,7 +804,7 @@ SIMULATION_FAMILIES = {
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     "fes.zx81": ("zx81", "zx81-openrom", "z80", *_AUDIO),
-    "fes.c64": ("c64", *_AUDIO),
+    "fes.c64": ("c64", "6502", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {

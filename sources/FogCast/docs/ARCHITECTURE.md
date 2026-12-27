@@ -6861,9 +6861,22 @@ out on paired kit launchers where `client.paired` is true).
 `destination_panel = "none"` and publishes no destination (`destination.clear`),
 so Confirm (install, apply or cancel) and Y (remove an installed core, or
 cancel its job) reach the room instead of the launcher's destination and
-details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+details card. Up from the list reaches the core filters and then the tabs,
+where Left/Right pick one. X (`sort`)
 refreshes the snapshot, and tabs, core filters and list rows are pointer hit
 regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
+
+**Top bar.** GAMES, SYSTEMS, Get More (with a catalog) and Settings are the
+launcher's places, and LB/RB (`filter_prev`/`filter_next`) step through them,
+wrapping, from each one (`ui/tenfoot/top_bar.go`). `example.home` and
+`example.catalog` draw the bar with stdlib `retro.top_bar` and ask for another
+place with `rooms.place(id)`; Settings draws the same bar on its Control Panel.
+Get More and Settings always open over Home, so Back returns there, and Home
+shows the GAMES or SYSTEMS tab it is given in `on_place`. Tabs inside a place
+(Get More's, and the Settings scope) are reached by moving up to them, then
+Left/Right. A page opened from a place (a Settings section, a system view, the
+Controllers page) shows its own title instead of the bar and may use LB/RB for
+its own tabs. Nothing moves while setup is unfinished or a game has the screen.
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
