@@ -84,14 +84,14 @@ class FamilyResultsTest(unittest.TestCase):
             for target in targets:
                 self.assertLessEqual(len(f'regression / fpga-simulation ({family}, {target})'), 100, target)
 
-    def test_a_failed_combined_proof_holds_back_only_the_de25_zx81(self):
+    def test_a_failed_reference_computer_proof_holds_back_no_core(self):
         proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
         receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),
                                      **dict.fromkeys(LONG_SIMULATIONS, 'success')))
         held = {(board, core) for board in recipes.BOARDS
                 for core, recipe in recipes.load_recipes(board=board).items()
                 if nightly.simulation_blocker(receipt, recipe)}
-        self.assertEqual(held, {('de25-nano', 'fes.zx81')})
+        self.assertEqual(held, set())
 
     def test_distribution_reads_fpga_simulations_from_fes_nightly_only(self):
         # The distribution's own run plans native sims; fes's nightly ran the fes ones.

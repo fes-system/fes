@@ -125,10 +125,10 @@ module cdi_fmv_board #(
     logic        r_ack;
     logic [15:0] r_rdata;
     logic [7:0]  v_stream_id;
-    logic        v_flush, v_display_on, v_display_off, v_clock_given, v_in_valid, v_in_ready, v_drained;
+    logic        v_flush, v_display_on, v_display_off, v_display_step, v_clock_given, v_in_valid, v_in_ready, v_drained;
     logic [14:0] v_clock_value;
     logic [7:0]  v_in_data;
-    logic        v_show, v_empty, v_seq_event, v_room, v_run_req, v_run_done, v_run_any;
+    logic        v_show, v_empty, v_room, v_run_req, v_run_done, v_run_any;
     logic [2:0]  v_show_type;
     logic [11:0] v_width, v_height, v_period90;
     logic [3:0]  v_aspect, v_rate;
@@ -144,9 +144,9 @@ module cdi_fmv_board #(
         .addr(slot_addr[13:0]), .wdata(slot_wdata), .ack(r_ack), .rdata(r_rdata),
         .dreq(slot_dreq), .dack(slot_dack), .dtc(slot_dtc), .ddata(slot_ddata), .irq(slot_irq), .ram_on, .overrun, .gave_up,
         .border_r, .border_g, .border_b, .win_y, .win_x, .win_h, .win_w, .src_y, .src_x,
-        .v_stream_id, .v_flush, .v_display_on, .v_display_off, .v_clock_given, .v_clock_value,
+        .v_stream_id, .v_flush, .v_display_on, .v_display_off, .v_display_step, .v_clock_given, .v_clock_value,
         .v_in_valid, .v_in_ready, .v_in_data, .v_drained,
-        .v_show, .v_show_type, .v_empty, .v_seq_event, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
+        .v_show, .v_show_type, .v_empty, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
         .v_tc_h, .v_tc_m, .v_tc_s, .v_tc_p, .v_tc_drop, .v_room,
         .v_run_req, .v_run_done, .v_run_any, .v_run_a0, .v_run_a4,
         .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr, .a_current, .a_drained
@@ -162,13 +162,13 @@ module cdi_fmv_board #(
     logic [5:0] plane_mbw, plane_mbh;
     logic [11:0] plane_width, plane_height;
     cdi_fmv_video #(.HZ(HZ), .BUFFER_LOG2(BUFFER_LOG2)) video (
-        .clk, .reset, .stream_id(v_stream_id), .flush(v_flush), .display_on(v_display_on), .display_off(v_display_off),
+        .clk, .reset, .stream_id(v_stream_id), .flush(v_flush), .display_on(v_display_on), .display_off(v_display_off), .display_step(v_display_step),
         .field_start, .clock_given(v_clock_given), .clock_value(v_clock_value),
         .in_valid(v_in_valid), .in_ready(v_in_ready), .in_data(v_in_data), .ended,
         .store_base, .rd_req, .rd_addr, .rd_len, .rd_ack, .rd_valid, .rd_data, .wr_req, .wr_addr, .wr_data, .wr_ack,
         .shown_valid, .shown_store, .plane_valid, .plane_store, .plane_mbw, .plane_mbh, .plane_width, .plane_height,
         .show(v_show), .show_type(v_show_type), .empty(v_empty),
-        .have_seq, .seq_event(v_seq_event), .width(v_width), .height(v_height), .aspect(v_aspect), .rate(v_rate),
+        .have_seq, .width(v_width), .height(v_height), .aspect(v_aspect), .rate(v_rate),
         .period90(v_period90), .tc_h(v_tc_h), .tc_m(v_tc_m), .tc_s(v_tc_s), .tc_p(v_tc_p), .tc_drop(v_tc_drop),
         .room(v_room), .drained(v_drained), .mapped, .map_scr, .map_clock, .run_req(v_run_req), .run_done(v_run_done), .run_any(v_run_any),
         .run_a0(v_run_a0), .run_a4(v_run_a4),

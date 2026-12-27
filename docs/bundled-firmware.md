@@ -225,6 +225,13 @@ dir = "staged-firmware/emutos-192us"
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 
+For objects built from the pinned FES sources, the distribution can declare
+`dir = "generated-firmware/<id>"`. The [nightly publisher](nightly-qualification.md)
+builds those objects once per feed in private scratch. It ignores any old
+files in that location in the distribution checkout. The build uses the same
+source and licence checks as `--catalog`. A declaration is still required for
+each object and the first listing remains subject to ADR 0014.
+
 ### FES XT BIOS
 
 The DE10 XT package contains the locked, original 8 KiB FES XT BIOS.
@@ -283,6 +290,13 @@ notice, or which file each other model needs and that it is chosen in
 source and the full licence text) when anything is built in, or system setup
 when nothing is. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
+
+On an FES, a core that lacks only firmware the host supplies needs no setup:
+**Start** on its system view makes its library entry with the bundled image and
+starts it. **Y Menu › Set up system** adds an entry with a ROM of the player's
+own. The ROM's page there lists the built-in image, then the files in that
+system's library folders whose size fits, plain or as the only fitting file in
+a zip, then the folders. It has no path to type.
 
 Host and kit software ship separately. Tenfoot reads the list from the new
 route; a host without it answers 404, and tenfoot then claims no built-in

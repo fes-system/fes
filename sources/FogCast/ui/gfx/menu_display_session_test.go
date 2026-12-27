@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 func settleSessionFrame(t *testing.T, d *MenuDisplay) {
@@ -145,5 +147,73 @@ func TestSessionPictureFollowsTheBoundPlane(t *testing.T) {
 	settleSessionFrame(t, d)
 	if got := d.SessionPicture(); !got.Empty() {
 		t.Fatalf("out-of-frame picture accepted: %v", got)
+	}
+}
+
+// A paused game's status is probed often enough for its message to go with
+// the pause, and a rebind forgets it.
+func TestSessionPauseIsProbedFastWhileItLasts(t *testing.T) {
+	testSessionPause(t, func(c *testMenuClient) MenuPresenter { return c })
+	// With damage, a changed frame goes out under a cached status.
+	testSessionPause(t, func(c *testMenuClient) MenuPresenter { return damageMenuClient{c} })
+}
+
+type damageMenuClient struct{ *testMenuClient }
+
+func (c damageMenuClient) PresentDamage(ctx context.Context, generation uint64, pixels []byte, _ menudisplay.Damage) (menudisplay.Result, error) {
+	return c.Present(ctx, generation, pixels)
+}
+
+func testSessionPause(t *testing.T, present func(*testMenuClient) MenuPresenter) {
+	t.Helper()
+	pkg := strings.Repeat("a", 64)
+	client := &testMenuClient{generation: 5, session: true, packageID: pkg, coreGeneration: 9}
+	d, err := newMenuDisplayWithClient(present(client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.BindSession(pkg, 9)
+	d.SetChangeDriven(true)
+	clock := time.Unix(1700000000, 0)
+	d.now = func() time.Time { return clock }
+	setPaused := func(button string) {
+		client.mu.Lock()
+		client.pausedButton = button
+		client.mu.Unlock()
+	}
+	after := func(wait time.Duration) string {
+		clock = clock.Add(wait)
+		d.Present()
+		settleSessionFrame(t, d)
+		return d.SessionPaused()
+	}
+	after(0)
+	setPaused("l")
+	if got := after(menuPausedProbeInterval); got != "" {
+		t.Fatalf("a running game was probed early: %q", got)
+	}
+	if got := after(menuProbeInterval); got != "l" {
+		t.Fatalf("paused = %q", got)
+	}
+	// The frame that puts the message up.
+	d.Clear(RGB(2, 0, 0))
+	if got := after(0); got != "l" {
+		t.Fatalf("the message's own frame lost the pause: %q", got)
+	}
+	setPaused("")
+	if got := after(menuPausedProbeInterval); got != "" {
+		t.Fatalf("the pause outlived the game's: %q", got)
+	}
+	// The frame that takes the message down goes out right after the probe.
+	d.Clear(RGB(1, 0, 0))
+	if got := after(0); got != "" {
+		t.Fatalf("the next frame brought the pause back: %q", got)
+	}
+	setPaused("l")
+	after(menuProbeInterval)
+	d.BindSession(pkg, 9)
+	if got := d.SessionPaused(); got != "" {
+		t.Fatalf("rebind kept the pause: %q", got)
 	}
 }

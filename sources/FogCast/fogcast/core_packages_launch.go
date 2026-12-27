@@ -171,7 +171,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 		if entry.CoreID == protocol.Model3Core {
 			if !protocol.DeclaresModel3(inspection.Descriptor) || entry.HasMedia() || snap.directCD == nil {
-				return coreLoadSource{}, directCDPackageError("select a DE25 Sega Model 3 package and Step 1.0 ROM set")
+				return coreLoadSource{}, directCDPackageError("select a DE25 Sega Model 3 package and supported ROM set")
 			}
 			m3, err = s.readModel3(ctx, entry.GameID)
 			if err != nil {

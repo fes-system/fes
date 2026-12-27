@@ -187,6 +187,9 @@ const (
 	// Unchanged change-driven frames read menu status at this interval.
 	// The check rides the caller's Present; there is no extra timer.
 	menuProbeInterval = time.Second
+	// A paused game's probes come faster, so its message goes soon after the
+	// game runs on.
+	menuPausedProbeInterval = 100 * time.Millisecond
 	// Retries after the menu cannot be shown start here and double until
 	// the cap. This only paces the client. It does not reprogram the menu.
 	menuBackoffInitial = 250 * time.Millisecond
@@ -252,6 +255,8 @@ type MenuDisplay struct {
 	bindingEpoch            uint64
 	// picture is the bound session's machine picture from its latest status.
 	picture image.Rectangle
+	// pausedButton is that session's Status.Paused.
+	pausedButton string
 	// Change-driven worker shortcuts. statusCache is the runtime status as of
 	// the last successful present, trusted until a probe interval after the
 	// runtime was last asked. base is the frame the runtime then showed, the
@@ -358,6 +363,7 @@ func (d *MenuDisplay) setBindingLocked(binding menuSessionBinding) {
 	d.binding = binding
 	d.bindingEpoch++
 	d.picture = image.Rectangle{}
+	d.pausedButton = ""
 	d.blitReady = false
 	d.known = false
 	d.generation = 0

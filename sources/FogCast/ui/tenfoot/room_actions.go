@@ -63,6 +63,9 @@ func (a *App) applyRoomActionsLocked() {
 		case rooms.ActionHome:
 			a.openHomeRoomAsRootLocked()
 			return
+		case rooms.ActionPlace:
+			a.goToPlaceLocked(act.Place)
+			return
 		case rooms.ActionOpenRoom:
 			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, act.InitialCoreID)
 			return
@@ -149,12 +152,54 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 		a.status = "Play on your FES to start this cartridge."
 		return
 	}
-	packageID, ok := a.cartridgePackageLocked(strings.TrimSpace(coreID), game.System)
-	if !ok {
-		a.status = "No " + systemLabel(game.System) + " core is installed."
+	coreID = strings.TrimSpace(coreID)
+	if packageID, ok := a.cartridgePackageLocked(coreID, game.System); ok {
+		a.startKitHostEntryLocked(packageID, game.ID, game.Title)
 		return
 	}
-	a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+	a.rereadCoresForCartridgeLocked(game, coreID)
+}
+
+// rereadCoresForCartridgeLocked reads the installed cores again and then starts
+// the cartridge. The room lists a core the launcher does not know when the core
+// was installed after the launcher last read its inventory (first-run setup,
+// Get More). Input waits meanwhile, as it does while an entry is prepared.
+func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string) {
+	if a.localCores == nil || a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" {
+		return
+	}
+	a.kitHostPreparing = true
+	a.status = "Preparing " + game.Title + "…"
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cores, gen := a.localCores, a.supersedeKitInventoryLocked()
+	go func() {
+		readCtx, cancel := context.WithTimeout(ctx, cartridgeInventoryWait)
+		defer cancel()
+		listed, err := cores.List(readCtx)
+		if err == nil {
+			a.rememberInstalled(cores, gen, listed)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.kitHostPreparing = false
+		if current := a.localInstallGen == gen; err != nil || !current {
+			if current && ctx.Err() == nil {
+				// Nothing else is reading: leave a read that retries behind.
+				a.refreshKitInventoryLocked(ctx)
+			}
+			a.status = "Could not check the installed cores. Press Start again."
+			return
+		}
+		packageID, ok := a.cartridgePackageLocked(coreID, game.System)
+		if !ok {
+			a.status = "No " + systemLabel(game.System) + " core is installed."
+			return
+		}
+		a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+	}()
 }
 
 // launchCoreFromRoomLocked starts an installed kit core that no library
@@ -230,6 +275,7 @@ func (a *App) tickRoomLocked(now time.Time) {
 	if gen := a.padStateGen + 1; a.room.PadsGeneration() != gen {
 		a.room.SetPads(gen, a.roomPadsLocked())
 	}
+	a.room.SetPrompts(a.affinityPromptsLocked())
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
 	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {

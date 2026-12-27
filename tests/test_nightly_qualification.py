@@ -529,7 +529,7 @@ class NightlyTest(unittest.TestCase):
     def test_boards_build_side_by_side_within_their_own_limits(self):
         pong = nightly.recipes.recipe_for("fes.pong")
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.riscv")})
+            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.ramtest")})
         self.patch(nightly, "simulation_blocker", return_value=None)
         self.patch(nightly, "stage", side_effect=ValueError("built"))
         lock, running, peak = threading.Lock(), dict.fromkeys(nightly.BUILDS, 0), dict.fromkeys(nightly.BUILDS, 0)

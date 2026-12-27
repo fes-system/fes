@@ -3,7 +3,7 @@
 // again here) on video streams this bench writes: sequences of each picture
 // rate, groups with and without leading B pictures, time stamps on some
 // pictures and not others, packs and the driver's clock, the display turned
-// off and on, flushes in mid-stream (and the pictures after one with no
+// off and on and stepped a picture at a time, flushes in mid-stream (and the pictures after one with no
 // sequence to decode them in), and a decoder played by the bench that takes
 // a little while for each picture.
 //
@@ -32,6 +32,7 @@
 namespace {
 
 int failures = 0;
+long all_waited = 0;                         // steps asked before there was a picture for them
 void check(const std::string &name, bool ok, const std::string &detail = "") {
     if (ok) std::printf("PASS %s\n", name.c_str());
     else { std::printf("FAIL %s: %s\n", name.c_str(), detail.c_str()); ++failures; }
@@ -296,7 +297,7 @@ void run(uint32_t seed) {
     Vcdi_fmv_ctrl top;
     Twin tw;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
-    top.reset = 1; top.flush = 0; top.display_on = 0; top.display_off = 0; top.field_start = 0; top.clock_given = 0; top.pack = 0;
+    top.reset = 1; top.flush = 0; top.display_on = 0; top.display_off = 0; top.display_step = 0; top.field_start = 0; top.clock_given = 0; top.pack = 0;
     top.es_in_valid = 0; top.es_out_ready = 1; top.pic_valid = 0; top.pic_done = 0; top.run_req = 0;
     clock(); clock(); top.reset = 0;
 
@@ -321,6 +322,9 @@ void run(uint32_t seed) {
     uint64_t now = 0, last_go = 0, last_show = 0, last_took = 0;
     long settled_checks = 0, settled_bad = 0;
     bool displaying = false;
+    // A step: one picture, waited for, and the periods stopped. When it was asked, since when the decoder has had
+    // it ready, and until when one called off may still come (its scan of the table under way).
+    bool step_want = false; uint64_t step_ready = 0, step_gone = 0; long steps = 0, steps_shown = 0, steps_late = 0, steps_waited = 0, step_bad = 0; bool step_had_none = false;
     uint64_t last_tick = 0; long double_ticks = 0;
     const uint64_t TICK_LATE = 400;
     bool acc_on = false; int64_t acc = 0; std::deque<uint64_t> ticks; long tick_bad = 0; uint64_t tick_worst = 0;
@@ -328,10 +332,10 @@ void run(uint32_t seed) {
         ++now;
         // Inputs.
         if (at < in.size() && in[at].flush_before) {
-            top.display_on = top.display_off = top.field_start = top.clock_given = top.run_req = top.pack = 0;
+            top.display_on = top.display_off = top.display_step = top.field_start = top.clock_given = top.run_req = top.pack = 0;
             top.es_in_valid = top.pic_valid = top.pic_done = 0;
             top.flush = 1; clock(); top.flush = 0;
-            tw.flush(ids); fk = Fake{}; fifo.clear(); ++flushes; in[at].flush_before = false; displaying = false;
+            tw.flush(ids); fk = Fake{}; fifo.clear(); ++flushes; in[at].flush_before = false; displaying = false; step_want = false; step_gone = 0;
             acc_on = false; ticks.clear();   // (a flush clears a period not yet shown)
             continue;
         }
@@ -342,6 +346,8 @@ void run(uint32_t seed) {
         if (top.pack) { top.scr = in[at].scr; packed = at; }
         top.display_on = !displaying && now > 300000 && chance(2000);
         top.display_off = displaying && chance(400000);
+        // (a step while the display runs, now and then, and a few one after another while it does not)
+        top.display_step = !top.display_on && !top.display_off && !step_want && now > 300000 && chance(displaying ? 300000 : 1500);
         top.field_start = now % 20000 == 0;
         // (the driver's clock now and then, and now and then in a pack's own clock)
         top.clock_given = now % 7000 == 0 || (top.pack && chance(4)); top.clock_value = rnd() & 0x7fff;
@@ -374,7 +380,12 @@ void run(uint32_t seed) {
             // Each period after the twin's tick by the sequencer's work in hand (a picture's end and a header,
             // up to ~200 clocks) and its scan of the table, one for one.
             while (!ticks.empty() && now - ticks.front() > TICK_LATE) { if (++tick_bad <= 5) std::printf("     tick at %llu: no period\n", (unsigned long long)ticks.front()); ticks.pop_front(); }
-            if (ticks.empty()) { if (++tick_bad <= 5) std::printf("     period at %llu: no tick of the twin's before it\n", (unsigned long long)now); }
+            const bool stepped = ticks.empty() && top.show && (step_want || (step_gone && now - step_gone <= TICK_LATE));
+            if (stepped) {
+                ++steps_shown; if (step_had_none) ++steps_waited;
+                if (!step_ready && step_want && ++step_bad <= 5) std::printf("     step shown at %llu with the decoder still behind\n", (unsigned long long)now);
+                step_want = false; step_gone = 0; step_ready = 0;
+            } else if (ticks.empty()) { if (++tick_bad <= 5) std::printf("     period at %llu: no tick of the twin's before it\n", (unsigned long long)now); }
             else { tick_worst = std::max(tick_worst, now - ticks.front()); ticks.pop_front(); }
             const int want = tw.choose(done, now);
             int got = -1;
@@ -421,8 +432,18 @@ void run(uint32_t seed) {
         if (took) last_took = now;
         if (took) tw.byte(top.es_in_data, top.es_in_pts_valid, top.es_in_pts);
         if (top.es_out_valid) fifo.push_back(top.es_out_data);
-        if (top.display_off) displaying = false;
+        if (top.display_off || top.display_step) displaying = false;
         if (top.display_on) displaying = true;
+        if (step_want && (top.display_on || top.display_off)) { step_want = false; step_gone = now; step_ready = 0; }
+        // A step's picture: three decoded or all there are, one of them with a time, and none being decoded.
+        {
+            size_t in_hand = 0; bool timed = false;
+            for (const Pic &p : tw.decoded) if (size_t(p.id) < done.size() && done[size_t(p.id)] && done[size_t(p.id)] < now) { ++in_hand; timed = timed || p.pts >= 0; }
+            const bool ready = timed && fk.state < 2 && (in_hand == 3 || (in_hand == tw.decoded.size() && tw.waiting.empty() && tw.finished == ids));   // (ids: those never to be shown too)
+            if (!step_want || !ready) step_ready = 0; else if (!step_ready) step_ready = now;
+            if (step_ready && now - step_ready == TICK_LATE && ++steps_late <= 5) std::printf("     step not shown at %llu, ready since %llu\n", (unsigned long long)now, (unsigned long long)step_ready);
+            if (top.display_step) { step_want = true; ++steps; step_had_none = !ready; }
+        }
         // The period clock, as the twin has it: 90 kHz ticks counted on this clock, from 20 ms before the
         // first period at display-on.
         {
@@ -431,7 +452,7 @@ void run(uint32_t seed) {
             else if (acc_on && top.period90) {
                 if (acc + 90000 >= per) { acc += 90000 - per; if (last_tick && now - last_tick < 1000) ++double_ticks; ticks.push_back(now); last_tick = now; } else acc += 90000;
             }
-            if (top.display_off) acc_on = false;
+            if (top.display_off || top.display_step) acc_on = false;
         }
         clock();
         if (took) ++at;
@@ -498,6 +519,10 @@ void run(uint32_t seed) {
     std::printf("     each period at most %llu clocks after the twin's tick; %ld periods at once\n", (unsigned long long)tick_worst, double_ticks);
     check("each period at the twin's clock", tick_bad == 0, std::to_string(tick_bad));
     check("each period shows the twin's picture", show_bad == 0, std::to_string(show_bad));
+    std::printf("     %ld steps, %ld shown (%ld of them waited for)\n", steps, steps_shown, steps_waited);
+    check("each step shows one picture, once the decoder is ahead", step_bad == 0 && steps_late == 0 && steps_shown > 3,
+          std::to_string(step_bad) + " early, " + std::to_string(steps_late) + " late, " + std::to_string(steps_shown) + " shown");
+    all_waited += steps_waited;
     check("the run as the twin's", run_bad == 0, std::to_string(run_bad) + " of " + std::to_string(runs));
     check("room as the twin's", room_bad == 0, std::to_string(room_bad) + " of " + std::to_string(room_reads));
     check("settled: the sequence registers as the twin's", settled_bad == 0 && settled_checks > 1000, std::to_string(settled_bad) + " of " + std::to_string(settled_checks));
@@ -512,5 +537,6 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     if (const char *seed = std::getenv("CTRL_SEED")) run(uint32_t(std::strtoul(seed, nullptr, 0)));
     else for (uint32_t seed : {270u, 151u, 155u, 187u, 34u, 216u, 234u, 292u}) run(seed);   // (each found something once)
+    if (!std::getenv("CTRL_SEED")) check("steps asked before there was a picture", all_waited > 10, std::to_string(all_waited));
     return failures ? 1 : 0;
 }

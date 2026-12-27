@@ -38,6 +38,8 @@ public:
 	std::uint32_t sys_b1 = 0x000000FFu;
 	std::uint32_t adc_lo = 0x80808080u;
 	std::uint32_t adc_hi = 0x80808080u;
+	std::uint32_t cfg = 0;
+	bool supports_step15 = true;
 	std::uint32_t eep_ctrl = 0;
 	std::uint32_t eep_wdata = 0;
 	std::array<std::uint16_t, FesDe25Model3LoaderEepromWords> eeprom{};
@@ -103,6 +105,7 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: return sys_b1;
 		case FesDe25Model3LoaderInputAdcLoOffset: return adc_lo;
 		case FesDe25Model3LoaderInputAdcHiOffset: return adc_hi;
+		case FesDe25Model3LoaderCfgOffset: return supports_step15 ? cfg : 0u;
 		case FesDe25Model3LoaderEepDataOffset: return eeprom[eep_ctrl & 0x3Fu];
 		default: return 0;
 		}
@@ -128,6 +131,7 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: sys_b1 = v; break;
 		case FesDe25Model3LoaderInputAdcLoOffset: adc_lo = v; break;
 		case FesDe25Model3LoaderInputAdcHiOffset: adc_hi = v; break;
+		case FesDe25Model3LoaderCfgOffset: cfg = supports_step15 ? (v & FesDe25Model3LoaderCfgStep15) : 0u; break;
 		case FesDe25Model3LoaderEepDataOffset: eep_wdata = v & 0xFFFFu; break;
 		case FesDe25Model3LoaderEepCtrlOffset:
 			eep_ctrl = v;
@@ -253,6 +257,62 @@ int main()
 		assert(((bass_ur.adc_lo >> 24) & 0xFFu) == 0u);      // ch3 = Reel idle
 		assert((bass_ur.adc_hi & 0xFFu) == 255u);            // ch4 = Stick Y (Down -> 255)
 		assert(((bass_ur.adc_hi >> 8) & 0xFFu) == 0u);       // ch5 = Stick X (Left -> 0)
+
+		// Soccer (Virtua Striker 2): A=Short Pass(b2), B=Shoot(b1), X=Long Pass(b0).
+		const auto soc = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeSoccer, 0xFFFFFFFFu, 0x80808080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x20u | kModel3InputX | 0x08u, 0x20u, 0, 0);
+		assert((soc.sys_p1 & 0xFFu) == 0xEEu);         // Start1 + Coin1 low
+		assert(((soc.sys_p1 >> 8) & 0xFFu) == 0xB8u);  // Right(b6) + Short(b2) + Shoot(b1) + Long(b0) low
+		assert(((soc.sys_p1 >> 16) & 0xFFu) == 0xFDu); // P2 Shoot(b1) low
+		assert(((soc.sys_p1 >> 24) & 0xFFu) == 0xFFu); // DSW preserved
+	}
+
+	// 2b. Stepping header validation and CFG 0xA8 latch / Step 1.5 refusal.
+	{
+		std::array<std::uint8_t, FesDe25Model3LoaderStreamHeaderBytes> hdr{};
+		std::memcpy(hdr.data(), "FESM3R1\0", 8);
+		WriteLE32(hdr.data() + 8, FesDe25Model3LoaderStreamVersion);
+		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeSoccer);
+		WriteLE32(hdr.data() + 32, 1u);
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping15);
+		WriteLE32(hdr.data() + 64, 0x06200000u);
+		WriteLE32(hdr.data() + 68, 16u);
+		Model3Header h;
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.stepping == FesDe25Model3LoaderStepping15);
+		assert(h.input_mode == FesDe25Model3LoaderInputModeSoccer);
+
+		WriteLE32(hdr.data() + 36, 2u);
+		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+
+		// Step 1.5 stream against core supporting 0xA8 succeeds and latches bit 0.
+		const std::string s15_dir = MakeTempDir();
+		const std::string s15_path = s15_dir + "/vs215.fesm3";
+		std::vector<std::uint8_t> s15(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+		std::memcpy(s15.data(), hdr.data(), FesDe25Model3LoaderStreamHeaderBytes);
+		WriteLE32(s15.data() + 36, FesDe25Model3LoaderStepping15);
+		const int fd = open(s15_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd >= 0);
+		assert(write(fd, s15.data(), s15.size()) == static_cast<ssize_t>(s15.size()));
+		close(fd);
+		De25Model3Image s15_img;
+		assert(s15_img.Open(s15_path).ok());
+
+		FakeModel3Bridge bridge_ok;
+		FakeClock clock;
+		De25Model3Loader loader_ok(bridge_ok, clock);
+		assert(loader_ok.LoadImage(s15_img, 500).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep15);
+
+		// Step 1.5 stream against Step 1.0-only core (CFG reads back 0) fails cleanly.
+		FakeModel3Bridge bridge_old;
+		bridge_old.supports_step15 = false;
+		De25Model3Loader loader_old(bridge_old, clock);
+		assert(!loader_old.LoadImage(s15_img, 500).ok());
+
+		unlink(s15_path.c_str());
+		rmdir(s15_dir.c_str());
 	}
 
 	// 3. Full LoadImage -> StartGuest -> Input -> StopAndSave -> Persistence round-trip.

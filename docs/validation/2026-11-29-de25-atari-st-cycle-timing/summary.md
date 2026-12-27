@@ -82,7 +82,7 @@ Percentages are against the DE10.
   read, one more 4-cycle ST bus slot. On the DE10, `st_rom` answers in five
   machine clocks. On the DE25 the ROM is in SDRAM and the read waits for the
   CPU's phase slot in `st_memory`, as a RAM read does
-  ([board README](../../../sources/misteross/boards/de25nano/atari-st/README.md)).
+  ([board README](https://github.com/fes-system/fes-atari-st/blob/main/boards/de25nano/atari-st/README.md)).
 - **TOS code.** `XBIOS` is the `trap #14` path and `Random()` in ROM, mostly
   instruction fetch from ROM, so it loses less than the pure data loop.
 - **RAM and register loops.** Their code and data are in RAM, and they lose

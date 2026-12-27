@@ -177,8 +177,7 @@ source_input_closure(root, ['inputs'], policy=POLICY)
         self.assertNotIn({'event': 'read', 'path': 'inputs/enumeration-only.v'}, events)
 
     def test_real_producer_help_runs_through_unchanged_entrypoints(self):
-        for producer, script in (('coleco', 'build_video_part.py'),
-                                 ('atari-st', 'build_atari_st_video_part.py')):
+        for producer, script in (('coleco', 'build_video_part.py'),):
             with self.subTest(producer=producer):
                 output = self.base / (producer + '-actual')
                 result = subprocess.run(
@@ -225,7 +224,7 @@ source_input_closure(root, ['inputs'], policy=POLICY)
         self.assertEqual(sentinel.read_text(), 'unchanged')
 
     def test_real_entrypoints_reject_every_root_abbreviation(self):
-        for producer in ('coleco', 'atari-st'):
+        for producer in ('coleco',):
             for spelling in ('--r', '--ro', '--roo', '--root'):
                 for joined in (False, True):
                     with self.subTest(producer=producer, spelling=spelling, joined=joined):
@@ -271,10 +270,9 @@ audited_run([sys.executable, '-I', '-B', '-c', program, str(root / 'src' / 'inpu
         self.assertIn({'event': 'list', 'path': 'src'}, events)
 
     def test_tool_and_test_files_do_not_enter_broad_video_source_roots(self):
-        from scripts import build_video_part, build_atari_st_video_part
+        from scripts import build_video_part
 
-        for inputs in (build_video_part.INPUTS, build_video_part.NATIVE_INPUTS,
-                       build_atari_st_video_part.INPUTS):
+        for inputs in (build_video_part.INPUTS, build_video_part.NATIVE_INPUTS):
             roots = source_roots_for_inputs(inputs)
             self.assertFalse(covered('tools/audit_video_part_reads.py', roots), roots)
             self.assertFalse(covered('tests/test_audit_video_part_reads.py', roots), roots)

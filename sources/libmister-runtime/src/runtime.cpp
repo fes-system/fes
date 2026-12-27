@@ -806,6 +806,7 @@ public:
 		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&
 			geometry.height >= CpuHdmiScaler::kOutHeight)
 			result.menu_display.picture = cpu_hdmi_.Picture();
+		if (result.menu_display.session) result.menu_display.paused = hardware_.PausedButton();
 		return result;
 	}
 

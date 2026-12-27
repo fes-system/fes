@@ -479,15 +479,16 @@ class HilPlanTest(unittest.TestCase):
 
     def test_producer_script_suffixes_map_to_canonical_cores(self):
         path = self.work / 'producers.files'
-        path.write_text('\n'.join((
-            'sources/misteross/scripts/build_fes_sg1000_oss.py',
-            'sources/misteross/scripts/build_fes_ramtest_quartus.py',
-        )) + '\n')
+        path.write_text('sources/misteross/scripts/build_fes_ramtest_quartus.py\n')
         result = run('classify', '--paths-file', path, '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
         components = set(json.loads(result.stdout)['components'])
-        self.assertTrue({'core:sg1000', 'core:ramtest'} <= components, components)
-        self.assertTrue({'core:sg1000-oss', 'core:ramtest-quartus'}.isdisjoint(components), components)
+        self.assertIn('core:ramtest', components)
+        self.assertNotIn('core:ramtest-quartus', components)
+        # An expansion archive imports each remaining -oss producer, so the
+        # plan escalates them; their own rule still names the deployed core.
+        row = hil_module().classify_path('sources/misteross/scripts/build_fes_c64_oss.py')
+        self.assertEqual(row['component'], 'core:c64')
         # The selected Coleco producer escalates through its video-part import,
         # but its own rule must still name the deployed core.
         row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_socket_v2.py')
@@ -498,7 +499,7 @@ class HilPlanTest(unittest.TestCase):
         scripts = 'sources/misteross/scripts/'
         texts = plan.script_texts()
         producers = (
-            'build_apple2_slot_card.py', 'build_atari_st_slot_card.py',
+            'build_apple2_slot_card.py',
             'build_c64_slot_card.py', 'build_coleco_bus_diagnostic.py',
             'build_coleco_sgm.py', 'build_zx81_bus_validation_cart.py',
         )
@@ -510,7 +511,6 @@ class HilPlanTest(unittest.TestCase):
 
         for path in (
             'cores/fes-apple2/expansions/probe_rom.vh',
-            'cores/fes-atari-st/expansions/st_probe.sv',
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
@@ -535,7 +535,6 @@ class HilPlanTest(unittest.TestCase):
 
         # Shared helpers also affect the archive producer that imports them.
         for name, producer in (('apple2_slots.py', 'build_apple2_slot_card.py'),
-                               ('atari_st_slot.py', 'build_atari_st_slot_card.py'),
                                ('c64_slots.py', 'build_c64_slot_card.py')):
             with self.subTest(helper=name):
                 result = plan.plan([scripts + name], texts)
@@ -577,7 +576,7 @@ class HilPlanTest(unittest.TestCase):
         texts = plan.script_texts()
         pll = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
         consumers = {row['component'] for row in plan.core_consumers(pll, texts)}
-        for component in ('core:pong', 'core:ramtest', 'core:riscv'):
+        for component in ('core:pong', 'core:ramtest'):
             self.assertIn(component, consumers)
         # build_fes_splash imports build_fes_pong, whose names reach this file, so
         # the boot /idle.rbf may change: the splash rule forces a full image.
@@ -774,7 +773,6 @@ class HilPlanTest(unittest.TestCase):
                      'sources/misteross/sealed/fes-splash.build-summary.json',
                      'sources/misteross/cores/fes-splash/rtl/top.v',
                      'sources/misteross/scripts/build_fes_splash.py',
-                     'sources/misteross/scripts/build_atari_st_video_part.py',
                      'sources/misteross/scripts/build_video_part.py',
                      'sources/misteross/scripts/video_parts.py',
                      'sources/FogCast/appliance/software/manifest.go'):

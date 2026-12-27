@@ -57,6 +57,24 @@ def run(args, **kwargs):
     return subprocess.check_output([str(x) for x in args], text=True, **kwargs).strip()
 
 
+def commit_time(revision, env=None):
+    """When revision was committed, as RFC 3339 UTC, or None if this checkout lacks it."""
+    result = subprocess.run(
+        ['git', '-C', str(ROOT), 'show', '--no-patch', '--date=format-local:%Y-%m-%dT%H:%M:%SZ',
+         '--format=%cd', '--end-of-options', revision + '^{commit}'],
+        env=dict(os.environ if env is None else env, TZ='UTC0'), text=True, capture_output=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def record_revision(directory, revision, env=None):
+    """Record the FogCast source for image/scripts/kit-software.py to put in a bundle's provenance."""
+    (directory / 'kit-software.revision').write_text(revision + '\n')
+    committed = directory / 'kit-software.committed'
+    committed.unlink(missing_ok=True)
+    if value := commit_time(revision, env):
+        committed.write_text(value + '\n')
+
+
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -89,7 +107,7 @@ def build_go(snapshot, version, revision, env, board='de10-nano', *, fogcast_sou
         run(['go', 'build', '-buildvcs=false', '-trimpath', '-ldflags', flags,
              '-o', destination / filename, './cmd/' + command], cwd=fogcast,
             env=target_env)
-    (destination / 'kit-software.revision').write_text(revision + '\n')
+    record_revision(destination, revision, env)
     goroot = Path(run(['go', 'env', 'GOROOT'], cwd=fogcast, env=env))
     return {'version': run(['go', 'version'], cwd=fogcast, env=env),
             'go_sha256': sha(goroot / 'bin/go'),

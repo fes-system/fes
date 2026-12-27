@@ -147,9 +147,9 @@ class Machine:
         subprocess.run([shutil.which('mkfs.vfat') or '/usr/sbin/mkfs.vfat', '-F', '16', str(self.card)], check=True, stdout=subprocess.DEVNULL)
         self.allow(answer)
 
-    def allow(self, answer='yes'):
+    def allow(self, answer='yes', last='please'):
         subprocess.run(['mcopy', '-o', '-i', str(self.card), '-', '::FLASH-SETUP.TXT'],
-                       input=f'INSTALL = {answer}\r\nLast result: please\r\n'.encode(), check=True)
+                       input=f'INSTALL = {answer}\r\nLast result: {last}\r\n'.encode(), check=True)
 
     def start(self, **settings):
         self.runs += 1
@@ -210,10 +210,12 @@ def cases(args, factory, target, manifest, inside, outside, header):
     def full():
         machine = Machine(args, 'full', factory)
         log = machine.start()
-        good = clean(log) and 'RESULT installed' in log and machine.flash() == target and machine.backup() == factory
+        good = (clean(log) and 'RESULT installed' in log and 'PAGE AT THE END: open' in log
+                and machine.flash() == target and machine.backup() == factory)
         machine.allow('no')
         again = machine.start()
         return machine, (good and 'LIGHT: 1' in log and 'quick look' in again and going_on(again)
+                         and 'PAGE AT NORMAL START: closed, before: closed' in again and 'PAGE AT THE END: closed' in again
                          and 'switched off and on' not in again and machine.flash() == target)
 
     def cut(number, point):
@@ -237,19 +239,27 @@ def cases(args, factory, target, manifest, inside, outside, header):
         return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == flash
                          and ('only the page can help' in log) == page)
 
+    def checked_for_nothing():
+        """The power went off after the last write: full check with the page, which closes before the normal start."""
+        machine = Machine(args, 'checked-for-nothing', target)
+        machine.allow('no', 'started, not finished')
+        log = machine.start(to_the_end=1)
+        return machine, (clean(log) and going_on(log) and 'flash: installed' in log and machine.flash() == target
+                         and 'PAGE AT NORMAL START: closed, before: open' in log and 'PAGE AT THE END: closed' in log)
+
     def not_switched_off():
         """The flash is changed, but the FPGA still started first."""
         machine = Machine(args, 'not-switched-off', target)
         subprocess.run(['mcopy', '-i', str(machine.card), '-', '::manager'], input=b'disabled\0', check=True)
         log = machine.start()
         return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == target
-                         and 'power has to be switched off and on' in log)
+                         and 'power has to be switched off and on' in log and 'PAGE AT THE END: open' in log)
 
     def unknown(flash):
         machine = Machine(args, 'unknown', flash)
         log = machine.start()
         return machine, (clean(log) and going_on(log) and 'flash: unknown' in log
-                         and 'only the page can help' in log and machine.flash() == flash)
+                         and 'PAGE AT THE END: open' in log and 'only the page can help' in log and machine.flash() == flash)
 
     def broken(name, **settings):
         """Whatever fails, the normal software starts and the flash stays."""
@@ -310,6 +320,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
                           written - 1, written, written + 1, total - 1, total}):
         yield f'power cut in erase or write {number} of {total}', lambda number=number: cut(number, number // 2 % 2)
     yield 'factory, no yes: waits', waiting
+    yield 'changed, but its end not noted: full check, page closed, normal start', checked_for_nothing
     yield 'changed, only restarted: normal start, page', not_switched_off
     yield 'one changed bit elsewhere: normal start, page', lambda: unknown(bytes(foreign))
     yield 'older FES contents: normal start', lambda: not_ours('older', bytes(older), False)

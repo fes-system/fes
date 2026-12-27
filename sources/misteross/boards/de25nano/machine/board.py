@@ -53,8 +53,8 @@ ENDPOINT = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
 # the MENU and ZX81 identities, so this record keeps the key and names its core.
 RECORD = "standard_zx81"
 # Files every machine component stages from the board's shared sources.
-SHELL_FILES = ("fes_gp_crossing.v", "fes_firmware_upload.v", "fes_computer_mailbox.v",
-               "fes_menu_control.v")
+SHELL_FILES = ("fes_de25_computer_transport.v", "fes_gp_crossing.v", "fes_firmware_upload.v",
+               "fes_computer_mailbox.v", "fes_menu_control.v")
 
 
 def load(path, name):
@@ -147,7 +147,7 @@ def capture(spec, revision=None, *, model=None):
     paths.add(BOARD + "shared-rtl/fes_de25_machine_audio.v")
     paths |= {BOARD + "machine/board.py", clocks(spec, model)[1], sdc_path(spec, model),
               BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
-              BOARD + "zx81-hps/fes_de25_computer.v", BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+              BOARD + "shared-rtl/generated/fes_de25_computer.vh",
               BOARD + "zx81-hps/build.py", BOARD + "zx81/build.py", COMMON + "rtl/fes_display_cdc.v"}
     if is_window:
         paths |= {BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
@@ -176,7 +176,7 @@ def component_files(spec, sources, *, model=None):
     for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh"):
         files["generated/" + name] = sources[COMMON + "generated/" + name]
     files["generated/fes_firmware_upload.vh"] = sources[BOARD + "shared-rtl/generated/fes_firmware_upload.vh"]
-    files["generated/fes_de25_computer.vh"] = sources[BOARD + "zx81-hps/generated/fes_de25_computer.vh"]
+    files["generated/fes_de25_computer.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_computer.vh"]
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     return files, derived, display

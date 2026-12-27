@@ -25,8 +25,6 @@ else:
     from optional_cores import OptionalBuildFailure
 
 PROFILES = ("direct", "scanlines")
-# Atari ST seed 5 routes both profiles against the current sealed shell.
-ST_VIDEO_PART_SEED = 5
 MAX_ARCHIVE_BYTES = 32 << 20
 MAX_EVIDENCE_BYTES = 128 << 20
 MAX_INDEX_BYTES = 64 << 10
@@ -36,11 +34,10 @@ SHELL_MEMBERS = ("manifest.toml", "core.rbf", "routed.json", "socket.qsf",
                  "build-summary.json")
 PART_MEMBERS = ("build-summary.json", "timing.json", "cart.json",
                 "cart-routed.json", "route.log", "cram-diff.json")
+PART_PRODUCER = "scripts/build_video_part.py"
 VIDEO_OUTPUTS = {"fes.coleco-video.socket/1": "build/fes-coleco-video",
                  "fes.coleco-native-video.socket/1": "build/fes-coleco-native-video"}
 ST_MAP = "fes.atari-st-video.socket/1"
-VIDEO_OUTPUTS[ST_MAP] = "build/fes-atari-st-oss"
-ST_SHELL_MEMBERS = (*SHELL_MEMBERS, "rom-map.json")
 NATIVE_MAP = "fes.coleco-native-video.socket/1"
 VIDEO_INTERFACES = {"fes.fabric.video.raster-rgb888": "fes.coleco-video.socket/1",
                     "fes.fabric.video.native-pixels": NATIVE_MAP}
@@ -256,12 +253,11 @@ def _locked(root):
 # Run in isolation: FES and misteross both contain a Python package named
 # scripts, so selected producer readers must not share the parent's imports.
 _INSPECT = r'''
-import hashlib, io, json, re, sys, tarfile, tempfile
+import hashlib, importlib, io, json, re, sys, tarfile, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from scripts import build_video_part as producer, build_fes_coleco_socket_v2 as shell_producer
 from scripts import native_video_parts, native_video_clock, coleco_expansion
-from scripts import build_atari_st_video_part, build_fes_atari_st_oss, rom_map
 from scripts.core_package import read_package
 from scripts.export_core_package import source_input_closure, POLICY, verify_record_source_at_revision, build_identity
 from scripts.functional_execution import execution_environment, execution_inputs, execution_digest, source_roots_for_inputs
@@ -283,26 +279,28 @@ def bounded(path, maximum=128<<20):
         require(sha(data)==args['evidence_sha256'][path.name], 'video evidence changed after snapshot: '+path.name)
     return data
 package = read_package(Path(args['package']))
-st = package.fields['core']['id']=='fes.atari-st'
-if st: producer, shell_producer = build_atari_st_video_part, build_fes_atari_st_oss
+require(package.fields['core']['id']==args['core_id'], 'resolved video shell is another core')
+# A family's adapter supplies its producers and the checks only it needs.
+adapter = importlib.import_module(args['adapter']) if args['adapter'] else None
+if adapter: producer, shell_producer = adapter.producer, adapter.shell_producer
 layout = producer.package_profile(package)
 native = layout is native_video_parts
-strict = native or st
-options = {} if st else ({'native_video':True} if native else {'video_socket':True})
-clock_producer = producer.slot_recipe if st else producer.sgm
-factory = shell_producer if st else shell_producer.factory
-# The ST shell admits DSP modes that its video parts may not own.
-part_forbidden = producer.FORBIDDEN_RESOURCES if st else factory.FORBIDDEN_RESOURCES
-session_display_resources = set(factory.SESSION_DISPLAY_RESOURCES) if not st else set()
+strict = native or bool(adapter)
+options = {} if adapter else ({'native_video':True} if native else {'video_socket':True})
+clock_producer = adapter.clock_producer if adapter else producer.sgm
+factory = shell_producer if adapter else shell_producer.factory
+# A shell may admit modes that its video parts may not own.
+part_forbidden = producer.FORBIDDEN_RESOURCES if adapter else factory.FORBIDDEN_RESOURCES
+session_display_resources = set(factory.SESSION_DISPLAY_RESOURCES) if not adapter else set()
 expected_backend = gpu_backend_for_router(args['gpu_router'])
-shell_members = ('manifest.toml','core.rbf','routed.json','socket.qsf') + (('rom-map.json',) if st else ())
+shell_members = ('manifest.toml','core.rbf','routed.json','socket.qsf', *args['shell_members'])
 if mode == 'canonical':
     require(args['producer_options']==options, 'resolved video profile differs from selected factory recipe')
     _, revision = shell_producer._require_clean_source(root, **options)
     roots = source_roots_for_inputs(producer.NATIVE_INPUTS if native else producer.INPUTS)
     identities, execution = {}, {}
     if not args.get('selection_only'):
-        authenticate = shell_producer._authenticate_atari_st_tools if st else shell_producer.authenticate_tools
+        authenticate = adapter.authenticate if adapter else shell_producer.authenticate_tools
         tools = authenticate(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
         identities = {name:tool.identity for name,tool in tools.items()}
         with tempfile.TemporaryDirectory(prefix='fes-video-canonical-') as home:
@@ -315,12 +313,12 @@ if mode == 'canonical':
               'source_roots':roots, 'source_closure_policy':POLICY,
               'tools':identities,
               'execution':execution, 'revision':revision, 'map':layout.MAP}
-    if st: result['placer_seed'] = args['placer_seed']
+    if args['placer_seed'] is not None: result['placer_seed'] = args['placer_seed']
 else:
     shell = Path(args['shell'])
     current = args['current']
     require(current['map']==layout.MAP, 'video inputs target a different shell profile')
-    require(not st or bounded(shell/'rom-map.json')==package.rom_map_bytes, 'frozen firmware map differs from resolved package')
+    if adapter: adapter.verify_companion(shell, package, bounded)
     require(bounded(shell/'manifest.toml')==package.manifest_bytes and bounded(shell/'core.rbf',32<<20)==package.payload_bytes, 'frozen video shell differs from resolved package')
     if args.get('reuse_sealed'):
         expected_backend = json.loads(bounded(shell/'build-inputs.json'))['parameters']['gpu_backend']
@@ -339,26 +337,16 @@ else:
         require(functional(record)==args['functional_inputs_sha256'], 'frozen shell functional inputs differ from selected package')
         # The record's P&R recipe digest follows the nextpnr option schema
         # that authenticating the shell's tools registers in this process.
-        if not st:
+        if not adapter:
             shell_producer.authenticate_tools(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
-        expected = (shell_producer.create_build_record(root, fields['repository'], fields['revision'], current['tools'], execution=current['execution']) if st else
+        expected = (adapter.create_build_record(root, fields['repository'], fields['revision'], current['tools'], current['execution']) if adapter else
                     shell_producer.create_build_record(root, fields['repository'], fields['revision'], current['tools'], current['execution'], **options))
         require(functional(record)==functional(expected), 'frozen video shell differs from current recipe')
         summary = json.loads(bounded(shell/'build-summary.json'))
         require(fields['parameters']['gpu_backend']==expected_backend, 'frozen shell GPU backend differs from the authenticated router')
-        if st:
-            tools = shell_producer._authenticate_atari_st_tools(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
-            database = rom_map.read_database(rom_map.database_root(tools['mistral'].path), shell_producer.ROM_DATABASE_SHA256)
-            evidence = shell_producer.validate_build_evidence(shell, ram_database=database, gpu_backend=expected_backend)
-            mapping, map_evidence = rom_map.build_rom_map(database, package.payload_bytes,
-                routed=json.loads(bounded(shell/'routed.json')), lane_rows=shell_producer.FIRMWARE_LANE_ROWS, expected_async_read=0)
-            shell_producer.check_firmware_outside_sockets(mapping)
-            require((encode(mapping)+b'\n')==package.rom_map_bytes and summary['rom_map']==map_evidence, 'frozen firmware map differs from producer evidence')
-            require(bounded(shell/'socket.qsf') == shell_producer.socket_qsf((root/shell_producer.QSF).read_text()).encode(), 'frozen shell constraints differ from current recipe')
-            for key,value in evidence.items():
-                require(summary[key]==value if key!='route' else all(summary[key].get(k)==v for k,v in value.items()), 'frozen shell '+key+' evidence differs')
-            require(summary['rom']==package.fields['rom'], 'frozen shell firmware receipt differs')
-            manifest = shell_producer._manifest(record,summary,fields['repository'],fields['revision'],fields['tools'])
+        if adapter:
+            manifest = adapter.shell_manifest(root, shell, package, record, summary, cache_root=Path(args['toolchain_cache']),
+                                              gpu_router=args['gpu_router'], gpu_backend=expected_backend, read=bounded)
         else:
             coleco_expansion.validate_routed_shell(shell/'routed.json',version=2)
             layout.validate_boundary(json.loads(bounded(shell/'routed.json'))['modules']['top'],routed=True)
@@ -391,7 +379,7 @@ else:
         clocks=clock_producer.cart_clock_constraints(root)
         recipe={key:current[key] for key in ('inputs','source_roots','source_closure_policy','tools','execution')}
         recipe.update(shell={name:sha(bounded(shell/name)) for name in shell_members},variant=variant,slot_clock=layout.CLOCK,map=layout.MAP,cram_region=list(layout.CRAM),required_clocks_mhz=clock_producer.REQUIRED_CLOCKS_MHZ,clock_constraints_sha256=sha(clocks))
-        if st: recipe['placer_seed']=args['placer_seed']
+        if args['placer_seed'] is not None: recipe['placer_seed']=args['placer_seed']
         if args.get('reuse_sealed'):
             recorded = json.loads(bounded(directory/'build-summary.json'))['recipe']
             require(video_design_inputs(recorded)==video_design_inputs(recipe), 'video part differs from current design recipe')
@@ -402,7 +390,7 @@ else:
         # Authenticate original source provenance without rewriting its revision.
         shell_fields=json.loads(bounded(shell/'build-inputs.json'))
         history=dict(shell_fields,revision=manifest['revision'],source_roots=roots,source_inputs=recipe['inputs'])
-        history['recipe']='scripts/build_atari_st_video_part.py' if st else 'scripts/build_video_part.py'; history['recipe_sha256']=recipe['inputs'][history['recipe']]
+        history['recipe']=args['part_producer']; history['recipe_sha256']=recipe['inputs'][history['recipe']]
         history['parameters']=dict(history['parameters'], selection_only=True)
         if 'identities' in history: history=with_identities(history)
         verify_record_source_at_revision(root,encode(history)+b'\n')
@@ -413,7 +401,7 @@ else:
         backend=factory._require_gpu_backend(log, expected_backend)
         timing=json.loads(bounded(directory/'timing.json')); measured=clock_producer.validate_cart_timing(timing)
         resources=validate_timing_resources(timing.get('utilization'),factory.ORDINARY_RESOURCES|set(factory.REQUIRED_RESOURCES)|factory.FORBIDDEN_RESOURCES|factory.REQUIRED_ZERO_RESOURCES|(session_display_resources if native else set()))
-        if not st: measured={name:factory._frequency_row(timing['fmax'],freq,name,name) for name,freq in clock_producer.REQUIRED_CLOCKS_MHZ.items()}
+        if not adapter: measured={name:factory._frequency_row(timing['fmax'],freq,name,name) for name,freq in clock_producer.REQUIRED_CLOCKS_MHZ.items()}
         prepared=bounded(directory/'cart.json',32<<20)
         if native:
             synthesized=bounded(directory/'cart-synth.json',32<<20)
@@ -425,7 +413,7 @@ else:
         counts=_cell_counts(json.loads(prepared))
         require(not any(counts.get(name,0) for name in part_forbidden|set(factory.REQUIRED_RESOURCES)|session_display_resources), 'video part owns a forbidden resource')
         require(not native or sum(counts.get(name,0) for name in ('MISTRAL_M10K','MISTRAL_M10K_TDP'))==48, 'native part must own exactly 48 M10K frame-buffer blocks')
-        require(not st or not any(counts.get(name,0) for name in ('MISTRAL_M10K','MISTRAL_M10K_TDP')), 'ST raster part must not allocate RAM')
+        if adapter: adapter.verify_part(counts)
         pins=producer.validate_clocks(json.loads(bounded(directory/'cart-routed.json')),layout=layout)
         require(not (native or variant=='scanlines') or pins>0, 'video state did not survive synthesis')
         require(summary['checked_clock_pins']==pins and summary['resources']==resources and summary['synthesis_cells']==counts and summary['timing']==json.loads(json.dumps(measured)) and summary['route']=={'complete':True,'gpu_backend':backend}, 'video timing, resource or clock evidence differs')
@@ -444,9 +432,18 @@ print(json.dumps(result,sort_keys=True,separators=(',',':')))
 '''
 
 
+def _family_part(recipe):
+    """The family's ``video_part`` table; the built-in Coleco lane has none."""
+    if recipe.video_part is None and recipe.core_id != "fes.coleco":
+        raise ValueError(f"{recipe.core_id} declares no factory video part producer")
+    return recipe.video_part or {}
+
+
 def _inspect(source, mode, arguments, recipe, env):
-    if recipe.core_id == "fes.atari-st":
-        arguments = dict(arguments, placer_seed=ST_VIDEO_PART_SEED)
+    part = _family_part(recipe)
+    arguments = dict(arguments, core_id=recipe.core_id, placer_seed=part.get("placer_seed"),
+                     adapter=part.get("adapter"), shell_members=part.get("shell_members", []),
+                     part_producer=part.get("producer", PART_PRODUCER))
     payload = dict(arguments, gpu_router=recipes.selected_gpu_router(
         recipe, path=(os.environ if env is None else env).get("PATH")))
     result = subprocess.run([sys.executable, "-I", "-B", "-c", _INSPECT,
@@ -461,12 +458,12 @@ def _inspect(source, mode, arguments, recipe, env):
 
 
 def _build_part(source, shell, package, profile, recipe, env):
-    seed_arguments = (["--seed", str(ST_VIDEO_PART_SEED)]
-                      if recipe.core_id == "fes.atari-st" else [])
+    part = _family_part(recipe)
+    seed_arguments = ["--seed", str(part["placer_seed"])] if "placer_seed" in part else []
     child_env = recipes.producer_environment(env, recipe=recipe)
     selected_router = recipes.selected_gpu_router(recipe, path=child_env.get("PATH"))
     try:
-        result = subprocess.run([sys.executable, ("scripts/build_atari_st_video_part.py" if recipe.core_id == "fes.atari-st" else "scripts/build_video_part.py"), "--root", str(source),
+        result = subprocess.run([sys.executable, part.get("producer", PART_PRODUCER), "--root", str(source),
                                  "--shell", str(shell), "--package", str(package),
                                  "--variant", profile, "--cache-root", str(recipe.cache_root), "--gpu", "0", *seed_arguments,
                                  *(["--gpu-router", selected_router] if selected_router == recipes.CUDA_ROUTER else [])],
@@ -476,7 +473,7 @@ def _build_part(source, shell, package, profile, recipe, env):
         raise OptionalBuildFailure(f"video part producer failed with status {error.returncode}") from error
     path = Path(result.stdout.strip().splitlines()[-1])
     _plain(path)
-    if not path.is_relative_to(source / ("build/atari-st-video-parts" if recipe.core_id == "fes.atari-st" else "build/video-parts") / profile):
+    if not path.is_relative_to(source / part.get("output", "build/video-parts") / profile):
         raise ValueError("video producer returned an unexpected archive path")
     return path
 
@@ -489,8 +486,8 @@ def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
     fresh staging destination, then includes the returned tree in its generation.
     """
     recipe = recipes.recipe_for("fes.coleco") if recipe is None else recipe
-    if recipe.core_id not in ("fes.coleco", "fes.atari-st"):
-        raise ValueError("factory video parts support only fes.coleco and fes.atari-st")
+    part = _family_part(recipe)
+    outputs = {part["map"]: part["shell_output"]} if part else VIDEO_OUTPUTS
     source = _plain(source, directory=True)
     package = _plain(resolved_package["directory"], directory=True)
     package_id = resolved_package["inputs"]["selection"]["package_id"]
@@ -504,9 +501,9 @@ def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
     canonical_arguments = {"toolchain_cache": str(recipe.cache_root), "package": str(package),
                            "producer_options": dict(recipe.producer_options), "selection_only": True}
     current = _inspect(source, "canonical", canonical_arguments, recipe, env)
-    if current["map"] not in VIDEO_OUTPUTS:
+    if current["map"] not in outputs:
         raise ValueError("unsupported factory video profile")
-    shell_members = ST_SHELL_MEMBERS if current["map"] == ST_MAP else SHELL_MEMBERS
+    shell_members = (*SHELL_MEMBERS, *part.get("shell_members", []))
     part_members = (*PART_MEMBERS, "cart-synth.json") if current["map"] == NATIVE_MAP else PART_MEMBERS
     key_inputs = artifact_cache.identity.video_design_inputs(current)
     cache_key = _sha(b"fes-factory-video-parts-design-v1\0" + canonical(
@@ -536,7 +533,7 @@ def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
         else:
             if reuse_sealed:
                 raise MissingVideoShell('cached parts have no retained exact shell')
-            producer_output = source / VIDEO_OUTPUTS[current["map"]]
+            producer_output = source / outputs[current["map"]]
             if not producer_output.is_dir() or any(not (producer_output / name).is_file() for name in shell_members):
                 raise MissingVideoShell("resolved video package has no frozen companion; force-resolve its shell and retry")
             try:

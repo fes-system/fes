@@ -1,8 +1,10 @@
 import dataclasses
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +36,6 @@ class RegistryTests(unittest.TestCase):
     def test_registered_recipes_are_de25_quartus_pro_producers(self):
         recipes = sp.registered()
         self.assertIn('fes.menu', recipes)
-        self.assertIn('fes.atari-st', recipes)
         self.assertIn('fes.pc386', recipes)
         for recipe in recipes.values():
             self.assertTrue(recipe.producer_script.startswith('boards/de25nano/producers/'))
@@ -101,10 +102,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_auto_selects_only_moved_models(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
-                         'fes.atari-st': {'520st': ids()}})
+                         'fes.pcxt-dos': {'xt': ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
@@ -115,11 +116,11 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(jobs[0]['model'])
 
     def test_a_recipe_the_base_cannot_describe_is_built(self):
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.atari-st': {'520st': ids()}})
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.pcxt-dos': {'xt': ids()}})
         base = probed(**{'fes.menu': {None: ids()}})
-        base['fes.atari-st'] = {'models': None, 'identities': {}, 'error': 'LookupError: missing'}
+        base['fes.pcxt-dos'] = {'models': None, 'identities': {}, 'error': 'LookupError: missing'}
         recipes = {k: self.recipes[k] for k in head}
-        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.atari-st-520st'])
+        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.pcxt-dos-xt'])
 
     def test_no_moved_input_falls_back_to_menu(self):
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
@@ -388,10 +389,10 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
-        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/atari-st/build.py']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-atari-st']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
@@ -458,13 +459,216 @@ if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
 '''
             self.assertEqual(subprocess.check_output(['bash', '-c', missing], text=True).strip(), 'PROCEED')
 
+    @staticmethod
+    def _bash4():
+        for candidate in (shutil.which('bash'), '/opt/homebrew/bin/bash', '/usr/local/bin/bash'):
+            if not candidate or not Path(candidate).is_file():
+                continue
+            if subprocess.run([candidate, '-c', 'declare -A x=([a]=1)'], capture_output=True).returncode == 0:
+                return candidate
+        return None
+
+    def _run_remote_host_loop(self, *, exclude_hosts=None, host_probe_script='echo "OK mem_kib=16777216"',
+                              powerboat_probe_script='echo "OK mem_kib=33554432"',
+                              acquire_body='printf "DONE /tmp/a.fcore %064x fes.menu\\n" 1 > "$res"; return 0',
+                              wait_cap=0, pre_loop=''):
+        bash4 = self._bash4()
+        if not bash4:
+            self.skipTest('bash 4+ required for associative arrays in de25-seal-remote.sh')
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        probe_start = remote.index('declare -A PROBE_RESULT PROBE_MEM PROBE_OK')
+        probe_end = remote.index('\nrun_host(){', probe_start)
+        probe_section = remote[probe_start:probe_end]
+        lic_start = remote.index('has_license_119013(){')
+        lic_end = remote.index('\nDEADLINE=', lic_start)
+        license_fn = remote[lic_start:lic_end]
+        loop_start = remote.index('DEADLINE=')
+        loop_end = remote.index('\n# Copy and verify every package', loop_start)
+        loop_section = remote[loop_start:loop_end]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            b_dir = root / 'builds/1-aaaaaaaa'
+            rb_dir = root / 'remote/hilq/builds/1-aaaaaaaa'
+            (b_dir / 'logs/remote').mkdir(parents=True)
+            rb_dir.mkdir(parents=True)
+            (b_dir / 'job-record.json').write_text('{"probes": [], "producers": []}\n')
+            trace = root / 'trace.log'
+            trace.write_text('')
+
+            script = f'''
+set -u
+HOST=fes-build-3090
+PR=1
+H={'a' * 40}
+SELECTION=de25:pr
+K=core
+Q={shlex.quote(str(root))}
+B={shlex.quote(str(b_dir))}
+RW={shlex.quote(str(root / 'remote'))}
+RB={shlex.quote(str(rb_dir))}
+QUARTUS_PRO=/opt/quartus
+WAIT_CAP={wait_cap}
+WAIT_SLEEP=0
+TRACE={shlex.quote(str(trace))}
+export TRACE
+PROBE={shlex.quote('printf "probe:powerboat\\n" >> "$TRACE"; ' + powerboat_probe_script)}
+stamp(){{ echo 2026-12-27T00:00:00+00:00; }}
+record_event(){{ printf 'event:%s=%s\\n' "$1" "$2" >> "$TRACE"; }}
+fail(){{ printf 'FAIL %s\\n' "$1" > "$B/seal.result"; exit 1; }}
+ssh_stub(){{
+  local h=$1 cmd=$2
+  if [[ "$cmd" == *bash\\ -c* ]]; then
+    printf 'probe:%s\\n' "$h" >> "$TRACE"
+    {host_probe_script}
+    return $?
+  fi
+  if [[ "$cmd" == cat\\ *seal.result* ]]; then
+    cat "$RB/seal.result" 2>/dev/null
+    return 0
+  fi
+  return 0
+}}
+SSH=(ssh_stub)
+{probe_section}
+copy_runner(){{ printf 'copy:%s\\n' "$1" >> "$TRACE"; }}
+run_host(){{ printf 'preflight:%s:%s\\n' "$1" "$2" >> "$TRACE"; return 0; }}
+acquire_and_fit(){{
+  local h=$1 res="$B/seal.result"
+  [[ "$h" == "$HOST" ]] && res="$RB/seal.result"
+  printf 'lease:%s\\n' "$h" >> "$TRACE"
+  {acquire_body}
+}}
+{license_fn}
+rsync(){{ :; }}
+sleep(){{ printf 'sleep:%s\\n' "$1" >> "$TRACE"; }}
+{pre_loop}
+{loop_section}
+echo "LOOP_EXITED:$h" >> "$TRACE"
+'''
+            env = dict(os.environ)
+            if exclude_hosts is None:
+                env.pop('DE25_EXCLUDE_HOSTS', None)
+            else:
+                env['DE25_EXCLUDE_HOSTS'] = exclude_hosts
+            proc = subprocess.run([bash4, '-c', script], env=env, capture_output=True, text=True)
+            seal_result = (b_dir / 'seal.result').read_text() if (b_dir / 'seal.result').exists() else ''
+            seal_log = (b_dir / 'logs/seal.log').read_text() if (b_dir / 'logs/seal.log').exists() else ''
+            return proc, trace.read_text().splitlines(), seal_result, seal_log
+
+    def test_de25_exclude_hosts_keeps_powerboat_out_of_probe_selection_and_retry(self):
+        # Healthy remote host: powerboat is never probed, selected, preflighted, or leased.
+        proc, trace, _, _ = self._run_remote_host_loop(exclude_hosts='powerboat')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('probe:fes-build-3090', trace)
+        self.assertIn('preflight:fes-build-3090:preflight', trace)
+        self.assertIn('lease:fes-build-3090', trace)
+        self.assertIn('LOOP_EXITED:fes-build-3090', trace)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
+        # Remote license 119013 rejection: must fail closed and never retry onto powerboat.
+        err = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device'
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            exclude_hosts='powerboat',
+            acquire_body=f'printf "FAIL %s\\n" {shlex.quote(err)} > "$res"; return 1',
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('DE25 Quartus Pro license rejected on fes-build-3090 (119013); no eligible untried host', seal_result)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
+        # Remote probe failure at deadline: fails with a clear message showing powerboat excluded.
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            exclude_hosts='powerboat',
+            host_probe_script='echo "ssh-unreachable"; return 255',
+            wait_cap=0,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('no eligible DE25 host: 3090=ssh-unreachable; Powerboat=excluded (DE25_EXCLUDE_HOSTS=powerboat)', seal_result)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
+        # Remote probe fails once then recovers within WAIT_CAP: waits and uses 3090, never powerboat.
+        flaky_probe = (
+            'n=$(grep -c "^probe:fes-build-3090$" "$TRACE"); '
+            'if [ "$n" -eq 1 ]; then echo "ssh-unreachable"; return 255; fi; '
+            'echo "OK mem_kib=16777216"'
+        )
+        proc, trace, _, seal_log = self._run_remote_host_loop(
+            exclude_hosts='powerboat',
+            host_probe_script=flaky_probe,
+            wait_cap=5,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('waiting for eligible DE25 host: 3090=ssh-unreachable; Powerboat=excluded (DE25_EXCLUDE_HOSTS=powerboat)', seal_log)
+        self.assertIn('lease:fes-build-3090', trace)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
+        # Remote lease busy (rc=75) at deadline: never falls back to powerboat.
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            exclude_hosts='powerboat',
+            acquire_body='return 75',
+            wait_cap=0,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('no free seal slot before deadline: 3090=OK mem_kib=16777216; Powerboat=excluded (DE25_EXCLUDE_HOSTS=powerboat)', seal_result)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
+    def test_de25_exclude_hosts_unset_or_empty_preserves_powerboat_selection_and_retry(self):
+        # Unset/empty: powerboat with higher memory is selected first as before.
+        for exclude_val in (None, ''):
+            with self.subTest(exclude_val=exclude_val):
+                proc, trace, _, _ = self._run_remote_host_loop(exclude_hosts=exclude_val)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn('probe:powerboat', trace)
+                self.assertIn('lease:powerboat', trace)
+                self.assertIn('LOOP_EXITED:powerboat', trace)
+
+        # Unset: 3090 selected (higher mem), hits 119013, and still retries onto powerboat.
+        err = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device'
+        acquire_retry = f'''
+if [[ "$h" == "$HOST" ]]; then
+  printf "FAIL %s\\n" {shlex.quote(err)} > "$res"
+  return 1
+fi
+printf "DONE /tmp/a.fcore %064x fes.menu\\n" 1 > "$res"
+return 0
+'''
+        proc, trace, _, _ = self._run_remote_host_loop(
+            exclude_hosts=None,
+            host_probe_script='echo "OK mem_kib=67108864"',
+            powerboat_probe_script='echo "OK mem_kib=33554432"',
+            acquire_body=acquire_retry,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('lease:fes-build-3090', trace)
+        self.assertIn('lease:powerboat', trace)
+        self.assertIn('LOOP_EXITED:powerboat', trace)
+
+    def test_de25_exclude_hosts_guards_even_if_probe_ok_populated(self):
+        # Defense-in-depth: comma-separated list with Powerboat excluded still blocks
+        # eligibility and license retry even if PROBE_OK[powerboat]=1 were present.
+        err = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device'
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            exclude_hosts='other, powerboat',
+            acquire_body=f'printf "FAIL %s\\n" {shlex.quote(err)} > "$res"; return 1',
+            pre_loop='probe_host(){ local h=$1; PROBE_OK[$h]=1; PROBE_MEM[$h]=99999999; PROBE_RESULT[$h]="forced"; }',
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('DE25 Quartus Pro license rejected on fes-build-3090 (119013); no eligible untried host', seal_result)
+        for step in trace:
+            self.assertNotIn('powerboat', step)
+
 
 def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
         'fes.zx81': {None: ids()},
         'fes.c64': {'c64': ids()},
-        'fes.atari-st': {'520st': ids()},
+        'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
     })
@@ -535,33 +739,33 @@ class PrScopeTests(unittest.TestCase):
 
     def test_cap_truncates_and_records_the_drop(self):
         paths = [
-            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/pcxt/build.py',
             'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
             'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
-                         [('fes.atari-st', '520st'), ('fes.c64', 'c64')])
+                         [('fes.c64', 'c64'), ('fes.pc386', '486sx')])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
-        self.assertEqual(scope['dropped'], ['fes.pc386@486sx'])
+        self.assertEqual(scope['dropped'], ['fes.pcxt-dos@xt'])
         self.assertIn(sp.CAP_BANNER, scope['note'])
         self.assertIn('nightly', scope['note'])
         jobs, scope = self.jobs(paths, cap=4)
-        self.assertEqual([j['core_id'] for j in jobs], ['fes.atari-st', 'fes.c64', 'fes.pc386'])
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.c64', 'fes.pc386', 'fes.pcxt-dos'])
         self.assertFalse(scope['capped'])
         with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
             scoped = sp.pr_selection(paths, self.recipes,
                                      {core: self.head[core]['models'] for core in self.head})
         self.assertEqual(scoped['cap'], 1)
-        self.assertEqual(scoped['jobs'], ['fes.atari-st@520st'])
+        self.assertEqual(scoped['jobs'], ['fes.c64@c64'])
         self.assertTrue(scoped['capped'])
 
     def test_nightly_full_plan_is_unchanged(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
-                         'fes.atari-st': {'520st': ids()}})
+                         'fes.pcxt-dos': {'xt': ids()}})
         recipes = {core: self.recipes[core] for core in head if core != 'fes.example'}
         recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
         jobs = sp.plan(recipes, head, None, base)
@@ -579,7 +783,7 @@ class PrScopeTests(unittest.TestCase):
 
     def test_scope_record_is_not_a_package_line(self):
         _, scope = self.jobs([
-            'sources/misteross/boards/de25nano/atari-st/build.py',
+            'sources/misteross/boards/de25nano/pcxt/build.py',
             'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
             'sources/misteross/cores/fes-pc386/rtl/cpu.v'])
         with tempfile.TemporaryDirectory() as directory:

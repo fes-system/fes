@@ -185,22 +185,25 @@ static void alu(Rig &r) {
                (value >> 31)*8 + (value == 0)*4 + carry*2 + overflow);
     }
 
-    for (unsigned kind = 0; kind < 4; ++kind) {
-        for (unsigned n : {0,1,7,31,32,33,63,64,127,255}) {
-            u32 value = 0x9802f1e7, c = 1;
-            r.set(0,value);
-            r.set(1,n | 0xab00);
-            r.step(0xe1500000); // CMP r0,r0, C=1
-            r.step(0xe1b02110 | (kind << 5)); // MOVS r2,r0,shift r1
-            for (unsigned j = 0; j < n; ++j) {
-                c = kind == 0 ? value >> 31 : value & 1;
-                if (kind == 0) value <<= 1;
-                else if (kind == 1) value >>= 1;
-                else if (kind == 2) value = u32(int32_t(value) >> 1);
-                else value = (value >> 1) | (c << 31);
+    // Check both carry inputs and signs against repeated one-bit shifts.
+    for (u32 operand : {0x67fd0e18u,0x9802f1e7u}) {
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            for (unsigned n = 0; n < 256; ++n) {
+                u32 value = operand, c = operand >> 31;
+                r.set(0,value);
+                r.set(1,n | 0xab00);
+                r.step(c ? 0xe1500000 : 0xe15c0000); // CMP r0,r0 or CMP r12,r0
+                r.step(0xe1b02110 | (kind << 5)); // MOVS r2,r0,shift r1
+                for (unsigned j = 0; j < n; ++j) {
+                    c = kind == 0 ? value >> 31 : value & 1;
+                    if (kind == 0) value <<= 1;
+                    else if (kind == 1) value >>= 1;
+                    else if (kind == 2) value = u32(int32_t(value) >> 1);
+                    else value = (value >> 1) | (c << 31);
+                }
+                expect("barrel",r.get(2),value);
+                expect("shift carry",(r.status() >> 29) & 1,c);
             }
-            expect("barrel",r.get(2),value);
-            expect("shift carry",(r.status() >> 29) & 1,c);
         }
     }
     r.step(0xe1500000);
@@ -213,6 +216,34 @@ static void alu(Rig &r) {
     r.step(0xe3b02102); // MOVS r2,#0x80000000
     expect("rotated immediate",r.get(2),0x80000000);
     expect("immediate carry",r.status() >> 28,10);
+}
+
+static void shift_counts(Rig &r) {
+    constexpr u32 value = 0x9802f1e7, addend = 0xc8001023;
+    r.reset();
+    r.set(13,17);
+    r.reset(); // SVC SP still holds 17 in RAM, but its valid bit is clear.
+    r.set(0,value);
+    r.set(3,addend);
+    r.step(0xe1b02d70); // MOVS r2,r0,ROR sp
+    expect("unwritten count preserves carry",r.status() >> 28,8);
+    for (unsigned n = 0; n < 256; ++n) {
+        if (n) r.set(13,0xab00 | n);
+        r.issue(0xe0832d70,false); // ADD r2,r3,r0,ROR sp
+        r.tick(false,true,~0u);
+        r.tick(true,false,0);
+        expect("register rotate cadence",r.cpu.fetch,1);
+        unsigned shift = n & 31;
+        u32 rotated = (value >> shift) | (value << ((32-shift)&31));
+        expect("register rotate and add",r.get(2),addend + rotated);
+    }
+    // A pending write must take precedence even for a fresh slot.
+    r.set(1,7);
+    r.set(2,3);
+    r.step(0xe08e8291); // UMULL r8,lr,r1,r2
+    r.issue(0xe0802830,false); // ADD r2,r0,r0,LSR r8
+    r.tick(true,false,0);
+    expect("forwarded shift count",r.get(2),value + (value >> 21));
 }
 
 static void memory(Rig &r) {
@@ -520,6 +551,30 @@ static void thumb(Rig &r) {
     expect("Thumb literal",r.mem[0],0x55aa);
 }
 
+static void load_pc(Rig &r) {
+    for (bool legacy : {false,true}) {
+        if (!v5 && !legacy) continue;
+        r.reset();
+        if (v5) {
+            r.set(0,legacy ? 0x8000 : 0);
+            r.step(0xee010f10); // MCR p15,0,r0,c1,c0,0
+            r.step(0xee111f10);
+            expect("control fixed ones",r.get(1),legacy ? 0x8078 : 0x78);
+        }
+        r.set(2,0x301);
+        r.set(13,0x200);
+        r.mem[128] = 0x301;
+        r.mem[129] = 0x400;
+        r.step(0xe49df004); // LDR pc,[sp],#4
+        expect("LDR pc target",r.cpu.pc,0x300);
+        expect("LDR pc T",r.cpu.thumb,!legacy);
+        if (legacy) r.step(0xe12fff12); // BX r2 still selects Thumb
+        r.step(0xbd00); // POP {pc}
+        expect("POP pc target",r.cpu.pc,0x400);
+        expect("POP pc T",r.cpu.thumb,legacy);
+    }
+}
+
 static void exceptions(Rig &r) {
     r.reset();
     r.step(0xe321f01f); // MSR CPSR_c,#SYS, enable IRQ and FIQ
@@ -621,6 +676,23 @@ static void control(Rig &r) {
     expect("ITCM readback",read9(1,1),0x20);
     expect("data segment retained",read9(0,0),1);
     expect("instruction load retained",read9(0,1),0x80000003);
+    r.set(0,0xffffff7f);
+    r.step(0xe128f000); // MSR CPSR_f,r0 sets NZCV and Q
+    r.step(0xee010f10); // probe c1, keep little-endian
+    r.step(0xee11ff10); // MRC p15,0,APSR_nzcv,c1,c0,0
+    expect("control fixed zeros in NZCV",r.status(),0x080000d3);
+    r.step(0xee111f10);
+    expect("control writable fields",r.get(1),0x000ff07d);
+    // Probe each input independently, including the endian control
+    // latch. Only inspect the CP15 output before resetting the core.
+    for (unsigned bit=0; bit<32; ++bit) {
+        r.set(0,1u << bit);
+        r.step(0xee010f10);
+        bool writable = bit == 0 || bit == 2 || bit == 7 || (bit >= 12 && bit <= 19);
+        expect("control single bit",r.cpu.cp15_control,0x78 | (writable ? 1u << bit : 0));
+        r.reset();
+        expect("control reset",r.cpu.cp15_control,0x78);
+    }
     r.set(0,0x52078);
     r.step(0xee010f10); // enable TCM and high vectors
     expect("control",r.cpu.cp15_control,0x52078);
@@ -646,16 +718,46 @@ static void control(Rig &r) {
     expect("reset instruction lockdown",read9(0,1),0);
 }
 
+// The architectural PC belongs to this fetch, even across a carry,
+// a paused EXEC, a redirect or a reset that discards the instruction.
+static void pc_operands(Rig &r) {
+    for (u32 entry : {0x100u,0xfff8u,0x7ffffffcu,0xfffffff8u,0xfffffffcu}) {
+        r.reset(entry);
+        r.issue(0xe1a0200f); // MOV r2,pc
+        r.tick(false,true,~0u);
+        r.tick(true,false,0);
+        expect("R15",r.get(2),entry+8);
+        r.set(1,3);
+        u32 pc = r.cpu.pc;
+        r.step(0xe08f211f); // ADD r2,pc,pc,LSL r1
+        expect("shifted R15",r.get(2),(pc+12)+((pc+12)<<3));
+        pc = r.cpu.pc;
+        r.step(0xe58cf000); // STR pc,[r12]
+        expect("store R15",r.mem[0],pc+12);
+        pc = r.cpu.pc;
+        r.step(0xe88c8004); // STMIA r12,{r2,pc}
+        expect("multiple R15",r.mem[1],pc+12);
+        r.issue(0xe1a0200f);
+        r.reset(entry|3);
+        r.step(0x4678); // MOV r0,pc
+        r.step(0x6008); // STR r0,[r1]
+        expect("Thumb high-half R15",r.mem[0],entry+6);
+    }
+}
+
 int main() {
     Rig rig;
     alu(rig);
+    shift_counts(rig);
     memory(rig);
     multiply(rig);
     multiply_control(rig);
     thumb(rig);
     exceptions(rig);
     control(rig);
+    load_pc(rig);
     paired_writes(rig);
+    pc_operands(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }

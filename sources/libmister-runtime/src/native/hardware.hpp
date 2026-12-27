@@ -174,6 +174,7 @@ public:
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
  Error CpuHdmiPictureShape(std::uint16_t*,std::uint16_t*,std::uint8_t*) override;
+ std::string PausedButton() const override;
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;

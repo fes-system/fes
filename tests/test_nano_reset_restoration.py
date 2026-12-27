@@ -11,7 +11,6 @@ from reset_restoration import ResetRestorationAttempt
 from upload import destination
 
 
-@patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'})
 class ResetRestorationTests(unittest.TestCase):
     setUpClass = classmethod(recovery_fixtures.ResetRecoveryTests.setUpClass.__func__)
     tearDownClass = classmethod(recovery_fixtures.ResetRecoveryTests.tearDownClass.__func__)
