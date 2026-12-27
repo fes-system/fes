@@ -385,6 +385,10 @@ per-title save directories under the supplied data root. CPU HDMI stacks the
 two screens. `set_nds_touch` addresses the lower screen in physical
 HDMI coordinates and checks the active generation.
 
+Direct entry stages a plain card ID for 8 to 512 MiB ROMs, including
+trimmed images. Matching card reads require a DS package that samples the
+staged ID. Host tests cover the boot records and loader readback.
+
 The native loader and simulator take touchscreen calibration from the
 selected user settings at launch. Supplied firmware stores screen points
 starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-emu.github.io/gbatek/#touchscreen-position).

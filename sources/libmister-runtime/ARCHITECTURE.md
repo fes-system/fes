@@ -456,6 +456,13 @@ card in 16 KiB chunks and checks each region, including BIOS slots, before
 returning. It never issues RUN or STOP. A failed transfer leaves execution held.
 The caller owns the grant, the deadline and any save transaction.
 
+The four boot ID words use the [DS header capacity](https://mgba-emu.github.io/gbatek/#ds-cartridge-header)
+at offset `0x14`. A trimmed card can report its full capacity. If the
+declaration is outside 8 to 512 MiB or the file is larger, the host uses
+the smallest power of two in that range that fits the file. Only the
+[chip size byte](https://mgba-emu.github.io/gbatek/#ds-cartridge-protocol)
+changes. The loader still transfers the original bytes and exact length.
+
 The host snapshots the two calibration points when it loads the user
 profile. For supplied firmware, screen coordinates start at (1,1). The
 host converts them to zero-based LCD coordinates before interpolation.

@@ -77,11 +77,17 @@ struct BootImage {
         std::copy_n(boot9, sizeof(boot9), ram.begin()+0x3ff900);
         std::copy_n(boot7, sizeof(boot7), ram.begin()+0x3ffa00);
         store(ram, 0x3ffc40, 1, 3);
-        // Gamecard IDs match the plain card model. The two CRC fields
-        // are copied from the supplied header, without modifying ROM.
+        // GBATEK, DS Cartridge Header and Get ROM Chip ID. Preserve a
+        // trimmed card's declared capacity. For a missing or undersized
+        // declaration choose the smallest ordinary 8..512 MiB card that fits.
+        const unsigned exponent = rom[0x14];
+        unsigned mib = exponent >= 6 && exponent <= 12 ? 1u << (exponent-3) : 8;
+        while ((mib << 20) < size) mib *= 2;
+        const unsigned code = mib <= 128 ? mib-1 : 0x100-mib/256;
+        const uint32_t chip_id = (code << 8) | 0xc2;
         for (size_t base : {0x3ff800, 0x3ffc00}) {
-            store(ram, base, 0x1fc2);
-            store(ram, base+4, 0x1fc2);
+            store(ram, base, chip_id);
+            store(ram, base+4, chip_id);
             store(ram, base+8, (word(rom, 0x6c) << 16) | (word(rom, 0x15c) >> 16));
         }
         store(ram, 0x3ff860, word(rom, 0x38));

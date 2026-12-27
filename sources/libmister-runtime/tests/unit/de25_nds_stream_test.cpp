@@ -44,6 +44,30 @@ void TestAdmission() {
     Reject([&] { Image alias(card, 512); });
 }
 
+void TestCardCapacity() {
+    // The guest occupies just the header and two words. Exercise large
+    // file extents without allocating or reading unused ROM padding.
+    auto check = [](uint8_t exponent, size_t size, uint32_t expected) {
+        Card card;
+        card.bytes[0x14] = exponent;
+        nds::BootImage image(size, [&](size_t at, uint8_t* out, size_t n) {
+            assert(card.ReadExact(at, out, n).ok());
+        });
+        for (auto at : {0x3ff800, 0x3ff804, 0x3ffc00, 0x3ffc04})
+            assert(Get(image.ram, at) == expected);
+        assert(image.ram[0x3ffe14] == exponent);
+    };
+    constexpr uint32_t ids[] = {0x07c2, 0x0fc2, 0x1fc2, 0x3fc2, 0x7fc2, 0xffc2, 0xfec2};
+    for (unsigned i = 0; i < 7; ++i) {
+        const size_t size = (8u << 20) << i;
+        check(6+i, 1025, ids[i]); // trimmed card
+        check(0, size, ids[i]);  // capacity omitted
+        if (i) check(6, (size >> 1)+1, ids[i]); // file outgrew its header
+    }
+    check(0, 1025, ids[0]);
+    check(255, 0x800001, ids[1]);
+}
+
 void TestTouchCalibration() {
     Card card;
     nds::BootImage image(card.file_size(), [&](size_t offset, uint8_t* out, size_t count) {
@@ -82,6 +106,7 @@ void TestTouchCalibration() {
 void TestStream(unsigned tail) {
     Card card;
     card.bytes.resize(16384 + tail, 0xa5);
+    card.bytes[0x14] = 12; // trimmed 512 MiB image
     TestClock clock;
     LoaderPort io(clock);
     io.card.resize(16388, 0x71);
@@ -107,6 +132,8 @@ void TestStream(unsigned tail) {
     assert(io.reg[4] == 1 && io.progress() == card.bytes.size());
     assert(std::equal(card.bytes.begin(), card.bytes.end(), io.card.begin()));
     assert(io.card.at(card.bytes.size()) == 0x71);
+    for (auto at : {0x3ff800, 0x3ff804, 0x3ffc00, 0x3ffc04})
+        assert(Get(io.ram, at) == 0xfec2);
     assert(std::equal(save.begin(), save.end(), io.ram.begin()+0x800000));
     assert(Get(io.ram, 0) == 0xeafffffe && Get(io.ram, 0x400000) == 0xeafffffe);
     assert(io.ram.at(0x430000) == 0x17 && io.ram.at(0x434fff) == 0x19);
@@ -124,6 +151,7 @@ void TestStream(unsigned tail) {
 
 int main() {
     TestAdmission();
+    TestCardCapacity();
     TestTouchCalibration();
     for (unsigned tail = 0; tail < 4; ++tail) TestStream(tail);
     std::puts("PASS DS direct entry, version check, staged transfer, readback and card tails");
