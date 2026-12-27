@@ -256,6 +256,9 @@ func (d *MenuDisplay) runProbe(frame queuedMenuFrame) {
 		// into a successful launch.
 		d.clearProbeQueuedLocked(frame.epoch)
 		d.lastProbe = d.clock()
+		// The next changed frame may go out under the cached status, which
+		// must not bring back a pause or picture this probe saw change.
+		d.statusCache.Picture, d.statusCache.Paused = status.Picture, status.Paused
 		d.lastErr = nil
 		if frame.seq != 0 && frame.seq == d.presentedSeq {
 			d.noteSettledLocked(true, nil)
