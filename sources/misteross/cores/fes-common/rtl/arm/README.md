@@ -40,11 +40,14 @@ registers read as zero even when the memory retains data from a previous run.
 
 A long multiply writes its high half in EXEC. The low half commits on the
 next enabled FETCH edge. A block transfer with writeback similarly commits
-the base on FETCH after the last beat. FETCH never reads the register file.
+the base on FETCH after the last beat. An accepted instruction latches
+its expanded opcode, Rm and Rs on FETCH. A simultaneous pending write
+for either operand supplies its new value by banked register index.
+Rn and Rd read the register file in EXEC.
 On a fetch wait the pending result commits once. If an interrupt discards
 that fetch, the result still commits and the exception link register takes
 the next FETCH edge. Pausing preserves the pending result and reset cancels
-it. This scheduling adds no bus cycles or forwarding requirement.
+it. This scheduling adds no bus cycles.
 
 ## Profiles and limits
 

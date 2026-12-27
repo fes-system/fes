@@ -67,8 +67,14 @@ module fes_arm #(
         read_slot = written[index] ? regs[index] : 0;
     endfunction
 
-    function automatic [31:0] regval(input [3:0] r);
-        regval = r == 15 ? arch_pc : read_slot(slot(mode, r));
+    // Rm and Rs are sampled on the same FETCH edge that can commit
+    // a deferred write. Forward it by physical index, including banked LR.
+    function automatic [31:0] fetch_operand(input [3:0] r);
+        logic [4:0] index;
+        index = slot(mode, r);
+        if (r == 15) fetch_operand = arch_pc;
+        else if (pending.valid && pending.index == index) fetch_operand = pending.value;
+        else fetch_operand = read_slot(index);
     endfunction
 
     function automatic passes(input [3:0] cond, input [3:0] flags);
@@ -185,12 +191,17 @@ module fes_arm #(
         endcase
     endfunction
 
-    assign op = thumb ? expand(raw[15:0]) : raw;
-    wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0], rs = op[11:8];
+    // Use FETCH for Thumb expansion and the multiplier/shifter reads.
+    // Rn and Rd stay on their original EXEC read ports.
+    wire [15:0] fetch_half = pc[1] ? rdata[31:16] : rdata[15:0];
+    wire [31:0] fetch_op = thumb ? expand(fetch_half) : rdata;
+    wire [31:0] fetch_rm = fetch_operand(fetch_op[3:0]);
+    wire [31:0] fetch_rs = fetch_operand(fetch_op[11:8]);
+    logic [31:0] rm_value, rs_value;
+    wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0];
     wire [3:0] alu_op = op[24:21];
-    wire [31:0] rn_value = regval(rn);
-    wire [31:0] rm_value = regval(rm), rs_value = regval(rs);
     wire [4:0] rn_slot = slot(mode,rn), rd_slot = slot(mode,rd), lr_slot = slot(mode,14);
+    wire [31:0] rn_value = rn == 15 ? arch_pc : read_slot(rn_slot);
     wire [2:0] psr_slot = bank(mode);
     wire [31:0] saved_psr = spsr[psr_slot];
     wire privileged = mode != USR;
@@ -341,9 +352,9 @@ module fes_arm #(
         (ARMV5 && !thumb && (list == base_bit || |(list >> (5'd1 + {1'b0,rn}))));
 
     // The full and signed-halfword multiplies share one multiplier.
-    wire dsp = op[27:23] == 5'b00010 && !op[20] && op[7] && !op[4];
-    wire mul_word = dsp && op[22:21] == 1;
-    wire signed_mul = dsp || (op[23] && op[22]);
+    wire fetch_dsp = ARMV5 && fetch_op[27:23] == 5'b00010 &&
+                     !fetch_op[20] && fetch_op[7] && !fetch_op[4];
+    logic dsp, mul_word, signed_mul;
     wire [15:0] half_x = op[5] ? rm_value[31:16] : rm_value[15:0];
     wire [15:0] half_y = op[6] ? rs_value[31:16] : rs_value[15:0];
     wire [31:0] mul_x = dsp && !mul_word ? {{16{half_x[15]}},half_x} : rm_value;
@@ -440,9 +451,8 @@ module fes_arm #(
     wire exchange_load = ARMV5 && !cp15_control[15];
 
     // The second destination of a long multiply or block transfer
-    // commits on the next enabled FETCH. FETCH never reads the register
-    // file, even when it takes an interrupt. A fetch wait consumes the
-    // pending write only once. Pauses hold it and reset discards it.
+    // commits on the next enabled FETCH, even on a wait or interrupt.
+    // Pauses hold the pending write and reset discards it.
     always_ff @(posedge clk) begin : execute
         reg_write_t write_port;
         write_port = pending;
@@ -470,7 +480,13 @@ module fes_arm #(
                 if (fiq && !cpsr[6]) exception(FIQ,28,pc+4);
                 else if (irq && !cpsr[7]) exception(IRQ,24,pc+4);
                 else begin
-                    raw <= thumb ? {16'd0,pc[1] ? rdata[31:16] : rdata[15:0]} : rdata;
+                    raw <= thumb ? {16'd0,fetch_half} : rdata;
+                    op <= fetch_op;
+                    rm_value <= fetch_rm;
+                    rs_value <= fetch_rs;
+                    dsp <= fetch_dsp;
+                    mul_word <= fetch_dsp && fetch_op[22:21] == 1;
+                    signed_mul <= fetch_dsp || (fetch_op[23] && fetch_op[22]);
                     state <= EXEC;
                 end
             end
@@ -515,7 +531,7 @@ module fes_arm #(
                         write_port = {1'b1, rd_slot, clipped[31:0]};
                         if (clipped[32] || (op[22] && doubled[32])) cpsr[27] <= 1;
                     end else if ((op & 32'h0fc000f0) == 32'h00000090 ||
-                                 (op & 32'h0f8000f0) == 32'h00800090 || (ARMV5 && dsp)) begin
+                                 (op & 32'h0f8000f0) == 32'h00800090 || dsp) begin
                         write_port = {1'b1, rn_slot, mul_long ? mult[63:32] : mult[31:0]};
                         if (mul_long) pending <= {1'b1, rd_slot, mult[31:0]};
                         if (op[20]) begin
