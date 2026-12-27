@@ -16,10 +16,10 @@ import subprocess
 import sys
 
 
-PRODUCERS = {
-    'coleco': 'build_video_part.py',
-    'atari-st': 'build_atari_st_video_part.py',
-}
+# Coleco's producer, and each build_<family>_video_part.py beside it.
+PRODUCERS = {'coleco': 'build_video_part.py', **{
+    path.name.removeprefix('build_').removesuffix('_video_part.py').replace('_', '-'): path.name
+    for path in (Path(__file__).resolve().parents[1] / 'scripts').glob('build_*_video_part.py')}}
 
 
 def _inside(path: Path, root: Path) -> bool:
