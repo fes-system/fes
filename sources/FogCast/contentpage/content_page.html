@@ -207,7 +207,10 @@ async function refresh() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   render();
+  // While scanning, follow it closely. With no systems yet, keep checking
+  // so a system installed from Get More on the TV turns uploads on here.
   if (state.scanning) refreshTimer = setTimeout(refresh, 2000);
+  else if (!state.systems.length) refreshTimer = setTimeout(refresh, 5000);
 }
 
 function render() {
@@ -513,6 +516,7 @@ $("system").onchange = showTypes;
 $("upload").onclick = uploadChosen;
 $("replace-file").onchange = replaceChosen;
 $("cleanup").onclick = cleanup;
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state) refresh(); });
 refresh();
 </script>
 </body>
