@@ -76,6 +76,10 @@ type ContentPage struct {
 	mu       sync.Mutex
 	pin      string
 	pinOff   bool
+	// offered are the systems the kit's installed cores play, as the
+	// launcher last sent them; offeredKnown is false until it has.
+	offered      []protocol.System
+	offeredKnown bool
 	failures int
 	sessions map[string]time.Time
 	// tries serializes wrong PINs, so the delay applies to all of them.
@@ -158,6 +162,48 @@ func (p *ContentPage) SetPINRequired(required bool) error {
 	return nil
 }
 
+// SetSystems sets the systems the page offers games for: those the kit's
+// installed cores play. Systems the library cannot scan are left out, and
+// the page lists them in label order.
+func (p *ContentPage) SetSystems(ids []protocol.System) {
+	want := map[protocol.System]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	offered := []protocol.System{}
+	for _, system := range contentSystems() {
+		if want[system] {
+			offered = append(offered, system)
+		}
+	}
+	p.mu.Lock()
+	p.offered, p.offeredKnown = offered, true
+	p.mu.Unlock()
+}
+
+// pageSystems are the systems the page offers. Until the launcher has said
+// which systems its cores play, those are the systems that already have a
+// games folder.
+func (p *ContentPage) pageSystems() []protocol.System {
+	p.mu.Lock()
+	offered, known := p.offered, p.offeredKnown
+	p.mu.Unlock()
+	if known {
+		return offered
+	}
+	folders := map[protocol.System]bool{}
+	for _, root := range p.service.LibrarySettings().Libraries {
+		folders[root.System] = true
+	}
+	var result []protocol.System
+	for _, system := range contentSystems() {
+		if folders[system] {
+			result = append(result, system)
+		}
+	}
+	return result
+}
+
 func newContentPIN() (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
@@ -182,9 +228,10 @@ type ContentPageInfo struct {
 	PINRequired bool `json:"pin_required"`
 }
 
-// LoopbackHandler serves the PIN to the kit's own screen, and PUT
-// {"pin_required": bool} turns the PIN on or off. Mount it only on the
-// loopback API.
+// LoopbackHandler serves the PIN to the kit's own screen. PUT
+// {"pin_required": bool} turns the PIN on or off, and PUT {"systems": [...]}
+// sets the systems the page offers (the launcher sends those its installed
+// cores play). Mount it only on the loopback API.
 func (p *ContentPage) LoopbackHandler() http.Handler {
 	return noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodPut {
@@ -193,18 +240,24 @@ func (p *ContentPage) LoopbackHandler() http.Handler {
 		}
 		if r.Method == http.MethodPut {
 			var body struct {
-				PINRequired *bool `json:"pin_required"`
+				PINRequired *bool              `json:"pin_required"`
+				Systems     *[]protocol.System `json:"systems"`
 			}
 			if decodeSingleJSON(w, r, &body) != nil {
 				return
 			}
-			if body.PINRequired == nil {
-				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "pin_required is missing")
+			if body.PINRequired == nil && body.Systems == nil {
+				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "pin_required or systems is needed")
 				return
 			}
-			if err := p.SetPINRequired(*body.PINRequired); err != nil {
-				writeError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
-				return
+			if body.Systems != nil {
+				p.SetSystems(*body.Systems)
+			}
+			if body.PINRequired != nil {
+				if err := p.SetPINRequired(*body.PINRequired); err != nil {
+					writeError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+					return
+				}
 			}
 		}
 		p.mu.Lock()
@@ -391,7 +444,7 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 	}
 	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}, PINOff: !p.pinRequired()}
 	platforms := catalog.DefaultPlatforms()
-	for _, system := range contentSystems() {
+	for _, system := range p.pageSystems() {
 		platform, _ := platforms.Lookup(system)
 		state.Systems = append(state.Systems, contentSystem{ID: system, Label: platform.Label,
 			Extensions: contentExtensions(platform), Folder: folders[system]})
@@ -420,8 +473,9 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
-// contentSystems are the systems a game file can be added for: every row of
-// the system table with file extensions, in label order.
+// contentSystems are the systems the library can scan game files for: every
+// row of the system table with file extensions, in label order. The page
+// offers those of them the kit's cores play (pageSystems).
 func contentSystems() []protocol.System {
 	rows := systems.Rows()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Label < rows[j].Label })
@@ -497,7 +551,7 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 	} else {
 		system := protocol.System(query.Get("system"))
 		allowed := false
-		for _, candidate := range contentSystems() {
+		for _, candidate := range p.pageSystems() {
 			allowed = allowed || candidate == system
 		}
 		platform, ok := catalog.DefaultPlatforms().Lookup(system)

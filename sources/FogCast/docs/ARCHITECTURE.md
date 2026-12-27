@@ -4132,6 +4132,17 @@ only where it is present (FesOS doesn't have it yet). First-run setup's games
 folder step names the page's address, and its PIN while it has one
 (`room.setup_status()` `games_page` / `games_page_pin`).
 
+On Linux the page offers games only for the systems the kit's installed
+cores play. A package names no system (its catalog entry does), so Tenfoot
+works the list out from its installed cores' catalog entries (each core's
+`system` plus what its file types also play, `systems.Played`) and sends it
+with loopback `PUT /api/v1/content-page` `{"systems": [...]}` whenever it
+changes and every five minutes, in case the host restarted. The host keeps
+the list in memory, drops systems the library can't scan, and both
+`GET /api/state` and `PUT /api/upload` use it. Until Tenfoot has sent a list,
+the page offers the systems that already have a games folder. Cores without a
+catalog entry (sideloaded) add no system.
+
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`

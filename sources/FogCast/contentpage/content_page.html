@@ -268,7 +268,7 @@ function render() {
     actions.append(replace, " ", remove);
   }
   $("scanning").textContent = state.scanning ? "· scanning…" : "";
-  $("upload").disabled = busy;
+  $("upload").disabled = busy || !state.systems.length;
 
   const m = state.maintenance;
   const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
@@ -287,6 +287,10 @@ function render() {
 
 function showTypes() {
   const system = state && state.systems.find((s) => s.id === $("system").value);
+  if (state && !state.systems.length) {
+    $("types").textContent = "No systems on your FES yet. Add systems from Get More on the TV, then their games can go here.";
+    return;
+  }
   $("types").textContent = system
     ? "Files: " + system.extensions.join(" ") + (system.folder ? "  ·  into " + system.folder : "  ·  makes a new folder for this system")
     : "";
