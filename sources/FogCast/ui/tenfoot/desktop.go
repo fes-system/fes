@@ -151,6 +151,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "tool-sync", Label: "Sync Storage", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-backup", Label: "Backup User Data", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
 				{ID: "tool-restore", Label: "Restore Backup...", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
+				{ID: "tool-bios", Label: "BIOS / Firmware Check", Disabled: a.desktopSvc.Exec == nil},
 				{Sep: true},
 				{ID: "tool-boot-linux", Label: "Boot -> Linux", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-reboot", Label: "Reboot Console", Disabled: a.desktopSvc.Exec == nil},
@@ -301,6 +302,9 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winPrefs || kind == winPackages || kind == winHardware || kind == winAbout || kind == winEditor || kind == winImage {
 		if existing := a.findWindowByKindLocked(kind, arg); existing != nil {
 			a.bringToFrontLocked(existing.ID)
+			if kind == winSystem && arg != "" && existing.Tab != arg {
+				a.loadSystemTabLocked(existing.ID, arg)
+			}
 			return existing
 		}
 	}
@@ -353,15 +357,20 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			Status:   "Loading...",
 		}
 	case winSystem:
+		tab := "system"
+		switch arg {
+		case "storage", "bios", "network", "hardware", "boot":
+			tab = arg
+		}
 		w = &desktopWindow{
 			ID:    id,
 			Kind:  winSystem,
 			Title: "System & Diagnostics",
-			X:     210 + off,
+			X:     200 + off,
 			Y:     wbMenuBarH + 40 + off,
-			W:     minInt(760, sw-220),
+			W:     minInt(800, sw-200),
 			H:     minInt(470, sh-wbMenuBarH-64),
-			Tab:   "system",
+			Tab:   tab,
 		}
 	case winFSCheck:
 		w = &desktopWindow{
@@ -834,6 +843,8 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 	switch tab {
 	case "storage":
 		cmds = []string{"df", "storage status"}
+	case "bios":
+		cmds = []string{"bios status"}
 	case "network":
 		cmds = []string{"net status", "ntp status"}
 	case "hardware":
@@ -1265,6 +1276,20 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "sys-exec":
+		if p.ExecCmd == "" {
+			return
+		}
+		if val == "" {
+			a.runSystemExecLocked(p.WinID, p.ExecCmd, now)
+			return
+		}
+		qArgs, ok := shellQuoteTokens(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid command arguments", now)
+			return
+		}
+		a.runSystemExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
 	case "shell-cmd":
 		if val == "" {
 			return
@@ -1479,12 +1504,16 @@ func (a *App) runSystemExecLocked(winID int, cmd string, now time.Time) {
 	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
 		txt, rc := execFn(ctx, cmd)
 		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
-		if wTab := cmd; strings.HasPrefix(wTab, "storage ") {
+		if strings.HasPrefix(cmd, "storage ") {
 			for _, refreshCmd := range []string{"df", "storage status"} {
 				rtxt, _ := execFn(ctx, refreshCmd)
 				lines = append(lines, "", "$ "+refreshCmd)
 				lines = append(lines, splitCleanLines(rtxt)...)
 			}
+		} else if strings.HasPrefix(cmd, "bios import") {
+			rtxt, _ := execFn(ctx, "bios status")
+			lines = append(lines, "", "$ bios status")
+			lines = append(lines, splitCleanLines(rtxt)...)
 		}
 		a.mu.Lock()
 		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
