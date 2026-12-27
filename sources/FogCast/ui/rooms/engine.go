@@ -75,6 +75,10 @@ type SetupStatus struct {
 	Next, NextLabel string
 	// Note is the last update action's outcome.
 	Note string
+	// GamesPage is the address of the kit's web page for adding games from
+	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
+	// off); GamesPage is "" without a page or a network address.
+	GamesPage, GamesPagePIN string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -252,6 +256,8 @@ type Instance struct {
 	// pads is room.pads(); padsGen changes with every SetPads.
 	pads    []Pad
 	padsGen uint64
+	// prompts are the glyphs room.hint draws, by button word.
+	prompts map[string]string
 
 	frame         Frame
 	building      *Frame

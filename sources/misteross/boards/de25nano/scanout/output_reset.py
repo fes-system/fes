@@ -78,7 +78,7 @@ def selected(directory):
     return policy == POLICY
 
 
-def findings(drc, bridge=False, *, split_first_lock=False, dreamcast_reset_rows=()):
+def findings(drc, bridge=None, *, split_first_lock=False, dreamcast_reset_rows=()):
     from boards.de25nano.scanout import async_inputs as a
     sections = [s for s in drc.split('Status:')[1:] if '; RDC-50003 -' in s]
     a.require(len(sections) == 1, 'missing/ambiguous output-reset RDC detail')
@@ -87,10 +87,10 @@ def findings(drc, bridge=False, *, split_first_lock=False, dreamcast_reset_rows=
                'Reset Sources', 'Waived'] in table, 'changed output-reset RDC columns')
     rows = [r for r in table if len(r) == 5 and r[0] != 'Reset Clock Domain']
     if bridge:
-        # The window bridge's two rows are bridge_reset.py's, exactly; set aside
+        # The window bridge's rows are bridge_reset.py's, exactly; set aside
         # only those, so this row is still the one reviewed here.
         from boards.de25nano.scanout import bridge_reset
-        admitted = bridge_reset.bridge_rows(rows)
+        admitted = bridge_reset.bridge_rows(rows, bridge)
         rows = [r for r in rows if r not in admitted]
     if dreamcast_reset_rows:
         a.require(not bridge and len(dreamcast_reset_rows) == 2 and

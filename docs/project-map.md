@@ -124,7 +124,7 @@ The Spectrum lives in its own family repository,
 | `scripts/generate.py` | Mapped contract generation and fixture copies | FES generation tooling |
 | `config/source-imports.toml` | Original URLs, gitlinks, imported commits and trees | Historical import provenance |
 | `docs/` | Current guides and dated validation evidence | Keep current instructions distinct from history |
-| `docs/ops/` | Shared kits, kit provisioning, GPUs, Quartus, timing and media runbooks | With ops-rule changes |
+| `docs/ops/` | Shared kits, kit provisioning, GPUs, Quartus, Verilator, timing and media runbooks | With ops-rule changes |
 
 `out/` is ignored by Git. Shared compiler and functional-artifact caches default
 to the primary FES checkout's `out/cache` (override with absolute `FES_CACHE_ROOT`).

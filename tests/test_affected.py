@@ -367,8 +367,9 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5']),
-                            ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
+        for path, cores in (('machine/transport.py', ['atari-st', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/sdram.py', ['atari-st', 'pcxt']),
+                            ('atari-st/derive.py', ['atari-st']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
                             ('producers/build_c64_package.py', ['c64']),
@@ -381,7 +382,7 @@ class AffectedTests(unittest.TestCase):
                             ('machine/board.py', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
                             ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
-                            ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
+                            ('atari-st/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
@@ -780,7 +781,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/test_fes_z80_vectors.py': {'z80'},
             'cores/fes-atari-st/rtl/st_machine.sv': {'atari-st'},
             'cores/fes-atari-st/sim/machine_tb.cpp': {'atari-st'},
-            'cores/fes-c64/rtl/c64_system_pll.v': {'c64', 'atari-st'},
+            'cores/fes-c64/rtl/c64_system_pll.v': {'c64'},
             'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'atari-st', 'pcxt'},
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
@@ -830,8 +831,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
             'cores/fes-common/sim/arm/Makefile': {'arm'},
-            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020'},
-            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020'},
+            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
+            'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
+            'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -992,7 +995,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                                  {'parent', 'fpga'})
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
-        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81', 'de25-combined'})
+        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
 
     def test_pc286_package_and_shared_at_dependencies(self):
         for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
@@ -1036,6 +1039,14 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual(result['cores'], [])
         self.assertTrue(result['lanes']['fpga'])
 
+    def test_verilator_host_dispatch_selects_no_cores(self):
+        for path in ('scripts/verilator_jobs.py', 'scripts/verilator_tools.py',
+                     'scripts/verilator_make_shell', 'scripts/verilator_make_shell.py'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/' + path])
+                self.assertEqual(result['cores'], [])
+                self.assertTrue(result['lanes']['fpga'])
+
     def test_unclassified_fpga_inputs_fail_broad(self):
         for path in ('', 'Makefile', 'toolchain.lock',
                      'toolchains/zx81-expansion.lock', 'scripts/new_helper.py',
@@ -1075,9 +1086,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for core in CORES:
             if core == 'de25-combined':
                 # Its runtime inputs are the declared capture set (routed by
-                # de25_combined_proof_source, tested below) and its RTL inputs
-                # are the receipt's compiler sources, which build_test.py
-                # checks on every fpga-lane run.
+                # de25_combined_proof_source, tested below), and
+                # test_de25nano_reference_computer.py checks its RTL inputs.
                 continue
             targets = ['sim-fes-' + core]
             if core in ('sg1000', 'sms'):
@@ -1456,6 +1466,10 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['cdi', 'm68070'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m680x0.sv'), ['m68020', 'm68882'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68030_ram.sv'), ['m68020', 'm68882'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68ec030.sv'), ['m68020'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68882/m68882_engine.sv'), ['m68882'])
         self.assertEqual(self.cores('cores/fes-cdi/rtl/cdi_mcd212.sv'), ['cdi'])
         self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/cdi/fes_de25_cdi_standard.v'), ['cdi'])
@@ -1501,6 +1515,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
+                   'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'arm': ['cores/fes-common/sim/arm/Makefile'],
                    'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))

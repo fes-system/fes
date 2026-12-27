@@ -197,7 +197,11 @@ preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
 `room.kit_name()` (the kit's name from Settings › About, empty when the
-launcher is not a kit's own display), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
+launcher is not a kit's own display), `room.hint(text)` (`text` with each button
+word that opens a prompt (`A`, `B`, `X`, `Y`, `LB`, `RB`, `START`, `SELECT`,
+`D-pad`, as in `"A Play   LB/RB Tab"`) drawn as the glyph on the pad in use;
+`retro.footer` applies it. When the player picks up another kind of pad,
+`room.presented` turns false so the next draw paints again), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf`,
 `adf` (true when its floppy drives take Amiga disks),

@@ -119,7 +119,11 @@ def overview_errors(root):
 
     recipes = root / 'config' / 'core-recipes.toml'
     if recipes.is_file():
-        native = {row['core_id'] for row in tomllib.loads(recipes.read_text())['recipes']}
+        registry = tomllib.loads(recipes.read_text())
+        native = {row['core_id'] for row in registry['recipes']}
+        # An in-tree family keeps its rows in its own fes/core.toml (ADR 0013).
+        for family in registry.get('families', []):
+            native |= {row['core_id'] for row in tomllib.loads((root / family).read_text())['recipes']}
         compare('fes.', native | moved, 'config/core-recipes.toml')
     pins = root / 'config' / 'cores.toml'
     if pins.is_file():

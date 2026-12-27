@@ -3,7 +3,6 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import core_catalog
 import core_dev_accept
 from scripts import factory_video_parts as video
+from tests.factory_video_evidence import FIXTURE
 
 
 def sha(data):
@@ -95,7 +95,7 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         cls.fixture = Path(cls.fixture_temp.name)
         # Reuse the producer reader fixture: these are valid full-device encoded
         # frames and Python USTAR archives, not compiler or hardware acceptance.
-        fixture_program = runpy.run_path(str(ROOT / "tests/test_factory_video_parts.py"))["_FIXTURE"]
+        fixture_program = FIXTURE
         # Publication only consumes archives. The separate producer suite checks
         # routing/timing evidence; avoid recalculating its full-device diff here.
         fixture_program, marker, _ = fixture_program.partition("    cells={} if profile=='direct'")

@@ -467,7 +467,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 		}
 		availW := lay.OverridesBt.X - sx - 8*s
 		if availW > 40 {
-			drawRetroLine(dev, labels, used, "", sx, sy, availW, bodySize, pal.bodyFace, pal.textCyan, scopeHint)
+			drawRetroLine(dev, labels, used, "", sx, sy, availW, bodySize, pal.bodyFace, pal.textCyan, snap.padHint(scopeHint))
 		}
 
 		// Right-aligned Overrides button

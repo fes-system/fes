@@ -1,7 +1,6 @@
 // Private exact-package diagnostic client. Run on the leased DE25 HPS after
 // the volatile package is active, before releasing the Dreamcast guest.
-#include "native/dreamcast/gdrom_host.h"
-#include "native/linux/mmio.hpp"
+#include "gdrom_hps_registers.h"
 #include "framebuffer_capture.h"
 
 #include <array>
@@ -18,34 +17,7 @@ volatile std::sig_atomic_t stop = 0;
 
 void request_stop(int) { stop = 1; }
 
-class MediaRegisters {
-public:
-    uint32_t read(DreamcastGdromHost::Register reg) {
-        uint32_t result = 0;
-        __sync_synchronize();
-        const auto error = mmio_.Read32(DreamcastGdromHost::cpu_base + reg, &result);
-        __sync_synchronize();
-        if (!error.ok())
-            throw std::runtime_error("GD-ROM register read failed");
-        return result;
-    }
-
-    void write(DreamcastGdromHost::Register reg, uint32_t data) {
-        __sync_synchronize();
-        const auto error = mmio_.Write32(DreamcastGdromHost::cpu_base + reg, data);
-        __sync_synchronize();
-        if (!error.ok())
-            throw std::runtime_error("GD-ROM register write failed");
-    }
-
-    uint32_t trace(unsigned index) {
-        write(DreamcastGdromHost::TraceIndex, index);
-        return read(DreamcastGdromHost::TraceData);
-    }
-
-private:
-    mister::native::LinuxMmio mmio_;
-};
+using de25dreamcast::MediaRegisters;
 
 // A lean-telemetry bitstream answers LTM1 where the frame profiler answers
 // PRF1. It keeps the 239-line control, live status and three live counters.
@@ -331,7 +303,8 @@ int main(int argc, char* argv[]) {
     try {
         // Preserve the last completed drive command when the guest stalls.
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
-        MediaRegisters registers;
+        mister::native::LinuxMmio mmio;
+        MediaRegisters registers(mmio);
         if (framebuffer) {
             std::signal(SIGINT, request_stop);
             std::signal(SIGTERM, request_stop);
@@ -357,8 +330,6 @@ int main(int argc, char* argv[]) {
         DreamcastGdromHost drive;
         if (!empty_drive && !drive.mount(input, true))
             throw std::runtime_error("could not mount GDI");
-        if (registers.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
-            throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         std::puts("READY Dreamcast HPS GD-ROM");

@@ -41,12 +41,21 @@ and another started from the second firmware copy with the first one's first blo
 
 ## The user's side
 
-The page is `http://fes-setup.local/`. The button works only for a request from the
-page itself (same origin, the board's own name or address) with a token that works
-once and for 15 minutes. Anyone on the same network can open the page and press it.
-Without a network, the user sets `INSTALL = yes` in `FLASH-SETUP.TXT` on the card. The
-board writes that file at its first start. The user finds all this in
+The page is `http://fes-setup.local/`. It opens before the full check and says "Checking
+the board" until the check ends; only then can it have a button. The button works only
+for a request from the page itself (same origin, the board's own name or address) with a
+token that works once and for 15 minutes. Anyone on the same network can open the page
+and press it. Without a network, the user sets `INSTALL = yes` in `FLASH-SETUP.TXT` on
+the card. The board writes that file at its first start. The user finds all this in
 `image/de25-nano/START-HERE.txt`, which is on the card and in the download's README.
+
+The program answers multicast DNS for that name itself (`name.go`). If a question asks
+for a direct answer, it gets one: some Wi-Fi networks don't pass on what a cabled device
+sends to everyone, and then a Mac or phone never sees the other kind. Each answer also
+says that the name has no IPv6 address, which saves the asker a wait of about two
+seconds. The name is announced when the network comes up and when the address changes,
+and withdrawn when the page closes. A device that still doesn't find the name needs the
+board's address from the router's list, so the instructions keep that way.
 
 The light, marked `HPS_LED`: slow blinking, waiting for the user; fast, writing, do
 not switch off; steady, done; three short flashes, a problem. The factory design blinks
@@ -63,12 +72,15 @@ program. A few block reads decide:
 | --- | --- |
 | Ours | Normal start |
 | Ours, but the FPGA still started first | Normal start, and the page says to switch the power off and on |
-| Factory, or a change of ours that was cut off | Full check, then the setup page; the normal software waits |
+| Factory, or a change of ours that was cut off | The setup page opens, full check, then the button or the rest of the change; the normal software waits |
 | Anything else, processor first | Normal start, and a line in `/run/fes-flash-setup.log` |
 | Anything else, FPGA first | Normal start, and the page says that these contents are not known |
 
-The full double read (over a minute) happens only for the factory row and again before
-any write. "FPGA first" comes from the main image's first section, `IO` or `HPIO`. The
+The full double read (over a minute) happens only if the quick look suggests the factory
+row, or if the card says that a change did not end, and again before any write. If the
+full check then finds that the board needs no setup, the page and its name close before
+the normal software starts. Every other board goes on after the quick look and opens
+nothing. "FPGA first" comes from the main image's first section, `IO` or `HPIO`. The
 second row comes from the device tree: U-Boot's start script switches off the FPGA
 manager if the FPGA started first (`image/de25-nano/start-script-test/README.md`). So
 the same card works before and after the change.
@@ -135,11 +147,11 @@ Virtual machines have no such caches: only a board can test that part.
 ## Tests
 
 `go test ./internal/flashsetup` in `platform/` cuts the power at four points inside
-every write of a small layout. With `FES_FLASH_CONTENTS` it also reads saved contents
-of real boards. `test/run.py` builds the driver and runs it with the real program,
-start script and image shell in virtual machines, with refusals, wrong read-back, lost
-replies, broken parts, trial starts, a running watchdog (the kernel's driver for the
-board's kind, on plain memory) and cuts of the machine's power. It needs the kernel's full build
-tree, the image's `rootfs.tar`, the factory and new contents as raw 16 MiB files, QEMU,
-`mkfs.vfat` and mtools. `tests/test_de25_flash_setup.py` tests the start script and the
-image input.
+every write of a small layout. With `FES_FLASH_CONTENTS` it also reads saved contents of
+real boards. `test/run.py` builds the driver and runs it with the real program, start
+script and image shell in virtual machines, with refusals, wrong read-back, lost
+replies, broken parts, a page that must close before the normal start, trial starts, a
+running watchdog (the kernel's driver for the board's kind, on plain memory) and cuts of
+the machine's power. It needs the kernel's full build tree, the image's `rootfs.tar`,
+the factory and new contents as raw 16 MiB files, QEMU, `mkfs.vfat` and mtools.
+`tests/test_de25_flash_setup.py` tests the start script and the image input.

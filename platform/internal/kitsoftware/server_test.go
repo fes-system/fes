@@ -99,6 +99,12 @@ func TestServerRejectsIncompatibleHistoryAndQueuesFactory(t *testing.T) {
 	}
 	server := &Server{Repository: repo, Store: store, Factory: &factory, Controller: controller, Admission: admission, HeldBack: incompatible.ID, HeldBackReason: "incompatible software base contract"}
 	server.PublishStatus()
+	statusReply := httptest.NewRecorder()
+	server.ServeHTTP(statusReply, httptest.NewRequest(http.MethodGet, "/v1/kit/software", nil))
+	var published softwarecontrol.Status
+	if err := json.Unmarshal(statusReply.Body.Bytes(), &published); err != nil || published.FactoryBundle != factory.ID {
+		t.Fatalf("status names factory %q, %v", published.FactoryBundle, err)
+	}
 	post := func(request Request) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(request)
 		w := httptest.NewRecorder()

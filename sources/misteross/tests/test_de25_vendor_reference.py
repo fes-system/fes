@@ -348,6 +348,33 @@ class VendorReferenceTests(unittest.TestCase):
                     'differ from the locked resource')
             self.assertEqual(reference.verify(root, stereo_receipt), result)
 
+            ds = dict(core_id='fes.nds', model='nds', programming_profile='de25-linux-computer-v1',
+                      standard_core=True, minimal_scanout=True, expansion_socket=False,
+                      hps_initialization='HPS FIRST', hdmi_output_policy=reference.POLICY,
+                      machine_clock_hz=100000000, system_clock_hz=100000000, audio_clock_requested_hz=12288000,
+                      audio_clock_reference_policy=reference.NDS_AUDIO_POLICY)
+            nds = {**record, 'recipe': reference.NDS_RECIPE, 'parameters': ds}
+            record_path.write_text(json.dumps(nds))
+            ds_receipt = self.project / 'ds-review'
+            with mock.patch.object(reference, 'native_family_computer', return_value=True):
+                checked = reference.collect(root, ds_receipt, archive)
+                self.assertEqual(reference.verify(root, ds_receipt), checked)
+                self.assertEqual(checked['transmitter_lut'], result['transmitter_lut'])
+                self.assertEqual(checked['transmitter_audio']['policy'], reference.NDS_AUDIO_POLICY)
+                with self.assertRaises(reference.BuildError):
+                    reference.verify(root, stereo_receipt)
+                config.write_bytes(stock)
+                with self.assertRaisesRegex(reference.BuildError, 'transmitter values'):
+                    reference.verify(root, ds_receipt)
+                config.write_bytes(stereo)
+                for changed in ({'recipe': record['recipe']}, {'source_inputs': {derivation: '0' * 64}},
+                                *({'parameters': {**ds, key: value}} for key, value in (
+                                    ('core_id', 'fes.menu'), ('model', 'other'), ('standard_core', 1),
+                                    ('machine_clock_hz', 50000000), ('dreamcast_audio', audio.POLICY),
+                                    ('audio_clock_reference_policy', audio.POLICY)))):
+                    record_path.write_text(json.dumps({**nds, **changed}))
+                    with self.subTest(change=changed), self.assertRaises(reference.BuildError):
+                        reference.verify(root, ds_receipt)
             del parameters['dreamcast_audio']
             record_path.write_text(json.dumps(record))
             config.write_bytes(stock)
