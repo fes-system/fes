@@ -554,7 +554,10 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 			app.TypeText(text, now)
 		}
 	case evKey:
-		if app.handlePlayHIDScancode(int(ev.which), sdlPlayKeyName(ev.code), sdlHIDUsage(ev.value), ev.down != 0, now) {
+		// Remember who owns Q before a launch or Stop reply can change it.
+		// Always let play handle the key, including releases across a handoff.
+		dsShoulder := ev.down != 0 && ev.code == C.SDLK_Q && app.sdlNDSOwnsQuit()
+		if app.handlePlayHIDScancode(int(ev.which), sdlPlayKeyName(ev.code), sdlHIDUsage(ev.value), ev.down != 0, now) || dsShoulder {
 			return false
 		}
 		if ev.down != 0 {

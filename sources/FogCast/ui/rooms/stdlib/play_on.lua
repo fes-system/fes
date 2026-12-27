@@ -64,8 +64,9 @@ end
 function M.rows(releases)
   releases = releases or {}
   local by_id, by_system = cores_for(releases)
-  local rows = {}
-  for _, game in ipairs(releases) do
+  local rows, order = {}, {}
+  for i, game in ipairs(releases) do
+    order[game] = i
     if game.core_id and game.core_id ~= "" then
       local core = by_id[game.core_id]
       rows[#rows + 1] = row_for(game, core, core and core.system or game.system or "")
@@ -82,6 +83,10 @@ function M.rows(releases)
   table.sort(rows, function(a, b)
     if a.port ~= b.port then return not a.port end
     if a.label ~= b.label then return a.label < b.label end
+    -- Keep selectable cards ahead of the archive and preserve region preference.
+    local a_setup, b_setup = a.game.setup_label ~= nil, b.game.setup_label ~= nil
+    if a_setup ~= b_setup then return a_setup end
+    if a_setup and a.game ~= b.game then return order[a.game] < order[b.game] end
     if a.model ~= b.model then return a.model < b.model end
     return (a.game.id or "") < (b.game.id or "")
   end)

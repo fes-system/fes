@@ -483,11 +483,12 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 	if len(initialCoreID) > 0 {
 		coreID = initialCoreID[0]
 	}
+	releaseLabel := a.ndsReleaseLabelLocked(pack.ID)
 	return rooms.New(pack, rooms.Options{
 		Width:                  w,
 		Height:                 h,
-		Services:               roomServices{client: a.client},
-		ReleaseLabel:           a.ndsReleaseLabelLocked(pack.ID),
+		Services:               roomServices{client: a.client, ndsCards: releaseLabel != nil},
+		ReleaseLabel:           releaseLabel,
 		Index:                  a.roomsIndex,
 		Theme:                  a.theme,
 		ReducedMotion:          a.reducedMotion,

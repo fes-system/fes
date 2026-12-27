@@ -229,6 +229,59 @@ func TestSDLNDSGamepad(t *testing.T) {
 	}
 }
 
+func TestSDLNDSKeyboardQuit(t *testing.T) {
+	for _, state := range []string{"launching", "detached", "stopping", "retry", "browsing", "active"} {
+		t.Run(state, func(t *testing.T) {
+			a := ndsInputFixture(t, nil)
+			active := a.session
+			switch state {
+			case "launching", "browsing":
+				a.session = hostclient.SessionResult{}
+				a.gpuParked = false
+				if state == "launching" {
+					a.launch = LaunchSnapshot{Phase: "launching", ndsRetry: &hostclient.Game{ID: "beacon"}}
+				}
+			case "detached":
+				a.session.Input = nil
+			case "stopping":
+				a.stopPhase, a.stopExpected = "stopping", active
+			case "retry":
+				a.session = hostclient.SessionResult{}
+				a.stopPhase, a.stopExpected, a.retryStopLock = "error", active, true
+			}
+			key := func(down bool) bool {
+				return dispatchSyntheticSDLKey(a, 1, int('q'), 0x14, down, time.Now())
+			}
+			ndsInputQueue(a)
+			if quit := key(true); quit != (state == "browsing") {
+				t.Fatalf("Q quit = %v", quit)
+			}
+			if state == "browsing" {
+				return
+			}
+			if state != "active" {
+				// Input can attach or recover before the physical release.
+				a.launch, a.session, a.gpuParked = LaunchSnapshot{}, active, true
+				a.stopPhase, a.retryStopLock = "idle", false
+				if key(false) || len(a.nds.pen.pending) != 0 {
+					t.Fatal("blocked Q reached the game")
+				}
+				if key(true) {
+					t.Fatal("fresh Q quit during play")
+				}
+			}
+			if key(false) {
+				t.Fatal("Q release quit during play")
+			}
+			if got := a.nds.pen.pending; len(got) != 2 ||
+				got[0].button != remoteinput.EventForCode(remoteinput.ButtonL, remoteinput.ActionPress) ||
+				got[1].button != remoteinput.EventForCode(remoteinput.ButtonL, remoteinput.ActionRelease) {
+				t.Fatalf("expected one DS L press and release, got %+v", got)
+			}
+		})
+	}
+}
+
 func TestSDLNDSSleepPad(t *testing.T) {
 	for _, scenario := range []string{"release", "disconnect with keyboard", "lease changed", "lost focus", "unconfirmed"} {
 		t.Run(scenario, func(t *testing.T) {

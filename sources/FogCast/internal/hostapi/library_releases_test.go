@@ -1,6 +1,7 @@
 package hostapi_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -195,5 +196,86 @@ func TestGamesByGameWindowAndReleasesBareMachine(t *testing.T) {
 	}
 	if releases[0].LaunchEligible() != row.LaunchEligible() || !releases[0].LaunchEligible() {
 		t.Fatalf("release launchable = %v, window launchable = %v", releases[0].LaunchEligible(), row.LaunchEligible())
+	}
+}
+
+// A grouped release can be an archive even when its extracted sibling
+// is available. Exercise the real SQL ranking and detail enrichment.
+func TestNDSGroupedReleases(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "cards")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := fogcast.Paths{Config: filepath.Join(dir, "config.toml"), Index: filepath.Join(dir, "catalog.sqlite3"), Staging: filepath.Join(dir, "staging")}
+	cfg := fmt.Sprintf("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='test'\n[[libraries]]\nid='cards'\nsystem='nds'\nroot=%q\n", root)
+	if err := os.WriteFile(paths.Config, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	bundle := zip.NewWriter(&archive)
+	entry, err := bundle.Create("Beacon (USA).nds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = entry.Write(make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	if err = bundle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "Beacon (USA).zip"), archive.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Beacon (Europe)", "Beacon (Japan)", "Ribbons (USA)", "Ribbons (Europe)"} {
+		if err := os.WriteFile(filepath.Join(root, title+".nds"), make([]byte, 1024), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc, err := fogcast.Open(ctx, paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if _, err := svc.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hostapi.New(svc))
+	defer srv.Close()
+	client := hostclient.NewClient(srv.URL, srv.Client())
+	cardID := func(title string) string { return catalog.GameID(protocol.NDSPlatform, "cards", title+".nds", title) }
+	for _, tc := range []struct {
+		key, preferred string
+		cards          []string
+	}{
+		{"beacon", "zip", []string{cardID("Beacon (Europe)"), cardID("Beacon (Japan)")}},
+		{"ribbons", "raw", []string{cardID("Ribbons (USA)"), cardID("Ribbons (Europe)")}},
+	} {
+		groups, err := client.GameReleases(ctx, tc.key)
+		if err != nil || len(groups) != 1 || groups[0].Kind != tc.preferred || groups[0].Region != "usa" || groups[0].VariantCount < 2 {
+			t.Fatalf("preferred %s: %+v %v", tc.key, groups, err)
+		}
+		list, err := client.GameReleasesWithNDSCards(ctx, tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[string]int{}
+		for _, g := range list {
+			if g.LaunchEligible() || g.GameKey != tc.key || g.Region == "" {
+				t.Fatalf("unexpected edition %+v", g)
+			}
+			if g.CanSetUpNDS() {
+				counts[g.ID]++
+			}
+		}
+		for _, id := range tc.cards {
+			if counts[id] != 1 {
+				t.Errorf("%s missing or duplicated in %v", id, counts)
+			}
+		}
+		if len(counts) != len(tc.cards) {
+			t.Errorf("unexpected raw editions %v", counts)
+		}
 	}
 }

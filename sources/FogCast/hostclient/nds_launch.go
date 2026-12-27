@@ -23,6 +23,46 @@ type NDSOptions struct {
 	Packages           []NDSPackage
 }
 
+// CanSetUpNDS reports whether the paired launcher may offer explicit
+// card setup. Check placement and readiness on a copy. The catalog row
+// stays browse-only and authorization still requires an exact card.
+func (g Game) CanSetUpNDS() bool {
+	if g.ID == "" || g.Kind != "raw" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
+		g.PackageID != "" || g.Launchable {
+		return false
+	}
+	g.Launchable = true
+	return g.LaunchBlock() == ""
+}
+
+// GameReleasesWithNDSCards keeps each preferred release and adds raw
+// DS siblings for explicit setup. The preferred row may itself be a ZIP.
+// Only grouped DS releases need a detail lookup. Neither request hashes
+// a card or asks the target to launch it.
+func (c *Client) GameReleasesWithNDSCards(ctx context.Context, key string) ([]Game, error) {
+	releases, err := c.GameReleases(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range releases {
+		if g.System != string(protocol.NDSPlatform) || g.VariantCount < 2 || g.CoreID != "" || g.PackageID != "" {
+			continue
+		}
+		detail, err := c.Game(ctx, g.ID)
+		if err != nil || detail.ID != g.ID || detail.GameKey != g.GameKey {
+			continue
+		}
+		for _, sibling := range detail.Editions {
+			if sibling.ID == g.ID || sibling.GameKey != g.GameKey || !sibling.CanSetUpNDS() {
+				continue
+			}
+			sibling.VariantCount = detail.VariantCount
+			releases = append(releases, sibling)
+		}
+	}
+	return releases, nil
+}
+
 // NDSLaunchOptions reads an explicit raw card and checks the host's installed
 // packages against the live target on the caller's paired transport.
 func (c *Client) NDSLaunchOptions(ctx context.Context, gameID string) (NDSOptions, error) {

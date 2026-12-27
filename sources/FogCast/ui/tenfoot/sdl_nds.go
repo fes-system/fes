@@ -112,6 +112,15 @@ func (s *sdlNDSPad) resetLocked(a *App) {
 	*s = sdlNDSPad{consuming: s.consuming}
 }
 
+// Q is DS L even while the input stream cannot accept a press.
+func (a *App) sdlNDSOwnsQuit() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.launch.Phase == "launching" && a.launch.ndsRetry != nil ||
+		a.sessionStopOfferedLocked() && a.pairedDSLocked() ||
+		a.playHIDInputBlockedLocked() && a.pairedDSPlayLocked(a.stopExpected)
+}
+
 func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool, active bool, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

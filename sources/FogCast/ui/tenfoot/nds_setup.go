@@ -38,20 +38,11 @@ var ndsBackups = [...]struct {
 // launch gate closed and preserve placement, readiness and source checks.
 func (a *App) canSetUpNDSLocked() bool {
 	return a.externalNDSPickerLocked() && a.room != nil && !a.roomDuringPlay && a.detailOpen &&
-		a.detailRemoveID == "" && !a.detailRemoveBusy && !a.sessionStopOfferedLocked() && ndsSetupCard(a.roomDetail)
+		a.detailRemoveID == "" && !a.detailRemoveBusy && !a.sessionStopOfferedLocked() && a.roomDetail.CanSetUpNDS()
 }
 
 func (a *App) externalNDSPickerLocked() bool {
 	return a.client != nil && a.client.paired && !a.kitHost && !a.kitDisplay
-}
-
-func ndsSetupCard(g hostclient.Game) bool {
-	if g.ID == "" || g.Kind != "raw" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
-		g.PackageID != "" || g.Launchable {
-		return false
-	}
-	g.Launchable = true
-	return g.LaunchBlock() == ""
 }
 
 // Home loads each title's releases concurrently. Share one lazy check per
@@ -64,7 +55,7 @@ func (a *App) ndsReleaseLabelLocked(roomID string) func(context.Context, hostcli
 	var once sync.Once
 	var label string
 	return func(ctx context.Context, g hostclient.Game) string {
-		if !ndsSetupCard(g) {
+		if !g.CanSetUpNDS() {
 			return ""
 		}
 		once.Do(func() {

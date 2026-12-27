@@ -692,8 +692,12 @@ or 1048576 bytes for the card. Generic launches remain disabled.
 The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
 offers explicit selection on the Details screen of an online raw card.
 Rooms carry the catalog's `kind` as `source_kind` on each game match.
+For a grouped DS release, paired Home and Game info also read the
+preferred edition's ordinary game detail. They include eligible raw
+siblings by ID, even when a ZIP is preferred. Grouping and core
+readiness for other systems stay unchanged.
 An archive or unknown source kind cannot start DS setup.
-Only that action requests `GET /api/v1/games/{id}?nds_card=1` from the
+Only the explicit setup action requests `GET /api/v1/games/{id}?nds_card=1` from the
 paired host. The server reads one raw file for the exact ID and returns
 `nds_card_sha256` in a non-cacheable response. Ordinary browsing does
 no extra file hashing. The launcher filters installed packages by the

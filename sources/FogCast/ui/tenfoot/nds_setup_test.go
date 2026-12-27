@@ -264,6 +264,9 @@ func TestNDSHomeSetupLabel(t *testing.T) {
 				{ID: "beacon", GameKey: "beacon", Title: "Beacon", System: "nds", Kind: tc.kind, State: "available", RootOnline: true},
 				{ID: "ribbons", GameKey: "ribbons", Title: "Ribbons", System: "nds", Kind: tc.kind, State: "available", RootOnline: true},
 			}
+			if tc.name == "mixed editions" {
+				h.games[0].Kind, h.games[0].Region, h.games[0].VariantCount = "zip", "usa", 4
+			}
 			if tc.name == "blocked placement" {
 				h.games[0].Placement = hostclient.PlacementFailClosed
 			}
@@ -279,14 +282,20 @@ func TestNDSHomeSetupLabel(t *testing.T) {
 				}
 				out := json.NewEncoder(w)
 				switch r.URL.Path {
-				case "/api/v1/library/releases":
-					if tc.name == "mixed editions" && r.URL.Query().Get("game_key") == "beacon" {
-						zip := h.games[0]
-						zip.ID, zip.Kind = "zipped", "zip"
-						out.Encode(map[string]any{"releases": []hostclient.Game{zip, h.games[0]}})
-					} else {
+				case "/api/v1/games/beacon":
+					if tc.name != "mixed editions" {
 						h.server.Config.Handler.ServeHTTP(w, r)
+						return
 					}
+					// Releases lists just the preferred archive. The grouped
+					// detail lists all editions, including a blocked card.
+					zip := h.games[0]
+					eu, jp, blocked := zip, zip, zip
+					eu.ID, eu.Kind, eu.Region, eu.Title = "beacon-eu", "raw", "europe", "Beacon (Europe)"
+					jp.ID, jp.Kind, jp.Region, jp.Title = "beacon-jp", "raw", "japan", "Beacon (Japan)"
+					blocked.ID, blocked.Kind, blocked.Placement = "beacon-us", "raw", hostclient.PlacementFailClosed
+					zip.Variants = []hostclient.Game{zip, eu, jp, blocked}
+					out.Encode(zip)
 				case "/api/v1/target/capabilities":
 					checks.Add(1)
 					if r.Header.Get("X-FogCast-Target-ID") != "paired" || r.Header.Get("Authorization") != "Bearer sofa" {
@@ -335,6 +344,26 @@ func TestNDSHomeSetupLabel(t *testing.T) {
 				t.Fatal("looked up a DS package for an ineligible room")
 			}
 			if !tc.eligible {
+				return
+			}
+			if tc.name == "mixed editions" {
+				a.HandleCommand(CmdSelect, time.Now())
+				waitFor(t, a, "European card", func(s Snapshot) bool {
+					return s.Room.ID == gameInfoRoomID && s.Room.Destination.GameID == "beacon-eu" &&
+						roomTextHas(s, "Nintendo DS · Europe") && roomTextHas(s, "Nintendo DS · Japan") &&
+						roomTextHas(s, "USA · ZIP") && roomTextHas(s, "A Details")
+				})
+				a.HandleCommand(CmdDown, time.Now())
+				waitFor(t, a, "Japanese card", func(s Snapshot) bool {
+					return s.Room.Destination.GameID == "beacon-jp" && s.Room.Destination.Label == "Beacon (Japan)"
+				})
+				a.HandleCommand(CmdSelect, time.Now())
+				waitFor(t, a, "Japanese card details", func(s Snapshot) bool { return s.Detail.ndsAvailable })
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if a.roomDetail.ID != "beacon-jp" || a.roomDetail.LaunchEligible() || h.launchCount() != 0 {
+					t.Fatal("wrong raw edition, archive or implicit launch")
+				}
 				return
 			}
 			a.HandleCommand(CmdRight, time.Now())

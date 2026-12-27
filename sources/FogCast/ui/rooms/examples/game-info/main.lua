@@ -25,7 +25,8 @@ local function publish()
   end
   local r = rows and rows[sel]
   if r then
-    destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system, kicker = r.label }
+    local title = r.game.setup_label and r.game.title or game.title
+    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label }
     return
   end
   local status = rows == nil and "Checking where it plays…" or "Unavailable"
@@ -162,6 +163,23 @@ function draw()
       if i == sel then retro.select_bar(grid, tx - 2, ry - 2, rw, 18) end
       local label = r.label
       if r.model ~= "" and r.model ~= r.label then label = label .. " · " .. r.model end
+      if r.game.system == "nds" then
+        if label == "nds" then label = "Nintendo DS" end
+        if (r.game.variant_count or 0) > 1 then
+          local region = r.game.region or ""
+          if region ~= "" then
+            local name = region == "usa" and "USA" or region:gsub("^%l", string.upper)
+            label = label .. " · " .. name
+          end
+          for _, other in ipairs(rows) do
+            if other.game.setup_label and other.game.id ~= r.game.id and other.game.region == region and r.game.setup_label then
+              label = label .. " · " .. r.game.id:sub(-6)
+              break
+            end
+          end
+        end
+        if r.game.source_kind == "zip" then label = label .. " · ZIP" end
+      end
       local under = i == sel and "highlight" or "raised"
       retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = rw - 110 })
       local badge = r.port and "PORT" or "FES"
@@ -173,5 +191,8 @@ function draw()
       ry = ry + 20
     end
   end
-  retro.footer(grid, game.favorite and "A Play   X Unfavourite   Y Details   B Back" or "A Play   X Favourite   Y Details   B Back")
+  local setup = rows and rows[sel] and rows[sel].game.setup_label
+  local action = setup and "A Details" or "A Play"
+  local favourite = game.favorite and "X Unfavourite" or "X Favourite"
+  retro.footer(grid, action .. "   " .. favourite .. (setup and "   B Back" or "   Y Details   B Back"))
 end

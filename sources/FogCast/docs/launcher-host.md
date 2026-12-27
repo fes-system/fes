@@ -279,6 +279,10 @@ external display. Pair with a DE25 and install a compatible DS package.
 Home and Game info show **Set up DS** for an available raw card
 when the host has a package compatible with the paired kit. The launcher
 checks the package list once per room, without reading card contents.
+If the preferred edition is an archive, Game info also lists available
+extracted cards. Choose the region you want. Cards from the same region
+show the last six characters of the library ID to tell them apart.
+
 Open the card and choose **Set up DS** in Details. This checks the
 current kit and hashes the selected card, even if the earlier lookup
 failed and Home still says **Unavailable**. For an archived game, extract the card and rescan the library
@@ -326,6 +330,10 @@ devices. The pointer appears only on the launcher.
 | Hold M or press the right stick | Simulate blowing into the microphone |
 | Tab and Shift | Start and Select |
 | Backspace | Stop the session |
+
+Q quits while browsing. It cannot quit the launcher while DS play is
+starting, running or waiting for Stop to finish. Release the key and
+press it again if you held it before input connected.
 
 Player one's mapped digital gamepad buttons also work. Guide stops DS play,
 as does Select + Start when that shortcut is enabled. Both work even if
