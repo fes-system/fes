@@ -358,7 +358,12 @@ and shell 1.6 or newer. Host tests exercise a synthetic disc, BIOS upload,
 drive commands, data and audio sector delivery, the 8 KiB internal save
 and rejection of incomplete reads. DE25 hardware launch, CD audio, play,
 save after relaunch and return to MENU still require a qualified package.
-External RAM, 32X-CD and a bare-metal FesOS drive service are out of scope.
+The optional 32X CD boot path requires a format-6 DE25 package with the
+`sega32x` slot. Host tests check both ROMs, the unchanged disc binding,
+the FileIO 6 transfer under reset and failure before release. Combined
+32X CD operation still needs exact-package kit qualification. External
+RAM, 32X cartridge loading and a bare-metal FesOS drive service are
+outside this path.
 
 ### MiSTer Game Boy Advance
 

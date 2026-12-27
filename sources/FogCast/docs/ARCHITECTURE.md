@@ -548,9 +548,20 @@ A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
 The launch snapshot keeps the installed IDs. With both packages present,
 FogCast queries the kit bound after placement and requires one matching
-programming profile. The target receives the same bound `FESMCD1` stream
-on either board. The runtime selects the Mega-CD drive and internal
-backup protocol for that package. An unbound stream is rejected.
+programming profile. On either board the runtime binds the `FESMCD1`
+stream to the game and selects its Mega-CD drive and internal backup
+protocol. An unbound stream is rejected.
+
+A format-6 DE25 shell package can declare the optional `sega32x` firmware
+slot. Setting `firmware.mister.sega32x` to a local folder enables the
+expansion for the slot's matching disc extensions. The folder supplies
+`32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
+resolve in that order. FogCast places them in a two-entry `FESBOOT1`
+prefix ahead of the disc. The complete transfer stays within the CD
+stream limit. The digest of the original `FESMCD1` stream still selects
+the 8 KiB save. Leaving the setting unset sends only the disc, as do
+DE10 and packages without the slot.
+
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
