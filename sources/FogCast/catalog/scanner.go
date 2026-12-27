@@ -447,6 +447,9 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		if entry.IsDir() {
+			if IsBIOSFolder(fsPath) {
+				return fs.SkipDir
+			}
 			return traversal.rememberDirectory(fsPath, entry)
 		}
 		name := entry.Name()
@@ -701,6 +704,9 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 			return nil
 		}
 		if entry.IsDir() {
+			if IsBIOSFolder(fsPath) {
+				return fs.SkipDir
+			}
 			return traversal.rememberDirectory(fsPath, entry)
 		}
 		extension := strings.ToLower(filepath.Ext(entry.Name()))
@@ -881,4 +887,16 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 func invalidateZIP(candidate *Candidate, reason string) {
 	candidate.State = SourceStateInvalid
 	candidate.Reason = reason
+}
+
+// BIOSFolder is the folder in a library root that holds the system's BIOS
+// files (the LAN games page puts uploads there). The scan skips it, so a
+// BIOS is never listed as a broken game; the launcher's ROM finder still
+// looks in it.
+const BIOSFolder = "BIOS"
+
+// IsBIOSFolder reports whether fsPath, relative to a library root, is that
+// root's BIOS folder (any letter case).
+func IsBIOSFolder(fsPath string) bool {
+	return strings.EqualFold(fsPath, BIOSFolder)
 }

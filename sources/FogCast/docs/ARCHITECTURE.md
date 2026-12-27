@@ -4143,6 +4143,21 @@ the list in memory, drops systems the library can't scan, and both
 the page offers the systems that already have a games folder. Cores without a
 catalog entry (sideloaded) add no system.
 
+The page also has a BIOS part. Tenfoot's list carries `core_systems` (core id
+to catalog system), and the host joins it with the installed packages' firmware
+ROMs (`[rom]` and `[[roms]]` with role `firmware`): for each core on an offered
+system, `GET /api/state` `bios` lists the sizes the core takes
+(`protocol.ROMFileSizes`), the fitting files already in the system's
+`<games folder>/BIOS/` folder (`internal/romfiles`, which also accepts a ZIP
+holding exactly one fitting file), and the free firmware FES uses instead when
+there is one (`BundledFirmware` `fits_installed`). `PUT /api/bios`
+(`core`, `rom`, `name`, optional `replace=1`) writes one file there. A plain
+file must be a size the core takes, and a ZIP is checked after the upload,
+before it is kept. The library scanner skips a root's top-level `BIOS` folder
+(any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
+uploaded file is only offered: the person still chooses it in the system's
+Set up on the TV.
+
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`
