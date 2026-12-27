@@ -339,6 +339,8 @@ type standardMockPort struct {
 	snapMajor  uint16
 	snapMinor  uint16
 	kbEvents   int
+
+	snapshotBatches int
 }
 
 func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID string, dataCount uint16) *standardMockPort {
@@ -973,7 +975,13 @@ func TestDE25StandardC64DiskSaveAndIndependentTape(t *testing.T) {
 	if !bytes.Equal(p.mediaUnits[1].data, other) || !p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
 		t.Fatal("tape replacement disturbed the unsaved disk")
 	}
+	if p.snapshotBatches != 0 {
+		t.Fatal("tape change read the disk snapshot")
+	}
 	post("media/save", `{"unit":0}`)
+	if p.snapshotBatches != 342 || p.snapOffset != uint32(len(disk))-256 || p.snapLen != 256 {
+		t.Fatalf("D64 batches=%d final chunk=%d+%d", p.snapshotBatches, p.snapOffset, p.snapLen)
+	}
 	if status := svc.Status(); status.TapeSHA256 != sha256HexBytes(other) || status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) {
 		t.Fatal("new tape and saved disk have wrong digests")
 	}
@@ -1183,6 +1191,10 @@ func (b *batchedStandardCPU) WithSpectrumROMBatch(base uint64, send func(compute
 }
 func (b *batchedStandardCPU) WithHeldMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
+}
+func (b *batchedStandardCPU) WithC64SnapshotBatch(base uint64, read func(computer.IO) error) error {
+	b.port.snapshotBatches++
+	return read(b.port)
 }
 func (b *batchedStandardCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
