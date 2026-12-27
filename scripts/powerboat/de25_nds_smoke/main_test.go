@@ -28,6 +28,68 @@ func picture(score int) []byte {
 	return bytes.Repeat([]byte{77, byte(score), 12}, 512*192)
 }
 
+var launches = [...]struct{ name, card string }{
+	{"beacon", "touch"}, {"save-write", "save"}, {"save-reload", "save"},
+	{"kites", "kites"}, {"ribbons", "ribbons"}, {"loopback", "loopback"},
+}
+
+func mockCard(name string) []byte {
+	return bytes.Repeat([]byte(name), 128)
+}
+
+func mockCards(t *testing.T) map[string][]byte {
+	original := cardSHA
+	t.Cleanup(func() { cardSHA = original })
+	cardSHA = map[string]string{}
+	cards := map[string][]byte{}
+	for _, step := range launches {
+		if len(original[step.card]) != 64 {
+			t.Fatal("missing card pin", step.card)
+		}
+		cards[step.card] = mockCard(step.card)
+		cardSHA[step.card] = digestOf(cards[step.card])
+	}
+	return cards
+}
+
+func TestReadCards(t *testing.T) {
+	cards := mockCards(t)
+	dir := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name+".nds"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range cards {
+		write(name, data)
+	}
+	if _, err := readCards(""); err == nil || !strings.Contains(err.Error(), "C_NDS_DIR") {
+		t.Fatal("accepted missing fixture directory", err)
+	}
+	got, err := readCards(dir)
+	if err != nil || len(got) != 5 {
+		t.Fatal("all five cards are mandatory", err)
+	}
+	for name, data := range cards {
+		if !bytes.Equal(got[name], data) {
+			t.Fatal(name)
+		}
+		if err = os.Remove(filepath.Join(dir, name+".nds")); err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range [][]byte{nil, {1}, bytes.Repeat([]byte{0}, len(data))} {
+			if bad != nil {
+				write(name, bad)
+			}
+			if _, err = readCards(dir); err == nil || !strings.Contains(err.Error(), name+".nds") {
+				t.Fatalf("accepted missing or changed %s.nds: %v", name, err)
+			}
+		}
+		write(name, data)
+	}
+}
+
 func TestUnclaimed(t *testing.T) {
 	for _, key := range []string{"DE25_POOL_HELD", "DE25_SERIAL", "DE25_CLAIM_TOKEN", "SERIAL", "KIT"} {
 		t.Run(key, func(t *testing.T) {
@@ -51,7 +113,7 @@ type guest struct {
 	fault                            string
 	sequence                         uint32
 	running, held, attached, claimed bool
-	score, loads                     int
+	score, loads, stages             int
 	saveGame                         string
 	events                           []string
 }
@@ -139,6 +201,9 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			reply(map[string]string{"state": "free"})
 		}
 	case "/v1/kit/claim":
+		if g.held || g.loads != 0 {
+			g.t.Fatal("reacquired lease")
+		}
 		g.held = true
 		fmt.Fprint(w, `{"token":"owned","status":{"state":"held","generation":"our","expires_in_ms":60000}}`)
 	case "/v1/status":
@@ -154,13 +219,16 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			reply(idle)
 		}
 	case "/v1/library/disk-images":
-		digest := beaconSHA
-		if g.loads > 0 {
-			digest = saveSHA
+		if g.stages != g.loads || g.running || g.loads >= len(launches) {
+			g.t.Fatal("wrong number of stages or no intervening Stop")
 		}
-		if g.running || r.Header.Get(protocol.ImageRoleHeader) != "nds" || r.Header.Get(protocol.DiskImageHeader) != digest {
-			g.t.Fatal("wrong media or no intervening Stop")
+		body, err := io.ReadAll(r.Body)
+		wanted := mockCard(launches[g.loads].card)
+		digest := digestOf(wanted)
+		if err != nil || !bytes.Equal(body, wanted) || r.Header.Get(protocol.ImageRoleHeader) != "nds" || r.Header.Get(protocol.DiskImageHeader) != digest {
+			g.t.Fatal("wrong staged card", g.loads)
 		}
+		g.stages++
 		reply(protocol.DiskImageStatus{Size: r.ContentLength, Staged: true, SHA256: digest})
 	case "/v1/library/core/load":
 		body, _ := io.ReadAll(r.Body)
@@ -168,18 +236,23 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			g.t.Fatal("wrong package")
 		}
 		game, card := r.Header.Get(protocol.LibraryGameHeader), r.Header.Get(protocol.NDSCardHeader)
-		if g.loads == 0 {
-			if card != beaconSHA+":512" || game != "hil-beacon-"+beaconSHA {
-				g.t.Fatal("wrong Beacon binding")
-			}
-		} else {
+		if g.stages != g.loads+1 || !protocol.ValidMediaGameID(game) {
+			g.t.Fatal("invalid binding or no stage")
+		}
+		step := launches[g.loads]
+		digest := digestOf(mockCard(step.card))
+		if step.card == "save" {
 			if g.loads == 1 {
 				g.saveGame = game
 			}
-			if card != saveSHA+":65536" || !strings.HasPrefix(game, "hil-save-") || !protocol.ValidMediaGameID(game) || g.saveGame != game {
+			if card != digest+":65536" || !strings.HasPrefix(game, "hil-save-") || g.saveGame != game {
 				g.t.Fatal("wrong backup binding")
 			}
-			if !(g.fault == "generation" && g.loads == 2) {
+		} else if card != digest+":512" || game != "hil-"+step.name+"-"+digest {
+			g.t.Fatal("wrong diagnostic binding", step.name)
+		}
+		if g.loads > 0 {
+			if !((g.fault == "generation" && g.loads == 2) || (g.fault == "kites-generation" && g.loads == 3)) {
 				g.active.RuntimeInput.Generation++
 				g.active.CorePackage.Generation++
 			}
@@ -200,6 +273,10 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		g.sequence++
 		m := protocol.DisplayFrameMetadata{CoreID: "fes.nds", PackageID: g.active.CorePackage.PackageID, Generation: g.active.RuntimeInput.Generation, Source: "raw", CaptureFormat: "fv56", PixelFormat: "rgb24", Width: 512, Height: 192, Sequence: g.sequence}
+		name := launches[g.loads-1].name
+		if g.fault == name+"-stale" {
+			m.Generation--
+		}
 		if g.score == 1 && g.fault == "stale" {
 			m.Generation++
 		}
@@ -218,6 +295,17 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if g.loads == 2 && g.fault == "red" {
 			data = bytes.Repeat([]byte{255, 0, 0}, 512*192)
+		}
+		switch name {
+		case "kites":
+			data = picture(3)
+		case "ribbons":
+			data = picture(4)
+		case "loopback":
+			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
+		}
+		if g.fault == name+"-wrong" {
+			data[len(data)-1]++
 		}
 		w.Write(data)
 	case "/v1/stop":
@@ -249,19 +337,21 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestRun(t *testing.T) {
-	saved := beaconRGB
-	t.Cleanup(func() { beaconRGB = saved })
+	cards := mockCards(t)
+	saved, kites, ribbons := beaconRGB, kitesRGB, ribbonsRGB
+	t.Cleanup(func() { beaconRGB, kitesRGB, ribbonsRGB = saved, kites, ribbons })
+	kitesRGB, ribbonsRGB = digestOf(picture(3)), digestOf(picture(4))
 	for i := range beaconRGB {
 		beaconRGB[i] = digestOf(picture(i))
 	}
-	for _, fault := range []string{"ok", "foreign", "lost", "scaled", "stale", "restart", "dirty", "lift", "red", "unsaved", "generation", "restarted", "stop", "lease"} {
+	for _, fault := range []string{"ok", "foreign", "lost", "scaled", "stale", "restart", "dirty", "lift", "red", "unsaved", "generation", "restarted", "stop", "lease",
+		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
 			in.Descriptor.Build.ID = strings.Repeat("a", 32)
 			in.archive = []byte("package")
-			in.card = make([]byte, 513)
-			in.save = make([]byte, 515)
+			in.cards = cards
 			p := &protocol.CorePackageStatus{CoreID: protocol.NDSCore, ProgrammingProfile: protocol.NDSProfile, Gamepad: true, PackageID: in.PackageID, Generation: 7, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, BuildID: in.Descriptor.Build.ID, PersistenceMode: "persistent"}
 			for _, id := range []string{"fes.fabric.de25-hps-window", protocol.NDSLoaderInterface, "fes.gamepad.ports", "fes.memory.hps-ddr"} {
 				p.ActiveInterfaces = append(p.ActiveInterfaces, protocol.RuntimeInterface{ID: id, Major: 1})
@@ -272,7 +362,7 @@ func TestRun(t *testing.T) {
 			lease := targetclient.NewKitLease(base, "fixture", client, "nds", "test")
 			s := smoke{targetclient.NewClient(base, "fixture", client).WithKitLease(lease), g, in, t.TempDir(), map[string]any{}}
 			ctx := t.Context()
-			if fault == "dirty" || fault == "red" || fault == "unsaved" {
+			if fault == "dirty" || fault == "red" || fault == "unsaved" || strings.HasSuffix(fault, "-wrong") {
 				deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				defer cancel()
 				ctx = deadline
@@ -300,13 +390,33 @@ func TestRun(t *testing.T) {
 			if fault == "red" && g.loads != 2 {
 				t.Fatal("failed write must prevent reload")
 			}
+			for index, step := range launches {
+				if strings.HasPrefix(fault, step.name+"-") && (g.loads != index+1 || s.report[step.name] != nil || s.report[step.name+"_idle"] != true || s.report["stopped_idle"] != nil) {
+					t.Fatal("failed guest accepted or cleanup skipped", step.name, g.loads)
+				}
+			}
 			if fault == "ok" {
-				if events != "104:1 104:0 down up 105:1 105:0 stop stop stop release" || s.report["stopped_idle"] != true || s.report["lease_free"] != true {
+				if g.loads != len(launches) || events != "104:1 104:0 down up 105:1 105:0 stop stop stop stop stop stop release" || s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
 				}
-				for _, name := range []string{"boot", "a-score", "pen-score", "b-reset", "save-write", "save-reload"} {
-					if _, err := os.Stat(filepath.Join(s.out, name+".ppm")); err != nil || s.report[name] == nil {
-						t.Fatal(name)
+				for index, step := range launches {
+					id, ok := s.report[step.name+"_session"].(protocol.RuntimeInputIdentity)
+					if !ok || id.Generation != uint64(7+index) || s.report[step.name+"_idle"] != true {
+						t.Fatal("invalid session or idle state", step.name, id)
+					}
+					frames := []string{step.name}
+					if index == 0 {
+						frames = []string{"boot", "a-score", "pen-score", "b-reset"}
+					}
+					for _, name := range frames {
+						rec := s.report[name].(map[string]any)
+						meta := rec["frame"].(protocol.DisplayFrameMetadata)
+						data, err := os.ReadFile(filepath.Join(s.out, name+".ppm"))
+						const header = "P6\n512 192\n255\n"
+						if err != nil || !bytes.HasPrefix(data, []byte(header)) || len(data) != len(header)+512*192*3 ||
+							rec["rgb_sha256"] != digestOf(data[len(header):]) || meta.PackageID != id.PackageID || meta.Generation != id.Generation || meta.Source != "raw" || meta.CaptureFormat != "fv56" {
+							t.Fatal("invalid raw frame or evidence", name, err)
+						}
 					}
 				}
 				raw, err := os.ReadFile(filepath.Join(s.out, "a-score.ppm"))

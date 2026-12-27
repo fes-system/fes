@@ -1,4 +1,4 @@
-"""Offline checks for Beacon provenance, the pool guard and the smoke client."""
+"""Offline checks for DS fixture provenance, the pool guard and the smoke client."""
 import hashlib
 import io
 from pathlib import Path
@@ -15,26 +15,29 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import de25_nds_fixture as fixture
 
 
-class TestBeaconFixture(unittest.TestCase):
+class TestNDSFixture(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.package = self.work / "core.fcore"
-        self.card = self.work / "card.nds"
-        self.save = self.work / "save.nds"
+        self.output = self.work / "cards"
+        self.staged = self.work / "prebuilt"
+        self.staged.mkdir()
         self.manifest()
-        self.image = b"reviewed card"
-        self.eeprom = b"reviewed save"
+        self.images = {name: name.encode() for name in ("touch", "save", "kites", "ribbons", "loopback")}
+        self.assertEqual(set(self.images), set(fixture.CARDS))
+        for name, data in self.images.items():
+            (self.staged / (name + ".nds")).write_bytes(data)
+        cards = {name: hashlib.sha256(data).hexdigest() for name, data in self.images.items()}
+        self.enterContext(mock.patch.object(fixture, "CARDS", cards))
         self.files = {f"cores/fes-nds/diagnostic/{name}": name.encode() for name in fixture.SOURCES}
         digests = {Path(path).name: hashlib.sha256(data).hexdigest() for path, data in self.files.items()}
         self.enterContext(mock.patch.object(fixture, "SOURCES", digests))
-        self.enterContext(mock.patch.object(fixture, "BEACON", hashlib.sha256(self.image).hexdigest()))
-        self.enterContext(mock.patch.object(fixture, "SAVE", hashlib.sha256(self.eeprom).hexdigest()))
         family = {"family": "nds", "cores": ["fes.nds"], "fes_ref": "b" * 40}
         self.read = self.enterContext(mock.patch.object(fixture.native_core, "read_family",
                                                         return_value=(self.files, family)))
         self.enterContext(mock.patch.object(fixture.native_core, "blob",
                                             side_effect=lambda repo, sha, path: self.files[path]))
-        self.build = self.enterContext(mock.patch.object(fixture, "build", side_effect=[self.image, self.eeprom]))
+        self.build = self.enterContext(mock.patch.object(fixture, "build", side_effect=lambda work, guest: self.images[guest]))
 
     def manifest(self, repository=fixture.REPOSITORY, revision="a"*40, core="fes.nds"):
         body = f'[core]\nid="{core}"\n[source]\nrepository="{repository}"\nrevision="{revision}"\n'.encode()
@@ -43,46 +46,63 @@ class TestBeaconFixture(unittest.TestCase):
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
 
+    def assert_cards(self):
+        for guest, data in self.images.items():
+            self.assertEqual((self.output / (guest + ".nds")).read_bytes(), data)
+
     def test_exact_family_revision(self):
-        fixture.prepare(self.package, self.card, self.save)
+        fixture.prepare(self.package, self.output)
         self.read.assert_called_once_with(fixture.REPOSITORY, "a" * 40, mock.ANY)
-        self.assertEqual(self.build.call_args_list, [mock.call(mock.ANY, "touch"), mock.call(mock.ANY, "save")])
-        self.assertEqual(self.save.read_bytes(), self.eeprom)
-        self.assertEqual(self.card.read_bytes(), self.image)
+        self.build.assert_has_calls([mock.call(mock.ANY, name) for name in self.images], any_order=True)
+        self.assert_cards()
 
     def test_no_fetch_for_foreign_or_unpinned_package(self):
         for changed in ({"repository": "https://example.invalid"}, {"revision": "main"}, {"core": "fes.menu"}):
             self.manifest(**changed)
             with self.assertRaisesRegex(ValueError, "sealed DS"):
-                fixture.prepare(self.package, self.card, self.save)
+                fixture.prepare(self.package, self.output)
         self.read.assert_not_called()
 
     def test_changed_sources_block_build_and_prestaged(self):
-        staged = self.work / "staged.nds"
-        staged.write_bytes(self.image)
         for path, original in self.files.items():
             self.files[path] = original + b"!"
-            for candidate in (None, staged):
-                with self.assertRaisesRegex(ValueError, "review changed"):
-                    fixture.prepare(self.package, self.card, self.save, candidate)
+            for candidate in (None, self.staged):
+                with self.subTest(path=path, candidate=candidate), self.assertRaisesRegex(ValueError, "review changed"):
+                    fixture.prepare(self.package, self.output, candidate)
             self.files[path] = original
         self.build.assert_not_called()
-        self.assertFalse(self.card.exists())
+        self.assertFalse(self.output.exists())
 
     def test_prestaged_digest(self):
-        staged = self.work / "staged.nds"
-        staged.write_bytes(self.image)
-        staged_save = self.work / "staged-save.nds"
-        staged_save.write_bytes(self.eeprom)
-        for cards in ((staged_save, staged_save), (staged, staged)):
-            with self.assertRaisesRegex(ValueError, "digest"):
-                fixture.prepare(self.package, self.card, self.save, *cards)
-            self.assertFalse(self.card.exists())
-            self.assertFalse(self.save.exists())
-        fixture.prepare(self.package, self.card, self.save, staged, staged_save)
+        for guest, data in self.images.items():
+            card = self.staged / (guest + ".nds")
+            card.write_bytes(data + b"!")
+            with self.subTest(guest=guest), self.assertRaisesRegex(ValueError, guest + " card digest mismatch"):
+                fixture.prepare(self.package, self.output, self.staged)
+            self.assertFalse(self.output.exists())
+            card.write_bytes(data)
+        fixture.prepare(self.package, self.output, self.staged)
         self.build.assert_not_called()
-        self.assertEqual(self.card.read_bytes(), self.image)
-        self.assertEqual(self.save.read_bytes(), self.eeprom)
+        self.assert_cards()
+
+    def test_incomplete_card_set(self):
+        (self.staged / "ribbons.nds").unlink()
+        with self.assertRaises(FileNotFoundError):
+            fixture.prepare(self.package, self.output, self.staged)
+        self.assertFalse(self.output.exists())
+        self.build.assert_not_called()
+        self.build.side_effect = lambda work, name: b"bad" if name == "loopback" else self.images[name]
+        with self.assertRaisesRegex(ValueError, "loopback card digest mismatch"):
+            fixture.prepare(self.package, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_output_must_be_new(self):
+        self.output.mkdir()
+        prior = self.output / "touch.nds"
+        prior.write_bytes(b"existing")
+        with self.assertRaises(FileExistsError):
+            fixture.prepare(self.package, self.output)
+        self.assertEqual(prior.read_bytes(), b"existing")
 
 
 class TestBeaconSmoke(unittest.TestCase):

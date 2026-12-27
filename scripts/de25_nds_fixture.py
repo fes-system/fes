@@ -1,4 +1,4 @@
-"""Prepare the original Beacon and EEPROM cards from a sealed DS package's family revision."""
+"""Prepare five original hardware test cards from a sealed DS package's family revision."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -16,33 +16,44 @@ else:
 
 
 REPOSITORY = "https://github.com/fes-system/fes-nds"
-# The smoke checks this specific guest's score bar, target order and controls.
-# Verify all five blobs before passing anything to a tool. Never run a
+# The smoke checks the exact pictures produced by these programs.
+# Verify all sources before passing anything to a tool. Never run a
 # downloaded Makefile or allow an unreviewed assembler include or packer.
 SOURCES = {
-    "touch9.S": "a671ce6cde3fded1b17fb9b648cc7a8ef6436bc5103698ba4c0e3294936cc667",
-    "touch7.S": "e3c705780299202ab5eca0d218a524c59e44556389f78f5844a7ce13ef4b2b6e",
-    "save9.S": "49515fbe89b16785507d9f588793efa55b517967035a8a8b516969da839bd764",
+    "arm7.S": "280e569046a690b33fa1efcae3512b843f817b3459ef7f86adf64e1e3298ca25",
+    "kites9.S": "b159de1a7a1fa76d4c2aea2f10a71179d6ae4a26304fd1bb6f4b97e3c06ce656",
+    "loopback7.S": "fe9c171f7ce3a33c9feed46ba67898d04d8095140da089a50eb6eae48658badb",
+    "loopback9.S": "ba7e25f9d12e9a5e44690fdf1a46908267b4db80198f09bb31519f87ea7c6ee7",
+    "ribbons9.S": "60dccf7bbf8f7d5aa945550c79e01fe40b0d6dce0ded971cb0886a0ba3eca533",
     "save7.S": "f73504a1d712c351ebb7ca1e30e9ac9d20966d1eb844ebc6674bfe01fc04db69",
+    "save9.S": "49515fbe89b16785507d9f588793efa55b517967035a8a8b516969da839bd764",
+    "touch7.S": "e3c705780299202ab5eca0d218a524c59e44556389f78f5844a7ce13ef4b2b6e",
+    "touch9.S": "a671ce6cde3fded1b17fb9b648cc7a8ef6436bc5103698ba4c0e3294936cc667",
     "image.py": "7a825a245c54c06980b651eb7e0248eb4d85ae594e545e63f3c1406679587508",
 }
-BEACON = "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a"
-SAVE = "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb"
+CARDS = {
+    "touch": "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
+    "save": "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
+    "kites": "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+    "ribbons": "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
+    "loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
+}
 
 
 def build(work, guest):
     def run(*cmd):
         subprocess.run(cmd, cwd=work, check=True, timeout=30)
 
-    for cpu, address in ((guest + "9", "0x02000000"), (guest + "7", "0x03800000")):
+    arm7 = "arm7" if guest in ("kites", "ribbons") else guest + "7"
+    for cpu, address in ((guest + "9", "0x02000000"), (arm7, "0x03800000")):
         run("arm-none-eabi-as", "-o", cpu + ".o", cpu + ".S")
         run("arm-none-eabi-ld", "-Ttext=" + address, "-o", cpu + ".elf", cpu + ".o")
         run("arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", cpu + ".elf", cpu + ".bin")
-    run(sys.executable, "-I", "-S", "image.py", guest + "9.bin", guest + "7.bin", guest + ".nds")
+    run(sys.executable, "-I", "-S", "image.py", guest + "9.bin", arm7 + ".bin", guest + ".nds")
     return (work / (guest + ".nds")).read_bytes()
 
 
-def prepare(package, output, save_output, prebuilt=None, save_prebuilt=None):
+def prepare(package, output, prebuilt=None):
     with tarfile.open(package, "r:") as archive:
         manifest = tomllib.loads(archive.extractfile("manifest.toml").read(65536).decode())
     source = manifest.get("source", {})
@@ -50,7 +61,7 @@ def prepare(package, output, save_output, prebuilt=None, save_prebuilt=None):
     if (manifest["core"]["id"] != "fes.nds" or source.get("repository") != REPOSITORY or
             not re.fullmatch("[a-f0-9]{40}", revision)):
         raise ValueError("expected the sealed DS family and a full revision")
-    with tempfile.TemporaryDirectory(prefix="de25-beacon-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="de25-nds-") as tmp:
         work = Path(tmp)
         (work / "OWNER").write_text("owner: FES DE25 smoke\npurpose: DS diagnostic build\nwhen: after preflight\n")
         tree, family = native_core.read_family(REPOSITORY, revision, work / "family")
@@ -65,26 +76,27 @@ def prepare(package, output, save_output, prebuilt=None, save_prebuilt=None):
                 raise ValueError(f"review changed DS diagnostic source {path} before running its checks")
             (work / name).write_bytes(data)
 
-        def checked_image(guest, candidate, expected):
-            data = candidate.read_bytes() if candidate else build(work, guest)
+        cards = {}
+        for guest, expected in CARDS.items():
+            name = guest + ".nds"
+            data = (prebuilt / name).read_bytes() if prebuilt else build(work, guest)
             if hashlib.sha256(data).hexdigest() != expected:
                 raise ValueError(f"{guest} card digest mismatch")
-            return data
-
-        beacon = checked_image("touch", prebuilt, BEACON)
-        save = checked_image("save", save_prebuilt, SAVE)
-    for path, data in ((output, beacon), (save_output, save)):
-        with path.open("xb") as dst:
-            dst.write(data)
-    print(f"DS family={revision} fes_ref={family['fes_ref']} beacon_sha256={BEACON} save_sha256={SAVE}")
+            cards[name] = data
+    # No output until every card has passed. Never reuse a previous run.
+    output.mkdir(mode=0o700)
+    (output / "OWNER").write_text("owner: FES DE25 smoke\npurpose: DS test cards\nwhen: after kit run\n")
+    for name, data in cards.items():
+        (output / name).write_bytes(data)
+    print(f"DS family={revision} fes_ref={family['fes_ref']}")
+    for guest, digest in CARDS.items():
+        print(f"{guest}.nds sha256={digest}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--prebuilt", type=Path, help="already-built touch.nds on a host without ARM binutils")
-    parser.add_argument("--save-output", type=Path, required=True)
-    parser.add_argument("--save-prebuilt", type=Path, help="already-built save.nds on a host without ARM binutils")
+    parser.add_argument("--output", type=Path, required=True, help="new directory for verified cards")
+    parser.add_argument("--prebuilt", type=Path, help="directory with the five cards on hosts without ARM binutils")
     args = parser.parse_args()
-    prepare(args.package, args.output, args.save_output, args.prebuilt, args.save_prebuilt)
+    prepare(args.package, args.output, args.prebuilt)

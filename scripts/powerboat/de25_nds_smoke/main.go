@@ -28,15 +28,41 @@ import (
 
 // scripts/de25_nds_fixture.py authenticates the family's inputs. Check the
 // resulting private cards again when opening the bytes that will be uploaded.
-const beaconSHA = "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a"
-const saveSHA = "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb"
+var cardSHA = map[string]string{
+	"touch":    "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
+	"save":     "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
+	"kites":    "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+	"ribbons":  "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
+	"loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
+}
 
 type inputs struct {
-	archive, card, save []byte
+	archive []byte
+	cards   map[string][]byte
 	corepackage.Inspection
 }
 
-func readInputs(pkg, digest, card, save string) (inputs, error) {
+func readCards(dir string) (map[string][]byte, error) {
+	if dir == "" {
+		return nil, errors.New("C_NDS_DIR is required")
+	}
+	cards := make(map[string][]byte, len(cardSHA))
+	for name, want := range cardSHA {
+		path := filepath.Join(dir, name+".nds")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || !protocol.AdmitNDSCardSize(info.Size()) {
+			return nil, fmt.Errorf("missing or invalid DS diagnostic %s.nds", name)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || digestOf(data) != want {
+			return nil, fmt.Errorf("DS diagnostic changed: %s.nds", name)
+		}
+		cards[name] = data
+	}
+	return cards, nil
+}
+
+func readInputs(pkg, digest, dir string) (inputs, error) {
 	var in inputs
 	archive, err := os.ReadFile(pkg)
 	if err != nil {
@@ -56,14 +82,8 @@ func readInputs(pkg, digest, card, save string) (inputs, error) {
 		d.Source.Repository != "https://github.com/fes-system/fes-nds" || d.Build.Repository != d.Source.Repository {
 		return in, errors.New("expected the exact DE25 DS family package")
 	}
-	if in.card, err = os.ReadFile(card); err != nil {
+	if in.cards, err = readCards(dir); err != nil {
 		return in, err
-	}
-	if in.save, err = os.ReadFile(save); err != nil {
-		return in, err
-	}
-	if digestOf(in.card) != beaconSHA || digestOf(in.save) != saveSHA {
-		return in, errors.New("DS diagnostic card changed")
 	}
 	in.archive = archive
 	return in, nil
@@ -79,6 +99,13 @@ var beaconRGB = [3]string{
 	"aedc6e91c54747ad9b4da8c35dfaf06f37bb93e687c56fef14bd63f63f1f1caf", // score 1, target 5
 	"359175cfe61fd32c7f057aaf12ca54c7276ad2b3570ff2c40999d5bcaf1f3880", // score 2, target 1
 }
+
+// The two graphics guests have distinct full-frame references. Both
+// Loopback panels must be green, as for a successful initial save.
+var (
+	kitesRGB   = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
+	ribbonsRGB = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
+)
 
 func session(s protocol.Status, in inputs) bool {
 	p, id := s.CorePackage, s.RuntimeInput
@@ -197,18 +224,23 @@ func (s *smoke) play(ctx context.Context) (err error) {
 	game := fmt.Sprintf("hil-save-%x", nonce)
 	s.report["save_game_id"] = game
 	var prev protocol.RuntimeInputIdentity
-	for _, step := range []struct {
-		name, game string
-		card       protocol.NDSCard
-		image      []byte
-		pixel      []byte
-	}{
-		{"beacon", "hil-beacon-" + beaconSHA, protocol.NDSCard{SHA256: beaconSHA, SaveBytes: 512}, s.in.card, nil},
-		{"save-write", game, protocol.NDSCard{SHA256: saveSHA, SaveBytes: 65536}, s.in.save, []byte{0, 255, 0}},
-		{"save-reload", game, protocol.NDSCard{SHA256: saveSHA, SaveBytes: 65536}, s.in.save, []byte{0, 0, 255}},
+	green := digestOf(bytes.Repeat([]byte{0, 255, 0}, 512*192))
+	blue := digestOf(bytes.Repeat([]byte{0, 0, 255}, 512*192))
+	for _, step := range []struct{ name, card, rgb string }{
+		{"beacon", "touch", ""},
+		{"save-write", "save", green},
+		{"save-reload", "save", blue},
+		{"kites", "kites", kitesRGB},
+		{"ribbons", "ribbons", ribbonsRGB},
+		{"loopback", "loopback", green},
 	} {
-		binding := protocol.LibraryMachineBinding{GameID: step.game, NDSCard: &step.card}
-		if err = s.boot(ctx, &prev, step.name, binding, step.image, step.pixel); err != nil {
+		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
+		gameID := "hil-" + step.name + "-" + card.SHA256
+		if step.card == "save" {
+			gameID, card.SaveBytes = game, 65536
+		}
+		binding := protocol.LibraryMachineBinding{GameID: gameID, NDSCard: &card}
+		if err = s.boot(ctx, &prev, step.name, binding, s.in.cards[step.card], step.rgb); err != nil {
 			return fmt.Errorf("%s: %w", step.name, err)
 		}
 	}
@@ -219,7 +251,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 // Always finish Stop and confirm idle before the next load, including after
 // losing a launch reply. Never attempt the next guest on uncertain cleanup.
 func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, name string,
-	binding protocol.LibraryMachineBinding, image, pixel []byte) (err error) {
+	binding protocol.LibraryMachineBinding, image []byte, expected string) (err error) {
 	c, in := s.client, s.in
 	digest := binding.NDSCard.SHA256
 	staged, err := c.StageNDSCard(ctx, digest, int64(len(image)), bytes.NewReader(image))
@@ -247,13 +279,11 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 	}
 	*prev = id
 	s.report[name+"_session"] = id
-	if pixel != nil {
-		// diagnostic/save.md: both LCDs green after programming and verifying
-		// the two pages, blue on restored data, red on error.
-		_, err = s.observe(ctx, id, name, digestOf(bytes.Repeat(pixel, 512*192)), 0)
-		return err
+	if name == "beacon" {
+		return s.beacon(ctx, id)
 	}
-	return s.beacon(ctx, id)
+	_, err = s.observe(ctx, id, name, expected, 0)
+	return err
 }
 
 func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (err error) {
@@ -348,7 +378,7 @@ func run(in inputs, report map[string]any) error {
 
 func main() {
 	pkg, digest := os.Getenv("C_PKG"), os.Getenv("C_PKG_SHA256")
-	in, err := readInputs(pkg, digest, os.Getenv("C_NDS_CARD"), os.Getenv("C_NDS_SAVE"))
+	in, err := readInputs(pkg, digest, os.Getenv("C_NDS_DIR"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
@@ -360,7 +390,8 @@ func main() {
 		os.Exit(3)
 	}
 	report := map[string]any{"kit": os.Getenv("KIT"), "head": os.Getenv("C_HEAD"), "package_id": in.PackageID,
-		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": beaconSHA, "save_card_sha256": saveSHA,
+		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": cardSHA["touch"], "save_card_sha256": cardSHA["save"],
+		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
 		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
 		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
