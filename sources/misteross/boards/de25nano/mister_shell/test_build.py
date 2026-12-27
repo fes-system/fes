@@ -1333,6 +1333,13 @@ class PortInterfacesTest(unittest.TestCase):
         with self.assertRaisesRegex(build.PortSpecError, "fes.arcade.rotation 1.0 only"):
             build.port_interfaces({"interfaces": [{**rotation, "major": 2}]})
 
+    def test_a_port_takes_a_pad_with_sticks_only_when_its_metadata_says_so(self):
+        analog = {"id": "fes.gamepad.analog", "major": 1, "minor": 0}
+        self.assertEqual(build.port_interfaces({"interfaces": [analog]}),
+                         (*build.port_interfaces(), ("fes.gamepad.analog", 1, 0)))
+        with self.assertRaisesRegex(build.PortSpecError, "fes.gamepad.analog 1.0 only"):
+            build.port_interfaces({"interfaces": [{**analog, "minor": 1}]})
+
     def test_a_declared_keyboard_must_be_connected(self):
         def problems(connection, interfaces='{ id = "fes.keyboard.hid", major = 1, minor = 0 }'):
             with tempfile.TemporaryDirectory() as directory:

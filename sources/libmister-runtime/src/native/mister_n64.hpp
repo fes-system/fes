@@ -40,6 +40,13 @@ std::size_t MisterN64SaveBytes(const MisterN64Game&);
 // A new game's image: erased cartridge memory and formatted, empty paks.
 std::vector<std::uint8_t> MisterN64BlankSave(const MisterN64Game&);
 
+// The console's stick moves inside an octagon: 85 steps along an axis and 69
+// on each axis along a diagonal. A pad's stick moves in a circle or a square,
+// so its position is stretched onto that octagon and a game sees full tilt in
+// every direction. x and y are fes.gamepad.analog axes; the result is what the
+// core's joystick_l_analog takes, right and down positive.
+void MisterN64Stick(std::int16_t x, std::int16_t y, std::int8_t* out_x, std::int8_t* out_y);
+
 class Clock;
 // Reads a library cartridge's FESBOOT1 stream whole from the agent's staged
 // file. The 32 MiB stream snapshot cannot hold the larger cartridges; the

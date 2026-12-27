@@ -44,6 +44,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
@@ -224,6 +225,7 @@ type programShellDeps struct {
 	runtime        *programShellRuntime
 	devMode        *programDevModeController
 	smbClient      *smbclient.Manager
+	storageHandler nativefabric.ProgramStorageHandler
 }
 
 type programDevModeController struct {
@@ -1362,6 +1364,84 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	var storageOps *shell.StorageOps
+	if deps.storageHandler != nil {
+		sh := deps.storageHandler
+		cleaner, hasCleaner := sh.(nativefabric.ProgramUnusedMediaCleaner)
+		mapStorage := func(st hostclient.LibraryStorage) shell.StorageSummary {
+			out := shell.StorageSummary{
+				DiskTotalBytes: uint64(max(st.DiskTotalBytes, 0)),
+				DiskFreeBytes:  uint64(max(st.DiskFreeBytes, 0)),
+				CleanupAvail:   hasCleaner,
+				UnusedObjects:  st.UnusedObjects,
+				UnusedBytes:    st.UnusedBytes,
+			}
+			if dp := st.DataPartition; dp != nil {
+				out.Available = dp.Available
+				out.Action = dp.Action
+				out.CanExpand = dp.CanExpand
+				out.Reason = dp.Reason
+				if out.Reason == "" {
+					out.Reason = dp.BlockedReason
+				}
+				out.PartitionIndex = dp.PartitionIndex
+				out.CurrentBytes = dp.CurrentBytes
+				out.TargetBytes = dp.TargetBytes
+				out.DiskBytes = dp.DiskBytes
+				out.ExpandableBytes = dp.ExpandableBytes
+				if out.DiskTotalBytes == 0 {
+					out.DiskTotalBytes = dp.DiskTotalBytes
+				}
+				if out.DiskFreeBytes == 0 {
+					out.DiskFreeBytes = dp.DiskFreeBytes
+				}
+			}
+			return out
+		}
+		storageOps = &shell.StorageOps{
+			Status: func(ctx context.Context) (shell.StorageSummary, error) {
+				st, err := sh.StorageStatus(ctx)
+				if err != nil {
+					return shell.StorageSummary{}, err
+				}
+				return mapStorage(st), nil
+			},
+			Expand: func(ctx context.Context) (shell.StorageExpandResult, error) {
+				if deps.service != nil && deps.service.Status().State != nativefabric.ProgramReady {
+					return shell.StorageExpandResult{}, errors.New("stop the active core before expanding FESDATA3")
+				}
+				if deps.service != nil {
+					rel := deps.service.BeginBulkTransfer()
+					defer rel()
+				}
+				res, err := sh.ExpandDataPartition(ctx)
+				if err != nil {
+					return shell.StorageExpandResult{}, err
+				}
+				return shell.StorageExpandResult{
+					Action:  res.Action,
+					Storage: mapStorage(res.Storage),
+				}, nil
+			},
+		}
+		if hasCleaner {
+			storageOps.Cleanup = func(ctx context.Context) (shell.StorageCleanupResult, error) {
+				if deps.service != nil && deps.service.Status().State != nativefabric.ProgramReady {
+					return shell.StorageCleanupResult{}, errors.New("stop the active core before cleaning staged temp files")
+				}
+				res, err := cleaner.RemoveUnusedMedia(ctx)
+				if err != nil {
+					return shell.StorageCleanupResult{}, err
+				}
+				return shell.StorageCleanupResult{
+					DeletedObjects: res.DeletedObjects,
+					DeletedBytes:   res.DeletedBytes,
+					Storage:        mapStorage(res.Storage),
+				}, nil
+			}
+		}
+	}
+
 	var smbOps *shell.SMBOps
 	if deps.smbClient != nil {
 		smbMgr := deps.smbClient
@@ -1545,6 +1625,7 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			NetConfig:     netCfgOps,
 			NetDiag:       netDiagOps,
 			SMB:           smbOps,
+			Storage:       storageOps,
 			Boot:          bootOps,
 			FSCheck:       fsCheckOps,
 			CaptureScreen: captureScreen,
@@ -1867,16 +1948,7 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS, smbMgr *smbclient.Mana
 		if err != nil {
 			return err
 		}
-		data, err := vfs.ReadFile(sRel)
-		if err != nil {
-			return err
-		}
-		if dir := path.Dir(dRel); dir != "." && dir != "" {
-			if err := vfs.MkdirAll(ctx, dir); err != nil {
-				return err
-			}
-		}
-		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+		if _, err := shell.CopyTree(ctx, vfs, sRel, dRel, shell.DefaultMaxWriteBytes, true); err != nil {
 			return err
 		}
 		return vfs.Flush()

@@ -26,6 +26,7 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pc386_package.py'
+SEEDS = {'486dx': 3, '486sx': 1}
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_REPOSITORY = 'https://github.com/fes-system/fes'
 FIRMWARE = 'cores/fes-pc386/firmware/fes_at'
@@ -93,11 +94,11 @@ class Pc386Machine(Machine):
 MACHINE = Pc386Machine(
     recipe=RECIPE, directory='pc386', core_id='fes.pc386', rom_id=None,
     name='FES pc386', version='0.1.0',
-    descriptions={'486sx': 'Standard DE25 pc386: fes_i386_cpu as a 486SX (I486 = 1) with no 387, the FES AT '
-                           'BIOS and Super VGA BIOS, all memory in a window in HPS DDR. Development only.',
-                  '486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
-                           '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the FES AT BIOS and Super VGA BIOS, all memory '
-                           'in a window in HPS DDR. Development only.'},
+    descriptions={'486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
+                           '8 KiB two-way L1I, 16 KiB four-way L1D, load forwarding, scaled-index late forwarding), '
+                           'the FES AT BIOS and Super VGA BIOS, all memory in a window in HPS DDR.',
+                  '486sx': 'Standard DE25 pc386: fes_i386_cpu as a 486SX (I486 = 1) with no 387, the FES AT '
+                           'BIOS and Super VGA BIOS, all memory in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
@@ -111,12 +112,39 @@ def _authenticate_tools(root, *, cache_root=None):
     return MACHINE.authenticate(root, cache_root=cache_root)
 
 
-create_build_record = MACHINE.create_build_record
+def default_seed(model=None):
+    selected = model or next(iter(SEEDS))
+    if selected not in SEEDS:
+        raise BuildError('pc386 has no model ' + str(selected))
+    return SEEDS[selected]
+
+
+def create_build_record(*arguments, model=None, seed=None, **keywords):
+    if seed is None:
+        seed = default_seed(model)
+    return MACHINE.create_build_record(*arguments, model=model, seed=seed, **keywords)
+
+
 manifest = MACHINE.manifest
-build = MACHINE.build
+
+
+def build(*arguments, model=None, seed=None, **keywords):
+    if seed is None:
+        seed = default_seed(model)
+    return MACHINE.build(*arguments, model=model, seed=seed, **keywords)
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not any(argument == '--seed' or argument.startswith('--seed=') for argument in argv):
+        model = None
+        for index, argument in enumerate(argv):
+            if argument == '--model' and index + 1 < len(argv):
+                model = argv[index + 1]
+            elif argument.startswith('--model='):
+                model = argument.split('=', 1)[1]
+        if model is None or model in SEEDS:
+            argv += ['--seed', str(default_seed(model))]
     MACHINE.main(__doc__, argv)
 
 

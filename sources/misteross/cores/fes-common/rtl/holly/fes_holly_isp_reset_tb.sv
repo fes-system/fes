@@ -384,21 +384,48 @@ module fes_holly_isp_reset_tb;
         end
     endtask
 
-    task automatic check_row_abort;
+    // Charge 'N Blast alternates these two pages. A second STARTRENDER
+    // queues work. Only an ISP reset may discard the rest of the first tile.
+    task automatic check_page_change(input logic [2:0] reset_value);
+        int first_rows, expected_completions;
+        first_rows = reset_value == 0 ? 32 : 1;
+        expected_completions = reset_value == 0 ? 2 : 1;
+        reg_write('h18, 'h200000);
         row_ready = 0;
         kick('h800);
         wait (row_valid && pixel_valid && pixel_ready && y == 1 && x == 5);
         step();
-        write_reset(6);
-        write_reset(0);
-        reg_write('h18, 'h28000);
+        if (reset_value != 0) begin
+            write_reset(reset_value);
+            write_reset(0);
+        end
+        reg_write('h18, 'h600000);
         kick('h800);
+        reg_write('h18, 'h700000); // Neither submitted target may change.
         repeat (5) step();
-        assert (row_valid && row_address == 'h05012000 && begins == 1);
+        assert (row_valid && row_address == 'h05200000 && begins == 1 && completions == 0);
         row_ready = 1;
-        wait (completions == 1);
-        assert (begins == 2 && ends == 1 && rows == 33 && row_address == 'h050287c0 && !fault);
-        step();
+        while (completions < expected_completions) begin
+            if (row_valid) begin
+                if (rows < first_rows) begin
+                    assert (row_address == 29'h05200000 + 29'(64 * rows));
+                end else begin
+                    assert (row_address == 29'h05600000 + 29'(64 * (rows - first_rows)));
+                end
+            end
+            // Count the drained row even when its aborted frame has no IRQ.
+            if (frame_done) begin
+                if (reset_value == 0 && completions == 0) begin
+                    assert (rows == first_rows);
+                end else begin
+                    assert (rows == first_rows + 32);
+                end
+            end
+            step();
+        end
+        repeat (8) step();
+        assert (begins == 2 && ends == expected_completions && completions == ends);
+        assert (rows == first_rows + 32 && !fault);
     endtask
 
     task automatic packet_word(input bit last);
@@ -481,7 +508,9 @@ module fes_holly_isp_reset_tb;
         init_fixture(); check_cached_scene_abort();
         init_fixture(); check_texture_abort(0);
         init_fixture(); check_texture_abort(1);
-        init_fixture(); check_row_abort();
+        init_fixture(); check_page_change(0);
+        init_fixture(); check_page_change(2);
+        init_fixture(); check_page_change(6);
         init_fixture(); check_ta_continues();
         init_fixture(); check_failed_render();
         init_fixture(); check_completion_edge();

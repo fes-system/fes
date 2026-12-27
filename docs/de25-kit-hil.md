@@ -79,7 +79,23 @@ is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 capture device.
 
-Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit
+with a local USB-serial console attached to Powerboat. `de25_pool.py` checks
+`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0` dynamically (override
+with `DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`): pass
+`--needs-serial` (for example `--needs-video no --needs-serial --wait --run`)
+so serial/FesOS jobs route automatically to a serial-attached kit without
+`--kit`, while non-serial Linux jobs (`--needs-video network|no`) continue using
+kits whose USB-serial is attached elsewhere (such as `CBL`). Joined kits never
+advertise `serial`. Automated `hilq` classifies deployed `platform/embedded/`
+PRs as `de25-fesos`, builds `UPLOAD.BIN` with
+[scripts/powerboat/build-de25-fesos.sh](../scripts/powerboat/build-de25-fesos.sh)
+(staging durable inputs from `FESOS_INPUTS_DIR`, default
+`/home/deano/hil-assets/fesos-inputs`), and runs Contract 5 verification via
+[scripts/powerboat/hil-de25-fesos.sh](../scripts/powerboat/hil-de25-fesos.sh).
+Mixed PRs that change `platform/embedded/` alongside other kit-facing
+subsystems are classified `mixed-fesos` and held on the board until per-cell
+dispositions or overrides are recorded, so FesOS HIL is never silently skipped.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
 separate human approval. Flash, JTAG and QSPI writes still need the owner's
 direct message.

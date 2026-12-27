@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 
-_NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|/test_)", re.I)
+_NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|_test\.(?:go|py|c|cc|cpp|sv|v)$|/test_)", re.I)
 # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so its
 # core tree routes to D25 directly; dual-board cores keep A/B routing.
 _D25_DEPLOYED = re.compile(
@@ -16,6 +16,12 @@ _D25_DEPLOYED = re.compile(
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
 )
+_FESOS_DEPLOYED = re.compile(r"^platform/embedded/", re.I)
+
+
+def fesos_path(path: str) -> bool:
+    """True for deployed bare-metal FesOS paths under ``platform/embedded/``."""
+    return not _NON_DEPLOYED.search(path) and bool(_FESOS_DEPLOYED.search(path))
 
 
 def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
@@ -24,7 +30,7 @@ def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
     if any(label.startswith("core:de25-") for label in labels):
         return "D25"
     deployed = [p for p in paths if not _NON_DEPLOYED.search(p)]
-    if any(_D25_DEPLOYED.search(p) for p in deployed):
+    if any(_D25_DEPLOYED.search(p) or _FESOS_DEPLOYED.search(p) for p in deployed):
         return "D25"
     return None
 
@@ -37,9 +43,17 @@ def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | No
     targets (one model each, capped) and does not fan a shared file out
     across the fleet. ``de25:auto`` and ``de25:all`` stay available to the
     nightly sealer; this function does not return them. A ``core:de25-all``
-    label is not a full-fleet seal.
+    label is not a full-fleet seal. Pure bare-metal FesOS paths
+    (``platform/embedded/``) build ``UPLOAD.BIN`` directly instead of a
+    Quartus core seal, so they return ``None``.
     """
-    return "de25:pr" if kit_target(paths, labels) == "D25" else None
+    labels = labels or []
+    if any(label.startswith("core:de25-") for label in labels):
+        return "de25:pr"
+    deployed = [p for p in paths if not _NON_DEPLOYED.search(p)]
+    if any(_D25_DEPLOYED.search(p) and not _FESOS_DEPLOYED.search(p) for p in deployed):
+        return "de25:pr"
+    return None
 
 
 def build_dir(builds_root, pr, head):
