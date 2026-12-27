@@ -312,6 +312,10 @@ capture stalls. If Stop fails, release the buttons and press the shortcut
 again to retry. Release held buttons after changing focus or reconnecting
 a controller.
 
+The DS board has eight gamepad bits. The launcher combines keyboard and
+pad holds before sending X, Y, L and R through the active HID keyboard
+interface as A, S, Q and W.
+
 The keyboard, pad and pen share one paired input stream, so you can hold
 a direction while drawing. The launcher waits for a new frame before
 accepting input if capture stalls for a second. Losing window focus,

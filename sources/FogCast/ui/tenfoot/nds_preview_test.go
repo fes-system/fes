@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/ndsframe"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -138,7 +139,7 @@ func TestNDSPairedStroke(t *testing.T) {
 					i--
 					continue
 				}
-				if msg.Sequence != i || (!remoteinput.ValidNDSTouch(msg.Event) && msg.Event.Kind != remoteinput.KindButton) {
+				if msg.Sequence != i || (!remoteinput.ValidNDSTouch(msg.Event) && msg.Event.Kind != remoteinput.KindButton && msg.Event.Kind != remoteinput.KindKey) {
 					t.Error(msg)
 					return
 				}
@@ -304,11 +305,13 @@ func TestNDSPairedStroke(t *testing.T) {
 	for _, key := range []struct {
 		name  string
 		usage uint8
-		code  remoteinput.Code
+		guest uint8
 	}{
-		{"c", 6, remoteinput.ButtonX}, {"q", 20, remoteinput.ButtonL}, {"e", 8, remoteinput.ButtonR},
+		{"c", 6, 4}, {"v", 25, 22}, {"q", 20, 20}, {"e", 8, 26},
 	} {
-		down.Code, up.Code = key.code, key.code
+		// X, Y, L and R use the board's HID A, S, Q and W.
+		down, _ := hidkeys.Event(key.guest, true)
+		up, _ := hidkeys.Event(key.guest, false)
 		if !a.handlePlayHIDScancode(1, key.name, key.usage, true, time.Now()) || !a.handlePlayHIDScancode(1, key.name, key.usage, false, time.Now()) {
 			t.Fatal(key)
 		}

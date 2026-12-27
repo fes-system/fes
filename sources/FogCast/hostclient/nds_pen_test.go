@@ -18,3 +18,33 @@ func TestNDSPenCoordinates(t *testing.T) {
 		}
 	}
 }
+
+func TestNDSButtonRoutes(t *testing.T) {
+	var got remoteinput.Event
+	writes := 0
+	in := NDSInput{ctx: t.Context(), write: func(e remoteinput.Event) error {
+		got = e
+		writes++
+		return nil
+	}}
+	button := remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress}
+	for _, code := range []remoteinput.Code{
+		remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight,
+		remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonSelect, remoteinput.ButtonStart,
+	} {
+		button.Code = code
+		if err := in.Button(button, false); err != nil || got != button {
+			t.Fatalf("pad %v got %+v %v", code, got, err)
+		}
+	}
+	for _, code := range []remoteinput.Code{remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
+		button.Code = code
+		if in.Button(button, false) != ErrNDSPenSession {
+			t.Fatal("missing HID", code)
+		}
+	}
+	button.Code = remoteinput.ButtonC
+	if in.Button(button, true) != ErrNDSPenSession || writes != 8 {
+		t.Fatal("unexpected control sent", got, writes)
+	}
+}

@@ -16,8 +16,8 @@ func (a *App) ForwardsCoreKeyboard() bool {
 	return a.forwardsCoreKeyboardLocked()
 }
 
-// A paired DS package also advertises fes.keyboard.hid for the local
-// keyboard. The paired input stream carries DS buttons and pen reports.
+// On a paired DS, map the keyboard to DS buttons before combining it
+// with the pad. Only the four extra buttons need HID on the wire.
 // Keep the advertised interfaces intact for session identity checks.
 func (a *App) playKeyboardLocked() (hid, keyboard bool) {
 	if a.pairedDSLocked() {

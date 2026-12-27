@@ -257,7 +257,7 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 			var err error
 			switch {
 			case pending && e.button.Kind == remoteinput.KindButton:
-				err = input.Button(e.button)
+				err = input.Button(e.button, v.session.CoreKeyboardHID)
 			case pending && e.lift:
 				err = input.Lift()
 			case pending:

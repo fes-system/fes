@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
@@ -74,12 +75,35 @@ func (in *NDSInput) Lift() error {
 	return in.err
 }
 
-func (in *NDSInput) Button(e remoteinput.Event) error {
+// Button takes a merged DS control after the launcher has accounted for
+// all physical contributors. The computer's pad has only eight bits.
+// The board reads X, Y, L and R from HID usages A, S, Q and W.
+func (in *NDSInput) Button(e remoteinput.Event, keyboardHID bool) error {
 	if e.Device != remoteinput.DeviceGamepad || e.Kind != remoteinput.KindButton || e.Player != 0 ||
 		(e.Action != remoteinput.ActionPress && e.Action != remoteinput.ActionRelease) || e.Value != 0 {
 		return ErrNDSPenSession
 	}
-	return in.send(e)
+	var usage uint8
+	switch e.Code {
+	case remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonSelect, remoteinput.ButtonStart,
+		remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight:
+		return in.send(e)
+	case remoteinput.ButtonX:
+		usage = 4
+	case remoteinput.ButtonY:
+		usage = 22
+	case remoteinput.ButtonL:
+		usage = 20
+	case remoteinput.ButtonR:
+		usage = 26
+	default:
+		return ErrNDSPenSession
+	}
+	key, ok := hidkeys.Event(usage, e.Action == remoteinput.ActionPress)
+	if !keyboardHID || !ok {
+		return ErrNDSPenSession
+	}
+	return in.send(key)
 }
 
 // KeepAlive sends an empty packet. It carries no guest input or sequence.
