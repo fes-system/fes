@@ -305,6 +305,40 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                     with self.assertRaises(BuildError):
                         bank.review_reports(self.reports)
 
+    def test_retimed_discard_requires_both_routes_and_block_input(self):
+        discard = 'guest|backing|discard'
+        copies = ('~DUPLICATE', '~C4_X91_Y14_N0_I2_dff', '~R4_X88_Y14_N0_I10_dff',
+                  '~BLOCK_INPUT_MUX_PASSTHROUGH_X91_Y14_N0_I0_dff')
+        files = {self.reports / name: (self.reports / name).read_text().splitlines(True)
+                 for name in ('topology.tsv', 'paths.tsv')}
+
+        def write(suffixes):
+            for path, lines in files.items():
+                path.write_text(''.join(line.replace(discard, discard + suffix)
+                                        for line in lines for suffix in (suffixes if discard in line else ('',))))
+
+        write(copies)
+        bank.review_reports(self.reports)
+        report = self.reports / 'paths.tsv'
+        complete = report.read_text()
+        for suffix in copies:
+            with self.subTest(suffix=suffix):
+                remaining = tuple(name for name in copies if name != suffix)
+                for extra in ((), ('',), (suffix + '_q',), ('~C4_X89_Y11_N0_I10_dff',)):
+                    write(remaining + extra)
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+                write(copies)
+                line = next(r for r in complete.splitlines(True) if discard + suffix + '\t' in r and '\thold\t' in r)
+                for changed in ('', line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+                    report.write_text(complete.replace(line, changed))
+                    with self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+        for extra in ('', '~.comb'):
+            write(copies + (extra,))
+            with self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+
     def test_avalon_wait_rise_requires_the_reviewed_split(self):
         fixture(self.reports, retimed=True)
         bank.review_reports(self.reports)

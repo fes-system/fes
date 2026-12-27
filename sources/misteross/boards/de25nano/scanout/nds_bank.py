@@ -292,13 +292,17 @@ def review_reports(directory):
     required = {SESSION + f'clocks[{i}]' for i in range(64)}
     required.update(loader + n for n in ('abandoned', 'bad_read'))
     require(required <= synchronous, 'missing synchronous reset consumer')
-    # When discard is bypassed, both routes from its combinational
-    # cell and the independently cleared duplicate must be timed.
+    # The fitted discard flag is either direct (optionally duplicated)
+    # or bypassed. For a bypass, require the complete measured route set
+    # and the independently cleared duplicate. Do not mix placements.
     discard = loader + 'guest|backing|discard'
-    copies = {n for n in synchronous if n.startswith(discard)}
-    if discard not in copies or any(n.startswith(discard + '~C4_') for n in copies):
-        expected = {discard + '~DUPLICATE', discard + '~C4_X89_Y11_N0_I10_dff', discard + '~C4_X87_Y7_N0_I48_dff'}
-        require(copies == expected, 'missing or changed synchronous reset consumer discard')
+    copies = {n[len(discard):] for n in synchronous if n.startswith(discard)}
+    require(copies in (
+        {''}, {'', '~DUPLICATE'},
+        {'~DUPLICATE', '~C4_X89_Y11_N0_I10_dff', '~C4_X87_Y7_N0_I48_dff'},
+        {'~DUPLICATE', '~C4_X91_Y14_N0_I2_dff', '~R4_X88_Y14_N0_I10_dff',
+         '~BLOCK_INPUT_MUX_PASSTHROUGH_X91_Y14_N0_I0_dff'},
+    ), 'missing or changed synchronous reset consumer discard')
     # The reset path may end at the D pin of a retimed clear register.
     # Its Q drives SCLR on the corresponding bypassed flag, including
     # both copies when the fitter duplicates the address or data flag.
