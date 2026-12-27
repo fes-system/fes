@@ -23,8 +23,10 @@ var setupSteps = []setupStep{
 	{id: "update", room: "example.setup-update"},
 	{id: "start", room: "example.setup-start"},
 	// The guided path's steps; Set up myself goes from Start to Ready.
-	{id: "systems", room: "example.setup-systems"},
+	// Games come first, so Pick your systems can tick the systems of the
+	// games it found.
 	{id: "folders", room: "example.setup-folders"},
+	{id: "systems", room: "example.setup-systems"},
 	{id: "ready", room: "example.setup-ready"},
 }
 

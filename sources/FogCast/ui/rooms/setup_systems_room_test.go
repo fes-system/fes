@@ -1,6 +1,8 @@
 package rooms
 
 import (
+	"github.com/fes-system/fes/sources/software/hostclient"
+
 	"context"
 	"slices"
 	"strings"
@@ -140,4 +142,67 @@ func TestSetupSystemsRoomWaitsForEveryJobBeforeDone(t *testing.T) {
 		defer svc.mu.Unlock()
 		return len(svc.starter) == before+2
 	})
+}
+
+func TestSetupSystemsRoomTicksTheSystemsOfTheGamesFound(t *testing.T) {
+	svc := &fakeStarterCatalogSvc{fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+		CanInstallStarterGames: true,
+		Sources:                []CatalogSourceItem{{ID: "official", Official: true}},
+		Cores: []CatalogCoreItem{
+			{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
+			{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+			{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "ROMs"},
+		},
+		StarterGames: []CatalogStarterGameItem{{SourceID: "official", ID: "thwaite", Name: "Thwaite", System: "nes"}},
+	}}}
+	folders := &fakeFolderServices{scan: hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{
+		{RootID: "a", System: "nes", State: "done", Games: 10},
+		{RootID: "b", System: "nes", State: "done", Games: 2},
+		{RootID: "c", System: "c64", State: "done", Games: 5},
+		{RootID: "d", System: "snes", State: "done", Games: 0},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: folders, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "12 games found") })
+	text := frameText(f)
+	// NES is ticked with its starter game; the C64 has games but needs its
+	// owner's ROMs, so it is listed with its count and left unticked; the
+	// Atari ST has no games, so it is not ticked either.
+	for _, want := range []string{"You have NES games", "5 games found", "Install 1 + 1"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("screen lacks %q:\n%s", want, text)
+		}
+	}
+	if nes, c64, st := strings.Index(text, "12 games found"), strings.Index(text, "5 games found"), strings.Index(text, "Atari ST"); nes > st || c64 > st {
+		t.Errorf("systems with games are not listed first:\n%s", text)
+	}
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1 && len(svc.starter) == 1
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.installed[0] != "core:official:mister.nes" {
+		t.Fatalf("installed %v", svc.installed)
+	}
+}
+
+func TestSetupSystemsRoomTicksEveryFreeSystemWithNoGamesFound(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
+		{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+	}}}
+	folders := &fakeFolderServices{scan: hostclient.LibraryScanStatus{Generation: 1}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: folders, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 2") })
+	if text := frameText(f); !strings.Contains(text, "Your FES starts empty") || strings.Contains(text, "games found") {
+		t.Fatalf("no games found screen:\n%s", text)
+	}
 }

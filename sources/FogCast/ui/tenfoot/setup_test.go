@@ -93,8 +93,12 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 	if d := snap.Room.Destination; d.LauncherAction != "setup_guided" {
 		t.Fatalf("Start opens on %+v", d)
 	}
-	// Get me playing goes through Pick your systems (no catalog here, so it
-	// offers Continue) and the games folders.
+	// Get me playing goes through the games folders, then Pick your
+	// systems (no catalog here, so it offers Continue).
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Folders", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?") && roomTextHas(s, "4 START")
+	})
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Systems", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-systems" && roomTextHas(s, "PICK YOUR SYSTEMS") && roomTextHas(s, "4 START") && roomTextHas(s, "Can't reach the catalog")
@@ -103,10 +107,6 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 		t.Fatalf("Systems without a catalog opens on %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Folders", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?") && roomTextHas(s, "4 START")
-	})
-	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitRoom(t, app, "example.setup-ready")
 	if !roomTextHas(snap, "5 READY") {
 		t.Fatal("Ready has no step tabs")
@@ -114,7 +114,7 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 	waitFor(t, app, "Ready rows", func(s Snapshot) bool {
 		return roomTextHas(s, "YOU'RE READY TO PLAY") && roomTextHas(s, "READY TO START")
 	})
-	for _, back := range []string{"example.setup-folders", "example.setup-systems", "example.setup-start", "example.setup-update", "example.setup-controllers"} {
+	for _, back := range []string{"example.setup-systems", "example.setup-folders", "example.setup-start", "example.setup-update", "example.setup-controllers"} {
 		app.HandleCommand(CmdBack, time.Now())
 		waitRoom(t, app, back)
 	}
@@ -224,7 +224,7 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
 		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 	})
-	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "network", "update", "start", "systems", "folders", "ready"}) {
+	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "network", "update", "start", "folders", "systems", "ready"}) {
 		t.Fatalf("Skip wrote %+v", p)
 	}
 	// Up from the shelf reaches the banner; its Finish setup resumes at the
@@ -235,7 +235,7 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 		t.Fatalf("banner %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
-	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start", "example.setup-systems", "example.setup-folders", "example.setup-ready"} {
+	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start", "example.setup-folders", "example.setup-systems", "example.setup-ready"} {
 		waitRoom(t, app, step)
 		app.HandleCommand(CmdSelect, time.Now())
 	}
@@ -428,8 +428,8 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 	for _, step := range []struct{ id, text string }{
 		{"example.setup-update", "YOUR FES IS UP TO DATE"},
 		{"example.setup-start", "HOW DO YOU WANT TO START?"},
-		{"example.setup-systems", "Can't reach the catalog"},
 		{"example.setup-folders", "WHERE ARE YOUR GAMES?"},
+		{"example.setup-systems", "Can't reach the catalog"},
 	} {
 		snap = waitFor(t, app, "768x432 "+step.id, func(s Snapshot) bool {
 			return s.Room.ID == step.id && s.Room.Width == 768 && roomTextHas(s, step.text)
@@ -464,8 +464,8 @@ func TestFirstRunIntermediateSafeAreaRender(t *testing.T) {
 				{"example.setup-controllers", "PICK UP A CONTROLLER"},
 				{"example.setup-update", "YOUR FES IS UP TO DATE"},
 				{"example.setup-start", "HOW DO YOU WANT TO START?"},
-				{"example.setup-systems", "Can't reach the catalog"},
 				{"example.setup-folders", "WHERE ARE YOUR GAMES?"},
+				{"example.setup-systems", "Can't reach the catalog"},
 			} {
 				snap := waitFor(t, app, step.id, func(s Snapshot) bool {
 					return s.Room.ID == step.id && s.Room.Height == tc.h && roomTextHas(s, step.text)
@@ -486,7 +486,7 @@ func TestFirstRunIntermediateSafeAreaRender(t *testing.T) {
 func walkSetupToFolders(t *testing.T, app *App) {
 	t.Helper()
 	app.SetKitWiredStatus(func() string { return "Connected  ·  192.0.2.7" })
-	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start", "example.setup-systems"} {
+	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start"} {
 		waitRoom(t, app, step)
 		app.HandleCommand(CmdSelect, time.Now())
 	}
@@ -495,7 +495,7 @@ func walkSetupToFolders(t *testing.T, app *App) {
 // walkSetupToReady goes from Controls to Ready on the guided path.
 func walkSetupToReady(t *testing.T, app *App) {
 	t.Helper()
-	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start", "example.setup-systems", "example.setup-folders"} {
+	for _, step := range []string{"example.setup-controllers", "example.setup-update", "example.setup-start", "example.setup-folders", "example.setup-systems"} {
 		waitRoom(t, app, step)
 		app.HandleCommand(CmdSelect, time.Now())
 	}
@@ -565,16 +565,16 @@ func TestFirstRunNativeRender(t *testing.T) {
 			app.HandleCommand(CmdSelect, time.Now())
 			writeHomeScreenshot(t, waitRoom(t, app, "example.setup-start"), "start")
 			app.HandleCommand(CmdSelect, time.Now())
+			writeHomeScreenshot(t, waitRoom(t, app, "example.setup-folders"), "folders")
+			app.HandleCommand(CmdSelect, time.Now())
 			writeHomeScreenshot(t, waitFor(t, app, "Systems", func(s Snapshot) bool {
 				return s.Room.ID == "example.setup-systems" && roomTextHas(s, "Can't reach the catalog")
 			}), "systems")
 			app.HandleCommand(CmdSelect, time.Now())
-			writeHomeScreenshot(t, waitRoom(t, app, "example.setup-folders"), "folders")
-			app.HandleCommand(CmdSelect, time.Now())
 			waitRoom(t, app, "example.setup-ready")
 			snap := waitFor(t, app, "Ready rows", func(s Snapshot) bool { return roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…") })
 			writeHomeScreenshot(t, snap, "ready")
-			for _, back := range []string{"example.setup-folders", "example.setup-systems", "example.setup-start", "example.setup-update", "example.setup-controllers"} {
+			for _, back := range []string{"example.setup-systems", "example.setup-folders", "example.setup-start", "example.setup-update", "example.setup-controllers"} {
 				app.HandleCommand(CmdBack, time.Now())
 				waitRoom(t, app, back)
 			}
