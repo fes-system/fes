@@ -119,7 +119,13 @@ public:
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
-			if (open && files.size() >= 3 && files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6}) {
+			if (open && file_index == 64) {
+				cartridge_while_running |= run != 0;
+				if (fail_cartridge && cartridge_words == fail_at_word)
+					return {mister::ErrorCode::io_failed, "32X cartridge transfer failure"};
+				cartridge_words += value;
+			}
+			if (open && file_index == 6) {
 				expansion_while_running |= run != 0;
 				if (fail_expansion) return {mister::ErrorCode::io_failed, "32X file transfer failure"};
 			}
@@ -177,6 +183,8 @@ public:
 			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
 			dout = 0;
 			const auto& command = files.back();
+			// The selected index persists across all 0x54 commands in a file.
+			if (count == 1 && command[0] == 0x55) file_index = word;
 			if (command == std::vector<std::uint16_t>{0x53, 0xaa}) { uploading = true; upload_at = 0; }
 			if (command == std::vector<std::uint16_t>{0x53, 0}) uploading = false;
 			if (uploading && command[0] == 0x54 && count >= 1)
@@ -278,6 +286,9 @@ public:
 	std::uint32_t run = 0, fault = 0;
 	std::vector<std::uint32_t> run_changes;
 	bool expansion_while_running = false, ignore_run_write = false;
+	bool cartridge_while_running = false, fail_cartridge = false;
+	std::uint16_t file_index = 0;
+	std::size_t cartridge_words = 0, fail_at_word = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
@@ -1767,11 +1778,13 @@ void TestMegaCd32XBoot()
 	descriptor.target.programming_profile = "de25-mister-shell-v1";
 	descriptor.abi.minor = 6;
 	descriptor.format = 6;
+	descriptor.abi.major = 1;
 	assert(!MisterMegaCdBoot(descriptor));
 	descriptor.has_firmware = true;
 	CoreFirmwareSlot slot;
 	slot.id = "sega32x";
 	slot.delivery = "mister-ioctl";
+	slot.when_extensions = {".cue", ".chd"};
 	slot.files = {{"master", 6, {"32x_m_bios.bin"}, {2048}}, {"slave", 6, {"32x_s_bios.bin"}, {1024}}};
 	descriptor.firmware.slots.push_back(slot);
 	const auto* boot = MisterMegaCdBoot(descriptor);
@@ -1782,6 +1795,22 @@ void TestMegaCd32XBoot()
 	wrong = descriptor;
 	wrong.target.programming_profile = "mister-megacd-v1";
 	assert(!MisterMegaCdBoot(wrong));
+	assert(!Mister32XCartridge(descriptor));
+	slot.id = "sega32xcart";
+	slot.required = true;
+	slot.when_extensions = {".32x"};
+	slot.files.push_back({"vector", 6, {"32x_g_bios.bin"}, {256}});
+	descriptor.firmware.slots.push_back(slot);
+	assert(Mister32XCartridge(descriptor) && MisterMegaCdBoot(descriptor) == boot);
+	wrong = descriptor;
+	wrong.firmware.slots.back().files[2].sizes[0] = 512;
+	assert(!MisterMegaCdBoot(wrong) && !Mister32XCartridge(wrong));
+	wrong = descriptor;
+	wrong.firmware.slots.back().required = false;
+	assert(!Mister32XCartridge(wrong));
+	wrong = descriptor;
+	wrong.firmware.slots.back().when_extensions = {".cue"};
+	assert(!Mister32XCartridge(wrong));
 
 	// Keep the same digest, BIOS, sector zero and save slot whether or not
 	// firmware is supplied. Include two tracks to catch shifted table offsets.
@@ -1873,6 +1902,108 @@ void TestMegaCd32XBoot()
 		for (unsigned i = 0; i < 3072; i += 2)
 			assert(end[-2][1 + i / 2] == (stream[28 + i] | (stream[29 + i] << 8)));
 		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
+	}
+}
+
+void TestMegaCd32XCartridge()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	const std::size_t offset = 36 + kSega32XBootBytes;
+	Bytes stream{'F','E','S','B','O','O','T','1'};
+	stream.resize(offset + 4096);
+	PutLe32(&stream, 8, 3);
+	for (unsigned i = 0; i < 3; ++i) {
+		PutLe32(&stream, 12 + i * 8, 6);
+		PutLe32(&stream, 16 + i * 8, i == 0 ? 2048 : (i == 1 ? 1024 : 256));
+	}
+	for (std::size_t i = 36; i < stream.size(); ++i) stream[i] = std::uint8_t(i * 19 + (i >> 5));
+	std::copy_n("SEGA 32X", 8, stream.begin() + offset + 256);
+	Sha256 hash;
+	hash.Update(stream.data() + offset, stream.size() - offset);
+	const auto digest = Sha256Hex(hash.Final());
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterMegaCdCoreId;
+	descriptor.abi.minor = 6;
+	enum { success, fail_hold, fail_cart, fail_boot, fail_last, maximum };
+	for (int mode = success; mode <= maximum; ++mode) {
+		FixedClock clock;
+		FakeShell fake;
+		fake.wide = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		auto invalid = [&](const Bytes& data, const std::string& id) {
+			assert(!driver.Load32XCartridge(data, id, 100).ok());
+			assert(fake.files.empty() && fake.run && !(fake.status_word & 1));
+		};
+		invalid(stream, std::string(64, '0'));
+		invalid(Bytes(stream.begin() + offset, stream.end()), digest);
+		invalid(Bytes(stream.begin(), stream.begin() + offset), digest);
+		for (auto i : {8u, 12u, 16u, 20u, 24u, 28u, 32u}) {
+			auto bad = stream;
+			bad[i] ^= 1;
+			invalid(bad, digest);
+		}
+		for (auto size : {1022u, 1025u, 4096u, (4u << 20) + 2u}) {
+			auto bad = stream;
+			bad.resize(offset + size);
+			if (size == 4096) bad[offset + 256] ^= 1;
+			Sha256 changed;
+			changed.Update(bad.data() + offset, size);
+			invalid(bad, Sha256Hex(changed.Final()));
+		}
+		// A full cartridge needs four FileIO data commands under one download.
+		// Distinct page data makes an offset reset at a command boundary visible.
+		auto image = stream;
+		if (mode == maximum || mode == fail_last) {
+			image.resize(offset + (4u << 20));
+			for (std::size_t i = 4096; i < (4u << 20); ++i)
+				image[offset + i] = std::uint8_t(i + (i >> 9) + (i >> 20));
+		}
+		Sha256 payload;
+		payload.Update(image.data() + offset, image.size() - offset);
+		const auto id = Sha256Hex(payload.Final());
+		fake.ignore_run_write = mode == fail_hold;
+		fake.fail_cartridge = mode == fail_cart || mode == fail_last;
+		if (mode == fail_last) fake.fail_at_word = (image.size() - offset) / 2 - FesMisterShellFileBankWords;
+		fake.fail_expansion = mode == fail_boot;
+		const bool ok = mode == success || mode == maximum;
+		assert(driver.Load32XCartridge(image, id, 100).ok() == ok);
+		assert(!fake.expansion_while_running && !fake.cartridge_while_running);
+		assert(!fake.mounted);
+		const auto before = fake.files;
+		assert(!driver.Load32XCartridge(image, id, 100).ok() && fake.files == before);
+		if (!ok) {
+			assert(fake.status_word & 1);
+			if (mode == fail_hold) assert(fake.files.empty());
+			else assert(!fake.run);
+			if (mode == fail_cart) assert(fake.files.size() == 4);
+			if (mode == fail_last) assert(fake.files.size() == 7 && fake.cartridge_words == fake.fail_at_word);
+			continue;
+		}
+		assert(!(fake.status_word & 1));
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
+		assert(fake.files.size() == (mode == maximum ? 11 : 8));
+		assert(fake.cartridge_words == (image.size() - offset) / 2);
+		std::size_t command = 0;
+		auto download = [&](std::uint16_t index, std::size_t start, std::size_t size) {
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x55, index}));
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0xff}));
+			for (std::size_t base = 0; base < size; base += 1u << 20) {
+				const auto& words = fake.files.at(command++);
+				const auto length = std::min<std::size_t>(size - base, 1u << 20);
+				assert(words.size() == length / 2 + 1 && words[0] == 0x54);
+				for (std::size_t i = 0; i < length; i += 2) {
+					const auto p = start + base + i;
+					assert(words[1 + i/2] == (image[p] | (image[p+1] << 8)));
+				}
+			}
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0}));
+		};
+		download(64, offset, image.size() - offset);
+		download(6, 36, kSega32XBootBytes);
+		assert(command == fake.files.size());
 	}
 }
 
@@ -2674,6 +2805,7 @@ int main()
 	TestMegaCdDriveOverShell();
 	TestMegaCdMountAndSave();
 	TestMegaCd32XBoot();
+	TestMegaCd32XCartridge();
 	TestMegaCdRequiresWideMegaCdCore();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
