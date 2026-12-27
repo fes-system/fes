@@ -136,8 +136,6 @@ def component_files(sources):
         sources[CORE + "rtl/pcxt_system.sv"])
     files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = st.retarget_sdram(
         sources[RAMTEST + "sdram_addon_port.v"])
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = st.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 

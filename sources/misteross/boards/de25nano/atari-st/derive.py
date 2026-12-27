@@ -30,7 +30,6 @@ def retarget_memory(source):
                                 {"before": MEMORY_MAP_BEFORE.decode(), "after": MEMORY_MAP_AFTER.decode()}]}
 
 
-TRANSPORT_MARKER = b"// Atomic register transport shared by the bring-up and standard-core wrappers.\n"
 
 
 def sha(data):
@@ -240,16 +239,6 @@ def retarget_native_low_stream(source):
     return result, {"source_sha256": sha(source), "derived_sha256": sha(result),
                     "removed_sha256": {name: sha(data) for name, data in removed.items()},
                     "changes": edits["changes"]}
-
-
-def transport(source):
-    """Only the shared atomic transport from the ZX81 computer file, unchanged."""
-    if source.count(TRANSPORT_MARKER) != 1:
-        raise ValueError("DE25 computer transport boundary changed")
-    result = (b'`include "fes_computer.vh"\n`include "generated/fes_de25_computer.vh"\n' +
-              source[source.index(TRANSPORT_MARKER):])
-    return result, {"source_sha256": sha(source), "derived_sha256": sha(result),
-                    "selection": "fes_de25_computer_transport and its two includes"}
 
 
 # One reset register reaching the whole machine through logic is a signoff

@@ -367,8 +367,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5']),
-                            ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
+        for path, cores in (('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
                             ('producers/build_c64_package.py', ['c64']),
@@ -393,6 +392,8 @@ class AffectedTests(unittest.TestCase):
                             ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'cdi', 'menu', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/fes_de25_computer_transport.v', ['atari-st', 'c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/generated/fes_de25_computer.vh', ['atari-st', 'c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),

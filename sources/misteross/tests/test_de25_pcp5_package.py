@@ -275,7 +275,7 @@ class Pcp5ProducerTests(unittest.TestCase):
             *(delegate.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             delegate.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
-            delegate.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            delegate.BOARD + "shared-rtl/generated/fes_de25_computer.vh",
             *(delegate.BOARD + "scanout/" + name
               for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
             spec.MAILBOX_SOURCE,

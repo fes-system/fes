@@ -97,8 +97,6 @@ def component_files(sources):
     files["m68000_de25.sv"], derived["m68000_de25.sv"] = derive.retarget_cpu(sources[CPU + "m68000.sv"])
     files["st_memory_de25.sv"], derived["st_memory_de25.sv"] = derive.retarget_memory(sources[CORE + "st_memory.sv"])
     files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = derive.retarget_sdram(sources[SDRAM])
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 

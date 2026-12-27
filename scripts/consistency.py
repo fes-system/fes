@@ -13,7 +13,7 @@ GENERATED = (
     ('emit-go', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_pr_control.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.hpp'),
-    ('emit-verilog', 'packages/fabric/fes_fabric_de25_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_de25_computer.vh'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_de25_computer.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_computer.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_de25_computer.hpp'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_computer.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_computer.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_computer.yaml', 'FogCast', 'protocol/internal/generated/fes_de25_computer.go'),
