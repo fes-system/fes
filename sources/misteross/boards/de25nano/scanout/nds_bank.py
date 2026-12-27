@@ -140,6 +140,13 @@ PORT_ROUTER = re.compile(
     r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
+# The fitted bridge retimed wait_rise into one peripheral register.
+# Its Q drives only ENA on eight bypassed wr_reg_writedata FFs. Those
+# paths end at its D instead of the individual data registers.
+PORT_BRIDGE = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
+PORT_WAIT = PORT_BRIDGE + 'wait_rise~R12_X84_Y39_N0_I0_dff'
+PORT_WAIT_BITS = {0, 2, 3, 5, 9, 10, 18, 22}
+
 # Retiming inserted a clocked block input after the final synchronizer.
 # It is another timed peripheral load, never a new reset source.
 PORT_BLOCK = re.compile(re.escape(PORT + '[1]') + r'~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
@@ -189,8 +196,13 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
+                n == PORT_WAIT or PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
+    data = PORT_BRIDGE + 'wr_reg_writedata'
+    direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
+    require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
+            {n for n in port if n.startswith(data)} == {f'{data}[{i}]' for i in direct},
+            'changed Avalon write-data release paths')
     return links, loads, controller
 
 

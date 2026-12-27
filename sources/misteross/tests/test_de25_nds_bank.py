@@ -40,7 +40,7 @@ def calibration(model):
 """
 
 
-def fixture(directory):
+def fixture(directory, retimed=False):
     edges, paths = [], []
 
     def path(role, source, target, clock, latch=None, reset=False):
@@ -86,7 +86,14 @@ def fixture(directory):
         release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
                 node + '_X76_Y40_N0_I13_dff', reset=False)
     release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
-    release(bank.PORT, 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|cmd_read', reset=False)
+    bridge = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
+    for name in ('cmd_read', 'wr_reg_waitrequest'):
+        release(bank.PORT, bridge + name, reset=False)
+    if retimed:
+        release(bank.PORT, bridge + 'wait_rise~R12_X84_Y39_N0_I0_dff', reset=False)
+    for i in range(32):
+        if not retimed or i not in (0, 2, 3, 5, 9, 10, 18, 22):
+            release(bank.PORT, bridge + f'wr_reg_writedata[{i}]', reset=False)
     link(bank.QUALIFIED + '[0]', bank.QUALIFIED + '[1]', video_outputs.CLOCK)
     link(bank.META, bank.SECOND, bank.BUS)
     link(bank.SECOND, bank.READY, bank.BUS)
@@ -250,6 +257,32 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                                      (29, 'SCLR_dff', 'ENA_dff')):
             split(index, clear, enable)
             with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
+                bank.review_reports(self.reports)
+
+    def test_avalon_wait_rise_requires_the_reviewed_split(self):
+        fixture(self.reports, retimed=True)
+        bank.review_reports(self.reports)
+        files = {self.reports / name: (self.reports / name).read_text()
+                 for name in ('topology.tsv', 'paths.tsv')}
+        node = 'wait_rise~R12_X84_Y39_N0_I0_dff'
+        # Even if the two inventories agree, require the exact site and
+        # register split. Neither a lookalike nor a missing FF is sufficient.
+        for old, new in [(node, 'wait_rise'), (node, node.replace('R12', 'R6')),
+                         (node, node.replace('X84', 'X85')), (node, node + '~DUPLICATE'),
+                         (node, 'cmd_waitrequest'), ('wr_reg_waitrequest', 'cmd_waitrequest'),
+                         ('wr_reg_writedata[1]', 'wr_reg_writedata[2]')]:
+            for path, text in files.items():
+                path.write_text(text.replace(old, new))
+            with self.subTest(old=old, new=new), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+        for path, text in files.items():
+            path.write_text(text)
+        report = self.reports / 'paths.tsv'
+        line = next(r for r in files[report].splitlines(True) if node in r and '\tsetup\t' in r)
+        for changed in ('', line * 2, line.replace('setup', 'recovery'),
+                        line.replace(bank.BUS, bank.REF, 1), line.replace('0.023', '-0.001')):
+            report.write_text(files[report].replace(line, changed))
+            with self.subTest(line=changed), self.assertRaises(BuildError):
                 bank.review_reports(self.reports)
 
     def test_require_timed_representatives_and_correct_release_types(self):
