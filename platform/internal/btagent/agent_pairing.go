@@ -143,6 +143,7 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	}
 	a.attempts.ForgetConnect(result.dev.Path)
 	a.resetStaleBondRemoval(result.dev.Path)
+	a.allowCall(result.dev.Path)
 	dev := result.dev
 	if existing, ok := a.devices[result.dev.Path]; ok {
 		dev = existing

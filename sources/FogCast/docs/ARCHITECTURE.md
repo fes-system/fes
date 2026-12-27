@@ -243,8 +243,8 @@ implementations must never call back into `App`).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
-idle). While a first-run setup room shows, Tenfoot also keeps a window open on
+`fes-bluetooth` on Linux kits, where bonded devices still connect by
+themselves when their button is pressed). While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices) whenever under a

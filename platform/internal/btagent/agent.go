@@ -78,8 +78,8 @@ type adapterInfo struct {
 	Discovering bool
 }
 
-// ServeWithControl dials the system bus and pairs/reconnects controllers
-// until ctx is cancelled or the bus connection fails. If ctrl is non-nil, it
+// ServeWithControl dials the system bus and pairs controllers until
+// ctx is cancelled or the bus connection fails. If ctrl is non-nil, it
 // also handles pairing-window and device-removal commands from the local UI.
 func ServeWithControl(ctx context.Context, ctrl *ControlServer) error {
 	conn, err := net.DialTimeout("unix", systemSocket, 2*time.Second)
@@ -89,7 +89,7 @@ func ServeWithControl(ctx context.Context, ctrl *ControlServer) error {
 	return RunWithControl(ctx, conn, ctrl)
 }
 
-// RunWithControl pairs and reconnects Bluetooth controllers until ctx is
+// RunWithControl pairs Bluetooth controllers until ctx is
 // cancelled or the bus connection fails. The caller redials.
 func RunWithControl(ctx context.Context, raw io.ReadWriteCloser, ctrl *ControlServer) error {
 	defer raw.Close()
@@ -164,6 +164,9 @@ type agent struct {
 	pairingCancel            context.CancelFunc
 	deviceGeneration         map[string]uint64
 	pairDisconnected         map[string]bool
+	// callUntil is how long FES itself may connect each paired device; see
+	// allowCall.
+	callUntil map[string]time.Time
 
 	pairingUntil           time.Time
 	pairingTimer           *time.Timer
@@ -208,6 +211,31 @@ func (a *agent) clock() time.Time {
 
 func (a *agent) pairingActive(now time.Time) bool {
 	return !a.pairingUntil.IsZero() && now.Before(a.pairingUntil)
+}
+
+// allowCall lets the agent connect a paired device for the next callWindow.
+// A device that is merely paired and disconnected is never called: a pad can
+// be paired with several consoles, and calling it takes it away from the one
+// it is being played on. It connects by itself when its button is pressed.
+// The agent calls only a device that just finished pairing here, or one that
+// is discoverable while the person has a pairing window open.
+func (a *agent) allowCall(devicePath string) {
+	if a.callUntil == nil {
+		a.callUntil = map[string]time.Time{}
+	}
+	a.callUntil[devicePath] = a.clock().Add(callWindow)
+}
+
+func (a *agent) mayCall(devicePath string) bool {
+	return a.clock().Before(a.callUntil[devicePath])
+}
+
+// noteDiscovered handles a discovery result: BlueZ reports RSSI only for a
+// device that answered the scan.
+func (a *agent) noteDiscovered(devicePath string, props map[string]any) {
+	if _, seen := props["RSSI"]; seen && a.pairingActive(a.clock()) {
+		a.allowCall(devicePath)
+	}
 }
 
 func (a *agent) resetPairingTimer(d time.Duration) {
