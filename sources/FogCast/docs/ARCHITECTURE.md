@@ -1039,6 +1039,13 @@ target handlers, runtime lifecycle, image assembly, or FPGA builds. The FES
 parent selects the FogCast revision and owns image integration and release
 evidence.
 
+On a kit's own display (`-gfx menu-display` or `linuxfb`), `fogcast-tenfoot`
+binds its main thread, which runs the UI loop and draws, to the fast CPU cores
+before the UI starts (`cmd/fogcast-tenfoot/fastcpu.go`). It takes the cores
+that `/proc/cpuinfo` does not list as Cortex-A55, so on a DE25 the two
+Cortex-A76; with one kind of core, as on a DE10, it binds nothing. All other
+threads may run on every core.
+
 The host API and catalog CLI share `fogcast.PathsForConfig` when given an
 explicit `--config`, so scans and API reads use the same selected index,
 staging area, media stores, and core-package directory. Relative config paths
