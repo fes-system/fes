@@ -104,12 +104,12 @@ func (a *App) settingsKitNetworkRowsLocked() []SettingsRow {
 		)
 	}
 	if a.kitNetworkDraftChangedLocked() {
-		rows = append(rows, SettingsRow{ID: netApplyRow, Label: "Use this address", Value: "A apply"})
+		rows = append(rows, SettingsRow{ID: netApplyRow, Label: "Use this address", Value: a.padHintLocked("A apply")})
 	}
 	if n.state.Trial {
-		value := "A keep"
+		value := a.padHintLocked("A keep")
 		if left := n.trialUntil.Sub(a.clockNowLocked()); left > 0 {
-			value = fmt.Sprintf("A keep  ·  back to DHCP in %ds", int(left.Seconds()+0.5))
+			value = a.padHintLocked(fmt.Sprintf("A keep  ·  back to DHCP in %ds", int(left.Seconds()+0.5)))
 		}
 		rows = append(rows, SettingsRow{ID: netKeepRow, Label: "Keep " + n.state.Address, Value: value})
 	}

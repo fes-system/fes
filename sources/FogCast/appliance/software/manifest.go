@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const Format = 1
@@ -71,6 +72,17 @@ type Compatibility struct {
 type Release struct {
 	ID       string   `json:"id"`
 	Manifest Manifest `json:"manifest"`
+}
+
+// ProvenanceCommitted is the provenance key holding the commit time (RFC 3339)
+// of the FogCast source a release was built from.
+const ProvenanceCommitted = "fogcast_committed"
+
+// Committed is when the release's source was committed. ok is false for a
+// release built before the time was recorded.
+func (m Manifest) Committed() (committed time.Time, ok bool) {
+	committed, err := time.Parse(time.RFC3339, m.Provenance[ProvenanceCommitted])
+	return committed, err == nil
 }
 
 func ValidID(id string) bool { return hashPattern.MatchString(id) }

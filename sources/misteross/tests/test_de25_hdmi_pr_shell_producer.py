@@ -228,7 +228,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'atari_st', 'apple2', 'pc286', 'coleco'])
+                         ['idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'apple2', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -260,7 +260,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
             'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
             'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
-            'boards/de25nano/shared-rtl/fes_st_med_high_capture.v',
+            'boards/de25nano/atari-st/fes_st_med_high_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
             'cores/fes-common/rtl/ay/zonx_ay.v',
             'boards/de25nano/hdmi_pr_shell/c64_pr_disk_store.v',
@@ -278,10 +278,10 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pcxt/rtl/pcxt_machine.sv',
             'cores/fes-pcxt/vendor/mcl86/i8088.sv',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
-            'boards/de25nano/hdmi_pr_shell/atari_st_pr_window_memory.v',
-            'boards/de25nano/hdmi_pr_shell/persona_atari_st_wrapper.v',
+            'boards/de25nano/atari-st/hdmi_pr_persona/atari_st_pr_window_memory.v',
+            'boards/de25nano/atari-st/hdmi_pr_persona/persona_atari_st_wrapper.v',
             'boards/de25nano/atari-st/derive.py',
-            'boards/de25nano/shared-rtl/fes_st_rom_sdram.v',
+            'boards/de25nano/atari-st/fes_st_rom_sdram.v',
             'cores/fes-atari-st/rtl/st_system.sv',
             'cores/fes-atari-st/rtl/st_machine.sv',
             'cores/fes-atari-st/rtl/st_io.sv',
@@ -594,7 +594,7 @@ class ProducerUnitTests(unittest.TestCase):
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_audio_mux.v',
                      'personas_realcore.v',
                      'c64_pr_disk_store.v', 'pcxt_pr_window_memory.v',
-                     'atari_st_pr_window_memory.v', 'fes_pr_window_capture_arbiter.v',
+                     *family_persona_files('*_pr_window_memory.v'), 'fes_pr_window_capture_arbiter.v',
                      'apple2_pr_firmware_rom.v', 'apple2_pr_disk_store.v'):
             with self.subTest(file=Path(name).name):
                 extra = []
@@ -3278,7 +3278,7 @@ int main(int argc, char** argv) {{
             'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
             'c64': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_c64.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
-            'atari_st': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_atari_st.py',
+            'atari_st': MISTEROSS / 'boards/de25nano/atari-st/hdmi_pr_persona/persona_atari_st.py',
         }
         for pid, ppath in persona_paths.items():
             mod = load_py(ppath, f'pr_guard_test_{pid}')
@@ -3426,7 +3426,6 @@ int main(int argc, char** argv) {
             *family_persona_files('*_wrapper.v'),
             shell_dir / 'persona_c64_wrapper.v',
             shell_dir / 'persona_pcxt_wrapper.v',
-            shell_dir / 'persona_atari_st_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',
@@ -3503,7 +3502,6 @@ int main(int argc, char** argv) {
             *family_persona_files('*_wrapper.v'),
             shell_dir / 'persona_c64_wrapper.v',
             shell_dir / 'persona_pcxt_wrapper.v',
-            shell_dir / 'persona_atari_st_wrapper.v',
             shell_dir / 'persona_apple2_wrapper.v',
             shell_dir / 'persona_pc286_wrapper.v',
             shell_dir / 'persona_coleco_wrapper.v',

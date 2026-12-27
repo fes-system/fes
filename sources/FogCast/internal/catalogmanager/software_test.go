@@ -22,6 +22,10 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
+// testFactoryCommitted is when the source of the tests' factory releases was
+// committed, before anything their channels publish unless a test says so.
+const testFactoryCommitted = "2026-11-30T00:00:00Z"
+
 func testSoftwareBundle(t *testing.T, board, version string, base ...string) (software.Release, []byte) {
 	t.Helper()
 	files := fstest.MapFS{}
@@ -31,7 +35,13 @@ func testSoftwareBundle(t *testing.T, board, version string, base ...string) (so
 	}
 	m := software.Manifest{
 		Format: software.Format, Board: board, Architecture: "armv7", BaseContract: contract, Version: version,
-		Interfaces: map[string]string{"runtime": "2"}, Provenance: map[string]string{"fes": "test"},
+		Interfaces: map[string]string{"runtime": "2"}, Provenance: map[string]string{"fes": "test", software.ProvenanceCommitted: "2026-12-01T00:00:00Z"},
+	}
+	switch {
+	case strings.HasPrefix(version, "late-"):
+		m.Provenance[software.ProvenanceCommitted] = "2026-11-29T00:00:00Z"
+	case strings.HasPrefix(version, factoryVersionPrefix):
+		m.Provenance[software.ProvenanceCommitted] = testFactoryCommitted
 	}
 	for _, p := range append(append([]string{}, software.RequiredExecutables...), "share/fogcast/assets/"+version) {
 		data := []byte(p + version)
@@ -52,6 +62,17 @@ func testSoftwareBundle(t *testing.T, board, version string, base ...string) (so
 		t.Fatal(err)
 	}
 	return software.Release{ID: id, Manifest: m}, buf.Bytes()
+}
+
+// withCommitted is release with another source commit time, "" for none.
+func withCommitted(release software.Release, committed string) software.Release {
+	m := release.Manifest
+	m.Provenance = map[string]string{"fes": "test"}
+	if committed != "" {
+		m.Provenance[software.ProvenanceCommitted] = committed
+	}
+	id, _ := m.ID()
+	return software.Release{ID: id, Manifest: m}
 }
 
 func entryFor(release software.Release, published string, bundle []byte) corecatalog.SoftwareV2 {
@@ -85,7 +106,10 @@ func TestPlanKitSoftware(t *testing.T) {
 	// release and holds back the old selection.
 	factoryV2, _ := testSoftwareBundle(t, "de10-nano", "factory-ba5e00000002", "fes-base-v2")
 	heldBack := softwarecontrol.Status{State: softwarecontrol.State{Selected: newer.ID}, ActiveBundle: factoryV2.ID, HeldBack: newer.ID}
-	releases := []software.Release{factory, older, newer, operator, factoryV2}
+	// A card written after the channel's last release holds newer software.
+	freshCard := withCommitted(factory, "2026-12-08T00:00:00Z")
+	unknownAge := withCommitted(factory, "")
+	releases := []software.Release{factory, older, newer, operator, factoryV2, freshCard, unknownAge}
 	channel := []SourceState{sourceWith(true, olderEntry, newerEntry, de25Entry)}
 
 	for _, tc := range []struct {
@@ -98,6 +122,8 @@ func TestPlanKitSoftware(t *testing.T) {
 		unusable  map[string]bool
 	}{
 		{"factory follows the channel", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, newer.ID, nil},
+		{"factory newer than the channel stays", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: freshCard.ID}}, SoftwareCurrent, false, newer.ID, nil},
+		{"factory of unknown age waits for a person", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: unknownAge.ID}}, SoftwareAvailable, false, newer.ID, nil},
 		{"older channel release moves forward", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID}}, SoftwareAvailable, true, newer.ID, nil},
 		{"current release", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: newer.ID}}, SoftwareCurrent, false, newer.ID, nil},
 		{"operator release waits for a person", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: operator.ID}}, SoftwareAvailable, false, newer.ID, nil},
@@ -180,6 +206,10 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 	otherBase, otherBaseBytes := testSoftwareBundle(t, "de10-nano", "kit-2026.12.10", "fes-base-v2")
 	otherBaseEntry := entryFor(otherBase, "2026-12-10T00:00:00Z", otherBaseBytes)
 
+	// Published after the card was made, from source older than the card's.
+	late, lateBytes := testSoftwareBundle(t, "de10-nano", "late-release")
+	lateEntry := entryFor(late, "2026-12-11T00:00:00Z", lateBytes)
+
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +226,8 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 			_, _ = w.Write(sig)
 		case "/" + entry.URL:
 			_, _ = w.Write(newerBytes)
+		case "/" + lateEntry.URL:
+			_, _ = w.Write(lateBytes)
 		case "/blobs/other.tar":
 			_, _ = w.Write(otherBytes)
 		case "/" + otherBaseEntry.URL:
@@ -270,6 +302,22 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 	}
 	if kit.installed != nil || kit.queued != "" {
 		t.Fatal("a mislabelled bundle reached the kit")
+	}
+
+	// An update never takes the kit back to older source on its own.
+	publish(lateEntry)
+	if offer, err := updater.Offer(context.Background(), true); err != nil || offer.Entry.ID != late.ID || !offer.Automatic {
+		t.Fatalf("late offer = %+v, %v", offer, err)
+	}
+	job, err = updater.Install(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitForJob(t, mgr, job.ID); snap.Phase != PhaseFailed || !strings.Contains(snap.Error, "not newer than the one on the card") {
+		t.Fatalf("late job = %+v", snap)
+	}
+	if kit.installed != nil || kit.queued != "" {
+		t.Fatal("an older bundle reached the kit")
 	}
 
 	// A bundle for another base image never reaches the kit, and the entry is

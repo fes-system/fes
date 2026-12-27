@@ -233,8 +233,8 @@ The sealed shell is `fes.computer` 1.0. `top.v` instantiates
 with the ZX81 tape unit and the session-display plane.
 Shells that leave the plane off keep the `fes_computer_mailbox` port list in
 that same file; that wrapper ties the plane response inputs idle.
-Atari ST instantiates `fes_computer_mailbox_direct` from
-`fes_computer_mailbox_direct.v` in that directory. The accepting edge assigns
+Atari ST instantiates its own `fes_computer_mailbox_direct` from
+`cores/fes-atari-st/rtl`. The accepting edge assigns
 `acknowledged_toggle` from the synchronized request and does not elaborate
 the display-wait hold. The command payload is registered beside that request
 synchronizer. Only the request toggle is an `async_reg` synchronizer; the
