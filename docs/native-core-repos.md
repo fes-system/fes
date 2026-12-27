@@ -97,6 +97,18 @@ It counts each failed rule once, including rules with both a display
 crossing and a memory or audio crossing. A compile-only run retains the
 raw findings and cannot qualify a package.
 
+The DS audio source shares the Bank B port reset. Its timed release
+destinations identify the live bits in the held stereo sample. With
+direct DAC output, bits 6–15 and 22–31 carry the two 10-bit channels.
+Selectable speaker attenuation can shift each channel right by six,
+so all 32 positions can carry data. The fitted query follows every
+live bit to its matching PCM bit on the audio PLL. It checks setup,
+hold and data delay in each of four operating conditions, including
+the effective 10 ns maximum, 0 ns minimum and 10 ns data delay.
+The [scanout review](../sources/misteross/boards/de25nano/scanout/min_scanout_findings.py)
+requires the same width in the two-stage stereo crossing. A missing
+bit, a different combination of bits or a mismatch stops export.
+
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
 reads that file from the family repository at its pin.

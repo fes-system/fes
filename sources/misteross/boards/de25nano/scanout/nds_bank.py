@@ -4,7 +4,8 @@ The clock50 calibration reader holds a successful status until configuration
 reset. Its level enters the AXI clock through two registers. The EMIF's
 controller-ready output is synchronous to that port. The HDMI configuration
 release shares clock50 but must have no loads in the calibration controller.
-The combined RDC and CDC tables are checked by their respective owners.
+The same reset inventory identifies the live stereo bits. Check each timed
+transfer to the audio PLL before comparing the combined scanout CDC table.
 """
 import hashlib
 import json
@@ -16,7 +17,7 @@ from boards.de25nano.scanout import bridge_reset, machine_findings, output_reset
 from scripts.fes_build_common import BuildError
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-nds-bank-b-v3'
+POLICY = 'de25-nds-bank-b-v4'
 PROJECT = Path('combined/hps/project')
 REF = 'fes_video_inst|video_clock|iopll_0_refclk'
 BUS = bridge_reset.PERIPHERAL
@@ -47,7 +48,18 @@ HARD_TO = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
 IP_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
 IP_PATH = 'fes_fpga_ddr/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/' + IP_SDC
 CDC_ROW = [LEVEL, META, REF, BUS, 'Asynchronous transfer', '']
-REPORTS = {'topology.tsv', 'paths.tsv', *(f'calibration-{i}.rpt' for i in range(4))}
+PCM_SOURCE = 'fes_audio_inst|audio|held_sample'
+PCM_TARGET = 'fes_audio_inst|audio|pcm'
+# Direct DAC output has six constant low bits in each channel. After
+# selectable attenuation those bits carry signal too.
+PCM_BITS = {20: (*range(6, 16), *range(22, 32)), 32: tuple(range(32))}
+PCM_CHECKS = {
+    'setup': ('Max Delay Exception', '47: set_max_delay', '10.000'),
+    'hold': ('Min Delay Exception', '48: set_min_delay', '0.000'),
+    'data': ('Max Delay Exception (Datapath Only)', '45: set_data_delay', '10.000'),
+}
+REPORTS = {'topology.tsv', 'paths.tsv', *(f'calibration-{i}.rpt' for i in range(4)),
+           *(f'pcm-{i}-{kind}.rpt' for i in range(4) for kind in PCM_CHECKS)}
 # Compiled paths, including the derived board wrapper that checks AXI-Lite
 # RRESP and connects the port reset to EMIF independently of guest reset.
 PINNED = {
@@ -217,6 +229,47 @@ def calibration_delay(directory):
     return delays
 
 
+def pcm_timing(directory, port, models):
+    """Match the timed source registers to the same PCM bits on the audio PLL."""
+    from boards.de25nano.producers.review_audio_clocks import NDS_MASTER
+    from boards.de25nano.scanout import async_inputs as a
+
+    held = {name for name in port if name.startswith(PCM_SOURCE)}
+    bits = PCM_BITS.get(len(held), ())
+    require(bits and held == {f'{PCM_SOURCE}[{i}]' for i in bits}, 'unexpected stereo register inventory')
+    targets = {f'{PCM_SOURCE}[{i}]': f'{PCM_TARGET}[{i}]' for i in bits}
+    worst = {}
+    for index, model in enumerate(models):
+        for kind, (field, command, bound) in PCM_CHECKS.items():
+            text = (directory / f'pcm-{index}-{kind}.rpt').read_text()
+            require(re.findall(r'^Snapshot:\s*\n\s*(\S+)', text, re.M) == ['final'],
+                    'PCM snapshot is not final')
+            paths = re.split(r'^;\s*Path Summary\s*;\s*$', text, flags=re.M)[1:]
+            require(len(paths) == len(bits), 'missing or extra stereo paths')
+            exception = (f'nds-clocks.sdc:{command} -from [get_registers {{{PCM_SOURCE}[*]}}] '
+                         f'-to [get_registers {{{PCM_TARGET}[*]}}] {bound}')
+            seen = set()
+            for path in paths:
+                blocks = re.split(r'^;\s*Statistics\s*;\s*$', path, flags=re.M)
+                require(len(blocks) == 2, 'incomplete stereo timing summary')
+                props = a.rows(blocks[0])
+                source = a.value(props, 'From Node')
+                require(source not in seen and targets.get(source) == a.value(props, 'To Node'),
+                        'missing, repeated or crossed stereo bit')
+                seen.add(source)
+                require([row[0] for row in props if row and 'Delay Exception' in row[0]] == [field],
+                        'ambiguous stereo delay exception')
+                for key, value in {
+                    'Launch Clock': BUS, 'Latch Clock': NDS_MASTER, 'Worst-Case Operating Conditions': model,
+                    'SDC Exception': exception, field: bound,
+                }.items():
+                    require(a.value(props, key) == value, 'changed stereo ' + key)
+                slack = a.number(a.value(props, 'Slack').removesuffix(' (MET)'), 'stereo ' + kind)
+                worst[kind] = min(worst.get(kind, slack), slack)
+    return {'bits': list(bits), 'path_count': len(bits) * len(models) * len(PCM_CHECKS),
+            'worst_slack_ns': {k: str(v) for k, v in worst.items()}}
+
+
 def review_reports(directory):
     """Cross-check independent inventories and timing paths, never just counts."""
     from boards.de25nano.scanout import async_inputs as a
@@ -282,7 +335,9 @@ def review_reports(directory):
         require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or
                 {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous)),
                 'missing timed ' + bit)
-    return {'path_count': sum(map(len, coverage.values())) + len(delays),
+    pcm = pcm_timing(directory, synchronous, delays)
+    return {'path_count': sum(map(len, coverage.values())) + len(delays) + pcm['path_count'],
+            'pcm': pcm,
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
             'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
             'worst_slack_ns': {name: str(value) for name, value in sorted(worst.items())}}
