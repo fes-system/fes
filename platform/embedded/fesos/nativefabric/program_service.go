@@ -118,6 +118,7 @@ type programService struct {
 	rearm          bool
 	backendClaimed            bool
 	capabilities              uint32
+	machineModel              uint16 // Last acknowledged fes.machine.model commit for this launch, under viewMu.
 	coreV2Active              bool
 	coreV2Capabilities        uint64
 	coreV2KeyEvents           bool
@@ -510,6 +511,23 @@ func (s *ProgramService) Capabilities(session ProgramSession) uint32 {
 	return p.capabilities
 }
 
+// RunningMachineModel returns the active fes.machine.model word for this
+// presentation. Reading the published view needs no storage or guest traffic.
+func (s *ProgramService) RunningMachineModel(coreID, packageID string, generation uint64) (uint16, bool) {
+	if s == nil || s.state == nil {
+		return 0, false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	v := &p.view
+	if v.State != ProgramRunning || v.Identity.CoreID != coreID || v.Identity.PackageID != packageID ||
+		v.Generation != generation || p.capabilities&cg.FesComputerCapabilityMachineModel == 0 {
+		return 0, false
+	}
+	return p.machineModel, true
+}
+
 // GamepadCapable reports whether controller button inputs should route to the
 // active session (via fes.gamepad.ports on fes.computer, fes.input.gamepad on
 // fes.core 2.0, or fes.gamepad 1.0 on fes.mister-shell).
@@ -602,6 +620,7 @@ func (p *programService) publish(view ProgramServiceStatus) {
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.machineModel = 0 // Fresh configuration starts at model zero, including volatile launches.
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0
 		p.coreV2KeyEvents = false

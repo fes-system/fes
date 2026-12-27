@@ -4,10 +4,6 @@ This guide explains how the Linux-free DE25-Nano stack is constructed today:
 its boot chain, privilege boundaries, Go package delegation, core launch/return
 lifecycle, and QEMU vs DE25-Nano board split.
 
-> **Opt-in status:** Building native Go, entry, BL31, U-Boot or flash images
-> requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Host Go tests and CI suites need
-> no opt-in and touch no hardware.
-
 ---
 
 ## 1. Boot Chain and Privilege Levels
@@ -242,6 +238,13 @@ Select alone opens the in-play controls for C64 and Spectrum sessions with a
 session display and HID keyboard, and for ZX81 with CPU HDMI running. Tenfoot draws the layout on the same
 1280×720 plane that shows the surround during play. A short Select still goes
 to the guest. Home and the configured Stop chord retain their gameplay roles.
+
+For cores with `fes.machine.model`, Tenfoot gets the running model through
+`ProgramService.RunningMachineModel`. The service remembers the model the
+core accepted under reset after title and media overrides. A fresh launch
+without a restore starts at model zero. The lookup checks the running core,
+package and generation against the cached session view. It reads no settings
+and sends no mailbox commands during gameplay.
 
 While Tenfoot has focus, the input poller neutralizes the guest and routes
 physical keyboard and gamepad events to the UI. The local

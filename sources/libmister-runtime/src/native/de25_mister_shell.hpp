@@ -286,6 +286,10 @@ public:
 	// Mount the CD BIOS and internal backup RAM, then serve CDD and CDDA.
 	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
 		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
+	// A 32X cartridge takes the Mega-CD port's cartridge bus, without the
+	// CD drive, internal backup RAM or a save file.
+	Error Load32XCartridge(const std::vector<std::uint8_t>& bytes, const std::string& base_media_id,
+		std::uint64_t deadline);
 	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
 	// psx_mount_cd does, then serves its SD and heartbeat requests from a
 	// worker until the core is held or the session ends.
