@@ -282,6 +282,13 @@ python3 scripts/native_core.py assemble \
 `fes_ref`. `--output` must be absent or empty. Assembly writes
 `native-core-assembly.json` at the top of the output.
 
+`core_dev.py prepare` in an assembled tree builds a package only if the tree
+is that one commit unchanged, its origin is
+`https://github.com/fes-system/fes-<family>`, and the core's recipe is a row
+of the family's `fes/core.toml`. It runs the scripts of `fes_ref`, not of the
+fes commit the distribution pins. A recipe's `producer_options` go to the
+producer's `_require_clean_source` and `create_build_record` as keywords.
+
 Plan that repository's CI jobs, and the nightly matrix for whatever
 `config/cores.toml` currently pins:
 

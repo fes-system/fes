@@ -387,6 +387,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.expandDataPartitionLocked()
 		}
+	case "storage-page-pin":
+		if cmd == CmdSelect {
+			a.toggleContentPagePINLocked()
+		}
 	case "bt-pair":
 		if cmd == CmdSelect {
 			a.toggleSettingsBluetoothPairingLocked()

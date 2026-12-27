@@ -59,7 +59,7 @@ func (a *App) toggleProgrammingLocked() {
 		a.programming.enabled[id] = true
 	}
 	if err := a.persistPrefsLocked("programming"); err != nil && !errors.Is(err, ErrPreferencesPending) {
-		a.guestKeyboard.Status = "Session only · Esc / B to play"
+		a.guestKeyboard.Status = "Session only · Esc / " + a.padHintLocked("B") + " to play"
 		return
 	}
 	a.resumeRoomSessionLocked()

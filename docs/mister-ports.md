@@ -99,6 +99,13 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    its own `fes/tested.toml`. The website rebuilds daily from the forks, so a
    file merged there goes live without a website PR.
 
+An upstream whose history holds files FES may not publish, such as a console's
+BIOS, is not forked. Its repository starts from a copy of that history without
+them, and each commit of its `master` ends with the line
+`FES-Upstream-Commit: <id>`, from which the catalog names the upstream commit.
+Such a port has no weekly sync: its `fes/mirror.sh` rewrites a new upstream
+version ([ColecoVision](https://github.com/fes-system/ColecoVision_MiSTer)).
+
 Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the
 merge base with `master` is the upstream commit the catalog names. A merged

@@ -122,8 +122,9 @@ simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). The `de25-combined` family runs the DE25 ZX81 client proof with its
-native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+family). The `de25-combined` family runs the runtime's DE25 clients, native and
+AArch64, against the reference computer. No core contains that machine, so a
+failure turns the nightly red but holds back no cell.
 A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt

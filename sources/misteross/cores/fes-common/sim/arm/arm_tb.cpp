@@ -520,6 +520,30 @@ static void thumb(Rig &r) {
     expect("Thumb literal",r.mem[0],0x55aa);
 }
 
+static void load_pc(Rig &r) {
+    for (bool legacy : {false,true}) {
+        if (!v5 && !legacy) continue;
+        r.reset();
+        if (v5) {
+            r.set(0,legacy ? 0x8000 : 0);
+            r.step(0xee010f10); // MCR p15,0,r0,c1,c0,0
+            r.step(0xee111f10);
+            expect("control fixed ones",r.get(1),legacy ? 0x8078 : 0x78);
+        }
+        r.set(2,0x301);
+        r.set(13,0x200);
+        r.mem[128] = 0x301;
+        r.mem[129] = 0x400;
+        r.step(0xe49df004); // LDR pc,[sp],#4
+        expect("LDR pc target",r.cpu.pc,0x300);
+        expect("LDR pc T",r.cpu.thumb,!legacy);
+        if (legacy) r.step(0xe12fff12); // BX r2 still selects Thumb
+        r.step(0xbd00); // POP {pc}
+        expect("POP pc target",r.cpu.pc,0x400);
+        expect("POP pc T",r.cpu.thumb,legacy);
+    }
+}
+
 static void exceptions(Rig &r) {
     r.reset();
     r.step(0xe321f01f); // MSR CPSR_c,#SYS, enable IRQ and FIQ
@@ -621,6 +645,23 @@ static void control(Rig &r) {
     expect("ITCM readback",read9(1,1),0x20);
     expect("data segment retained",read9(0,0),1);
     expect("instruction load retained",read9(0,1),0x80000003);
+    r.set(0,0xffffff7f);
+    r.step(0xe128f000); // MSR CPSR_f,r0 sets NZCV and Q
+    r.step(0xee010f10); // probe c1, keep little-endian
+    r.step(0xee11ff10); // MRC p15,0,APSR_nzcv,c1,c0,0
+    expect("control fixed zeros in NZCV",r.status(),0x080000d3);
+    r.step(0xee111f10);
+    expect("control writable fields",r.get(1),0x000ff07d);
+    // Probe each input independently, including the endian control
+    // latch. Only inspect the CP15 output before resetting the core.
+    for (unsigned bit=0; bit<32; ++bit) {
+        r.set(0,1u << bit);
+        r.step(0xee010f10);
+        bool writable = bit == 0 || bit == 2 || bit == 7 || (bit >= 12 && bit <= 19);
+        expect("control single bit",r.cpu.cp15_control,0x78 | (writable ? 1u << bit : 0));
+        r.reset();
+        expect("control reset",r.cpu.cp15_control,0x78);
+    }
     r.set(0,0x52078);
     r.step(0xee010f10); // enable TCM and high vectors
     expect("control",r.cpu.cp15_control,0x52078);
@@ -646,6 +687,33 @@ static void control(Rig &r) {
     expect("reset instruction lockdown",read9(0,1),0);
 }
 
+// The architectural PC belongs to this fetch, even across a carry,
+// a paused EXEC, a redirect or a reset that discards the instruction.
+static void pc_operands(Rig &r) {
+    for (u32 entry : {0x100u,0xfff8u,0x7ffffffcu,0xfffffff8u,0xfffffffcu}) {
+        r.reset(entry);
+        r.issue(0xe1a0200f); // MOV r2,pc
+        r.tick(false,true,~0u);
+        r.tick(true,false,0);
+        expect("R15",r.get(2),entry+8);
+        r.set(1,3);
+        u32 pc = r.cpu.pc;
+        r.step(0xe08f211f); // ADD r2,pc,pc,LSL r1
+        expect("shifted R15",r.get(2),(pc+12)+((pc+12)<<3));
+        pc = r.cpu.pc;
+        r.step(0xe58cf000); // STR pc,[r12]
+        expect("store R15",r.mem[0],pc+12);
+        pc = r.cpu.pc;
+        r.step(0xe88c8004); // STMIA r12,{r2,pc}
+        expect("multiple R15",r.mem[1],pc+12);
+        r.issue(0xe1a0200f);
+        r.reset(entry|3);
+        r.step(0x4678); // MOV r0,pc
+        r.step(0x6008); // STR r0,[r1]
+        expect("Thumb high-half R15",r.mem[0],entry+6);
+    }
+}
+
 int main() {
     Rig rig;
     alu(rig);
@@ -655,7 +723,9 @@ int main() {
     thumb(rig);
     exceptions(rig);
     control(rig);
+    load_pc(rig);
     paired_writes(rig);
+    pc_operands(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }
