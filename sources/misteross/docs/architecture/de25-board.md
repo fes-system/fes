@@ -951,8 +951,8 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 14
-partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`, `riscv`,
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 13
+partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
@@ -1012,12 +1012,6 @@ leaving the static `pr_base_b2` shell unchanged:
   100 MHz `fes_gp` (`caps=0x000f`), `pong_game`, and `320x240` scanner feeding
   `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=1`) +
   `fes_de25_hps_window_capture` (`persona_pong_b2.sdc`, `fes_video_720p.v`, and
-  `fes_gp_crossing.v` removed).
-- `riscv` (`0xc0030005`, `fes.riscv`, `capture: "de25-native"`): single-clock
-  100 MHz `fes_application_gp` (`.ENABLE_HPS_DDR(1)`, `.ENABLE_SESSION_DISPLAY(1)`,
-  `caps=0x0903`) and `160x120` framebuffer scanner feeding
-  `fes_de25_raw_capture` (`FVI1`, RGB332 `PALETTE_WORDS=64`) +
-  `fes_de25_hps_window_capture` (`persona_riscv_b2.sdc`, `fes_video_720p.v`, and
   `fes_gp_crossing.v` removed).
 - `apple2` (`0xc003000a`, `fes.apple2`, `capture: "de25-native"`):
   `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM,

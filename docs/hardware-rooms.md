@@ -13,7 +13,7 @@ Sinclair workbench.
 
 `example.system` covers the ZX81 family, Commodore 64, the Spectrum 48K/128K/+3
 and Pentagon models, Apple II, Atari ST, ColecoVision, Sega Master System,
-SG-1000, Pong, RAM Tester and RISC-V. **Next system** chooses one of
+SG-1000, Pong and RAM Tester. **Next system** chooses one of
 the system families. **Variant** chooses a model within that family's workbench:
 Spectrum has 48K, 128K, +3 and Pentagon 128. Each family remembers its last browsed variant. Single-core
 families, such as the ZX81, have no variant selector. The family stays in the header while the

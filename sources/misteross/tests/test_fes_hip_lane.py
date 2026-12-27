@@ -492,7 +492,6 @@ class FesHipLaneTests(unittest.TestCase):
             "fes.sg1000": "toolchain-fes-sg1000",
             "fes.apple2": "toolchain-fes-apple2",
             "fes.c64": "toolchain-fes-c64",
-            "fes.riscv": "toolchain-fes-riscv",
             "fes.ramtest": "toolchain-fes-ramtest",
             "fes.atari-st": "toolchain-fes-atari-st",
         }

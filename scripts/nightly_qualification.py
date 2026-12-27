@@ -797,7 +797,6 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.riscv": ("riscv", "pong", "application"),
     "fes.coleco": ("coleco", *_AUDIO),
     "fes.sms": ("sms", "coleco", *_AUDIO),
     "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),

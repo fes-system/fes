@@ -24,7 +24,6 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `zx81` | `0xc0030002` | `fes.zx81` | `persona_zx81_b2` |
 | `486sx` | `0xc0030003` | `fes.pc386` | `persona_486sx_b2` |
 | `pong` | `0xc0030004` | `fes.pong` | `persona_pong_b2` |
-| `riscv` | `0xc0030005` | `fes.riscv` | `persona_riscv_b2` |
 | `spectrum` | `0xc0030006` | `fes.spectrum` | `persona_spectrum_b2` |
 | `c64` | `0xc0030007` | `fes.c64` | `persona_c64_b2` |
 | `pcxt` | `0xc0030008` | `fes.pcxt-dos` | `persona_pcxt_b2` |
@@ -34,6 +33,9 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `sg1000` | `0xc003000c` | `fes.sg1000` | `persona_sg1000_b2` |
 | `coleco` | `0xc003000d` | `fes.coleco` | `persona_coleco_b2` |
 | `sms` | `0xc003000e` | `fes.sms` | `persona_sms_b2` |
+
+`0xc0030005` belonged to the removed RISC-V demo core. Released shell bundles
+still carry it, so don't give the ID to another persona.
 
 Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`,
 `apple2`), 36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).

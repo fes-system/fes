@@ -903,73 +903,6 @@
       "quality_tier": null
     },
     {
-      "id": "fes.riscv",
-      "label": "`fes.riscv`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-riscv"
-      ],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/riscv"
-      ],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_riscv.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "8f453ebc"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_riscv.py`); `make` forwards `GPU_ROUTER=`.",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: none. The package runs hand-assembled demonstration firmware. Input: `fes.gamepad`. No audio interface on the producer. HDMI: 160x120 framebuffer in the shared 720p raster. Display plane is Planned in `docs/display-pipeline.md`. CPU: `fes_rv32_cpu` in `cores/fes-common/rtl/riscv`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Not in the bootstrap image. Kit loads cited in core status accept only the packages they name.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "sources/misteross/scripts/build_fes_riscv.py",
-        "sources/misteross/cores/fes-common/rtl/riscv/README.md"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-05",
-        "last_rtl_sha": "71d8ce600",
-        "last_rtl_subject": "Add an original RV32I CPU and the fes.riscv package on the HIP nextpnr lane (#525)",
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": "2026-10-04",
-        "hil_note": "docs/validation/2026-10-04-riscv-kit-a.md",
-        "hil_scope": "kit A development load; not image acceptance",
-        "open_issues": [],
-        "media_gen": "none",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "utility"
-    },
-    {
       "id": "sim.pong",
       "label": "`cores/pong` simulation",
       "tier": "reference",
@@ -1922,7 +1855,6 @@
     "Open issues on each row are title matches, not a full blocker audit.",
     "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
     "SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.",
-    "fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.",
     "Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
@@ -1954,7 +1886,7 @@
       {
         "id": "utility",
         "label": "Outside the ladder",
-        "meaning": "Utilities and demos: Pong, RAM Tester and RISC-V."
+        "meaning": "Utilities and demos: Pong and RAM Tester."
       }
     ]
   },

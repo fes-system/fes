@@ -52,7 +52,6 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current | OSS | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-c64/README.md) |
 | Atari ST (520ST) | Current | OSS | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-atari-st/README.md) |
 | Atari ST (STE) | Bring-up (queued) | — | — | — | [README](../sources/misteross/cores/fes-atari-st/README.md) |
-| `fes.riscv` | Aging | OSS | — | pad, HDMI | [README](../sources/misteross/cores/fes-riscv/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
@@ -78,7 +77,7 @@ The release classifications below remain v1, v2 and held back. Tenfoot Home, fir
 
 - **v1:** `fes.zx81`, `fes.c64`, `fes.atari-st`
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
-- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, Atari STE, `fes.riscv`, `fes.pc286`
+- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, Atari STE, `fes.pc286`
 
 ## DE25 tier 1 progress
 
@@ -118,11 +117,11 @@ Cores are applications on the FES OS: a built core package stays in use until so
 | --- | --- |
 | Tier 1 | Release quality and supported. Decided set: ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386 on DE10. |
 | Tier 2 pending | The plan puts Coleco, SMS, SG-1000 and Apple II at tier 2 once they meet the port, and names no tier before that. |
-| Outside the ladder | Utilities and demos: Pong, RAM Tester and RISC-V. |
+| Outside the ladder | Utilities and demos: Pong and RAM Tester. |
 
 - **Tier 1:** `fes.zx81`, `fes.c64`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`
 - **Tier 2 pending:** `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`
-- **Outside the ladder:** `fes.pong`, `fes.ramtest`, `fes.riscv`
+- **Outside the ladder:** `fes.pong`, `fes.ramtest`
 
 ## Open
 
@@ -141,6 +140,5 @@ These cells are still open. The wording is in [`support-matrix.json`](support-ma
 - Open issues on each row are title matches, not a full blocker audit.
 - RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).
 - SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.
-- fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.
 - Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.
 - fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware).

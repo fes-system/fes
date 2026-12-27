@@ -66,7 +66,6 @@ HIGHLIGHTS = {
     'fes.c64': 'disk, keys, HDMI',
     'fes.atari-st': 'disk, keys, mouse, HDMI',
     'fes.atari-ste': '—',
-    'fes.riscv': 'pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
@@ -100,7 +99,6 @@ DETAILS = {
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
-    'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
@@ -127,7 +125,7 @@ LADDER_QUOTES = (
     'Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386.',
     'non-blocking for DE10 pc386 tier 1. #1494 stays open;',
     'Coleco, SMS, SG-1000 and Apple II are tier 2 once they meet the port',
-    'Pong, RAM Tester and RISC-V are utilities and demos, outside the ladder',
+    'Pong and RAM Tester are utilities and demos, outside the ladder',
 )
 # Where the plan names a condition rather than a tier, the id names the
 # condition: it does not place the core at a tier the plan never gave it.
@@ -141,7 +139,7 @@ QUALITY_TIER_IDS = {
         'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
-    'utility': frozenset({'fes.pong', 'fes.ramtest', 'fes.riscv'}),
+    'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
 QUALITY_HEADING = 'Quality tier'

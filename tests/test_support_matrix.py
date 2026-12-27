@@ -484,14 +484,14 @@ class SupportMatrixTests(unittest.TestCase):
         data['cores'][0]['notes'] += ' Distinct model'
         data['policy'] = []
         by_id['fes.coleco']['notes'] = 'Coleco notes.'
-        by_id['fes.riscv'].update(board='de10', primary_toolchain='quartus')
+        by_id['fes.ramtest'].update(board='de10', primary_toolchain='quartus')
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
 
         self.assertIn(f"{data['cores'][0]['id']} uses unknown tier nonsense", errors)
         self.assertTrue(any(error.startswith('human page cannot be rendered:') for error in errors))
         self.assertIn("support matrix still says 'Distinct model'", errors)
-        self.assertIn("fes.riscv DE10 cell says Quartus without the primary policy", errors)
+        self.assertIn("fes.ramtest DE10 cell says Quartus without the primary policy", errors)
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
         self.assertIn("fes.coleco notes are missing 'Adam'", errors)
 

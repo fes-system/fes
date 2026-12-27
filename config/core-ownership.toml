@@ -25,7 +25,6 @@ version = 1
 "fes.sg1000" = ["cores/fes-sg1000"]
 "fes.apple2" = ["cores/fes-apple2"]
 "fes.c64" = ["cores/fes-c64"]
-"fes.riscv" = ["cores/fes-riscv"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.atari-st" = ["cores/fes-atari-st"]

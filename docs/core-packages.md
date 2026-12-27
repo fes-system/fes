@@ -19,7 +19,7 @@ bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
 (`fes.menu`, `fes.pong`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`,
-`fes.c64`, `fes.spectrum`, `fes.riscv`, `fes.ramtest` and
+`fes.c64`, `fes.spectrum`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,

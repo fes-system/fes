@@ -77,8 +77,8 @@ builds the video variant. The shared RTL contract is owned by
 The bootstrap image installs `fes.menu` only (fes#919). First-party playable
 offerings install through the core library; `config/core-library.toml` registers
 `fes.pong`, `fes.zx81`, `fes.coleco` and `fes.ramtest` as supported, and
-`fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.apple2`
-and `fes.riscv` as experimental. `fes.menu` is the idle display,
+`fes.spectrum`, `fes.atari-st`, `fes.c64` and `fes.apple2`
+as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
 producer exists. SMS and SG-1000 retain development recipes but are outside
 the first-party catalog.
@@ -178,8 +178,8 @@ and puts packages into an ordinary shell bundle (`compose`). See
 [the DE25 board notes](docs/architecture/de25-board.md#separately-built-personas).
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 14-persona set
-`idle`, `zx81`, `486sx`, `pong`, `riscv`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 13-persona set
+`idle`, `zx81`, `486sx`, `pong`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
 `persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
 `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
 `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `apple2` /
@@ -249,11 +249,6 @@ oracles retain their current target. The standalone clock/LED diagnostic does
 not implement the managed Linux/core lifecycle; see the FES
 [DE25 integration guide](../../docs/de25-linux.md) for that path.
 
-The original RV32I CPU in `cores/fes-common/rtl/riscv` is the first-party
-RISC-V lane; `make sim-fes-riscv` checks it against an independent model and
-runs the [fes.riscv](cores/fes-riscv/README.md) system and board shell.
-`make build-fes-riscv` seals that package through the shared HIP lane.
-
 The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
 runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
 `make sim-fes-de25-combined` runs it with the native client only; CI runs this
@@ -295,7 +290,6 @@ the HIP tools from `make toolchain-fes`, not the GPU-off build.
 | `fes.sg1000` | `make sim-fes-sg1000-rom-link` (plus `make sim-fes-sg1000` and `make sim-fes-sg1000-oss` diagnostics) | `make build-fes-sg1000` | `make build-fes-sg1000-quartus` (oracle) | development; outside first-party catalog |
 | `fes.spectrum` (48K, 128K/+2, +2A/+3, Pentagon) | `make sim-fes-spectrum` | `make build-fes-spectrum` | none | library, experimental |
 | `fes.ramtest` | `make sim-fes-ramtest` | `make build-fes-ramtest-100` | `make build-fes-ramtest-quartus` (oracle) | library utility, supported, OSS 100 MHz |
-| `fes.riscv` | `make sim-fes-riscv` | `make build-fes-riscv` | none | library, experimental |
 | splash / idle | `make sim-fes-splash` | `make build-fes-splash` | none | `sealed/fes-splash.rbf`, not a play package |
 
 Set `FES_ZX81_ROM` to the user-supplied edition 3 BASIC image for the BASIC,
@@ -321,7 +315,6 @@ build/fes-zx81-oss/core.rbf
 build/fes-coleco-socket-v2/core.rbf
 build/fes-sms-oss/core.rbf
 build/fes-sg1000-oss/core.rbf
-build/fes-riscv/core.rbf
 build/packages/<package-id>/manifest.toml
 build/packages/<package-id>/core.rbf
 build/fes-splash/core.rbf
@@ -356,14 +349,13 @@ make toolchain
 lane for consumers that still select that lock. Every registered OSS core has a
 matching `toolchain-fes-<core>` target that provisions its
 `cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco, SMS,
-SG-1000, Apple II, C64, Spectrum, RISC-V, RAM Tester and Atari ST. Without a
+SG-1000, Apple II, C64, Spectrum, RAM Tester and Atari ST. Without a
 cache, each producer reads the local install that its own target writes.
 The ZX81 family's registered lock is `cores/fes-zx81/quartus.lock`
 (Quartus Lite through `QUARTUS_ROOTDIR`). Its `make toolchain-fes-zx81`
 target provisions `cores/fes-zx81/toolchain.lock`, which supplies the pinned
 Mistral ROM database that producer reads and the advisory nextpnr shell and
-carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877`, Pong's lock pins `552ba246`, and
-RISC-V's `8f453ebc`, so each has its own slot. Apple II and Atari ST use
+carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Apple II and Atari ST use
 nextpnr `5fe55f3d` from nextpnr #276; their shell validators require that
 producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
 Spectrum and C64 use nextpnr main `bd7a1c0d`,

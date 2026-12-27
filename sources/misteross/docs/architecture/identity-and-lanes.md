@@ -174,15 +174,13 @@ Both working-tree and historical Git-object validation apply the recorded
 policy. Existing format-1 and format-2 records without that parameter retain
 their original semantics, including documentation in declared roots.
 
-Factory producers, including RISC-V, select committed per-producer roots from
+Factory producers select committed per-producer roots from
 `scripts/source_closures.json`, setting `parameters.source_closure_mode` to
 `audited-v1`. Their provenance closure covers the declared import, HDL, recipe,
 ABI and toolchain-lock inputs rather than the entire scripts and shared-core trees.
 Python and traced compiler reads and directory listings enforce these roots;
 an uncovered source access fails the build. Other producers retain the broad
-roots. RISC-V's closure includes its firmware, CPU, board constraints and tool
-helpers while excluding unrelated DE25 producers; the canonical record retains
-its 64 KiB limit. The operator workflow and nightly broad-rebuild comparison are in the
+roots. The canonical record retains its 64 KiB limit. The operator workflow and nightly broad-rebuild comparison are in the
 FES [core-key guide](../../../../docs/core-key-narrowing.md).
 
 The functional producers trace synthesis and each route attempt with
@@ -312,8 +310,7 @@ The `0a253257` schema review is recorded in the
 
 Each lock resolves to the shared installs of the tools it pins. Menu and ZX81 pin
 nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
-multipliers), Pong's lock pins `552ba246` (fes#887), RISC-V's `8f453ebc`
-(fes#945), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
+multipliers), Pong's lock pins `552ba246` (fes#887), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
 (current main includes #296 and #299, retaining #289, #290, #292); each
 of those nextpnr pins is its own install. Apple II and Atari ST (fes#910) pin nextpnr
 `5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum and C64 pin
@@ -668,7 +665,7 @@ Registered FES producers select compiler pins from their corresponding
 `cores/fes-<core>/toolchain.lock`. The shared cache holds one install per tool,
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
-(`552ba246`), RISC-V (`8f453ebc`), Apple II and Atari ST (`5fe55f3d`),
+(`552ba246`), Apple II and Atari ST (`5fe55f3d`),
 Spectrum and C64 (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make

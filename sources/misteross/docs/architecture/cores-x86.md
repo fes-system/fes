@@ -1,4 +1,4 @@
-# IBM PC/XT and RISC-V Build Architecture
+# IBM PC/XT and PC/AT 286 Build Architecture
 
 Part of [Current build architecture](../architecture.md).
 
@@ -896,48 +896,3 @@ save path. The [producer](../../scripts/build_fes_pc286_quartus.py)
 binds firmware hashes and a nonzero design ID, checks the scheduled
 CPU against RTL and requires two matching timed builds. General DMA
 arbitration, NMI and protected mode remain open.
-
-## FES RISC-V
-
-`cores/fes-riscv` places the original first-party RV32I CPU
-(`cores/fes-common/rtl/riscv`: `fes_rv32_cpu`, `fes_rv32_csr`, `fes_rv32_alu`)
-on the shared `fes.application` 1.0 shell with `fes.gamepad` 1.0 and the
-fixed 720p raster. `fes_riscv_system.sv` owns the bus: 32 KiB of byte-lane
-M10K RAM at 0 initialised from the checked-in firmware lane images, a
-160x120 RGB332 framebuffer at `0x1000_0000` read by the raster through the
-lanes' second port, and the I/O block at `0x2000_0000` (buttons, frame
-counter, 64-bit `mtime`/`mtimecmp` timer interrupt, vertical-blank flag with
-an optional external interrupt, identification and software interrupt).
-Other addresses fault. The CPU, memories, raster and I/O share the 74.25 MHz
-pixel clock; there is no second clock domain and no DDR.
-
-The CPU separates result capture in EXEC from completion in COMMIT. ALU,
-address/PC, branch, alignment, store and CSR operands cross that register
-boundary before side effects. This adds one execution cycle per instruction
-while preserving the shared pixel clock and precise instruction completions.
-
-The firmware is hand-written RV32I assembled by `cores/fes-riscv/firmware/assemble.py`
-into `firmware.hex` and four lane images. Source, assembler and images are
-pinned producer inputs, and `scripts/build_fes_riscv.py` re-assembles the
-source and refuses images that differ. The producer authenticates
-`cores/fes-riscv/toolchain.lock`, synthesises with M10K enabled (MLAB, DSP and the HPS SDRAM
-bridge forbidden), runs a bounded first-pass HeAP seed search that stops at
-the first placement meeting 74.25 MHz, validates the shared board, PLL and
-I2C evidence and exports a format-2 package (`fes.riscv` 0.1.0, profile
-`fes-gp-v1`). Output is `build/fes-riscv/`. `make sim-fes-riscv` covers the
-CPU against an independent model, the firmware images, the system through
-its HDMI pixel stream and the board shell through the mailbox. The system
-case checks every static output pixel against the complete scene for 600
-consecutive frames while the CPU and timer run, excluding the animated box.
-The CPU
-contract is [its README](../../cores/fes-common/rtl/riscv/README.md); the
-machine contract is [the core README](../../cores/fes-riscv/README.md). FES
-registers the recipe as package-only; the factory image does not select it.
-
-The default placement order is seeds 1 through 8. For a package study with a
-single declared route attempt, invoke `scripts/build_fes_riscv.py --single-seed 1`
-(or `build(..., single_seed=1)`). This routes only that seed; a miss fails the
-build without trying the remaining ladder. The selected seed order is part of
-the functional build identity and `qor-ranking.json` records the one-attempt
-budget. A placement seed is independent of the input data or firmware selected
-by a benchmark study.

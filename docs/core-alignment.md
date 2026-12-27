@@ -55,10 +55,9 @@ of the current tree.
    #277). The repository-level `sources/misteross/toolchain.lock` also pins
    Mistral `8fcc4cb4` and nextpnr `9128800f`, deliberately before nextpnr
    #172; two registered OSS locks (`fes-sg1000` and `fes-sms`) match it.
-   Eight other registered OSS locks select newer nextpnr commits: Apple II and
+   Seven other registered OSS locks select newer nextpnr commits: Apple II and
    Atari ST pin nextpnr `5fe55f3d` (nextpnr #276, #910,
-   #1007); Menu pins `1eecf877`; Pong pins `552ba246` (#887); RISC-V pins
-   `8f453ebc` (#945); Spectrum (#1001) and C64 pin nextpnr main
+   #1007); Menu pins `1eecf877`; Pong pins `552ba246` (#887); Spectrum (#1001) and C64 pin nextpnr main
    `bd7a1c0d`; RAM Tester pins `219c260e` (nextpnr #343, the AD20
    forwarder's early bound and the 0 pF late bounds its read-hold gate uses); and Coleco pins
    nextpnr `bec82e36`. The ZX81 family, PC/XT and pc386
@@ -84,7 +83,7 @@ of the current tree.
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.
    - An application or ROM-less shell uses shared `fes_video_720p`. That is
-     Pong, RAM test and RISC-V. The optimizer-generated
+     Pong and RAM test. The optimizer-generated
      scaler is that module. Do not force video parts onto these shells.
    - A machine shell that emits a raster source uses linked Direct/Scanlines
      parts and does not own HDMI timing. Coleco native is the standard: no
@@ -117,7 +116,7 @@ Playable offerings are catalog installations through the core library, and
 `config/core-library.toml` registers them with a standing: supported
 (`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.ramtest`), experimental
 (`fes.spectrum`, `fes.atari-st`, `fes.c64`,
-`fes.apple2`, `fes.riscv`, `fes.pcxt-dos`, `fes.pc386`).
+`fes.apple2`, `fes.pcxt-dos`, `fes.pc386`).
 Registration is not acceptance, and no playable package is in the image. SMS
 and SG-1000 retain development recipes but are outside the first-party catalog.
 The first table below is the former nine-package image set; its evidence limits
@@ -137,7 +136,6 @@ are unchanged.
 
 | Package | Usable as | Matches | Does not match |
 | --- | --- | --- | --- |
-| `fes.riscv` 0.1.0 | Original RV32I demo. No historical machine, no audio, no user programs. | Current lock: `cores/fes-riscv/toolchain.lock`. Qualified ALU package `c6c11fcd…` (build `a7118693…`, [receipt](validation/riscv-timing-alu-2026-10-11.json)) closed 74.25 MHz. Its both-kit loads showed the scene, timer colour and Stop. | Not in the image. Those ALU loads did not test the gamepad. The [11 Oct video diagnostic](validation/2026-10-11-riscv-video-diagnostic.md) of baseline `72f3b2be…` (build `39ccdf04…`) is a static-scene and Stop check; candidate `85bf8676…` there is a video comparison only. Neither is a gamepad check. The [4 Oct kit A load](validation/2026-10-04-riscv-kit-a.md) of `e5c4bd79…` (build `55de600f…`) observed dpad-right. No seal accepts another package. |
 | `fes.c64` 1.0.0 | Commodore 64 (PAL, NTSC, early NTSC, PAL-N) and 64C (PAL, NTSC) by setting. DE10 tier 1 (v1 scope); its PAL predecessor has [7–8 Nov game acceptance](validation/2026-11-07-c64-game-acceptance/summary.md) (#1531) on package `668a640d25bfdf7b…`. | `fes.computer` 1.1 with the `fes.machine.model` setting, native 1541 D64, shared display plane, sync M10K, format 3, audited source closure. Current lock: `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`, Mistral `8fcc4cb4`). | Native D64 stays read-only (no disk writes). The one core lacks kit acceptance; release-package HIL (#1354) and whole-demo/analogue audio remain open. |
 | `fes.apple2` 0.1.0 | Package-only pathfinder. A Sept 27 kit diagnostic covered linked firmware, four cards and a live disk swap. | Sync M10K, format 3. Current lock: `cores/fes-apple2/toolchain.lock`. Audited static source closure. | The Sept 27 note does not accept a shared-pin seal. Product default remains HIP. The shared-pin route reported with the lock move was exploratory and is not a recorded seal, so this pin is still open. A recorded compiler-read derive of the source closure waits on that seal. No writes. No Apple ROM. No image acceptance. |
 | `fes.pcxt-dos` 0.1.0 | DE10 tier 1 (v2 scope) IBM PC/XT FreeDOS machine ([8–10 Nov qualification](validation/2026-11-08-pcxt-qualification-reruns/summary.md), #1529). | `fes.computer` 1.1, Quartus Lite (`cores/fes-pcxt/quartus.lock`, Yosys `a4f4f071`), `design-v2` (#2097), format 2. Separate DE25 Quartus Pro recipe (#2069). | No session-display plane yet; external interface timing (#835) and physical ISA remain open. |
@@ -150,7 +148,7 @@ Splash is `sources/misteross/sealed/fes-splash.rbf`:
 What a person can use, with those evidence limits: ZX81, Spectrum, C64 (PAL),
 Atari ST, PC/XT and pc386 are the DE10 tier 1 machines (v1 ships the first
 four; PC/XT and pc386 are v2). Coleco, SMS, SG-1000 and Apple II are held-back
-tier 2 candidates; Pong, RAM Tester and RISC-V are utilities/demos.
+tier 2 candidates; Pong and RAM Tester are utilities/demos.
 
 ## Retirement order
 
@@ -184,7 +182,7 @@ two display contracts.
 Compared to the repository-level pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`,
 nextpnr `9128800f`), only `fes-sg1000` and `fes-sms` match it today. The other
 registered OSS locks pin newer nextpnr commits: Menu (`1eecf877`), Pong
-(`552ba246`), RISC-V (`8f453ebc`), Apple II / Atari ST (`5fe55f3d`,
+(`552ba246`), Apple II / Atari ST (`5fe55f3d`,
 #910/#1007), Spectrum / C64 (`bd7a1c0d`), RAM Tester (`219c260e`) and Coleco (`bec82e36`).
 Every toolchain lock pins that same Yosys. Registered DE10 ZX81-family, PC/XT
 and pc386 recipes select their `quartus.lock` (Quartus Lite 17.0.2), with
@@ -204,7 +202,7 @@ are shown in `config/core-recipes.toml`.
 | 6 | `fes.zx81` | Registered: `cores/fes-zx81/quartus.lock` (Quartus Lite 17.0.2, no expansion socket until #1875). Advisory: `cores/fes-zx81/toolchain.lock` (nextpnr `1eecf877` since #936) | The advisory nextpnr shell keeps bus 2.0 and session display. The 2 Oct note does not accept a shared-pin seal. |
 
 The recipe `lock_path` selects each per-core file, and its producer
-authenticates that file. Pong, ZX81, RISC-V, RAM Tester and Coleco have moved
+authenticates that file. Pong, ZX81, RAM Tester and Coleco have moved
 their nextpnr pins forward under the per-pin timer tracker (#876). Apple II
 uses nextpnr `5fe55f3d` for its F0/F1 boundary route-through map (#1007), and
 Atari ST followed (#910). Spectrum and C64 use nextpnr main `bd7a1c0d`, which contains
@@ -247,7 +245,7 @@ accident.
 
 ### 6. Image
 
-Do not add C64, RISC-V or Apple II to the factory image as a side
+Do not add C64 or Apple II to the factory image as a side
 effect of a pin move or a CPU swap. Promotion is its own acceptance gate.
 
 ## What this page does not do

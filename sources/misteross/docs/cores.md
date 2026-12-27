@@ -46,7 +46,6 @@ nothing by itself.
 | `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
 | `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
-| `fes.riscv` | `cores/fes-riscv` | `fes.application` with `fes.gamepad` | `cores/fes-riscv/toolchain.lock` | `make build-fes-riscv` | experimental; original RV32I CPU from `cores/fes-common/rtl/riscv` |
 | `fes.pc286` | `cores/fes-pc286` | `fes.computer` 1.1 with session display, ATA and HPS DDR | `cores/fes-pc386/toolchain.lock` (Yosys), `cores/fes-pc286/quartus.lock` | `make build-fes-pc286` | experimental real-mode 12 MHz AT |
 | `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer); DE25 uses the GPU-off (`OFF`) Yosys slot | experimental; pc386 M5 bring-up |
 | splash / idle | `cores/fes-splash` | none | generic `toolchain.lock`, GPU router off | `make build-fes-splash` | not a play package; pinned as `sealed/fes-splash.rbf` |
@@ -223,17 +222,6 @@ This is a diagnostic builder, not a package producer. Routed timing and SDRAM
 pad qualification, media, HID keyboard translation, physical socket routing and
 kit hardware acceptance remain open.
 
-## Original RV32I
-
-`make sim-fes-riscv` validates the original machine-mode RV32I CPU in
-`cores/fes-common/rtl/riscv` against an independent instruction-level model,
-then the `fes.riscv` system and board shell with the checked-in firmware.
-The [CPU contract](../cores/fes-common/rtl/riscv/README.md) lists the bus,
-CSRs, exceptions and tests; the [core README](../cores/fes-riscv/README.md)
-lists the memory map, firmware and seal. Firmware is assembled by
-`cores/fes-riscv/firmware/assemble.py`; regenerate the lane images after
-editing `firmware.S`, because the producer rejects stale images.
-
 ## Shared 68000
 
 `make sim-fes-m68000` tests the cycle-accurate 68000 in
@@ -304,7 +292,7 @@ Each registered package authenticates the lock named by its `lock_path` in
 `scripts/pnr_recipe.py` classifies; the shared cache then adds that nextpnr's
 install and keeps sharing the other tools. Pong's
 lock pins nextpnr `552ba246`, Menu's and ZX81's pin `1eecf877` (Menu moved
-when its blitter took DSP multipliers), RISC-V's pins `8f453ebc`, and
+when its blitter took DSP multipliers), and
 Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
 Apple II (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
 F0/F1 boundary `$ROUTETHRU` map, and Spectrum and C64 pin nextpnr main `bd7a1c0d`

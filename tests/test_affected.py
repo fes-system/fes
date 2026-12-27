@@ -717,8 +717,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/coleco_vdp.sv': {'coleco', 'sg1000', 'sms'},
             'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco', 'sg1000', 'sms'},
             'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
+            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest'},
+            'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest'},
             'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'atari-st',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
@@ -726,7 +726,7 @@ class AffectedTests(unittest.TestCase):
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-pong/sim/board_models.v': {'pong', 'riscv'},
+            'cores/fes-pong/sim/board_models.v': {'pong'},
             'cores/pong/rtl/pong_game.sv': {'pong'},
             'cores/fes-sms/rtl/sms_vdp.sv': {'sms'},
             'cores/fes-zx81/rtl/zx81_machine.sv': {'zx81'},
@@ -783,8 +783,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-c64/rtl/c64_system_pll.v': {'c64', 'atari-st'},
             'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81', 'atari-st'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'atari-st', 'pcxt'},
-            'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
+            'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
             'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'c64', 'pc386'},
             'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
@@ -820,9 +819,6 @@ class AffectedTests(unittest.TestCase):
             'scripts/yosys_netlist.py': {'pc386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
             'cores/fes-common/rtl/i386/toolchain.lock': {'pc386'},
-            'cores/fes-common/sim/riscv/rv32_model.h': {'riscv'},
-            'cores/fes-riscv/firmware/firmware.S': {'riscv'},
-            'scripts/sim_fes_riscv.py': {'riscv'},
             'scripts/atari_st_slot.py': {'atari-st'},
             'scripts/build_atari_st_slot_card.py': {'atari-st'},
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
@@ -1091,7 +1087,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
+            if core in ('application', 'menu', 'z80', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'cdi':
                 sources.append(root / 'boards/de25nano/cdi/sim.py')

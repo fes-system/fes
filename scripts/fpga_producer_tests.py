@@ -33,7 +33,7 @@ NAME_TOKENS = {
     'dma8237': ('pcxt', 'pc386', 'pcp5'),
     'coleco': ('coleco',), 'sg1000': ('sg1000',), 'sms': ('sms',), 'c64': ('c64',),
     'apple2': ('apple2',), 'atari_st': ('atari-st',),
-    'menu': ('menu',), 'pong': ('pong',), 'riscv': ('riscv',),
+    'menu': ('menu',), 'pong': ('pong',),
     'ramtest': ('ramtest', 'de25-ramtest'), 'dreamcast': ('sh4',), 'sdram': ('sdram',),
 }
 DIRECTORY_MARKERS = {

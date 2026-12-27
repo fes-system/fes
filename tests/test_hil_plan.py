@@ -572,7 +572,7 @@ class HilPlanTest(unittest.TestCase):
         texts = plan.script_texts()
         pll = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
         consumers = {row['component'] for row in plan.core_consumers(pll, texts)}
-        for component in ('core:pong', 'core:ramtest', 'core:riscv'):
+        for component in ('core:pong', 'core:ramtest'):
             self.assertIn(component, consumers)
         # build_fes_splash imports build_fes_pong, whose names reach this file, so
         # the boot /idle.rbf may change: the splash rule forces a full image.
