@@ -164,6 +164,22 @@ class OpenC64SystemTests(unittest.TestCase):
         row = offset(18, 0) + 4*17
         self.assertEqual(self.saved_disk[row:row+4], bytes([20, 0xf7, 0xff, 0x1f]))
 
+    def test_command_close_finishes_writer(self):
+        # CLALL closes the last logical file first. Put 15 last to
+        # exercise the same drive path as an explicit CLOSE15.
+        for opening, closing in [('OPEN15,8,15:OPEN2,8,2,"TEST,S,W"', 'CLOSE15'),
+                                 ('OPEN2,8,2,"TEST,S,W":OPEN15,8,15', 'SYS65511')]:
+            with self.subTest(closing=closing):
+                _, rows = self.boot('10 ' + opening, '20 PRINT#2,"DATA":' + closing,
+                                    '30 CLOSE2:OPEN3,8,3,"TEST,S,R"',
+                                    '40 INPUT#3,A$:PRINT A$:CLOSE3', 'RUN',
+                                    disk=sim.disk(blank=True), writable=True, cycles=18_000_000)
+                self.assertIn('DATA', rows)
+                first = offset(18, 1)
+                self.assertEqual(self.saved_disk[first+2:first+9], b'\x81\x11\0TEST')
+                start = offset(17, 0)
+                self.assertEqual(self.saved_disk[start:start+7], b'\0\6DATA\r')
+
     def test_d64_sequential_rename_and_scratch(self):
         _, rows = self.boot('10 OPEN15,8,15:OPEN2,8,2,"TEST,S,W"',
                             '20 PRINT#2,"LOOK":PRINT#2,"THIS":CLOSE2',

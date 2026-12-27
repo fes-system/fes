@@ -29,7 +29,14 @@ clear_slots:
 dos_close:
         ldx channel
         cpx #15
+        bne close_file_channel
+        ; Closing the command channel closes every file. The writer
+        ; owns the pending block and BAM until finish_write returns.
+        lda writer
         beq dos_init
+        jsr finish_write
+        jmp dos_init
+close_file_channel:
         lda state,x
         cmp #creating
         bne close_slot

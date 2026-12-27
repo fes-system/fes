@@ -122,7 +122,8 @@ can still leave allocated blocks. Keep a backup.
 One writer can use PRG, SEQ or USR channels. Use
 `OPEN2,8,2,"NOTES,S,W"`, `PRINT#2,"ONE"` and `CLOSE2` to finish a
 sequential file. Close the writer before using other files or direct
-buffers. Channel 15 accepts exact-name `R:NEW=OLD` and `S:NAME`, and
+buffers. Closing channel 15 also finishes the open writer before
+closing all drive channels. It accepts exact-name `R:NEW=OLD` and `S:NAME`, and
 direct sector commands U2, UB and B-W. Direct sector commands can
 overwrite the directory or allocation map. Format, append and wildcard
 scratch are unsupported.
