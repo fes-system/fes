@@ -17,6 +17,7 @@ const MaxMisterBootOverheadBytes int64 = 4 << 20
 
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
+const Sega32XPlatform System = "32x"
 const MegaCDProfile = "mister-megacd-v1"
 const MisterMegaCDCore = "mister.megacd"
 
@@ -69,7 +70,7 @@ func MisterShellActive(p *CorePackageStatus) bool {
 // an installed core package, the host building the media with firmware or, for
 // an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == N64Platform || system == ArcadePlatform || system == DreamcastPlatform || system == Model3Platform
+	return IsDirectCDPlatform(system) || system == Sega32XPlatform || system == NeoGeoPlatform || system == N64Platform || system == ArcadePlatform || system == DreamcastPlatform || system == Model3Platform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

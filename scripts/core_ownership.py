@@ -91,8 +91,10 @@ def owned_paths(recipe, ownership=None):
 
 def recipe_digest(recipe):
     """Digest of the recipe fields that decide what is built."""
+    # Keep the digest of recipes sealed before families could supply a video part.
+    # A configured producer and its settings are build inputs.
     fields = {key: value for key, value in dataclasses.asdict(recipe).items()
-              if key not in NON_BUILD_RECIPE_FIELDS}
+              if key not in NON_BUILD_RECIPE_FIELDS and not (key == "video_part" and value is None)}
     raw = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str).encode()
     return hashlib.sha256(raw).hexdigest()
 

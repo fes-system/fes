@@ -2,8 +2,10 @@
 
 Hardware-supported package paths: 0.
 
-DE25 Linux JTFRAME CPS media has host coverage for bound FESMRA1 admission,
-byte-wide file bursts above 32 MiB, six game buttons and coin/start input.
+DE25 Linux host tests check that CPS-1, CPS-1.5 and CPS-2 require a nonempty
+program ROM at index 0. CPS-1.5 tests cover two-button controls, coin/start
+input and saved EEPROM settings after MRA defaults. CPS-2 tests cover
+bound FESMRA1 admission, byte-wide file bursts above 32 MiB and six buttons.
 Kit transfer time, game launch, NVRAM, audio and video need exact-package
 hardware tests.
 
@@ -358,7 +360,16 @@ and shell 1.6 or newer. Host tests exercise a synthetic disc, BIOS upload,
 drive commands, data and audio sector delivery, the 8 KiB internal save
 and rejection of incomplete reads. DE25 hardware launch, CD audio, play,
 save after relaunch and return to MENU still require a qualified package.
-External RAM, 32X-CD and a bare-metal FesOS drive service are out of scope.
+The optional 32X CD boot path requires a format-6 DE25 package with the
+`sega32x` slot. Host tests check both ROMs, the unchanged disc binding,
+the FileIO 6 transfer under reset and failure before release. Combined
+32X CD operation still needs exact-package kit qualification.
+
+The optional DE25 `sega32xcart` slot accepts bound raw `.32x` cartridges
+up to 4 MiB. Host tests check all three ROMs, the cartridge digest,
+the order of transfers under reset and failures on either transfer.
+This path needs its own exact-package kit qualification. External RAM,
+cartridge saves and a bare-metal FesOS drive service are outside scope.
 
 ### MiSTer Game Boy Advance
 
