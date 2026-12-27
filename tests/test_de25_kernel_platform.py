@@ -158,10 +158,22 @@ class KernelPlatformTests(unittest.TestCase):
         text = ''.join('CONFIG_' + n + '=y\n' for n in platform.ENABLED)
         text += 'CONFIG_LOCALVERSION="-fes-de25-owner"\n'
         platform.verify_config(text)
-        for name in ('RFKILL', 'BT', 'BT_HCIBTUSB', 'BT_RTL', 'BT_HIDP', 'UHID', 'INPUT_UINPUT',
-                     'LEDS_CLASS_MULTICOLOR', 'HID_PLAYSTATION', 'PLAYSTATION_FF'):
+        for name in ('RFKILL', 'BT', 'BT_HCIBTUSB', 'BT_RTL', 'BT_HIDP', 'UHID', 'INPUT_UINPUT'):
             with self.subTest(setting=name), self.assertRaisesRegex(ValueError, name):
                 platform.verify_config(text.replace('CONFIG_'+name+'=y\n', 'CONFIG_'+name+'=m\n'))
+
+    def test_new_builds_require_pad_drivers_but_kept_kernels_stay_valid(self):
+        kept = ''.join('CONFIG_' + n + '=y\n' for n in platform.ENABLED)
+        kept += 'CONFIG_LOCALVERSION="-fes-de25-owner"\n'
+        kept += 'CONFIG_LEDS_CLASS_MULTICOLOR=m\n# CONFIG_HID_PLAYSTATION is not set\n'
+        platform.verify_config(kept)
+        with self.assertRaisesRegex(ValueError, 'LEDS_CLASS_MULTICOLOR'):
+            platform.verify_pad_drivers(kept)
+        built = ''.join('CONFIG_' + n + '=y\n' for n in platform.PAD_DRIVERS)
+        platform.verify_pad_drivers(built)
+        for name in platform.PAD_DRIVERS:
+            with self.subTest(setting=name), self.assertRaisesRegex(ValueError, name):
+                platform.verify_pad_drivers(built.replace('CONFIG_'+name+'=y\n', 'CONFIG_'+name+'=m\n'))
 
     def test_static_kernel_mode_is_explicit_builtin_and_receipt_bound(self):
         text = ''.join('CONFIG_'+n+'=y\n' for n in platform.ENABLED)
