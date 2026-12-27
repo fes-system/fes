@@ -116,6 +116,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/menu_window_test \
 	$(BUILD_DIR)/tests/unit/de25_menu_test \
 	$(BUILD_DIR)/tests/unit/de25_ata_paged_test \
+	$(BUILD_DIR)/tests/unit/de25_nds_stream_test \
 	$(BUILD_DIR)/tests/unit/de25_model3_test \
 	$(BUILD_DIR)/tests/unit/de25_hps_window_test \
 	$(BUILD_DIR)/tests/unit/menu_display_test \
@@ -657,6 +658,10 @@ $(BUILD_DIR)/tests/unit/de25_menu_test: tests/unit/de25_menu_test.cpp src/native
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
 $(BUILD_DIR)/tests/unit/de25_ata_paged_test: tests/unit/de25_ata_paged_test.cpp src/native/de25_ata_paged.cpp src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
+
+$(BUILD_DIR)/tests/unit/de25_nds_stream_test: tests/unit/de25_nds_stream_test.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
