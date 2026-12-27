@@ -1295,7 +1295,9 @@ public:
 	Error LoadROMCore(const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
 	// game_id keys the per-game record of a machine that keeps one.
 	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr, const std::string& game_id = "");
-	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
+	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&,
+		const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr,
+		const std::string& data_root = "", const std::string& game_id = "");
 	// Launch-time firmware upload: `firmware_path` is the ROM source the link
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,

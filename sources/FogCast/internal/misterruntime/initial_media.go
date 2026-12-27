@@ -69,9 +69,6 @@ func (client *Client) LoadCoreWithInitialMedia(ctx context.Context, path, packag
 type protocol2InitialROMControl interface {
 	LoadROMLinkedCoreWithInitialMedia(context.Context, string, string, string, string, string, *expansion.Composition, string, corepackage.ROMLinkIdentity, *InitialMediaRequest) (Protocol2Response, error)
 }
-type protocol2InitialROMSlotControl interface {
-	LoadROMSlotComposedCoreWithInitialMedia(context.Context, string, string, []SlotExpansionPath, string, expansion.SlotComposition, string, corepackage.ROMLinkIdentity, *InitialMediaRequest) (Protocol2Response, error)
-}
 type protocol2InitialROMPartsControl interface {
 	LoadROMPartsComposedCoreWithInitialMedia(context.Context, string, string, []PartPath, string, expansion.PartsComposition, string, corepackage.ROMLinkIdentity, *InitialMediaRequest) (Protocol2Response, error)
 }
@@ -82,7 +79,7 @@ func (r *Runtime) supportsInitialROMCore(staged corepackage.Staged) bool {
 		return ok
 	}
 	if staged.SlotComposition != nil {
-		_, ok := r.control.(protocol2InitialROMSlotControl)
+		_, ok := r.control.(protocol2ROMSlotControl)
 		return ok
 	}
 	if staged.FirmwarePath != "" {
@@ -104,7 +101,7 @@ func (r *Runtime) loadInitialROMCore(ctx context.Context, staged corepackage.Sta
 		response, err = r.control.(protocol2InitialROMPartsControl).LoadROMPartsComposedCoreWithInitialMedia(ctx, staged.Directory, staged.PackageID, partPaths(staged), staged.PayloadPath, *staged.PartsComposition, staged.ProgrammedPath, *staged.ROMLink, initial)
 	case staged.SlotComposition != nil:
 		operation = "load_rom_composed_core"
-		response, err = r.control.(protocol2InitialROMSlotControl).LoadROMSlotComposedCoreWithInitialMedia(ctx, staged.Directory, staged.PackageID, slotExpansionPaths(staged), staged.PayloadPath, *staged.SlotComposition, staged.ProgrammedPath, *staged.ROMLink, initial)
+		response, err = r.control.(protocol2ROMSlotControl).LoadROMSlotComposedCore(ctx, staged.Directory, staged.PackageID, slotExpansionPaths(staged), staged.PayloadPath, *staged.SlotComposition, staged.ProgrammedPath, *staged.ROMLink, gameID, initial)
 	case staged.FirmwarePath != "":
 		response, err = r.control.(protocol2FirmwareControl).LoadFirmwareCore(ctx, staged.Directory, staged.PackageID, CoreDataRoot, staged.FirmwarePath, *staged.ROMLink, initial, gameID)
 	case gameID != "":

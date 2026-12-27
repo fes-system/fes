@@ -659,6 +659,9 @@ evidence, stages one directory per card, and calls the runtime v2
 `load_rom_composed_core` (or `load_composed_core` for a ROM-less shell). The
 session reports `core_package.slot_composition` with the v2 tuple; the host
 accepts the launch only when it equals the composition it linked.
+On a C64, selecting a card preserves the game's model and memory settings.
+The linked ROM, cards and any startup disk launch together. The startup
+disk must belong to that game.
 
 ## Published systems and guided setup
 

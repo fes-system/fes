@@ -4780,9 +4780,11 @@ sends the runtime v2 form of `load_rom_composed_core` / `load_composed_core`
 The runtime reports the same v2 object under `active_package.composition`;
 `Protocol2ActivePackage` decodes it into `SlotComposition` and the agent
 publishes it as `core_package.slot_composition`. The v2 tuple is valid only
-for an exact `fes.computer` 1.0 shell with the optional bus, every slot a
-physical socket, a recomputed `fes-composition-v2` identity and volatile
-persistence. With no card selected the load is the ordinary
+for a supported `fes.computer` shell with the optional bus, every slot a
+physical socket and a recomputed `fes-composition-v2` identity. A linked
+ROM with a 1.1 machine model record keeps the library game's `data_root`
+and `game_id` on the slotted load. Its optional initial disk uses the
+same game ID and a separate media store. With no card selected the load is the ordinary
 `load_rom_library_core`. Single-socket ZX81 and Coleco v1 tuples are unchanged.
 ZX81 single-socket composition admits optional `fes.expansion.zx81-bus`
 1.0 or 2.0 on `fes.simple-computer` 1.0 and `fes.computer` 1.0, bound to
