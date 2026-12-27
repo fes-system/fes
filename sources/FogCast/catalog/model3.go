@@ -15,10 +15,37 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// IsModel3Set reports whether name is a .zip named after a supported Sega
-// Model 3 Step 1.0 MAME ROM set.
+// SplitModel3Path parses either a standalone Model 3 set zip path
+// ("vf3.zip", "subdir/vf3tb.zip") or a merged clone selector
+// ("vf3.zip#vf3tb", "subdir/bassdx.zip#getbassur"). For merged selectors,
+// clone must list the parent zip's set name as its Parent.
+func SplitModel3Path(relPath string) (string, *model3.Set) {
+	zipRel, cloneName, hasClone := strings.Cut(relPath, "#")
+	if !strings.EqualFold(path.Ext(zipRel), ".zip") {
+		return "", nil
+	}
+	parent := model3.LookupSet(zipRel)
+	if parent == nil {
+		return "", nil
+	}
+	if !hasClone {
+		return zipRel, parent
+	}
+	if cloneName == "" || strings.ContainsAny(cloneName, "#/") {
+		return "", nil
+	}
+	clone := model3.LookupSet(cloneName)
+	if clone == nil || clone.Parent == "" || !strings.EqualFold(clone.Parent, parent.Name) {
+		return "", nil
+	}
+	return zipRel, clone
+}
+
+// IsModel3Set reports whether name refers to a supported Sega Model 3 Step 1.0
+// MAME ROM set (standalone .zip or merged <parent>.zip#<clone> selector).
 func IsModel3Set(name string) bool {
-	return strings.EqualFold(path.Ext(name), ".zip") && model3.LookupSet(name) != nil
+	_, set := SplitModel3Path(name)
+	return set != nil
 }
 
 func model3SetCandidate(system protocol.System, name string) *model3.Set {
@@ -34,11 +61,31 @@ func classifyModel3Set(source io.ReaderAt, sourceSize int64, candidate *Candidat
 	}
 }
 
-// OpenModel3 opens a Model 3 Step 1.0 MAME set zip (and its optional split
-// parent zip in the same directory) and emits a validated, content-addressed
-// FESM3R1 stream ready to stage onto DE25 LPDDR4 Bank B.
+func mergedModel3Clones(source io.ReaderAt, sourceSize int64, parent *model3.Set) []*model3.Set {
+	clones := model3.MergedClones(parent.Name)
+	if len(clones) == 0 {
+		return nil
+	}
+	zr, err := zip.NewReader(source, sourceSize)
+	if err != nil {
+		return nil
+	}
+	var out []*model3.Set
+	for _, clone := range clones {
+		if clone.HasAllROMs(zr) {
+			out = append(out, clone)
+		}
+	}
+	return out
+}
+
+// OpenModel3 opens a Model 3 Step 1.0 MAME set zip (or merged
+// <parent>.zip#<clone> selector, with optional split parent zip fallback in
+// the same directory) and emits a validated, content-addressed FESM3R1 stream
+// ready to stage onto DE25 LPDDR4 Bank B.
 func OpenModel3(ctx context.Context, libraryRoot, relPath string) (_ *PceCDImage, resultErr error) {
-	if !IsModel3Set(relPath) {
+	zipRel, set := SplitModel3Path(relPath)
+	if set == nil {
 		return nil, errors.New("unsupported Sega Model 3 ROM set")
 	}
 	root, err := os.OpenRoot(libraryRoot)
@@ -46,7 +93,7 @@ func OpenModel3(ctx context.Context, libraryRoot, relPath string) (_ *PceCDImage
 		return nil, err
 	}
 	defer root.Close()
-	dir, err := root.OpenRoot(path.Dir(relPath))
+	dir, err := root.OpenRoot(path.Dir(zipRel))
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +129,7 @@ func OpenModel3(ctx context.Context, libraryRoot, relPath string) (_ *PceCDImage
 		return zr, nil
 	}
 
-	set := model3.LookupSet(relPath)
-	own, err := openZip(path.Base(relPath))
+	own, err := openZip(path.Base(zipRel))
 	if err != nil {
 		return nil, err
 	}

@@ -575,10 +575,16 @@ Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
 `vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
-region descriptors with optional mirror offsets). At scan time `scanner.go`
-recognizes supported Step 1.0 `.zip` sets as raw games titled from the set
-table; `catalog.OpenModel3` resolves ROMs by CRC32+size then basename+size
-(with split parent `.zip` fallback) into a content-addressed `FESM3R1\0` stream.
+region descriptors with optional mirror offsets). At scan time `scanner.go` recognizes supported Step 1.0 `.zip` sets as raw
+games titled from the set table, and also emits merged clone entries
+(`<parent>.zip#<clone>`) when a parent archive's directory metadata contains
+every ROM required by a clone (suppressing duplicates if a standalone
+`<clone>.zip` is present in the same directory). `RemoveScannedGame` returns
+`ErrScannedGameShared` for merged clone rows and parent archives that own
+merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
+`<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by
+CRC32+size then basename+size (with split parent `.zip` fallback) into a
+content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
@@ -595,13 +601,16 @@ After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
 calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
-live `EncodeModel3Input` updates for VF3 and Bass controls, and executes
-`StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM write)
-on stop or replacement. Current hardware status: DE25-Nano kit HIL verified
-native FogCast launch, `source=raw` video progression, live 48 kHz stereo PCM2
-audio, live controller input, and EEPROM/Backup-RAM persistence for `vf3` and
-`bassdx` on `de25-j8g` (`TRWU8J8G`); the other Step 1.0 sets have host unit
-coverage only.
+live `EncodeModel3Input` updates (VF3, Bass Deluxe/Standard with active-high
+Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
+`InputModeBassUpright` with active-low Cast/Select from `0x01FFFFFF`, idle ADC
+`0x00008080`, Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick
+Y/X ch4/ch5, and D-pad fallback when the analog stick is centered), and
+executes `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup
+RAM write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
+verified native FogCast launch, `source=raw` video progression, live 48 kHz
+stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
+`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
