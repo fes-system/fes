@@ -32,6 +32,7 @@ var extraFolderAliases = map[protocol.System][]string{
 	protocol.SystemAtari2600:       {"Atari2600", "A2600"},
 	protocol.SystemAtari7800:       {"Atari7800", "A7800"},
 	protocol.SystemColecoVision:    {"ColecoVision", "Coleco"},
+	protocol.SystemSG1000:          {"SG-1000", "SG1000"},
 	protocol.SystemAtariLynx:       {"AtariLynx", "Lynx"},
 	protocol.SystemWonderSwan:      {"WonderSwan", "WS"},
 	protocol.SystemWonderSwanColor: {"WonderSwan Color", "WSC"},

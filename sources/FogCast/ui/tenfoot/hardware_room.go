@@ -43,9 +43,12 @@ func sessionHasCoreInterface(session hostclient.SessionResult, id string, major 
 }
 
 func (a *App) colecoSessionLocked() bool {
-	return a.session.System == string(protocol.SystemColecoVision) ||
-		(a.session.CorePackage != nil && a.session.CorePackage.CoreID == colecoCoreID) ||
-		sessionHasCoreInterface(a.session, "fes.expansion.coleco-bus", 2)
+	// Another ColecoVision core, such as a MiSTer port, has no hardware room.
+	if a.session.CorePackage != nil {
+		return a.session.CorePackage.CoreID == colecoCoreID ||
+			sessionHasCoreInterface(a.session, "fes.expansion.coleco-bus", 2)
+	}
+	return a.session.System == string(protocol.SystemColecoVision)
 }
 
 func (a *App) playingRoomIDLocked() string {

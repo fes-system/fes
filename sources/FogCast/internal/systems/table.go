@@ -127,6 +127,11 @@ var table = []Row{
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "colecovision", Name: "ColecoVision"}},
 	},
 	{
+		FolderAlias: "SG-1000", PlatformID: protocol.SystemSG1000, LaunchSystem: protocol.SystemSG1000, Label: "SG-1000",
+		Tags:       []string{"cpu:z80", "vdp:tms9918", "vdp:tms9918-family", "audio:sn76489"},
+		Extensions: []string{".sg"}, Capability: CapabilityCatalog, PlayedBy: protocol.SystemColecoVision,
+	},
+	{
 		FolderAlias: "AtariLynx", PlatformID: protocol.SystemAtariLynx, LaunchSystem: protocol.SystemAtariLynx, Label: "Atari Lynx",
 		Tags:       []string{"cpu:65c02", "handheld"},
 		Extensions: []string{".lnx", ".lyx"}, Capability: CapabilityCatalog,
