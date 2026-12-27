@@ -3945,7 +3945,9 @@ Play-on list counts such a game as ready on an installed core with the
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
-that core's package. A
+that core's package. If tenfoot does not know that core yet (it was installed
+after tenfoot last read its inventory), that Start reads the inventory again
+and then starts the game; a refusal shows in the view's footer. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read) makes tenfoot read the inventory again and asks for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this
