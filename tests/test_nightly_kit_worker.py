@@ -80,6 +80,11 @@ class NightlyKitWorkerTest(unittest.TestCase):
         switch = patch.object(worker.de25_pool, "SWITCH_FILE", self.home / "no-de25-hdmi-switch")
         switch.start()
         self.addCleanup(switch.stop)
+        # Until the fixture installs its own ledgers, discover the pool's
+        # test defaults even on a worker that hosts additional live kits.
+        ledgers = patch.object(worker.de25_pool, "DEFAULT_KIT_STATUS_DIR", self.home / "kit-status")
+        ledgers.start()
+        self.addCleanup(ledgers.stop)
         self._patch(worker, "fetch", side_effect=self.fetch)
         self._patch(worker, "candidate_arguments", side_effect=self.candidate_arguments)
         self._patch(worker.subprocess, "run", side_effect=self.subprocess_run)
@@ -146,7 +151,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(relative, "requests/" + self.binding)
         return worker.canonical({"request": self.request})
 
-    def candidate_arguments(self, prepared, provenance):
+    def candidate_arguments(self, prepared, provenance, *, native=None):
+        self.assertEqual(native, self.request.get("native"))
         provenance.update({key: self.request[key] for key in
                            ("package_id", "prepared_sha256", "archive_sha256")})
 

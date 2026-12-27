@@ -92,6 +92,9 @@ func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !activeComputer(p) {
 		return false
 	}
+	if p.CoreID == NDSCore {
+		return NDSActive(p)
+	}
 	if PersistentMediaBound(p) {
 		return true
 	}

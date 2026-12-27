@@ -259,6 +259,25 @@ NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
+    fes.nds)
+      # No generic launch exists for DS. Verify the sealed archive, original
+      # family cards and client before contacting the target or activating software.
+      NDS_SMOKE=$TMPDIR_PATH/nds-smoke
+      NDS_CARD=$TMPDIR_PATH/beacon-$i.nds
+      NDS_SAVE=$TMPDIR_PATH/save-$i.nds
+      NDS_OPTIONS=(--save-output "$NDS_SAVE")
+      if [ -n "${FES_DE25_NDS_BEACON:-}" ]; then NDS_OPTIONS+=(--prebuilt "$FES_DE25_NDS_BEACON"); fi
+      if [ -n "${FES_DE25_NDS_SAVE:-}" ]; then NDS_OPTIONS+=(--save-prebuilt "$FES_DE25_NDS_SAVE"); fi
+      if [ "${DE25_POOL_HELD:-}" != 1 ] || [ "${DE25_SERIAL:-}" != "$SERIAL" ] || [ -z "${DE25_CLAIM_TOKEN:-}" ] ||
+         ! (cd "$FES_SOURCE/sources/FogCast" &&
+            timeout 900 go build -mod=readonly -buildvcs=false -o "$NDS_SMOKE" "$SMOKE_TOOLS/powerboat/de25_nds_smoke/main.go") >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! timeout 240 python3 "$SMOKE_TOOLS/de25_nds_fixture.py" --package "${PKGS[$i]}" --output "$NDS_CARD" "${NDS_OPTIONS[@]}" >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! C_PKG="${PKGS[$i]}" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_CARD="$NDS_CARD" C_NDS_SAVE="$NDS_SAVE" "$NDS_SMOKE" --preflight >>"$D/logs/nds-preflight.log" 2>&1; then
+        echo NOTSTARTED > "$D/verdict"
+        echo "DE25 DS needs a pool claim, reviewed Beacon and EEPROM cards and an exact family package"
+        exit 3
+      fi
+      ;;
     fes.pc386|fes.pcp5)
       if ! python3 "$PC386_SMOKE" --preflight --drives "$PC386_DRIVES" --head "$HEAD" \
         --package "${PKGS[$i]}" --slug "${SLUGS[$i]}" >>"$D/logs/pc386-preflight.log" 2>&1; then
@@ -281,6 +300,7 @@ fi
 # (docs/native-core-repos.md). Other packages keep hil_rom.py's table.
 SMOKE_ROMS=$TMPDIR_PATH/smoke-roms; mkdir -p "$SMOKE_ROMS"
 for i in "${!PKGS[@]}"; do
+  [ "${CORE_IDS[$i]}" != fes.nds ] || continue  # Both diagnostic cards were verified above.
   tar -xOf "${PKGS[$i]}" manifest.toml | grep '^repository = "https://github.com/fes-system/fes-' >/dev/null || continue
   if ! python3 "$SMOKE_TOOLS/native_core.py" smoke-rom --package "${PKGS[$i]}" --output "$SMOKE_ROMS/${CORE_IDS[$i]}" >"$D/logs/smoke-rom.log" 2>&1; then
     echo NOTSTARTED > "$D/verdict"; echo "could not fetch the smoke ROM of ${CORE_IDS[$i]}: $(tail -n 1 "$D/logs/smoke-rom.log")"; exit 3
@@ -1017,6 +1037,11 @@ for i in "${!PKGS[@]}"; do
   if [ "$SW_READY" != 1 ]; then
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
+  elif [ "$CORE_ID" = fes.nds ]; then
+    C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_CARD="$TMPDIR_PATH/beacon-$i.nds" C_NDS_SAVE="$TMPDIR_PATH/save-$i.nds" \
+      C_CONFIG="$SWAP_HOME/.config/fogcast/config.toml" C_BUNDLE="$SW_BUNDLE_ID" C_HEAD="$HEAD" C_SOFTWARE_HEAD="$SW_HEAD" C_OUT="$OUT" \
+      timeout --kill-after=15s 600 "$NDS_SMOKE" >"$SMOKE_LOG" 2>&1
+    SMOKE_RC=$?
   elif [ "$CORE_ID" = fes.menu ]; then
     MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi

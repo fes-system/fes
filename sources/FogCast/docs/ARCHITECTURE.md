@@ -612,6 +612,63 @@ verified native FogCast launch, `source=raw` video progression, live 48 kHz
 stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
 `vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano.
 
+For a local Nintendo DS library, select a raw card explicitly with
+`fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
+The existing `POST /api/v1/session/launch` accepts this selection in
+`nds` as `package_id`, `card_sha256` and `save_bytes`. The session
+coordinator forwards the game, selection and target to
+`fogcast.Service.LaunchNDS` through the package lifecycle. The catalog
+has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
+or 1048576 bytes for the card. Generic launches remain disabled.
+
+The service reopens the raw `.nds` under its catalog root, checks its scan
+fingerprint and hashes the same open file it streams. The usual target
+selection, lifecycle and lease checks apply. The authenticated image upload
+accepts a byte-granular 512-byte to 512-MiB DS card with
+`X-FogCast-Image-Role: nds`. The library machine load binds the game
+and package IDs to `X-FogCast-NDS-Card`. Its colon-separated fields are
+the card SHA-256 and decimal backup size. When the host configures
+system media, it appends the three digests in BIOS7, BIOS9 and firmware
+order. No launcher field selects a system image or file path.
+
+Direct boot uses the built-in profile by default. To supply private system
+data, set `nds_system_dir` in the host's `[firmware]` table to a clean absolute
+directory with `bios7.bin` (16 KiB), `bios9.bin` (4 KiB) and `firmware.bin`
+(256 KiB). Configure this only for trusted kits. An explicit launch
+stages these three files and the selected card in the kit's image cache.
+The files can remain there until eviction. The kit tracks recent uses to
+break ties between FAT timestamps. Missing files and wrong sizes stop the
+launch before upload. The package and catalog contain none of this data.
+
+The agent reserves space for a second copy of the selected images and
+the usual save headroom. It verifies sizes and digests while copying to
+private read-only snapshots, resolves all paths locally, and passes those
+paths, `CoreDataRoot` and game ID to protocol-2 `load_nds_core`. It removes
+the snapshots after dispatch. The runtime owns the backup under
+`fes.nds/<game-data-digest>/`. The runtime derives this directory with
+`GameDataNamespace("fes.nds", game_id)` so the filename survives a
+case-insensitive filesystem and long game IDs.
+
+Success requires a fresh generation in the original runtime instance and
+persistent mode on the exact DS package. Status cannot identify the card,
+so a lost reply cannot confirm a launch. The host includes the observed
+runtime instance, package and generation as `nds_touch` on the private
+input attachment. The agent checks that identity against the active DS
+interfaces before admitting the lease.
+
+A launcher that owns the existing authenticated input stream can send
+player 0, device 3 (`DeviceNDSTouch`), kind 5 (`KindNDSTouch`), absolute
+action 2. For contact, use code 1 and pack physical 1280×720 HDMI pixels
+as `x | (y << 16)`. Release with code and value zero. The bridge frame
+carries the generation in `ServerMonoNS`. The target sends
+`set_nds_touch` only for the attached identity, releases on launcher focus
+or source loss, and never replays contact on reconnect.
+
+The [paired DS stylus command](launcher-host.md#ds-stylus) sends one
+complete gesture to a running DS session. It converts native lower-screen
+pixels to the current stacked HDMI presentation and waits for a bridge
+receipt for every report, including release. The monitor remains read-only.
+
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
 console's byte order and joins it with the user's own console boot ROMs from
@@ -6234,8 +6291,9 @@ transition lock:
   `Aspect` defaults to `auto` (`monitorassets/aspect.js`), resolving composited
   `menu`/`display` frames to square pixels, DOS/PC non-square VGA/EGA/CGA raw
   modes such as `320x400` and `720x400` to `4:3`, handheld LCDs such as Game Boy
-  (`160x144` → `10:9`) and GBA (`240x160` → `3:2`), vertical arcade portrait
-  raw frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
+  (`160x144` → `10:9`), GBA (`240x160` → `3:2`) and `fes.nds` (paired
+  `512x192` → `8:3`, stacked `256x384` → `2:3`), vertical arcade portrait raw
+  frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
   `object-fit: fill` sized to the resolved display aspect ratio inside `.screen`
   (`syncDisplayGeometry` + `ResizeObserver`) so non-square pixel buffers stretch
   cleanly across grid, focused, fullscreen, and rotated views.

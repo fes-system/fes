@@ -352,7 +352,7 @@ def qualified_cells(store):
                 or qualification["receipt"].get("hil_check_sha256") != request.get("hil", {}).get("sha256")):
             raise ValueError("DE10 pc386 object needs FreeDOS kit acceptance and verified restore: " + identity)
         provenance = {}
-        candidate_arguments(root / "prepared.json", provenance)
+        candidate_arguments(root / "prepared.json", provenance, native=request.get("native"))
         if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
                 board, core, provenance["package_id"], provenance["prepared_sha256"]):
             raise ValueError("qualification and package identities differ for " + name)

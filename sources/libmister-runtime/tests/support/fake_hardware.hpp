@@ -167,6 +167,12 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+	mister::Error PrepareNds(mister::AdmittedCorePackage*, const mister::NdsLaunchFiles& files) override {
+		nds_launch_files = files;
+		return nds_prepare_result;
+	}
+	mister::NdsLaunchFiles nds_launch_files;
+	mister::Error nds_prepare_result;
 	mister::Error PrepareModel3(mister::AdmittedCorePackage*, const mister::Model3LaunchFiles& files) override {
 		++model3_prepare_calls;
 		model3_launch_files = files;
@@ -249,6 +255,14 @@ public:
 		}
 		return out;
 	}
+	mister::Error SetNdsTouch(unsigned x, unsigned y, bool down) override
+	{
+		++nds_touch_calls;
+		nds_touch = {x, y, unsigned(down)};
+		return {};
+	}
+	unsigned nds_touch_calls = 0;
+	std::vector<unsigned> nds_touch;
 	mister::Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override {
 		++mouse_calls; mouse_snapshot = {dx,dy,buttons}; if(on_mouse) on_mouse(); return mouse_result;
 	}

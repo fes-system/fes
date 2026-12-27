@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include "native/de25_nds_loader.hpp"
 #include "native/hardware.hpp"
 #include "native/linux/mmio.hpp"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -45,6 +50,21 @@ inline Bytes Guest(unsigned tail)
 	}
 	data.back() = 0xe3;
 	return data;
+}
+
+inline void WriteFile(const std::string& path, const Bytes& data)
+{
+	std::ofstream out(path, std::ios::binary);
+	out.write(reinterpret_cast<const char*>(data.data()), data.size());
+	out.close();
+	assert(out);
+}
+
+inline Bytes ReadFile(const std::string& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	assert(in);
+	return Bytes(std::istreambuf_iterator<char>(in), {});
 }
 
 class TestClock final : public Clock {

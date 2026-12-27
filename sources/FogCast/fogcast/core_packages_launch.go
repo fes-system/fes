@@ -49,7 +49,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var floppies []*floppySource
 	var cd *cdSource
 	var gd *catalog.PceCDImage
-	var m3 *catalog.PceCDImage
+	var m3, nds *catalog.PceCDImage
 	var imageSHA string
 	// readDisks opens every filled slot's disk and binds it to the game. The
 	// disks stay open for staging until the launch returns.
@@ -89,6 +89,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
 		if gd != nil {
 			resultErr = errors.Join(resultErr, gd.Close())
+		}
+		if nds != nil {
+			resultErr = errors.Join(resultErr, nds.Close())
 		}
 		if m3 != nil {
 			resultErr = errors.Join(resultErr, m3.Close())
@@ -135,6 +138,25 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
+		}
+		if entry.CoreID == protocol.NDSCore {
+			if snap.directCD == nil || snap.directCD.ndsCard == nil || entry.HasMedia() ||
+				inspection.PackageID != entry.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
+				return coreLoadSource{}, directCDPackageError("select a DS card and its backup capacity")
+			}
+			nds, err = s.readNDSCard(ctx, entry.GameID, snap.directCD.ndsCard.SHA256)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			card := *snap.directCD.ndsCard
+			system, images, err := catalog.ReadNDSSystem(s.ndsSystemDir)
+			if err != nil {
+				return coreLoadSource{}, directCDPackageError("check the BIOS pair and firmware in nds_system_dir")
+			}
+			card.System = system
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, nds: append(images, nds),
+				activationBudget: max(5*time.Minute, CdImportBudget(nds.Size)),
+				machine:          &protocol.LibraryMachineBinding{GameID: entry.GameID, NDSCard: &card}}, nil
 		}
 		if entry.CoreID == protocol.DreamcastCore {
 			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
@@ -516,6 +538,7 @@ type coreLoadSource struct {
 	entry             *catalog.CoreEntry
 	dreamcast         *catalog.PceCDImage
 	model3            *catalog.PceCDImage
+	nds               []*catalog.PceCDImage
 	// typedMedia says a streamed file loads only as the type its extension
 	// names, so the kit must read that extension.
 	typedMedia bool

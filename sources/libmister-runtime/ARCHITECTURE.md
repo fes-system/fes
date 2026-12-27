@@ -463,6 +463,43 @@ from this directory to compare the assembled bytes to the header. Use
 build needs no assembler. The DS family checks the stubs when building its
 homebrew diagnostics.
 
+### Nintendo DS launch and persistence
+
+A local Protocol 2 `load_nds_core` request supplies an admitted package
+(`package_path`, `package_id`), an absolute `image_path` and an explicit
+`save_bytes` capacity. Valid sizes are 512, 8192, 65536, 262144, 524288
+and 1048576 bytes. Callers may supply `firmware_path` and a matched
+`bios7_path`, `bios9_path` pair. They must provide their own files.
+The host validates the direct-entry image before retiring a running
+session. A generic launch cannot supply a DS cartridge.
+
+The required `fes.fabric.de25-nds-loader` 1.0 register block at offset
+`0x10800` from the peripheral base has a dedicated MMIO owner. The GP
+mailbox owns identity and execution release. After identity and window
+grant, [De25NdsLoader](src/native/de25_nds_loader.cpp) uploads while
+execution is held. Only after GP start does the loader issue RUN and
+verify the session. Guest RAM and media reside in FPGA LPDDR4 Bank B.
+The HPS DDR window serves frame and audio capture. The package must declare
+the optional native capture interface to present the two panels.
+
+Omit both `data_root` and `game_id` for volatile play. For a persistent
+session the caller supplies an existing absolute data root and the library
+game identity. During admission the runtime opens the root without following
+links, creates `<data_root>/fes.nds/<game-data-digest>/` when needed
+and syncs each parent. The 64 lowercase hexadecimal characters from
+`GameDataNamespace("fes.nds", game_id)` fit on VFAT even for a 256-byte
+game ID. The runtime retains the title directory descriptor through
+staging. It locks that directory before reading the latest `backup.bin`
+of the exact selected size and holds the lock through publication.
+On stop or replacement the loader stops the guest, waits for drain and
+reads the backup. It checks for changes to the previous save and syncs
+a complete replacement before rename. It then verifies and syncs the
+published file at its new VFAT directory entry before syncing the directory.
+A retry in the same process reuses the captured bytes. A pending save blocks quiesce and window withdrawal.
+Orderly DE25 daemon shutdown asks the running DS session to stop after
+the socket workers have exited. A failed stop is reported. Unexpected
+process death or power loss can lose progress since the last stop.
+
 ## DE25 PR-control diagnostic
 
 `De25PrControl` is a separate internal diagnostic protocol consumer. Its caller
@@ -2088,6 +2125,41 @@ the overlay updates even while game capture is paused. Core `Stop`, faults,
 explicit `cpu_hdmi_stop`, or worker failures synchronously stop both threads,
 zero scanout slots before closing presenter suppression, and unmap both views
 before releasing kernel grants.
+
+### DS panels on standalone DE25 Linux
+
+For an admitted `fes.nds` package with the required `fes.fabric.de25-nds-loader`
+1.0 declaration, the worker takes complete `512x192` FV56 captures. The upper
+LCD occupies the left half of every row. The presenter stacks the two
+`256x192` panels into a reusable `256x384` frame and scales each LCD to
+`480x360`. Nearest filtering keeps the boundary between the LCDs sharp.
+Automatic and explicit starts both use frame delivery, nearest sampling
+and no CRT effects. Changing only those settings leaves the presenter running.
+
+The reported picture is `{400, 0, 480, 720}` in physical HDMI coordinates,
+including when scanout packs the middle 960 columns. Only the bottom panel
+accepts touch. `De25NdsTouchPixel` maps its physical coordinates back to the
+sampled pixel before calibration. The worker also implements side-by-side
+presentation at `{160, 180, 960, 360}` internally. The runtime currently
+selects stacked. Raw captures preserve the original side-by-side pixels,
+auto captures follow the layout at native resolution, and display captures
+include scaling and any overlay. Host tests exercise this path with a mock
+capture and scanout backend. DE25 hardware validation remains open.
+
+Protocol 2 operation `set_nds_touch` carries a complete pen snapshot.
+Always send the current `runtime_instance`, `package_id` and
+`expected_generation`, integer `x` from 0 to 1279, integer `y` from 0 to 719
+and boolean `down`. Map the input device to the physical HDMI image before
+sending. The same coordinates apply in packed and full-width scanout.
+
+While the presenter runs, `down: true` over the lower LCD samples the pixel
+under the pointer. The loader applies that game's firmware calibration and
+writes only the touch register. Dragging outside the LCD lifts the pen.
+Send `x: 0, y: 0, down: false` on release or disconnect. Releases remain valid
+when CPU HDMI is off. Taking launcher focus and explicitly stopping the
+presenter also lift the pen. A busy response means the client should send
+the latest state again only while the original session still owns input.
+Ordinary GP gamepad and keyboard reports leave the pen unchanged.
 
 ### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
 

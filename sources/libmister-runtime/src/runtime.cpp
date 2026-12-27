@@ -9,6 +9,8 @@
 #include "linux/native_capture.hpp"
 #include "linux/audio_tap.hpp"
 #include "native/diagnostic.hpp"
+#include "native/de25_nds_display.hpp"
+#include "native/de25_core_contract.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
@@ -154,11 +156,12 @@ bool HasCaptureInterface(const std::vector<SupportedInterface>& interfaces)
 	});
 }
 
-bool SameCpuHdmiConfig(const CpuHdmiRequest& a, const CpuHdmiRequest& b)
+bool SameCpuHdmiConfig(const CpuHdmiRequest& a, const CpuHdmiRequest& b, CpuHdmiNdsLayout layout)
 {
-	return a.scale == b.scale && a.mode == b.mode && a.stripes == b.stripes &&
-		a.crt == b.crt && a.cpu == b.cpu && a.realtime == b.realtime &&
-		a.poll_us == b.poll_us;
+	if (a.cpu != b.cpu || a.realtime != b.realtime || a.poll_us != b.poll_us) return false;
+	// Reconfiguring a filter the DS presenter cannot use must not blank a paused game.
+	return layout != CpuHdmiNdsLayout::none ||
+		(a.scale == b.scale && a.mode == b.mode && a.stripes == b.stripes && a.crt == b.crt);
 }
 
 bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
@@ -843,7 +846,7 @@ public:
 		const DreamcastLaunchFiles* dreamcast = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
 		const Pc386MidiConfig* midi = nullptr,
-		const Model3LaunchFiles* model3 = nullptr)
+		const Model3LaunchFiles* model3 = nullptr, const NdsLaunchFiles* nds = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -906,6 +909,21 @@ public:
 			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
 				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
 				Error{ErrorCode::unsupported_interface, "select Dreamcast firmware and optional disc", "admission"};
+			if (!prepared.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					busy_ = false;
+				}
+				condition_.notify_all();
+				return prepared;
+			}
+		}
+		// A generic launch cannot stage a DS card. Reject it before retiring
+		// the current generation or its display and input workers.
+		const bool ds_package = native::DeclaresDe25NdsLoader(package->info().descriptor);
+		if (nds || ds_package) {
+			const Error prepared = nds && ds_package ? hardware_.PrepareNds(package.get(), *nds) :
+				Error{ErrorCode::invalid_request, "DS launch requires a DS package and card", "admission"};
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -1126,7 +1144,8 @@ public:
 			activated.capabilities.media_units = observed.media_units;
 			const bool saves_floppy = floppies && std::any_of(floppies->begin(), floppies->end(),
 				[](const InitialComputerMedia& floppy) { return !floppy.binding.write_protected; });
-			if (initial_media || disk || saves_floppy) activated.core_data.mode = "persistent";
+			if (initial_media || disk || saves_floppy || (nds && !nds->data_root.empty()))
+				activated.core_data.mode = "persistent";
    activated.menu_display=hardware_.menu_display();
 			if (activated.capabilities.media_stream.interface.id.empty()) {
 				auto& interfaces = activated.capabilities.active_interfaces;
@@ -1476,6 +1495,47 @@ public:
 				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 			}
+			busy_ = false;
+		}
+		condition_.notify_all();
+		return error;
+	}
+
+	Error WriteNdsTouch(std::uint64_t generation, unsigned x, unsigned y, bool down)
+	{
+		const Error error = hardware_.SetNdsTouch(x, y, down);
+		if (!error.ok() && error.code != ErrorCode::invalid_request && error.code != ErrorCode::unsupported_interface)
+			ReportHardwareFault({generation, error});
+		return error;
+	}
+
+	Error SetNdsTouch(const std::string& instance, const std::string& package_id,
+		std::uint64_t generation, unsigned x, unsigned y, bool down)
+	{
+		if (!ValidPackageId(package_id) || !generation || x >= CpuHdmiScaler::kOutWidth || y >= CpuHdmiScaler::kOutHeight)
+			return Invalid("invalid DS stylus report");
+		unsigned px = 0, py = 0;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
+				status_.state != State::running_development)
+				return Busy("DS stylus is unavailable");
+			if (instance_.empty() || instance != instance_ || generation != active_generation_ ||
+				generation != status_.generation || package_id != status_.active_package.package_id)
+				return Invalid("DS stylus session changed");
+			if (!native::DeclaresDe25NdsLoader(status_.active_package.descriptor))
+				return {ErrorCode::unsupported_interface, "DS stylus requires the native loader", "compatibility"};
+			if (down && status_.menu_display.launcher_focus) return {};
+			if (down && (!cpu_hdmi_active_ || !cpu_hdmi_.Running()))
+				return Busy("DS picture is unavailable");
+			// Leaving the lower LCD lifts the pen. Explicit releases must also
+			// reach the guest while the presenter is stopped.
+			down = down && native::De25NdsTouchPixel(cpu_hdmi_.Picture(), x, y, &px, &py);
+			busy_ = true;
+		}
+		const Error error = WriteNdsTouch(generation, px, py, down);
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
 			busy_ = false;
 		}
 		condition_.notify_all();
@@ -1976,7 +2036,7 @@ public:
 		}
 		if (request.action == CpuHdmiAction::stop) {
 			std::uint64_t core_gen = 0, menu_gen = 0;
-			bool overlay_was_open = false;
+			bool overlay_was_open = false, release_pen = false;
 			std::string pkg_id;
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
@@ -1990,12 +2050,14 @@ public:
 					return {};
 				}
 				busy_ = true;
+				release_pen = native::DeclaresDe25NdsLoader(status_.active_package.descriptor);
 				overlay_was_open = cpu_hdmi_overlay_visible_;
 				core_gen = status_.generation;
 				menu_gen = status_.menu_display.generation;
 				pkg_id = status_.active_package.package_id;
 				preparation_.reset();
 			}
+			const Error released = release_pen ? WriteNdsTouch(core_gen, 0, 0, false) : Error{};
 			*result = cpu_hdmi_.Stop();
 			if (!overlay_was_open) (void)hardware_.SetSessionDisplay(false, false);
 			{
@@ -2022,7 +2084,7 @@ public:
 				busy_ = false;
 			}
 			condition_.notify_all();
-			return {};
+			return released;
 		}
 		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000) {
 			if (caller_holds_busy) {
@@ -2039,6 +2101,7 @@ public:
 		std::uint64_t core_gen = 0, menu_gen = 0;
 		std::string pkg_id, system_name, core_name;
 		std::unique_ptr<CpuHdmiBackend> backend;
+		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			if (!caller_holds_busy) WaitForMenuFrame(lock);
@@ -2062,8 +2125,10 @@ public:
 				release_if_held();
 				return Busy("menu presentation is busy");
 			}
+			if (native::DeclaresDe25NdsLoader(status_.active_package.descriptor))
+				nds_layout = CpuHdmiNdsLayout::stacked;
 			if (cpu_hdmi_active_ && cpu_hdmi_.Running()) {
-				if (SameCpuHdmiConfig(request, cpu_hdmi_active_request_)) {
+				if (SameCpuHdmiConfig(request, cpu_hdmi_active_request_, nds_layout)) {
 					if (caller_holds_busy) busy_ = false;
 					lock.unlock();
 					if (caller_holds_busy) condition_.notify_all();
@@ -2139,7 +2204,7 @@ public:
 			}
 			opened_hw_display = true;
 		}
-		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open);
+		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open, nds_layout);
 		if (!started.ok() && (opened_hw_display || cleanup_previous) && !overlay_was_open)
 			(void)hardware_.SetSessionDisplay(false, false);
 		{
@@ -2871,6 +2936,8 @@ public:
 	{
 		if (status_.active_package.descriptor.abi.id != native::generated::FesComputerABIID &&
 			status_.active_package.descriptor.abi.id != "fes.core") return;
+		// DS backup ownership is fixed at launch, independent of media units.
+		if (native::DeclaresDe25NdsLoader(status_.active_package.descriptor)) return;
 		const bool persistent_record = status_.core_data.mode == "persistent" &&
 			!status_.core_data.layout.id.empty();
 		status_.core_data.mode = persistent_record ? "persistent" : "volatile";
@@ -3356,6 +3423,19 @@ Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string
 	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
 		"", nullptr, "", nullptr, &files);
 }
+Error Runtime::LoadNdsCore(const std::string& directory, const std::string& id,
+	const NdsLaunchFiles& files)
+{
+	if (!NdsLaunchFiles::ValidSaveBytes(files.save_bytes) || !ValidAbsolutePath(files.image_path) ||
+		(!files.firmware_path.empty() && !ValidAbsolutePath(files.firmware_path)) ||
+		(files.bios7_path.empty() != files.bios9_path.empty()) ||
+		(!files.bios7_path.empty() && (!ValidAbsolutePath(files.bios7_path) || !ValidAbsolutePath(files.bios9_path))) ||
+		(files.data_root.empty() != files.game_id.empty()) ||
+		(!files.data_root.empty() && (!ValidAbsolutePath(files.data_root) || !native::ValidLibraryGameID(files.game_id))))
+		return Invalid("invalid DS media or backup identity");
+	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
+		"", nullptr, "", nullptr, nullptr, nullptr, nullptr, nullptr, &files);
+}
 Error Runtime::LoadModel3Core(const std::string& directory, const std::string& id,
 	const Model3LaunchFiles& files)
 {
@@ -3565,6 +3645,12 @@ Error Runtime::LoadComputerMediaStream(const std::string& path,
 {
 	return impl_->LoadComputerMediaStream(path, package_id, generation, size, cartridge);
 }
+Error Runtime::SetNdsTouch(const std::string& instance, const std::string& package_id,
+	std::uint64_t generation, unsigned x, unsigned y, bool down)
+{
+	return impl_->SetNdsTouch(instance, package_id, generation, x, y, down);
+}
+
 Error Runtime::SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 	std::int16_t dx, std::int16_t dy, std::uint8_t buttons)
 {

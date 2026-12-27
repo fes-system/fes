@@ -25,7 +25,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-const usageText = "usage: fogcast [--config path] [--api origin] [--json] {scan|games|search <text>|launch <game-id>|favorite <game-id>|unfavorite <game-id>|recents|media-scan|facets-sync|health|status|stop|screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]|stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]|recording start|recording status [<capture-id>]|recording stop <capture-id>|change-tape <media-id-or-.p-path>|eject-tape|change-disk <media-id-or-.dsk/.do/.d64/.st/.img/.ima/.trd/.scl-path>|eject-disk|save-disk|mouse <dx> <dy> <buttons>|insert-library-disk <game-id> <base-media-id>|insert-floppy <A|B> <game-id> <base-media-id> [write-protected]|eject-floppy <A|B>|insert-cd <game-id> <media-id>|eject-cd|change-cassette <media-id-or-.tzx/.tap/.pzx/.csw-path>|eject-cassette|core-inspect <path>|core-load <path>|core-media <path>|core-install <path>|core-media-install <path>|core-hard-disk-install <path>|core-cd-install <path>|core-disk-geometry <game-id> <expected-package-id> <expected-media-id> <cylinders/heads/sectors|infer>|core-media-capabilities <package-id>|core-media-select <game-id> <expected-package-id> <expected-media-id-or-none> <media-id-or-none> [[unit:]blob|disk|cassette|hard-disk|floppy|cd|none]|core-media-name <game-id> <expected-package-id> <media-id> <file-name> [unit]|core-disk-set <game-id> <expected-package-id> <disk-1-media-id> <expected-more-media-ids-or-none> <media-id=name,...-or-none> [unit]|video-parts|video-part-install <direct|scanlines> <path>|video-profile [direct|scanlines]|core-video <game-id>|core-list|core-check <package-id>|core-entry <title> <package-id> [cartridge <media-id>|[unit:]<role> <media-id[=file-name]> ...] [firmware]|core-select <game-id> <expected-package-id> <package-id>|core-remove <game-id>|core-settings <game-id>|core-settings-set <game-id> <expected-package-id> <expected-revision> <speed>|core-progress <game-id>|create-blank-st-disk <name> [<tracks> <heads> <sectors>] [bind <game-id> <expected-package-id> <expected-media-id-or-none>]|shelf <core-id>|shelf-new <core-id> <title> <package-id> [<tracks> <heads> <sectors>|blank|freedos]|shelf-copy <core-id> <game-id> <title>|shelf-revert <core-id> <game-id> <kept-revision>|shelf-rename <core-id> <game-id> <kept-revision-or-none> <title>|shelf-delete <core-id> <game-id> <kept-revision-or-none>}\n       fogcast --version [--json]\n"
+const usageText = "usage: fogcast [--config path] [--api origin] [--json] {scan|games|search <text>|launch <game-id> [--nds <package-id> <card-sha256> <save-bytes>]|favorite <game-id>|unfavorite <game-id>|recents|media-scan|facets-sync|health|status|stop|screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]|stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]|recording start|recording status [<capture-id>]|recording stop <capture-id>|change-tape <media-id-or-.p-path>|eject-tape|change-disk <media-id-or-.dsk/.do/.d64/.st/.img/.ima/.trd/.scl-path>|eject-disk|save-disk|mouse <dx> <dy> <buttons>|nds-touch <launcher.json> {status|<input-session-id> tap <x> <y>|<input-session-id> drag <x0> <y0> <x1> <y1> [<x> <y> ...]}|insert-library-disk <game-id> <base-media-id>|insert-floppy <A|B> <game-id> <base-media-id> [write-protected]|eject-floppy <A|B>|insert-cd <game-id> <media-id>|eject-cd|change-cassette <media-id-or-.tzx/.tap/.pzx/.csw-path>|eject-cassette|core-inspect <path>|core-load <path>|core-media <path>|core-install <path>|core-media-install <path>|core-hard-disk-install <path>|core-cd-install <path>|core-disk-geometry <game-id> <expected-package-id> <expected-media-id> <cylinders/heads/sectors|infer>|core-media-capabilities <package-id>|core-media-select <game-id> <expected-package-id> <expected-media-id-or-none> <media-id-or-none> [[unit:]blob|disk|cassette|hard-disk|floppy|cd|none]|core-media-name <game-id> <expected-package-id> <media-id> <file-name> [unit]|core-disk-set <game-id> <expected-package-id> <disk-1-media-id> <expected-more-media-ids-or-none> <media-id=name,...-or-none> [unit]|video-parts|video-part-install <direct|scanlines> <path>|video-profile [direct|scanlines]|core-video <game-id>|core-list|core-check <package-id>|core-entry <title> <package-id> [cartridge <media-id>|[unit:]<role> <media-id[=file-name]> ...] [firmware]|core-select <game-id> <expected-package-id> <package-id>|core-remove <game-id>|core-settings <game-id>|core-settings-set <game-id> <expected-package-id> <expected-revision> <speed>|core-progress <game-id>|create-blank-st-disk <name> [<tracks> <heads> <sectors>] [bind <game-id> <expected-package-id> <expected-media-id-or-none>]|shelf <core-id>|shelf-new <core-id> <title> <package-id> [<tracks> <heads> <sectors>|blank|freedos]|shelf-copy <core-id> <game-id> <title>|shelf-revert <core-id> <game-id> <kept-revision>|shelf-rename <core-id> <game-id> <kept-revision-or-none> <title>|shelf-delete <core-id> <game-id> <kept-revision-or-none>}\n       fogcast --version [--json]\n"
 
 const maxPublicGameIDBytes = 128
 
@@ -163,6 +163,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, open Open
 	})
 	if apiSpecified && configSpecified {
 		return writeFailure(*jsonOutput, stdout, stderr, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "cannot combine --api and --config", Phase: "request"})
+	}
+	if commandArgs[0] == "nds-touch" {
+		if configSpecified || apiSpecified {
+			return writeFailure(*jsonOutput, stdout, stderr, ndsTouchFailure(protocol.CodeBadRequest, "Use only the paired launcher.json for nds-touch"))
+		}
+		return writeResult(*jsonOutput, stdout, stderr, runNDSTouch(ctx, commandArgs))
 	}
 	var explicitOrigin string
 	if apiSpecified {
@@ -402,6 +408,9 @@ func validCommand(args []string) bool {
 		return streamRecordCommandValid(args[1:])
 	case "recording":
 		return recordingCommandValid(args[1:])
+	case "nds-touch":
+		_, ok := ndsTouchPath(args)
+		return ok
 	case "mouse":
 		return mouseCommandValid(args)
 	case "insert-library-disk", "insert-cd":
@@ -410,11 +419,13 @@ func validCommand(args []string) bool {
 		return len(args) == 4 || (len(args) == 5 && args[4] == "write-protected")
 	case "eject-floppy":
 		return len(args) == 2
+	case "launch":
+		return len(args) == 2 || (len(args) == 6 && args[2] == "--nds")
 	case "core-select":
 		return len(args) == 4
 	case "save-disk", "video-parts", "core-list", "scan", "games", "health", "status", "stop", "recents", "media-scan", "facets-sync", "eject-tape", "eject-disk", "eject-cassette", "eject-cd":
 		return len(args) == 1
-	case "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-install", "core-check", "search", "launch", "favorite", "unfavorite", "core-inspect", "core-load", "core-media", "change-tape", "change-disk", "change-cassette":
+	case "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-install", "core-check", "search", "favorite", "unfavorite", "core-inspect", "core-load", "core-media", "change-tape", "change-disk", "change-cassette":
 		return len(args) == 2
 	default:
 		return false
@@ -833,6 +844,10 @@ func safeCommandError(err error) commandError {
 		return commandError{Code: "CANCELED", Message: "FogCast operation was canceled"}
 	case errors.Is(err, context.DeadlineExceeded):
 		return commandError{Code: "DEADLINE_EXCEEDED", Message: "FogCast operation timed out"}
+	}
+	var touch *ndsTouchError
+	if errors.As(err, &touch) {
+		return commandError(*touch)
 	}
 	var removal *coreRemoveAdmissionError
 	if errors.As(err, &removal) {

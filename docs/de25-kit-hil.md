@@ -272,6 +272,73 @@ a full image or boot-path change, build the exact DE25 image and run the
 corresponding boot checks as well; a package run does not qualify an image
 change.
 
+#### Nintendo DS
+
+Use the exact-package job for `fes.nds` on any free DE25 kit. The kit runs
+the DS-capable FogCast and runtime from the selected FES software revision.
+The FPGA package names two different revisions. `[source].revision` is the
+family pin, and `[build].revision` is the commit assembled from that pin and
+its `fes_ref`. Keep the prepared receipt and original archive. The worker
+stages an unchanged copy named `<package_id>.fcore` and records its SHA-256
+in `core-build.result`.
+
+For an exact-head FES check on Powerboat, use the integrated commit for
+`HEAD`, the PR number for `PR`, the staged package directory for `BUILD`,
+and a fresh absolute evidence directory for `RUN`. Use the checked-in
+runner from that same FES checkout. The nightly worker sets these values
+itself and can select a later policy and software revision.
+
+```sh
+export LW_REPO=fes-system/fes LW_PR="$PR" LW_HEAD="$HEAD" DE25_RUN_DIR="$RUN"
+export HILQ_DE25_RUNNER="$PWD/scripts/powerboat/hil-de25-core.sh"
+python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
+  --needs-video network --joined-kits --wait --run -- \
+  bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
+```
+
+Before software activation the runner checks all five source files at the
+package's family revision and builds both original diagnostics with ARM
+bare-metal binutils and Python. On a runner without the binutils, first run
+this command on a build host with the tools.
+
+```sh
+python3 scripts/de25_nds_fixture.py --package "$PKG" \
+  --output touch.nds --save-output save.nds
+```
+
+Set `FES_DE25_NDS_BEACON` and `FES_DE25_NDS_SAVE` to the respective absolute
+paths on the runner. Both paths check the source and card digests. The
+runner still needs access to the pinned family source.
+
+One target lease covers these three launches of the same archive. Each
+launch must confirm a fresh generation in the same runtime. Each Stop
+must return idle and a second status read must confirm it.
+
+1. Beacon must show its initial picture, score once on A, score again on a
+   pen press at lower LCD (192,128), and return to the exact initial picture
+   on B. The generation-bound launcher source confirms presses and releases.
+   Each picture needs a newer raw FV56 frame with both complete LCDs. The
+   references come from the family machine simulator at frames 2, 4, 6 and
+   8, with `--at 3,1 --at 4,0 --at 5,0,192,128 --at 6,0 --at 7,2 --at 8,0`.
+   Use the inputs up to the requested frame. Recover RGB555 from its PPM
+   by shifting each component right three bits. Put the upper LCD on the
+   left, widen green as in `nds_display.sv`, and expand RGB565 by bit
+   replication as in `cpu_hdmi.cpp`. Review the source pins, card digests
+   and full RGB24 hashes together when changing a guest.
+2. The EEPROM diagnostic must turn both panels green after programming and
+   checking two pages in an erased 64 KiB backup. The runner generates a
+   fresh game ID so an earlier save cannot satisfy this check.
+3. Relaunch the same diagnostic with that same ID. Both panels must turn
+   blue after the guest verifies the restored bytes. This leaves an
+   isolated test backup under that ID in the kit's core data.
+
+Keep `boot.ppm`, `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`,
+`save-write.ppm` and `save-reload.ppm` as private 512×192 raw evidence.
+`result.json` records the software bundle, family and build revisions, card
+and archive digests, save ID, sessions, frames and lease release. Require
+the outer verdict, serial-bound restore verification and MENU checks too.
+Audio and physical HDMI need separate checks.
+
 The pc386 smoke uses the same private FogCast host, exact-head runtime digest
 check, and serial-bound restore. Powerboat needs the immutable `pmode.img`
 FreeDOS/Doom fixture for both CPU models and the `bench.img` FreeDOS/Quake

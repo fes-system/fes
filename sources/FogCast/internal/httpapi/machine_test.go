@@ -97,6 +97,23 @@ func TestMachineRoutesCarryGameDiskAndSettings(t *testing.T) {
 		t.Fatalf("upload %d %s", out.Code, out.Body)
 	}
 
+	// An explicit DS upload accepts partial sectors only under lease.
+	card := map[string]string{protocol.DiskImageHeader: sha, protocol.ImageRoleHeader: "nds"}
+	if out := send("/v1/library/disk-images", "", strings.NewReader(image[:513]), 513, card); out.Code != 403 {
+		t.Fatal("unleased card", out.Code)
+	}
+	if out := send("/v1/library/disk-images", grant.Token, strings.NewReader(image[:513]), 513, card); out.Code != 200 || len(c.staged) != 513 {
+		t.Fatal("DS upload", out.Code)
+	}
+	launch := with(map[string]string{protocol.LibraryGameHeader: "touch-1", protocol.NDSCardHeader: sha + ":262144"})
+	if out := send("/v1/library/core/load", grant.Token, strings.NewReader("package"), 7, launch); out.Code != 200 || c.machine == nil || c.machine.GameID != "touch-1" || c.machine.NDSCard == nil || c.machine.NDSCard.SHA256 != sha || c.machine.NDSCard.SaveBytes != 262144 {
+		t.Fatal("DS load", out.Code, c.machine)
+	}
+	launch[protocol.NDSCardHeader] = "/media/untrusted.nds:512"
+	if out := send("/v1/library/core/load", grant.Token, strings.NewReader("package"), 7, launch); out.Code != 400 {
+		t.Fatal("DS path accepted", out.Code)
+	}
+
 	// The library load passes the game and disk binding through.
 	out = send("/v1/library/core/load", grant.Token, strings.NewReader("package"), 7, with(map[string]string{
 		protocol.LibraryGameHeader: "ultima-vi", protocol.DiskImageHeader: sha, protocol.DiskGeometryHeader: "130/16/63"}))

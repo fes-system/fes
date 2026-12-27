@@ -13,6 +13,7 @@ import (
 type directCDSelection struct {
 	catalog.CoreEntry
 	packages map[string]string // programming profile to installed package ID
+	ndsCard  *protocol.NDSCard
 }
 
 func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directCDSelection, error) {

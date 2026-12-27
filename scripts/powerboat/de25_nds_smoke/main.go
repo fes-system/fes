@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Run only within hil-de25-core.sh. The target agent owns the session and
+// input bridge. No second daemon client or physical memory mapping is needed.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/targetclient"
+)
+
+// scripts/de25_nds_fixture.py authenticates the family's inputs. Check the
+// resulting private cards again when opening the bytes that will be uploaded.
+const beaconSHA = "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a"
+const saveSHA = "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb"
+
+type inputs struct {
+	archive, card, save []byte
+	corepackage.Inspection
+}
+
+func readInputs(pkg, digest, card, save string) (inputs, error) {
+	var in inputs
+	archive, err := os.ReadFile(pkg)
+	if err != nil {
+		return in, err
+	}
+	if digestOf(archive) != digest {
+		return in, errors.New("sealed archive changed")
+	}
+	checked, err := corepackage.RetainArchive(context.Background(), int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		return in, err
+	}
+	in.Inspection = checked.Inspection()
+	d := in.Descriptor
+	if !slices.Contains(d.Interfaces, corepackage.Interface{ID: "fes.gamepad.ports", Major: 1, Required: true}) ||
+		filepath.Base(pkg) != in.PackageID+".fcore" || !protocol.DeclaresNDS(d) || d.Source == nil ||
+		d.Source.Repository != "https://github.com/fes-system/fes-nds" || d.Build.Repository != d.Source.Repository {
+		return in, errors.New("expected the exact DE25 DS family package")
+	}
+	if in.card, err = os.ReadFile(card); err != nil {
+		return in, err
+	}
+	if in.save, err = os.ReadFile(save); err != nil {
+		return in, err
+	}
+	if digestOf(in.card) != beaconSHA || digestOf(in.save) != saveSHA {
+		return in, errors.New("DS diagnostic card changed")
+	}
+	in.archive = archive
+	return in, nil
+}
+
+func digestOf(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+// Complete 512x192 RGB24 frames, upper LCD on the left. From the family's
+// machine simulation (diagnostic/touch.md), with nds_display.sv's green
+// expansion and the runtime's FV56 unpack. See docs/de25-kit-hil.md.
+var beaconRGB = [3]string{
+	"353abd79b506bfe861c9c34837778f1d245457775830a07dd7c6d4138d05524a", // score 0, target 0
+	"aedc6e91c54747ad9b4da8c35dfaf06f37bb93e687c56fef14bd63f63f1f1caf", // score 1, target 5
+	"359175cfe61fd32c7f057aaf12ca54c7276ad2b3570ff2c40999d5bcaf1f3880", // score 2, target 1
+}
+
+func session(s protocol.Status, in inputs) bool {
+	p, id := s.CorePackage, s.RuntimeInput
+	ports, _ := protocol.ControllerPorts(p)
+	return s.State == protocol.StateActive && s.Development && s.LastError == nil && s.Recovery == "" &&
+		protocol.NDSActive(p) && p.PackageID == in.PackageID && p.BuildID == in.Descriptor.Build.ID &&
+		p.PersistenceMode == "persistent" && ports && id != nil && id.Validate() == nil &&
+		id.Kind == protocol.RuntimeInputDescribed && id.PackageID == p.PackageID && id.Generation == p.Generation
+}
+
+type pad interface {
+	AttachInput(context.Context, host.RemoteInputAttachment) error
+	Status() host.RemoteInputStatus
+	ClaimSource(string) (host.RemoteInputEventSource, error)
+	Detach(context.Context, string) error
+}
+
+type smoke struct {
+	client *targetclient.Client
+	pad    pad
+	in     inputs
+	out    string
+	report map[string]any
+}
+
+func (s *smoke) observe(ctx context.Context, id protocol.RuntimeInputIdentity, name, expected string, last uint32) (protocol.CapturedFrame, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var f protocol.CapturedFrame
+	var err error
+	for {
+		f, err = s.client.CaptureFrame(ctx, protocol.DisplayFrameOptions{Source: "raw", Format: "raw"})
+		if err == nil {
+			m := f.Meta
+			if m.CoreID != protocol.NDSCore || m.PackageID != id.PackageID || m.Generation != id.Generation ||
+				m.Source != "raw" || m.CaptureFormat != "fv56" || m.PixelFormat != "rgb24" || m.Width != 512 || m.Height != 192 || len(f.Data) != 512*192*3 {
+				return f, fmt.Errorf("%s: wrong capture identity or geometry: %+v", name, m)
+			}
+			if m.Sequence > last && digestOf(f.Data) == expected {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return f, fmt.Errorf("%s: missing raw picture %s (last sequence %d digest %s, capture error %v)", name, expected, f.Meta.Sequence, digestOf(f.Data), err)
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	// Frame headers bind package and generation. Re-read the runtime instance
+	// before each new input so even a daemon restart at the same generation fails.
+	live, err := s.client.Status(ctx)
+	if err != nil || !session(live, s.in) || *live.RuntimeInput != id {
+		return f, fmt.Errorf("%s: lost DS generation: %v", name, err)
+	}
+	s.report[name] = map[string]any{"frame": f.Meta, "rgb_sha256": digestOf(f.Data)}
+	return f, os.WriteFile(filepath.Join(s.out, name+".ppm"), append([]byte("P6\n512 192\n255\n"), f.Data...), 0600)
+}
+
+func idle(status protocol.Status) bool {
+	return status.State == protocol.StateIdle && status.CorePackage == nil && status.RuntimeInput == nil && status.LastError == nil && status.Recovery == ""
+}
+
+// Release returns while cleanup is running. Wait for that transition only.
+// A foreign grant or blocked cleanup must never be treated as free.
+func waitFree(parent context.Context, c *targetclient.Client) error {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	for {
+		status, e := c.KitLeaseStatus(ctx)
+		if e != nil {
+			return e
+		}
+		if status.State == "free" {
+			return nil
+		}
+		if status.State != "revoking" {
+			return fmt.Errorf("kit lease state %q", status.State)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+// No launch retry or inference from a later status. The DS runtime cannot
+// identify the loaded card after losing the launch reply.
+func (s *smoke) play(ctx context.Context) (err error) {
+	c := s.client
+	if err = waitFree(ctx, c); err != nil {
+		return err
+	}
+	before, err := c.Status(ctx)
+	if err != nil || !idle(before) {
+		return fmt.Errorf("expected idle before DS launch: %v", err)
+	}
+	lease := c.KitLease()
+	if err = lease.Acquire(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err = errors.Join(err, lease.Close(cleanup))
+		if e := waitFree(cleanup, c); e != nil {
+			err = errors.Join(err, e)
+			return
+		}
+		s.report["lease_free"] = true
+	}()
+	// A new namespace proves this run wrote the record and never selects a
+	// player's backup. Only the two EEPROM boots share this ID.
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	game := fmt.Sprintf("hil-save-%x", nonce)
+	s.report["save_game_id"] = game
+	var prev protocol.RuntimeInputIdentity
+	for _, step := range []struct {
+		name, game string
+		card       protocol.NDSCard
+		image      []byte
+		pixel      []byte
+	}{
+		{"beacon", "hil-beacon-" + beaconSHA, protocol.NDSCard{SHA256: beaconSHA, SaveBytes: 512}, s.in.card, nil},
+		{"save-write", game, protocol.NDSCard{SHA256: saveSHA, SaveBytes: 65536}, s.in.save, []byte{0, 255, 0}},
+		{"save-reload", game, protocol.NDSCard{SHA256: saveSHA, SaveBytes: 65536}, s.in.save, []byte{0, 0, 255}},
+	} {
+		binding := protocol.LibraryMachineBinding{GameID: step.game, NDSCard: &step.card}
+		if err = s.boot(ctx, &prev, step.name, binding, step.image, step.pixel); err != nil {
+			return fmt.Errorf("%s: %w", step.name, err)
+		}
+	}
+	s.report["stopped_idle"] = true
+	return nil
+}
+
+// Always finish Stop and confirm idle before the next load, including after
+// losing a launch reply. Never attempt the next guest on uncertain cleanup.
+func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, name string,
+	binding protocol.LibraryMachineBinding, image, pixel []byte) (err error) {
+	c, in := s.client, s.in
+	digest := binding.NDSCard.SHA256
+	staged, err := c.StageNDSCard(ctx, digest, int64(len(image)), bytes.NewReader(image))
+	if err != nil || !staged.Staged || staged.SHA256 != digest || staged.Size != int64(len(image)) {
+		return fmt.Errorf("DS staging failed: %v", err)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		stopped, e := c.Stop(cleanup)
+		live, check := c.Status(cleanup)
+		if e != nil || !idle(stopped) || check != nil || !idle(live) {
+			err = errors.Join(err, fmt.Errorf("DS stop or idle check failed: %s (%v), %s (%v)", stopped.State, e, live.State, check))
+			return
+		}
+		s.report[name+"_idle"] = true
+	}()
+	active, err := c.LoadLibraryMachineCore(ctx, int64(len(in.archive)), bytes.NewReader(in.archive), in.PackageID, binding)
+	if err != nil || !session(active, in) {
+		return fmt.Errorf("DS launch did not confirm the requested session: %v", err)
+	}
+	id := *active.RuntimeInput
+	if prev.Generation != 0 && (prev.RuntimeInstance != id.RuntimeInstance || id.Generation <= prev.Generation) {
+		return errors.New("expected a fresh DS generation in the same runtime")
+	}
+	*prev = id
+	s.report[name+"_session"] = id
+	if pixel != nil {
+		// diagnostic/save.md: both LCDs green after programming and verifying
+		// the two pages, blue on restored data, red on error.
+		_, err = s.observe(ctx, id, name, digestOf(bytes.Repeat(pixel, 512*192)), 0)
+		return err
+	}
+	return s.beacon(ctx, id)
+}
+
+func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (err error) {
+	if err = s.pad.AttachInput(ctx, host.RemoteInputAttachment{Core: protocol.NDSCore, Ports: true, NDSTouch: id}); err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = errors.Join(err, s.pad.Detach(cleanup, "session_stop"))
+	}()
+	// Only the generation-bound launcher source can send a pen. Its
+	// SendEvent requires a sink receipt for both presses and releases.
+	source, err := s.pad.ClaimSource(s.pad.Status().SessionID)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, source.Close()) }()
+	f, err := s.observe(ctx, id, "boot", beaconRGB[0], 0)
+	if err != nil {
+		return err
+	}
+	// Pad 5 centre (192,128) on the lower LCD in the default stacked
+	// 480x720 picture, at (400,0) in the 1280x720 canvas.
+	up := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
+	down := up
+	down.Code, down.Value = 1, 760|600<<16
+	for _, step := range []struct {
+		name           string
+		press, release remoteinput.Event
+		score          int
+	}{
+		{"a-score", remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), 1},
+		{"pen-score", down, up, 2},
+		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 0},
+	} {
+		if err = source.SendEvent(ctx, step.press, time.Now()); err != nil {
+			return err
+		}
+		f, err = s.observe(ctx, id, step.name, beaconRGB[step.score], f.Meta.Sequence)
+		release, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = errors.Join(err, source.SendEvent(release, step.release, time.Now()))
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func run(in inputs, report map[string]any) error {
+	if os.Getenv("DE25_POOL_HELD") != "1" || os.Getenv("DE25_SERIAL") == "" || os.Getenv("DE25_SERIAL") != os.Getenv("SERIAL") ||
+		os.Getenv("DE25_CLAIM_TOKEN") == "" || os.Getenv("KIT") == "" {
+		return errors.New("expected the DE25 pool claim for this runner")
+	}
+	cfg, err := fogcast.LoadConfig(os.Getenv("C_CONFIG"))
+	if err != nil || len(cfg.Targets) != 1 {
+		return errors.New("invalid private runner configuration")
+	}
+	target := cfg.Targets[0]
+	if !target.Enabled || target.Name != "de25" || target.TargetID == "" || target.TargetID != os.Getenv("TARGET_ID") ||
+		target.Address != "http://"+os.Getenv("ADDR")+":8182" {
+		return errors.New("private target differs from DE25 runner")
+	}
+	base, err := url.Parse(target.Address)
+	if err != nil {
+		return err
+	}
+	transport := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Minute}
+	lease := targetclient.NewKitLease(base, target.Agent, transport, "fogcast@nds-smoke", "DS package check")
+	client := targetclient.NewClient(base, target.Agent, transport).WithKitLease(lease)
+	bridge, err := host.NewHTTPBridgeStarter(host.HTTPBridgeStarterConfig{KitLease: lease, BaseURL: base, Token: target.Agent, HTTPClient: transport})
+	if err != nil {
+		return err
+	}
+	input, err := host.NewRemoteInput(host.RemoteInputConfig{Starter: bridge})
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
+	defer cancel()
+	health, err := client.Health(ctx)
+	if err != nil || !health.Ready || health.TargetID != target.TargetID || health.Software == nil ||
+		health.Software.ActiveBundle == "" || health.Software.ActiveBundle != os.Getenv("C_BUNDLE") {
+		return fmt.Errorf("DE25 target or active software changed: %v", err)
+	}
+	report["active_bundle"] = health.Software.ActiveBundle
+	s := smoke{client, input, in, os.Getenv("C_OUT"), report}
+	return s.play(ctx)
+}
+
+func main() {
+	pkg, digest := os.Getenv("C_PKG"), os.Getenv("C_PKG_SHA256")
+	in, err := readInputs(pkg, digest, os.Getenv("C_NDS_CARD"), os.Getenv("C_NDS_SAVE"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--preflight" {
+		return
+	}
+	if len(os.Args) != 1 || os.Getenv("C_OUT") == "" {
+		os.Exit(3)
+	}
+	report := map[string]any{"kit": os.Getenv("KIT"), "head": os.Getenv("C_HEAD"), "package_id": in.PackageID,
+		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": beaconSHA, "save_card_sha256": saveSHA,
+		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
+	err = run(in, report)
+	if err != nil {
+		report["verdict"] = "FAIL"
+		report["failure"] = err.Error()
+	}
+	data, _ := json.MarshalIndent(report, "", "  ")
+	fmt.Println(string(data))
+	if e := os.WriteFile(filepath.Join(os.Getenv("C_OUT"), "result.json"), append(data, '\n'), 0600); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+}

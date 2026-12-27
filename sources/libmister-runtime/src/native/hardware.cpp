@@ -3,6 +3,7 @@
 
 #include "native/hardware.hpp"
 #include "native/de25_core_driver.hpp"
+#include "native/de25_nds_loader.hpp"
 #include "native/de25_model3_loader.hpp"
 #include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
@@ -434,6 +435,7 @@ public:
 	// The verified firmware source of a launch-time upload package.
 	std::unique_ptr<ComputerMediaSnapshot> firmware_;
 	std::unique_ptr<De25DreamcastMedia> dreamcast_;
+	std::unique_ptr<De25NdsImage> nds_image_;
 	std::unique_ptr<De25Model3Image> model3_image_;
 	std::string model3_save_dir_;
 	Model3Persistence model3_saved_;
@@ -977,6 +979,16 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 {
 	if (!game_video_.SupportsPlatform(platform_))
 		return {{ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"}, false, ""};
+	// STOP and read back DS backup bytes while both execution and the grant
+	// are still live. A failed drain or publish keeps its owner for retry.
+	if (nds_loader_ && nds_loader_->active()) {
+		const Error saved = nds_loader_->StopAndSave(Deadline(clock_, timeouts_.media_io_ms));
+		log_.Write({operation, system, core, "nds_stop_save", saved});
+		if (!saved.ok()) {
+			ObserveHandoff(operation, saved);
+			return {WithPhase(saved, "save"), true, ""};
+		}
+	}
 	if (model3_pending_save_) {
 		const Error persist_err = De25Model3Loader::SavePersistenceFiles(
 			model3_pending_save_dir_, *model3_pending_save_);
@@ -1422,6 +1434,7 @@ Capabilities NativeHardware::capabilities() const
     std::vector<SupportedInterface> machine;
     for(const auto& entry:kDe25MachineInterfaces) {
      if(entry.window&&!HpsDdrAvailable())continue;
+     if(!nds_loader_&&entry.contract.id==std::string(kDe25NdsLoaderInterfaceID))continue;
      machine.push_back({entry.contract.id,entry.contract.major,entry.contract.minor});
     }
     if(HpsDdrAvailable())machine.push_back({generated::FesComputerInterfaceKeyboardEventsID,1,0});
@@ -2377,6 +2390,14 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 		cartridge_record_ = std::move(record);
 	}
 	return error;
+}
+
+Error NativeHardware::SetNdsTouch(unsigned x, unsigned y, bool down)
+{
+	if (!active_package_ || !DeclaresDe25NdsLoader(active_package_->info().descriptor) || !nds_loader_)
+		return {ErrorCode::unsupported_interface, "DS stylus is inactive", "input"};
+	if (session_display_focused_ && down) return {};
+	return nds_loader_->SetTouch(x, y, down, Deadline(clock_, timeouts_.core_io_ms));
 }
 
 Error NativeHardware::SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons)
@@ -3937,6 +3958,22 @@ Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const Dream
 	return e;
 }
 
+Error NativeHardware::PrepareNds(AdmittedCorePackage* package, const NdsLaunchFiles& files)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || !DeclaresDe25NdsLoader(admitted->opened_.descriptor) || !nds_loader_ || !HpsDdrAvailable())
+		return {ErrorCode::unsupported_interface, "DS loader or window unavailable", "admission"};
+	if (files.data_root.empty() != files.game_id.empty() ||
+		(!files.data_root.empty() && (files.data_root.front() != '/' || !ValidLibraryGameID(files.game_id))))
+		return {ErrorCode::invalid_request, "invalid DS backup identity", "admission"};
+	const NdsFiles media{files.firmware_path, files.bios7_path, files.bios9_path,
+		files.data_root, files.game_id};
+	std::unique_ptr<De25NdsImage> image(new De25NdsImage);
+	const Error opened = image->Open(files.image_path, files.save_bytes, media);
+	if (opened.ok()) admitted->nds_image_ = std::move(image);
+	return opened;
+}
+
 Error NativeHardware::PrepareModel3(AdmittedCorePackage* package, const Model3LaunchFiles& files)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
@@ -4043,6 +4080,10 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			"admitted core driver changed before activation", "compatibility"},
 			false, ""};
 
+	// Ordinary load_core cannot replace the running machine with an empty DS.
+	if (DeclaresDe25NdsLoader(admitted->opened_.descriptor) &&
+		(!nds_loader_ || !admitted->nds_image_ || !HpsDdrAvailable()))
+		return {{ErrorCode::invalid_request, "DS launch requires an admitted image and window", "admission"}, false, ""};
 	error = RecheckProgrammedBitstream(package.get());
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
@@ -4286,6 +4327,12 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			Error{ErrorCode::unsupported_interface, "Dreamcast boot loader is unavailable", "transport"};
 		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
 	}
+	if (admitted->nds_image_) {
+		error = nds_loader_->LoadImage(*admitted->nds_image_, Deadline(clock_, timeouts_.media_io_ms));
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "nds_load", error});
+		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+	}
 	if (admitted->model3_image_) {
 		// Refresh persistence after QuiesceForReplacement saved any outgoing guest
 		// so reloading the currently running game restores its latest save state.
@@ -4390,6 +4437,13 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			"transport"), true, identified.observed_core,
 			(media_data_file_ != nullptr || ata_delta_file_ != nullptr) &&
 				started.execution_may_have_run};
+		if (admitted->nds_image_) {
+			admitted->nds_image_.reset();
+			error = nds_loader_->StartGuest(Deadline(clock_, timeouts_.media_io_ms));
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "nds_start", error});
+			if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+		}
 		if (admitted->model3_image_) {
 			// Now that FesGpCoreDriver::Start released exec_hold, issue RUN!
 			// and preload saved 93C46 EEPROM words outside guest_rst.
@@ -4500,6 +4554,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
    }else if(error.ok()&&abi==generated::FesSimpleComputerABIID){
     error=SetComputerKeyboard((std::uint64_t(1)<<40)-1);
    }
+   if(error.ok()&&DeclaresDe25NdsLoader(*desc))error=SetNdsTouch(0,0,false);
    if(error.ok())error=ReleaseControllers();
    // A shown plane stays up with the machine still holding input.
    if(!error.ok()) {
@@ -4585,8 +4640,10 @@ HardwareResult NativeHardware::LoadIdle()
   HardwareResult result;
   if(error.ok())error=CheckMenu(package->info().descriptor,platform_);
   if(error.ok())result=LoadCoreInternal(std::move(package),0,true);else result={error,false,""};
-  // A save that could not be stored keeps its core; the menu is for the retry.
-  if(result.error.ok()||result.error.code==ErrorCode::save_failed)return result;
+  // Keep the MENU target for save retries. A DS session also retains
+  // its backup across revision conflicts and transport errors.
+  if(result.error.ok()||result.error.code==ErrorCode::save_failed||
+     (nds_loader_&&nds_loader_->active()))return result;
   menu_directory_.clear();menu_package_id_.clear();
   const auto fallback=LoadSplashIdle();menu_status_.available=false;menu_status_.error=result.error;
   return fallback;
