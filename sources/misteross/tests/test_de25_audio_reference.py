@@ -251,7 +251,7 @@ class AudioReferenceTests(unittest.TestCase):
         self.assertEqual(set(audio.AMIGA_CORES), {
             'fes.amiga', 'fes.amiga-ntsc', 'fes.amiga-500plus', 'fes.amiga-500plus-ntsc',
             'fes.amiga-600', 'fes.amiga-600-ntsc', 'fes.amiga-1200', 'fes.amiga-1200-ntsc',
-            'fes.amiga-cd32', 'fes.amiga-cd32-ntsc'})
+            'fes.amiga-1200-030', 'fes.amiga-1200-030-ntsc', 'fes.amiga-cd32', 'fes.amiga-cd32-ntsc'})
         self.assertLessEqual(set(audio.AMIGA_CORES), audio.STEREO_AUDIO_CORES)
         self.assertEqual({audio.PER_MODEL_PLLS[core] for core in audio.AMIGA_CORES},
                          {'boards/de25nano/amiga/model_clocks.py'})
