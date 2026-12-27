@@ -324,7 +324,7 @@ def assemble(target, fogcast, runtime_revision, window_driver=None, board='de10-
                 shutil.copyfile(window_driver / name, payload / 'share/fes-window' / name)
         metadata = {**contract, 'interfaces': {**contract['interfaces'], **provides, **ADVERTISES},
                     'format': 1, 'version': 'factory-' + revision[:12],
-                    'provenance': {'fogcast': revision, 'runtime': runtime_revision}}
+                    'provenance': provenance(fogcast, revision, runtime_revision)}
         meta = temporary / 'metadata.json'
         meta.write_text(json.dumps(metadata))
         result = json.loads(run(str(fogcast / 'bin/fes-kit-bundle-linux-amd64'), 'pack',
@@ -350,6 +350,21 @@ def assemble(target, fogcast, runtime_revision, window_driver=None, board='de10-
     if assets.exists():
         shutil.rmtree(assets)
         assets.symlink_to('/run/fogcast/software/current/share/fogcast')
+
+
+def provenance(fogcast, revision, runtime_revision):
+    """Source revisions, and when the FogCast one was committed if the build recorded it.
+
+    A kit compares that time to keep an update from going backwards.
+    """
+    result = {'fogcast': revision, 'runtime': runtime_revision}
+    committed = fogcast / 'bin/kit-software.committed'
+    if committed.exists():
+        value = committed.read_text().strip()
+        if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', value):
+            raise ValueError('software commit time must be RFC 3339 UTC')
+        result['fogcast_committed'] = value
+    return result
 
 
 def pack_update(base_root, payload, output, version, fogcast, runtime_revision):
@@ -389,7 +404,7 @@ def pack_update(base_root, payload, output, version, fogcast, runtime_revision):
     if not re.fullmatch(r'[a-f0-9]{40}', revision) or not re.fullmatch(r'[a-f0-9]{40}', runtime_revision):
         raise ValueError('software provenance requires full source revisions')
     metadata = {**expected, 'interfaces': {**expected['interfaces'], **provides, **ADVERTISES}, 'format': 1,
-                'version': version, 'provenance': {'fogcast': revision, 'runtime': runtime_revision}}
+                'version': version, 'provenance': provenance(fogcast, revision, runtime_revision)}
     with tempfile.TemporaryDirectory(prefix='fes-kit-software-') as temporary:
         meta = Path(temporary) / 'metadata.json'
         meta.write_text(json.dumps(metadata))
