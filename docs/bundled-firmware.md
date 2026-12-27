@@ -294,6 +294,13 @@ source and the full licence text) when anything is built in, or system setup
 when nothing is. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
 
+On an FES, a core that lacks only firmware the host supplies needs no setup:
+**Start** on its system view makes its library entry with the bundled image and
+starts it. **Y Menu › Set up system** adds an entry with a ROM of the player's
+own. The ROM's page there lists the built-in image, then the files in that
+system's library folders whose size fits, plain or as the only fitting file in
+a zip, then the folders. It has no path to type.
+
 Host and kit software ship separately. Tenfoot reads the list from the new
 route; a host without it answers 404, and tenfoot then claims no built-in
 firmware: every model's card names the file the user needs. If the host

@@ -109,7 +109,6 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.coleco` | ColecoVision | DE10 | Held back |
-| `fes.apple2` | Apple II | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
@@ -117,10 +116,11 @@ so it waits for the DE25-Nano to reach tier 1.
 Boards are the ones with a registered recipe. "Held back" means the kit lists
 the core only under Show all cores.
 
-The RISC-V demo core (`fes.riscv`) and our own Master System (`fes.sms`) and
-SG-1000 (`fes.sg1000`) cores were removed on 27 December 2026. Commit `031009ae`
-is the last one with their source. The published DE10 RISC-V package stays in
-the catalogs until they are changed; the other two were never in one.
+The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
+System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
+2026. Commit `031009ae` is the last one with the source of all four. The
+published DE10 RISC-V and Apple II packages stay in the catalogs until those are
+changed; the other two were never in one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -162,8 +162,12 @@ All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
 The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
-HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
-cartridges only. CD media and save export are outside that package.
+HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). PC Engine CD uses a
+[separate disc library](../sources/FogCast/docs/core-package-library.md#pc-engine-cd)
+and your own 256 KiB System Card. With matching DE25 kit software, the
+read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
+a port with the mixed-mode drive. Extract archives before scanning.
+The DE25 port has no save export.
 
 The DE25 Linux catalog lists the two experimental Capcom ports by default
 once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
@@ -190,7 +194,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
-| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of

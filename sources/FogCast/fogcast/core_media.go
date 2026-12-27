@@ -326,6 +326,9 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	if !(protocol.MediaSlot{Unit: unit, Role: role}).Valid() || protocol.ValidateDigest(id) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
+	if de25PCE(descriptor) && (protocol.PceDiscExtension(protocol.MediaExtension(name)) || catalog.IsPceCDImage(name)) {
+		return nil, directCDPackageError("scan the disc in a PC Engine CD library and configure firmware.pce_cd_system_card")
+	}
 	capability, ok := declaredCapabilityForSlot(descriptor, unit, role)
 	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)

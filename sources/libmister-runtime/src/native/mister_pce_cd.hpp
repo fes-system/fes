@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "native/linux/spi.hpp"
+#include "native/mister_sd.hpp"
 #include "native/raw_cd_file.hpp"
 
 namespace mister {
 namespace native {
 
+constexpr const char* kMisterPceCoreId = "mister.fes-pce";
 constexpr std::size_t kPceCdBiosBytes = 256u << 10;
 constexpr std::size_t kPceCdSectorBytes = 2048;
 constexpr std::uint32_t kPceCdMaximumBytes = kRawCdMaximumBytes;
@@ -16,6 +17,27 @@ bool HasPceCdHeader(const std::vector<std::uint8_t>&);
 bool IsPceCdMedia(const std::vector<std::uint8_t>&);
 
 class Clock;
+
+// The DE25 port runs the drive in RTL. SD slot 0 carries either a flat ISO
+// or a read-only table of contents followed by one 4 KiB stride per sector.
+class MisterPceDisc final : public MisterSdBackend {
+public:
+	static Error Open(const std::string& path, std::uint32_t size, const std::string& digest,
+		bool raw, Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* card, std::unique_ptr<MisterPceDisc>*);
+	std::uint32_t size() const;
+	const char* extension() const { return raw_ ? "pcd" : "iso"; }
+	bool TakesBurst(unsigned slot) const override { return slot == 0; }
+	Error ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error WriteSd(unsigned, std::uint32_t, std::size_t, const std::vector<std::uint8_t>&) override
+	{
+		return {ErrorCode::io_failed, "PC Engine CD is read-only", "transport"};
+	}
+
+private:
+	MisterPceDisc() = default;
+	std::unique_ptr<PceIsoFile> iso_;
+	std::unique_ptr<RawCdFile> raw_;
+};
 
 class MisterPceCd {
 public:

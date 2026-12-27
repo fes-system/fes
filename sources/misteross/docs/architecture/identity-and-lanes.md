@@ -12,7 +12,7 @@ and board firmware use design-v1 while retaining record format 2. pc386,
 fes.pcxt-dos and managed DE25 Dreamcast use design-v2 (below). Design-input
 changes receive new embedded IDs; packaging/toolchain-only changes retain the
 design ID. Existing artifacts and caches are never relabelled or deleted.
-ZX81, Apple II, C64, Spectrum and Atari ST use format 3 to seal
+ZX81, C64, Spectrum and Atari ST use format 3 to seal
 one ROM map. The factory Coleco package and its MegaCart development producer
 use format 4 for two ordered ROM sources and one sealed map. ROM-less producers
 keep format 2.
@@ -311,7 +311,7 @@ Each lock resolves to the shared installs of the tools it pins. Menu and ZX81 pi
 nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
 multipliers), Pong's lock pins `552ba246` (fes#887), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
 (current main includes #296 and #299, retaining #289, #290, #292); each
-of those nextpnr pins is its own install. Apple II and Atari ST (fes#910) pin nextpnr
+of those nextpnr pins is its own install. Atari ST (fes#910) pins nextpnr
 `5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum and C64 pin
 nextpnr main `bd7a1c0d`, which contains #276 as merged and keeps that map.
 Coleco keeps the F0/F1 map on `bec82e36`. The nine
@@ -663,7 +663,7 @@ Registered FES producers select compiler pins from their corresponding
 `cores/fes-<core>/toolchain.lock`. The shared cache holds one install per tool,
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
-(`552ba246`), Apple II and Atari ST (`5fe55f3d`),
+(`552ba246`), Atari ST (`5fe55f3d`),
 Spectrum (`bd7a1c0d`), C64 and RAM Tester (`219c260e`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
@@ -870,11 +870,12 @@ behavior and output remain unchanged.
 
 The Commodore 64 cartridge bus `fes.expansion.c64-bus` 1.0 uses
 `fes.c64-bus.sockets/1`: socket 1 is the ROM window and socket 2 is the I/O
-window, reusing the Apple II slot 2 and slot 4 placement rows and CRAM
+window, reusing the slot 2 and slot 4 placement rows and CRAM
 rectangles `(1769,32,2806,1722)` and `(1769,1722,2806,3442)`. The runtime
 admits only those two sockets.
 
-The Apple II slot bus `fes.expansion.apple2-bus` 1.0 uses the multi-socket
+The Apple II slot bus `fes.expansion.apple2-bus` 1.0, kept for the published
+package after its core left this tree, uses the multi-socket
 layout `fes.apple2-bus.slots/1`: physical sockets for slots 2, 4, 5 and 7,
 stacked in placement columns 24–28 at rows 1–18, 21–38, 41–58 and 61–78, with
 disjoint half-open CRAM rectangles `(1769,32,2806,1722)`,

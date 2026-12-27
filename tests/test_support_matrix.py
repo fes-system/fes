@@ -109,9 +109,7 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        for core_id in ('fes.coleco', 'fes.apple2'):
-            with self.subTest(core_id=core_id):
-                self.assertEqual('2-pending', by_id[core_id]['quality_tier'])
+        self.assertEqual('2-pending', by_id['fes.coleco']['quality_tier'])
         for row in data['cores']:
             self.assertNotIn('check_level', row)
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
@@ -273,7 +271,7 @@ class SupportMatrixTests(unittest.TestCase):
             # A second statement of the same placement may supersede it.
             plan + '\n' + quote + '\n': 'may supersede',
             # The plan stops naming a pending placement's condition.
-            plan.replace('once they meet the port', 'after porting'): 'no longer names',
+            plan.replace('once it meets the port', 'after porting'): 'no longer names',
             # Removing the non-blocking #1494 disposition changes the policy.
             plan.replace('non-blocking for DE10 pc386 tier 1. #1494 stays open;',
                          'pending pin-timing disposition;'): 'no longer says',
@@ -481,9 +479,9 @@ class SupportMatrixTests(unittest.TestCase):
 
     def test_group_features_mark_what_only_some_models_have(self):
         union = SUPPORT_MATRIX.feature_union
-        self.assertEqual('tape (some), disk (some), keys, HDMI', union(['fes.zx81', 'fes.apple2']))
+        self.assertEqual('tape (some), disk (some), keys, HDMI', union(['fes.zx81', 'fes.pcxt-dos']))
         self.assertEqual('tape, disk (some), keys, HDMI', union(['fes.zx81', 'fes.c64']))
-        self.assertEqual('tape (some), disk, keys, HDMI', union(['fes.c64', 'fes.apple2']))
+        self.assertEqual('tape (some), disk, keys, HDMI', union(['fes.c64', 'fes.pcxt-dos']))
 
     def test_de25_progress_covers_every_tier1_core_once(self):
         data = SUPPORT_MATRIX.load_json(ROOT)

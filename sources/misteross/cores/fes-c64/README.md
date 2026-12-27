@@ -195,8 +195,8 @@ scanning or electrical ghosting between pressed keys.
 
 ## Disk
 
-`fes.media.c64-disk` 1.0 is media unit 0 (the same unit number an Apple II
-floppy uses; a core declares one of them). The image is an exact 174,848-byte
+`fes.media.c64-disk` 1.0 is media unit 0 (a core declares one medium for
+it). The image is an exact 174,848-byte
 35-track D64. The native 1541 executes the selected drive firmware on a
 1 MHz 6502 with 2 KiB mirrored RAM, two VIAs, IEC inverter/ATN logic and a
 16 MHz digital GCR channel. Its CPU handles DOS and uploaded fastloaders.
@@ -262,8 +262,8 @@ the real drive CPU, GCR decoder and IEC wires; it does not implement a DOS ROM.
 One shared cartridge port is exposed as two physical sockets so multi-slot
 composition is exercised. Socket 1 is the ROM window (`ROML`/`ROMH`, `/EXROM`,
 `/GAME`). Socket 2 is the I/O window (`IO1` `$DE00`, `IO2` `$DF00`). The
-layout is `fes.c64-bus.sockets/1`. The rectangles reuse the Apple II slot 2
-and slot 4 rows. `scripts/c64_slots.py` generates
+layout is `fes.c64-bus.sockets/1`. The rectangles are the slot 2 and
+slot 4 rows of the `fes.apple2-bus.slots/1` layout. `scripts/c64_slots.py` generates
 `rtl/c64_slot_sockets.v`.
 
 `expansions/probe.v` is the open card. Mode 0 answers `FES1` at `$8000`. Mode

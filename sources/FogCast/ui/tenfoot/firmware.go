@@ -22,6 +22,8 @@ const (
 	firmwarePickerKindParent = "parent"
 	firmwarePickerKindDir    = "dir"
 	firmwarePickerKindFile   = "file"
+	// firmwarePickerKindBuiltIn is the firmware the host supplies.
+	firmwarePickerKindBuiltIn = "built-in"
 
 	firmwarePickerOSKLabel = "Type a path…"
 	firmwarePickerTitle    = "Import package firmware"

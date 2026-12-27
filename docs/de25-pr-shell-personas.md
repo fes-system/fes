@@ -28,16 +28,15 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `c64` | `0xc0030007` | `fes.c64` | `persona_c64_b2` |
 | `pcxt` | `0xc0030008` | `fes.pcxt-dos` | `persona_pcxt_b2` |
 | `atari_st` | `0xc0030009` | `fes.atari-st` | `persona_atari_st_b2` |
-| `apple2` | `0xc003000a` | `fes.apple2` | `persona_apple2_b2` |
 | `pc286` | `0xc003000b` | `fes.pc286` | `persona_pc286_b2` |
 | `coleco` | `0xc003000d` | `fes.coleco` | `persona_coleco_b2` |
 
-`0xc0030005` belonged to the removed RISC-V demo core, `0xc003000c` to SG-1000
-and `0xc003000e` to Master System. Released shell bundles still carry them, so
+`0xc0030005` belonged to the removed RISC-V demo core, `0xc003000a` to Apple
+II, `0xc003000c` to SG-1000 and `0xc003000e` to Master System. Released shell bundles still carry them, so
 don't give these IDs to another persona.
 
-Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`,
-`apple2`), 36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).
+Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`),
+36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).
 Reviewed Logic Lock placement is `X2 Y5 X100 Y49`; routing is
 `X1 Y4 X101 Y50`.
 

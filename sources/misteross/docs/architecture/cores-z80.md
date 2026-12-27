@@ -110,7 +110,7 @@ marked as path-specific are not requirements of the other lane.
 
 | Boundary | Current accommodation and ownership |
 | --- | --- |
-| Toolchain selection | Apple II uses nextpnr `5fe55f3d` (#276), Spectrum uses `bd7a1c0d` (#276 merged), C64 uses `219c260e` and Coleco v2 uses `bec82e36` (#296, #299, retaining #289, #290 and #292). Every lock pins Yosys `a4f4f071`. Each validates its matching F0/F1 boundary `$ROUTETHRU` map. The Coleco development shell uses the repository-level nextpnr `9128800f` and its C/D map. Quartus needs neither lock. |
+| Toolchain selection | Spectrum uses nextpnr `bd7a1c0d` (#276 merged), C64 uses `219c260e` and Coleco v2 uses `bec82e36` (#296, #299, retaining #289, #290 and #292). Every lock pins Yosys `a4f4f071`. Each validates its matching F0/F1 boundary `$ROUTETHRU` map. The Coleco development shell uses the repository-level nextpnr `9128800f` and its C/D map. Quartus needs neither lock. |
 | CPU frontend | OSS and Quartus compile the same `fes_z80_nmos` sources. |
 | Machine RAM | Both lanes use registered-address RAM semantics. OSS selects `coleco_dpram` with registered `ram_style="m10k_tdp"`; Quartus uses `altsyncram`. Default simulation alone keeps asynchronous reads. |
 | Registered media bridge | Both lanes prime the mailbox result, delay the cartridge write address, flush the final byte, and re-arm on `media_ready` falling or reset rising. This is required by the registered memory schedule in both lanes. |
