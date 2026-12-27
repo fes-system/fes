@@ -225,18 +225,31 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 bank.review_reports(self.reports)
 
     def test_port_size_bit_has_both_halves_or_one_complete_load(self):
-        files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
-        bit = 'rom_bytes[8]'
-        for path in files:
-            text = path.read_text().replace('rom_bytes[4]', 'rom_bytes[4]~.comb')
-            path.write_text(''.join(line.replace(bit, bit + '~DUPLICATESCLR_dff') +
-                                    line.replace(bit, bit + '~DUPLICATEENA_dff') if bit in line else line
-                                    for line in text.splitlines(True)))
-        bank.review_reports(self.reports)
-        for path in files:
-            path.write_text(path.read_text().replace('~DUPLICATEENA_dff', '~other'))
-        with self.assertRaisesRegex(BuildError, 'missing timed'):
+        originals = {self.reports / name: (self.reports / name).read_text()
+                     for name in ('topology.tsv', 'paths.tsv')}
+
+        def split(index, clear, enable):
+            bit = f'rom_bytes[{index}]'
+            for path, text in originals.items():
+                text = text.replace('rom_bytes[4]', 'rom_bytes[4]~.comb')
+                path.write_text(''.join(line.replace(bit, bit + '~' + clear) +
+                                        line.replace(bit, bit + '~' + enable) if bit in line else line
+                                        for line in text.splitlines(True)))
+
+        for index, prefix in ((8, 'DUPLICATE'), (26, '')):
+            clear, enable = prefix + 'SCLR_dff', prefix + 'ENA_dff'
+            split(index, clear, enable)
             bank.review_reports(self.reports)
+            for pair in ((clear, 'other'), ('other', enable), (clear, enable + '~DUPLICATE')):
+                split(index, *pair)
+                with self.subTest(index=index, pair=pair), self.assertRaisesRegex(BuildError, 'missing timed'):
+                    bank.review_reports(self.reports)
+        for index, clear, enable in ((26, 'SCLR_dff', 'DUPLICATEENA_dff'),
+                                     (26, 'DUPLICATESCLR_dff', 'ENA_dff'),
+                                     (29, 'SCLR_dff', 'ENA_dff')):
+            split(index, clear, enable)
+            with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
+                bank.review_reports(self.reports)
 
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'

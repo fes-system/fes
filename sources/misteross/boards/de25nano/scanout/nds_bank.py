@@ -279,8 +279,13 @@ def review_reports(directory):
             'missing synchronous reset consumer')
     for i in range(30):
         bit = loader + f'rom_bytes[{i}]'
-        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or
-                {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous)),
+        # Fitted bit 26 uses two unduplicated control registers. Their
+        # Q outputs drive SCLR and ENA of the same bypassed loader FF.
+        # Both endpoints need full coverage with the same naming form.
+        split = {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous
+        if i == 26:
+            split |= {bit + '~SCLR_dff', bit + '~ENA_dff'} <= synchronous
+        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or split)),
                 'missing timed ' + bit)
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
