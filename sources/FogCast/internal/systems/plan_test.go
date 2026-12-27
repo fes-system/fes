@@ -3,6 +3,7 @@ package systems
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -85,5 +86,20 @@ func TestPlanFolderAddsTheRootOnlyWhenTheScannerWouldReadNothingElse(t *testing.
 	plan = PlanFolder(root, planOrder, planExts, 100)
 	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemNES || plan.Systems[0].GameCount != 2 || plan.Systems[0].Loose {
 		t.Fatalf("zipped nes = %+v", plan)
+	}
+}
+
+func TestPlanFolderCountsEveryFolderPastAHugeOne(t *testing.T) {
+	rels := []string{"NES/mario.nes"}
+	for i := 0; i < planWalkLimit+10; i++ {
+		rels = append(rels, filepath.Join("Genesis", "g"+strconv.Itoa(i)+".md"))
+	}
+	plan := PlanFolder(planTree(t, rels...), planOrder, planExts, 100)
+	got := map[protocol.System]int{}
+	for _, p := range plan.Systems {
+		got[p.System] = p.GameCount
+	}
+	if got[protocol.SystemNES] != 1 || got[protocol.SystemMegaDrive] != 100 {
+		t.Fatalf("plan = %+v", plan)
 	}
 }

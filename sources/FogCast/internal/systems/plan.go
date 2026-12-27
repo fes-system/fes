@@ -34,8 +34,9 @@ type PlannedFolder struct {
 // about the system.
 var archiveExt = map[string]bool{".zip": true, ".7z": true}
 
-// planWalkLimit bounds the entries PlanFolder reads outside the matched
-// folders, so a huge share answers quickly; counts stop at maxCount.
+// planWalkLimit bounds the entries PlanFolder reads in each matched folder
+// and in the rest of the tree, so a huge share answers quickly; counts stop
+// at maxCount.
 const planWalkLimit = 20000
 
 // PlanFolder sorts one games folder into systems, first by folder name (a
@@ -91,7 +92,11 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 		ignored bool
 	}
 	var files []file
-	seen, truncated := 0, false
+	// Each matched folder gets its own walk budget, and the rest of the
+	// tree another, so one huge folder can't hide the others' games. A
+	// walk that stops early only rules out adding a whole root.
+	seen := map[protocol.System]int{}
+	truncated := false
 	var walk func(dir string, depth int, in protocol.System, ignored bool)
 	walk = func(dir string, depth int, in protocol.System, ignored bool) {
 		entries, err := os.ReadDir(dir)
@@ -99,11 +104,15 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 			return
 		}
 		for _, e := range entries {
-			if seen >= planWalkLimit {
+			// Past the budget, only matched folders (with their own
+			// budget) are still walked.
+			if seen[in] >= planWalkLimit {
 				truncated = true
-				return
+				if _, matched := folderOf[filepath.Join(dir, e.Name())]; !matched || !e.IsDir() {
+					continue
+				}
 			}
-			seen++
+			seen[in]++
 			name := e.Name()
 			if name == "" || e.Type()&os.ModeSymlink != 0 {
 				continue
