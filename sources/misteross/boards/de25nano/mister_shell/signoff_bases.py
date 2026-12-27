@@ -43,8 +43,9 @@ MIN_SCANOUT_SDC = (
 # picks: the plain IOPLL, or the HVIO one of divider modulation and
 # reconfiguration (u_hvio).
 CORE = E + r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_hvio\|fes_mister_core_pll2?_hvio)_outclk\d+'
-# A port names its hps_io instance; it is one level below emu.
-CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
+# A port instantiates the shell's hps_io directly in emu or at JTFRAME's
+# u_frame|u_hps_io. The SDC requires exactly one video_calc in either case.
+CALC = E + r'emu\|(?:[A-Za-z_][A-Za-z0-9_]*|u_frame\|u_hps_io)\|video_calc\|'
 
 
 # A fitter copy of a register keeps its name with a suffix, spelled as the

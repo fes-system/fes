@@ -1050,8 +1050,14 @@ Each `.mra` is one game, and its `rbf` name picks the core: `pacman` runs on
 `mister.pacman`. FogCast assembles the ROMs in memory at launch and checks the
 MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
 refused with its name. FES never ships ROMs. The game starts with the MRA's
-default DIP switches; changing them and saving high scores are not supported
-yet.
+default DIP switches.
+
+For the experimental JTFRAME CPS-1 and CPS-2 ports, the MRA must name
+`jtcps1` or `jtcps2` respectively. Keep the original MRA, including its
+MiSTer staging address. FogCast assembles it into a file transfer for the
+kit. Include any additional local zip the MRA names. The standard six-button
+mapping uses A, B, X, Y, L and R, with Select for coin and Start to play.
+CPS-2 streams above 32 MiB need mounted FESDATA3 storage on the kit.
 
 The core says how its picture is turned. A port that declares
 `fes.arcade.rotation` leaves that to the MRA's `rotation` tag instead:

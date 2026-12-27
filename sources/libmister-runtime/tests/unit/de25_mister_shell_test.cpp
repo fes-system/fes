@@ -1359,12 +1359,12 @@ void TestABoundN64StreamPastTheSnapshotIsReadWhole()
 	close(fd);
 	FixedClock clock;
 	std::vector<std::uint8_t> stream;
-	assert(MisterN64ReadBound(name, bytes.size(), clock, 2, &stream).ok());
+	assert(ReadBoundMisterMedia(name, bytes.size(), kMisterN64MaximumBytes, clock, 2, &stream).ok());
 	assert(stream == bytes);
-	assert(!MisterN64ReadBound(name, bytes.size() - 1, clock, 2, &stream).ok());
-	assert(!MisterN64ReadBound(name, bytes.size(), clock, 1, &stream).ok());
-	assert(!MisterN64ReadBound(name, kMisterN64MaximumBytes + 1, clock, 2, &stream).ok());
-	assert(!MisterN64ReadBound("relative", bytes.size(), clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, bytes.size() - 1, kMisterN64MaximumBytes, clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, bytes.size(), kMisterN64MaximumBytes, clock, 1, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, kMisterN64MaximumBytes + 1, kMisterN64MaximumBytes, clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia("relative", bytes.size(), kMisterN64MaximumBytes, clock, 2, &stream).ok());
 	unlink(name);
 }
 
@@ -1532,6 +1532,49 @@ void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
 	context.descriptor = &descriptor;
 	assert(driver.SetButtons(context, kMisterShellPadB | kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
 	assert(fake.joystick == (0x10 | 0x40 | 0x80));
+}
+
+void TestCps2ByteBurstsAndSixButtons()
+{
+	FakeShell fake;
+	fake.config = "JTCPS2;;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterCps2CoreId;
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+
+	// A synthetic 44 MiB set with a partial last bank, then EEPROM and mod.
+	constexpr std::size_t rom_size = 0x2c42040;
+	auto stream = ArcadeStream("P1,P2,P3,K1,K2,K3,Start,Coin", "A,B,X,Y,L,R,Start,Select",
+		{{0, std::vector<std::uint8_t>(rom_size)}, {2, std::vector<std::uint8_t>(128, 7)}, {1, {8, 9}}});
+	PutLe32(&stream, 20, 2);
+	PutLe32(&stream, 24, 128);
+	MisterArcadeLoad load;
+	assert(MisterArcadePlan(stream, &load).ok() && driver.KeepsSave(stream));
+	const auto rom = stream.begin() + load.downloads.front().offset;
+	for (std::size_t i = 0; i < rom_size; ++i) rom[i] = std::uint8_t(i ^ (i >> 20));
+	assert(driver.LoadMedia(stream, clock.NowMs() + NativeTimeouts{}.media_io_ms).ok());
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	assert(fake.commits > 44000 && !fake.fault && !fake.dropped);
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 0}));
+	std::size_t command = 2, bytes = 0;
+	while (fake.files.at(command)[0] == 0x54) {
+		const auto& words = fake.files[command++];
+		assert(bytes + words.size() - 1 <= rom_size);
+		assert(std::equal(words.begin() + 1, words.end(), rom + bytes));
+		bytes += words.size() - 1;
+	}
+	assert(bytes == rom_size && fake.files.size() == command + 9);
+	assert((fake.files[command + 1] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[command + 3].size() == 129);
+	assert((fake.files[command + 5] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[command + 7] == std::vector<std::uint16_t>{0x54, 8, 9}));
+	assert(driver.SetController(0, kMisterShellPadA | kMisterShellPadB | kMisterShellPadX | kMisterShellPadY |
+		kMisterShellPadL | kMisterShellPadR, 0, 100).ok() && fake.joystick == 0x3f0);
+	assert(driver.SetController(1, kMisterShellPadStart | kMisterShellPadSelect, 0, 100).ok() && fake.second == 0xc00);
 }
 
 void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
@@ -2459,6 +2502,7 @@ int main()
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestCps2ByteBurstsAndSixButtons();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestMegaCdDriveOverShell();
 	TestMegaCdMountAndSave();

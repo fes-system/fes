@@ -630,10 +630,18 @@ MRA's own button names and defaults and its NVRAM index and size, which the
 runtime sends to the core while holding it in reset. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
 the MRA's `rotation` tag, which the runtime uses in place of the core's own
-rotation; for any other core that word is zero. An unbound stream limits a game
-to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
-is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
-are not saved.
+rotation. For any other core that word is zero. DIP switches keep the MRA's
+defaults. A core with NVRAM receives its saved bytes after those defaults.
+
+The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps2`) can receive ROM
+index 0 over file I/O even when their MRA requests the standard MiSTer
+DDR staging address `0x30000000`. FogCast verifies the selected core against
+the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
+the listed zips before matching by name, checks a supplied `asm_md5` on the
+interleaved bytes, then applies patches within the ROM. It sends no address
+to the kit. Other direct DDR loads are refused.
+A bound CPS-2 library game can carry 64 MiB in total, including the FESMRA1
+header and all downloads. Other arcade streams retain the 32 MiB limit.
 
 Format-6 `.fcore` packages declare their media and firmware slots directly in
 the manifest (`[[media.slots]]` and `[[firmware.slots]]`, ADR 0016). A MiSTer
@@ -5176,7 +5184,9 @@ A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport; for the MiSTer shell this is
 `fes-mister-shell-file-io-stream-v1`. The `de25-mister-shell-v1` profile
-allows streams up to `MaxMediaStreamBytes` (33554432 bytes, or 32 MiB).
+allows unbound streams up to `MaxMediaStreamBytes` (33554432 bytes, or
+32 MiB). A bound library game can use the active port's larger advertised
+limit.
 The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,

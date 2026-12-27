@@ -11,11 +11,15 @@
 #include <algorithm>
 #include <bitset>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <initializer_list>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace mister { namespace native {
@@ -620,6 +624,40 @@ std::uint32_t SnesMirror(std::uint32_t addr, std::uint32_t size)
 	return base + addr;
 }
 } // namespace
+
+Error ReadBoundMisterMedia(const std::string& path, std::uint32_t size, std::uint32_t maximum,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* stream)
+{
+	auto refused = [](const char* message) {
+		return Error{ErrorCode::invalid_request, std::string("MiSTer launch: ") + message, "request"};
+	};
+	if (path.empty() || path[0] != '/' || path.find('\0') != std::string::npos || size == 0 || size > maximum)
+		return refused("invalid bound stream");
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return refused("bound stream cannot be opened");
+	struct stat file{};
+	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size) {
+		close(fd);
+		return refused("bound stream size does not match request");
+	}
+	stream->assign(size, 0);
+	constexpr std::size_t kBlock = 128u << 10;
+	for (std::size_t offset = 0; offset < size;) {
+		if (clock.NowMs() >= deadline) {
+			close(fd);
+			return {ErrorCode::io_failed, "MiSTer launch: bound stream read timed out", "request"};
+		}
+		const auto read_count = pread(fd, stream->data() + offset, std::min<std::size_t>(kBlock, size - offset), offset);
+		if (read_count < 0 && errno == EINTR) continue;
+		if (read_count <= 0) {
+			close(fd);
+			return refused("bound stream read failed");
+		}
+		offset += read_count;
+	}
+	close(fd);
+	return {};
+}
 
 Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load)
 {
