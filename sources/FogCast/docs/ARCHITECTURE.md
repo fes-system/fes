@@ -6806,7 +6806,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). `GET /api/v1/library/folder-plan?root=<folder>` (`PlanGamesFolder`, also host-local, `hostclient.PlanGamesFolder`) sorts one games folder holding many systems without changing anything (`systems.PlanFolder`): each system's folder by its folder aliases, as suggestions match them, then loose files by a file type only one system reads, which plan the root itself as that system's games folder (`loose`). Archives (`.zip`, `.7z`) and types several systems read count as `unplaced` unless a folder name places them; a `BIOS` folder, hidden entries and links are skipped, and the walk outside matched folders stops after 20,000 entries. Adding the planned folders is the caller's job, with the library settings route. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step
