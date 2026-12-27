@@ -1,0 +1,96 @@
+# DS Bank B. Read the fitted copy using the existing SDC, without adding exceptions.
+load_package sta
+lassign $quartus(args) project output
+cd $project
+project_open golden_top
+create_timing_netlist
+read_sdc
+update_timing_netlist
+
+proc nds_fitted {pattern} {
+    set regs [get_registers -nowarn $pattern]
+    if {[get_collection_size $regs] != 1} {error "missing or ambiguous DS register $pattern"}
+    return $regs
+}
+proc nds_edges {stream role node collection} {
+    foreach_in_collection n $collection {
+        puts $stream [join [list $role $node [get_node_info -name $n]] "\t"]
+    }
+}
+proc nds_paths {stream model role kind args} {
+    set found [get_timing_paths -$kind {*}$args -npaths 65536 -nworst 1]
+    if {[get_collection_size $found] >= 65536} {error "truncated $role $kind evidence"}
+    foreach_in_collection p $found {
+        puts $stream [join [list $model $role $kind \
+            [get_node_info -name [get_path_info -from $p]] [get_node_info -name [get_path_info -to $p]] \
+            [get_path_info -slack $p] [get_clock_info -name [get_path_info -from_clock $p]] \
+            [get_clock_info -name [get_path_info -to_clock $p]]] "\t"]
+    }
+}
+
+set resets {nds_cal_reset fpga_ddr|bank|port_reset fes_video_inst|config_reset}
+set level {fpga_ddr|bank|calibration|calibrated}
+set meta {fpga_ddr|calibrated_sync[0]}
+set second {fpga_ddr|calibrated_sync[1]}
+set ready {fpga_ddr|memory_ready}
+set qualified {fes_video_inst|qualified_sync[0]}
+set sink {fpga_ddr|bank|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}
+
+set inventory [open [file join $output topology.tsv] w]
+set clear_nodes [list $meta $second $ready]
+set links [list $meta $second $qualified]
+foreach inst $resets {
+    set first [format {%s|sync_regs[0]} $inst]
+    set last  [format {%s|sync_regs[1]} $inst]
+    lappend clear_nodes $first $last
+    lappend links $first
+    nds_edges $inventory out $last [get_fanouts [nds_fitted $last]]
+}
+foreach node $clear_nodes {
+    set pins [get_pins -compatibility_mode -nocase -nowarn [list "$node|clrn" "$node|aclr"]]
+    if {[get_collection_size $pins] != 1} {error "expected one asynchronous clear for $node"}
+    nds_edges $inventory clear $node [get_fanins $pins]
+}
+foreach node [concat $links [list $level]] {
+    nds_edges $inventory out $node [get_fanouts [nds_fitted $node]]
+}
+foreach node [list $meta $second $ready] {
+    nds_edges $inventory in $node [get_fanins [nds_fitted $node] -synch]
+}
+close $inventory
+
+set timing [open [file join $output paths.tsv] w]
+set corners [get_available_operating_conditions]
+if {[get_collection_size $corners] != 4} {error "unexpected timing corner count"}
+set index 0
+foreach_in_collection corner $corners {
+    set_operating_conditions $corner
+    update_timing_netlist
+    set model [get_operating_conditions_info -display_name $corner]
+    foreach inst $resets {
+        set last [nds_fitted [format {%s|sync_regs[1]} $inst]]
+        foreach kind {recovery removal setup hold} {
+            nds_paths $timing $model release $kind -from $last
+        }
+    }
+    foreach kind {setup hold} {
+        foreach node $links {
+            nds_paths $timing $model link $kind -from [nds_fitted $node]
+        }
+        foreach_in_collection src [get_fanins [nds_fitted $ready] -synch] {
+            if {[get_node_info -name $src] ne $second} {
+                nds_paths $timing $model controller $kind -from [nds_fitted [get_node_info -name $src]] -to [nds_fitted $ready]
+            }
+        }
+        nds_paths $timing $model hard_ip $kind -to [nds_fitted $sink]
+    }
+    # The single asynchronous bit has a datapath bound. A single-path
+    # max-skew assignment cannot establish it.
+    set file [file join $output calibration-$index.rpt]
+    set result [report_timing -setup -data_delay -from [nds_fitted $level] -to [nds_fitted $meta] -npaths 1 -file $file]
+    if {[lindex $result 0] != 1} {error "missing calibration transfer for $model"}
+    incr index
+}
+close $timing
+delete_timing_netlist
+project_close
