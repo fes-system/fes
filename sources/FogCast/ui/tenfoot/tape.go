@@ -299,7 +299,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		Rows:     append([]TapePickerRow(nil), a.tapePickerRows...),
 		Status:   status,
 		Busy:     a.tapePickerBusy,
-		Hint:     tapePickerHint(a.affinity.current.Kind),
+		Hint:     hint,
 	}
 }
 

@@ -74,6 +74,35 @@ func TestProgrammingToggleReturnsInputAndPersistsByCore(t *testing.T) {
 	}
 }
 
+func TestProgrammingZX81PadFromTapePicker(t *testing.T) {
+	prior := programmingSession("zx81")
+	tape := computerTapeDisplaySession().CorePackage
+	prior.CorePackage.MediaUnits = tape.MediaUnits
+	prior.CorePackage.ActiveInterfaces = append(prior.CorePackage.ActiveInterfaces, tape.ActiveInterfaces[0])
+	_, app, _ := newSurroundKit(t, prior)
+	programmingTestApp(app)
+	app.SetSurround(false)
+	app.NoteInput(InputGamepad, 1)
+	waitFor(t, app, "playing", func(s Snapshot) bool { return !s.Surround.Active && app.coreOwnsPadInput() })
+	for _, enabled := range []bool{true, false} {
+		app.HandleCommand(CmdHome, time.Now())
+		waitFor(t, app, "tape picker", func(s Snapshot) bool {
+			return s.TapePicker.Keyboard && !s.TapePicker.Busy
+		})
+		if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "X Keyboard") {
+			t.Fatalf("no keyboard shortcut in tape picker %q", hint)
+		}
+		// Native multi-input sends X and Y as the x and i menu keys.
+		app.HandleCommand(CommandFromKey("x"), time.Now())
+		waitFor(t, app, "keyboard", func(s Snapshot) bool { return s.GuestKeyboard.ProgrammingAvailable })
+		app.HandleCommand(CommandFromKey("i"), time.Now())
+		waitFor(t, app, "ZX81 typing", func(s Snapshot) bool {
+			return !s.Session.ControlsOpen && s.GuestKeyboard.Machine == "" &&
+				(s.Programming.Machine == "zx81") == enabled && app.ForwardsPlayHID()
+		})
+	}
+}
+
 func TestProgrammingKeyboardPulseAndBinding(t *testing.T) {
 	a := catalogApp()
 	programmingTestApp(a)

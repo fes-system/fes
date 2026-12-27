@@ -221,7 +221,9 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 		a.retryStopLock || a.stopPhase == "stopping" {
 		return
 	}
-	if cmd == CmdSearch {
+	// FesOS sends the pad's north button as the Info key ("i"). Only
+	// reinterpret it here, while the guest keyboard owns focus.
+	if cmd == CmdSearch || cmd == CmdDetails {
 		a.toggleProgrammingLocked()
 		return
 	}
