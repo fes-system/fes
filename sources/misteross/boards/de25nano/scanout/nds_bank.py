@@ -16,7 +16,7 @@ from boards.de25nano.scanout import bridge_reset, machine_findings, output_reset
 from scripts.fes_build_common import BuildError
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-nds-bank-b-v2'
+POLICY = 'de25-nds-bank-b-v3'
 PROJECT = Path('combined/hps/project')
 REF = 'fes_video_inst|video_clock|iopll_0_refclk'
 BUS = bridge_reset.PERIPHERAL
@@ -137,7 +137,7 @@ PORT_CLIENT = re.compile(
 # pb_cpu_0. Only these retimed router registers saw the port release.
 PORT_ROUTER = re.compile(
     r'soc_inst\|subsys_periph\|mm_interconnect_1\|router\|'
-    r'(?:reduce_nor_3~0_(?:R4|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
+    r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
 
@@ -213,7 +213,7 @@ def calibration_delay(directory):
     return delays
 
 
-def review_reports(directory, reset_row):
+def review_reports(directory):
     """Cross-check independent inventories and timing paths, never just counts."""
     from boards.de25nano.scanout import async_inputs as a
     directory = Path(directory)
@@ -261,12 +261,19 @@ def review_reports(directory, reset_row):
     require({g[0] for g in coverage} == needed and
             all(seen == {(m, k) for m in video_outputs.MODELS for k in g[3]} for g, seen in coverage.items()),
             'missing fitted endpoint, check or corner')
-    # LNT-30010 counts pins. A register may have both SCLR and ENA.
-    # Both representative loads must be present in the timed inventory.
+    # All transaction flags, the session counter and the complete card
+    # size must be in the timed port inventory. Quartus may split a bit
+    # across bypassed cells or across separate enable and clear registers.
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
-    require(len(synchronous) >= max(map(int, reset_row[5:7])) and
-            all(pin.rsplit('|', 1)[0] in synchronous for pin in reset_row[2:4]),
-            'missing timed reset or enable consumers')
+    loader = SESSION + 'loader|'
+    required = {SESSION + f'clocks[{i}]' for i in range(64)}
+    required.update(loader + n for n in ('abandoned', 'bad_read', 'aw_pending', 'w_pending', 'guest|backing|discard'))
+    require(required <= synchronous, 'missing synchronous reset consumer')
+    for i in range(30):
+        bit = loader + f'rom_bytes[{i}]'
+        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or
+                {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous)),
+                'missing timed ' + bit)
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
             'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
@@ -274,25 +281,12 @@ def review_reports(directory, reset_row):
 
 
 # The exact observed rows. Reject other partial delays, omitted checks,
-# additional drivers and unreviewed pin counts.
+# additional drivers and mixed reset/enable loads.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
-# LNT-30010 reports reset and enable use even with zero asynchronous
-# pins. The controller's internal lock synchronizer is checked separately
-# for recovery and removal. Never accept the prior asynchronous guest clears.
-# The three final layouts have the same synthesized reset net. Count pins
-# separately from the much larger transitive timing endpoint inventory.
-RESET_PINS = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
-              SESSION + 'loader|w_pending|ENA', '0']
-SYNTH_RESET = RESET_PINS + ['98', '4', '']
-FITTED_RESETS = (RESET_PINS + ['126', '6', ''], RESET_PINS + ['132', '4', ''],
-                 RESET_PINS + ['135', '6', ''])
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
-    'LNT-30010': ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
-                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
-                  'Number of Clock Enable Signals', 'Waived'],
 }
 
 
@@ -302,21 +296,23 @@ def synthesis_report(project):
     return path.read_bytes()
 
 
-def reset_row(drc, expected):
+def require_clean_release(drc):
+    from boards.de25nano.scanout import min_scanout_findings as checks
+    # The loader clears the transaction flags on the same AXI reset
+    # as its state. Mixed enable/reset use must now be absent in both
+    # reports, including any waived rows. Require summary AND detail.
     summary = re.findall(r'^; LNT-30010 - [^;]+;\s*(\w+)\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
-    header, detail = machine_findings.table(drc, 'LNT-30010')
-    require(summary == [('Low', '1', '0')] and header == HEADERS['LNT-30010'] and
-            len(detail) == 1 and detail[0] in expected, 'changed or waived LNT-30010')
-    return detail[0]
+    require(summary == [('Low', '0', '0')] and checks._rule_passed_zero_violations(drc, 'LNT-30010'),
+            'missing, failing or waived LNT-30010')
 
 
 def review(directory, reports):
     project = Path(directory) / PROJECT
     synthesized = synthesis_report(project)
-    initial = reset_row(synthesized.decode(), (SYNTH_RESET,))
+    require_clean_release(synthesized.decode())
     drc = (project / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
-    fitted = reset_row(drc, FITTED_RESETS)
-    coverage = review_reports(reports, fitted)
+    require_clean_release(drc)
+    coverage = review_reports(reports)
     findings = []
     for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
@@ -328,9 +324,8 @@ def review(directory, reports):
             continue  # Calibration is one row. The scanner owns the other crossing.
         require(detail == [row], 'additional ' + rule + ' finding')
         findings.append({'id': rule, 'basis': POLICY, 'violations': 1, 'row': row})
-    findings.append({'id': 'LNT-30010', 'basis': POLICY, 'violations': 1, 'row': fitted})
     return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings,
-            'synthesized_reset': initial, 'synthesis_drc_sha256': hashlib.sha256(synthesized).hexdigest()}
+            'synthesis_drc_sha256': hashlib.sha256(synthesized).hexdigest()}
 
 
 def collect(directory, copied_project, output, quartus_sta):
