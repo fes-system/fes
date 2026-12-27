@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"image"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/menudisplay"
@@ -16,16 +17,22 @@ type programmingPanel struct {
 	dev         gfx.Device
 	labels      map[string]gpuTexture
 	used        map[string]struct{}
-	zx81        bool
+	machine     string
 	accent, lit gfx.Color
 }
 
 func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	k, picture := snap.Programming, snap.Surround.Picture
-	p := programmingPanel{dev: dev, labels: labels, used: used, zx81: k.Machine == "zx81"}
+	p := programmingPanel{dev: dev, labels: labels, used: used, machine: k.Machine}
 	rows := spectrumKeyboard
 	p.accent, p.lit = gfx.RGB(124, 230, 214), gfx.RGB(255, 226, 101)
-	if p.zx81 {
+	if p.machine == "c64" {
+		if picture != image.Rect(256, 0, 1024, 544) {
+			return
+		}
+		rows = c64Keyboard
+		p.accent, p.lit = gfx.RGB(158, 218, 234), gfx.RGB(255, 215, 106)
+	} else if p.machine == "zx81" {
 		if picture != image.Rect(280, 0, 1000, 540) {
 			return
 		}
@@ -35,7 +42,11 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 		return
 	}
 
-	p.drawCase(picture, k.Model)
+	if p.machine == "c64" {
+		p.drawC64Case(picture)
+	} else {
+		p.drawCase(picture, k.Model)
+	}
 	held := programmingKeys(k.Machine, k.Held)
 	pressed := programmingKeys(k.Machine, k.Pressed)
 	last := programmingKeys(k.Machine, k.Last)
@@ -68,12 +79,15 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 		}
 	}
 	label, legend := last.readout(k.Machine, rows)
+	if p.machine == "c64" && label == "" {
+		label = "—"
+	}
 	if label != "" {
 		x, y := (picture.Max.X+menudisplay.Width)/2, picture.Max.Y*52/100
 		size := 77
-		if len(label) > 1 {
+		if n := utf8.RuneCountInString(label); n > 1 {
 			size = 31
-			if len(label) > 12 {
+			if n > 11 {
 				size = 23
 			}
 		}
@@ -157,7 +171,7 @@ func (p programmingPanel) drawCase(picture image.Rectangle, model string) {
 	y := bottom * 42 / 100
 	white := gfx.RGB(248, 248, 246)
 	p.drawBed(bottom, image.Rect(0, bottom, w, h))
-	if p.zx81 {
+	if p.machine == "zx81" {
 		p.text(left, y+32, 100, 64, "ZX", white, -1)
 		p.text(left+85, y+32, 100, 64, "81", gfx.RGB(255, 68, 62), -1)
 		fillRectI(dev, image.Rect(0, bottom, w, bottom+2), gfx.RGB(66, 67, 72))
@@ -184,7 +198,11 @@ func (p programmingPanel) drawCase(picture image.Rectangle, model string) {
 }
 
 func (p programmingPanel) drawBed(top int, area image.Rectangle) {
-	if p.zx81 {
+	if p.machine == "c64" {
+		fillRectI(p.dev, area, c64KeyBed)
+		return
+	}
+	if p.machine == "zx81" {
 		fillRectI(p.dev, area, gfx.RGB(16, 17, 22))
 		return
 	}
@@ -196,14 +214,21 @@ func (p programmingPanel) drawBed(top int, area image.Rectangle) {
 }
 
 func (p programmingPanel) keyRect(top, row, col int) image.Rectangle {
+	if p.machine == "c64" {
+		return c64KeyRect(top, row, col)
+	}
 	x, y, w, h := 29+123*col, top+12+55*row, 114, 48
-	if p.zx81 {
+	if p.machine == "zx81" {
 		x, y, w, h = 30+123*col, top+9+42*row, 113, 37
 	}
 	return image.Rect(x, y, x+w, y+h)
 }
 
 func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string, down, last bool) {
+	if p.machine == "c64" {
+		p.c64Keycap(r, key, legend, down, last)
+		return
+	}
 	shift := key.usage >= guestCtrl
 	face, rim := gfx.RGB(60, 62, 71), gfx.RGB(98, 99, 108)
 	ink, sub := gfx.RGB(255, 255, 255), p.accent
@@ -211,7 +236,7 @@ func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string,
 	if shift {
 		face, rim, sub = gfx.RGB(176, 42, 54), gfx.RGB(232, 85, 94), gfx.RGB(255, 237, 234)
 	}
-	if p.zx81 {
+	if p.machine == "zx81" {
 		radius = 3
 		face, rim = gfx.RGB(31, 36, 43), gfx.RGB(181, 195, 204)
 		if shift {
@@ -223,7 +248,7 @@ func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string,
 		face, rim = p.lit, gfx.RGB(255, 246, 193)
 		ink, sub = gfx.RGB(22, 23, 28), gfx.RGB(56, 44, 8)
 		drawRoundRect(p.dev, r.Inset(-2), radius+2, gfx.RGBA(255, 217, 96, 42))
-	} else if !p.zx81 {
+	} else if p.machine != "zx81" {
 		drawRoundRect(p.dev, r.Add(image.Pt(0, 4)), radius, gfx.RGB(8, 9, 13))
 	}
 	if last && !down {
@@ -232,10 +257,10 @@ func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string,
 	drawRoundRect(p.dev, r, radius, rim)
 	body := r
 	body.Min.Y += 2
-	if (p.zx81 || last) && !down {
+	if (p.machine == "zx81" || last) && !down {
 		body = r.Inset(2)
 	}
-	if !p.zx81 && !last && !down {
+	if p.machine != "zx81" && !last && !down {
 		base := gfx.RGB(51, 52, 61)
 		if shift {
 			base = gfx.RGB(150, 32, 43)
