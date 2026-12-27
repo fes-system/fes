@@ -78,11 +78,21 @@ func (c *Client) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, err
 type ContentPage struct {
 	Port int    `json:"port"`
 	PIN  string `json:"pin"`
+	// PINRequired is false when the person turned the PIN off. A host that
+	// cannot turn it off leaves it out.
+	PINRequired *bool `json:"pin_required,omitempty"`
 }
 
 // ContentPage reads the kit's LAN games page. A host without one answers 404.
 func (c *Client) ContentPage(ctx context.Context) (ContentPage, error) {
 	var result ContentPage
 	err := c.getJSON(ctx, "/api/v1/content-page", &result)
+	return result, err
+}
+
+// SetContentPagePIN turns the kit's LAN games page PIN on or off.
+func (c *Client) SetContentPagePIN(ctx context.Context, required bool) (ContentPage, error) {
+	var result ContentPage
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", map[string]bool{"pin_required": required}, &result)
 	return result, err
 }

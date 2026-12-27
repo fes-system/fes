@@ -75,6 +75,10 @@ type SetupStatus struct {
 	Next, NextLabel string
 	// Note is the last update action's outcome.
 	Note string
+	// GamesPage is the address of the kit's web page for adding games from
+	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
+	// off); GamesPage is "" without a page or a network address.
+	GamesPage, GamesPagePIN string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
