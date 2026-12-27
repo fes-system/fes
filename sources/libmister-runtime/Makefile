@@ -694,7 +694,7 @@ $(BUILD_DIR)/tests/unit/spi_test: tests/unit/spi_test.cpp tests/support/fake_mmi
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
-$(BUILD_DIR)/tests/unit/de25_mister_shell_test: tests/unit/de25_mister_shell_test.cpp tests/support/fake_mmio.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/mister_n64.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/raw_cd_file.cpp src/native/diagnostic.cpp src/native/sha256.cpp src/native/mister_megacd.cpp
+$(BUILD_DIR)/tests/unit/de25_mister_shell_test: tests/unit/de25_mister_shell_test.cpp tests/support/fake_mmio.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/mister_n64.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/raw_cd_file.cpp src/native/diagnostic.cpp src/native/sha256.cpp src/native/mister_megacd.cpp src/native/mister_pce_cd.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 

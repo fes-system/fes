@@ -32,7 +32,6 @@ NAME_TOKENS = {
     'kf8253': ('pcxt', 'pc286', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc286', 'pc386', 'pcp5'),
     'dma8237': ('pcxt', 'pc386', 'pcp5'),
     'coleco': ('coleco',), 'c64': ('c64',),
-    'apple2': ('apple2',),
     'menu': ('menu',), 'pong': ('pong',),
     'ramtest': ('ramtest', 'de25-ramtest'), 'dreamcast': ('sh4',), 'sdram': ('sdram',),
 }

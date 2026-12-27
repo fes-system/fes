@@ -1631,13 +1631,14 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
+     // PSX, PC Engine and Sega CD share the bound disc limit. A bound Neo Geo cartridge is
      // its FESNEO1 container. N64 cartridges and bound CPS-2 FESMRA1
      // streams reach 64 MiB. Other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
-     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
+     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterPceCoreId ||
+      core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
       core == kMisterCps2CoreId ? kMisterCps2MaximumBytes :
@@ -2060,8 +2061,23 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		cartridge_record_ = {};
 		cartridge_sync_pending_ = false;
 	};
-	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	const bool pce = active_package_ && active_package_->info().descriptor.core.id == kMisterPceCoreId;
+	if (pce && (cartridge.extension == "pcd" || cartridge.extension == "iso")) {
+		if (cartridge.game_id.empty())
+			return {ErrorCode::invalid_request, "PC Engine CD requires a bound library disc", "request"};
+		std::vector<std::uint8_t> card;
+		std::unique_ptr<MisterPceDisc> disc;
+		auto error = MisterPceDisc::Open(path, size, cartridge.base_media_id, cartridge.extension == "pcd",
+			clock_, deadline, &card, &disc);
+		if (!error.ok()) return error;
+		auto* driver = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_);
+		if (!driver) return {ErrorCode::unsupported_interface, "PC Engine CD requires a MiSTer shell", "request"};
+		error = driver->LoadPceDisc(card, std::move(disc), deadline);
+		if (error.ok()) release_save();
+		return error;
+	}
+	active_driver_->NameMedia(cartridge.extension);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
 	if (!cartridge.game_id.empty() && active_package_ &&
