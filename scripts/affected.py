@@ -34,7 +34,6 @@ FESOS_CI_ROOTS = (
     'sources/libmister-runtime/third_party/tinysoundfont',
 )
 FESOS_CI_INPUTS = frozenset({
-    'platform/embedded/experiment.py',
     'scripts/ci_tamago.sh',
     'scripts/fesos_ci.py',
     'tests/test_fesos_ci.py',

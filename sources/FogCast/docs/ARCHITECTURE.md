@@ -204,7 +204,7 @@ This boundary supports the experimental
 uses real VirtIO networking to a private FogCast host, FAT32 preferences, live
 USB boot-keyboard input and ramfb scanout. `cmd/fogcast-embedded-host` boots
 the current `fogcast.Open`/`Service.Scan` and HTTP handlers on a private loopback
-listener. It requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, owns its listener and
+listener. It owns its listener and
 service cleanup, and does not depend on the removed local-kit server helpers.
 The separate DE25 native implementation supplies board USB input, FPGA scanout
 and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and
@@ -578,6 +578,16 @@ stream limit. The digest of the original `FESMCD1` stream still selects
 the 8 KiB save. Leaving the setting unset sends only the disc, as do
 DE10 and packages without the slot.
 
+The `32x` library can use a DE25 `mister.megacd` package that also
+declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+This setting only applies to `.32x`. Raw, big-endian cartridges must
+have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
+sends the three ROMs in one `FESBOOT1` prefix followed by the linear
+cartridge. The game digest covers only the cartridge bytes. The kit
+must accept media extensions so the runtime can select the cartridge
+bus. This mode needs no CD BIOS and has no cartridge saves.
+
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
@@ -659,8 +669,12 @@ console's byte order and joins it with the user's own console boot ROMs from
 the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
 database (`src/native/mister_n64.cpp`).
 
-The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
-zips they read. A launch resolves the installed `mister.<rbf>` package from
+The `arcade` library lists MiSTer `.mra` files and the MAME set zips that a
+built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
+Such a zip launches with that MRA; an `.mra` of the same name in the library
+replaces it, and a ROM that matches only by name is refused as a different MAME
+version. The scanner skips every other zip, and the games page says so when
+one is uploaded. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
@@ -673,8 +687,8 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps2`) can receive ROM
-index 0 over file I/O even when their MRA requests the standard MiSTer
+The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps15` and `mister.jtcps2`)
+can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
 the listed zips before matching by name, checks a supplied `asm_md5` on the
@@ -6022,6 +6036,11 @@ the session is active. The parked frame becomes `drawSurround`:
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
 
+While `menu_display.paused` names a button, an arcade game stands in its own
+pause and `drawSurround` adds "Paused, press L1 to continue" over the picture,
+with the button as the pad in use names it. With the surround off there is no
+plane and no message.
+
 Until the picture is known, the frame is fully clear. The C64 and Spectrum
 profiles in `machine_overlay.go` use the active media interfaces or the
 catalog family and share case art between play and focused controls.
@@ -6760,9 +6779,13 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
 timer in `App.Tick` until confirmed with `Select`), and updating source
-channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+channels live when **Settings › Updates › Update channel** switches between
+Stable and Nightly (Experimental holds test images only and is not offered;
+`update_channel` in `tenfoot.json` still accepts it). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
-ready compatible core, room, and theme updates via **Update all compatible**,
+ready compatible core, room, and theme updates via **Update all compatible**
+(with nothing queued yet it checks first, and the status line ends on what the
+check found or why it failed),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
@@ -6813,7 +6836,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step

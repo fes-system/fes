@@ -30,25 +30,43 @@ void Msf(unsigned frames, std::uint8_t* result)
 
 } // namespace
 
+static bool TowerFirmware(const CoreFirmwareSlot& slot, bool cartridge)
+{
+	if (slot.delivery != "mister-ioctl" || slot.region_keyed || slot.required != cartridge) return false;
+	if (cartridge) {
+		if (slot.id != "sega32xcart" || slot.when_extensions != std::vector<std::string>{".32x"} ||
+			slot.files.size() != 3) return false;
+	} else if (slot.id != "sega32x" || slot.when_extensions != std::vector<std::string>{".cue", ".chd"} ||
+		slot.files.size() != 2) return false;
+	constexpr const char* roles[] = {"master", "slave", "vector"};
+	constexpr std::uint64_t sizes[] = {2048, 1024, 256};
+	for (std::size_t i = 0; i < slot.files.size(); ++i) {
+		const auto& file = slot.files[i];
+		if (file.role != roles[i] || file.target_index != 6 || file.sizes.size() != 1 ||
+			file.sizes[0] != sizes[i]) return false;
+	}
+	return true;
+}
+
 const RawCdBoot* MisterMegaCdBoot(const CoreDescriptor& descriptor)
 {
 	if (descriptor.format != 6 || descriptor.core.id != kMisterMegaCdCoreId ||
 		descriptor.target.programming_profile != "de25-mister-shell-v1" ||
-		descriptor.abi.id != "fes.mister-shell" || !descriptor.has_firmware ||
-		descriptor.firmware.slots.size() != 1) return nullptr;
-	const auto& slot = descriptor.firmware.slots.front();
-	if (slot.id != "sega32x" || slot.delivery != "mister-ioctl" || slot.files.size() != 2)
-		return nullptr;
-	const auto& master = slot.files[0];
-	const auto& slave = slot.files[1];
-	if (master.role != "master" || slave.role != "slave" || master.target_index != 6 ||
-		slave.target_index != 6 || master.sizes.size() != 1 || master.sizes[0] != 2048 ||
-		slave.sizes.size() != 1 || slave.sizes[0] != 1024) return nullptr;
+		descriptor.abi.id != "fes.mister-shell" || descriptor.abi.major != 1 ||
+		descriptor.abi.minor < 6 || !descriptor.has_firmware) return nullptr;
+	const auto& slots = descriptor.firmware.slots;
+	if (slots.empty() || slots.size() > 2 || !TowerFirmware(slots.front(), false) ||
+		(slots.size() == 2 && !TowerFirmware(slots.back(), true))) return nullptr;
 	// FESBOOT1 with exactly two ordered file-6 entries. Reject any other
 	// count, destination or length before the core sees the CD or boot ROMs.
 	static const RawCdBoot boot{{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1', 2, 0, 0, 0,
 		6, 0, 0, 0, 0, 8, 0, 0, 6, 0, 0, 0, 0, 4, 0, 0}, 3072};
 	return &boot;
+}
+
+bool Mister32XCartridge(const CoreDescriptor& descriptor)
+{
+	return descriptor.firmware.slots.size() == 2 && MisterMegaCdBoot(descriptor);
 }
 
 Error MisterMegaCd::Mount(const std::vector<std::uint8_t>& bios, std::vector<std::uint8_t>& backup,

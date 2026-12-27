@@ -4,7 +4,8 @@
 sim/verilator-5054.vlt waives, file by file or signal by signal, lint that
 Verilator 5.054 raises on code 5.032 accepted. Older releases reject a
 configuration naming a rule they do not know, so the file goes only to a
-Verilator that knows all of RULES. Run as a script, it prints the arguments
+Verilator that knows all of RULES. A core family keeps the waivers of its own
+sources in cores/fes-<family>/sim/verilator-5054.vlt. Run as a script, it prints the arguments
 for the Makefile.
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ RULES = ('PROCASSINIT', 'SIMILARNAME', 'UNOPTPUBLIC', 'ALWNEVER', 'UNDRIVEN', 'M
 def lint_config(verilator: str = 'verilator') -> tuple[str, ...]:
     probe = [verilator, *(f'-Wno-{rule}' for rule in RULES), '--version']
     known = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    return (str(CONFIG),) if known else ()
+    return (str(CONFIG), *map(str, sorted(ROOT.glob('cores/fes-*/sim/verilator-5054.vlt')))) if known else ()
 
 
 def path_env(scratch: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:

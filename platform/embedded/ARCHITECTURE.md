@@ -4,10 +4,6 @@ This guide explains how the Linux-free DE25-Nano stack is constructed today:
 its boot chain, privilege boundaries, Go package delegation, core launch/return
 lifecycle, and QEMU vs DE25-Nano board split.
 
-> **Opt-in status:** Building native Go, entry, BL31, U-Boot or flash images
-> requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Host Go tests and CI suites need
-> no opt-in and touch no hardware.
-
 ---
 
 ## 1. Boot Chain and Privilege Levels

@@ -99,6 +99,7 @@ func (a *App) refreshOSImageLocked(refresh bool) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.osImageLoading = false
+		defer a.finishCheckLocked(checkingOSImage, "System image", a.settingsOSImageValueLocked, err)
 		if err != nil {
 			a.osImageErr = err.Error()
 			return
@@ -117,7 +118,7 @@ func (a *App) selectOSImageLocked() {
 	}
 	if !a.osImageHaveView {
 		a.refreshOSImageLocked(true)
-		a.settingsStatus = "Checking system image..."
+		a.settingsStatus = checkingOSImage
 		a.status = a.settingsStatus
 		return
 	}
@@ -140,6 +141,8 @@ func (a *App) selectOSImageLocked() {
 		done = "Restarting..."
 	default:
 		a.refreshOSImageLocked(true)
+		a.settingsStatus = checkingOSImage
+		a.status = a.settingsStatus
 		return
 	}
 	a.osImageBusy = true

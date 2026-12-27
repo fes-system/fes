@@ -80,7 +80,7 @@ There are three operating-system images:
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
 | DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the intended primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). It runs on kits but is not published. Builds need `FES_EXPERIMENTAL_DE25_EMBEDDED=1` |
+| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
 FesOS takes over when it passes the OS contract and automated kit tests
 ([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
@@ -137,7 +137,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3**: a design study and a PowerPC 603e.
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
   one ARM program reads the buttons and pen state. The other receives the

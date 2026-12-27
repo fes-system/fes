@@ -43,7 +43,7 @@ Verified against this repository on 26 December 2026.
 | Area | Current state |
 | --- | --- |
 | Organization | Live work is `fes-system/fes` ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). `LICENSE` is GPL-3.0-or-later. |
-| DE25 OS | FesOS lives in `platform/embedded/`. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Linux remains for recovery and HIL. Dual-boot images exist. |
+| DE25 OS | FesOS lives in `platform/embedded/`. Image builds run directly with no experimental opt-in. Linux remains for recovery and HIL. Dual-boot images exist. |
 | DE25 shells | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes still exist beside those shells. |
 | Native cores | Most families still live in this tree. The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum), and the Amiga started in its own repository. The ZX81, Spectrum and C64 are one core per family, with the model as a setting. |
 | Core ABI | [ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md) is accepted and its pilot core is on `main`. The shipping cores still use the older native ABIs. |

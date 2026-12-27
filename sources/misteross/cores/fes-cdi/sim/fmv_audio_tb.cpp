@@ -421,7 +421,7 @@ int main(int argc, char **argv) {
         n.a_set = 0;
         if (w && (off >> 1) == 0x102) n.atim = uint16_t(value);
         if (w && off == 0x098) { n.ca_w = int64_t(value & 0x7fff) * 32; n.ca_w_clk = c + 1; n.ca_known = true; }
-        if (s.running && s.fed) n.acc += 45000;
+        if (!s.running || s.fed) n.acc += 45000;
         int64_t lvl = s.level;
         if (s.running && s.started) lvl -= std::min<int64_t>(lvl, int64_t(s.bitrate / 8));
         if (s.running) {

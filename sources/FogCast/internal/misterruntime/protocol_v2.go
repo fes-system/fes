@@ -82,15 +82,18 @@ type Protocol2MenuDisplay struct {
 	Focus protocol.SessionFocus `json:"focus,omitempty"`
 	// Picture is a session plane's machine picture as [x, y, width, height]
 	// inside the launcher frame, for drawing a surround around it.
-	Picture    *[4]uint16 `json:"picture,omitempty"`
-	PackageID  *string    `json:"package_id"`
-	Generation uint64     `json:"generation"`
-	Width      uint64     `json:"width"`
-	Height     uint64     `json:"height"`
-	Stride     uint64     `json:"stride"`
-	ByteCount  uint64     `json:"byte_count"`
-	SlotBytes  uint64     `json:"slot_bytes"`
-	Slots      uint64     `json:"slots"`
+	Picture *[4]uint16 `json:"picture,omitempty"`
+	// Paused is the pad button that ends an arcade game's own pause ("l"),
+	// absent while the game runs.
+	Paused     string  `json:"paused,omitempty"`
+	PackageID  *string `json:"package_id"`
+	Generation uint64  `json:"generation"`
+	Width      uint64  `json:"width"`
+	Height     uint64  `json:"height"`
+	Stride     uint64  `json:"stride"`
+	ByteCount  uint64  `json:"byte_count"`
+	SlotBytes  uint64  `json:"slot_bytes"`
+	Slots      uint64  `json:"slots"`
 	// Format is the pixel layout of the granted slots the client draws into.
 	Format            string `json:"format"`
 	DisplayedSequence uint64 `json:"displayed_sequence"`
