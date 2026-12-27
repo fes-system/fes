@@ -226,6 +226,14 @@ gcr:
         .byte 255,255,2,3,255,15,6,7,255,9,10,11,255,13,14,255
 decode: lda #0
         sta gcr_error
+        ; A write splices only after this exact GCR header has passed
+        ; a complete read and the same ten bytes have rotated back.
+        ldx #9
+remember_header:
+        lda header,x
+        sta match_header,x
+        dex
+        bpl remember_header
         lda #<header
         ldy #>header
         ldx #8

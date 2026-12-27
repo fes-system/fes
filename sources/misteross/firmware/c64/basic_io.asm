@@ -58,7 +58,11 @@ request:
         sta second
         jsr CHRGOT
         bne has_name
-        jmp no_name
+        lda #1
+        sta device
+        lda #0
+        sta name_len
+        beq arguments_ok
 has_name:
         jsr filename
         jsr parse_unit
@@ -68,9 +72,13 @@ arguments_ok:
         lda io_operation
         cmp #2
         beq save_program
+        lda device
+        cmp #1
+        beq load_start
         lda #<searching
         ldy #>searching
         jsr STROUT
+load_start:
         lda io_operation
         ldx TXTTAB
         ldy TXTTAB+1
@@ -128,6 +136,10 @@ file_result:
         beq not_found
         cmp #5
         beq no_device
+        cmp #63
+        beq exists_error
+        cmp #72
+        beq full_error
         cmp #28
         beq protected
         cmp #8
@@ -170,6 +182,14 @@ no_device:
         lda #<device_text
         ldy #>device_text
         jmp report
+exists_error:
+        lda #<exists_text
+        ldy #>exists_text
+        jmp report
+full_error:
+        lda #<full_text
+        ldy #>full_text
+        jmp report
 protected:
         lda #<write_protect
         ldy #>write_protect
@@ -196,6 +216,10 @@ not_found_text:
         .byte "?FILE NOT FOUND ERROR",0
 device_text:
         .byte "?DEVICE NOT PRESENT ERROR",0
+exists_text:
+        .byte "?FILE EXISTS ERROR",0
+full_text:
+        .byte "?DISK FULL ERROR",0
 write_protect:
         .byte "?WRITE PROTECT ERROR",0
 open_text:

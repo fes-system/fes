@@ -39,11 +39,13 @@ def program():
     return START.to_bytes(2, 'little') + text
 
 
-def disk():
+def disk(*, blank=False):
     raw = bytearray(174848)
     bam = offset(18, 0)
     raw[bam:bam+4] = bytes([18, 1, 65, 0])
-    used = {*TRACKS, (18, 0), (18, 1)}
+    used = {(18, 0), (18, 1)}
+    if not blank:
+        used.update(TRACKS)
     for t in range(1, 36):
         available = [s for s in range(sector_count(t)) if (t, s) not in used]
         pos = bam + 4 * t
@@ -52,6 +54,9 @@ def disk():
             raw[pos + 1 + s // 8] |= 1 << (s % 8)
     raw[bam+144:bam+171] = b'FES OPEN DISK'.ljust(18, b'\xa0') + b'FE\xa02A' + b'\xa0' * 4
     first = offset(18, 1)
+    if blank:
+        raw[first+1] = 255
+        return bytes(raw)
     raw[first:first+5] = bytes([0, 255, 0x82, *TRACKS[0]])
     raw[first+5:first+21] = b'START'.ljust(16, b'\xa0')
     raw[first+30] = len(TRACKS)
@@ -83,8 +88,14 @@ def check(ram, ntsc):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ntsc', action='store_true')
-    parser.add_argument('--disk-only', type=Path, help='write just the kit fixture here')
+    media = parser.add_mutually_exclusive_group()
+    media.add_argument('--disk-only', type=Path, help='write just the kit fixture here')
+    media.add_argument('--blank-disk', type=Path, help='create a new formatted, empty 35-track D64')
     args = parser.parse_args()
+    if args.blank_disk:
+        with args.blank_disk.open('xb') as dest:
+            dest.write(disk(blank=True))
+        return
     if args.disk_only:
         args.disk_only.write_bytes(disk())
         return

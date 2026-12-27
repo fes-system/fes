@@ -211,6 +211,10 @@ load_file:
         lda #0
         sta status
         lda device
+        cmp #1
+        bne load_other
+        jmp tape_load
+load_other:
         cmp #4
         bcs disk_load
         jmp absent
@@ -306,10 +310,159 @@ finish_load:
 finished:
         rts
 
-; The FES disk medium is read-only. Never acknowledge a write as saved.
+; SAVE ($FFD8) takes the zero-page address of the start pointer in A
+; and the exclusive end in X/Y. PRGs begin with a little-endian address.
 save_file:
+        ; Read both source bytes before changing the workspace. The
+        ; caller may pass a pointer in the same zero-page range.
+        stx save_end_low
+        tax
+        lda $00,x
+        pha
+        inx
+        lda $00,x
+        sta fileptr+1
+        pla
+        sta fileptr
+        lda save_end_low
+        sta limit
+        sty limit+1
+        lda #0
+        sta status
+        lda fileptr
+        cmp limit
+        lda fileptr+1
+        sbc limit+1
+        bcc save_range
+        jmp save_fault
+save_range:
+        lda device
+        cmp #1
+        bne save_other
+        jmp tape_save
+save_other:
+        cmp #4
+        bcs save_disk
+        jmp absent
+save_disk:
+        lda name_len
+        bne save_named
+        lda #8
+        sec
+        rts
+save_named:
+        lda #1
+        jsr send_name
+        bcs open_absent
+        jsr drive_status
+        bcc disk_output
+        rts
+open_absent:
+        jmp absent
+disk_output:
+        lda device
+        jsr listen
+        bcs open_absent
+        lda #$61
+        jsr listen_sa
+        bcs open_absent
+        lda fileptr
+        jsr ciout
+        bcs output_failure
+        lda fileptr+1
+        jsr ciout
+        bcs output_failure
+        ldy #0
+        jmp save_loop
+output_failure:
+        jmp save_fault
+save_loop:
+        lda (fileptr),y
+        jsr ciout
+        bcs output_failure
+        inc fileptr
+        bne save_check
+        inc fileptr+1
+save_check:
+        lda fileptr
+        cmp limit
+        bne save_loop
+        lda fileptr+1
+        cmp limit+1
+        bne save_loop
+        jsr unlisten
+        lda status
+        bne save_fault
+        lda device
+        jsr listen
+        bcs open_absent
+        lda #1
+        jsr close_serial
+        bcs output_failure
+        ; CLOSE includes the final data block and directory writes.
+        ; An IEC ACK by itself cannot tell us whether the disk is full.
+drive_status:
+        lda #0
+        sta status
+        lda device
+        jsr talk
+        bcs save_absent
+        lda #$6f
+        jsr talk_sa
+        bcs save_absent
+        jsr acptr
+        bcs bad_reply
+        jsr status_digit
+        bcs bad_reply
+        asl
+        sta file_index
+        asl
+        asl
+        adc file_index
+        sta file_index
+        jsr acptr
+        bcs bad_reply
+        jsr status_digit
+        bcs bad_reply
+        adc file_index
+        sta file_index
+        ldx #48
+drain_reply:
+        bit status
+        bvs reply_done
+        jsr acptr
+        bcs bad_reply
+        dex
+        bne drain_reply
+bad_reply:
+        jsr untalk
+save_fault:
         lda #1
         sta status
-        lda #28
+        lda #25
         sec
+        rts
+save_absent:
+        jmp absent
+status_digit:
+        sec
+        sbc #48
+        cmp #10
+        rts
+reply_done:
+        jsr untalk
+        bcs save_fault
+        lda #0
+        sta status
+        lda file_index
+        beq save_ok
+        inc status
+        cmp #26
+        bne save_error
+        lda #28
+save_error:
+        sec
+        rts
+save_ok:
+        clc
         rts

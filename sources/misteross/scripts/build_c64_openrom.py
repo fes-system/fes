@@ -19,13 +19,13 @@ COMPUTER = (
     (0xe510, 0xea24, ('screen.asm', 'keyboard.asm', 'iec.asm')),
     (0xea24, 0xeb81, ('irq.asm',)),
     (0xeb81, 0xed00, ('keymap.asm',)),
-    (0xed00, 0xfce2, ('editor.asm', 'channels.asm', 'basic_io.asm')),
+    (0xed00, 0xfce2, ('editor.asm', 'channels.asm', 'basic_io.asm', 'tape.asm')),
     (0xfce2, 0xff80, ('interrupts.asm',)),
     (0xff80, 0x10000, ('vectors.asm',)),
 )
 DRIVE = (
     (0xc000, 0xfffa, ('drive.inc', 'drive.asm', 'disk.asm', 'dos.asm',
-                      'directory.asm', 'commands.asm')),
+                      'directory.asm', 'commands.asm', 'write.asm', 'save.asm')),
     (0xfffa, 0x10000, ('drive_vectors.asm',)),
 )
 
