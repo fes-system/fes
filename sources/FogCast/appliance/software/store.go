@@ -172,8 +172,13 @@ func (s *Store) Install(ctx context.Context, r io.Reader) (release Release, crea
 		}
 		dest := filepath.Join(s.root, "releases", release.ID)
 		if _, e = os.Lstat(dest); e == nil {
-			_, e = s.read(ctx, release.ID)
-			return e
+			if _, e = s.read(ctx, release.ID); e != nil {
+				return e
+			}
+			if e = s.stampNewest(dest); e != nil {
+				return e
+			}
+			return syncDir(dest)
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
@@ -197,6 +202,9 @@ func (s *Store) Install(ctx context.Context, r io.Reader) (release Release, crea
 			e = ce
 		}
 		if e != nil {
+			return e
+		}
+		if e = s.stampNewest(dir); e != nil {
 			return e
 		}
 		e = filepath.WalkDir(dir, func(p string, d fs.DirEntry, e error) error {
@@ -224,6 +232,102 @@ func (s *Store) Install(ctx context.Context, r io.Reader) (release Release, crea
 		return nil
 	})
 	return
+}
+
+// stampNewest gives a release directory a modification time later than every
+// published release. Installed orders by it. A kit has no battery-backed clock,
+// so the current time alone can be earlier than that of an older install.
+func (s *Store) stampNewest(dir string) error {
+	releases, e := s.published()
+	if e != nil {
+		return e
+	}
+	stamp := time.Now()
+	if len(releases) > 0 && !stamp.After(releases[0].installed) {
+		stamp = releases[0].installed.Add(time.Second)
+	}
+	return os.Chtimes(dir, stamp, stamp)
+}
+
+type publishedRelease struct {
+	id        string
+	installed time.Time
+}
+
+// published lists release directories, newest install first, without reading
+// their manifests.
+func (s *Store) published() ([]publishedRelease, error) {
+	entries, e := os.ReadDir(filepath.Join(s.root, "releases"))
+	if e != nil {
+		return nil, e
+	}
+	out := make([]publishedRelease, 0, len(entries))
+	for _, entry := range entries {
+		if !ValidID(entry.Name()) || !entry.IsDir() {
+			return nil, errors.New("invalid release ID")
+		}
+		info, e := entry.Info()
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, publishedRelease{entry.Name(), info.ModTime()})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].installed.Equal(out[j].installed) {
+			return out[i].installed.After(out[j].installed)
+		}
+		return out[i].id < out[j].id
+	})
+	return out, nil
+}
+
+// Installed lists the published release IDs, most recently installed first.
+// Installing a release again makes it the newest. It authenticates nothing.
+func (s *Store) Installed(ctx context.Context) (ids []string, err error) {
+	err = s.locked(ctx, func() error {
+		releases, e := s.published()
+		if e != nil {
+			return e
+		}
+		for _, release := range releases {
+			ids = append(ids, release.id)
+		}
+		return nil
+	})
+	return
+}
+
+// Remove deletes one published release. The caller decides that nothing needs
+// it. The release leaves the inventory in one rename into a staging directory,
+// so an interruption never leaves a partial release published, and the next New
+// reclaims what was left.
+func (s *Store) Remove(ctx context.Context, id string) error {
+	if !ValidID(id) {
+		return errors.New("invalid release ID")
+	}
+	return s.locked(ctx, func() error {
+		releases, incoming := filepath.Join(s.root, "releases"), filepath.Join(s.root, "incoming")
+		published := filepath.Join(releases, id)
+		if e := realDirectories(published, false); e != nil {
+			return e
+		}
+		// Renaming to an unused staging name allocates nothing, so this also
+		// works on a full volume. The store lock excludes other writers.
+		staged := filepath.Join(incoming, fmt.Sprintf("bundle-%d", time.Now().UnixNano()))
+		if _, e := os.Lstat(staged); !errors.Is(e, os.ErrNotExist) {
+			return errors.Join(errors.New("staging name already in use"), e)
+		}
+		if e := os.Rename(published, staged); e != nil {
+			return e
+		}
+		if e := errors.Join(syncDir(incoming), syncDir(releases)); e != nil {
+			return e
+		}
+		if e := os.RemoveAll(staged); e != nil {
+			return e
+		}
+		return syncDir(incoming)
+	})
 }
 
 // Read verifies every installed byte, mode and member; corruption is an error,

@@ -1193,6 +1193,61 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "network_dhcp"):
             v2b.assert_contract5_uart_markers(missing_uart)
 
+    def test_head_override_skips_git_and_notstarted_avoids_head_match_veto(self) -> None:
+        prof = v2b.select_kit_profile("TRWU8J8G")
+        head = "a" * 40
+        verdict = v2b.build_verdict_payload(
+            profile=prof,
+            restore_verified=True,
+            mutated=False,
+            repo_root=ROOT,
+            pr="1335",
+            head_sha=head,
+            dirty=False,
+            images={"u-boot.itb": "b" * 64},
+            started_at="2026-12-26T22:00:00+02:00",
+            finished_at="2026-12-26T22:00:05+02:00",
+            passed=False,
+            harness_path="/tmp/verify_fesos_2b.py",
+            live_head="",
+            claim_token="tok-ns",
+            score={"status": "NOTSTARTED", "reason": "missing UART"},
+        )
+        self.assertEqual(verdict["verdict"], "NOTSTARTED")
+        self.assertTrue(verdict["restore_verified"])
+        self.assertFalse(verdict["kit_mutated"])
+        self.assertNotIn("head_match", verdict)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "verdict.json").write_text(json.dumps(verdict), encoding="utf-8")
+            board = {"serial": "TRWU8J8G", "kit_id": "de25-j8g"}
+            self.assertEqual(de25_pool._release_veto_reason(board, run_dir, "", claim_token="tok-ns"), "")
+
+            art = run_dir / "UPLOAD.BIN"
+            fcore = run_dir / "test.fcore"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"core")
+            runner = v2b.Runner(
+                run_dir,
+                art,
+                fcore,
+                profile=prof,
+                pr="1335",
+                kssh="/no/such/kssh",
+                head_override=head,
+                dirty_override=False,
+            )
+            with mock.patch.object(v2b.subprocess, "check_output", side_effect=AssertionError("git should not run")):
+                rc = runner.run()
+            self.assertEqual(rc, 20)
+            saved = json.loads((run_dir / "verdict.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["head"], head)
+            self.assertEqual(saved["verdict"], "NOTSTARTED")
+            self.assertNotIn("head_match", saved)
+
+        with self.assertRaisesRegex(ValueError, "invalid --head"):
+            v2b.Runner(Path(tempfile.gettempdir()), Path("a"), Path("b"), profile=prof, head_override="not-a-sha")
+
 
 if __name__ == "__main__":
     unittest.main()

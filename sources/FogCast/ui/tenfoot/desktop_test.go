@@ -2056,3 +2056,119 @@ func TestWorkbenchSMBMountUIAndCopyDest(t *testing.T) {
 		return copiedSrc == "/smb0/manic.tzx" && copiedDst == "/fesdata3/games/spectrum/manic.tzx"
 	})
 }
+
+func TestWorkbenchFolderCopyAndSystemStorageActions(t *testing.T) {
+	var mu sync.Mutex
+	var execs []string
+	var copiedSrc, copiedDst string
+	dfs := newFakeDesktopFS()
+	dfs.dirs["/smb0"] = true
+	dfs.dirs["/smb0/spectrum"] = true
+	dfs.files["/smb0/spectrum/manic.tzx"] = []byte("tzx")
+	svc := dfs.services()
+	svc.CopyFile = func(_ context.Context, src, dst string) error {
+		mu.Lock()
+		copiedSrc, copiedDst = src, dst
+		mu.Unlock()
+		return nil
+	}
+	svc.Exec = func(_ context.Context, cmd string) (string, int) {
+		mu.Lock()
+		execs = append(execs, cmd)
+		mu.Unlock()
+		switch cmd {
+		case "df":
+			return "/fesdata3 ext4 32G 2G 30G\n", 0
+		case "storage status":
+			return "FESDATA3:    available\nAction:      expand\nCanExpand:   true\nTemp files:  2 object(s), 1.0 MiB\n", 0
+		case "storage expand":
+			return "expanded FESDATA3 (action=expand)\n", 0
+		case "storage cleanup":
+			return "removed 2 unused staged file(s) (1.0 MiB)\n", 0
+		default:
+			return "", 0
+		}
+	}
+	hasExec := func(want string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int { <-ctx.Done(); return 0 })
+	app.SetDesktopServices(svc)
+	now := time.Now()
+
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	fw := app.openDesktopWindowLocked(winFiles, "/smb0")
+	app.mu.Unlock()
+	waitFor(t, app, "smb0 folder listed", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.ID == fw.ID && len(w.Entries) == 1 && w.Entries[0].Name == "spectrum" && w.Entries[0].IsDir {
+				return true
+			}
+		}
+		return false
+	})
+
+	app.mu.Lock()
+	fw.Selected = 0
+	app.runWindowButtonLocked(fw, "fm-copy", now)
+	cp := app.console.desktop.prompt
+	if cp == nil || cp.Kind != "copy" || cp.Value != "/fesdata3/games/spectrum" {
+		app.mu.Unlock()
+		t.Fatalf("expected folder copy prefill /fesdata3/games/spectrum, got %+v", cp)
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "folder copy finished", func(Snapshot) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return copiedSrc == "/smb0/spectrum" && copiedDst == "/fesdata3/games/spectrum"
+	})
+	waitFor(t, app, "packages refresh triggered", func(Snapshot) bool { return hasExec("packages refresh") })
+
+	// System -> Storage exposes Expand & Cleanup when writable and runs confirmed commands.
+	app.mu.Lock()
+	sys := app.openDesktopWindowLocked(winSystem, "")
+	app.loadSystemTabLocked(sys.ID, "storage")
+	btns := winToolbarButtons(sys, true)
+	app.mu.Unlock()
+	waitFor(t, app, "storage status loaded", func(Snapshot) bool { return hasExec("storage status") })
+	for _, wantID := range []string{"sys-expand", "sys-cleanup"} {
+		found := false
+		for _, b := range btns {
+			if b.ID == wantID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing storage toolbar button %q in %+v", wantID, btns)
+		}
+	}
+
+	for _, tc := range []struct {
+		btn string
+		cmd string
+	}{
+		{"sys-expand", "storage expand"},
+		{"sys-cleanup", "storage cleanup"},
+	} {
+		app.mu.Lock()
+		app.runWindowButtonLocked(sys, tc.btn, now)
+		if app.console.desktop.prompt == nil || app.console.desktop.prompt.Kind != "confirm" {
+			app.mu.Unlock()
+			t.Fatalf("expected confirm prompt for %s, got %+v", tc.btn, app.console.desktop.prompt)
+		}
+		app.runPromptConfirmLocked(now)
+		app.mu.Unlock()
+		waitFor(t, app, tc.cmd+" executed", func(Snapshot) bool { return hasExec(tc.cmd) })
+	}
+}

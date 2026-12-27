@@ -11,8 +11,9 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// hardDiskActivationBudget covers staging up to 128 MiB on the kit, the
-// runtime's window writes and the core's CRC pass before execution starts.
+// hardDiskActivationBudget is the least time a launch gets to stage its disk
+// (a large one gets HardDiskImportBudget), including the runtime's window
+// writes and the core's CRC pass before execution starts.
 const hardDiskActivationBudget = 300 * time.Second
 
 type hardDiskCatalog interface {
@@ -39,9 +40,9 @@ type HardDiskMedia struct {
 	GeometryError string                 `json:"geometry_error,omitempty"`
 }
 
-// ImportHardDiskMedia stores a raw hard-disk image of 1 MiB to 2 GiB (DE10
-// packages still cap selection/launch at 128 MiB; DE25 paged ATA accepts up to
-// 2 GiB). It never selects the image for an entry.
+// ImportHardDiskMedia stores a raw hard-disk image of any size some core takes;
+// selection and launch check the package's own limit. It never selects the
+// image for an entry.
 func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body io.Reader) (HardDiskMedia, bool, error) {
 	store, ok := s.catalog.(hardDiskCatalog)
 	if !ok {
@@ -49,7 +50,7 @@ func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body i
 	}
 	if !protocol.AdmitHardDiskImportSize(size) {
 		return HardDiskMedia{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request",
-			Message: "hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors"}
+			Message: protocol.HardDiskImportSizeMessage}
 	}
 	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, HardDiskImportBudget(size)))
 	defer cancel()
@@ -61,7 +62,7 @@ func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body i
 		return HardDiskMedia{}, false, mapCoreMediaError(err)
 	}
 	media := HardDiskMedia{CoreMedia: value}
-	if geometry, err := protocol.InferDiskGeometryFor(first.sector, value.Size, protocol.AtaDiskPagedMaxBytes); err != nil {
+	if geometry, err := protocol.InferDiskGeometryFor(first.sector, value.Size, protocol.AtaDiskLargeMaxBytes); err != nil {
 		media.GeometryError = err.Error()
 	} else {
 		media.Geometry = &geometry
@@ -167,7 +168,7 @@ type machineCoreClient interface {
 }
 
 // stageHardDisk uploads the disk only when the kit does not already hold a
-// copy with its digest, so relaunching does not move up to 128 MiB. A kit
+// copy with its digest, so relaunching does not move the image again. A kit
 // without the staging route predates hard-disk launches.
 func stageHardDisk(ctx context.Context, client machineCoreClient, source *hardDiskSource) error {
 	return stageDiskImage(ctx, client, source.disk.SHA256, source.disk.Size, source.reader)

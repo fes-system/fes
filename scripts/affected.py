@@ -650,6 +650,8 @@ def fpga_cores(path):
     """
     relative = Path(path).relative_to(MODULE_ROOTS['fpga'])
     parts = relative.parts
+    if parts[:2] == ('firmware', 'c64'):
+        return ('c64',), 'C64 catalog firmware'
     if relative.as_posix() == 'tools/identity.py':
         return (), 'read-only build record report; no compiler or RTL consumer'
     if relative.as_posix() == 'tools/audit_video_part_reads.py':
@@ -958,6 +960,8 @@ def fpga_cores(path):
             return ('zx81',), 'open ZX81 ROM and its assembler'
         if parts[1] in APPLE2_SCRIPTS:
             return ('apple2',), 'Apple II socket/card recipe'
+        if parts[1] in ('build_c64_openrom.py', 'sim_c64_openrom.py'):
+            return ('c64',), 'C64 open ROM and machine test'
         if parts[1] in C64_SCRIPTS:
             return ('c64',), 'Commodore 64 socket/card recipe'
         if parts[1] in ATARI_ST_SCRIPTS:

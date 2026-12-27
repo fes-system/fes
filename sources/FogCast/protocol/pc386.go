@@ -134,11 +134,15 @@ func AdmitAtaDiskSizeFor(size, maxBytes int64) bool {
 }
 
 // AdmitHardDiskImportSize reports a raw image length any FogCast hard-disk
-// target admits (1 MiB to 2 GiB in whole 512-byte sectors). Launch admission
-// still enforces each package's exact limit via AtaDiskMaxBytesFor.
+// target admits (1 MiB to 128 GiB less a sector, in whole 512-byte sectors).
+// Launch admission still enforces each package's exact limit via
+// AtaDiskMaxBytesFor.
 func AdmitHardDiskImportSize(size int64) bool {
-	return AdmitAtaDiskSizeFor(size, AtaDiskPagedMaxBytes)
+	return AdmitAtaDiskSizeFor(size, AtaDiskLargeMaxBytes)
 }
+
+// HardDiskImportSizeMessage says what AdmitHardDiskImportSize takes.
+const HardDiskImportSizeMessage = "hard-disk image must be at least 1 MiB and under 128 GiB, in whole 512-byte sectors"
 
 // AtaDiskStatusMaxBytesFor is the limit descriptor's live disk unit reports.
 // The core's DiskInfo has 32 bits for it, so a disk that takes large images
@@ -547,6 +551,7 @@ func (d StagedDisk) Valid() bool {
 type LibraryMachineBinding struct {
 	GameID         string
 	DreamcastImage string
+	Model3Image    string
 	Disk           *StagedDisk
 	Floppies       []StagedFloppy
 	CD             *StagedCD
@@ -557,6 +562,10 @@ type LibraryMachineBinding struct {
 func (b LibraryMachineBinding) Valid() bool {
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
+			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
+	if b.Model3Image != "" {
+		return ValidMediaGameID(b.GameID) && ValidateDigest(b.Model3Image) == nil &&
 			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
 	}
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
@@ -578,6 +587,9 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
 	if b.DreamcastImage != "" {
 		h.Set(DreamcastImageHeader, b.DreamcastImage)
+	}
+	if b.Model3Image != "" {
+		h.Set(Model3ImageHeader, b.Model3Image)
 	}
 	if b.Disk != nil {
 		h.Set(DiskImageHeader, b.Disk.SHA256)
@@ -607,16 +619,27 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 // the kit to fill from its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	gd := h.Values(DreamcastImageHeader)
+	m3 := h.Values(Model3ImageHeader)
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
 	if len(gd) > 0 {
-		if len(gd) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
+		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
 			return nil, false
 		}
 		b := &LibraryMachineBinding{GameID: games[0], DreamcastImage: gd[0]}
+		if !b.Valid() {
+			return nil, false
+		}
+		return b, true
+	}
+	if len(m3) > 0 {
+		if len(m3) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || m3[0] == "" {
+			return nil, false
+		}
+		b := &LibraryMachineBinding{GameID: games[0], Model3Image: m3[0]}
 		if !b.Valid() {
 			return nil, false
 		}

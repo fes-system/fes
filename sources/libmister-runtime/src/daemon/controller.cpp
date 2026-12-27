@@ -135,6 +135,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_dreamcast_core:
 		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
 		break;
+	case Operation::load_model3_core:
+		result = runtime_.LoadModel3Core(request.package_path, request.package_id, request.model3);
+		break;
 	case Operation::load_core:
 		result = runtime_.LoadCore(request.package_path, request.package_id,
 			request.has_initial_media ? &request.initial_media : nullptr);
@@ -209,8 +212,11 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 			request.keyboard_matrix);
 		break;
 	case Operation::set_controller:
-		result = runtime_.SetController(request.package_id, request.expected_generation,
-			request.controller_port, request.controller_buttons, request.controller_keypad);
+		result = request.controller_analog ?
+			runtime_.SetController(request.package_id, request.expected_generation, request.controller_port,
+				request.controller_buttons, request.controller_keypad, request.controller_axes) :
+			runtime_.SetController(request.package_id, request.expected_generation,
+				request.controller_port, request.controller_buttons, request.controller_keypad);
 		break;
 	case Operation::load_media:
 		result = runtime_.LoadComputerMedia(request.media_path,

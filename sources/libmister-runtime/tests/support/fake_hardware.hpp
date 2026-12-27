@@ -167,6 +167,14 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+	mister::Error PrepareModel3(mister::AdmittedCorePackage*, const mister::Model3LaunchFiles& files) override {
+		++model3_prepare_calls;
+		model3_launch_files = files;
+		return model3_prepare_result;
+	}
+	int model3_prepare_calls = 0;
+	mister::Model3LaunchFiles model3_launch_files;
+	mister::Error model3_prepare_result;
     std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
     mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
         if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};
@@ -254,8 +262,20 @@ public:
 		if (on_controller) on_controller();
 		return controller_result;
 	}
+	mister::Error SetAnalogController(std::uint8_t port, std::uint16_t buttons,
+		const mister::ControllerAxes& axes) override
+	{
+		++controller_calls;
+		controller_snapshot = {port, buttons, 0};
+		controller_axes = axes;
+		controller_analog = true;
+		if (on_controller) on_controller();
+		return controller_result;
+	}
 	int controller_calls = 0;
 	std::vector<std::uint16_t> controller_snapshot;
+	bool controller_analog = false;
+	mister::ControllerAxes controller_axes{};
 	std::function<void()> on_controller;
 	mister::Error controller_result;
 	mister::Error SetKeyboardHid(const mister::KeyboardHidRows& rows) override

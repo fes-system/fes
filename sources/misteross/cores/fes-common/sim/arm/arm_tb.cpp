@@ -82,13 +82,13 @@ struct Rig {
         }
     }
 
-    void issue(u32 opcode) {
+    void issue(u32 opcode, bool allow_stalls = true) {
         ++steps;
         last_op = opcode;
         expect("instruction request",cpu.valid && cpu.fetch && !cpu.wstrb,1);
         expect("fetch address",cpu.addr,cpu.pc & ~3u);
         if (cpu.thumb) opcode = (cpu.pc & 2) ? opcode << 16 | 0xde00 : opcode | 0xde000000;
-        wait_bus();
+        if (allow_stalls) wait_bus();
         tick(true, true, opcode);
     }
 
@@ -322,6 +322,82 @@ static void multiply(Rig &r) {
     expect("sticky Q",r.status() & 0x08000000,0x08000000);
 }
 
+// A two-register result must not add an idle cycle ahead of FETCH. Exercise
+// the very first fetch edge, including when exception entry also writes LR.
+static void paired_writes(Rig &r) {
+    constexpr u32 umull = 0xe08e8291;   // UMULL r8,lr,r1,r2
+    constexpr u32 smlaltt = 0xe14e82e1; // SMLALTT r8,lr,r1,r2
+    constexpr u32 ldm = 0xe8bd4100;     // LDMIA sp!,{r8,lr}
+    constexpr u32 a = 0x80000003, b = 0x00010005;
+    constexpr u64 product = u64(a)*b;
+    enum Next { Consume, Irq, StalledIrq, Fiq, StalledFiq, Reset };
+    for (u32 op : {umull,smlaltt,ldm}) {
+        if (op == smlaltt && !v5) continue;
+        // SMLALTT adds -32768 to 7:1, borrowing from the high half.
+        const u32 r8 = op == ldm ? 0x11223344 : op == umull ? u32(product) : 0xffff8001;
+        const u32 lr = op == ldm ? 0x55667788 : op == umull ? u32(product >> 32) : 6;
+        const u32 sp = op == ldm ? 0x208 : 0x200;
+        for (Next next : {Consume,Irq,StalledIrq,Fiq,StalledFiq,Reset}) {
+            r.reset();
+            r.step(0xe321f01f); // SYS with interrupts enabled
+            r.set(1,a);
+            r.set(2,b);
+            r.set(8,1);
+            r.set(13,0x200);
+            r.set(14,7);
+            const u32 resume = r.cpu.pc + 4;
+            r.issue(op);
+            r.tick(true,false,0); // EXEC
+            if (op == ldm) {
+                for (u32 address : {0x200,0x204}) {
+                    expect("LDM read",r.cpu.valid && !r.cpu.fetch && !r.cpu.wstrb,1);
+                    expect("LDM address",r.cpu.addr,address);
+                    r.tick(true,true,address == 0x200 ? r8 : lr);
+                }
+            }
+            expect("immediate fetch",r.cpu.valid && r.cpu.fetch,1);
+            expect("successor",r.cpu.addr,resume);
+            if (next == Reset) {
+                r.reset(); // No intervening clock, even with CE paused.
+                expect("cleared SVC SP",r.get(13),0);
+                expect("cleared SVC LR",r.get(14),0);
+                r.step(0xe321f01f);
+                expect("cleared r8",r.get(8),0);
+                expect("cleared SP",r.get(13),0);
+                expect("cleared LR",r.get(14),0);
+                continue;
+            }
+            if (next == Consume) {
+                // SUB r5,sp,lr consumes the base and final load together.
+                // SUB r5,r8,lr consumes both halves of the product.
+                r.issue(op == ldm ? 0xe04d500e : 0xe048500e,false);
+                r.tick(true,false,0);
+                expect("immediate consumer",r.get(5),(op == ldm ? sp : r8) - lr);
+            } else {
+                const bool fiq = next == Fiq || next == StalledFiq;
+                r.cpu.fiq = fiq;
+                r.cpu.irq = !fiq;
+                if (next == StalledIrq || next == StalledFiq) r.wait_bus(false,true);
+                r.issue(0xe3a050ff,false); // MOV r5,#255 must be discarded
+                r.cpu.irq = r.cpu.fiq = 0;
+                expect("vector fetch",r.cpu.valid && r.cpu.fetch,1);
+                expect("vector",r.cpu.pc,fiq ? 28 : 24);
+                r.issue(0xe1a0600e,false); // MOV r6,lr at the vector
+                r.tick(true,false,0);
+                expect("exception LR",r.get(6),resume+4);
+                expect("exception SP",r.get(13),0);
+                expect("exception r8",r.get(8),fiq ? 0 : r8);
+                r.step(0xe25ef004); // SUBS pc,lr,#4
+                expect("resume",r.cpu.pc,resume);
+                expect("discarded fetch",r.get(5),0);
+            }
+            expect("SYS r8",r.get(8),r8);
+            expect("SYS SP",r.get(13),sp);
+            expect("SYS LR",r.get(14),lr);
+        }
+    }
+}
+
 static void thumb(Rig &r) {
     r.reset();
     r.set(0,0x301);
@@ -521,6 +597,7 @@ int main() {
     thumb(rig);
     exceptions(rig);
     control(rig);
+    paired_writes(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }

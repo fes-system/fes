@@ -1,0 +1,56 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.de25-model3-loader
+description: >-
+  Host loader bridge, control/status register page, Bank B layout, and FESM3R1
+  stream constants for Sega Model 3 Step 1.0 DE25-Nano cores. Connects the HPS
+  LWH2F cursor bridge (m3_hps_loader_bridge) at pb_cpu_0 offset 0x10440 to
+  m3_de25_loader and LPDDR4 Bank B. Manifest-only required interface: grants no
+  capability bit and requires fes.memory.hps-ddr 1.0 and
+  fes.fabric.de25-hps-window 1.0.
+major: 1
+minor: 0
+constants:
+  - {name: FesDe25Model3LoaderPeripheralOffset, value: 0x10440}
+  - {name: FesDe25Model3LoaderSpan, value: 0x40}
+  - {name: FesDe25Model3LoaderBridgeId, value: 0x4D334831}
+  - {name: FesDe25Model3LoaderBridgeIdOffset, value: 0x00}
+  - {name: FesDe25Model3LoaderAddrOffset, value: 0x04}
+  - {name: FesDe25Model3LoaderDataOffset, value: 0x08}
+  - {name: FesDe25Model3LoaderDataNoincOffset, value: 0x0C}
+  - {name: FesDe25Model3LoaderBridgeStatusOffset, value: 0x10}
+  - {name: FesDe25Model3LoaderBridgeStatusRunning, value: 0x01}
+  - {name: FesDe25Model3LoaderBridgeStatusMemoryReady, value: 0x02}
+  - {name: FesDe25Model3LoaderBridgeStatusGrantValid, value: 0x04}
+  - {name: FesDe25Model3LoaderBridgeStatusBusy, value: 0x08}
+  - {name: FesDe25Model3LoaderBridgeStatusExecHold, value: 0x10}
+  - {name: FesDe25Model3LoaderBridgeStatusTimedOut, value: 0x20}
+  - {name: FesDe25Model3LoaderRegPageBit, value: 0x10000000}
+  - {name: FesDe25Model3LoaderId, value: 0x4D334C31}
+  - {name: FesDe25Model3LoaderIdOffset, value: 0x00}
+  - {name: FesDe25Model3LoaderStatusOffset, value: 0x04}
+  - {name: FesDe25Model3LoaderCmdOffset, value: 0x08}
+  - {name: FesDe25Model3LoaderClearStatusOffset, value: 0x0C}
+  - {name: FesDe25Model3LoaderInputSysP1Offset, value: 0x34}
+  - {name: FesDe25Model3LoaderInputSysB1Offset, value: 0x38}
+  - {name: FesDe25Model3LoaderEepCtrlOffset, value: 0x40}
+  - {name: FesDe25Model3LoaderEepDataOffset, value: 0x44}
+  - {name: FesDe25Model3LoaderInputAdcLoOffset, value: 0x9C}
+  - {name: FesDe25Model3LoaderInputAdcHiOffset, value: 0xA0}
+  - {name: FesDe25Model3LoaderCmdRun, value: 0x52554E21}
+  - {name: FesDe25Model3LoaderCmdStop, value: 0x53544F50}
+  - {name: FesDe25Model3LoaderCmdClr, value: 0x434C5221}
+  - {name: FesDe25Model3LoaderClearStatusDone, value: 0x4D334302}
+  - {name: FesDe25Model3LoaderClearStatusFail, value: 0x4D334303}
+  - {name: FesDe25Model3LoaderStatusMemoryReady, value: 0x01}
+  - {name: FesDe25Model3LoaderStatusRunning, value: 0x02}
+  - {name: FesDe25Model3LoaderStatusAxiFault, value: 0x04}
+  - {name: FesDe25Model3LoaderBankBBytes, value: 0x10000000}
+  - {name: FesDe25Model3LoaderBackupRamOffset, value: 0x01000000}
+  - {name: FesDe25Model3LoaderBackupRamBytes, value: 0x00020000}
+  - {name: FesDe25Model3LoaderEepromWords, value: 64}
+  - {name: FesDe25Model3LoaderStreamHeaderBytes, value: 4096}
+  - {name: FesDe25Model3LoaderStreamMaxRegions, value: 16}
+  - {name: FesDe25Model3LoaderStreamVersion, value: 1}
+  - {name: FesDe25Model3LoaderInputModeVf3, value: 0}
+  - {name: FesDe25Model3LoaderInputModeBass, value: 1}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"hash/crc32"
+	"math"
+	"time"
 
 	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 )
@@ -31,13 +33,41 @@ func ValidFirmwareUploadSize(size int64) bool {
 	return size >= 1024 && size <= int64(g.FesFirmwareUploadMaxBytes) && size%1024 == 0
 }
 
+// StandardFirmwareBudget allows one control interval per 16 KiB ROM bank.
+// The Spectrum family image carries ten such banks through one mailbox.
+func StandardFirmwareBudget(size int, step time.Duration) (time.Duration, error) {
+	if !ValidFirmwareUploadSize(int64(size)) || step <= 0 {
+		return 0, ErrArgument
+	}
+	const bank = 16 << 10
+	banks := time.Duration((size + bank - 1) / bank)
+	if step > math.MaxInt64/banks {
+		return 0, ErrArgument
+	}
+	return banks * step, nil
+}
+
+// LoadInitialStandardFirmware uses the same held transfer as LoadInitialFirmware
+// with a size-dependent total budget. Each ACK still has one control interval.
+func (c *Computer) LoadInitialStandardFirmware(ctx context.Context, image []byte) error {
+	budget, err := StandardFirmwareBudget(len(image), c.limits.Timeout)
+	if err != nil {
+		return err
+	}
+	return c.loadInitialFirmware(ctx, image, budget)
+}
+
 // LoadInitialFirmware uploads an already admitted format-3 firmware source
 // over the declared firmware-upload 1.0 interface. The caller must bind the
 // bytes to its retained package receipt and select a fresh, owned FPGA epoch.
 // The immediately preceding command must be an acknowledged Hold. This method
 // leaves execution held and never retries a command or trusts a ready image
 // from an earlier owner. Limits bound the whole upload and each acknowledgement.
-func (c *Computer) LoadInitialFirmware(ctx context.Context, image []byte) (err error) {
+func (c *Computer) LoadInitialFirmware(ctx context.Context, image []byte) error {
+	return c.loadInitialFirmware(ctx, image, c.limits.Timeout)
+}
+
+func (c *Computer) loadInitialFirmware(ctx context.Context, image []byte, budget time.Duration) (err error) {
 	if !ValidFirmwareUploadSize(int64(len(image))) || c.identity.Minor > 1 {
 		return ErrArgument
 	}
@@ -46,6 +76,7 @@ func (c *Computer) LoadInitialFirmware(ctx context.Context, image []byte) (err e
 		return err
 	}
 	defer func() { o.finish(err) }()
+	o.timeout = budget
 	if c.gpo & ^g.FesComputerRequestMask != g.FesComputerOpcodeExecution<<24|g.FesComputerControlIndex<<16|g.FesComputerExecutionHoldReset {
 		return fmt.Errorf("%w: firmware requires acknowledged Hold", ErrProtocol)
 	}

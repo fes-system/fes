@@ -187,6 +187,12 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
 	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
 	kMisterShellPadR = 0x800;
+// What a pad with sticks adds (fes.gamepad.analog): four more buttons, and the
+// right stick pushed past half way as four controls a jn line may name, for a
+// core whose machine has buttons where a pad has its second stick.
+constexpr std::uint32_t kMisterShellPadL2 = 0x1000, kMisterShellPadR2 = 0x2000, kMisterShellPadL3 = 0x4000,
+	kMisterShellPadR3 = 0x8000, kMisterShellPadRightStickUp = 0x10000, kMisterShellPadRightStickRight = 0x20000,
+	kMisterShellPadRightStickDown = 0x40000, kMisterShellPadRightStickLeft = 0x80000;
 // Main_MiSTer's players the shell passes on, one FES controller port each.
 constexpr std::uint8_t kMisterShellPorts = 2;
 // One setting of the core's own menu: O (or o, the upper 32 bits) in its
@@ -212,8 +218,10 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 // Main_MiSTer maps a pad; without a jn line the J1 names are matched, up to a
 // bracket, with LT and RT as L and R. A J1 button named "-" takes no jn entry.
 // An arcade game's MRA brings its own button names and defaults in place of the
-// core's J1 and jn lines.
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+// core's J1 and jn lines. A jn entry may also name L2, R2, L3, R3 and the right
+// stick's directions (RS Up, RS Right, RS Down, RS Left), and several controls
+// for one core button with "/" between them: "RS Down/B".
+std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names = "", const std::string& button_defaults = "");
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
@@ -233,6 +241,10 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	// One player's pad: port 0 is the core's joystick 0, port 1 its joystick 1.
 	Error SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, std::uint64_t deadline);
+	// The same with sticks, for a core that declares fes.gamepad.analog: the
+	// left stick is the core's joystick_l_analog, the right its joystick_r_analog.
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes,
+		std::uint64_t deadline);
 	// The core's PS/2 keyboard. A later step sends what its FIFO had no room for.
 	Error SetKeyboardHid(const KeyboardHidRows&, std::uint64_t deadline) override;
 	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
@@ -347,7 +359,12 @@ private:
 	bool file_sent_ = false;
 	// The launched game's MisterArcadeLoad::turn, read by the presenter.
 	std::atomic<std::uint8_t> turn_{0};
-	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> joystick_;
+	// The core declares fes.gamepad.analog, and the stick words each port has.
+	bool analog_ = false;
+	struct Sticks { bool known = false; std::uint16_t left = 0, right = 0; };
+	std::array<Sticks, kMisterShellPorts> sticks_{};
+	Error SendPad(std::uint8_t port, std::uint32_t buttons, const ControllerAxes& axes, std::uint64_t deadline);
 	MisterKeyboard keyboard_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.

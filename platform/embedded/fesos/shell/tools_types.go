@@ -337,3 +337,41 @@ type SMBOps struct {
 	Save    func(ctx context.Context, req SMBMountRequest) (SMBSavedConfig, error)
 	Clear   func(ctx context.Context) error
 }
+
+// StorageSummary describes the FESDATA3 partition and unused staged temp files.
+type StorageSummary struct {
+	Available       bool
+	Action          string
+	CanExpand       bool
+	Reason          string
+	PartitionIndex  int
+	CurrentBytes    uint64
+	TargetBytes     uint64
+	DiskBytes       uint64
+	ExpandableBytes uint64
+	DiskTotalBytes  uint64
+	DiskFreeBytes   uint64
+	CleanupAvail    bool
+	UnusedObjects   int64
+	UnusedBytes     int64
+}
+
+// StorageExpandResult summarizes a FESDATA3 expand or create action.
+type StorageExpandResult struct {
+	Action  string
+	Storage StorageSummary
+}
+
+// StorageCleanupResult summarizes removal of unused staged upload temp files.
+type StorageCleanupResult struct {
+	DeletedObjects int64
+	DeletedBytes   int64
+	Storage        StorageSummary
+}
+
+// StorageOps holds optional FESDATA3 status, expand, and temp-file cleanup callbacks.
+type StorageOps struct {
+	Status  func(ctx context.Context) (StorageSummary, error)
+	Expand  func(ctx context.Context) (StorageExpandResult, error)
+	Cleanup func(ctx context.Context) (StorageCleanupResult, error)
+}

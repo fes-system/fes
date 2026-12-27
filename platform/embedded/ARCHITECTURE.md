@@ -228,6 +228,34 @@ sequenceDiagram
   BE-->>UI: Ready (MENU restored)
 ```
 
+Standard DE25 mailbox cores upload firmware while held. The transfer gets
+one control interval per 16 KiB of ROM, rounded up. Each acknowledgement
+still has its own single-interval and poll limits. The enclosing launch
+deadline covers all phases. The fetch observation records ROM bytes, limit
+and elapsed time separately so the remaining controls share their original
+interval even with a multi-bank ROM.
+
+### In-play keyboard and display ownership
+
+On DE25 with paired MENU and multi-input, F12 or a one-second hold of
+Select alone opens the in-play controls for C64 and Spectrum sessions with a
+session display and HID keyboard. Tenfoot draws the layout on the same
+1280×720 plane that shows the surround during play. A short Select still goes
+to the guest. Home and the configured Stop chord retain their gameplay roles.
+
+While Tenfoot has focus, the input poller neutralizes the guest and routes
+physical keyboard and gamepad events to the UI. The local
+[`TapGuestKey`](fesos/nativefabric/program_guest_key.go) callback can then
+send one deliberate HID tap. It verifies the active package, generation,
+keyboard interface and focus under the same locks that serialize physical
+input, display changes and core replacement. A chord asserts modifiers first.
+After a 50 ms press, or sooner on cancellation, it sends all keys up.
+An uncertain transfer goes through the input fault path.
+
+A running HDMI+PR persona reports a Tenfoot session ID that includes the boot
+owner and persona generation. A switch invalidates the previous display,
+keyboard and Stop bindings even if the package ID stays the same.
+
 ---
 
 ## 4. Dual-Board Split: QEMU `virt` vs DE25-Nano

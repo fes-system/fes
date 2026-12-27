@@ -523,6 +523,67 @@ func TestLauncherStreamDisconnectAndTimeoutRelease(t *testing.T) {
 	}
 }
 
+// A paired launcher's pad may carry its sticks, triggers and stick clicks: the
+// stream hands them on, and the host decides by the running core.
+func TestLauncherStreamPassesPadWithSticks(t *testing.T) {
+	input := &launcherInput{}
+	server := httptest.NewServer(launcherHandler(t, input))
+	defer server.Close()
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	response, err := server.Client().Do(launcherRequest("POST", server.URL+"/api/v1/launcher/input?session_id=123", reader))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var ready struct {
+		Ready bool `json:"ready"`
+	}
+	if err = json.NewDecoder(response.Body).Decode(&ready); err != nil || !ready.Ready {
+		t.Fatalf("ready=%v err=%v", ready, err)
+	}
+	input.mu.Lock()
+	source := input.source
+	input.mu.Unlock()
+	if source == nil {
+		t.Fatal("not claimed")
+	}
+	for _, want := range []remoteinput.Event{
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisRightX, Value: -32768},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisRightY, Value: 20000, Player: 1},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonL2},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionRelease, Code: remoteinput.ButtonR2},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonL3},
+		{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonR3},
+	} {
+		if err = json.NewEncoder(writer).Encode(map[string]any{"event": want}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-source.events:
+			if got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		case <-source.closed:
+			t.Fatalf("stream closed on %+v", want)
+		case <-time.After(time.Second):
+			t.Fatalf("%+v not delivered", want)
+		}
+	}
+	// A trigger is a button, not an axis: the stream still ends on a bad event.
+	bad := remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.ButtonL2, Value: 1}
+	if err = json.NewEncoder(writer).Encode(map[string]any{"event": bad}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-source.closed:
+	case got := <-source.events:
+		t.Fatalf("bad event delivered: %+v", got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream stayed open on a bad event")
+	}
+}
+
 func TestLauncherInputClaimsPairedTargetsOwnBridge(t *testing.T) {
 	inputA, inputB := &launcherInput{}, &launcherInput{}
 	service := newKitService("kit-a")

@@ -31,6 +31,12 @@ Each changed path gets a class and a component:
   (`host:fogcast-api`, `host:fogcast`) or a core package (`core:<name>`,
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
   `bin/fogcast-kit`, the kit's FogCast host.
+- [FES Open C64](../sources/misteross/firmware/c64/README.md) runs on
+  both `core:c64` and `core:de25-c64`. Test the exact 36 KiB firmware through
+  each package's normal launch path with no saved ROM choice. A smoke with
+  private firmware cannot verify this artifact. The shared firmware staging
+  recipe also selects the kit software check since it produces bundled
+  objects. Compare the staged bundle when a catalog-only entry changes.
 - DE25 packages use `core:de25-menu`, `core:de25-zx81` and
   `core:de25-ALL` in `scripts/hil_plan.py`. Those classes describe the diff.
   They do not choose how many packages a pull request seals. Powerboat's PR

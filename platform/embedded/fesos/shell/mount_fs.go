@@ -74,6 +74,22 @@ func (m *mountFS) IsProtectedRoot(fsPath string) bool {
 	return false
 }
 
+func (m *mountFS) IsCaseInsensitivePath(fsPath string) bool {
+	if _, subPath, sub, ok := m.match(fsPath); ok {
+		if sub == nil {
+			return false
+		}
+		if ci, ok := sub.(interface{ IsCaseInsensitivePath(string) bool }); ok {
+			return ci.IsCaseInsensitivePath(subPath)
+		}
+		return false
+	}
+	if ci, ok := m.root.(interface{ IsCaseInsensitivePath(string) bool }); ok {
+		return ci.IsCaseInsensitivePath(fsPath)
+	}
+	return false
+}
+
 type synthDirInfo struct {
 	name string
 }
