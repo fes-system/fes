@@ -2265,8 +2265,9 @@ change selects that core's own entries and package requirements without copying
 ROMs, media or expansion selections from another model or replacing live play.
 It resolves an explicitly selected entry directly if it falls outside the
 filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; the same overlay also
-links to published installation/setup. **Media for next start** reads package
+sealed ROM requirements without needing publication; on a PC
+launcher the same overlay also links to published installation/setup, and on an
+FES cores come from **Get More**. **Media for next start** reads package
 capabilities and saves the selected role with package/media compare-and-swap.
 Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
