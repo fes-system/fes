@@ -94,6 +94,12 @@ the drive write-protected still returns `?WRITE PROTECT ERROR`. A package
 without a cassette transport cannot play or record a tape. Updating
 firmware alone does not change those capabilities.
 
+On standalone FES packages with `fes.media.c64-disk-write`, create a blank
+35-track disk in **Your disks**, insert it and use device 8. Wait for
+`READY.` before stopping. A normal stop keeps your library disk changes.
+The [disk and cassette guide](../../../FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+explains how to make an independent copy and how to discard changes.
+
 On a writable 1541, start with a blank disk or a copy. To make a fresh
 35-track image, run this from the FES root. It refuses to overwrite a file.
 
@@ -129,6 +135,11 @@ overwrite the directory or allocation map. Format, append and wildcard
 scratch are unsupported.
 
 ## Program tapes
+
+On FES, `fes.media.c64-tape` provides TAP playback. Insert a C64 TAP,
+type `LOAD`, wait for `READY.` and type `RUN`. Inserting the tape presses
+PLAY. Eject and insert it again to rewind. Drive 8 stays mounted.
+Use a disk for saves on these packages.
 
 For a standard-speed recording use `SAVE"HELLO",1` and press RECORD and
 PLAY on a recordable tape. Rewind, enter `LOAD"HELLO",1` and press PLAY.
