@@ -19,6 +19,9 @@ const systemRoomID = "example.system"
 
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
+
+// catalogRoomID is Get More.
+const catalogRoomID = "example.catalog"
 const colecoArcadeRoomID = "example.coleco-arcade"
 
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.

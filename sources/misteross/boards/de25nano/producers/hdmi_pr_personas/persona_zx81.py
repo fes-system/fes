@@ -76,7 +76,7 @@ def stage_sources(project: Path, output: Path) -> str:
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_bus_pack.vh",
         ROOT / "sources/misteross/cores/fes-common/rtl/fes_machine_model.sv",
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
-        BOARD / "zx81-hps/generated/fes_de25_computer.vh",
+        BOARD / "shared-rtl/generated/fes_de25_computer.vh",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",

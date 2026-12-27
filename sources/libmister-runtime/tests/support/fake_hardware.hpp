@@ -39,6 +39,8 @@ public:
   menu_status.geometry={1280,720,5120,3686400,4194304};return {{},true,"fes.menu"};
  }
  mister::MenuDisplayStatus menu_display() const override {return menu_status;}
+ std::string paused_button;
+ std::string PausedButton() const override { return paused_button; }
  // The live re-read of the idle display. A scripted loss retires the menu
  // exactly as the native hardware's bounded failure path does.
  mister::Error CheckIdleDisplayHealth() override {

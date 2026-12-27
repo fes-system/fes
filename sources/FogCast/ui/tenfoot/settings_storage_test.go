@@ -317,3 +317,86 @@ func TestSettingsKitHooksDriveWiredNameAndStoragePage(t *testing.T) {
 		t.Fatalf("storage-page row = %q, want http://192.168.10.3:8080  ·  PIN 123456", got)
 	}
 }
+
+func TestSettingsStorageTurnsTheGamesPagePINOff(t *testing.T) {
+	var required atomic.Bool
+	required.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 2, "disk_total_bytes": 1 << 20})
+		case "/api/v1/content-page":
+			if r.Method == http.MethodPut {
+				var body struct {
+					PINRequired bool `json:"pin_required"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				required.Store(body.PINRequired)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": "123456", "pin_required": required.Load()})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-native")
+	app.SetKitWiredStatus(func() string { return "Connected  ·  192.168.10.3" })
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "storage-space", now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-page-pin") == "On" })
+	focusSettingsRow(t, app, "storage-page-pin", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(Snapshot) bool { return strings.HasPrefix(storageRow(app, "storage-page-pin"), "Off") })
+	if required.Load() {
+		t.Fatal("the host was not told to turn the PIN off")
+	}
+	if got := storageRow(app, "storage-page"); got != "http://192.168.10.3:8080  ·  no PIN" {
+		t.Fatalf("storage-page row = %q", got)
+	}
+	app.mu.Lock()
+	st := app.setupStatusLocked()
+	app.mu.Unlock()
+	if st.GamesPage != "http://192.168.10.3:8080" || st.GamesPagePIN != "" {
+		t.Fatalf("setup status games page = %q pin %q", st.GamesPage, st.GamesPagePIN)
+	}
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-page-pin") == "On" })
+	app.mu.Lock()
+	st = app.setupStatusLocked()
+	app.mu.Unlock()
+	if st.GamesPagePIN != "123456" {
+		t.Fatalf("setup status PIN = %q", st.GamesPagePIN)
+	}
+}
+
+// A host whose page can't turn its PIN off offers no switch.
+func TestSettingsStorageHidesThePINSwitchOnOlderHosts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 2, "disk_total_bytes": 1 << 20})
+		case "/api/v1/content-page":
+			_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": "123456"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-native")
+	app.SetKitWiredStatus(func() string { return "Connected  ·  192.168.10.3" })
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "storage-space", now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-page") != "" })
+	if got := storageRow(app, "storage-page-pin"); got != "" {
+		t.Fatalf("PIN switch shown on a host without one: %q", got)
+	}
+}

@@ -22,8 +22,6 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from experiment import require_experiment
 QEMU_IMAGE_ADDRESS = 0x58080000
 QEMU_RAM_START, QEMU_RAM_END = 0x40000000, 0x50000000
 QEMU_UART_BASE = 0x09000000
@@ -394,12 +392,10 @@ def main():
         files.append(HERE.parent/'nano/initial_tape.py')
         if native_context is not None:files.extend(hps.inputs())
         if native_spectrum_program is not None or native_shared_shell:files.append(Path(hps.spectrum48.__file__))
-    files.append(HERE.parent / "experiment.py")
     frozen = {str(path.relative_to(ROOT)): sha(path.read_bytes()) for path in files}
     payload_bytes = payload.read_bytes()
     packed = payload_codec.encode(payload_bytes)
     decode_base, decode_capacity = payload_codec.workspace(ram_start, ram_end)
-    require_experiment()
     output.mkdir(parents=True)
     (output / "payload.elf").write_bytes(payload_bytes)
     (output / "payload.gz").write_bytes(packed)

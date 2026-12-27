@@ -49,7 +49,7 @@ aligned HPS DDR window at or above `0x82000000`:
 ```
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py fpga \
+python3 platform/embedded/fesos/run.py fpga \
   --board de25-nano --profile out/actual-firmware-handoff.json \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --output out/nano-sdm-probe

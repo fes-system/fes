@@ -38,9 +38,7 @@ GROUPS = {
     'media': names('''appliance appliance_expand_dry_run appliance_media de25_appliance_workflow de25_source_workflow block_probe
         image_passes image_toolchain kit_sdk launcher_provision media media_host media_image
         media_inputs platform'''),
-    'acceptance': names('''atari_st_demo_input atari_st_demo_media atari_st_disk_diagnostic
-        atari_st_io_diagnostic atari_st_memory_diagnostic atari_st_ram_write_trace
-        atari_st_raster_trace atari_st_rendered_capture frame_trace_summary gpu_lease
+    'acceptance': names('''frame_trace_summary gpu_lease
         input_diagnostic kit_software_acceptance package_acceptance
         package_acceptance_isolated pcxt_capture_fanout pcxt_diagnostic_acceptance
         pcxt_digger_readiness pcxt_dos_application_acceptance

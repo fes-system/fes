@@ -4,10 +4,6 @@ This guide explains how the Linux-free DE25-Nano stack is constructed today:
 its boot chain, privilege boundaries, Go package delegation, core launch/return
 lifecycle, and QEMU vs DE25-Nano board split.
 
-> **Opt-in status:** Building native Go, entry, BL31, U-Boot or flash images
-> requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Host Go tests and CI suites need
-> no opt-in and touch no hardware.
-
 ---
 
 ## 1. Boot Chain and Privilege Levels
@@ -239,9 +235,16 @@ interval even with a multi-bank ROM.
 
 On DE25 with paired MENU and multi-input, F12 or a one-second hold of
 Select alone opens the in-play controls for C64 and Spectrum sessions with a
-session display and HID keyboard. Tenfoot draws the layout on the same
+session display and HID keyboard, and for ZX81 with CPU HDMI running. Tenfoot draws the layout on the same
 1280×720 plane that shows the surround during play. A short Select still goes
 to the guest. Home and the configured Stop chord retain their gameplay roles.
+
+For cores with `fes.machine.model`, Tenfoot gets the running model through
+`ProgramService.RunningMachineModel`. The service remembers the model the
+core accepted under reset after title and media overrides. A fresh launch
+without a restore starts at model zero. The lookup checks the running core,
+package and generation against the cached session view. It reads no settings
+and sends no mailbox commands during gameplay.
 
 While Tenfoot has focus, the input poller neutralizes the guest and routes
 physical keyboard and gamepad events to the UI. The local
@@ -251,6 +254,29 @@ keyboard interface and focus under the same locks that serialize physical
 input, display changes and core replacement. A chord asserts modifiers first.
 After a 50 ms press, or sooner on cancellation, it sends all keys up.
 An uncertain transfer goes through the input fault path.
+
+For Programming mode, open the keyboard (X if the media picker appears)
+and press **F** on USB or **Y** on a pad. Use the same controls for **Full
+screen**. Tenfoot remembers each machine separately. During play, the HID
+poller mirrors successful guest keyboard writes before any controller
+mappings. The keyboard shows held chords, a short pulse for taps and the
+last key with its shifted legend. The mirror clears on focus and generation
+changes. Device disconnects follow the hub's merged keyboard report, so
+unplugging one device preserves the keys still held on the others.
+
+The CPU-HDMI worker scales the complete guest raster above the keyboard
+to 640×480 on Spectrum, 720×540 on ZX81 or 768×544 on C64. This doubles
+the C64 PAL raster in both directions. The NTSC raster uses the same
+viewport and vertical filter. Raw capture stays at the source resolution.
+Each changed overlay and its picture rectangle are published together.
+The worker snapshots the pixels once per revision so a subsequent
+keypress cannot change a frame halfway through scanout. Fixed scanout
+and other machines keep their ordinary display controls.
+
+The standard DE25 ZX81 board echoes its CPU-HDMI mode (1 for full width,
+3 for packed 960, 0 for release). FesOS selects that encoding from the
+bound ZX81 package and requires the exact echo. Spectrum uses 3, 7 and 0
+with a zero acknowledgement. Neither path retries a failed command.
 
 A running HDMI+PR persona reports a Tenfoot session ID that includes the boot
 owner and persona generation. A switch invalidates the previous display,

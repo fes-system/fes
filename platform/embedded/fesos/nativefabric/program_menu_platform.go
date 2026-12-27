@@ -15,13 +15,14 @@ import (
 // ProgramMenuPlatform presents the actual software device's completed frame.
 // The existing input/state platform stays responsible for input and diagnostics.
 type ProgramMenuPlatform struct {
-	service     *ProgramService
-	inner       tenfoot.Platform
-	framebuffer func() *stdimage.RGBA
-	dmaPollAt   time.Time
-	dmaNotified uint64
-	dmaArmed    uint64
-	c64Picker   *programC64Picker
+	service       *ProgramService
+	inner         tenfoot.Platform
+	framebuffer   func() *stdimage.RGBA
+	frameRevision func() uint64
+	dmaPollAt     time.Time
+	dmaNotified   uint64
+	dmaArmed      uint64
+	c64Picker     *programC64Picker
 }
 
 func NewProgramMenuPlatform(service *ProgramService, inner tenfoot.Platform, framebuffer func() *stdimage.RGBA) (*ProgramMenuPlatform, error) {
@@ -66,6 +67,10 @@ func (p *ProgramMenuPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, 
 	return input, nil
 }
 
+// SetFrameRevision connects the render thread's change counter. Zero means
+// the producer has no cache, so every submission must be converted.
+func (p *ProgramMenuPlatform) SetFrameRevision(revision func() uint64) { p.frameRevision = revision }
+
 func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snapshot) error {
 	p.dmaArmed = 0
 	if snapshot.Session.State == "active" {
@@ -82,7 +87,11 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 	view := p.service.Status()
 	prDesc, _, _, _, prActive := p.service.prShellCoreStatus()
 	if view.State == ProgramRunning || (view.State == ProgramReady && prActive && prshell.DescriptorHasRawCapture(prDesc)) {
-		if err := p.service.PresentSessionDisplay(ctx, p.framebuffer()); err != nil {
+		var revision uint64
+		if p.frameRevision != nil {
+			revision = p.frameRevision()
+		}
+		if err := p.service.PresentSessionDisplay(ctx, p.framebuffer(), revision, snapshot.Programming); err != nil {
 			return p.service.Retire(err)
 		}
 	}

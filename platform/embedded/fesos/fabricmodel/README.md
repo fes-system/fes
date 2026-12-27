@@ -48,7 +48,7 @@ and 6 injected `nativefabric` endpoint checks in both host `-race` tests and
 the QEMU `fabric` CI suite:
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py fabric \
+python3 platform/embedded/fesos/run.py fabric \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-fabric-model

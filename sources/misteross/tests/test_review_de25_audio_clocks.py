@@ -31,14 +31,27 @@ class AudioObservationTests(unittest.TestCase):
                       for corner in sorted(review.CORNERS) for clock in ('bit_clock', 'word_clock')
                       for path in ('network', 'output') for bound in ('min', 'max')]
 
-    def observe(self):
+    def observe(self, **options):
         for name, rows in (('clocks.tsv', self.clocks), ('paths.tsv', self.paths)):
             stream = io.StringIO()
             writer = csv.DictWriter(stream, fieldnames=rows[0].keys(), delimiter='\t')
             writer.writeheader()
             writer.writerows(rows)
             (self.directory / name).write_text(stream.getvalue())
-        return review.observations(self.directory)
+        return review.observations(self.directory, **options)
+
+    def test_ds_stock_divider_has_its_own_fitted_clock(self):
+        with self.assertRaises(review.BuildError):
+            self.observe(nds=True)
+        self.clocks[0]['clock'] = review.NDS_MASTER
+        for row in (self.clocks[1], self.clocks[3]):
+            row['master'] = review.NDS_MASTER
+        self.assertEqual(self.observe(nds=True)['fitted_path_count'], 32)
+        with self.assertRaises(review.BuildError):
+            self.observe()
+        self.clocks[0]['period_ns'] = '80'
+        with self.assertRaises(review.BuildError):
+            self.observe(nds=True)
 
     def test_complete_reports_keep_unmeasured_skew_out_of_the_budget(self):
         result = self.observe()

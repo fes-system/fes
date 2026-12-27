@@ -107,6 +107,7 @@ type Snapshot struct {
 	Session             SessionSnapshot
 	GPUParked           bool
 	Surround            SurroundSnapshot
+	Programming         ProgrammingKeyboard
 	GuestKeyboard       GuestKeyboard
 	Attract             AttractSnapshot
 	SafeAreaPct         float64

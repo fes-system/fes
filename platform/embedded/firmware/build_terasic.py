@@ -23,8 +23,6 @@ import nano_firmware_ram
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from experiment import require_experiment
 
 
 def digest(data):
@@ -201,12 +199,11 @@ def main():
             raise ValueError("missing selected compiler component " + name)
         tools[name] = {"path": str(path), "sha256": digest(path.read_bytes())}
     archive = git(repo, "archive", "--format=tar", revision)
-    require_experiment()
     output.mkdir(parents=True)
     source = output / "source"
     source.mkdir()
     extract_archive(archive, source)
-    producer_inputs = (HERE.parent / "experiment.py", Path(__file__).resolve(), HERE / "prepare_tfa.py", HERE / "generated/fes_embedded_control.hpp",
+    producer_inputs = (Path(__file__).resolve(), HERE / "prepare_tfa.py", HERE / "generated/fes_embedded_control.hpp",
                        prepare_tfa.DIAG_HEADER, prepare_tfa.DIAG_HELPERS)
     if args.nano_owned_bridges:
         import prepare_nano_owned

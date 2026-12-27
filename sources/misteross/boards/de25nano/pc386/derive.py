@@ -1125,7 +1125,12 @@ VGA_SCANOUT_EDITS = (
      b"    wire can_burst = !pixel_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n",
      b"    wire trailer_want;\n"
      b"    wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;\n"
-     b"    wire can_burst = !pixel_write && !trailer_want && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n", 1),
+     b"    wire can_burst = !pixel_write && !trailer_want && (line_known ? (line_left != 0 && ready_beats >= {1'b0, burst}) : ready_beats >= 10'd16);\n", 1),
+    # A BGRX8888 frame fills 128 beats in about 19 us of stalled writes. The
+    # same two M20Ks hold 512, which rides out about 98 us.
+    (b"    wire [7:0] beat_count;\n", b"    wire [9:0] beat_count;\n", 1),
+    (b"    pc386_fifo #(.WIDTH(64), .DEPTH(128)) beats (\n", b"    pc386_fifo #(.WIDTH(64), .DEPTH(512)) beats (\n", 1),
+    (b"    wire [8:0] ready_beats = {1'b0, beat_count};\n", b"    wire [9:0] ready_beats = beat_count;\n", 1),
     (b"        localparam [2:0] CLEAR_SLOTS = 0, IDLE = 1, INVALIDATE = 2, STAMP = 3, SIGNATURE = 4, COMMIT = 5;\n"
      b"        reg [2:0] state;\n"
      b"        reg [1:0] slot;\n"

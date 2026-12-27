@@ -17,8 +17,9 @@
 -- (or Tab on a keyboard) opens the on-screen keys, and a keyboard types
 -- straight in (room.text_input). The shelf follows the text as it changes.
 --
--- LB/RB switch tabs; the tab used last opens next time. Up from the top
--- row reaches the header routes: Settings, and Get More with a catalog.
+-- LB/RB step through the top bar: GAMES, SYSTEMS, Get More with a catalog,
+-- and Settings. The tab used last opens next time. Up from the top row
+-- reaches the bar's right end too.
 -- A kit in developer mode adds Hold kit (room.dev_mode).
 -- While setup is unfinished (room.setup.unfinished) a Finish setup banner
 -- takes the Continue slot. Home is the root: Back here stays here. GUIDE
@@ -30,6 +31,7 @@ local F = require "families"
 local play_on = require "play_on"
 
 local TABS = { "GAMES", "SYSTEMS" }
+local PLACES = { "games", "systems" }
 local CLASSES = {
   { id = "computer", label = "Computers", theme = "computers" },
   { id = "console", label = "Consoles", theme = "consoles" },
@@ -637,9 +639,23 @@ local function move_systems(dx, dy)
   return true
 end
 
-local function switch_tab(delta)
-  tab = ((tab - 1 + delta) % #TABS) + 1
+local function show_tab(n)
+  in_menu = false
+  if n == tab then return end
+  tab = n
   remember()
+end
+
+-- The launcher names the tab to show when LB/RB come back to Home.
+function on_place(place)
+  show_tab(place == "systems" and 2 or 1)
+  publish()
+end
+
+local function step_bar(delta)
+  local place = retro.step_place(PLACES[tab], delta)
+  if place == "games" or place == "systems" then return on_place(place) end
+  rooms.place(place)
 end
 
 -- X on GAMES jumps to the next letter that has games ("#", then A to Z,
@@ -780,8 +796,7 @@ function on_input(cmd)
     return jump_letter()
   end
   if cmd == "filter_prev" or cmd == "filter_next" then
-    switch_tab(cmd == "filter_next" and 1 or -1)
-    publish()
+    step_bar(cmd == "filter_next" and 1 or -1)
     return true
   end
   local dx, dy = 0, 0
@@ -832,7 +847,7 @@ local function focus_hit(id, activate)
   if kind ~= "filter" then rail_action_i = nil end
   if kind == "tab" and TABS[n] then
     if not activate then return false end
-    if n ~= tab then switch_tab(n - tab) end
+    show_tab(n)
     if tab == 1 then area = "rail" else in_rail = true end
   elseif kind == "menu" and MENU[n] then
     in_menu, menu_i = true, n
@@ -894,38 +909,8 @@ local function focus(...)
 end
 
 local function header(grid)
-  local t = th()
-  retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
-  retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
-  retro.text(grid, "FES", 8, 6, { title = true, color = t.highlight, on = "header_bar" })
-  local x = 52
-  for i, name in ipairs(TABS) do
-    local w = retro.measure(grid, name, 8, t.title_face) + 12
-    if i == tab then
-      retro.select_bar(grid, x - 6, 3, w, 14)
-      retro.text(grid, name, x, 6, { title = true, color = t.on_accent, on = "highlight" })
-    else
-      retro.text(grid, name, x, 6, { title = true, color = t.bevel_light, on = "header_bar", dim = true })
-    end
-    hit(grid, "tab:" .. i, x - 6, 3, w, 14)
-    x = x + w + 12
-  end
-  -- Routes, right-aligned.
-  local rx = grid.w - 8
-  for i = #MENU, 1, -1 do
-    local label = MENU[i].label
-    local w = retro.measure(grid, label, 8, t.body_face)
-    local x0 = rx - w
-    if in_menu and i == menu_i then
-      retro.select_bar(grid, x0 - 4, 3, w + 8, 14)
-      retro.text(grid, label, x0, 3, { color = t.on_accent, on = "highlight" })
-      focus(grid, x0 - 4, 3, w + 8, 14)
-    else
-      retro.text(grid, label, x0, 3, { color = t.bevel_light, on = "header_bar", dim = true })
-    end
-    hit(grid, "menu:" .. i, x0 - 4, 3, w + 8, 14)
-    rx = x0 - 16
-  end
+  local spans = retro.top_bar(grid, PLACES[tab], MENU, { tab = "tab", route = "menu", focus = in_menu and menu_i or nil })
+  if in_menu then focus(grid, spans[menu_i].x, 3, spans[menu_i].w, 14) end
 end
 
 local function kit_name()
@@ -1131,10 +1116,10 @@ local function draw_games(grid)
     return
   end
   if area == "rail" and not in_menu and rail_action_i then
-    footer(grid, "A Open Workbench   LB/RB Tab   B Back", painted.name)
+    footer(grid, "A Open Workbench   LB/RB Menu   B Back", painted.name)
     return
   end
-  footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, painted.name)
+  footer(grid, "A Play  Y Info  X A-Z  LB/RB Menu  B Back" .. total, painted.name)
 end
 
 -- A game count line in w: all of it, or else the number alone. Text cut short
@@ -1238,7 +1223,7 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
-  footer(grid, "A Open   Y Info   LB/RB Tab   B Back", painted.name)
+  footer(grid, "A Open   Y Info   LB/RB Menu   B Back", painted.name)
 end
 
 local function unchanged(name)

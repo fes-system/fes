@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"image"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -144,6 +145,7 @@ func (a *App) Snapshot() Snapshot {
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),
 		HostLateAdopt:       (a.kitHost && (a.hostAwaitStatus || a.session.State == "active" || a.session.State == "launching" || a.session.State == "stopping")),
 	}
+	a.programmingSnapshotLocked(&snap, time.Now())
 	return snap
 }
 

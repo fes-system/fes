@@ -37,8 +37,7 @@ def required(name, root=ROOT):
     module = importlib.import_module('scripts.' + name)
     inputs = producer_inputs(name)
     for attr in ('RECIPE', 'ABI_DEFINITION', 'CONTRACT', 'TOOLCHAIN_LOCK',
-                 'MENU_TOOLCHAIN_LOCK', 'SOCKET_TOOLCHAIN_LOCK', 'SMS_TOOLCHAIN_LOCK',
-                 'SG1000_TOOLCHAIN_LOCK', 'COLECO_TOOLCHAIN_LOCK'):
+                 'MENU_TOOLCHAIN_LOCK', 'SOCKET_TOOLCHAIN_LOCK', 'COLECO_TOOLCHAIN_LOCK'):
         value = getattr(module, attr, None)
         if isinstance(value, str) and (root / value).is_file():
             inputs.add(value)

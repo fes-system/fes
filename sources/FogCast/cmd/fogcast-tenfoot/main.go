@@ -47,6 +47,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if opts.GFX == "menu-display" || opts.GFX == "linuxfb" {
 		kitmemory.SetLimit(kitmemory.Launcher)
+		useFastCPUs(stderr)
 	}
 	var cpuProfile *os.File
 	if opts.CPUProfile != "" {

@@ -807,27 +807,21 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.riscv": ("riscv", "pong", "application"),
     "fes.coleco": ("coleco", *_AUDIO),
-    "fes.sms": ("sms", "coleco", *_AUDIO),
-    "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
     "fes.apple2": ("apple2", *_AUDIO),
-    "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     "fes.zx81": ("zx81", "zx81-openrom", "z80", *_AUDIO),
-    "fes.c64": ("c64", *_AUDIO),
+    "fes.c64": ("c64", "6502", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
-    # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    ("de25-nano", "fes.zx81"): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO),
 }
 
 

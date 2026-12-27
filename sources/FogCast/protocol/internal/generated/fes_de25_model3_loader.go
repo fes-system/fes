@@ -30,6 +30,8 @@ const (
 	FesDe25Model3LoaderEepDataOffset           uint32 = 0x44
 	FesDe25Model3LoaderInputAdcLoOffset        uint32 = 0x9c
 	FesDe25Model3LoaderInputAdcHiOffset        uint32 = 0xa0
+	FesDe25Model3LoaderCfgOffset               uint32 = 0xa8
+	FesDe25Model3LoaderCfgStep15               uint32 = 0x1
 	FesDe25Model3LoaderCmdRun                  uint32 = 0x52554e21
 	FesDe25Model3LoaderCmdStop                 uint32 = 0x53544f50
 	FesDe25Model3LoaderCmdClr                  uint32 = 0x434c5221
@@ -48,4 +50,7 @@ const (
 	FesDe25Model3LoaderInputModeVf3            uint32 = 0x0
 	FesDe25Model3LoaderInputModeBass           uint32 = 0x1
 	FesDe25Model3LoaderInputModeBassUpright    uint32 = 0x2
+	FesDe25Model3LoaderInputModeSoccer         uint32 = 0x3
+	FesDe25Model3LoaderStepping10              uint32 = 0x0
+	FesDe25Model3LoaderStepping15              uint32 = 0x1
 )

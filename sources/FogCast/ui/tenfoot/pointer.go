@@ -3,6 +3,8 @@ package tenfoot
 import (
 	"image"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // PointerKind is the sofa widget under a pointer coordinate.
@@ -14,6 +16,7 @@ const (
 	PointerCarousel
 	PointerOSK
 	PointerSettings
+	PointerTopBar
 	PointerAttract
 	PointerBackdrop
 	PointerRoom
@@ -55,6 +58,8 @@ func (k PointerKind) String() string {
 		return "osk"
 	case PointerSettings:
 		return "settings"
+	case PointerTopBar:
+		return "top-bar"
 	case PointerAttract:
 		return "attract"
 	case PointerBackdrop:
@@ -158,6 +163,11 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			for _, tile := range lay.Tiles {
 				if tile.Rect.contains(x, y) && tile.Index >= 0 && tile.Index < len(snap.Settings.Rows) {
 					return PointerHit{Kind: PointerSettings, Index: tile.Index}
+				}
+			}
+			for _, item := range lay.TopBar {
+				if item.Rect.contains(x, y) {
+					return PointerHit{Kind: PointerTopBar, KeyID: item.Place}
 				}
 			}
 			if lay.Frame.contains(x, y) {
@@ -400,6 +410,7 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 				a.settingsConfirm = ""
 			}
 			a.settingsIndex = hit.Index
+			a.settingsScopeFocus = false
 		}
 	case PointerStorage:
 		if !a.driveSettings.Busy {
@@ -457,6 +468,10 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		}
 	case PointerSettings:
 		a.handleSettingsLocked(CmdSelect)
+	case PointerTopBar:
+		if hit.KeyID != rooms.PlaceSettings {
+			a.goToPlaceLocked(hit.KeyID)
+		}
 	case PointerStorage:
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
