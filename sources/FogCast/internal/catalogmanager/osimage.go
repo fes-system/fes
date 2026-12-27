@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/appliance/software"
@@ -61,8 +62,9 @@ type OSImageOffer struct {
 	Running        string
 	RunningVersion string
 	// Automatic is true when the kit may download, stage and (once idle)
-	// apply Entry without being asked: it boots its card's factory image or
-	// an older image of the same channel, and has not fallen back from Entry.
+	// apply Entry without being asked: it boots its card's factory image and
+	// Entry is newer than it, or it boots an older image of the same channel,
+	// and has not fallen back from Entry.
 	Automatic bool
 	Reason    string
 }
@@ -82,7 +84,9 @@ type osImageCandidate struct {
 // newest first. tried holds the images this kit activated from the catalog;
 // one that is neither booted nor pending is an image the kit fell back from.
 // selected is the kit software release the supervisor runs, or nil.
-func PlanOSImage(state appliance.ImageState, platform string, candidates []osImageCandidate, tried map[string]bool, selected *software.Release) OSImageOffer {
+// committed is when the source of the booted image's factory software was
+// committed, the image's own age, or zero when the kit does not know it.
+func PlanOSImage(state appliance.ImageState, platform string, candidates []osImageCandidate, tried map[string]bool, selected *software.Release, committed time.Time) OSImageOffer {
 	status := state.Status
 	offer := OSImageOffer{State: OSImageNone, Platform: platform, Running: status.ImageSHA256}
 	factory := false
@@ -114,6 +118,10 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 	case image == status.ImageSHA256:
 		offer.State = OSImageCurrent
 		return offer
+	case factory && !committed.IsZero() && publishedBefore(newest.entry.PublishedAt, committed):
+		offer.State = OSImageCurrent
+		offer.Reason = "the image on the card is newer than this channel's"
+		return offer
 	case tried[image] && status.Pending != image && !stored[image]:
 		offer.State = OSImageFailed
 		offer.Reason = "your FES tried this image and went back to the one it had; download it from Settings to retry"
@@ -137,6 +145,10 @@ func PlanOSImage(state appliance.ImageState, platform string, candidates []osIma
 		offer.State = OSImageStaged
 	}
 	if factory {
+		if committed.IsZero() {
+			offer.Reason = "the age of the image on the card is unknown"
+			return offer
+		}
 		offer.Automatic = true
 		return offer
 	}
@@ -185,6 +197,7 @@ func (m *Manager) OSImageOffer(ctx context.Context) (OSImageOffer, error) {
 	platform := corecatalog.OSImagePlatform(board, corecatalog.OSLinux)
 	candidates := m.osImageCandidates(ctx, platform, board)
 	var selected *software.Release
+	var committed time.Time
 	if m.software != nil {
 		if status, err := m.software.KitSoftwareStatus(ctx); err == nil {
 			if releases, err := m.software.KitSoftwareReleases(ctx); err == nil {
@@ -196,11 +209,14 @@ func (m *Manager) OSImageOffer(ctx context.Context) (OSImageOffer, error) {
 					if releases[i].ID == running {
 						selected = &releases[i]
 					}
+					if releases[i].ID == status.FactoryBundle {
+						committed, _ = factoryCommitted(releases[i].Manifest)
+					}
 				}
 			}
 		}
 	}
-	return PlanOSImage(state, platform, candidates, m.readOSImageTried(), selected), nil
+	return PlanOSImage(state, platform, candidates, m.readOSImageTried(), selected, committed), nil
 }
 
 // osImageCandidates loads the descriptors of the official entries for

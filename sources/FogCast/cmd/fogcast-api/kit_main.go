@@ -17,6 +17,10 @@ const kitBinaryName = "fogcast-kit"
 // the LAN.
 const kitContentListen = ":8080"
 
+// kitContentPageSettings saves whether that page asks for its PIN, beside
+// the kit's other choices on the card's FAT.
+const kitContentPageSettings = "/media/fat/fogcast/content-page.json"
+
 // kitMain is fogcast-kit's entry point: `host [flags]` runs this API in kit
 // mode, -kit -headless -content-listen :8080 plus flags.
 func kitMain(ctx context.Context, args []string, stdout, stderr io.Writer, open openService) int {

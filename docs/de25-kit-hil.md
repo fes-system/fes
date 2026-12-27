@@ -323,6 +323,11 @@ each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compar
 every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM
 words too early fails there, although a game on it can look and sound right.
 
+The NES steps end with a cartridge that they make themselves too (`nes_data_rom`).
+It leaves most of its ROM unread for half a minute, then compares it. A core that
+does not refresh its SDRAM fails there. The other NES cartridges read all they
+hold at once, and pass on such a core.
+
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,

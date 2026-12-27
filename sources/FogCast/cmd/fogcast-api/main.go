@@ -697,7 +697,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 			fmt.Fprintln(stderr, "fogcast-api: the content page runs only on a kit host")
 			return 2
 		}
-		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot)
+		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot, kitContentPageSettings)
 		if err != nil {
 			fmt.Fprintln(stderr, "fogcast-api: content page setup failed")
 			return 1
@@ -717,8 +717,10 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 			serveCount++
 			fmt.Fprintf(stdout, "FogCast content page listening on http://%s\n", contentListener.Addr())
 		}
-		// The PIN is read only by the kit's own screen, over loopback.
+		// The PIN is read, and turned on or off, only by the kit's own
+		// screen, over loopback.
 		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+		mux.Handle("PUT /api/v1/content-page", page.LoopbackHandler())
 		// Tenfoot's catalog manager installs starter games here, after it
 		// has checked them against the signed index.
 		mux.Handle("PUT /api/v1/library/starter-games/{id}", page.StarterGameHandler())
