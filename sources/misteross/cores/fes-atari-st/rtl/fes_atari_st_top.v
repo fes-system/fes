@@ -19,7 +19,7 @@ module top #(
     inout wire [15:0] SDRAM_DQ
 );
     wire clk_sys, pixel_clk, audio_clk, system_locked, pixel_locked;
-    c64_system_pll system_clock (
+    st_system_pll system_clock (
         .refclk(FPGA_CLK1_50), .rst(1'b0), .outclk_0(clk_sys),
         .audio_clk(audio_clk), .locked(system_locked)
     );

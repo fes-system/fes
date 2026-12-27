@@ -586,12 +586,6 @@ MENU_SESSION_INPUTS = frozenset({
     'rtl/fes_menu_reader.v', 'rtl/fes_menu_control.v', 'rtl/fes_menu_video.v',
     'sim/ddr_model.v',
 })
-# ST reuses existing board clock and rate-0 SDRAM implementations (its PSG is
-# the shared AY engine in fes-common rtl/ay).
-ATARI_ST_SHARED_INPUTS = frozenset({
-    'cores/fes-c64/rtl/c64_system_pll.v',
-    'cores/fes-ramtest/rtl/sdram_addon_port.v',
-})
 SHARED_RTL = {
     'coleco_native_video.v': ('coleco',),
     'fes_native_cdc.v': ('coleco',),
@@ -724,10 +718,10 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2:] == ('machine', 'transport.py'):
-            # The PC/XT, pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
-            return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
+            # The Atari ST, the PC/XT, pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
+            return ('atari-st', 'pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
         if parts[2:] == ('machine', 'sdram.py'):
-            return ('pcxt',), 'DE25 board SDRAM controller derivation'
+            return ('atari-st', 'pcxt'), 'DE25 board SDRAM controller derivation'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
@@ -747,8 +741,6 @@ def fpga_cores(path):
                 return ('cdi',), 'DE25 CD-i machine shell'
             if name in ('fes_de25_hps_window_capture.v', 'fes_de25_raw_capture_dyn.v'):
                 return ('zx81', 'atari-st', 'c64', 'pcxt', 'cdi'), 'DE25 HPS DDR video capture consumers'
-            if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
-                return ('atari-st',), 'DE25 Atari ST machine shell'
             if name in ('fes_c64_core.v', 'fes_c64_firmware_rom.v'):
                 return ('c64',), 'DE25 C64 machine shell'
             if name in ('fes_pcxt_core.v', 'fes_pcxt_firmware.v'):
@@ -783,9 +775,6 @@ def fpga_cores(path):
         return ('ramtest', 'atari-st', 'pcxt'), 'shared SDRAM controller consumers'
     if parts[:2] == ('cores', 'fes-common') and parts[2:3] in (('rtl',), ('sim',)) and parts[3:4] == ('ay',):
         return ('zx81', 'atari-st'), 'shared AY/YM sound engine consumers'
-    if relative.as_posix() in ATARI_ST_SHARED_INPUTS:
-        original = CORE_DIRECTORIES.get(parts[1], CORES)
-        return tuple(dict.fromkeys((*original, 'atari-st'))), 'shared ST motherboard input'
     if relative.as_posix() == 'cores/fes-ramtest/constraints.qsf':
         return ('ramtest', 'pcxt'), 'shared DE10-Nano SDRAM/HDMI diagnostic pins'
     if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':

@@ -145,10 +145,25 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	if media == nil || !media.stream || descriptor.ABI.ID != "fes.mister-shell" {
 		return media, nil
 	}
+	prefix, err := misterBootPrefix(descriptor, files, media.extension)
+	if err != nil {
+		return nil, err
+	}
+	if len(prefix) == 0 {
+		return media, nil
+	}
+	if media.size > protocol.MaxMediaStreamBytes || int64(len(prefix)) > protocol.MaxMisterBootOverheadBytes {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			Message: fmt.Sprintf("%s media (%d bytes) or boot ROM prefix (%d bytes) exceeds stream limits", descriptor.Core.ID, media.size, len(prefix))}
+	}
+	return prependMisterBoot(media, prefix), nil
+}
+
+func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string, extension string) ([]byte, error) {
 	var header bytes.Buffer
 	var roms [][]byte
 	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if slot.Delivery != "mister-ioctl" || !slotMatchesExtension(slot, media.extension) {
+		if slot.Delivery != "mister-ioctl" || !slotMatchesExtension(slot, extension) {
 			continue
 		}
 		path := files[slot.ID]
@@ -169,7 +184,7 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 		}
 	}
 	if len(roms) == 0 {
-		return media, nil
+		return nil, nil
 	}
 	const maxMisterBootROMs = 4
 	if len(roms) > maxMisterBootROMs {
@@ -181,12 +196,12 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	for _, data := range roms {
 		prefix = append(prefix, data...)
 	}
-	if media.size > protocol.MaxMediaStreamBytes || int64(len(prefix)) > protocol.MaxMisterBootOverheadBytes {
-		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: fmt.Sprintf("%s media (%d bytes) or boot ROM prefix (%d bytes) exceeds stream limits", descriptor.Core.ID, media.size, len(prefix))}
-	}
+	return prefix, nil
+}
+
+func prependMisterBoot(media *coreEntryMedia, prefix []byte) *coreEntryMedia {
 	return &coreEntryMedia{ReadCloser: prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), media.ReadCloser), Closer: media.ReadCloser},
-		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}, nil
+		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}
 }
 
 type resolvedBootFile struct {

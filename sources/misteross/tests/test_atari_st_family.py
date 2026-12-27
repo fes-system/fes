@@ -37,6 +37,8 @@ class AtariStFamilyTest(unittest.TestCase):
         self.assertEqual(sorted(self.rows()), ["de10-nano", "de25-nano"])
         self.assertEqual(core_family.simulations(registry, FES)["atari-st"],
                          {"full": ("sim-fes-atari-st",), "smoke": ("sim-fes-atari-st-smoke",)})
+        self.assertIn("boards/de25nano/atari-st/hdmi_pr_persona/persona_atari_st.py",
+                      core_family.hdmi_pr_personas(registry, FES))
 
     def test_review_tables_come_from_the_family_file(self):
         from boards.de25nano.scanout import async_inputs, machine_findings
