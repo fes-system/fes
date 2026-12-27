@@ -168,8 +168,8 @@ hosts go through the Verilator queue. For a pushed commit, dispatch with
 local tree, or a job that must stay on this host. Do not run raw unleased
 `verilator` or `V*` simulation binaries on Powerboat: those jobs share the
 host with Quartus, the kits and Deano's harness. `fes-hetzner` is preferred
-when it has Verilator and capacity; Verilator 5.032 is being installed there
-so that host can take Verilator jobs. Full rules:
+when it has Verilator and capacity; Verilator 5.032 is installed at
+`/usr/local/bin/verilator` there. Full rules:
 [Verilator hosts](../design/verilator-hosts.md).
 
 The four first-party modules develop only in this repository. Their former

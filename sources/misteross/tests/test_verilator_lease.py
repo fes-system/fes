@@ -130,6 +130,24 @@ class LeaseTests(unittest.TestCase):
             with vt.verilator_lease() as slot:
                 self.assertEqual(slot, "unleased")
 
+    def test_chip_hostname_aliases_share_the_listed_pool_and_budget(self):
+        with mock.patch.object(vt, "LEASE_POOLS", vt._BUILTIN_LEASE_POOLS), \
+                mock.patch.dict(os.environ, {vt.LEASE_ENV: ""}, clear=False):
+            for name in ("chip-30x0-ai-dev", "fes-build-3090", "chip-30x0-ai-dev.local",
+                         "fes-build-3090.lan"):
+                self.assertEqual(vt.canonical_host(name), "chip-30x0-ai-dev", name)
+                self.assertTrue(vt.lease_required(name), name)
+                self.assertEqual(vt.host_budget(name), (23, 8), name)
+                self.assertEqual(len(vt.lease_pool(name)), 2, name)
+            with mock.patch.object(vt.socket, "gethostname", return_value="chip-30x0-ai-dev"):
+                self.assertEqual(vt.canonical_host(), "chip-30x0-ai-dev")
+                self.assertTrue(vt.lease_required())
+                self.assertEqual(vt.host_budget(), (23, 8))
+            with mock.patch.object(vt.socket, "gethostname", return_value="fes-build-3090"):
+                self.assertEqual(vt.canonical_host(), "chip-30x0-ai-dev")
+                self.assertTrue(vt.lease_required())
+                self.assertEqual(vt.host_budget(), (23, 8))
+
 
 class JobsTests(unittest.TestCase):
     def setUp(self):
@@ -394,6 +412,86 @@ class JobsTests(unittest.TestCase):
         self.assertIn("verilator_jobs.py run --label", script)
         self.assertIn("make sim-fes-pong", script)
         self.assertNotIn("--stay", script)
+
+    def test_remote_script_writes_owner_before_the_worktree(self):
+        script, run_dir = jobs.remote_script(
+            commit="b" * 40, host="fes-hetzner", home="/home/u", label="pong",
+            command=["make", "sim-fes-pong"], stamp="20261227T000000Z",
+            origin="https://github.com/fes-system/fes.git")
+        owner_at = script.index("/OWNER")
+        worktree_at = script.index("worktree add")
+        self.assertLess(owner_at, worktree_at)
+        self.assertIn("owner: verilator_jobs.py / FES", script)
+        self.assertIn("purpose: remote Verilator job pong for " + "b" * 40 + " on fes-hetzner", script)
+        self.assertIn("created:", script)
+        self.assertIn("expires:", script)
+        record = jobs.owner_record(host="fes-hetzner", commit="b" * 40, label="pong",
+                                   created="2026-12-27", expires="2026-12-29")
+        self.assertIn("owner: verilator_jobs.py / FES", record)
+        self.assertIn("expires: 2026-12-29", record)
+        written = Path(self.directory.name) / "run"
+        written.mkdir()
+        snippet = (
+            "set -euo pipefail\n"
+            f"cat > {shlex.quote(str(written / 'OWNER'))} <<'OWNER_EOF'\n"
+            f"{record}OWNER_EOF\n"
+        )
+        result = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (written / "OWNER").read_text()
+        self.assertIn("owner: verilator_jobs.py / FES", text)
+        self.assertIn("purpose:", text)
+        self.assertIn("expires: 2026-12-29", text)
+        self.assertTrue(run_dir.startswith("/data/projects/fes-verilator/runs/"))
+
+    def test_remote_job_sees_verilator_installed_off_path(self):
+        bindir = Path(self.directory.name) / "fes-verilator" / "bin"
+        bindir.mkdir(parents=True)
+        fake = bindir / "verilator"
+        fake.write_text("#!/bin/sh\necho fake-verilator\n")
+        fake.chmod(0o755)
+        share = bindir.parent / "share" / "verilator"
+        share.mkdir(parents=True)
+        # Drive the same PATH export the remote script uses, against this fake install.
+        setup = "\n".join([
+            "set -euo pipefail",
+            "verilator_bin=",
+            f"for candidate in {shlex.quote(str(fake))} /usr/local/bin/verilator /usr/bin/verilator; do",
+            '  if [ -x "$candidate" ]; then verilator_bin=$candidate; break; fi',
+            "done",
+            'if [ -z "$verilator_bin" ]; then verilator_bin=$(command -v verilator || true); fi',
+            'if [ -n "$verilator_bin" ]; then',
+            '  export PATH="$(dirname "$verilator_bin"):$PATH"',
+            '  export VERILATOR="$verilator_bin"',
+            '  verilator_root="$(dirname "$(dirname "$verilator_bin")")/share/verilator"',
+            '  if [ -d "$verilator_root" ]; then export VERILATOR_ROOT="$verilator_root"; fi',
+            "fi",
+            'printf "PATH=%s\\n" "$PATH"',
+            'printf "VERILATOR=%s\\n" "${VERILATOR-}"',
+            'printf "ROOT=%s\\n" "${VERILATOR_ROOT-}"',
+            "command -v verilator",
+        ])
+        result = subprocess.run(["bash", "-c", setup], capture_output=True, text=True,
+                                env={"PATH": "/usr/bin:/bin", "HOME": self.directory.name})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"PATH={bindir}:", result.stdout)
+        self.assertIn(f"VERILATOR={fake}", result.stdout)
+        self.assertIn(f"ROOT={share}", result.stdout)
+        self.assertIn(str(fake), result.stdout)
+        script, _ = jobs.remote_script(
+            commit="c" * 40, host="chip-30x0-ai-dev", home="/home/u", label="sim",
+            command=["make", "sim-fes-pong"], stamp="20261227T000000Z",
+            origin="https://github.com/fes-system/fes.git")
+        self.assertIn("/data/fes-verilator/bin/verilator", script)
+        self.assertIn("/usr/local/bin/verilator", script)
+        self.assertIn('export PATH="$(dirname "$verilator_bin"):$PATH"', script)
+        self.assertIn('export VERILATOR="$verilator_bin"', script)
+        with mock.patch.object(jobs, "find_verilator", return_value=str(fake)):
+            job_env = jobs.job_environment(2)
+        self.assertEqual(job_env["VERILATOR"], str(fake))
+        self.assertTrue(job_env["PATH"].startswith(str(bindir.resolve()) + os.pathsep)
+                        or job_env["PATH"].startswith(str(bindir) + os.pathsep))
+        self.assertEqual(job_env["VERILATOR_ROOT"], str(share.resolve()))
 
     def test_remote_yield_failover_excludes_the_yielding_host(self):
         calls = []

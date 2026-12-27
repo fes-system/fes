@@ -3,8 +3,9 @@
 `fes-hetzner` is a rented 128 GB Hetzner server, ordered by Deano on 24 December
 2026, for Quartus compiles and simulations. It is always on and has no hourly
 charge. These are the steps from an empty server to a build host. Sections 1
-to 4 were followed for it that day. Verilator 5.032 is being installed now so
-this host can take Verilator jobs; `verilator_jobs.py pick` and
+to 4 were followed for it that day. Verilator 5.032 is installed at
+`/usr/local/bin/verilator` on the default non-interactive SSH `PATH`, so this
+host can take Verilator jobs. `verilator_jobs.py pick` and
 `scripts/sim_jobs.py pick` skip a host until `verilator` is present, then
 prefer `fes-hetzner` when it has capacity.
 

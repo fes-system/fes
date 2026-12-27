@@ -45,7 +45,7 @@ wrapper inherits the ancestor slot and does not take a second one.
 | --- | --- | --- | --- | --- |
 | `powerboat` | 24 | 62 GiB | 4 | Kits, HIL and Deano's harness share this host |
 | `chip-30x0-ai-dev` | 16 | 23 GiB | 2 | Also called `fes-build-3090` |
-| `fes-hetzner` | 32 | 125 GiB | 8 | Preferred when it has Verilator and capacity. Verilator 5.032 is being installed so this host can take Verilator jobs; `pick` still skips it until `verilator` is on `PATH` or under `/data/fes-verilator` |
+| `fes-hetzner` | 32 | 125 GiB | 8 | Preferred when it has Verilator and capacity. Verilator 5.032 is installed at `/usr/local/bin/verilator` on the default non-interactive SSH `PATH`. `pick` still skips a host that has no `verilator`. |
 | `fes-gcp-burst` | 16 | 62 GiB | 4 | Paid overflow; never chosen unless `--burst` or that host is named |
 
 Slot files are `/tmp/fes-verilator-slot-N.lock`. A slot file is never unlinked
@@ -76,9 +76,12 @@ re-picks among the remaining ready local hosts. Exit 76 is
 `other-host-ready`, not a failed build.
 
 `remote` writes a short-lived dispatch claim (TTL 600 seconds) on the chosen
-host, checks the pushed commit out into a new run directory under
-`/data/projects/fes-verilator`, and runs COMMAND there under `run`. The claim
-counts as a used slot until `run` holds a real slot or the TTL expires.
+host, creates a new run directory under `/data/projects/fes-verilator`, writes
+an `OWNER` file with owner, purpose and expiry before checking the pushed
+commit out, puts a detected Verilator install on `PATH` (including
+`/data/fes-verilator/bin` and `/usr/local/bin`), and runs COMMAND there under
+`run`. The claim counts as a used slot until `run` holds a real slot or the
+TTL expires. `chip-30x0-ai-dev` and `fes-build-3090` are the same listed host.
 
 See also [Quartus hosts](quartus-hosts.md),
 [toolchains](../ops/toolchains-and-d12.md#toolchains) and

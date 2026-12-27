@@ -26,7 +26,13 @@ import threading
 import time
 from pathlib import Path
 
-HOST_ALIASES = {"fes-build-3090": "chip-30x0-ai-dev", "chip-30x0-ai-dev": "fes-build-3090"}
+# chip-30x0-ai-dev is also reached as fes-build-3090. Both names map to the
+# listed pool key so a machine whose hostname is either alias still takes the
+# lease and the memory reserve.
+HOST_ALIASES = {
+    "fes-build-3090": "chip-30x0-ai-dev",
+    "chip-30x0-ai-dev": "chip-30x0-ai-dev",
+}
 LEASE_ENV = "FES_VERILATOR_LEASE"
 JOBS_ENV = "FES_VERILATOR_JOBS"
 ALLOW_UNLISTED_ENV = "FES_VERILATOR_ALLOW_UNLISTED"

@@ -93,7 +93,7 @@ Verilator runs still use `python3 scripts/sim_jobs.py remote`, and can
 overflow to the same burst host with `--burst`
 ([Verilator hosts and the lease](design/verilator-hosts.md)).
 `fes-hetzner` is preferred when it has Verilator and capacity; Verilator
-5.032 is being installed there so that host can take Verilator jobs.
+5.032 is installed at `/usr/local/bin/verilator` there.
 
 ## Isolate component work
 

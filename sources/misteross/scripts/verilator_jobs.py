@@ -35,7 +35,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
@@ -84,6 +84,12 @@ DISPATCH_CLAIM_ENV = "FES_VERILATOR_DISPATCH_CLAIM"
 DISPATCH_CLAIM_TTL_SECONDS = 600
 DISPATCH_CLAIM_ID = re.compile(r"^[0-9a-f]{16}$")
 LOAD_READY_FACTOR = 2.0
+VERILATOR_CANDIDATES = (
+    "/data/fes-verilator/bin/verilator",
+    "/usr/local/bin/verilator",
+    "/usr/bin/verilator",
+)
+RUN_OWNER_KEEP_DAYS = 2
 
 PROBE = r"""
 import json, os, shutil, sys, time
@@ -226,13 +232,16 @@ def _this_machine_hosts() -> frozenset[str]:
     me = local_host()
     short = me.split(".", 1)[0]
     names = {me, short, me.lower(), short.lower()}
+    canonical = vt.canonical_host(short)
+    names.add(canonical)
+    for alias, target in HOST_ALIASES.items():
+        if vt.canonical_host(alias) == canonical or vt.canonical_host(target) == canonical:
+            names.add(alias)
+            names.add(target)
     lowered = {name.lower() for name in names}
-    for host in (*LOCAL_HOSTS, *HOST_ALIASES, *HOST_ALIASES.values()):
-        if host.lower() in lowered:
+    for host in LOCAL_HOSTS:
+        if host.lower() in lowered or vt.canonical_host(host) == canonical:
             names.add(host)
-            alias = HOST_ALIASES.get(host)
-            if alias:
-                names.add(alias)
     return frozenset(names)
 
 
@@ -684,12 +693,69 @@ def notify(summary: dict) -> None:
             print(f"verilator_jobs: notify hook failed: {error}", file=sys.stderr, flush=True)
 
 
+def find_verilator(path: str | None = None) -> str:
+    """The Verilator executable this host should run, including installs off PATH."""
+    search = os.environ.get("PATH", "") if path is None else path
+    for candidate in VERILATOR_CANDIDATES:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    for directory in search.split(os.pathsep):
+        candidate = os.path.join(directory or ".", "verilator")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return ""
+
+
+def apply_verilator_env(env: dict) -> dict:
+    """Put the detected Verilator install on PATH and name it in the job environment."""
+    found = find_verilator(env.get("PATH", ""))
+    if not found:
+        return env
+    bindir = str(Path(found).resolve().parent)
+    parts = [part for part in env.get("PATH", "").split(os.pathsep) if part]
+    if bindir not in parts:
+        env["PATH"] = bindir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
+    env["VERILATOR"] = found
+    root = Path(found).resolve().parent.parent / "share" / "verilator"
+    if root.is_dir():
+        env["VERILATOR_ROOT"] = str(root)
+    return env
+
+
+def verilator_env_setup() -> list[str]:
+    """Bash that exposes a detected Verilator install to a remote job."""
+    candidates = " ".join(shlex.quote(path) for path in VERILATOR_CANDIDATES)
+    return [
+        "verilator_bin=",
+        f"for candidate in {candidates}; do",
+        '  if [ -x "$candidate" ]; then verilator_bin=$candidate; break; fi',
+        "done",
+        'if [ -z "$verilator_bin" ]; then verilator_bin=$(command -v verilator || true); fi',
+        'if [ -n "$verilator_bin" ]; then',
+        '  export PATH="$(dirname "$verilator_bin"):$PATH"',
+        '  export VERILATOR="$verilator_bin"',
+        '  verilator_root="$(dirname "$(dirname "$verilator_bin")")/share/verilator"',
+        '  if [ -d "$verilator_root" ]; then export VERILATOR_ROOT="$verilator_root"; fi',
+        "fi",
+    ]
+
+
+def owner_record(*, host: str, commit: str, label: str, created: str, expires: str) -> str:
+    return (
+        "owner: verilator_jobs.py / FES\n"
+        f"purpose: remote Verilator job {label} for {commit} on {host}\n"
+        f"created: {created}\n"
+        f"expires: {expires}\n"
+        "keep: OWNER, job.json, job.log, result.json, peak-rss.json, heartbeat\n"
+    )
+
+
 def job_environment(jobs: int) -> dict:
     env = dict(os.environ)
     env[vt.JOBS_ENV] = str(jobs)
     env["MAKEFLAGS"] = f"-j{jobs}"
     env["VERILATOR_JOBS"] = str(jobs)
-    return env
+    return apply_verilator_env(env)
 
 
 def run(label: str, command: list[str], sample_seconds: float = 5.0,
@@ -948,6 +1014,10 @@ def remote_script(*, commit: str, host: str, home: str, label: str,
     inner = [part.replace("{run}", run_dir) for part in command]
     q = shlex.quote
     job = {"commit": commit, "host": host, "command": inner, "jobs": jobs}
+    created = datetime.now(timezone.utc).date()
+    owner = owner_record(host=host, commit=commit, label=tag,
+                         created=created.isoformat(),
+                         expires=(created + timedelta(days=RUN_OWNER_KEEP_DAYS)).isoformat())
     script = "\n".join([
         "set -euo pipefail",
         f"mkdir -p {q(PROJECTS)}/runs",
@@ -955,6 +1025,7 @@ def remote_script(*, commit: str, host: str, home: str, label: str,
         f'[ "$free" -ge {MIN_FREE_GIB} ] || {{ echo "verilator_jobs: refusing: {PROJECTS} has ${{free}}G free, '
         f'under {MIN_FREE_GIB}G" >&2; exit 75; }}',
         f"mkdir {q(run_dir)}",
+        f"cat > {q(run_dir)}/OWNER <<'OWNER_EOF'\n{owner}OWNER_EOF",
         f"echo \"$$ $(cut -d' ' -f22 /proc/$$/stat)\" > {q(run_dir)}/run.pid",
         f"trap 'rc=$?; [ -e {q(run_dir)}/result.json ] || printf '\\''{{\"status\": \"setup-failed\", "
         f"\"exit\": %d}}\\n'\\'' $rc > {q(run_dir)}/result.json' EXIT",
@@ -970,6 +1041,7 @@ def remote_script(*, commit: str, host: str, home: str, label: str,
         f"cd {q(tree)}/sources/misteross",
         f'test "$(git rev-parse HEAD)" = {q(commit)} && test -z "$(git status --porcelain)"',
         f"export FES_VERILATOR_RUN_DIR={q(run_dir)}",
+        *verilator_env_setup(),
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         *(
             [
