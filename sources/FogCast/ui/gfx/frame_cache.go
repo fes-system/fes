@@ -278,6 +278,10 @@ func (c *FrameCache) execute(command frameCommand) {
 	}
 }
 
+// Revision identifies the last completed raster on the render thread. A
+// presenter can reuse those pixels until the next changed frame.
+func (c *FrameCache) Revision() uint64 { return c.revision }
+
 func (c *FrameCache) Present() {
 	changed := c.direct || c.dirty || !c.valid || !c.clear
 	if !changed {

@@ -640,7 +640,9 @@ module fes_arm #(
                             if (rd == 15) cpsr[31:28] <= cp_read[31:28];
                             else write_port = {1'b1, rd_slot, cp_read};
                         end else case (rn)
-                            1: cp15_control <= rd_value;
+                            // ARM946E-S c1 has fixed ones in [6:3] and fixed
+                            // zeros in [31:20], [11:8] and [1] (DDI 0201D, Table 2-9).
+                            1: cp15_control <= (rd_value & 32'h000f_f085) | 32'h78;
                             2,3,5: attributes[attrib] <= rd_value;
                             6: regions[rm[2:0]] <= rd_value;
                             7: if (rm == 0 && cp_op == 4) state <= SLEEP;

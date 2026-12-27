@@ -107,7 +107,7 @@ type CpuHdmiCompositeBandArgs struct {
 //	0x00 Src                0x68 DoPillarboxes
 //	0x08 SrcStrideWords     0x70 OverlayPixels
 //	0x10 SrcW               0x78 OverlayStrideWords
-//	0x18 SrcH               0x80 OverlayRowMask
+//	0x18 FastSrcW           0x80 OverlayRowMask
 //	0x20 Mode               0x88 OverlayFlags
 //	0x28 CRT                0x90 XIdx0
 //	0x30 Format             0x98 XIdx1
@@ -121,7 +121,7 @@ type CpuHdmiScaleBandArgs struct {
 	Src                uint64
 	SrcStrideWords     uint64
 	SrcW               uint64
-	SrcH               uint64
+	FastSrcW           uint64 // SrcW for fixed 960-wide NEON scalers, zero to sample XIdx0/XIdx1/XW
 	Mode               uint64
 	CRT                uint64
 	Format             uint64

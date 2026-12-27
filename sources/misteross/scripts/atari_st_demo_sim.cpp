@@ -2,8 +2,8 @@
 // Diagnostic execution of an unchanged raw disk and stock ROM. Storage callbacks
 // are bounded models. PPM is a static framebuffer reconstruction, not HDMI/raster.
 #include "Vst_boot_sim_top.h"
-#include "../sources/misteross/cores/fes-atari-st/sim/st_audio_capture.hpp"
-#include "../sources/misteross/cores/fes-atari-st/sim/st_keyboard_stimulus.hpp"
+#include "../cores/fes-atari-st/sim/st_audio_capture.hpp"
+#include "../cores/fes-atari-st/sim/st_keyboard_stimulus.hpp"
 #include "verilated.h"
 #include <array>
 #include <cstdint>

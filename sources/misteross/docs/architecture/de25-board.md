@@ -843,8 +843,8 @@ they do not generate the client's mailbox commands. The existing board bench
 shares those clock and observation helpers. This remains software/RTL evidence
 with behavioral memory and no physical HPS/MMIO or programming backend.
 
-The endpoint/machine benches in `zx81-hps/sim.py` and the combined RAM-persona
-proof in `link-proof/zx81-computer/proof.py` expose internal RTL state read-only
+The endpoint/machine benches in `zx81-hps/sim.py` and the client proof in
+`reference-computer/proof.py` expose internal RTL state read-only
 through a generated Verilator configuration. Their C++ benches drive top-level
 pins. This preserves internal observations without turning every internal signal
 into an external writer; clock events, assertions and proof time limits are
