@@ -1,15 +1,14 @@
 # Embedded FES base
 
 **The intended primary DE25 OS, not released yet**
-([ADR 0004](../../docs/adr/0004-de25-fesos-primary-linux-backup.md)). Set
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1` when building native Go, the CPU entry,
-BL31, SPL/U-Boot or flash images. The flag stays until FesOS passes the ADR's
-exit gate. Building this does not change the ordinary Linux DE10/DE25 image,
-release or board defaults.
-Host/model tests require no opt-in and open no physical devices.
+([ADR 0004](../../docs/adr/0004-de25-fesos-primary-linux-backup.md)). Native
+Go, CPU entry, BL31, SPL/U-Boot, and image builds run directly with no
+experimental opt-in. Building this does not change the ordinary Linux DE10/DE25
+image, release or board defaults.
+Host/model tests open no physical devices.
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make embedded EMBEDDED_ARGS="--help"
+make embedded EMBEDDED_ARGS="--help"
 ```
 
 This directory develops the Linux-free DE25-Nano stack: a single-core

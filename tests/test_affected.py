@@ -1304,7 +1304,6 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for path, expected_lanes in (
             ('platform/embedded/fesos/gic/gic.go', {'parent', 'fesos'}),
             ('platform/embedded/fesos/toolchain.lock.toml', {'parent', 'fesos'}),
-            ('platform/embedded/experiment.py', {'parent', 'fesos'}),
             ('platform/embedded/nano/probe-profile.json', {'parent', 'fesos'}),
             ('platform/embedded/nano/hps_context.py', {'parent', 'fesos'}),
             ('platform/embedded/runtime/admission_oracle.cpp', {'parent', 'fesos'}),
