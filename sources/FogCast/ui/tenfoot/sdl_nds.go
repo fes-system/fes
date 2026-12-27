@@ -80,7 +80,8 @@ func (s *sdlNDSPad) sendLocked(a *App, keys sdlNDSKeys) {
 
 func (s *sdlNDSPad) releaseKeysLocked(a *App) {
 	if s.held != (sdlNDSKeys{}) && s.view != nil {
-		if a.ndsPenReadyLocked(s.view, time.Now()) {
+		now := time.Now()
+		if a.ndsPenReadyLocked(s.view, now) || a.ndsKeepLidLocked(s.view, now) {
 			s.sendLocked(a, sdlNDSKeys{})
 		} else {
 			// The old stream's close releases its keys. Never open a replacement
@@ -142,7 +143,13 @@ func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool
 	if neutral {
 		s.stopArmed = true
 	}
-	if !a.ndsPenReadyLocked(a.nds, time.Now()) {
+	if !a.ndsPenReadyLocked(a.nds, now) {
+		// Keep the admitted lid contributor until its actual release.
+		// Changes to other buttons cannot reach the sleeping guest.
+		if s.view == a.nds && a.ndsKeepLidLocked(s.view, now) {
+			s.sendLocked(a, sample.keys)
+			return true
+		}
 		s.releaseKeysLocked(a)
 		return true
 	}

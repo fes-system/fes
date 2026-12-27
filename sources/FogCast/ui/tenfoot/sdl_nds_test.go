@@ -207,3 +207,60 @@ func TestSDLNDSGamepad(t *testing.T) {
 		t.Fatal("ordinary Start did not return after neutral")
 	}
 }
+
+func TestSDLNDSSleepPad(t *testing.T) {
+	for _, scenario := range []string{"release", "disconnect with keyboard", "lease changed", "lost focus", "unconfirmed"} {
+		t.Run(scenario, func(t *testing.T) {
+			a := ndsInputFixture(t, nil)
+			ctx := ndsInputQueue(a)
+			pad := new(sdlPad)
+			state := &sdlNDSPad{}
+			poll := func(codes ...remoteinput.Code) {
+				t.Helper()
+				if !state.route(a, sdlNDSSample{pad: pad, keys: sdlNDSKeysFor(codes)}, map[Command]bool{}, len(codes) > 0, time.Now()) {
+					t.Fatal("input escaped paired DS")
+				}
+			}
+			poll()
+			poll(remoteinput.ButtonL3)
+			p := a.nds.pen
+			if len(p.pending) != 1 || p.pending[0].button.Code != remoteinput.ButtonL3 {
+				t.Fatal("missing lid press")
+			}
+			if scenario == "disconnect with keyboard" {
+				a.handlePlayHIDScancode(1, "l", 15, true, time.Now())
+			}
+			p.pending = nil
+			p.lidOnly = scenario != "unconfirmed"
+			a.nds.shown = time.Now().Add(-2 * ndsFrameAge)
+			if scenario == "lease changed" {
+				a.kitLease.Generation = "new"
+			}
+			if scenario == "lost focus" {
+				a.ndsUnfocused = true
+			}
+			poll(remoteinput.ButtonL3, remoteinput.ButtonR3)
+			if scenario == "unconfirmed" || scenario == "lease changed" || scenario == "lost focus" {
+				if ctx.Err() == nil {
+					t.Fatal("input hold survived")
+				}
+				return
+			}
+			if ctx.Err() != nil || len(p.pending) != 0 {
+				t.Fatal("stale frame changed controls")
+			}
+			if scenario == "disconnect with keyboard" {
+				state.resetLocked(a)
+				if ctx.Err() != nil || len(p.pending) != 0 || p.buttons[remoteinput.ButtonL3] != ndsKeyboard {
+					t.Fatal("disconnect released keyboard lid hold")
+				}
+				a.handlePlayHIDScancode(1, "l", 15, false, time.Now())
+			} else {
+				poll()
+			}
+			if ctx.Err() != nil || len(p.pending) != 1 || p.pending[0].button != remoteinput.EventForCode(remoteinput.ButtonL3, remoteinput.ActionRelease) {
+				t.Fatal("missing final lid release", p.pending)
+			}
+		})
+	}
+}

@@ -20,6 +20,7 @@ type ndsReport struct {
 }
 
 type ndsStroke struct {
+	lidOnly bool // The only confirmed hold is the lid. Cleared on any new input.
 	mouse   int
 	down    bool
 	buttons map[remoteinput.Code]uint8
@@ -33,9 +34,19 @@ func (v *ndsPreview) cancelPen() {
 	}
 }
 
-func (a *App) ndsPenReadyLocked(v *ndsPreview, now time.Time) bool {
-	return v != nil && !a.ndsUnfocused && a.nds == v && !v.shown.IsZero() && now.Sub(v.shown) < ndsFrameAge && v.screen == a.screen &&
+func (a *App) ndsInputBoundLocked(v *ndsPreview, now time.Time) bool {
+	return v != nil && !a.ndsUnfocused && a.nds == v && !v.shown.IsZero() && v.screen == a.screen &&
 		a.ndsReadyLocked(now) && v.matches(a)
+}
+
+func (a *App) ndsPenReadyLocked(v *ndsPreview, now time.Time) bool {
+	return a.ndsInputBoundLocked(v, now) && now.Sub(v.shown) < ndsFrameAge
+}
+
+// A sleeping DS stops sending new frames. Keep one confirmed lid hold
+// on its original stream. Nothing except its release may be queued.
+func (a *App) ndsKeepLidLocked(v *ndsPreview, now time.Time) bool {
+	return v != nil && v.pen != nil && v.pen.lidOnly && a.ndsInputBoundLocked(v, now)
 }
 
 // The host atomically claims the input session. The last session poll can
@@ -51,6 +62,9 @@ func (a *App) ndsInputLocked(v *ndsPreview) *ndsStroke {
 }
 
 func (p *ndsStroke) push(e ndsReport) {
+	if e.button.Code != remoteinput.ButtonL3 || e.button.Action != remoteinput.ActionRelease {
+		p.lidOnly = false
+	}
 	n := len(p.pending)
 	if e.motion && n != 0 && p.pending[n-1].motion {
 		p.pending[n-1] = e
@@ -97,8 +111,12 @@ func (a *App) ndsKey(name string, down bool) (remoteinput.Event, bool) {
 // contributors must never mask or prolong a fresh press on another key.
 func (a *App) ndsKeyboardReadyLocked(e remoteinput.Event) bool {
 	v := a.nds
-	ready := a.ndsPenReadyLocked(v, time.Now())
+	now := time.Now()
+	ready := a.ndsPenReadyLocked(v, now)
 	if !ready && v != nil {
+		if a.ndsKeepLidLocked(v, now) {
+			return e.Code == remoteinput.ButtonL3 && e.Action == remoteinput.ActionRelease
+		}
 		v.cancelPen()
 	}
 	if !ready || v.pen == nil || v.pen.buttons[e.Code]&ndsKeyboard == 0 {
@@ -119,13 +137,18 @@ func (a *App) ndsButtonsLocked(events []remoteinput.Event) {
 
 func (a *App) ndsControlButtonsLocked(events []remoteinput.Event, source uint8) {
 	v := a.nds
-	if !a.ndsPenReadyLocked(v, time.Now()) {
+	now := time.Now()
+	ready := a.ndsPenReadyLocked(v, now)
+	if !ready && !a.ndsKeepLidLocked(v, now) {
 		if v != nil {
 			v.cancelPen()
 		}
 		return
 	}
 	for _, e := range events {
+		if !ready && (e.Code != remoteinput.ButtonL3 || e.Action != remoteinput.ActionRelease) {
+			continue
+		}
 		if e.Player != 0 || e.Device != remoteinput.DeviceGamepad || e.Kind != remoteinput.KindButton || e.Value != 0 {
 			continue
 		}
@@ -155,8 +178,11 @@ func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
 		return false
 	}
 	point, inside := ndsPosition(v.screen, x, y)
-	if !a.ndsPenReadyLocked(v, time.Now()) {
-		v.cancelPen()
+	now := time.Now()
+	if !a.ndsPenReadyLocked(v, now) {
+		if !a.ndsKeepLidLocked(v, now) {
+			v.cancelPen()
+		}
 		return false
 	}
 	if p := v.pen; p != nil && p.down {
@@ -239,7 +265,8 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 		var contact, sent time.Time
 		for {
 			a.mu.Lock()
-			if !a.ndsPenReadyLocked(v, time.Now()) || ctx.Err() != nil {
+			now := time.Now()
+			if ctx.Err() != nil || (!a.ndsPenReadyLocked(v, now) && !a.ndsKeepLidLocked(v, now)) {
 				a.mu.Unlock()
 				return context.Canceled
 			}
@@ -282,6 +309,13 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 			}
 			if err != nil {
 				return err
+			}
+			if pending {
+				a.mu.Lock()
+				// Holds reflect all queued changes. Only trust them after the
+				// last report was confirmed on this exact transport.
+				pen.lidOnly = len(pen.pending) == 0 && !pen.down && len(pen.buttons) == 1 && pen.buttons[remoteinput.ButtonL3] != 0
+				a.mu.Unlock()
 			}
 			timeout.Reset(time.Second)
 			sent = time.Now()

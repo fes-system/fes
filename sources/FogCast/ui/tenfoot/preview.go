@@ -213,6 +213,9 @@ func (a *App) previewSnapshotLocked() PreviewSnapshot {
 	if a.nds != nil {
 		captured = a.nds.captured
 		label = "Click or drag on the lower screen"
+		if a.nds.pen != nil && a.nds.pen.lidOnly {
+			label = "Lid closed. Release to open."
+		}
 		if a.nds.failed {
 			label = "Input unavailable"
 		}

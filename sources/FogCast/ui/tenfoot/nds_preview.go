@@ -89,7 +89,7 @@ func (a *App) runNDSPreview(ctx context.Context, gen int, v *ndsPreview) {
 			a.previewFails = 0
 			a.previewNext = time.Time{}
 			v.captured = started
-		} else if now.Sub(v.captured) >= ndsFrameAge {
+		} else if now.Sub(v.captured) >= ndsFrameAge && !a.ndsKeepLidLocked(v, now) {
 			v.cancelPen()
 			a.previewImage = nil
 		}

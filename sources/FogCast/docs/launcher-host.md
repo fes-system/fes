@@ -323,7 +323,10 @@ does not record audio.
 
 The keyboard, pad and pen share one paired input stream, so you can hold
 a direction while drawing. The launcher waits for a new frame before
-accepting input if capture stalls for a second. Losing window focus,
+accepting input if capture stalls for a second. A sleeping DS stops
+publishing frames. If the lid is the only confirmed control held, the
+launcher keeps it closed until release. It blocks other input until a
+new frame arrives. Stop remains available. Losing window focus,
 switching sessions or losing the lease ends control. A missing
 acknowledgment closes the stream without replaying input. The separate
 monitor remains read-only.

@@ -4,6 +4,8 @@ package tenfoot
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/ndsframe"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -144,6 +147,92 @@ func TestNDSRepeatedCaptureDoesNotRefreshInput(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		if !presented() {
 			t.Fatal("new capture with identical pixels did not rearm input")
+		}
+	})
+}
+
+// A sleeping machine stops publishing FV56 frames until the lid opens.
+// A stale picture can sustain a confirmed close but cannot start input.
+func TestNDSSleepLid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sequence atomic.Uint32
+		a := ndsInputFixture(t, &sequence)
+		defer a.cancel()
+		a.session.CoreKeyboardHID = true
+		a.nds.session = a.session
+		frames := a.client.PreviewHTTPClient()
+		var reports []remoteinput.Event
+		closed := false
+		requests := 0
+		a.client = NewClient("http://bench", &http.Client{Transport: launcherAuthTransport{targetID: "paired", token: "test", base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == ndsframe.Path {
+				return frames.Do(r)
+			}
+			requests++
+			resp, start := io.Pipe()
+			go func() {
+				defer start.Close()
+				defer r.Body.Close()
+				fmt.Fprintln(start, `{"ready":true,"receipts":true,"session_id":"ab"}`)
+				decoder := json.NewDecoder(r.Body)
+				for {
+					var item struct {
+						Sequence int
+						Event    remoteinput.Event
+					}
+					if decoder.Decode(&item) != nil {
+						closed = true
+						return
+					}
+					if item.Sequence == 0 {
+						continue
+					}
+					reports = append(reports, item.Event)
+					fmt.Fprintf(start, "{\"sequence\":%d,\"status\":\"accepted\"}\n", item.Sequence)
+				}
+			}()
+			return &http.Response{StatusCode: 200, Body: resp}, nil
+		})}})
+		go a.runNDSPreview(a.ctx, a.previewGen, a.nds)
+		show := func() {
+			synctest.Wait()
+			now := time.Now()
+			a.healthObservedAt, a.sessionObservedAt, a.sessionRuntimeInputReportedAt = now, now, now
+			snap := Snapshot{GPUParked: true, Screen: a.screen, Preview: a.previewSnapshotLocked()}
+			a.ndsPresented(snap, gpuTexture{src: snap.Preview.Image})
+		}
+		show()
+		a.handlePlayHIDScancode(1, "l", 15, true, time.Now())
+		for i := 0; i < 8; i++ {
+			time.Sleep(300 * time.Millisecond)
+			show()
+		}
+		down, _ := hidkeys.Event(15, true)
+		up, _ := hidkeys.Event(15, false)
+		if closed || len(reports) != 1 || reports[0] != down || a.ndsPenReadyLocked(a.nds, time.Now()) {
+			t.Fatalf("sleep released the lid or armed stale input: closed=%v %+v", closed, reports)
+		}
+		a.handlePlayHIDScancode(1, "m", 16, true, time.Now())
+		a.handlePlayHIDScancode(1, "l", 15, true, time.Now())
+		r := ndsLCDs(a.screen)
+		a.ndsPointer(1, r.Min.X, r.Max.Y-1, true, true)
+		a.ndsButtonsLocked([]remoteinput.Event{remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)})
+		time.Sleep(320 * time.Millisecond)
+		show()
+		if closed || len(reports) != 1 {
+			t.Fatal("stale input escaped", closed, reports)
+		}
+		a.handlePlayHIDScancode(1, "l", 15, false, time.Now())
+		time.Sleep(320 * time.Millisecond)
+		show()
+		if !closed || requests != 1 || len(reports) != 2 || reports[1] != up {
+			t.Fatalf("lost lid release or reopened input: closed=%v streams=%d %+v", closed, requests, reports)
+		}
+		sequence.Add(1)
+		time.Sleep(200 * time.Millisecond)
+		show()
+		if !a.ndsPenReadyLocked(a.nds, time.Now()) {
+			t.Fatal("wake did not restore input")
 		}
 	})
 }
