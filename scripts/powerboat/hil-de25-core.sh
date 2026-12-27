@@ -273,7 +273,7 @@ done
 # Several ports show and play nothing without a game, which cannot be shipped.
 # Their games come from this host's own files, and go when the run ends.
 HIL_GAMES=$TMPDIR_PATH/games
-if [[ " ${CORE_IDS[*]}" = *" mister."* ]] &&
+if [[ " ${CORE_IDS[*]}" = *" mister."* || " ${CORE_IDS[*]}" = *" fes."* ]] &&
    ! python3 "$SMOKE_TOOLS/powerboat/de25_hil_games.py" --out "$HIL_GAMES" "${CORE_IDS[@]}" >"$D/logs/games.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "could not stage the test games: $(tail -n 1 "$D/logs/games.log")"; exit 3
 fi
@@ -310,6 +310,20 @@ for old_home, new_home, err in (
 # bundled default for the named XT ROM, while leaving its ordinary ROM plan
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
+old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
+new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
+            cli("scan-model3", "scan")
+            listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
+            matches = [g for g in (listed.get("games") or []) if g.get("system") == "model3"]
+            matches.sort(key=lambda g: g.get("relative_path") != "vf3.zip")
+            if not matches:
+                raise RuntimeError("staged Model 3 smoke game Virtua Fighter 3 not found after scan")
+            game = matches[0]["id"]
+            entry = {"core_id": "fes.model3", "game_id": game}
+        else:
+            entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
+if old_entry in s:
+    s = s.replace(old_entry, new_entry, 1)
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy

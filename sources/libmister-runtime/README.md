@@ -217,8 +217,10 @@ declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
 the MRA names, and the presenter uses it in place of the core's rotation until
 the next game or session. The picture's shape stays the core's.
 
-The experimental JTFRAME CPS ports use that file path for every download
-and require a nonempty ROM at index 0.
+The experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports use that file path
+for every download and require a nonempty ROM at index 0.
+For `mister.jtcps15`, the runtime sends the MRA's EEPROM defaults at
+index 2 and restores any saved settings before releasing reset.
 For `mister.jtcps2` a library-bound FESMRA1 stream can reach 64 MiB.
 The runtime checks the staged file's size, download table and full library
 digest before transfer. Unbound media and other arcade streams keep their

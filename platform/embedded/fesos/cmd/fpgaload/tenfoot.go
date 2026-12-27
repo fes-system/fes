@@ -674,6 +674,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	app.SetAllCores(allCores)
 	if paired {
 		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
+		app.SetRunningMachineModel(programService.RunningMachineModel)
 	}
 	targetID := ""
 	if startup.Agent != nil {

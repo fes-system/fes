@@ -14,9 +14,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT / "platform/embedded"))
-import experiment
-
 FDT_MAGIC = 0xD00DFEED
 FDT_BEGIN_NODE = 1
 FDT_END_NODE = 2
@@ -505,7 +502,6 @@ def assemble(
     boot_splash=None,
     no_boot_splash=False,
 ):
-    experiment.require_experiment()
     if boot_splash is not None and no_boot_splash:
         raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
     linux_image = Path(linux_image).resolve()

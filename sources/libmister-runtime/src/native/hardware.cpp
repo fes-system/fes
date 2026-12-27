@@ -114,11 +114,11 @@ Error WithPhase(Error error, const char* phase)
 	return error;
 }
 
-// Both JTFRAME CPS ports need a program download before reset is released.
+// JTFRAME CPS ports need a program download before reset is released.
 // Check the small blob path too, so a mod or DIP file alone never boots.
 Error CheckCpsMedia(const std::string& core, const std::vector<std::uint8_t>& bytes)
 {
-	if (core != kMisterCps1CoreId && core != kMisterCps2CoreId) return {};
+	if (core != kMisterCps1CoreId && core != kMisterCps15CoreId && core != kMisterCps2CoreId) return {};
 	MisterArcadeLoad load;
 	const Error error = MisterArcadePlan(bytes, &load);
 	if (!error.ok()) return error;
@@ -2044,8 +2044,17 @@ Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
-	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId)
-		return LoadMegaCd(path, size, cartridge);
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId) {
+		if (cartridge.extension != "32x") return LoadMegaCd(path, size, cartridge);
+		if (cartridge.game_id.empty() || !Mister32XCartridge(active_package_->info().descriptor))
+			return {ErrorCode::invalid_request, "32X requires a bound cartridge and its firmware slot", "request"};
+		const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+		std::vector<std::uint8_t> bytes;
+		const Error error = ReadBoundMisterMedia(path, size, kSega32XStreamBytes, clock_, deadline, &bytes);
+		if (!error.ok()) return error;
+		auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+		return driver->Load32XCartridge(bytes, cartridge.base_media_id, deadline);
+	}
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
 	// Put the running game's save away first: this may be the same game again.
@@ -5202,6 +5211,12 @@ Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,
  if(!driver||active_driver_!=driver)
   return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
  return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
+}
+std::string NativeHardware::PausedButton() const
+{
+ // Only a running arcade game sets it, so the active driver need not be asked for.
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

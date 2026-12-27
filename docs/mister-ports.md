@@ -56,6 +56,9 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    with `/` between several controls for one core button: `RS Down/B`. Without
    it the left stick presses the D-pad, as for every other core. Kit software
    from before this interface refuses the package.
+   An arcade game's button named `Pause` must pause on one press, run on at the
+   next, and end the pause on reset, as upstream's `pause.v` does: FES counts the
+   presses to show "Paused, press L1 to continue".
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -212,7 +215,7 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 | --- | --- |
 | `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
-| `.github/workflows/port-pin.yml` | On push to `fes`, open a fes PR that moves the pin |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a draft fes PR that moves the pin |
 
 `port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
@@ -226,6 +229,11 @@ Every pin needs its own package and its own kit test. The package's build
 identity covers the port's commit and its `fes/` tables, and it is compiled into
 the FPGA design: two pins never give the same bitstream, even with the same RTL.
 So collect a port's small changes into one pin.
+
+The pin workflow opens its PR as a draft and lists what is left: a Codex review,
+the package and the kit test. The kit queue does not test pin PRs. Whoever
+merged the fork PR does these, marks the pin PR ready and adds `lane:lander`, or
+says in it that the pin waits for the port's next change.
 
 In this repository:
 
@@ -278,6 +286,12 @@ rebuilds every registered sibling. To list and validate the projects locally,
 run `python3 sources/misteross/scripts/mister_port.py validate-shared --tree <fork>`.
 Use a revision of the reusable workflow with shared-project support for both
 the caller's `uses` and `fes_ref`.
+
+### Arcade games without an MRA file
+
+An arcade port copies the `.mra` files of its games to
+`sources/FogCast/catalog/arcademra/` in the PR that pins it. A player can then
+add just the MAME zip ([how it works](../sources/FogCast/catalog/arcademra/README.md)).
 
 ### Launch
 

@@ -1152,7 +1152,6 @@ class MachineFindingsTests(unittest.TestCase):
             for core, policy, selected in (
                 ('fes.pc386', mf.POLICY, True),
                 ('fes.c64', mf.POLICY, True),
-                ('fes.atari-st', mf.POLICY, True),
                 ('fes.zx81', None, False),
             ):
                 parameters = {'core_id': core, **({'signoff_findings_review_policy': policy} if policy else {})}
@@ -1181,7 +1180,6 @@ class MachineFindingsTests(unittest.TestCase):
         """
         boards = (
             ('fes.c64', 'c64/c64-clocks.sdc'),
-            ('fes.atari-st', 'atari-st/atari-st-clocks.sdc'),
             ('fes.pcxt-dos', 'pcxt/pcxt-clocks.sdc'),
             ('fes.ramtest', 'ramtest/managed/ramtest-clocks.sdc'),
         )

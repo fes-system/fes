@@ -271,6 +271,7 @@ public:
  Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
  Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
  Error CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,std::uint8_t* rotation) override {return hardware_->CpuHdmiPictureShape(arx,ary,rotation);}
+ std::string PausedButton() const override {return hardware_->PausedButton();}
  Error SetDisplayRefresh(std::uint32_t hz) override {
   if (!de25_menu_) return Hardware::SetDisplayRefresh(hz);
   return de25_menu_->SetRefresh(hz, clock_.NowMs() + timeouts_.core_io_ms);

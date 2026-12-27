@@ -45,7 +45,6 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 | `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
 | `sources/misteross/cores/fes-c64/rtl/c64_cia.COPYING` (and the CIA file beside it) | VICE 3.10-derived CIA timer and interrupt RTL | GPL-2.0-or-later | VICE 3.10.0 (`VICE-Team/svn-mirror`) | C64 |
-| `sources/misteross/cores/fes-atari-st/data`, `sources/misteross/cores/fes-atari-st/rtl/st_ym_mix_rom.sv` | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
 
 ## Firmware and media in Git
 
@@ -60,6 +59,9 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
 | `image/firmware/rtl_bt`, `platform/embedded/fesos/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
+
+Core families in their own repositories record their third-party files there. The
+Atari ST's YM2149 tables from Hatari are in [fes-atari-st](https://github.com/fes-system/fes-atari-st).
 
 Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
 EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).

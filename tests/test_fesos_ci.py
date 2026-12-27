@@ -119,7 +119,6 @@ class TamagoCIRunnerTests(unittest.TestCase):
             self.assertEqual([s['step'] for s in steps], [
                 'build-de25-nano-probe', 'build-de25-nano-all', 'build-de25-nano-tenfoot-serial'
             ])
-            self.assertEqual(calls[0][2]['FES_EXPERIMENTAL_DE25_EMBEDDED'], '1')
             self.assertIn('--board', calls[0][1])
             self.assertIn('de25-nano', calls[0][1])
             self.assertIn('-tags=de25nano', calls[1][1])
@@ -144,7 +143,6 @@ class TamagoCIRunnerTests(unittest.TestCase):
 
             self.assertEqual([s[0] for s in seen], ['qemu-probe', 'qemu-tenfoot'])
             for _, cmd, env in seen:
-                self.assertEqual(env['FES_EXPERIMENTAL_DE25_EMBEDDED'], '1')
                 self.assertEqual(env['GOMODCACHE'], str((out / 'mod').resolve()))
                 self.assertIn('--board', cmd)
                 self.assertIn('qemu', cmd)
