@@ -441,6 +441,8 @@ class ForkTest(unittest.TestCase):
     def test_rewritten_mirror_names_the_real_upstream_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
             git(tmp, "init", "-q", "-b", "master")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.invalid")
             real = "c" * 40
             for message, expected in ((f"Add a pad\n\nFES-Upstream-Commit: {real}", real),
                                       (f"FES-Upstream-Commit: {real}\n\nQuoted, not the last line", None)):
