@@ -12,9 +12,6 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 - **DE25 Dreamcast discs, video and controls** are covered in the
   [native launcher guide](nativefabric/README.md#dreamcast-on-de25).
 
-Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
-`make embedded`. Host `go test` runs need no opt-in and touch no hardware.
-
 The DE25 HDMI+PR shell can start the PC286 with a staged, per-game ATA disk.
 The guest stays held while the disk service prepares the saved or base boot
 sector and commits the disk, and the service is
@@ -66,7 +63,7 @@ Every `fpgaload` Tenfoot build, UART-only (`de25tenfootserial`) included, opens 
 ### Example: Tenfoot two-boot QEMU regression
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py tenfoot \
+python3 platform/embedded/fesos/run.py tenfoot \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-go-system
@@ -88,7 +85,7 @@ host C++14 oracle
 `libmister-runtime`'s `OpenCorePackage` and `CheckCoreCompatibility`:
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py admission \
+python3 platform/embedded/fesos/run.py admission \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-runtime-admission
@@ -110,7 +107,7 @@ original receipt.
 ## Tenfoot Play and return through the model
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py play \
+python3 platform/embedded/fesos/run.py play \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-tenfoot-play

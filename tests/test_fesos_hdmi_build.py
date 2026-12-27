@@ -244,9 +244,8 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
                 )
                 with self.subTest(sd_adma2=sd_adma2, route='build pin'):
                     expected_err = 'sd-adma2' if sd_adma2 else 'source-derived serial/SD profile'
-                    with mock.patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}):
-                        with self.assertRaisesRegex(ValueError, expected_err):
-                            build.build(args)
+                    with self.assertRaisesRegex(ValueError, expected_err):
+                        build.build(args)
                     self.assertFalse(output.exists())
 
 

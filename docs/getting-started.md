@@ -68,18 +68,16 @@ below. Load its package over the network: [Run a core on a kit](run-a-core.md).
 | Build the host CLI and browser API | `make host` | `out/native-integration-dev/fogcast` and `fogcast-api` |
 | Build an everyday DE10 diagnostic target image | `make dev` | `out/native-integration-dev/development/linux.img` |
 | Build a DE25 Linux diagnostic image | `make dev BOARD=de25-nano DE25_IMAGE=/absolute/managed-base IMAGE_KERNEL=/absolute/kernel IMAGE_SDK=/absolute/owner-sdk.tar.gz` | `out/de25-nano/development/` ([requirements](development.md#de25-source-development)) |
-| Build the DE25 FesOS launcher SD image | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image` | `out/de25-nano-embedded` ([launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)) |
-| Build the Zero-QSPI Linux + FesOS dual-boot card | `FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image` | `out/de25-nano-dualboot` ([dual-boot](de25-dualboot.md)) |
+| Build the DE25 FesOS launcher SD image | `make de25-embedded-image` | `out/de25-nano-embedded` ([launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)) |
+| Build the Zero-QSPI Linux + FesOS dual-boot card | `make de25-dualboot-image` | `out/de25-nano-dualboot` ([dual-boot](de25-dualboot.md)) |
 | Assemble a clean one-pass OS from [prebuilt inputs](image-artifacts.md) | `make image IMAGE_ARTIFACTS=/absolute/artifacts` | `out/native-integration-dev/linux.img` and image evidence |
 | Build a stabilized host/image combination | `make build` | Host binaries and clean one-pass image under `out/native-integration-dev/` |
 | Verify that clean combination | `make verify` | Receipt checks, structural checks and QEMU packaging smoke |
 | Publish flashable native media | `make media` | `out/native-integration-dev/media/current/fes.img` and receipts |
 | Reverify published native media | `make verify-media` | Media, payload, embedded-rootfs and QEMU checks |
 
-FesOS image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. That flag
-is a remaining Makefile interlock in `platform/embedded/experiment.py`, not a
-statement that FesOS is a side experiment. `make verify-de25-embedded-image`
-and `make verify-de25-dualboot-image` check those cards with the same inputs.
+`make verify-de25-embedded-image` and `make verify-de25-dualboot-image` check
+those cards with the same inputs.
 
 For the default package-only image, the first producer run authenticates or
 reuses the selected HIP/nextpnr toolchain automatically. A package runs its
@@ -268,7 +266,6 @@ and input behavior require separate hardware checks of the exact image.
 | Generated runtime lock is stale | Regenerate through the FES build path; artifact policy belongs to `image/build/native-inputs.toml` |
 | Private GitHub pin fetch failed / requires `GITHUB_TOKEN` | Splash/idle are in-tree and do not need a misteross token. For other private GitHub pins, export `GITHUB_TOKEN` or `GH_TOKEN` with `contents:read`, then retry. |
 | Missing Quartus | DE10 `fes.zx81`, PC/XT (`fes.pcxt-dos`) and `fes.pc386` packages need Quartus Lite 17.0.2; DE25 packages need Quartus Pro 26.3. Set `QUARTUS_ROOTDIR` to the install the core's `quartus.lock` pins (the DE10 ZX81 also needs `make -C sources/misteross toolchain-fes-zx81` for its ROM database) and run under the [Quartus lease](design/quartus-hosts.md). Other DE10 packages use HIP/nextpnr, and their Quartus recipes are documented oracle checks. |
-| FesOS image refused | Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The Makefile targets call `platform/embedded/experiment.py`, which refuses any other value. |
 | Build already running | Coordinate with its operator; one parent build owns this checkout at a time |
 | Verify reports stale outputs | Run the matching `make build`; a development receipt cannot replace a clean image receipt |
 

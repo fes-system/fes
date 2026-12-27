@@ -168,7 +168,7 @@ the mDNS goodbye on Quit and Park.
 GOWORK=off go -C platform/embedded/fesos test -race -count=1 ./network
 
 # QEMU VirtIO static + DHCP integration
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py network \
+python3 platform/embedded/fesos/run.py network \
   --board qemu --dhcp \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 --output out/native-network-dhcp

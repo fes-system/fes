@@ -188,7 +188,7 @@ This boundary supports the experimental
 uses real VirtIO networking to a private FogCast host, FAT32 preferences, live
 USB boot-keyboard input and ramfb scanout. `cmd/fogcast-embedded-host` boots
 the current `fogcast.Open`/`Service.Scan` and HTTP handlers on a private loopback
-listener. It requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, owns its listener and
+listener. It owns its listener and
 service cleanup, and does not depend on the removed local-kit server helpers.
 The separate DE25 native implementation supplies board USB input, FPGA scanout
 and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and

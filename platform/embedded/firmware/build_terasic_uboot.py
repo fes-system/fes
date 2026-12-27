@@ -24,8 +24,6 @@ import prepare_tfa
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from experiment import require_experiment
 UBOOT_REVISION = "d0f8813fd6bf8191d49c8b8d2035ffd2ae10c413"
 
 
@@ -338,7 +336,6 @@ def main():
     actual = Path(actual_gcc[0]).resolve()
     tools["gcc_binary"] = {"path": str(actual), "sha256": sha(actual)}
     producer_hash = sha(Path(__file__).resolve())
-    require_experiment()
     output.mkdir(parents=True)
     build = output / "build"
     build.mkdir()
