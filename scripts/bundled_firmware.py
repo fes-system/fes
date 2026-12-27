@@ -167,7 +167,7 @@ C64_ROOT = 'sources/misteross/firmware/c64'
 C64_LICENCES = ('LICENSE', f'{C64_ROOT}/LICENSE.microsoft', f'{C64_ROOT}/LICENSE.fes')
 C64_FIRMWARE = dict(
     kind='firmware', id='fes-open-c64', name='FES Open C64',
-    version='1.0', core_id='fes.c64', rom_id='c64-firmware',
+    version='1.1', core_id='fes.c64', rom_id='c64-firmware',
     file='c64-firmware.bin', size=36864, open_rom='c64',
     source_dirs=(C64_ROOT,),
     dependencies=(f'{C64_ROOT}/characters.py', f'{C64_ROOT}/README.md',

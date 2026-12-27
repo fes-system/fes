@@ -66,10 +66,11 @@ parse_name:
         lda rx
         cmp #36
         bne check_prefix
-        lda #listing
-        cpx #0
-        beq dir_kind
         lda #raw_directory
+        cpx #0
+        bne dir_kind
+        stx dir_len
+        lda #listing
 dir_kind:
         sta state,x
         inc dir_mode

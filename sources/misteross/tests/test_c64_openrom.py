@@ -44,6 +44,7 @@ class OpenC64Tests(unittest.TestCase):
                          (self.drive['drive_reset'],))
         for label, address in dict(reset=0xfce2, irq=0xff48, nmi=0xfe43, irq_default=0xea31,
                                    irq_done=0xea81, screen_position=0xe510, clear=0xe544,
+                                   color_address=0xea24,
                                    plain=0xeb81, shifted=0xebc2, logo=0xec03, control_keys=0xec78).items():
             self.assertEqual(self.cpu[label], address, label)
 
@@ -112,6 +113,29 @@ class OpenC64Tests(unittest.TestCase):
                 return
             cpu.step()
         self.fail(f'expected ${pc:04x}, stopped at ${cpu.pc:04x}')
+
+    @unittest.skipUnless(find_spec('py65'), 'install py65 to exercise the screen pointer calls')
+    def test_plot_and_cc65_color_address(self):
+        from py65.devices.mpu6502 import MPU
+
+        memory = bytearray(65536)
+        memory[0xe000:] = self.parts['kernal']
+        cpu = MPU(memory=memory)
+        for page in (0x04, 0x40, 0x9c, 0xc8):
+            memory[0x288] = page
+            for row in range(25):
+                cpu.x, cpu.y = row, 23
+                cpu.p &= ~cpu.CARRY
+                screen = struct.pack('<H', (page << 8) + row * 40)
+                color = struct.pack('<H', 0xd800 + row * 40)
+                for address in (0xfff0, 0xea24):
+                    memory[0xf3:0xf5] = b'\x00\x00'
+                    cpu.pc = address
+                    cpu.stPushWord(0xc000 - 1)
+                    self.run_until(cpu, 0xc000)
+                    self.assertEqual((cpu.x, cpu.y, cpu.sp), (row, 23, 255))
+                    self.assertEqual(memory[0xd1:0xd3], screen)
+                    self.assertEqual(memory[0xf3:0xf5], color)
 
     @unittest.skipUnless(find_spec('py65'), 'install py65 to time the RUN/STOP shortcut')
     def test_shortcut_arrives_after_clock_sample(self):

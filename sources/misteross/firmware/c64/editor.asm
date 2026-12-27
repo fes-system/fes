@@ -29,15 +29,11 @@ bad_plot:
 point:  ldx row
         lda row_lo,x
         sta screen
-        sta colors
-        lda row_hi,x
-        ora #$d8
-        sta colors+1
         lda row_hi,x
         clc
         adc page
         sta screen+1
-        rts
+        jmp color_address
 row_lo: .byte 0,40,80,120,160,200,240,24,64,104,144,184,224
         .byte 8,48,88,128,168,208,248,32,72,112,152,192
 row_hi: .fill 7,0

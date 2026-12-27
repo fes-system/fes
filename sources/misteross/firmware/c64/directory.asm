@@ -2,7 +2,38 @@
 ; Channel 0 presents a disk directory as a tokenized BASIC file. The
 ; computer rebuilds the two-byte line links for its actual load address.
 ; Other channels see the unmodified BAM and directory sector chain.
+; GET# and directory readers such as cbm_readdir release the bus between
+; reads. Keep one formatted line and advance its cursor only after ACK.
+; An ATN before ACK unwinds the transmitter directly to attention.
 directory:
+        lda dir_len
+        beq disk_header
+send_line:
+        ldx positions
+        lda dir_line,x
+        inx
+        cpx dir_len
+        bne line_byte
+        ldy dir_eof
+        beq line_byte
+        jsr send_last
+        lda #finished
+        sta state
+        jmp talk_end
+line_byte:
+        jsr send_more
+        stx positions
+        cpx dir_len
+        bcc send_line
+        lda #0
+        sta positions
+        sta dir_len
+        jmp next_line
+
+disk_header:
+        sta dir_eof
+        sta listed
+        sta listed+1
         jsr clear_seen
         lda #18
         sta cylinder
@@ -30,14 +61,14 @@ reserved:
         cpx #144
         bne bam_entry
         lda #1
-        jsr send_more
+        jsr append_char
         lda #8
-        jsr send_more
+        jsr append_char
         jsr start_line
         jsr zero
         jsr zero
         lda #18                ; reverse video in LIST
-        jsr send_more
+        jsr append_char
         jsr quote
         ldy #144
 disk_name:
@@ -56,7 +87,21 @@ disk_id:
         cpy #167
         bne disk_id
         jsr zero
+        jmp send_line
+
+; The normal path retains the directory sector and its cycle detector.
+; If another file took the sector buffer, repeat the bounded walk from
+; track 18 and skip the matching lines already delivered on channel 0.
+next_line:
+        lda owner
+        beq list_next
         jsr first_directory
+        lda #0
+        sta owner
+        lda listed
+        sta skip_lines
+        lda listed+1
+        sta skip_lines+1
 list_next:
         jsr dir_next
         bcc match_line
@@ -64,13 +109,27 @@ list_next:
 match_line:
         jsr matches
         bcc list_next
+        lda skip_lines
+        ora skip_lines+1
+        beq add_line
+        lda skip_lines
+        bne skip_one
+        dec skip_lines+1
+skip_one:
+        dec skip_lines
+        jmp list_next
+add_line:
+        inc listed
+        bne line_number
+        inc listed+1
+line_number:
         jsr start_line
         ldy #28
         lda (entry),y
-        jsr send_more
+        jsr append_char
         iny
         lda (entry),y
-        jsr send_more
+        jsr append_char
         lda (entry),y
         beq small_file
         jsr space
@@ -107,7 +166,7 @@ pad:    jsr space
         lda (entry),y
         bmi complete
         lda #42
-        jsr send_more
+        jsr append_char
 complete:
         lda type
         asl
@@ -116,7 +175,7 @@ complete:
         ldy #3
 list_type:
         lda types,x
-        jsr send_more
+        jsr append_char
         inx
         dey
         bne list_type
@@ -124,36 +183,46 @@ list_type:
         and #64
         beq unlocked
         lda #60
-        jsr send_more
+        jsr append_char
 unlocked:
         jsr zero
-        jmp list_next
+        jmp send_line
 trailer:
         jsr start_line
         lda free
-        jsr send_more
+        jsr append_char
         lda free+1
-        jsr send_more
+        jsr append_char
         ldx #0
 list_free:
         lda free_text,x
-        jsr send_more
+        jsr append_char
         inx
         cpx #13
         bne list_free
         jsr zero
-        lda #0
-        jsr send_last
-        jmp talk_end
+        jsr zero
+        inc dir_eof
+        jmp send_line
+
+; Header including the load address and the longest file line each fit
+; in 32 bytes. Keep X and Y intact for the name and file type loops.
+append_char:
+        stx saved_x
+        ldx dir_len
+        sta dir_line,x
+        inc dir_len
+        ldx saved_x
+        rts
 start_line:
         lda #1
-        jsr send_more
+        jsr append_char
         lda #1
-        jmp send_more
+        jmp append_char
 zero:   lda #0
-        jmp send_more
+        jmp append_char
 quote:  lda #34
-        jmp send_more
+        jmp append_char
 ; Keep a corrupt disk name from ending a string or the entire line.
 printable:
         cmp #32
@@ -166,7 +235,7 @@ printable:
         bcs emit_char
 space:  lda #32
 emit_char:
-        jmp send_more
+        jmp append_char
 types:  .byte "DELSEQPRGUSRREL???DIR???"
 free_text:
         .byte "BLOCKS FREE.",0
