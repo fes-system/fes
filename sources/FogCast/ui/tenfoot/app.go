@@ -418,6 +418,7 @@ type App struct {
 	playHIDPending           int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
+	ndsSetup                 *ndsSetup
 	roomChoiceOpen           bool
 	roomChoiceIndex          int
 	roomChoice               []hostclient.Game

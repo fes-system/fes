@@ -164,6 +164,10 @@ func drawNowPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 }
 
 func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, textures map[string]gpuTexture) {
+	if picker := snap.Detail.nds; picker != nil {
+		picker.draw(dev, snap, labels, used)
+		return
+	}
 	geom, ok := detailGeomOf(snap)
 	if !ok {
 		return

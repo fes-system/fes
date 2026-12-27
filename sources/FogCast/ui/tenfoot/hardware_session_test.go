@@ -409,7 +409,7 @@ func TestCapturedWorkbenchIdentityRequiresReturnedLaunchPackage(t *testing.T) {
 			}
 			app.launch.GameID = game.ID
 			app.launch.Phase = "launching"
-			app.doLaunch(t.Context(), game, ClientStampNow(), "", "")
+			app.doLaunch(t.Context(), game, ClientStampNow(), launchPlan{})
 			app.mu.Lock()
 			defer app.mu.Unlock()
 			coreID := app.playingSetupCoreLocked()

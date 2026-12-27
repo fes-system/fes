@@ -288,7 +288,7 @@ func (s Snapshot) headerHintWords() string {
 			return firmwarePickerHint(kind)
 		}
 		if s.Detail.Open {
-			if s.Detail.RemoveConfirm || s.Detail.RemoveAvailable {
+			if s.Detail.ndsAvailable || s.Detail.nds != nil || s.Detail.RemoveConfirm || s.Detail.RemoveAvailable {
 				return s.Detail.Hint
 			}
 			if s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -15,7 +16,23 @@ func (a *App) startLaunchGameLocked(game hostclient.Game) {
 	a.startLaunchGameWithPackageLocked(game, "", "")
 }
 
+type launchPlan struct {
+	packageID, expectedPackageID string                 // Workshop selection
+	nds                          *protocol.NDSSelection // direct card, never changes a Workshop entry
+}
+
 func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, expectedPackageID string) {
+	a.startGameLocked(game, launchPlan{packageID: packageID, expectedPackageID: expectedPackageID})
+}
+
+func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
+	var retry *hostclient.Game
+	if plan.nds != nil {
+		if !a.canSetUpNDSLocked() || a.roomDetail.ID != game.ID || !plan.nds.Valid() {
+			return
+		}
+		retry = &game
+	}
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return
 	}
@@ -40,14 +57,14 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	}
 	if a.client != nil && a.client.paired && a.kitMutationBlockedLocked() {
 		message := a.status
-		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: message}
+		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: message, ndsRetry: retry}
 		a.launchLeaseRefusal = a.statusLeaseRefusal
 		if a.room != nil {
 			a.closeRoomOverlaysLocked()
 		}
 		return
 	}
-	if reason := launchBlockReason(game); reason != "" {
+	if reason := launchBlockReason(game); reason != "" && plan.nds == nil {
 		a.launchLeaseRefusal = false
 		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: reason}
 		if a.room != nil {
@@ -63,8 +80,8 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		}
 		return
 	}
-	a.launchPackageID = packageID
-	a.launchExpectedPackageID = expectedPackageID
+	a.launchPackageID = plan.packageID
+	a.launchExpectedPackageID = plan.expectedPackageID
 	a.sessionTitle = game.Title
 	a.cancelPlayHIDLocked()
 	a.launchLeaseRefusal = false
@@ -73,6 +90,7 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		Phase:     "launching",
 		Message:   "launching " + game.Title,
 		StartedAt: time.Now(),
+		ndsRetry:  retry,
 	}
 	if a.room != nil {
 		a.closeRoomOverlaysLocked()
@@ -88,7 +106,7 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		"game_id": game.ID,
 		"title":   game.Title,
 	})
-	dispatch := func() { go a.doLaunch(ctx, game, stamp, packageID, expectedPackageID) }
+	dispatch := func() { go a.doLaunch(ctx, game, stamp, plan) }
 	if a.kitHost && a.menuDisplay != nil {
 		a.hostPresentsPaused = true
 		a.hostLaunchPending = dispatch
@@ -114,7 +132,8 @@ func libraryPlayDestination(game hostclient.Game) rooms.Destination {
 	return d
 }
 
-func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientStamp, packageID, expectedPackageID string) {
+func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientStamp, plan launchPlan) {
+	packageID, expectedPackageID := plan.packageID, plan.expectedPackageID
 	if packageID != "" {
 		_, err := a.client.SelectCoreEntryPackage(ctx, game.ID, expectedPackageID, packageID)
 		if err != nil {
@@ -151,7 +170,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		}
 		a.mu.Unlock()
 	}
-	result, err := a.client.LaunchStamped(ctx, game.ID, stamp)
+	var result hostclient.SessionResult
+	var err error
+	if plan.nds != nil {
+		result, err = a.client.LaunchNDSStamped(ctx, game.ID, *plan.nds, hostStamp(stamp))
+	} else {
+		result, err = a.client.LaunchStamped(ctx, game.ID, stamp)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.launch.GameID != game.ID {
@@ -185,6 +210,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Message = fmt.Sprintf("host launch %d %s: %s", result.HTTPStatus, result.ErrorCode, result.ErrorMessage)
 		return
 	}
+	a.launch.ndsRetry = nil
 	a.launch.Phase = "ok"
 	a.hostPresentsPaused = false
 	a.launchLeaseRefusal = false

@@ -91,6 +91,10 @@ func TestLaunchNDSSelectedLocalCard(t *testing.T) {
 	if req.GameID == "" {
 		t.Fatal("DS card missing from catalog")
 	}
+	selected, digest, err := s.NDSGame(ctx, req.GameID)
+	if err != nil || selected.ID != req.GameID || digest != req.Card.SHA256 || selected.Content != nil || len(kit.staged) != 0 {
+		t.Fatal("card selection changed identity or staged content", err)
+	}
 	if _, err := s.Launch(ctx, req.GameID, nil); err == nil {
 		t.Fatal("implicit DS launch")
 	}
@@ -157,6 +161,14 @@ func TestLaunchNDSSelectedLocalCard(t *testing.T) {
 	data[7]++
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
+	}
+	// Even equal size and modification time cannot stand in for the selected digest.
+	stamp := time.Unix(0, selected.Fingerprint.ModifiedNS)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := s.NDSGame(ctx, req.GameID); err != nil || changed != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		t.Fatal("chooser reused stale card identity", err)
 	}
 	if _, err := s.LaunchNDS(ctx, req); err == nil || kit.loads != 4 {
 		t.Fatal("changed card reused", err)

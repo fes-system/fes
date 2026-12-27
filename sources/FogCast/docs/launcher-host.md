@@ -274,9 +274,20 @@ Failures of that Stop stay visible and retain the retry path.
 
 ## DS play in the paired SDL launcher
 
-Start a [selected DS card](ARCHITECTURE.md#normal-fpga-game-launch) on the paired
-kit. Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json`
-on the external display. The play view shows both screens in order.
+Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json` on the
+external display. Pair with a DE25 and install a compatible DS package.
+Open a raw `.nds` card in the library, then choose **Set up DS** in
+Details. Select the installed core by version and package ID, choose the
+save chip type and size for this card, and confirm **Play**. The first
+three sizes use EEPROM, the larger three use flash. For the original
+Beacon test use **EEPROM 64 KiB**. Back returns to the previous choice.
+
+The host checks the card digest again at launch. If the file changed,
+retry opens the same edition for a fresh selection. The launcher cannot
+choose BIOS or firmware files. See [DS system media](ARCHITECTURE.md#normal-fpga-game-launch)
+for host configuration and the command-line equivalent.
+
+The play view shows both screens in order.
 It reads at most ten raw frames per second. The kit continues to present
 the game on HDMI. Audio stays on the kit.
 

@@ -621,6 +621,18 @@ coordinator forwards the game, selection and target to
 has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
 or 1048576 bytes for the card. Generic launches remain disabled.
 
+The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+also offers explicit selection on the Details screen of an online card.
+Only that action requests `GET /api/v1/games/{id}?nds_card=1` from the
+paired host. The server reads one raw file for the exact ID and returns
+`nds_card_sha256` in a non-cacheable response. Ordinary browsing does
+no extra file hashing. The launcher filters installed packages by the
+paired DE25's profile and advertised ABI and interfaces. It binds the
+chosen package, card digest and save size to the same stamped session
+request as the CLI. This operation creates no saved core entry.
+Closing Details cancels the lookup. Retry reads the same edition afresh
+and requires a new confirmation.
+
 The service reopens the raw `.nds` under its catalog root, checks its scan
 fingerprint and hashes the same open file it streams. The usual target
 selection, lifecycle and lease checks apply. The authenticated image upload

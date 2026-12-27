@@ -52,6 +52,10 @@ func TestNDSPairedStroke(t *testing.T) {
 	binding := ndsframe.Binding{Target: "bench", TargetID: "paired", Session: "game", Input: "ab", Runtime: id}
 	events := make(chan remoteinput.Event, 16)
 	var opens atomic.Int32
+	var sequence atomic.Uint32
+	rebound := make(chan struct{}, 1)
+	next := binding
+	next.Input = "ac"
 	ping := make(chan struct{}, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer pen-only" || r.Header.Get("X-FogCast-Target-ID") != binding.TargetID {
@@ -61,6 +65,14 @@ func TestNDSPairedStroke(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case ndsframe.Path:
+			if next.Matches(r.Header) {
+				select {
+				case rebound <- struct{}{}:
+				default:
+				}
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 			if !binding.Matches(r.Header) {
 				t.Error("frame escaped session")
 				w.WriteHeader(409)
@@ -69,7 +81,7 @@ func TestNDSPairedStroke(t *testing.T) {
 			binding.SetHeaders(w.Header())
 			protocol.SetDisplayFrameHeaders(w.Header(), protocol.DisplayFrameMetadata{
 				Source: protocol.DisplayFrameSourceRaw, CaptureFormat: "fv56", PixelFormat: protocol.DisplayFramePixelFormatRGB24,
-				Width: 256, Height: 384, Sequence: 9, CoreID: protocol.NDSCore, PackageID: id.PackageID, Generation: id.Generation,
+				Width: 256, Height: 384, Sequence: sequence.Add(1), CoreID: protocol.NDSCore, PackageID: id.PackageID, Generation: id.Generation,
 			})
 			w.Header().Set("Content-Length", strconv.Itoa(ndsframe.Bytes))
 			w.Header().Set("Content-Type", ndsframe.ContentType)
@@ -181,6 +193,16 @@ func TestNDSPairedStroke(t *testing.T) {
 		t.Fatal("draw and touch rectangles disagree")
 	}
 	a.ndsPresented(snap, textures["preview"])
+	// The production render loop presents fresh frames throughout play.
+	// Keep the one-second stale-image guard active across these three
+	// independent strokes, even when the race detector slows the renderer.
+	presentNext := func() {
+		a.mu.Lock()
+		snap.Preview = a.previewSnapshotLocked()
+		a.mu.Unlock()
+		presentFrame(dev, snap, textures, labels, false)
+		a.ndsPresented(snap, textures["preview"])
+	}
 	if press(x, y-1) || press(r.Max.X, y) || press(x, r.Max.Y) {
 		t.Fatal("contact outside screen")
 	}
@@ -239,6 +261,7 @@ func TestNDSPairedStroke(t *testing.T) {
 			t.Fatalf("missing %+v", want)
 		}
 	}
+	presentNext()
 	if !a.handlePlayHIDScancode(1, "z", 29, true, time.Now()) {
 		t.Fatal("DS key press")
 	}
@@ -275,7 +298,10 @@ func TestNDSPairedStroke(t *testing.T) {
 	if opens.Load() != 2 {
 		t.Fatal("expected one combined stream")
 	}
-	press(x, y)
+	presentNext()
+	if !press(x, y) {
+		t.Fatal("third press")
+	}
 	check(1, 0, 0)
 	wait(true)
 	a.ndsPointer(7, x, y, false, false)
@@ -300,12 +326,18 @@ func TestNDSPairedStroke(t *testing.T) {
 		t.Fatal("stale runtime")
 	}
 	a.mu.Lock()
-	a.sessionRuntimeInputReportedAt = time.Now()
-	a.session.Input = &hostclient.SessionInput{SessionID: "ac", State: "attached"}
+	now = time.Now()
+	a.sessionObservedAt, a.healthObservedAt, a.sessionRuntimeInputReportedAt = now, now, now
+	a.session.Input = &hostclient.SessionInput{SessionID: next.Input, State: "attached"}
 	a.syncPreviewLocked()
 	a.mu.Unlock()
 	a.ndsPresented(snap, gpuTexture{src: snap.Preview.Image})
 	if press(x, y) || opens.Load() != 3 {
 		t.Fatal("stale frame or replay")
+	}
+	select {
+	case <-rebound:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no frame request for the replacement input")
 	}
 }

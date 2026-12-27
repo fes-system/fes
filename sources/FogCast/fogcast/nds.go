@@ -41,14 +41,39 @@ func (s *Service) ndsEntry(ctx context.Context, req NDSLaunchRequest) (directCDS
 		packages: map[string]string{protocol.NDSProfile: req.PackageID}, ndsCard: &req.Card}, nil
 }
 
-func (s *Service) readNDSCard(ctx context.Context, gameID, digest string) (*catalog.PceCDImage, error) {
-	game, err := s.catalog.Game(ctx, gameID)
-	if err != nil || game.ID != gameID {
-		return nil, canonicalError(protocol.CodeROMNotFound, nil)
+func (s *Service) ndsSource(ctx context.Context, gameID string) (catalog.Game, catalog.Root, error) {
+	game, err := s.Game(ctx, gameID)
+	if err != nil {
+		return catalog.Game{}, catalog.Root{}, err
 	}
 	root, ok := s.libraryRoot(game.LibraryID)
-	if !ok {
-		return nil, canonicalError(protocol.CodeROMNotFound, nil)
+	if !ok || game.ID != gameID {
+		return catalog.Game{}, catalog.Root{}, canonicalError(protocol.CodeROMNotFound, nil)
+	}
+	return game, root, nil
+}
+
+// NDSGame returns the exact catalog row used to compute its card identity.
+// No firmware, package or target is opened while choosing a game.
+func (s *Service) NDSGame(ctx context.Context, gameID string) (catalog.Game, string, error) {
+	game, root, err := s.ndsSource(ctx, gameID)
+	if err != nil {
+		return catalog.Game{}, "", err
+	}
+	digest, err := catalog.NDSCardSHA256(ctx, root, game)
+	if err != nil {
+		if ctx.Err() != nil {
+			return catalog.Game{}, "", ctx.Err()
+		}
+		return catalog.Game{}, "", canonicalError(protocol.CodeDigestMismatch, nil)
+	}
+	return game, digest, nil
+}
+
+func (s *Service) readNDSCard(ctx context.Context, gameID, digest string) (*catalog.PceCDImage, error) {
+	game, root, err := s.ndsSource(ctx, gameID)
+	if err != nil {
+		return nil, err
 	}
 	card, err := catalog.OpenNDSCard(ctx, root, game, digest)
 	if err != nil {

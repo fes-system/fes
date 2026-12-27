@@ -29,6 +29,7 @@ const (
 	PointerDetailRemoveCancel
 	PointerGuestKeyboard
 	PointerKeyboardShortcut
+	PointerNDSChoice
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -40,6 +41,8 @@ type PointerHit struct {
 
 func (k PointerKind) String() string {
 	switch k {
+	case PointerNDSChoice:
+		return "nds-choice"
 	case PointerDetail:
 		return "detail"
 	case PointerDetailRemove:
@@ -208,6 +211,16 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerBackdrop}
 		}
 		if snap.Detail.Open {
+			if view := snap.Detail.nds; view != nil {
+				panel := view.panel(snap)
+				if i, ok := panel.rowAt(x, y); ok && i >= 0 && i < len(view.rows) {
+					return PointerHit{Kind: PointerNDSChoice, Index: i}
+				}
+				if panel.contains(x, y) {
+					return PointerHit{}
+				}
+				return PointerHit{Kind: PointerBackdrop}
+			}
 			if hit, ok := detailRemoveHit(snap, x, y); ok {
 				return hit
 			}
@@ -404,6 +417,10 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 		if hit.Index >= 0 && hit.Index < len(a.tapePickerRows) {
 			a.tapePickerIndex = hit.Index
 		}
+	case PointerNDSChoice:
+		if p := a.ndsSetup; p != nil && hit.Index >= 0 && hit.Index < p.count() {
+			p.index = hit.Index
+		}
 	case PointerRoomChoice:
 		if hit.Index >= 0 && hit.Index < len(a.roomChoice) {
 			a.roomChoiceIndex = hit.Index
@@ -452,6 +469,8 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleTapePickerLocked(CmdSortCycle)
 	case PointerHardwareRoom:
 		a.openPlayingHardwareRoomLocked()
+	case PointerNDSChoice:
+		a.handleNDSSetupLocked(CmdSelect)
 	case PointerRoomChoice:
 		a.handleRoomChoiceLocked(CmdSelect)
 	case PointerLaunchOverlay:
@@ -493,6 +512,8 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleSettingsLocked(CmdBack)
 	case a.launchOverlayActiveLocked():
 		a.handleLaunchOverlayLocked(CmdBack)
+	case a.ndsSetup != nil:
+		a.handleNDSSetupLocked(CmdBack)
 	case a.roomChoiceOpen, a.detailOpen && a.room != nil:
 		a.closeRoomOverlaysLocked()
 	}
