@@ -196,7 +196,7 @@ class ParentAffectedTests(unittest.TestCase):
         for path in ('sources/FogCast/corepackage/admit.go',
                      'sources/FogCast/protocol/api.go',
                      'sources/libmister-runtime/src/runtime.cpp',
-                     'sources/misteross/cores/fes-atari-st/rtl/st.v'):
+                     'sources/misteross/cores/fes-pong/rtl/pong.v'):
             with self.subTest(path=path):
                 self.assertEqual(policy.select_groups([path]),
                                  {'policy', 'build', 'packages', 'acceptance'})
