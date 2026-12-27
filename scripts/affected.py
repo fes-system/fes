@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'm68020', 'arm', 'cdi')
+         'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'm68020', 'arm', 'cdi'})
+                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -869,7 +869,9 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
             return ('arm',), 'shared ARM processor and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68020':
-            return ('m68020',), 'shared 68EC020 and 68EC030 and their bench'
+            return ('m68020', 'm68882'), 'shared 68EC020 and 68EC030, their bench and that of the 68882'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68882':
+            return ('m68882',), 'shared 68882 and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
             if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
@@ -922,6 +924,9 @@ def fpga_cores(path):
     if len(parts) == 2 and parts[0] == 'scripts':
         if parts[1] == 'quartus_jobs.py':
             return (), 'Quartus host dispatch; no RTL consumer'
+        if parts[1] in ('verilator_jobs.py', 'verilator_tools.py',
+                        'verilator_make_shell', 'verilator_make_shell.py'):
+            return (), 'Verilator host dispatch; no RTL consumer'
         if parts[1] in ('sim_fes_native_video.py', 'sim_fes_coleco_native.py', 'sim_fes_native_socket.py',
                         'sim_fes_coleco_session.py'):
             return ('coleco',), 'native pixel/frame and Coleco source simulation recipes'
@@ -1001,6 +1006,13 @@ BENCH_INPUTS = {
         'm68020.sv', 'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv',
         'm68020_muldiv.sv', 'm68020_pkg.sv', 'm68030.sv', 'm68030_bus.sv', 'm68030_clocks.sv',
         'm68030_mmu.sv', 'm68030_ram.sv', 'm680x0.sv', 'm68ec030.sv')),
+    # The FPU's bench runs programs on the shared 68030, so a change to that
+    # runs this bench as well as the processor's own.
+    'm68882': frozenset(COMMON + 'rtl/m68882/' + name for name in (
+        'm68882.sv', 'm68882_engine.sv', 'm68882_rom.sv')) | frozenset(COMMON + 'rtl/m68020/' + name for name in (
+        'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv', 'm68020_muldiv.sv',
+        'm68020_pkg.sv', 'm68030.sv', 'm68030_bus.sv', 'm68030_clocks.sv', 'm68030_mmu.sv', 'm68030_ram.sv',
+        'm680x0.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (

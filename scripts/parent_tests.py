@@ -29,7 +29,6 @@ except ImportError:
 VIDEO_CLASSES = frozenset({
     ('test_factory_video_parts', 'RealProducerEvidenceTests'),
     ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
-    ('test_factory_video_parts', 'STProducerEvidenceTests'),
     ('test_factory_video_publication', 'FactoryVideoPublicationTests'),
     ('test_factory_video_publication', 'RasterFactoryVideoPublicationTests'),
 })
@@ -38,7 +37,6 @@ VIDEO_CLASSES = frozenset({
 VIDEO_PRODUCER_CLASSES = frozenset({
     ('test_factory_video_parts', 'RealProducerEvidenceTests'),
     ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
-    ('test_factory_video_parts', 'STProducerEvidenceTests'),
 })
 MEDIA_CLASSES = frozenset({
     ('test_media_image', 'ContainerImageTests'),

@@ -8,6 +8,8 @@ Running a core never needs a new SD card or OS image. Send its `.fcore` package 
 
 GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Full rules: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
+Every Verilator build and simulation on a listed build host goes through the Verilator queue. For a pushed commit, dispatch with `python3 scripts/verilator_jobs.py remote --host auto -- ...` from `sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a local tree, or a job that must stay on this host (`--stay` when the tree or outputs are local). Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat or the other listed hosts. `fes-hetzner` is preferred when it has Verilator and capacity; Verilator 5.032 is installed at `/usr/local/bin/verilator` there, and `pick` still skips a host that has no `verilator`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
+
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 
 A core's locked nextpnr is only its last known good, not a required pin. If a newer nextpnr closes that core's timing, move the lock forward instead of changing RTL to fit the old version. Timing and seal checks still apply.
@@ -125,6 +127,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### Toolchains
 - Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set). For a pushed commit, dispatch with `quartus_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Burst still needs `--burst`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Every Verilator build and simulation on a listed build host takes a `verilator_jobs.py` lease. For a pushed commit, dispatch with `verilator_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat. Multi-target remote simulations still use `scripts/sim_jobs.py remote`, which runs each target under the Verilator lease when that checkout has the queue. Burst still needs `--burst`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).
@@ -141,7 +144,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 
 ### Ops & Machines
-- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
+- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/Verilator/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-hetzner`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
 
 ## PR scope
 

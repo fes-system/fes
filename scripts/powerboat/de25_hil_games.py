@@ -64,7 +64,10 @@ def present(path: Path) -> Path:
 
 
 def fetch_mra(mra: dict) -> bytes:
-    url = (f"https://raw.githubusercontent.com/fes-system/{mra['repo']}/{mra['commit']}/"
+    repo = mra["repo"]
+    if repo != "jotego/jtbin":
+        repo = "fes-system/" + repo
+    url = (f"https://raw.githubusercontent.com/{repo}/{mra['commit']}/"
            + urllib.parse.quote(mra["path"]))
     try:
         with urllib.request.urlopen(url, timeout=60) as reply:
