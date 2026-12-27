@@ -265,7 +265,7 @@ class BootTests(unittest.TestCase):
             *(board.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             board.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
-            board.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            board.BOARD + "shared-rtl/generated/fes_de25_computer.vh",
             *(board.BOARD + "scanout/" + name
               for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
         }

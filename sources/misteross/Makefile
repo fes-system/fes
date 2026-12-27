@@ -1244,8 +1244,7 @@ sim-fes-core-mailbox:
 sim-fes-de25-core-pilot:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-de25-core-pilot/generated
-	@python3 -c 'import pathlib, sys; sys.path.insert(0, "."); from boards.de25nano.machine import transport; src = pathlib.Path("boards/de25nano/zx81-hps/fes_de25_computer.v").read_bytes(); out, _ = transport.transport(src); pathlib.Path("build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v").write_bytes(out)'
-	@cp boards/de25nano/zx81-hps/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
+	@cp boards/de25nano/shared-rtl/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
 	@cp boards/de25nano/scanout/generated/fes_de25_scanout.vh build/sim/fes-de25-core-pilot/generated/
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_de25_core_pilot_standard -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY -Wno-SYNCASYNCNET \
 		-GBUILD_ID=128\'h0123456789abcdef0011223344556677 \
@@ -1262,7 +1261,7 @@ sim-fes-de25-core-pilot:
 		boards/de25nano/shared-rtl/fes_menu_control.v \
 		boards/de25nano/scanout/fes_de25_min_session_display.v \
 		boards/de25nano/scanout/fes_de25_min_scanout.v \
-		build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v \
+		boards/de25nano/shared-rtl/fes_de25_computer_transport.v \
 		"$(CURDIR)/boards/de25nano/core_pilot/sim/core_pilot_tb.cpp"
 	@build/sim/fes-de25-core-pilot/Vfes_de25_core_pilot_standard
 

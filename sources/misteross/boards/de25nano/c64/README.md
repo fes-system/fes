@@ -69,7 +69,7 @@ build:
   insufficiently constrained 1-bit transfers (CDC-50002).
 - The MOS8580 op-amp tables (`c64_sid_8580_lookup.sv`) become inferred block
   ROMs with the same registered read.
-- The shared transport is sliced out of the ZX81 computer file.
+- The register transport comes from `shared-rtl/`, unchanged.
 
 The opt-in reSID filter chain (`RESID_FILTER`, off in the package) uses
 Cyclone V ROM primitives and is not compiled.
