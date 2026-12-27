@@ -66,4 +66,12 @@ result = $49
 operand = $4a
 args = $4b
 lookup_channel = $4f
+; The formatted directory is exclusive to secondary address 0. Keep
+; its current line just above the 48-byte command receive buffer.
+dir_line = rx+48
+dir_len = $50
+dir_eof = $51
+listed = $52
+skip_lines = $54
+saved_x = $56
 result_text = $02d0

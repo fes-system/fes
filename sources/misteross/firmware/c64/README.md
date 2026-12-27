@@ -52,6 +52,8 @@ The six BASIC vectors at $0300 through $030B support wedges that chain
 the saved addresses. The keyboard tables start at $EB81, $EBC2, $EC03 and
 $EC78. Common calls include SYS 58640 after setting the cursor column
 and row in 211 and 214, SYS 58692 to clear the screen and SYS 64738 to reset.
+The cc65 C64 console can call $EA24 after PLOT to set the color pointer
+at $F3 from the screen pointer at $D1.
 
 The KERNAL implements the jump table at $FF81 through $FFF3, RAM vectors,
 matrix scan, jiffy clock, two-row screen editor, PETSCII controls, channel
@@ -61,6 +63,28 @@ sync, decodes GCR and checks header and data checksums. It reads PRG,
 sequential and user data, wildcard names, directories and direct blocks.
 Channel 15 supplies status and accepts initialization, U1, B-R, B-P and
 binary M-R, M-W and M-E. Two direct buffers are available with `"#"`.
+
+Use secondary address 0 for a formatted directory. Readers such as
+GET# and cc65's `cbm_readdir` can release the bus between bytes. The
+drive keeps the current line until the listener acknowledges its last
+byte. If another file uses the sector buffer, the drive repeats the
+directory search and skips the entries it already sent. Closing and
+reopening the directory starts from its two-byte load address.
+
+To check this from BASIC with a D64 mounted, run the following program.
+Each GET# reads one byte. Adding a zero byte makes ASC work when the
+value is zero.
+
+```basic
+10 OPEN1,8,0,"$"
+20 FOR I=1 TO 7:GET#1,A$:PRINT ASC(A$+CHR$(0));:NEXT:PRINT
+30 CLOSE1
+RUN
+```
+
+Expect `1 8 1 1 0 0 18`. The first two bytes encode $0801. The next
+five begin the title line. The catalog identifies this firmware as
+version 1.1. The drive identification on channel 15 stays `FES DOS 1.0`.
 
 The FES drive medium is read-only. SAVE and disk-modifying DOS commands
 report write protection. There is no tape transport, RS-232, printer
@@ -141,7 +165,8 @@ For independent system tests, set `FES_C64_X64SC` to an absolute path
 to VICE x64sc (tested with 3.9) and run the unit command above with
 `-p 'test_c64_openrom*.py'`. Set `FES_C64_VICE_DATA` if its data directory
 is outside the normal search path. These tests run with the four built
-ROMs and true drive emulation. They check the interpreter, directory,
+ROMs and true drive emulation. They check the interpreter, directory
+resumption after an interleaved file read, end-of-file status,
 wildcards, DOS status, block reads, repeated GET#, error paths and a
 cyclic disk. VICE is optional and is never part of a build.
 
