@@ -8,7 +8,7 @@ from scripts.de25_promotion import IDENTITY, promoted_record
 
 HEAD = "25b4d3628d283a4c2ce7a17992965ecd7718a2aa"
 MENU_PACKAGE_ID = "d379d05e526d019345a6ef5b47cf4beee23b81689ab77938e00b9e1812462c1f"
-ZX81_PACKAGE_ID = "5a9a608d716e8c6f6aa8065a605799797e91b70fa7f58fbf4e87f7449d13509f"
+RAMTEST_PACKAGE_ID = "5a9a608d716e8c6f6aa8065a605799797e91b70fa7f58fbf4e87f7449d13509f"
 
 
 class De25PromotionRunnerResultTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class De25PromotionRunnerResultTests(unittest.TestCase):
         )
         return run
 
-    def test_accepts_runner_result_shapes_from_menu_and_zx81_smokes(self):
+    def test_accepts_runner_result_shapes_from_menu_and_ramtest_smokes(self):
         # These retain the real runner's top-level fields and checks while
         # omitting captured frame metadata, descriptor details, and other bulk.
         menu = self.run_evidence("menu", {
@@ -56,23 +56,23 @@ class De25PromotionRunnerResultTests(unittest.TestCase):
             "package_id": MENU_PACKAGE_ID,
             "verdict": "PASS",
         }, result_name="menu-result.json")
-        zx81 = self.run_evidence("zx81", {
+        ramtest = self.run_evidence("ramtest", {
             "kit": "D25",
             "target": "de25",
             "head": HEAD,
-            "package": f"/build/package-out/{ZX81_PACKAGE_ID}.fcore",
+            "package": f"/build/package-out/{RAMTEST_PACKAGE_ID}.fcore",
             "checks": {
                 "host_ready": {"ok": True, "detail": "ready"},
-                "core_install": {"ok": True, "detail": ZX81_PACKAGE_ID},
+                "core_install": {"ok": True, "detail": RAMTEST_PACKAGE_ID},
                 "idle_after_stop": {"ok": True, "detail": "idle"},
             },
-            "package_id": ZX81_PACKAGE_ID,
-            "descriptor": {"format": 2, "core": {"id": "fes.zx81"}},
-            "game_id": "fpga-hilq-core-baseline-zx81",
-            "core_id": "fes.zx81",
+            "package_id": RAMTEST_PACKAGE_ID,
+            "descriptor": {"format": 2, "core": {"id": "fes.ramtest"}},
+            "game_id": "fpga-hilq-core-baseline-ramtest",
+            "core_id": "fes.ramtest",
             "verdict": "PASS",
         })
-        result = promoted_record(self.baseline, HEAD, menu, zx81, "fixed-time")
+        result = promoted_record(self.baseline, HEAD, menu, ramtest, "fixed-time")
         self.assertEqual(result["verified_at_utc"], "fixed-time")
 
     def test_rejects_runner_result_missing_core_id(self):
@@ -84,15 +84,15 @@ class De25PromotionRunnerResultTests(unittest.TestCase):
             "package_id": MENU_PACKAGE_ID,
             "verdict": "PASS",
         }, result_name="menu-result.json")
-        zx81 = self.run_evidence("zx81", {
+        ramtest = self.run_evidence("ramtest", {
             "head": HEAD,
             "kit": "D25",
-            "core_id": "fes.zx81",
-            "package_id": ZX81_PACKAGE_ID,
+            "core_id": "fes.ramtest",
+            "package_id": RAMTEST_PACKAGE_ID,
             "verdict": "PASS",
         })
         with self.assertRaisesRegex(ValueError, "expected core"):
-            promoted_record(self.baseline, HEAD, menu, zx81)
+            promoted_record(self.baseline, HEAD, menu, ramtest)
 
 
 if __name__ == "__main__":

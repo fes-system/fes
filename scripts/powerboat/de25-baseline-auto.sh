@@ -8,7 +8,7 @@ BASE=/home/deano/fes-hil/baselines/current-restore-de25.json
 LOCK=/home/deano/fes-hil/hilq-state/de25-baseline-promote.lock
 E=/home/deano/fes-hil/de25-promotion
 
-# Return 0 if $1 records a verified MENU+ZX81 promotion of the 40-char SHA in $2.
+# Return 0 if $1 records a verified MENU+RAM test promotion of the 40-char SHA in $2.
 d25_already_promoted() {
   local answer
   answer=$(python3 -c 'import json, re, sys
@@ -29,8 +29,8 @@ if not match or match.group(1) != head or not verified_at:
     print("no"); raise SystemExit(0)
 parts = [part for part in evidence.split(";") if part]
 has_menu = any("baseline-menu-" in part for part in parts)
-has_zx81 = any("baseline-zx81-" in part for part in parts)
-print("yes" if has_menu and has_zx81 and len(parts) >= 2 else "no")
+has_ramtest = any("baseline-ramtest-" in part for part in parts)
+print("yes" if has_menu and has_ramtest and len(parts) >= 2 else "no")
 ' "$1" "$2" || true)
   [[ "${answer:-no}" == "yes" ]]
 }
@@ -88,7 +88,7 @@ HEARTBEAT="$Q/heartbeats/de25-promotion-${HEAD:0:8}.heartbeat"
 HEARTBEAT_PID=$!
 trap 'kill "$HEARTBEAT_PID" 2>/dev/null || true' EXIT
 cp -p "$BASE" "$E/current-restore-de25.before-$HEAD.json"
-for spec in menu:fes.menu zx81:fes.zx81; do
+for spec in menu:fes.menu ramtest:fes.ramtest; do
   name=${spec%%:*}; core=${spec#*:}; pr="baseline-$name-$(date +%Y%m%d-%H%M%S)"; build="$Q/builds/$pr-${HEAD:0:8}"
   bash "$Q/seal-remote.sh" "$pr" "$HEAD" "de25:$core" core
   grep -q '^DONE ' "$build/core-build.result"
@@ -107,4 +107,4 @@ done
 VALIDATOR="$E/de25-promotion-$HEAD.py"
 git -C "$REPO" show "$HEAD:scripts/de25_promotion.py" > "$VALIDATOR"
 python3 "$VALIDATOR" --baseline "$BASE" --head "$HEAD" \
-  --menu-run "$(cat "$E/menu-run-dir.txt")" --zx81-run "$(cat "$E/zx81-run-dir.txt")"
+  --menu-run "$(cat "$E/menu-run-dir.txt")" --ramtest-run "$(cat "$E/ramtest-run-dir.txt")"

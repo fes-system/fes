@@ -574,7 +574,7 @@ DE25 baseline
 
 - Serializes on `~/fes-hil/hilq-state/de25-baseline-promote.lock`.
 - Requires J8G `FREE` (`KIT D25 FREE (baseline verified)`).
-- Builds exact-main MENU and ZX81 with Quartus Pro 26.3, runs both
+- Builds exact-main MENU and RAM test with Quartus Pro 26.3, runs both
   packages on J8G, and publishes `current-restore-de25.json` only after
   both smokes and the restore verifier pass.
 - Does not update CBL or any other serial's

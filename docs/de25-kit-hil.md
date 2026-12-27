@@ -521,7 +521,7 @@ claimed and trigger the documented recovery path; do not report HIL PASS.
 DE25 main promotion is recorded in `current-restore-de25.json` independently
 from the Kit A/B promotion. The DE25 promotion runner serializes on
 `hilq-state/de25-baseline-promote.lock`; it builds from fetched main with the
-DE25 Quartus Pro 26.3 MENU and ZX81 producers, runs both exact packages on J8G,
+DE25 Quartus Pro 26.3 MENU and RAM test producers, runs both exact packages on J8G,
 and publishes only `current-restore-de25.json` after both smokes and the final
 restore verifier pass. It never edits the Kit A/B baseline.
 
