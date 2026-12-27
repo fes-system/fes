@@ -1,13 +1,14 @@
-# FES 68EC020 and 68EC030
+# FES 68EC020, 68EC030 and 68030
 
 The shared Motorola 68020 and 68030 with a 32-bit bus. They were written from
 Motorola's manuals, the 68020 first, for the FES Amiga 1200. They contain no RTL or
-microcode from another core. Both use the same execution unit.
+microcode from another core. All use the same execution unit.
 
 - **68EC020**, `m68020.sv`: the Amiga 1200 and CD32 cores run on it on the DE25. The
   A1200 has passed a kit test there with an open diagnostic ROM.
 - **68EC030**, `m68ec030.sv`: being built. It has both caches, the 68030's bus and
   its clock counts, and has only run in simulation.
+- **68030**, `m68030.sv`: the 68EC030 with the MMU. It too has only run in simulation.
 
 ## Using it
 
@@ -70,21 +71,41 @@ cache, and write allocate.
 Reset clears them. `PTEST` sets bit 6 of `ACUSR` if one of them has the address, and
 `PFLUSH` and `PLOAD` do nothing.
 
+## The 68030's MMU
+
+`m68030.sv` has the ports of `m68ec030.sv`. Everything above holds, and `AC0` and `AC1` are
+`TT0` and `TT1` here. Reset turns translation off, and it then has the 68EC030's clocks.
+
+- **Address.** `addr` is physical. It is worked out in the first half of S0, so it settles later
+  than the other pins; it is there when AS falls.
+- **Table searches.** A cycle whose page is not in the translation cache waits while the
+  processor reads the tables, as supervisor data with RMC low and with synchronous or
+  asynchronous cycles, never as bursts. To set the used and modified bits it writes one byte.
+- **CIOUT** also goes low for a page with the cache inhibit bit.
+- **Caches.** Both hold logical addresses, as on the real part. A hit needs no translation. The
+  data cache does not take a write that the MMU refuses.
+- **Errors.** An access that the tables do not allow ends in a bus error exception, with the logical
+  address in the frame. `PTEST` finds out why, and `RTE` runs the access again.
+
+The translation cache has 22 entries. `PMOVE`, `PTEST`, `PLOAD` and `PFLUSH` work as in the
+MC68030 User's Manual, also with translation off.
+
 ## How it works
 
 | File | Contents |
 | --- | --- |
 | `m68020_pkg.sv` | Types shared by the others |
 | `m68020_decode.sv` | What an opcode does, which opcodes are legal, and their clocks |
-| `m68030_clocks.sv` | 68EC030: the clocks of each instruction, in place of the 68020's |
-| `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words, for both |
+| `m68030_clocks.sv` | 68EC030 and 68030: the clocks of each instruction, in place of the 68020's |
+| `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words, for all |
 | `m68020_bus.sv` | 68EC020: bus cycles, port sizes, misalignment, bus errors, retries, arbitration |
-| `m68030_bus.sv` | 68EC030: the same with synchronous cycles, bursts and the data cache |
-| `m68030_ram.sv` | 68EC030: the memory of the data cache |
+| `m68030_bus.sv` | 68EC030 and 68030: the same with synchronous cycles, bursts and the data cache |
+| `m68030_mmu.sv` | 68030: the translation cache and the table search |
+| `m68030_ram.sv` | 68EC030 and 68030: the memory of the data cache |
 | `m68020_alu.sv` | Arithmetic, logic, decimal, shifts and flags |
 | `m68020_muldiv.sv` | Multiply and divide, one bit per clock |
-| `m680x0.sv` | Registers, addressing, instruction sequence, exceptions, for both |
-| `m68020.sv`, `m68ec030.sv` | The two processors with their pins |
+| `m680x0.sv` | Registers, addressing, instruction sequence, exceptions, for all |
+| `m68020.sv`, `m68ec030.sv`, `m68030.sv` | The three processors with their pins |
 
 In `m680x0.sv` the state machine only chooses. For each step it names what goes into
 the one address adder, onto the bus and into each register, and the multiplexers
@@ -119,6 +140,10 @@ still on the bus.
     followed by an indexed address are worked out from the tables around them. The manual has none
     for `PMOVE` and `PTEST`, so they are a guess.
   - Exceptions and `RTE` do not follow the tables.
+- **68030 table searches.** Their clocks do not follow the manual: a level takes three clocks on top of its bus
+  cycles, and starting and ending a search three. `N` in `MMUSR` counts an indirect descriptor as a level, which the
+  manual does not say. `PMOVE` and `PFLUSH` do not touch the caches, as on the real part, so clear them
+  when addresses change their meaning.
 - **68EC030 without an MMU.** `PMOVE` with `TC`, `CRP` or `SRP` takes the line F exception. What
   the real part does with them is not documented. `ACUSR` has bit 6 only.
 - **A block that `AC0` or `AC1` has just closed to the caches** can still hit what the data cache
@@ -174,6 +199,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `program` | 74 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
 | `timing` | Instructions and addressing modes against the clock counts of the manuals: 187 on the 68EC020, 449 on the 68EC030 |
 | `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
+| `mmu` | The 68030 behind random translation tables: `random` again, with page sizes, table shapes and descriptors that depend on the seed. Nearly every page faults at first. The bench (`mmu_model.h`) has its own table search. With it, it checks each physical address, the used and modified bits and what `PTEST` tells the handler in `paging.S`. Then it repairs the tables, and breaks others. Then 14 directed tests of the registers, the statuses, flushes, limits, protection and transparent translation in `mmu.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
 makes new random tests; about 100,000 have been run without a difference.
@@ -187,12 +213,15 @@ frame that the manual does not describe, or nothing at all.
 
 Each built alone for the DE25, with its test shell:
 
-| | 68EC020 | 68EC030 |
-| --- | --- | --- |
-| ALMs, of 46,800 | 6,251 | 7,283 |
-| Block RAMs, for the instruction cache | 2 | 2 |
-| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns |
-| Highest CPU clock from that | about 44 MHz | about 39 MHz |
+| | 68EC020 | 68EC030 | 68030 |
+| --- | --- | --- | --- |
+| ALMs, of 46,800 | 6,251 | 7,283 | 8,557 |
+| Block RAMs, for the instruction cache | 2 | 2 | 2 |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns | 12.8 ns |
+| Highest CPU clock from that | about 44 MHz | about 39 MHz | about 39 MHz |
+
+The MMU is 1,130 of the 68030's ALMs. Its lookup shares the first half of S0 with that of the data
+cache, and both are done well before AS falls.
 
 The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
 
