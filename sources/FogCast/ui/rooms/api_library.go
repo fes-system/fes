@@ -75,6 +75,7 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"set_favorite": r.librarySetFavorite,
 	})
 	r.installFolderLibraryAPI(t)
+	r.installGamesPlacesAPI(t)
 	return t
 }
 

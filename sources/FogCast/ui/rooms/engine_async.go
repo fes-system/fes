@@ -165,6 +165,8 @@ func (r *Instance) applyResult(res asyncResult) {
 		payload = r.savedFoldersTable(*res.savedSettings)
 	case res.scanStatus != nil:
 		payload = r.scanStatusTable(*res.scanStatus)
+	case res.hasPlain:
+		payload = goToLua(r.L, res.plain)
 	}
 	var errVal lua.LValue = lua.LNil
 	if res.err != nil {
