@@ -79,6 +79,18 @@ class PortTableTests(unittest.TestCase):
     TENSION_BASIS = ('version = 1\n[[basis]]\nrule = "TMC-20602"\nname = "tension"\n'
                      'match = { 0 = \'%s\' }\nqualifier = "reviewed"\n')
 
+    def test_shell_tension_covers_only_the_ddram_read_ready_register_once(self):
+        from boards.de25nano.mister_shell import signoff_bases as shell
+        name = E + 'ddram|ddram_dout_ready'
+        row = self.TENSION_ROW % name
+        [entry] = m.review(self.TENSION % 1 + row, '', shell.BASES, m.PORT_POLICY)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups']], [('ddram-read-ready-tension', 1)])
+        for other in (E + 'ddram|ddram_busy', E + 'emu|ddram|ddram_dout_ready', name + '_next'):
+            with self.subTest(other=other), self.assertRaisesRegex(m.BuildError, 'matches 0 bases'):
+                m.review(self.TENSION % 1 + self.TENSION_ROW % other, '', shell.BASES, m.PORT_POLICY)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows'):
+            m.review(self.TENSION % 2 + row + row, '', shell.BASES, m.PORT_POLICY)
+
     def test_a_tension_basis_names_registers_inside_emu_without_a_count(self):
         self.table(self.TENSION_BASIS % '<emu>mycore\\|pc\\[\\d+\\]')
         for rows in (1, 3):
@@ -350,15 +362,16 @@ class FrameStatusTests(unittest.TestCase):
     # The audio bundle's constraint has no row in a port whose core PLL runs from
     # the FPGA memory's reference pin (signoff_bases.AUDIO_NO_MIN), one row in every other.
     AUDIO = {'audio-sample-max-delay-no-min': 'TMC-20021'}
+    TENSION = {'ddram-read-ready-tension': 'TMC-20602'}
 
     def test_only_these_reviewed_rows_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
                          set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR)
-                         | set(self.AUDIO) | set(STORAGE))
+                         | set(self.AUDIO) | set(self.TENSION) | set(STORAGE))
         for name, count in STORAGE.items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), ('FLP-10000', 0, count))
-        for name, rule in (self.FPGA_DDR | self.AUDIO).items():
+        for name, rule in (self.FPGA_DDR | self.AUDIO | self.TENSION).items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))
         for name, rule in self.DDRAM.items():

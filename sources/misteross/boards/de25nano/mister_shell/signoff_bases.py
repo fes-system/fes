@@ -382,5 +382,11 @@ BASES = (
     shell_storage('ddram-write-data', 'ddram|wdata_fifo|memory', 1536, '7.5', 1,
                   'The 64-entry packed write FIFO in fes_mister_ddram uses dual-clock M20K storage. '
                   'This block holds a 24-bit slice of each entry. The finding concerns unused capacity.'),
+    {'rule': 'TMC-20602', 'name': 'ddram-read-ready-tension', 'count': 1, 'minimum': 0, 'sdc': (),
+     'match': {0: E + re.escape('ddram|ddram_dout_ready')},
+     'qualifier': 'fes_mister_ddram registers the read-ready pulse on ddram_clk for a returned beat or '
+                  'a retained line hit. It enables the core to consume the word. TMC-20602 reports the '
+                  'spread of the endpoints downstream of this register. The routed setup and hold checks '
+                  'still apply, and the FIFO pointer crossings are reviewed separately.'},
     MENU_REPLY_PIPELINE,
 )
