@@ -132,6 +132,14 @@ func settingsActionHint(kind InputKind, action, extra, leave string) string {
 	return hint
 }
 
+// topBarHint names the buttons that step through the top bar.
+func topBarHint(kind InputKind) string {
+	if kind == InputKeyboard || kind == InputMouse {
+		return "[ ] menu"
+	}
+	return "LB/RB menu"
+}
+
 func settingsRemoveHint(kind InputKind, action, extra, leave string) string {
 	hint := selectWord(kind) + " " + action + "  " + westWord(kind) + " remove  " + backWord(kind) + " " + leave
 	if extra != "" {

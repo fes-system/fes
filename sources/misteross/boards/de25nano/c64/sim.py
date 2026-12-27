@@ -49,7 +49,7 @@ def sources(output):
 def includes():
     # The C64's own files come from the staged set alone, as in Quartus.
     return [COMMON / "generated", COMMON / "rtl", SHARED / "generated",
-            BOARD / "zx81-hps", BOARD / "scanout", BOARD / "scanout/generated",
+            SHARED, BOARD / "scanout", BOARD / "scanout/generated",
             BOARD / "pc386/generated"]
 
 

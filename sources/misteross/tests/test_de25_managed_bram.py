@@ -27,7 +27,7 @@ class BramGraphTests(unittest.TestCase):
         self.parameters={name:values['after'] for name,values in B.PARAMETERS.items()}
         self.parent='\thps_subsys subsys_hps (\n .hps2fpga_arvalid (wire0)\n\t);\n'
         path=self.project/'fes_mailbox/generated/fes_de25_computer.vh';path.parent.mkdir(parents=True)
-        path.write_bytes((ROOT/'boards/de25nano/zx81-hps/generated/fes_de25_computer.vh').read_bytes())
+        path.write_bytes((ROOT/'boards/de25nano/shared-rtl/generated/fes_de25_computer.vh').read_bytes())
         path=self.project/B.HPS_IP;path.parent.mkdir(parents=True);path.write_text('unqualified IP marker fixture')
 
     def route(self,start,end,base):
