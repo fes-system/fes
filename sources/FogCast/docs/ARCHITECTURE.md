@@ -3072,6 +3072,13 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 (`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
 and reopens on it.
 
+Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
+`gfx.PromptHint` draws that word as the glyph on the pad in use, through its
+saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
+`Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
+`room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
+makes the room paint again when the player picks up another pad.
+
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
 preferences, publishes it (or, when unset, `Kit ` and the last four hex digits

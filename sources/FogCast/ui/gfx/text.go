@@ -99,7 +99,12 @@ func uiFaceLocked(sizePx int, w Weight) font.Face {
 		}
 		face = newPixelFace(face, fallback, parsed)
 	}
-	face = PromptFace(face, sizePx)
+	promptPx := sizePx
+	if w == WeightTerminal {
+		// This face's capitals are short for its size.
+		promptPx = sizePx * 3 / 4
+	}
+	face = PromptFace(face, promptPx)
 	uiFaces[key] = face
 	return face
 }

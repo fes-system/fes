@@ -253,10 +253,10 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	}
 	save := "saved"
 	if a.settingsLibrariesDirty {
-		save = "A save"
+		save = a.padHintLocked("A save")
 	}
 	return append(rows,
-		SettingsRow{ID: "add-library", Label: "Add library", Value: "A add"},
+		SettingsRow{ID: "add-library", Label: "Add library", Value: a.padHintLocked("A add")},
 		SettingsRow{ID: "save-libraries", Label: "Save libraries", Value: save},
 	)
 }
@@ -348,7 +348,7 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	}
 	rows = append(rows,
 		SettingsRow{ID: "target", Label: "Target", Value: target},
-		SettingsRow{ID: "prepare-target", Label: "Prepare target", Value: "A generate identity"},
+		SettingsRow{ID: "prepare-target", Label: "Prepare target", Value: a.padHintLocked("A generate identity")},
 	)
 	for i, draft := range a.settingsDraftTargets {
 		name := strings.TrimSpace(draft.Name)
@@ -376,10 +376,10 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	}
 	saveTargets := "saved"
 	if a.settingsTargetsDirty {
-		saveTargets = "A save"
+		saveTargets = a.padHintLocked("A save")
 	}
 	return append(rows,
-		SettingsRow{ID: "add-target", Label: "Add target", Value: "A add"},
+		SettingsRow{ID: "add-target", Label: "Add target", Value: a.padHintLocked("A add")},
 		SettingsRow{ID: "save-targets", Label: "Save targets", Value: saveTargets},
 	)
 }
@@ -414,7 +414,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 	}
 	reset := "Erases settings, not your files"
 	if a.settingsConfirm == "factory-reset" {
-		reset = "A again to erase"
+		reset = a.padHintLocked("A again to erase")
 	}
 	return append(rows,
 		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"},
@@ -428,13 +428,13 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 	if a.allCores {
 		allCores = "On"
 	}
-	devValue := "A type path · not a game"
+	devValue := a.padHintLocked("A type path · not a game")
 	if path := strings.TrimSpace(a.developmentRBFPath); path != "" {
 		devValue = path
 	}
 	release := "free"
 	if a.retainedIdleLease || a.stopResponseLost {
-		release = "A release"
+		release = a.padHintLocked("A release")
 	}
 	rows := []SettingsRow{
 		{ID: "all-cores", Label: "Show all cores · not in this release", Value: allCores},
@@ -442,7 +442,7 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 		{ID: "release-kit", Label: "Release kit", Value: release},
 	}
 	if a.localShell != nil {
-		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: "A open"})
+		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: a.padHintLocked("A open")})
 	}
 	return rows
 }
@@ -520,7 +520,7 @@ func (a *App) settingsThemeValueLocked() string {
 	base := a.settingsThemeBaseNameLocked()
 	if a.themeRevertActive {
 		secs := a.themeRevertRemainingSecondsLocked(a.clockNowLocked())
-		return fmt.Sprintf("%s  ·  A keep / B revert (%ds)", base, secs)
+		return fmt.Sprintf("%s  ·  %s (%ds)", base, a.padHintLocked("A keep  B revert"), secs)
 	}
 	return base
 }
