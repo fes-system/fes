@@ -1,4 +1,9 @@
-"""DE25 HDMI+PR persona definition and source staging for Atari 520ST (0xc0030009)."""
+"""DE25 HDMI+PR persona definition and source staging for Atari 520ST (0xc0030009).
+
+The Atari ST family owns this directory (ADR 0013): the persona wrapper and its
+window memory live here, not in the shell's hdmi_pr_shell directory. The
+family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 import importlib.util
@@ -7,7 +12,7 @@ import shutil
 
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -20,6 +25,8 @@ SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
 
+HERE = Path(__file__).resolve().parent
+
 PERSONA_ID = "atari_st"
 SPEC = {
     "hardware_id": 0xc0030009,
@@ -29,9 +36,7 @@ SPEC = {
     "capture": "de25-native",
 }
 SHELL_FILES = (
-    "atari_st_pr_window_memory.v",
     "fes_pr_window_capture_arbiter.v",
-    "persona_atari_st_wrapper.v",
     "fes_pr_computer_mailbox.v",
     "fes_pr_firmware_upload.v",
 )
@@ -39,12 +44,13 @@ SHELL_FILES = (
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/atari-st/hdmi_pr_persona",
         "boards/de25nano/atari-st/derive.py",
+        "boards/de25nano/atari-st/fes_st_med_high_capture.v",
+        "boards/de25nano/atari-st/fes_st_rom_sdram.v",
         "boards/de25nano/pc386/derive.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
-        "boards/de25nano/shared-rtl/fes_st_rom_sdram.v",
-        "boards/de25nano/shared-rtl/fes_st_med_high_capture.v",
         "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
         "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
@@ -147,15 +153,15 @@ def stage_sources(project: Path, output: Path) -> str:
         ROOT / "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
         BOARD / "shared-rtl/fes_firmware_upload.v",
-        BOARD / "shared-rtl/fes_st_rom_sdram.v",
-        BOARD / "shared-rtl/fes_st_med_high_capture.v",
+        BOARD / "atari-st/fes_st_rom_sdram.v",
+        BOARD / "atari-st/fes_st_med_high_capture.v",
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         SHELL_RTL / "fes_pr_computer_mailbox.v",
         SHELL_RTL / "fes_pr_firmware_upload.v",
-        SHELL_RTL / "atari_st_pr_window_memory.v",
+        HERE / "atari_st_pr_window_memory.v",
         SHELL_RTL / "fes_pr_window_capture_arbiter.v",
-        SHELL_RTL / "persona_atari_st_wrapper.v",
+        HERE / "persona_atari_st_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
 

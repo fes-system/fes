@@ -125,15 +125,15 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 	switch {
 	case st.PairingActive:
 		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
-			pairValue = fmt.Sprintf("Pairing (%ds)  ·  A stop", sec)
+			pairValue = a.padHintLocked(fmt.Sprintf("Pairing (%ds)  ·  A stop", sec))
 		} else {
-			pairValue = "Pairing  ·  A stop"
+			pairValue = a.padHintLocked("Pairing  ·  A stop")
 		}
 	case st.DongleConnected:
 		if a.settingsConfirm == "bt-pair" {
-			pairValue = "A again to pair a nearby pad or keyboard"
+			pairValue = a.padHintLocked("A again to pair a nearby pad or keyboard")
 		} else {
-			pairValue = "A pair (30s)"
+			pairValue = a.padHintLocked("A pair (30s)")
 		}
 	}
 	rows := []SettingsRow{
@@ -160,7 +160,7 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 		var value string
 		switch {
 		case a.settingsConfirm == id:
-			value = "A again to forget"
+			value = a.padHintLocked("A again to forget")
 		case dev.Connected:
 			if dev.Slot > 0 {
 				value = fmt.Sprintf("Connected  ·  P%d", dev.Slot)

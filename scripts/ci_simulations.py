@@ -30,6 +30,7 @@ TARGETS = {
     '6502': ('sim-fes-6502',),
     'm68000': ('sim-fes-m68000',),
     'm68020': ('sim-fes-m68020',),
+    'm68882': ('sim-fes-m68882',),
     'arm': ('sim-fes-arm',),
     'ramtest': ('sim-fes-ramtest',),
     'riscv': ('sim-fes-riscv',),
