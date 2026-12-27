@@ -430,7 +430,7 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
             (build / 'seal.result').write_text('DONE /tmp/a.fcore ' + 'a' * 64 + ' fes.menu\n')
             self.assertFalse(hilq.needs_seal(root, pr, head))
         promoter = (self.dir / 'de25-baseline-auto.sh').read_text()
-        self.assertIn('menu:fes.menu ramtest:fes.ramtest', promoter)
+        self.assertIn('menu:fes.menu ramtest:fes.ramtest@sdram', promoter)
 
     def test_running_marker_does_not_block_the_license_fallback(self):
         """de25-seal-remote.sh writes RUNNING, then re-invokes the sealer locally."""

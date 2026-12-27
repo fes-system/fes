@@ -88,7 +88,8 @@ HEARTBEAT="$Q/heartbeats/de25-promotion-${HEAD:0:8}.heartbeat"
 HEARTBEAT_PID=$!
 trap 'kill "$HEARTBEAT_PID" 2>/dev/null || true' EXIT
 cp -p "$BASE" "$E/current-restore-de25.before-$HEAD.json"
-for spec in menu:fes.menu ramtest:fes.ramtest; do
+# The RAM test has eight models; sdram is its default. A plain fes.ramtest builds all eight.
+for spec in menu:fes.menu ramtest:fes.ramtest@sdram; do
   name=${spec%%:*}; core=${spec#*:}; pr="baseline-$name-$(date +%Y%m%d-%H%M%S)"; build="$Q/builds/$pr-${HEAD:0:8}"
   bash "$Q/seal-remote.sh" "$pr" "$HEAD" "de25:$core" core
   grep -q '^DONE ' "$build/core-build.result"
