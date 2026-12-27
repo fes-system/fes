@@ -31,6 +31,7 @@ PRIVATE_FILES = {'fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-
 PRIVATE_DIRECTORIES = ('fogcast/ssh/',)
 BOOT_ENVIRONMENT = 'linux/u-boot.txt'
 DUALBOOT_CFG = 'fes/boot.cfg'
+DUALBOOT_CFG_MAX_BYTES = 256
 DUALBOOT_TRIGGER_FILES = {DUALBOOT_CFG, 'fes/upload.bin', 'fes/linux.itb'}
 DUALBOOT_REQUIRED_FILES = {'u-boot.itb', *DUALBOOT_TRIGGER_FILES}
 DUALBOOT_OSES = ('fesos', 'linux')
@@ -92,27 +93,33 @@ def mtools(*arguments):
 
 
 def parse_dualboot_cfg(content):
-    """Validate FES/BOOT.CFG for a fresh public dual-boot card and return its default OS."""
-    try:
-        text = content.decode('utf-8')
-    except UnicodeDecodeError as error:
-        raise ValueError(f'{DUALBOOT_CFG} is not valid UTF-8') from error
+    """Validate FES/BOOT.CFG against selector.c's fes_dualboot_parse_cfg contract."""
+    if len(content) > DUALBOOT_CFG_MAX_BYTES:
+        raise ValueError(f'{DUALBOOT_CFG} exceeds {DUALBOOT_CFG_MAX_BYTES} bytes')
+    for byte in content:
+        if (byte < 0x20 and byte not in (0x09, 0x0A, 0x0D)) or byte >= 0x7F:
+            raise ValueError(f'{DUALBOOT_CFG} contains non-ASCII or control byte')
+    text = content.decode('ascii')
     default_os = None
     saw_format = False
     saw_next = False
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
+    for raw_line in text.split('\n'):
+        if raw_line.endswith('\r'):
+            raw_line = raw_line[:-1]
+        line = raw_line.strip(' \t')
         if not line or line.startswith('#'):
             continue
         if '=' not in line:
             raise ValueError(f'{DUALBOOT_CFG} contains malformed line: {line}')
-        key, value = (part.strip() for part in line.split('=', 1))
+        key, value = (part.strip(' \t') for part in line.split('=', 1))
         if key == 'format':
             if saw_format or value != '1':
                 raise ValueError(f'{DUALBOOT_CFG} has invalid format={value}')
             saw_format = True
         elif key == 'next':
-            if saw_next or value:
+            if saw_next:
+                raise ValueError(f'{DUALBOOT_CFG} repeats next=')
+            if value:
                 raise ValueError(f'the image belongs to one card: {DUALBOOT_CFG} contains a next= override')
             saw_next = True
         elif key == 'default':
@@ -123,6 +130,8 @@ def parse_dualboot_cfg(content):
             default_os = value
         else:
             raise ValueError(f'{DUALBOOT_CFG} contains unknown key: {key}')
+    if not saw_format:
+        raise ValueError(f'{DUALBOOT_CFG} is missing format=1')
     if default_os is None:
         raise ValueError(f'{DUALBOOT_CFG} is missing default=')
     return default_os
