@@ -4126,6 +4126,18 @@ with the bearer token can query the target agent's authenticated
 `GET /v1/content-page` on `:8182`. Paired-launcher and source listeners do not
 expose the PIN.
 
+On Linux the person can turn the PIN off in Settings › Storage ("Games page
+PIN"): Tenfoot sends loopback `PUT /api/v1/content-page`
+`{"pin_required": false}` and the host saves the choice in
+`/media/fat/fogcast/content-page.json`. With the PIN off, the page's API asks
+only for the `X-FES-Content` header, so anyone on the network can open it, and
+`GET /api/state` reports `pin_off` so the page shows no Sign out. Turning the
+PIN back on ends every session. A missing or unreadable file asks for the PIN.
+`GET /api/v1/content-page` reports `pin_required`; Tenfoot offers the switch
+only where it is present (FesOS doesn't have it yet). First-run setup's games
+folder step names the page's address, and its PIN while it has one
+(`room.setup_status()` `games_page` / `games_page_pin`).
+
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`
