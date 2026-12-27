@@ -1962,6 +1962,28 @@ index 0 for the BIOS, 2 for data sectors and 4 for CD audio. The worker
 waits for the core's audio FIFO before priming two sectors. Region changes
 apply to the next load because they can retune the SDRAM clock.
 
+A format-6 DE25 shell package with the paired `sega32x` firmware slot
+also accepts a `FESBOOT1` prefix. Its only allowed entries are the
+2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
+The raw disc reader verifies the header and reads both ROMs from the
+same open file as the disc. It checks the digest over the complete
+`FESMCD1` part, so adding the pair leaves disc identity and saves intact.
+The shell driver clears RUN and verifies readback for an expansion launch.
+The adapter checks emu.RESET, which the console's status bit 0 cannot assert.
+The drive sends the pair as one wide file after loading the CD BIOS and
+backup RAM. The driver restores RUN before releasing console reset.
+A transfer failure leaves reset asserted and requires a fresh session.
+A bare disc leaves RUN unchanged and skips file 6.
+
+On DE25 a bound `32x` stream selects the separate cartridge bus when
+the package also declares the required `sega32xcart` slot. The runtime
+requires an additional 256-byte vector ROM after the master and slave,
+checks the linear image header and hashes only the cartridge bytes.
+With RUN low, FileIO 64 loads the game first and selects cartridge
+mode. FileIO 6 then sends the three ROMs as one 3,328-byte transfer.
+Failure requires a fresh session. The cartridge path opens no drive
+or backup file and starts no CD polling worker.
+
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it
 back on Stop. The persistent record binds the exact media digest to the

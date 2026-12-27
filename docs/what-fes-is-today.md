@@ -47,9 +47,10 @@ from two places:
 
 The move out of fes is under way, not finished:
 
-- [fes-spectrum](https://github.com/fes-system/fes-spectrum) is the first
-  family to move. fes no longer has a copy of the Spectrum. Its pin in
-  fes-distribution waits for the fes pin there to pass the removal.
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st) have moved. fes no
+  longer has a copy of either. Their pins in fes-distribution wait for the
+  fes pin there to pass each removal.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -80,7 +81,7 @@ There are three operating-system images:
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
 | DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the intended primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). It runs on kits but is not published. Builds need `FES_EXPERIMENTAL_DE25_EMBEDDED=1` |
+| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
 FesOS takes over when it passes the OS contract and automated kit tests
 ([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
@@ -102,7 +103,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
 | `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
-| `fes.atari-st` | Atari 520ST | both | Catalog |
+| `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
@@ -137,7 +138,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3**: a design study and a PowerPC 603e.
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
   one ARM program reads the buttons and pen state. The other receives the

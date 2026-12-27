@@ -91,11 +91,11 @@ git clone --depth 1 --branch de25_nano_revA_v1.0 \
 git clone --depth 1 --branch de25_nano_revA_v1.0 \
   https://github.com/terasic/u-boot-socfpga.git out/vendor-uboot
 
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/firmware/build_terasic.py \
+python3 platform/embedded/firmware/build_terasic.py \
   --reference-repo out/vendor-tfa --cross-prefix /absolute/path/aarch64-linux-gnu- \
   --output out/vendor-bl31
 
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/firmware/build_terasic_uboot.py \
+python3 platform/embedded/firmware/build_terasic_uboot.py \
   --reference-repo out/vendor-uboot --bl31-build out/vendor-bl31 \
   --cross-prefix /absolute/path/aarch64-linux-gnu- --output out/vendor-uboot-build
 ```

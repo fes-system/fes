@@ -546,7 +546,12 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.requestScan()
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "replaced": replace})
+	result := map[string]any{"name": name, "replaced": replace}
+	if query.Get("system") == string(protocol.ArcadePlatform) && !catalog.IsArcadeGame(name) {
+		result["note"] = name + " is not a game FES knows, so it will not be listed on its own. " +
+			"Add the .mra file of a game that uses it."
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // gameFile is the folder and file name of a scanned game in a library
