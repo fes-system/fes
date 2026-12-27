@@ -12,9 +12,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 FES = ROOT.parents[1]
 
+# fes's scripts/cores.py and the cores/ directory here share the name `cores`.
+# Give it back after the import, or the next `cores.fes-pc386` import fails.
+package = sys.modules.pop("cores", None)
 with patch.object(sys, "path", [str(FES / "scripts"), str(FES / "tests"), *sys.path]):
     import factory_video_evidence as evidence
     import factory_video_parts as video
+sys.modules.pop("cores", None)
+if package is not None:
+    sys.modules["cores"] = package
 
 
 class AtariStProducerEvidenceTests(evidence.ProducerEvidenceCases, unittest.TestCase):
