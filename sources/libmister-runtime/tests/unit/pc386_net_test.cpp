@@ -226,9 +226,12 @@ void TestUserNetStack()
 		saw_udp = true;
 	};
 	cb.on_tcp_syn = [&](const UserNetStack::TcpKey& k) { last_key = k; saw_tcp_syn = true; };
-	cb.on_tcp_data = [&](const UserNetStack::TcpKey&, const std::uint8_t* d, std::size_t n) {
+	cb.on_tcp_data = [&](const UserNetStack::TcpKey&, const std::uint8_t* d, std::size_t n,
+		std::uint16_t* new_win) -> std::size_t {
 		assert(n == 5 && std::memcmp(d, "HELLO", 5) == 0);
 		saw_tcp_data = true;
+		*new_win = 65530u;
+		return n;
 	};
 	cb.on_tcp_fin = [&](const UserNetStack::TcpKey&) { saw_tcp_fin = true; };
 	UserNetStack stack(gmac, cb);
@@ -324,6 +327,107 @@ void TestUserNetStack()
 	std::cout << "[PASS] UserNetStack ARP/DHCP/ICMP/UDP/TCP\n";
 }
 
+void TestTcpWindowingRetransmitAndPartialAck()
+{
+	const MacAddr gmac{0x02, 0xFE, 0x53, 0x11, 0x22, 0x44};
+	std::vector<std::vector<std::uint8_t>> emitted;
+	std::size_t tx_buf_limit = 5;
+	std::size_t tx_buf_used = 0;
+	bool saw_fin = false;
+	UserNetStack::TcpKey key;
+
+	UserNetStack::Callbacks cb;
+	cb.emit_frame = [&](const std::vector<std::uint8_t>& f) { emitted.push_back(f); };
+	cb.on_tcp_syn = [&](const UserNetStack::TcpKey& k) { key = k; };
+	cb.on_tcp_data = [&](const UserNetStack::TcpKey&, const std::uint8_t*, std::size_t n,
+		std::uint16_t* new_win) -> std::size_t {
+		std::size_t room = (tx_buf_used < tx_buf_limit) ? (tx_buf_limit - tx_buf_used) : 0;
+		std::size_t take = (n < room) ? n : room;
+		tx_buf_used += take;
+		*new_win = static_cast<std::uint16_t>(tx_buf_limit - tx_buf_used);
+		return take;
+	};
+	cb.on_tcp_fin = [&](const UserNetStack::TcpKey&) { saw_fin = true; };
+
+	UserNetStack stack(gmac, cb);
+	auto make_tcp = [&](std::uint32_t seq, std::uint32_t ack, std::uint8_t flags,
+		std::uint16_t win, const char* payload, std::size_t plen) {
+		std::vector<std::uint8_t> f(std::max<std::size_t>(60, 54 + plen), 0);
+		WriteBe16(f.data() + 12, 0x0800);
+		f[14] = 0x45;
+		WriteBe16(f.data() + 16, static_cast<std::uint16_t>(40 + plen));
+		f[22] = 64; f[23] = 6;
+		std::memcpy(f.data() + 26, UserNetStack::kGuestIp.data(), 4);
+		f[30] = 9; f[31] = 8; f[32] = 7; f[33] = 6;
+		WriteBe16(f.data() + 34, 51000); WriteBe16(f.data() + 36, 443);
+		WriteBe32(f.data() + 38, seq); WriteBe32(f.data() + 42, ack);
+		f[46] = 0x50; f[47] = flags;
+		WriteBe16(f.data() + 48, win);
+		if (plen > 0) std::memcpy(f.data() + 54, payload, plen);
+		return f;
+	};
+	auto read_be32 = [](const std::uint8_t* p) {
+		return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) |
+		       (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
+	};
+	auto read_be16 = [](const std::uint8_t* p) {
+		return static_cast<std::uint16_t>((std::uint16_t(p[0]) << 8) | p[1]);
+	};
+
+	// SYN with small 4-byte guest window
+	auto syn = make_tcp(100, 0, 0x02, 4, nullptr, 0);
+	stack.OnGuestFrame(syn.data(), syn.size(), 1000);
+	stack.InjectTcpSynAck(key, 1000);
+	assert(emitted.size() == 1 && emitted[0][47] == 0x12);
+	const std::uint32_t host_isn = read_be32(emitted[0].data() + 38);
+	emitted.clear();
+
+	// Outbound partial ACK when tx_buf only fits 5 of 8 bytes (and FIN must NOT fire!)
+	auto data_fin = make_tcp(101, host_isn + 1, 0x19, 4, "ABCDEFGH", 8);
+	stack.OnGuestFrame(data_fin.data(), data_fin.size(), 1010);
+	assert(tx_buf_used == 5);
+	assert(!saw_fin);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 42) == 106u); // ACKed only 5 bytes!
+	assert(read_be16(emitted[0].data() + 48) == 0u);   // advertised zero window!
+	emitted.clear();
+
+	// Inbound retention + guest_rwnd=4 backpressure + RTO retransmit + ACK drain
+	const std::uint8_t inbound[] = "0123456789";
+	assert(stack.InjectTcpData(key, inbound, 10, 1020) == 10);
+	stack.TickTcp(1020, 10);
+	assert(emitted.size() == 1);
+	assert(std::memcmp(emitted[0].data() + 54, "0123", 4) == 0);
+	assert(read_be32(emitted[0].data() + 38) == host_isn + 1);
+	emitted.clear();
+
+	// Window full -> no new segment before ACK or RTO
+	stack.TickTcp(1050, 10);
+	assert(emitted.empty());
+
+	// RTO elapsed -> retransmits "0123" from host_una
+	stack.TickTcp(1020 + UserNetStack::kTcpRtoMs + 10, 10);
+	assert(emitted.size() == 1);
+	assert(std::memcmp(emitted[0].data() + 54, "0123", 4) == 0);
+	emitted.clear();
+
+	// Guest ACKs first 4 bytes and opens window to 16 -> sends remaining "456789"
+	auto ack4 = make_tcp(106, host_isn + 5, 0x10, 16, nullptr, 0);
+	stack.OnGuestFrame(ack4.data(), ack4.size(), 1300);
+	stack.TickTcp(1300, 10);
+	assert(emitted.size() == 1);
+	assert(std::memcmp(emitted[0].data() + 54, "456789", 6) == 0);
+	assert(read_be32(emitted[0].data() + 38) == host_isn + 5);
+	emitted.clear();
+
+	// Guest ACKs all remaining bytes -> inbound empty
+	auto ack10 = make_tcp(106, host_isn + 11, 0x10, 16, nullptr, 0);
+	stack.OnGuestFrame(ack10.data(), ack10.size(), 1310);
+	assert(!stack.TcpHasPendingInbound(key));
+
+	std::cout << "[PASS] TCP windowing, RTO retransmit, partial ACK, FIN deferral\n";
+}
+
 } // namespace
 
 int main()
@@ -333,6 +437,7 @@ int main()
 	TestIpxEthernetCodec();
 	TestDosboxIpxHub();
 	TestUserNetStack();
+	TestTcpWindowingRetransmitAndPartialAck();
 	std::cout << "ALL pc386_net_test CHECKS PASSED\n";
 	return 0;
 }

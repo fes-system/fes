@@ -647,14 +647,14 @@ std::uint16_t UserNetStack::InternetChecksum(const std::uint8_t* data, std::size
 UserNetStack::UserNetStack(const MacAddr& guest_mac, Callbacks cb)
 	: guest_mac_(guest_mac), cb_(std::move(cb)) {}
 
-void UserNetStack::OnGuestFrame(const std::uint8_t* frame, std::size_t len)
+void UserNetStack::OnGuestFrame(const std::uint8_t* frame, std::size_t len, std::uint64_t now_ms)
 {
 	if (!frame || len < kEthHdrBytes) return;
 	const std::uint16_t ethertype = ReadBe16(frame + 12);
 	if (ethertype == 0x0806u) {
 		HandleArp(frame + kEthHdrBytes, len - kEthHdrBytes);
 	} else if (ethertype == 0x0800u) {
-		HandleIpv4(frame + kEthHdrBytes, len - kEthHdrBytes);
+		HandleIpv4(frame + kEthHdrBytes, len - kEthHdrBytes, now_ms);
 	}
 }
 
@@ -684,7 +684,7 @@ void UserNetStack::HandleArp(const std::uint8_t* pkt, std::size_t len)
 	cb_.emit_frame(out);
 }
 
-void UserNetStack::HandleIpv4(const std::uint8_t* pkt, std::size_t len)
+void UserNetStack::HandleIpv4(const std::uint8_t* pkt, std::size_t len, std::uint64_t now_ms)
 {
 	if (len < 20) return;
 	if ((pkt[0] >> 4) != 4) return;
@@ -705,7 +705,7 @@ void UserNetStack::HandleIpv4(const std::uint8_t* pkt, std::size_t len)
 	} else if (proto == 17) {
 		HandleUdp(src, dst, l4, l4_len);
 	} else if (proto == 6) {
-		HandleTcp(src, dst, l4, l4_len);
+		HandleTcp(src, dst, l4, l4_len, now_ms);
 	}
 }
 
@@ -805,6 +805,14 @@ UserNetStack::TcpConn* UserNetStack::FindTcp(const TcpKey& key)
 	return nullptr;
 }
 
+const UserNetStack::TcpConn* UserNetStack::FindTcp(const TcpKey& key) const
+{
+	for (const auto& c : tcp_conns_) {
+		if (c.key == key) return &c;
+	}
+	return nullptr;
+}
+
 void UserNetStack::RemoveTcp(const TcpKey& key)
 {
 	tcp_conns_.erase(std::remove_if(tcp_conns_.begin(), tcp_conns_.end(),
@@ -812,7 +820,7 @@ void UserNetStack::RemoveTcp(const TcpKey& key)
 }
 
 void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
-	const std::uint8_t* pkt, std::size_t len)
+	const std::uint8_t* pkt, std::size_t len, std::uint64_t now_ms)
 {
 	if (len < 20) return;
 	const std::size_t hdr_len = static_cast<std::size_t>((pkt[12] >> 4) & 0x0Fu) * 4u;
@@ -822,7 +830,9 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 	key.src_port = ReadBe16(pkt);
 	key.dst_port = ReadBe16(pkt + 2);
 	const std::uint32_t seq = ReadBe32(pkt + 4);
+	const std::uint32_t ack_num = ReadBe32(pkt + 8);
 	const std::uint8_t flags = pkt[13];
+	const std::uint16_t guest_win = ReadBe16(pkt + 14);
 	const bool syn = (flags & 0x02u) != 0;
 	const bool ack = (flags & 0x10u) != 0;
 	const bool fin = (flags & 0x01u) != 0;
@@ -840,22 +850,55 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 		TcpConn conn;
 		conn.key = key;
 		conn.guest_next_seq = seq + 1;
+		conn.host_una = tcp_isn_;
 		conn.host_next_seq = tcp_isn_;
+		conn.guest_rwnd = guest_win;
+		conn.local_rwnd = 65535u;
+		conn.last_tx_ms = now_ms;
 		tcp_isn_ += 65537u;
-		tcp_conns_.push_back(conn);
+		tcp_conns_.push_back(std::move(conn));
 		if (cb_.on_tcp_syn) cb_.on_tcp_syn(key);
 		return;
 	}
 	TcpConn* conn = FindTcp(key);
 	if (!conn) return;
-	if (data_len > 0 && seq == conn->guest_next_seq) {
-		conn->guest_next_seq += static_cast<std::uint32_t>(data_len);
-		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x10u, nullptr, 0);
-		if (cb_.on_tcp_data) cb_.on_tcp_data(key, data, data_len);
+	conn->guest_rwnd = guest_win;
+	if (ack && conn->syn_acked) {
+		const std::uint32_t in_flight = conn->host_next_seq - conn->host_una;
+		const std::uint32_t delta = ack_num - conn->host_una;
+		if (delta > 0 && delta <= in_flight) {
+			if (conn->host_fin_sent && delta == in_flight && conn->to_guest.empty()) {
+				conn->host_fin_acked = true;
+			}
+			const std::size_t bytes_acked = std::min<std::size_t>(delta, conn->to_guest.size());
+			if (bytes_acked > 0) {
+				conn->to_guest.erase(conn->to_guest.begin(),
+					conn->to_guest.begin() + static_cast<std::ptrdiff_t>(bytes_acked));
+			}
+			conn->host_una = ack_num;
+			conn->dup_acks = 0;
+			conn->last_tx_ms = now_ms;
+		} else if (delta == 0 && data_len == 0 && !fin && in_flight > 0) {
+			if (++conn->dup_acks >= 3) {
+				conn->host_next_seq = conn->host_una;
+				if (conn->to_guest.empty() && conn->host_fin_sent && !conn->host_fin_acked) {
+					conn->host_fin_sent = false;
+				}
+				conn->dup_acks = 0;
+			}
+		}
 	}
-	if (fin) {
+	if (data_len > 0 && seq == conn->guest_next_seq) {
+		std::uint16_t new_win = conn->local_rwnd;
+		std::size_t accepted = cb_.on_tcp_data ? cb_.on_tcp_data(key, data, data_len, &new_win) : data_len;
+		if (accepted > data_len) accepted = data_len;
+		conn->guest_next_seq += static_cast<std::uint32_t>(accepted);
+		conn->local_rwnd = new_win;
+		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x10u, conn->local_rwnd, nullptr, 0);
+	}
+	if (fin && (seq + static_cast<std::uint32_t>(data_len) == conn->guest_next_seq)) {
 		conn->guest_next_seq += 1;
-		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x10u, nullptr, 0);
+		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x10u, conn->local_rwnd, nullptr, 0);
 		if (cb_.on_tcp_fin) cb_.on_tcp_fin(key);
 	}
 }
@@ -921,7 +964,7 @@ void UserNetStack::InjectIcmpEchoReply(const Ipv4Addr& src_ip, std::uint16_t id,
 }
 
 void UserNetStack::EmitTcpSegment(const TcpKey& key, std::uint32_t seq, std::uint32_t ack,
-	std::uint8_t flags, const std::uint8_t* data, std::size_t len)
+	std::uint8_t flags, std::uint16_t window, const std::uint8_t* data, std::size_t len)
 {
 	std::vector<std::uint8_t> l4(20 + len, 0);
 	WriteBe16(l4.data(), key.dst_port);
@@ -930,50 +973,123 @@ void UserNetStack::EmitTcpSegment(const TcpKey& key, std::uint32_t seq, std::uin
 	WriteBe32(l4.data() + 8, ack);
 	l4[12] = 0x50u;
 	l4[13] = flags;
-	WriteBe16(l4.data() + 14, 16384u);
+	WriteBe16(l4.data() + 14, window);
 	if (len > 0 && data) std::memcpy(l4.data() + 20, data, len);
 	WriteBe16(l4.data() + 16, InternetChecksum(l4.data(), l4.size(),
 		PseudoHeaderSum(key.dst_ip, kGuestIp, 6, l4.size())));
 	EmitIpv4(key.dst_ip, kGuestIp, 6, l4.data(), l4.size());
 }
 
-void UserNetStack::InjectTcpSynAck(const TcpKey& key)
+void UserNetStack::InjectTcpSynAck(const TcpKey& key, std::uint64_t now_ms)
 {
 	TcpConn* conn = FindTcp(key);
 	if (!conn || conn->syn_acked) return;
 	conn->syn_acked = true;
-	EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x12u, nullptr, 0);
-	conn->host_next_seq += 1;
+	EmitTcpSegment(key, conn->host_una, conn->guest_next_seq, 0x12u, conn->local_rwnd, nullptr, 0);
+	conn->host_una += 1;
+	conn->host_next_seq = conn->host_una;
+	conn->last_tx_ms = now_ms;
 }
 
-void UserNetStack::InjectTcpData(const TcpKey& key, const std::uint8_t* data, std::size_t len)
+std::size_t UserNetStack::InjectTcpData(const TcpKey& key, const std::uint8_t* data, std::size_t len,
+	std::uint64_t)
 {
 	TcpConn* conn = FindTcp(key);
-	if (!conn || !conn->syn_acked || len == 0) return;
-	constexpr std::size_t kMss = 1400;
-	std::size_t off = 0;
-	while (off < len) {
-		const std::size_t chunk = std::min(kMss, len - off);
-		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x18u, data + off, chunk);
-		conn->host_next_seq += static_cast<std::uint32_t>(chunk);
-		off += chunk;
+	if (!conn || !conn->syn_acked || conn->host_fin_queued || len == 0 || !data) return 0;
+	const std::size_t room = (conn->to_guest.size() < kMaxToGuestBytes)
+		? (kMaxToGuestBytes - conn->to_guest.size()) : 0;
+	const std::size_t accepted = std::min(len, room);
+	if (accepted > 0) {
+		conn->to_guest.insert(conn->to_guest.end(), data, data + accepted);
 	}
+	return accepted;
 }
 
-void UserNetStack::InjectTcpFin(const TcpKey& key)
+void UserNetStack::InjectTcpFin(const TcpKey& key, std::uint64_t)
 {
 	TcpConn* conn = FindTcp(key);
-	if (!conn) return;
-	EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x11u, nullptr, 0);
-	conn->host_next_seq += 1;
+	if (!conn || conn->host_fin_queued) return;
+	conn->host_fin_queued = true;
 }
 
 void UserNetStack::InjectTcpRst(const TcpKey& key)
 {
 	TcpConn* conn = FindTcp(key);
 	if (conn) {
-		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x14u, nullptr, 0);
+		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x14u, conn->local_rwnd, nullptr, 0);
 		RemoveTcp(key);
+	}
+}
+
+void UserNetStack::UpdateTcpLocalWindow(const TcpKey& key, std::uint16_t new_window)
+{
+	TcpConn* conn = FindTcp(key);
+	if (!conn) return;
+	const std::uint16_t prev = conn->local_rwnd;
+	conn->local_rwnd = new_window;
+	if (conn->syn_acked && prev < 1400u && (new_window >= 1400u || new_window == 65535u)) {
+		EmitTcpSegment(key, conn->host_next_seq, conn->guest_next_seq, 0x10u, new_window, nullptr, 0);
+	}
+}
+
+std::size_t UserNetStack::TcpInboundSpace(const TcpKey& key) const
+{
+	const TcpConn* conn = FindTcp(key);
+	if (!conn || !conn->syn_acked || conn->host_fin_queued || conn->to_guest.size() >= kMaxToGuestBytes) {
+		return 0;
+	}
+	return kMaxToGuestBytes - conn->to_guest.size();
+}
+
+bool UserNetStack::TcpHasPendingInbound(const TcpKey& key) const
+{
+	const TcpConn* conn = FindTcp(key);
+	if (!conn) return false;
+	if (!conn->to_guest.empty()) return true;
+	if (conn->host_fin_queued && !conn->host_fin_acked) return true;
+	return false;
+}
+
+void UserNetStack::TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget)
+{
+	constexpr std::size_t kMss = 1400u;
+	std::vector<std::uint8_t> chunk_buf;
+	for (auto& conn : tcp_conns_) {
+		if (!conn.syn_acked || rx_frame_budget == 0) continue;
+		const std::uint32_t in_flight_now = conn.host_next_seq - conn.host_una;
+		if (in_flight_now > 0 && now_ms >= conn.last_tx_ms && (now_ms - conn.last_tx_ms) >= kTcpRtoMs) {
+			conn.host_next_seq = conn.host_una;
+			if (conn.to_guest.empty() && conn.host_fin_sent && !conn.host_fin_acked) {
+				conn.host_fin_sent = false;
+			}
+		}
+		while (rx_frame_budget > 0) {
+			const std::size_t in_flight = static_cast<std::size_t>(conn.host_next_seq - conn.host_una);
+			if (in_flight < conn.to_guest.size()) {
+				const std::size_t win_room = (conn.guest_rwnd > in_flight)
+					? (conn.guest_rwnd - in_flight) : 0;
+				if (win_room == 0) break;
+				const std::size_t avail = conn.to_guest.size() - in_flight;
+				const std::size_t chunk = std::min(std::min(kMss, avail), win_room);
+				chunk_buf.assign(conn.to_guest.begin() + static_cast<std::ptrdiff_t>(in_flight),
+					conn.to_guest.begin() + static_cast<std::ptrdiff_t>(in_flight + chunk));
+				EmitTcpSegment(conn.key, conn.host_next_seq, conn.guest_next_seq, 0x18u,
+					conn.local_rwnd, chunk_buf.data(), chunk_buf.size());
+				conn.host_next_seq += static_cast<std::uint32_t>(chunk);
+				conn.last_tx_ms = now_ms;
+				--rx_frame_budget;
+			} else if (conn.host_fin_queued && !conn.host_fin_sent && conn.to_guest.empty()) {
+				EmitTcpSegment(conn.key, conn.host_next_seq, conn.guest_next_seq, 0x11u,
+					conn.local_rwnd, nullptr, 0);
+				conn.host_next_seq += 1;
+				conn.host_fin_sent = true;
+				conn.last_tx_ms = now_ms;
+				--rx_frame_budget;
+				break;
+			} else {
+				break;
+			}
+		}
 	}
 }
 

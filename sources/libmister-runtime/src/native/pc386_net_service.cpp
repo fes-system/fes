@@ -25,6 +25,7 @@ namespace {
 
 constexpr std::size_t kMaxUdpFlows = 64;
 constexpr std::size_t kMaxTcpFlows = 32;
+constexpr std::size_t kMaxTcpTxBuf = 65536u;
 constexpr std::size_t kMaxIcmpFlows = 8;
 constexpr std::size_t kMaxRxQueue = 64;
 constexpr std::uint64_t kUdpTimeoutMs = 60000;
@@ -280,8 +281,8 @@ Error Pc386NetService::Start(DiskWindow* disk_window, const Pc386NetConfig& conf
 				HandleNatTcpSyn(key, SteadyNowMs());
 			};
 			cb.on_tcp_data = [this](const UserNetStack::TcpKey& key,
-				const std::uint8_t* data, std::size_t len) {
-				HandleNatTcpData(key, data, len, SteadyNowMs());
+				const std::uint8_t* data, std::size_t len, std::uint16_t* new_window) {
+				return HandleNatTcpData(key, data, len, new_window, SteadyNowMs());
 			};
 			cb.on_tcp_fin = [this](const UserNetStack::TcpKey& key) {
 				HandleNatTcpFin(key);
@@ -315,7 +316,7 @@ void Pc386NetService::Stop()
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		stop_requested_ = true;
-		resolve_to_cancel = std::move(resolve_state_);
+		resolve_to_cancel = resolve_state_;
 		cv_.notify_all();
 		if (worker_.joinable()) {
 			to_join = std::move(worker_);
@@ -330,6 +331,7 @@ void Pc386NetService::Stop()
 	}
 	CloseAllSockets();
 	std::lock_guard<std::mutex> lock(mutex_);
+	resolve_state_.reset();
 	window_.Shutdown();
 	if (disk_window_ && grant_fd_ >= 0) {
 		(void)disk_window_->ClosePersistent(grant_fd_, mapped_, mapped_bytes_);
@@ -410,7 +412,7 @@ void Pc386NetService::SendUdpTo(int fd, const DosboxIpxHub::Endpoint& to,
 void Pc386NetService::HandleGuestTx(const std::vector<std::uint8_t>& frame, std::uint64_t now_ms)
 {
 	if (config_.mode == "nat" && nat_stack_) {
-		nat_stack_->OnGuestFrame(frame.data(), frame.size());
+		nat_stack_->OnGuestFrame(frame.data(), frame.size(), now_ms);
 		return;
 	}
 	if (config_.mode == "udp_l2") {
@@ -508,29 +510,44 @@ void Pc386NetService::HandleNatTcpSyn(const UserNetStack::TcpKey& key, std::uint
 	tf.last_active_ms = now_ms;
 	tcp_flows_.push_back(std::move(tf));
 	if (rc == 0 && nat_stack_) {
-		nat_stack_->InjectTcpSynAck(key);
+		nat_stack_->InjectTcpSynAck(key, now_ms);
 	}
 }
 
-void Pc386NetService::HandleNatTcpData(const UserNetStack::TcpKey& key,
-	const std::uint8_t* data, std::size_t len, std::uint64_t now_ms)
+std::size_t Pc386NetService::HandleNatTcpData(const UserNetStack::TcpKey& key,
+	const std::uint8_t* data, std::size_t len, std::uint16_t* new_window, std::uint64_t now_ms)
 {
 	for (auto& f : tcp_flows_) {
 		if (f.key == key) {
 			f.last_active_ms = now_ms;
-			if (f.tx_buf.size() + len <= 65536u) {
-				f.tx_buf.insert(f.tx_buf.end(), data, data + len);
+			const std::size_t room = (f.tx_buf.size() < kMaxTcpTxBuf)
+				? (kMaxTcpTxBuf - f.tx_buf.size()) : 0;
+			const std::size_t accepted = std::min(len, room);
+			if (accepted > 0) {
+				f.tx_buf.insert(f.tx_buf.end(), data, data + accepted);
 			}
-			return;
+			if (new_window) {
+				const std::size_t rem = (f.tx_buf.size() < kMaxTcpTxBuf)
+					? (kMaxTcpTxBuf - f.tx_buf.size()) : 0;
+				*new_window = static_cast<std::uint16_t>(std::min<std::size_t>(65535u, rem));
+			}
+			return accepted;
 		}
 	}
+	if (new_window) *new_window = 0;
+	return 0;
 }
 
 void Pc386NetService::HandleNatTcpFin(const UserNetStack::TcpKey& key)
 {
 	for (auto& f : tcp_flows_) {
-		if (f.key == key && f.fd >= 0) {
-			(void)shutdown(f.fd, SHUT_WR);
+		if (f.key == key) {
+			f.guest_fin_pending = true;
+			if (!f.connecting && f.syn_acked && f.tx_buf.empty() && !f.guest_fin_sent && f.fd >= 0) {
+				(void)shutdown(f.fd, SHUT_WR);
+				f.guest_fin_sent = true;
+				f.guest_fin_pending = false;
+			}
 			return;
 		}
 	}
@@ -613,28 +630,33 @@ void Pc386NetService::WorkerMain()
 	std::uint64_t last_reap_ms = SteadyNowMs();
 
 	for (;;) {
+		std::shared_ptr<ResolveState> rs;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			if (stop_requested_) break;
+			rs = resolve_state_;
 		}
 		const std::uint64_t now_ms = SteadyNowMs();
 
 		// Check async hostname resolution completion.
-		if (resolve_state_) {
+		if (rs) {
 			bool done = false, ok = false;
 			Ipv4Addr ip{};
 			std::uint16_t port = 0;
 			{
-				std::lock_guard<std::mutex> rlock(resolve_state_->mu);
-				if (resolve_state_->done) {
+				std::lock_guard<std::mutex> rlock(rs->mu);
+				if (rs->done) {
 					done = true;
-					ok = resolve_state_->ok;
-					ip = resolve_state_->ip;
-					port = resolve_state_->port;
+					ok = rs->ok;
+					ip = rs->ip;
+					port = rs->port;
 				}
 			}
 			if (done) {
-				resolve_state_.reset();
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					if (resolve_state_ == rs) resolve_state_.reset();
+				}
 				if (ok) {
 					remote_ep_.ip = ip;
 					remote_ep_.port = port;
@@ -657,6 +679,11 @@ void Pc386NetService::WorkerMain()
 			if (!window_.PollTxFrame(&tx_frame)) break;
 			HandleGuestTx(tx_frame, now_ms);
 		}
+		if (nat_stack_) {
+			const std::size_t budget = (guest_rx_queue_.size() < kMaxRxQueue)
+				? (kMaxRxQueue - guest_rx_queue_.size()) : 0;
+			nat_stack_->TickTcp(now_ms, budget);
+		}
 		FlushGuestRx();
 
 		// Gather sockets for poll().
@@ -669,7 +696,11 @@ void Pc386NetService::WorkerMain()
 
 		const std::size_t tcp_flows_start = pfds.size();
 		for (const auto& f : tcp_flows_) {
-			short ev = POLLIN;
+			short ev = 0;
+			if (!f.connecting && f.syn_acked && !f.remote_eof && nat_stack_ &&
+				nat_stack_->TcpInboundSpace(f.key) > 0 && guest_rx_queue_.size() < (kMaxRxQueue / 2)) {
+				ev |= POLLIN;
+			}
 			if (f.connecting || !f.tx_buf.empty()) ev |= POLLOUT;
 			pfds.push_back(pollfd{f.fd, ev, 0});
 		}
@@ -771,7 +802,12 @@ void Pc386NetService::WorkerMain()
 				} else {
 					f.connecting = false;
 					f.syn_acked = true;
-					if (nat_stack_) nat_stack_->InjectTcpSynAck(f.key);
+					if (nat_stack_) nat_stack_->InjectTcpSynAck(f.key, after_ms);
+					if (f.guest_fin_pending && f.tx_buf.empty() && !f.guest_fin_sent && f.fd >= 0) {
+						(void)shutdown(f.fd, SHUT_WR);
+						f.guest_fin_sent = true;
+						f.guest_fin_pending = false;
+					}
 				}
 			}
 			if (!close_flow && f.syn_acked && !f.tx_buf.empty() && (rev & POLLOUT)) {
@@ -780,23 +816,46 @@ void Pc386NetService::WorkerMain()
 				if (sent > 0) {
 					f.tx_buf.erase(f.tx_buf.begin(), f.tx_buf.begin() + sent);
 					f.last_active_ms = after_ms;
+					if (nat_stack_) {
+						const std::size_t rem = (f.tx_buf.size() < kMaxTcpTxBuf)
+							? (kMaxTcpTxBuf - f.tx_buf.size()) : 0;
+						nat_stack_->UpdateTcpLocalWindow(f.key,
+							static_cast<std::uint16_t>(std::min<std::size_t>(65535u, rem)));
+					}
 				} else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
 					if (nat_stack_) nat_stack_->InjectTcpRst(f.key);
 					close_flow = true;
 				}
 			}
-			if (!close_flow && f.syn_acked && (rev & (POLLIN | POLLHUP | POLLERR))) {
-				const ssize_t got = recv(f.fd, rx_buf.data(), 1400, 0);
-				if (got > 0) {
-					f.last_active_ms = after_ms;
-					if (nat_stack_) nat_stack_->InjectTcpData(f.key, rx_buf.data(), static_cast<std::size_t>(got));
-				} else if (got == 0) {
-					if (nat_stack_) nat_stack_->InjectTcpFin(f.key);
-					close_flow = true;
-				} else if (errno != EAGAIN && errno != EWOULDBLOCK) {
-					if (nat_stack_) nat_stack_->InjectTcpRst(f.key);
-					close_flow = true;
+			if (!close_flow && f.syn_acked && f.tx_buf.empty() && f.guest_fin_pending &&
+				!f.guest_fin_sent && f.fd >= 0) {
+				(void)shutdown(f.fd, SHUT_WR);
+				f.guest_fin_sent = true;
+				f.guest_fin_pending = false;
+			}
+			if (!close_flow && f.syn_acked && !f.remote_eof && (rev & (POLLIN | POLLHUP | POLLERR))) {
+				const std::size_t in_space = nat_stack_ ? nat_stack_->TcpInboundSpace(f.key) : 0;
+				if (in_space > 0) {
+					const std::size_t max_read = std::min<std::size_t>(1400u, in_space);
+					const ssize_t got = recv(f.fd, rx_buf.data(), max_read, 0);
+					if (got > 0) {
+						f.last_active_ms = after_ms;
+						if (nat_stack_) {
+							(void)nat_stack_->InjectTcpData(f.key, rx_buf.data(),
+								static_cast<std::size_t>(got), after_ms);
+						}
+					} else if (got == 0) {
+						f.remote_eof = true;
+						if (nat_stack_) nat_stack_->InjectTcpFin(f.key, after_ms);
+					} else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+						if (nat_stack_) nat_stack_->InjectTcpRst(f.key);
+						close_flow = true;
+					}
 				}
+			}
+			if (!close_flow && f.remote_eof && f.tx_buf.empty() && !f.guest_fin_pending &&
+				(!nat_stack_ || !nat_stack_->TcpHasPendingInbound(f.key))) {
+				close_flow = true;
 			}
 			if (close_flow) {
 				if (f.fd >= 0) close(f.fd);
@@ -817,6 +876,11 @@ void Pc386NetService::WorkerMain()
 			icmp_flows_.erase(icmp_flows_.begin() + static_cast<std::ptrdiff_t>(i));
 		}
 
+		if (nat_stack_) {
+			const std::size_t budget = (guest_rx_queue_.size() < kMaxRxQueue)
+				? (kMaxRxQueue - guest_rx_queue_.size()) : 0;
+			nat_stack_->TickTcp(after_ms, budget);
+		}
 		FlushGuestRx();
 		if (after_ms - last_reap_ms > 5000) {
 			ReapExpiredFlows(after_ms);

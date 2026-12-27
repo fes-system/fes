@@ -200,6 +200,7 @@ void TestNatLoopbackUdpAndTcp()
 	WriteBe16(tcp.data() + 34, 42000); WriteBe16(tcp.data() + 36, tcp_port);
 	WriteBe32(tcp.data() + 38, 5000);
 	tcp[46] = 0x50; tcp[47] = 0x02; // SYN
+	WriteBe16(tcp.data() + 48, 16384);
 	win.GuestTx(tx_seq, tcp);
 	assert(win.GuestRx(rx_seq, &rx) && (rx[47] & 0x12) == 0x12); // SYN-ACK
 
@@ -211,6 +212,7 @@ void TestNatLoopbackUdpAndTcp()
 	WriteBe16(tdata.data() + 34, 42000); WriteBe16(tdata.data() + 36, tcp_port);
 	WriteBe32(tdata.data() + 38, 5001);
 	tdata[46] = 0x50; tdata[47] = 0x18;
+	WriteBe16(tdata.data() + 48, 16384);
 	std::memcpy(tdata.data() + 54, "HELLO", 5);
 	win.GuestTx(tx_seq, tdata);
 	assert(win.GuestRx(rx_seq, &rx) && rx[47] == 0x10); // ACK
@@ -282,11 +284,97 @@ void TestUdpL2RoundTrip()
 	std::cout << "[PASS] udp_l2 raw Ethernet bridge round-trip\n";
 }
 
+void TestNatTcpPayloadWithFin()
+{
+	int tfd = socket(AF_INET, SOCK_STREAM, 0);
+	assert(tfd >= 0);
+	struct sockaddr_in taddr{};
+	taddr.sin_family = AF_INET;
+	taddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	assert(bind(tfd, reinterpret_cast<struct sockaddr*>(&taddr), sizeof(taddr)) == 0);
+	assert(listen(tfd, 1) == 0);
+	socklen_t tlen = sizeof(taddr);
+	assert(getsockname(tfd, reinterpret_cast<struct sockaddr*>(&taddr), &tlen) == 0);
+	const std::uint16_t tcp_port = ntohs(taddr.sin_port);
+	std::string received;
+	bool saw_eof = false;
+	std::thread tcp_srv([tfd, &received, &saw_eof]() {
+		int c = accept(tfd, nullptr, nullptr);
+		if (c >= 0) {
+			char b[256];
+			for (;;) {
+				ssize_t n = recv(c, b, sizeof(b), 0);
+				if (n > 0) received.append(b, static_cast<std::size_t>(n));
+				else { saw_eof = (n == 0); break; }
+			}
+			close(c);
+		}
+		close(tfd);
+	});
+
+	MemoryDiskWindow win;
+	Pc386NetService svc;
+	mister::Pc386NetConfig cfg;
+	cfg.mode = "nat";
+	cfg.mac = "02:fe:53:22:33:44";
+	assert(svc.Start(&win, cfg).ok());
+
+	std::uint32_t tx_seq = 0, rx_seq = 0;
+	std::vector<std::uint8_t> rx;
+	std::vector<std::uint8_t> syn(60, 0);
+	WriteBe16(syn.data() + 12, 0x0800);
+	syn[14] = 0x45; WriteBe16(syn.data() + 16, 40); syn[22] = 64; syn[23] = 6;
+	std::memcpy(syn.data() + 26, UserNetStack::kGuestIp.data(), 4);
+	syn[30] = 127; syn[31] = 0; syn[32] = 0; syn[33] = 1;
+	WriteBe16(syn.data() + 34, 43000); WriteBe16(syn.data() + 36, tcp_port);
+	WriteBe32(syn.data() + 38, 7000);
+	syn[46] = 0x50; syn[47] = 0x02;
+	WriteBe16(syn.data() + 48, 16384);
+	win.GuestTx(tx_seq, syn);
+	assert(win.GuestRx(rx_seq, &rx) && (rx[47] & 0x12) == 0x12);
+
+	// Combined PSH+FIN+ACK with payload: must deliver all bytes before SHUT_WR EOF!
+	const char msg[] = "FINAL_UPLOAD_BYTES";
+	const std::size_t mlen = sizeof(msg) - 1;
+	std::vector<std::uint8_t> pfin(54 + mlen, 0);
+	WriteBe16(pfin.data() + 12, 0x0800);
+	pfin[14] = 0x45; WriteBe16(pfin.data() + 16, static_cast<std::uint16_t>(40 + mlen));
+	pfin[22] = 64; pfin[23] = 6;
+	std::memcpy(pfin.data() + 26, UserNetStack::kGuestIp.data(), 4);
+	pfin[30] = 127; pfin[31] = 0; pfin[32] = 0; pfin[33] = 1;
+	WriteBe16(pfin.data() + 34, 43000); WriteBe16(pfin.data() + 36, tcp_port);
+	WriteBe32(pfin.data() + 38, 7001);
+	pfin[46] = 0x50; pfin[47] = 0x19; // PSH+FIN+ACK
+	WriteBe16(pfin.data() + 48, 16384);
+	std::memcpy(pfin.data() + 54, msg, mlen);
+	win.GuestTx(tx_seq, pfin);
+
+	tcp_srv.join();
+	svc.Stop();
+	assert(saw_eof);
+	assert(received == "FINAL_UPLOAD_BYTES");
+	std::cout << "[PASS] NAT TCP PSH+FIN drains payload before EOF\n";
+}
+
+void TestResolverShutdownSafety()
+{
+	MemoryDiskWindow win;
+	Pc386NetService svc;
+	for (int i = 0; i < 8; ++i) {
+		assert(svc.Start(&win, {"ipx_client", "localhost:21300", 0, "02:fe:53:aa:bb:cc"}).ok());
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		svc.Stop();
+	}
+	std::cout << "[PASS] Concurrent resolver shutdown safety\n";
+}
+
 } // namespace
 
 int main()
 {
 	TestNatLoopbackUdpAndTcp();
+	TestNatTcpPayloadWithFin();
+	TestResolverShutdownSafety();
 	TestIpxServerAndClientRoundTrip();
 	TestUdpL2RoundTrip();
 	std::cout << "ALL pc386_net_service_test CHECKS PASSED\n";

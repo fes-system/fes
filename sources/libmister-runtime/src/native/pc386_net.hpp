@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -202,14 +203,18 @@ public:
 		std::function<void(const Ipv4Addr& dst_ip, std::uint16_t id, std::uint16_t seq,
 			const std::uint8_t* payload, std::size_t len)> on_icmp_echo;
 		std::function<void(const TcpKey& key)> on_tcp_syn;
-		std::function<void(const TcpKey& key, const std::uint8_t* data, std::size_t len)> on_tcp_data;
+		std::function<std::size_t(const TcpKey& key, const std::uint8_t* data,
+			std::size_t len, std::uint16_t* new_window)> on_tcp_data;
 		std::function<void(const TcpKey& key)> on_tcp_fin;
 		std::function<void(const TcpKey& key)> on_tcp_rst;
 	};
 
+	static constexpr std::size_t kMaxToGuestBytes = 65536u;
+	static constexpr std::uint64_t kTcpRtoMs = 250u;
+
 	UserNetStack(const MacAddr& guest_mac, Callbacks cb);
 
-	void OnGuestFrame(const std::uint8_t* frame, std::size_t len);
+	void OnGuestFrame(const std::uint8_t* frame, std::size_t len, std::uint64_t now_ms = 0);
 
 	// Host-side injectors building valid Ethernet/IPv4 frames back to the guest.
 	void InjectUdpRx(const Ipv4Addr& src_ip, std::uint16_t src_port, std::uint16_t dst_port,
@@ -217,10 +222,15 @@ public:
 	void InjectDnsReply(std::uint16_t dst_port, const std::uint8_t* payload, std::size_t len);
 	void InjectIcmpEchoReply(const Ipv4Addr& src_ip, std::uint16_t id, std::uint16_t seq,
 		const std::uint8_t* payload, std::size_t len);
-	void InjectTcpSynAck(const TcpKey& key);
-	void InjectTcpData(const TcpKey& key, const std::uint8_t* data, std::size_t len);
-	void InjectTcpFin(const TcpKey& key);
+	void InjectTcpSynAck(const TcpKey& key, std::uint64_t now_ms = 0);
+	std::size_t InjectTcpData(const TcpKey& key, const std::uint8_t* data, std::size_t len,
+		std::uint64_t now_ms = 0);
+	void InjectTcpFin(const TcpKey& key, std::uint64_t now_ms = 0);
 	void InjectTcpRst(const TcpKey& key);
+	void UpdateTcpLocalWindow(const TcpKey& key, std::uint16_t new_window);
+	std::size_t TcpInboundSpace(const TcpKey& key) const;
+	bool TcpHasPendingInbound(const TcpKey& key) const;
+	void TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget);
 
 	static std::uint16_t InternetChecksum(const std::uint8_t* data, std::size_t len,
 		std::uint32_t initial = 0);
@@ -229,23 +239,34 @@ private:
 	struct TcpConn {
 		TcpKey key;
 		std::uint32_t guest_next_seq = 0;
+		std::uint32_t host_una = 0;
 		std::uint32_t host_next_seq = 0;
+		std::uint16_t guest_rwnd = 0;
+		std::uint16_t local_rwnd = 65535u;
 		bool syn_acked = false;
+		bool host_fin_queued = false;
+		bool host_fin_sent = false;
+		bool host_fin_acked = false;
+		std::uint8_t dup_acks = 0;
+		std::uint64_t last_tx_ms = 0;
+		std::deque<std::uint8_t> to_guest;
 	};
 
 	TcpConn* FindTcp(const TcpKey& key);
+	const TcpConn* FindTcp(const TcpKey& key) const;
 	void RemoveTcp(const TcpKey& key);
 	void HandleArp(const std::uint8_t* pkt, std::size_t len);
-	void HandleIpv4(const std::uint8_t* pkt, std::size_t len);
+	void HandleIpv4(const std::uint8_t* pkt, std::size_t len, std::uint64_t now_ms);
 	void HandleIcmp(const Ipv4Addr& src, const Ipv4Addr& dst, const std::uint8_t* pkt, std::size_t len);
 	void HandleUdp(const Ipv4Addr& src, const Ipv4Addr& dst, const std::uint8_t* pkt, std::size_t len);
-	void HandleTcp(const Ipv4Addr& src, const Ipv4Addr& dst, const std::uint8_t* pkt, std::size_t len);
+	void HandleTcp(const Ipv4Addr& src, const Ipv4Addr& dst, const std::uint8_t* pkt, std::size_t len,
+		std::uint64_t now_ms);
 	void HandleDhcp(const std::uint8_t* payload, std::size_t len);
 
 	void EmitIpv4(const Ipv4Addr& src, const Ipv4Addr& dst, std::uint8_t proto,
 		const std::uint8_t* l4, std::size_t l4_len, bool broadcast = false);
 	void EmitTcpSegment(const TcpKey& key, std::uint32_t seq, std::uint32_t ack,
-		std::uint8_t flags, const std::uint8_t* data, std::size_t len);
+		std::uint8_t flags, std::uint16_t window, const std::uint8_t* data, std::size_t len);
 
 	MacAddr guest_mac_{};
 	Callbacks cb_;

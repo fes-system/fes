@@ -60,6 +60,9 @@ private:
 		UserNetStack::TcpKey key;
 		bool connecting = false;
 		bool syn_acked = false;
+		bool guest_fin_pending = false;
+		bool guest_fin_sent = false;
+		bool remote_eof = false;
 		std::deque<std::uint8_t> tx_buf;
 		std::uint64_t last_active_ms = 0;
 	};
@@ -82,8 +85,8 @@ private:
 		std::uint16_t dst_port, const std::uint8_t* payload, std::size_t len,
 		bool is_dns, std::uint64_t now_ms);
 	void HandleNatTcpSyn(const UserNetStack::TcpKey& key, std::uint64_t now_ms);
-	void HandleNatTcpData(const UserNetStack::TcpKey& key, const std::uint8_t* data,
-		std::size_t len, std::uint64_t now_ms);
+	std::size_t HandleNatTcpData(const UserNetStack::TcpKey& key, const std::uint8_t* data,
+		std::size_t len, std::uint16_t* new_window, std::uint64_t now_ms);
 	void HandleNatTcpFin(const UserNetStack::TcpKey& key);
 	void HandleNatTcpRst(const UserNetStack::TcpKey& key);
 	void HandleNatIcmpEcho(const Ipv4Addr& dst_ip, std::uint16_t id, std::uint16_t seq,
