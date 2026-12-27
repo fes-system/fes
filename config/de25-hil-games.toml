@@ -11,7 +11,7 @@ bios = "/mnt/emuhd/BIOS"
 # system    FogCast library system; left out when a step imports the file itself
 # files     from (under games), to (in the library); a zip with unzip = true
 #           holds exactly one file, which is copied as "to"
-# mra       an arcade game's description, from the port's own fork at one commit
+# mra       an arcade game's description, pinned in its FES fork or Jotego's jtbin
 # firmware  FogCast [firmware] entries under bios. A zip holds one image of the specified byte size.
 # mister    FogCast [firmware.mister] entries, likewise
 # needs     BIOS files that must be there when a folder is named above
@@ -58,6 +58,21 @@ files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md
 [cores."mister.svi328"]
 files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo).zip", to = "super-cross-force.bin", unzip = true }]
 mister = { svi328_basic = "Spectravideo/svi110.rom" }
+
+# Jotego publishes the game descriptions in jtbin separately from jtcores.
+# The sets and QSound data come only from the host's private library.
+[cores."mister.jtcps1"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/ffight.zip", to = "mame/ffight.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Final Fight (World, set 1).mra", sha256 = "96ed7888a78ab4a9e862f56ead610a68564528cdd6f4cfe1ac0b714884fb85bf" }
+
+[cores."mister.jtcps2"]
+system = "arcade"
+files = [
+  { from = "Arcade/MAME/0.256/roms/progear.zip", to = "mame/progear.zip" },
+  { from = "Arcade/MAME/0.202/bios-devices/qsound.zip", to = "mame/qsound.zip" },
+]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Progear (USA 010117).mra", sha256 = "78a80360c929e7bb729dcc2e6bb37b3550f8cd28aafdbbed6b2ab57d7221e666" }
 
 [cores."mister.pacman"]
 system = "arcade"

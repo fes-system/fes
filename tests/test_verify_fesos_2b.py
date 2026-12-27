@@ -1291,6 +1291,46 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid --head"):
             v2b.Runner(Path(tempfile.gettempdir()), Path("a"), Path("b"), profile=prof, head_override="not-a-sha")
 
+    def test_standalone_repo_root_restore_fallback_and_stderr_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_repo = root / "repo"
+            (fake_repo / "scripts").mkdir(parents=True)
+            restore_script = fake_repo / "scripts/de25_restore.py"
+            restore_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"FES_REPO": str(fake_repo)}):
+                self.assertEqual(v2b._resolve_repo_root(), fake_repo)
+
+            sibling_dir = root / "powerboat"
+            sibling_dir.mkdir()
+            sibling_restore = sibling_dir / "de25_restore.py"
+            sibling_restore.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            with mock.patch.object(v2b, "__file__", str(sibling_dir / "verify_fesos_2b.py")), \
+                    mock.patch.object(v2b, "DEFAULT_RESTORE_PY", root / "missing/de25_restore.py"):
+                self.assertEqual(v2b.resolve_restore_py(), sibling_restore)
+
+            run_dir = root / "run"
+            art = root / "UPLOAD.BIN"
+            fcore = root / "test.fcore"
+            before = root / "before.json"
+            after = root / "after.json"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"core")
+            before.write_text("{}\n", encoding="utf-8")
+            after.write_text("{}\n", encoding="utf-8")
+            runner = v2b.Runner(run_dir, art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"), restore_py=restore_script)
+            try:
+                fake_proc = mock.Mock(returncode=2, stdout="", stderr="No such file or directory: de25_restore.py\n")
+                with mock.patch.object(v2b.subprocess, "run", return_value=fake_proc):
+                    ok, frac = runner.run_de25_restore(before, after, "restore-before")
+                self.assertFalse(ok)
+                self.assertEqual(frac, "0/0")
+            finally:
+                runner.logf.close()
+            log_text = (run_dir / "logs/runner.log").read_text(encoding="utf-8")
+            self.assertIn("stderr='No such file or directory: de25_restore.py'", log_text)
+
 
 if __name__ == "__main__":
     unittest.main()
