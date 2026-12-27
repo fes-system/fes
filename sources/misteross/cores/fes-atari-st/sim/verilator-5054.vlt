@@ -1,0 +1,11 @@
+`verilator_config
+// The Atari ST's part of sim/verilator-5054.vlt, passed with it by
+// scripts/verilator_waivers.py: registers whose initial value is the FPGA
+// power-on state. fes_atari_st/ is the directory the DE25 persona is staged in.
+lint_off -rule PROCASSINIT -file "*/fes-atari-st/rtl/st_video.sv"
+lint_off -rule PROCASSINIT -file "*/fes-atari-st/rtl/st_video_socket.sv"
+lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_memory_sim_top.sv"
+lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_video_adapter_sim_top.sv"
+lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_video_sim_top.sv"
+lint_off -rule PROCASSINIT -file "*/fes_st_med_high_capture.v"
+lint_off -rule PROCASSINIT -file "*/fes_atari_st/zonx_ay.v"

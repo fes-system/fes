@@ -147,13 +147,9 @@ def build_parser(root, doc):
     return parser
 
 
-def parse_and_validate_args(root, require_experiment, doc, argv=None):
+def parse_and_validate_args(root, doc, argv=None):
     parser = build_parser(root, doc)
     args = parser.parse_args(argv)
-    try:
-        require_experiment()
-    except ValueError as error:
-        parser.error(str(error))
     if args.program == "programfetch":
         if args.board != "qemu" or args.export_root is None or not args.program_id:
             parser.error("programfetch requires QEMU, --export-root and --program-id")

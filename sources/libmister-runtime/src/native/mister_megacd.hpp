@@ -12,8 +12,12 @@ namespace native {
 constexpr const char* kMisterMegaCdCoreId = "mister.megacd";
 constexpr std::size_t kMegaCdBiosBytes = 128u << 10;
 constexpr std::size_t kMegaCdBackupBytes = 8u << 10;
+constexpr std::size_t kSega32XCartBytes = 4u << 20;
+constexpr std::size_t kSega32XBootBytes = 2048 + 1024 + 256;
+constexpr std::size_t kSega32XStreamBytes = 12 + 3 * 8 + kSega32XBootBytes + kSega32XCartBytes;
 
 const RawCdBoot* MisterMegaCdBoot(const CoreDescriptor& descriptor);
+bool Mister32XCartridge(const CoreDescriptor& descriptor);
 
 class MisterMegaCd {
 public:

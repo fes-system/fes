@@ -33,7 +33,7 @@ commit `d0f8813fd6bf8191d49c8b8d2035ffd2ae10c413`
 ([../firmware/README.md](../firmware/README.md)):
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py probe \
+python3 platform/embedded/fesos/run.py probe \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /absolute/path/qemu-system-aarch64 --output out/entry-native-probe
 
@@ -41,7 +41,7 @@ python3 platform/embedded/entry/build_qemu_uboot.py \
   --reference-repo out/vendor-uboot \
   --cross-prefix /absolute/path/aarch64-linux-gnu- --output out/entry-uboot
 
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/entry/build.py \
+python3 platform/embedded/entry/build.py \
   --payload out/entry-native-probe/probe.elf \
   --cross-prefix /absolute/path/aarch64-linux-gnu- --output out/entry-image
 
