@@ -296,8 +296,8 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies ten source files at the
-package's family revision and builds five original diagnostics with ARM
+Before activating software, the runner verifies eleven source files at the
+package's family revision and builds six original diagnostics with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,9 +308,9 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the five programs fails preflight.
+of the six programs fails preflight.
 
-One target lease covers six launches of the same archive and nine raw
+One target lease covers eight launches of the same archive and eleven raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -328,22 +328,28 @@ Each Stop must return idle and a second status read must confirm it.
 2. The EEPROM diagnostic must turn both panels green after programming and
    checking two pages in an erased 64 KiB backup. The runner generates a
    fresh game ID so an earlier save cannot satisfy this check.
-3. Relaunch the same diagnostic with that same ID. Both panels must turn
-   blue after the guest verifies the restored bytes. This leaves an
-   isolated test backup under that ID in the kit's core data.
-4. Kites must show three bands of 3D geometry with different edge
+3. Kites must show three bands of 3D geometry with different edge
    treatments on the upper LCD and a fourfold enlargement on the lower.
    Use simulator frame 7 as the reference.
-5. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
+4. Launch the flash diagnostic under the EEPROM test's game ID with a
+   256 KiB backup. The guest checks the chip ID, deep sleep and wake.
+   Both panels must turn green after it programs the final page.
+5. Reload the EEPROM diagnostic under that ID. It must still find its
+   own two pages and turn both panels blue.
+6. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
    update the upper affine steps and the lower horizontal origin.
-6. Loopback must turn both panels green after verifying the PCM16 and
+7. Reload the flash diagnostic under the same ID. It must verify its
+   own page and turn both panels blue. The two test backups remain
+   separate under this ID because each card has a different digest.
+8. Loopback must turn both panels green after verifying the PCM16 and
    PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
    the output, so this checks internal capture only.
 
-For steps 4–6 select a 512-byte backup, give no input and use the same
-FV56 conversion as for Beacon. Keep `boot.ppm`, `a-score.ppm`,
-`pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`, `save-reload.ppm`,
-`kites.ppm`, `ribbons.ppm` and `loopback.ppm` as private 512×192 raw evidence.
+For Kites, Ribbons and Loopback select a 512-byte backup, give no input
+and use the same FV56 conversion as for Beacon. Keep `boot.ppm`,
+`a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
+`kites.ppm`, `flash-write.ppm`, `save-reload.ppm`, `ribbons.ppm`,
+`flash-reload.ppm` and `loopback.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.

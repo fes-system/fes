@@ -29,8 +29,8 @@ func picture(score int) []byte {
 }
 
 var launches = [...]struct{ name, card string }{
-	{"beacon", "touch"}, {"save-write", "save"}, {"save-reload", "save"},
-	{"kites", "kites"}, {"ribbons", "ribbons"}, {"loopback", "loopback"},
+	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"flash-write", "flash"},
+	{"save-reload", "save"}, {"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"},
 }
 
 func mockCard(name string) []byte {
@@ -68,8 +68,8 @@ func TestReadCards(t *testing.T) {
 		t.Fatal("accepted missing fixture directory", err)
 	}
 	got, err := readCards(dir)
-	if err != nil || len(got) != 5 {
-		t.Fatal("all five cards are mandatory", err)
+	if err != nil || len(got) != 6 {
+		t.Fatal("all six cards are mandatory", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -241,29 +241,33 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		step := launches[g.loads]
 		digest := digestOf(mockCard(step.card))
-		if step.card == "save" {
-			if g.loads == 1 {
+		if step.card == "save" || step.card == "flash" {
+			if step.name == "save-write" {
 				g.saveGame = game
 			}
-			if card != digest+":65536" || !strings.HasPrefix(game, "hil-save-") || g.saveGame != game {
-				g.t.Fatal("wrong backup binding")
+			size := ":65536"
+			if step.card == "flash" {
+				size = ":262144"
+			}
+			if card != digest+size || !strings.HasPrefix(game, "hil-save-") || g.saveGame != game {
+				g.t.Fatal("wrong backup binding", step.name)
 			}
 		} else if card != digest+":512" || game != "hil-"+step.name+"-"+digest {
 			g.t.Fatal("wrong diagnostic binding", step.name)
 		}
 		if g.loads > 0 {
-			if !((g.fault == "generation" && g.loads == 2) || (g.fault == "kites-generation" && g.loads == 3)) {
+			if g.fault != step.name+"-generation" {
 				g.active.RuntimeInput.Generation++
 				g.active.CorePackage.Generation++
 			}
-			if g.fault == "restarted" && g.loads == 2 {
+			if g.fault == step.name+"-restarted" {
 				g.active.RuntimeInput.RuntimeInstance = strings.Repeat("b", 32)
 			}
 		}
 		g.sequence = 0
 		g.loads++
 		g.running = true
-		if g.fault == "lost" {
+		if g.fault == step.name+"-lost" {
 			return nil, io.ErrUnexpectedEOF
 		}
 		reply(g.active)
@@ -288,23 +292,24 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		if g.fault == "dirty" && g.sequence >= 4 {
 			data[0]++
 		}
-		if g.loads == 2 || (g.loads == 3 && g.fault == "unsaved") {
-			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
-		} else if g.loads == 3 {
-			data = bytes.Repeat([]byte{0, 0, 255}, 512*192)
-		}
-		if g.loads == 2 && g.fault == "red" {
-			data = bytes.Repeat([]byte{255, 0, 0}, 512*192)
-		}
 		switch name {
 		case "kites":
 			data = picture(3)
 		case "ribbons":
 			data = picture(4)
-		case "loopback":
+		case "save-write", "flash-write", "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
+		case "save-reload", "flash-reload":
+			data = bytes.Repeat([]byte{0, 0, 255}, 512*192)
 		}
-		if g.fault == name+"-wrong" {
+		switch g.fault {
+		case name + "-red":
+			data = bytes.Repeat([]byte{255, 0, 0}, 512*192)
+		case name + "-unsaved":
+			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
+		case name + "-collision":
+			data = bytes.Repeat([]byte{0, 0, 255}, 512*192)
+		case name + "-wrong":
 			data[len(data)-1]++
 		}
 		w.Write(data)
@@ -316,7 +321,7 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			g.t.Fatal("stopped with attached pad")
 		}
 		g.events = append(g.events, "stop")
-		if g.fault == "stop" {
+		if g.fault == "stop" || g.fault == launches[g.loads-1].name+"-stop" {
 			reply(g.active)
 		} else {
 			g.running = false
@@ -344,7 +349,10 @@ func TestRun(t *testing.T) {
 	for i := range beaconRGB {
 		beaconRGB[i] = digestOf(picture(i))
 	}
-	for _, fault := range []string{"ok", "foreign", "lost", "scaled", "stale", "restart", "dirty", "lift", "red", "unsaved", "generation", "restarted", "stop", "lease",
+	for _, fault := range []string{"ok", "foreign", "beacon-lost", "scaled", "stale", "restart", "dirty", "lift", "stop", "lease",
+		"save-write-red", "save-reload-unsaved", "save-reload-generation", "save-reload-restarted",
+		"flash-write-red", "flash-write-collision", "flash-write-stop", "flash-reload-lost", "flash-reload-unsaved",
+		"flash-reload-stale", "flash-reload-generation", "flash-reload-restarted",
 		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
@@ -362,7 +370,8 @@ func TestRun(t *testing.T) {
 			lease := targetclient.NewKitLease(base, "fixture", client, "nds", "test")
 			s := smoke{targetclient.NewClient(base, "fixture", client).WithKitLease(lease), g, in, t.TempDir(), map[string]any{}}
 			ctx := t.Context()
-			if fault == "dirty" || fault == "red" || fault == "unsaved" || strings.HasSuffix(fault, "-wrong") {
+			if fault == "dirty" || strings.HasSuffix(fault, "-red") || strings.HasSuffix(fault, "-unsaved") ||
+				strings.HasSuffix(fault, "-collision") || strings.HasSuffix(fault, "-wrong") {
 				deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				defer cancel()
 				ctx = deadline
@@ -384,19 +393,29 @@ func TestRun(t *testing.T) {
 			if fault == "stale" && events != "104:1 104:0 stop release" {
 				t.Fatal(events)
 			}
-			if (fault == "generation" || fault == "restarted" || fault == "unsaved") && g.loads != 3 {
-				t.Fatal("reload not reached")
-			}
-			if fault == "red" && g.loads != 2 {
-				t.Fatal("failed write must prevent reload")
-			}
 			for index, step := range launches {
-				if strings.HasPrefix(fault, step.name+"-") && (g.loads != index+1 || s.report[step.name] != nil || s.report[step.name+"_idle"] != true || s.report["stopped_idle"] != nil) {
-					t.Fatal("failed guest accepted or cleanup skipped", step.name, g.loads)
+				if !strings.HasPrefix(fault, step.name+"-") {
+					continue
+				}
+				// Stop can fail after a good frame. Never boot another guest.
+				if g.loads != index+1 || s.report["stopped_idle"] != nil {
+					t.Fatal("continued after failed guest", step.name, g.loads)
+				}
+				captured := s.report[step.name] != nil
+				idle := s.report[step.name+"_idle"] == true
+				if fault == step.name+"-stop" {
+					if !captured || idle {
+						t.Fatal("failed Stop marked idle", step.name)
+					}
+				} else if captured || !idle {
+					t.Fatal("failed guest accepted or cleanup skipped", step.name)
 				}
 			}
 			if fault == "ok" {
-				if g.loads != len(launches) || events != "104:1 104:0 down up 105:1 105:0 stop stop stop stop stop stop release" || s.report["stopped_idle"] != true || s.report["lease_free"] != true {
+				files, err := os.ReadDir(s.out)
+				if err != nil || len(files) != 11 || g.loads != 8 || s.report["save_game_id"] != g.saveGame ||
+					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", 8)+" release" ||
+					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
 				}
 				for index, step := range launches {
