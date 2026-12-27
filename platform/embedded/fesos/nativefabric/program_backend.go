@@ -50,6 +50,28 @@ type programPlay struct {
 	Flight     string `json:"flight_id"`
 }
 
+// A PR persona runs while the ordinary program service stays Ready. Its
+// package identifies the shell and its generation distinguishes each switch.
+func prShellPlay(owner uint64, packageID string, generation uint64) programPlay {
+	return programPlay{
+		ID:     fmt.Sprintf("nano-pr-%016x-%d", owner, generation),
+		Target: "de25-nano", TargetID: fmt.Sprintf("%016x", owner),
+		PackageID: packageID, Generation: generation,
+	}
+}
+
+func (b *ProgramBackend) activePlay(v ProgramServiceStatus) programPlay {
+	if v.State == ProgramRunning {
+		return b.play
+	}
+	if v.State == ProgramReady {
+		if _, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			return prShellPlay(v.Owner, pkgID, gen)
+		}
+	}
+	return programPlay{}
+}
+
 // ProgramBackend is an in-process Tenfoot HTTP transport over the actual native
 // ProgramService. The caller transfers exclusive frontend ownership of a Ready
 // service and keeps it rooted until reboot. It is not a network listener or a
@@ -331,6 +353,8 @@ func (b *ProgramBackend) snapshot() map[string]any {
 	}
 	if v.State == ProgramReady {
 		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			play := prShellPlay(v.Owner, pkgID, gen)
+			wire["id"], wire["target"], wire["target_id"] = play.ID, play.Target, play.TargetID
 			pkg := &hostclient.SessionCorePackage{
 				CoreID:     desc.Core.ID,
 				PackageID:  pkgID,
@@ -385,8 +409,10 @@ func (b *ProgramBackend) cached() map[string]any {
 		if _, _, _, _, ok := b.service.prShellCoreStatus(); ok {
 			return b.snapshot()
 		}
-	} else if wire["core_package"] != nil && b.service.Status().State == ProgramReady {
-		if _, _, _, _, ok := b.service.prShellCoreStatus(); !ok {
+	} else if wire["core_package"] != nil {
+		// A direct persona switch can replace one active play with another
+		// without an intervening idle observation by Tenfoot.
+		if v := b.service.Status(); v.State == ProgramReady && wire["id"] != b.activePlay(v).ID {
 			return b.snapshot()
 		}
 	}
@@ -621,11 +647,17 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if body.Game != "" {
 			return programError(r, 400, "INVALID_REQUEST", "stop does not select a game")
 		}
-		if body.Expected != nil && *body.Expected != b.play {
-			return programError(r, 409, "STALE_SESSION", "displayed play has changed")
+		play := b.activePlay(v)
+		expected := play
+		if v.State == ProgramReady && play.ID == "" {
+			// A failed save can leave the ordinary play awaiting a flush.
+			expected = b.play
+		}
+		if body.Expected != nil && (expected.ID == "" || *body.Expected != expected) {
+			return programError(r, 409, "SESSION_CHANGED", "displayed play has changed")
 		}
 		if body.ReleaseIdle {
-			if v.State != ProgramReady || body.Expected != nil {
+			if v.State != ProgramReady || play.ID != "" || body.Expected != nil {
 				return programError(r, 409, "NOT_IDLE", "native service is not idle")
 			}
 		} else if v.State == ProgramRunning {
@@ -644,10 +676,13 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 				return programError(r, 409, code, err.Error())
 			}
 		} else if v.State == ProgramReady {
-			if prActive, _, _, _ := b.service.PRShellInputState(); prActive {
+			if play.ID != "" {
 				err := b.withInputPaused(r.Context(), func() error {
-					return b.service.PRShellStopToIdle(r.Context())
+					return b.service.stopPRShellPlay(r.Context(), play)
 				})
+				if errors.Is(err, ErrProgramSession) {
+					return programError(r, 409, "SESSION_CHANGED", "displayed play has changed")
+				}
 				if err != nil {
 					return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
 				}
@@ -773,13 +808,8 @@ func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, 
 	}
 	defer b.unlockAndPublish()
 
-	v := b.service.Status()
-	_, _, _, _, prActive := b.service.prShellCoreStatus()
-	if v.State == ProgramRunning {
-		if sessionIDs[0] != b.play.ID || binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
-			return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
-		}
-	} else if !(v.State == ProgramReady && prActive) {
+	play := b.activePlay(b.service.Status())
+	if sessionIDs[0] != play.ID || binding.Target != play.Target || binding.TargetID != play.TargetID {
 		return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
 	}
 	if apiErr := b.service.SetSessionDisplay(r.Context(), display, binding); apiErr != nil {

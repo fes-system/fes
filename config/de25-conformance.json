@@ -2790,6 +2790,80 @@
         }
       ]
     },
+    "mister.megacd": {
+      "no_media_video": "Mega-CD needs the player's disc and BIOS before a game can produce video",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Lunar",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 8
+        },
+        {
+          "name": "disc_started",
+          "pad": [
+            "start"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 25,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.psx": {
       "no_media_video": "a PlayStation port with no game shows a black screen; the launcher offers it only with a game",
       "steps": [

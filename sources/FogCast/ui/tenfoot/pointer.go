@@ -1,6 +1,9 @@
 package tenfoot
 
-import "time"
+import (
+	"image"
+	"time"
+)
 
 // PointerKind is the sofa widget under a pointer coordinate.
 type PointerKind int
@@ -24,6 +27,8 @@ const (
 	PointerHardwareRoom
 	PointerDetailRemove
 	PointerDetailRemoveCancel
+	PointerGuestKeyboard
+	PointerKeyboardShortcut
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -67,6 +72,10 @@ func (k PointerKind) String() string {
 		return "firmware-picker"
 	case PointerTapePicker:
 		return "tape-picker"
+	case PointerGuestKeyboard:
+		return "guest-keyboard"
+	case PointerKeyboardShortcut:
+		return "keyboard-shortcut"
 	case PointerHardwareRoom:
 		return "hardware-room"
 	default:
@@ -76,6 +85,12 @@ func (k PointerKind) String() string {
 
 // HitTest reports the topmost sofa widget at logical pixel (x, y).
 func HitTest(snap Snapshot, x, y int) PointerHit {
+	if snap.GuestKeyboard.Machine != "" {
+		if snap.GuestKeyboard.point(snap.Screen, x, y) {
+			return PointerHit{Kind: PointerGuestKeyboard}
+		}
+		return PointerHit{}
+	}
 	// Settings › Controllers is driven from a pad or the keyboard.
 	if snap.Controllers.Open {
 		return PointerHit{}
@@ -165,6 +180,9 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if panel, ok := tapePickerPanel(snap); ok {
+		if machineMediaPanel(snap) && snap.TapePicker.Keyboard && keyboardShortcutRect(panel).contains(x, y) {
+			return PointerHit{Kind: PointerKeyboardShortcut}
+		}
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.TapePicker.Rows) {
 			return PointerHit{Kind: PointerTapePicker, Index: idx}
 		}
@@ -231,6 +249,11 @@ func (a *App) PointerMoveFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.guestKeyboard.Machine != "" {
+		a.noteInputLocked(InputMouse, id)
+		a.guestKeyboard.point(a.screen, x, y)
+		return
+	}
 	if a.console.open {
 		a.noteInputLocked(InputMouse, id)
 		a.desktopPointerMoveLocked(x, y)
@@ -270,6 +293,15 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.guestKeyboard.Machine != "" {
+		a.noteInputLocked(InputMouse, id)
+		if a.guestKeyboard.point(a.screen, x, y) {
+			a.handleGuestKeyboardLocked(CmdSelect)
+		} else if !image.Pt(x, y).In(guestKeyboardPanel(a.screen)) {
+			a.handleGuestKeyboardLocked(CmdBack)
+		}
+		return
+	}
 	if a.console.open {
 		a.noteInputLocked(InputMouse, id)
 		a.desktopLeftDownLocked(x, y, now)
@@ -416,6 +448,8 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleFirmwarePickerLocked(CmdSelect)
 	case PointerTapePicker:
 		a.handleTapePickerLocked(CmdSelect)
+	case PointerKeyboardShortcut:
+		a.handleTapePickerLocked(CmdSortCycle)
 	case PointerHardwareRoom:
 		a.openPlayingHardwareRoomLocked()
 	case PointerRoomChoice:

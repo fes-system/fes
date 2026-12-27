@@ -833,7 +833,7 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 	var cmds []string
 	switch tab {
 	case "storage":
-		cmds = []string{"df"}
+		cmds = []string{"df", "storage status"}
 	case "network":
 		cmds = []string{"net status", "ntp status"}
 	case "hardware":
@@ -1143,6 +1143,7 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		src := p.Path
 		copyFn := a.desktopSvc.CopyFile
 		execFn := a.desktopSvc.Exec
+		a.setDesktopToastLocked("Copying "+path.Base(src)+"...", now)
 		go func() {
 			ctx := context.Background()
 			err := copyFn(ctx, src, dst)
@@ -1296,6 +1297,9 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 				return
 			case winHardware:
 				a.runHardwareExecLocked(w.ID, p.ExecCmd, now)
+				return
+			case winSystem:
+				a.runSystemExecLocked(w.ID, p.ExecCmd, now)
 				return
 			}
 		}
@@ -1458,6 +1462,42 @@ func parseKVLine(text, key string) string {
 		}
 	}
 	return ""
+}
+
+func (a *App) runSystemExecLocked(winID int, cmd string, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winSystem {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Running: " + cmd
+	w.Scroll = 0
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
+		if wTab := cmd; strings.HasPrefix(wTab, "storage ") {
+			for _, refreshCmd := range []string{"df", "storage status"} {
+				rtxt, _ := execFn(ctx, refreshCmd)
+				lines = append(lines, "", "$ "+refreshCmd)
+				lines = append(lines, splitCleanLines(rtxt)...)
+			}
+		}
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = lines
+			win.Status = fmt.Sprintf("Done (rc=%d)", rc)
+			if rc == 0 {
+				a.setDesktopToastLocked("Completed: "+cmd, now)
+			} else {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+			}
+		})
+		a.mu.Unlock()
+	})
 }
 
 func (a *App) runPrefsExecLocked(winID int, cmd string, now time.Time) {

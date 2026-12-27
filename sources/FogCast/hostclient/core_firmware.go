@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,7 +45,7 @@ func HardDiskImportBudget(size int64) time.Duration {
 // ImportHardDiskMedia uses the raw ATA image route without widening ordinary imports.
 func (c *Client) ImportHardDiskMedia(ctx context.Context, size int64, content io.Reader) (CoreMedia, error) {
 	if !protocol.AdmitHardDiskImportSize(size) || content == nil {
-		return CoreMedia{}, fmt.Errorf("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+		return CoreMedia{}, errors.New(protocol.HardDiskImportSizeMessage)
 	}
 	client := *c.LaunchHTTPClient()
 	client.Timeout = HardDiskImportBudget(size)

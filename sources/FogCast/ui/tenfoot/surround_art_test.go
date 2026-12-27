@@ -1,0 +1,87 @@
+package tenfoot
+
+import (
+	"image"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
+)
+
+func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
+	dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	frame := dev.Framebuffer().Bounds()
+	for _, s := range []SurroundSnapshot{
+		{Machine: "c64", Medium: "d64", Picture: image.Rect(160, 0, 1120, 720)},
+		{Machine: "spectrum", Medium: "tape+disk", Picture: image.Rect(160, 0, 1120, 720)},
+		{Machine: "c64", Medium: "d64", Picture: image.Rect(255, 88, 1023, 632)},
+		{Machine: "spectrum", Medium: "tape", Picture: image.Rect(2, 24, 1145, 720)},
+		{Machine: "spectrum", Medium: "disk", Picture: image.Rect(135, 0, 1160, 720)},
+		{Machine: "c64", Picture: image.Rectangle{}},
+		{Machine: "spectrum", Picture: image.Rect(-1, 0, 1120, 720)},
+		{Machine: "spectrum", Picture: frame},
+	} {
+		s.Active = true
+		drawSurround(dev, Snapshot{Surround: s}, nil)
+		img := dev.Framebuffer()
+		for y := range frame.Dy() {
+			for x := range frame.Dx() {
+				pixel := rgba(img, x, y)
+				if s.Picture.Empty() || !s.Picture.In(frame) || image.Pt(x, y).In(s.Picture) {
+					if pixel != [4]uint8{} {
+						t.Fatalf("%+v covered picture at %d,%d with %v", s, x, y, pixel)
+					}
+				} else if pixel[3] != 255 {
+					t.Fatalf("%+v has a gap at %d,%d: %v", s, x, y, pixel)
+				}
+			}
+		}
+	}
+}
+
+func TestMachineSurroundCachesArtUntilMediaChanges(t *testing.T) {
+	dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	painter := &revisionPainter{Software: dev}
+	cache := gfx.NewFrameCache(painter)
+	snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: image.Rect(160, 0, 1120, 720)}}
+	for _, tc := range []struct {
+		machine, medium string
+		x, y            int
+		ink             [4]uint8
+	}{
+		{"c64", "d64", 1211, 339, [4]uint8{93, 89, 88, 255}},
+		{"spectrum", "tape", 1211, 333, [4]uint8{128, 112, 91, 255}},
+		{"spectrum", "disk", 1211, 342, [4]uint8{48, 47, 52, 255}},
+		{"spectrum", "tape+disk", 1211, 254, [4]uint8{128, 112, 91, 255}},
+	} {
+		snap.Surround.Machine = tc.machine
+		snap.Surround.Medium = tc.medium
+		for range 3 {
+			drawSurround(cache, snap, nil)
+		}
+		img := dev.Framebuffer()
+		if got := rgba(img, tc.x, tc.y); got != tc.ink {
+			t.Fatalf("%s mounted, got %v at %d,%d", tc.medium, got, tc.x, tc.y)
+		}
+		if tc.medium == "tape+disk" && rgba(img, 1211, 407) != [4]uint8{48, 47, 52, 255} {
+			t.Fatal("second mounted medium absent")
+		}
+		snap.Surround.Medium = ""
+		drawSurround(cache, snap, nil)
+		r := painter.revisions
+		if n := len(r); r[n-2] != r[n-3] || r[n-1] == r[n-2] {
+			t.Fatalf("%s frame revisions %v", tc.medium, r)
+		}
+		if rgba(dev.Framebuffer(), tc.x, tc.y) == tc.ink {
+			t.Fatalf("%s stayed visible on eject", tc.medium)
+		}
+	}
+}

@@ -111,6 +111,12 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 			{"sys-sync", "Sync"},
 			{"sys-shot", "Shot"},
 		}
+		if w.Tab == "storage" && writable {
+			defs = append(defs,
+				[2]string{"sys-expand", "Expand"},
+				[2]string{"sys-cleanup", "Cleanup"},
+			)
+		}
 	case winFSCheck:
 		defs = [][2]string{
 			{"ck-all", "Check All"},
@@ -1020,8 +1026,15 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 	case "fm-copy":
 		if w.Selected >= 0 && w.Selected < len(w.Entries) {
 			e := w.Entries[w.Selected]
-			if !e.IsDir {
-				src := joinDesktopPath(w.Path, e.Name)
+			src := joinDesktopPath(w.Path, e.Name)
+			if e.IsDir {
+				dst := src + "_copy"
+				title := "Copy folder " + e.Name + " recursively to:"
+				if strings.HasPrefix(src, "/usb0/") || strings.HasPrefix(src, "/smb0/") {
+					dst = "/fesdata3/games/" + e.Name
+				}
+				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: title, Path: src, Value: dst, Cursor: len(dst)}
+			} else {
 				dst := src + ".BAK"
 				title := "Copy " + e.Name + " to:"
 				if strings.HasPrefix(src, "/usb0/") || strings.HasPrefix(src, "/smb0/") {
@@ -1096,6 +1109,14 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.runQuickToolLocked("sync", "Sync", now)
 	case "sys-shot":
 		a.runQuickToolLocked("screenshot /FES/SCREEN.PNG", "Screenshot", now)
+	case "sys-expand":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Expand FESDATA3 partition to fill free SD space?", ExecCmd: "storage expand", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "sys-cleanup":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Remove unused staged upload temp files?", ExecCmd: "storage cleanup", WinID: w.ID, ConfirmOnly: true,
+		}
 	case "ck-all":
 		a.runFSCheckLocked(w.ID, "fsck")
 	case "ck-fat":

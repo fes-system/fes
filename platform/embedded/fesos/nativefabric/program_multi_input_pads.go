@@ -306,6 +306,21 @@ func (p *ProgramMultiInputPlatform) processPadStates(states []usbhub.GamepadPadS
 		rawBtns := effectiveRawButtons(st)
 		axisHeld := padAxisDirs(st)
 		learning := app.PadLearning(st.ID)
+		if !p.sessionDisplayCapable || p.overlayFocused || !p.padArmed || learning {
+			tracked.selectHeld = false
+			tracked.selectSince = time.Time{}
+		} else if st.Buttons != tracked.buttons || rawBtns != tracked.rawButtons || axisHeld != tracked.axes {
+			// A short Select still goes to the guest. Any chord cancels
+			// the hold until this pad releases Select again.
+			controls := remappedControls(st, tracked.profile)
+			selectDown := controls[remoteinput.ButtonSelect]
+			if !selectDown || len(controls) != 1 {
+				tracked.selectSince = time.Time{}
+			} else if !tracked.selectHeld && app.GuestKeyboardAvailable() {
+				tracked.selectSince = now
+			}
+			tracked.selectHeld = selectDown
+		}
 		if learning {
 			if !tracked.learning {
 				releaseTrackedPadButtons(app, st.ID, tracked.buttons)

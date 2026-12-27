@@ -76,7 +76,7 @@ type launchSnapshot struct {
 	// romSources is the Coleco format-4 BIOS and cartridge pair
 	// captured at launch start. Nil when this launch is not that load.
 	romSources *twoROMSourceSnapshot
-	directCD   *catalog.CoreEntry
+	directCD   *directCDSelection
 }
 
 type twoROMSourceSnapshot struct {

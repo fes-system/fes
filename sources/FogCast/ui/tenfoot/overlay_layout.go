@@ -244,6 +244,11 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 		panelW = g.contentWidth()
 	}
 	headerH, footerH, rowH := retroListGeometry(snap, true, 2, 52)
+	if machineMediaPanel(snap) {
+		headerH = 174
+		footerH = 98
+		rowH = 48
+	}
 	visible := rows
 	if visible > 8 {
 		visible = 8

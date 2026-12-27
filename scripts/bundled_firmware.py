@@ -3,9 +3,10 @@
 
 Only images whose licence or permission allows redistribution are listed
 here; docs/bundled-firmware.md records why. No firmware byte enters Git or a
-sealed core package. Each firmware image is taken from a pinned archive; the
-PC/XT FreeDOS boot disk is the pinned image in this tree, checked against the
-FreeDOS packages it was assembled from. Every image is checked by SHA-256 and
+sealed core package. Images come from pinned archives or the open ROM
+sources in this tree. The PC/XT FreeDOS boot disk is the pinned image in
+this tree, checked against the packages it was assembled from.
+Every image is checked by SHA-256 and
 staged as its own directory (manifest.json, the image and any licence text)
 that the host imports and uses by default. Users can still choose their own
 image for any title.
@@ -18,6 +19,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -85,7 +87,7 @@ XT_SOURCE_FILES = tuple(f'{XT_ROOT}/{name}' for name in (
 XT_FIRMWARE = dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS',
     version='1.00', core_id='fes.pcxt-dos', rom_id='pcxt-firmware',
     file='fes-xt-bios.rom', size=73728, open_rom='pcxt',
-    source_files=XT_SOURCE_FILES, licence_path=f'{XT_ROOT}/fes_xt/COPYING',
+    source_files=XT_SOURCE_FILES, licence_paths=(f'{XT_ROOT}/fes_xt/COPYING',),
     licence='GPL-3.0-only', licence_name='GNU General Public License v3',
     notice='Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. '
            'The corresponding firmware source, build scripts and font provenance are listed with this image.')
@@ -151,29 +153,45 @@ FIRMWARE = (
 )
 
 
-# FES's own clean-room ROMs (GPL-2.0-or-later), built from this tree. They
-# reach kits only through the catalog (ADR 0014), never kit software: stage
-# them with --catalog. The image is assembled at staging time, so its digest
-# is whatever the tree at --commit builds; the manifest's origin and sources
-# are that commit's files on GitHub, each with its SHA-256.
-OPEN_ROM_SOURCES = (
+# Stage open ROMs for the catalog with --catalog (ADR 0014). The ZX and
+# C64 objects are catalog-only. The XT BIOS also ships in kit software.
+# Each manifest binds the assembled bytes to source files at --commit.
+ZX81_SOURCES = (
     'sources/misteross/cores/fes-zx81/openrom/font.txt',
     'sources/misteross/scripts/build_zx81_openrom.py',
     'sources/misteross/scripts/z80asm.py',
 )
-OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
+ZX81_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
                    'software under GPL-2.0-or-later; its source is listed with it.')
+C64_ROOT = 'sources/misteross/firmware/c64'
+C64_LICENCES = ('LICENSE', f'{C64_ROOT}/LICENSE.microsoft', f'{C64_ROOT}/LICENSE.fes')
+C64_FIRMWARE = dict(
+    kind='firmware', id='fes-open-c64', name='FES Open C64',
+    version='1.0', core_id='fes.c64', rom_id='c64-firmware',
+    file='c64-firmware.bin', size=36864, open_rom='c64',
+    source_dirs=(C64_ROOT,),
+    dependencies=(f'{C64_ROOT}/characters.py', f'{C64_ROOT}/README.md',
+                  'sources/misteross/scripts/build_c64_openrom.py',
+                  'sources/misteross/cores/fes-c64/diagnostic/asm6502.py',
+                  'sources/misteross/cores/fes-c64/diagnostic/font.py') + C64_LICENCES,
+    licence_paths=C64_LICENCES, licence='GPL-3.0-or-later AND MIT',
+    licence_name='GNU GPL v3 or later and MIT',
+    notice='FES system ROM, character set and read-only 1541 DOS with a port of Microsoft 6502 BASIC. '
+           'BASIC copyright (c) Microsoft Corporation. FES font and assembler copyright (c) 2026 FES contributors. '
+           'Programs that rely on private ROM routines or custom disk loaders may need original firmware.')
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
+    C64_FIRMWARE,
     # fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also
     # run, then the 4 KiB ZX80 ROM.
     dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 and ZX80 ROMs',
          version='open ROMs: no trig functions, string arrays or printer yet; ZX80 SAVE does nothing yet',
          core_id='fes.zx81', rom_id='machine-rom', file='zx81-family-openrom.bin', size=12288,
-         open_rom='zx81-family', source_dirs=('sources/misteross/cores/fes-zx81/openrom',
-                                              'sources/misteross/cores/fes-zx81/openrom-zx80'),
+         open_rom='zx81-family', dependencies=ZX81_SOURCES,
+         source_dirs=('sources/misteross/cores/fes-zx81/openrom',
+                      'sources/misteross/cores/fes-zx81/openrom-zx80'),
          licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
+         notice=ZX81_NOTICE),
 )
 GITHUB_RAW = 'https://raw.githubusercontent.com/fes-system/fes'
 
@@ -255,19 +273,24 @@ def git_file(root, commit, path):
 
 
 def open_rom_files(entry, root):
-    """The tree files an open ROM is built from: its source folder's
-    assembler files, the shared font and the build scripts."""
+    """Return all assembler sources and model-specific build inputs."""
     if 'source_files' in entry:
         return entry['source_files']
     paths = []
     for folder in entry['source_dirs']:
         paths += sorted(str(p.relative_to(root)) for p in (Path(root) / folder).iterdir()
                         if p.suffix in ('.asm', '.inc'))
-    return paths + list(OPEN_ROM_SOURCES)
+    return paths + list(entry['dependencies'])
 
 
 def assemble_open_rom(model, root):
     """Run the tree's assembler for one open ROM model (slow: minutes)."""
+    if model == 'c64':
+        builder = Path(root) / 'sources/misteross/scripts/build_c64_openrom.py'
+        parts, _, _ = runpy.run_path(str(builder))['build']()
+        return b''.join(parts.values())
+    if model not in ('pcxt', 'zx81-family'):
+        raise ValueError(f'unknown open ROM model {model}')
     sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
     if model == 'pcxt':
         import pcxt_bios
@@ -282,14 +305,14 @@ def build_open_rom(entry, root, commit, images):
     """Assemble an open ROM from the tree (once per model, kept in images)
     and return its image and the manifest's origins and sources (the
     commit's files on GitHub)."""
+    sources = [{'url': f'{GITHUB_RAW}/{commit}/{path}', 'sha256': sha256(git_file(root, commit, path))}
+               for path in open_rom_files(entry, root)]
     model = entry['open_rom']
     if model not in images:
         images[model] = assemble_open_rom(model, root)
     image = images[model]
     if len(image) != entry['size']:
         raise ValueError(f"{entry['id']} built {len(image)} bytes, want {entry['size']}")
-    sources = [{'url': f'{GITHUB_RAW}/{commit}/{path}', 'sha256': sha256(git_file(root, commit, path))}
-               for path in open_rom_files(entry, root)]
     return image, sources[:1], sources
 
 
@@ -308,8 +331,9 @@ def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
         data = {key: entry[key] for key in keys}
         data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
         data['licence_file'] = 'LICENSE.txt'
-        licence = entry.get('licence_path', 'sources/FogCast/licenses/spdx/GPL-2.0.txt')
-        files = {entry['file']: image, 'LICENSE.txt': git_file(root, commit, licence),
+        licences = entry.get('licence_paths', ('sources/FogCast/licenses/spdx/GPL-2.0.txt',))
+        text = b'\n'.join(git_file(root, commit, path) for path in licences)
+        files = {entry['file']: image, 'LICENSE.txt': text,
                  'manifest.json': (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode()}
         directory = output / entry['id']
         directory.mkdir()

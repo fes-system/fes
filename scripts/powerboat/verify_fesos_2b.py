@@ -33,6 +33,28 @@ DEFAULT_RERECORD_PY = REPO / "scripts/powerboat/de25_boot_rerecord.py"
 DEFAULT_CURRENT_JSON = Path("/home/deano/lander-hilq/current.json")
 DEFAULT_HOST_BIN_FALLBACK = Path("/home/deano/.local/bin/fogcast-api")
 
+
+def resolve_restore_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (DEFAULT_RESTORE_PY, Path("/home/deano/fes/scripts/de25_restore.py")):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RESTORE_PY
+
+
+def resolve_rerecord_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (
+        DEFAULT_RERECORD_PY,
+        Path(__file__).resolve().parent / "de25_boot_rerecord.py",
+        Path("/home/deano/fes/scripts/powerboat/de25_boot_rerecord.py"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RERECORD_PY
+
 UPLOAD_PATH = "/media/fat/FES/UPLOAD.BIN"
 BOOTCFG_PATH = "/media/fat/FES/BOOT.CFG"
 UBOOT_PATH = "/media/fat/u-boot.itb"
@@ -578,6 +600,7 @@ def build_verdict_payload(
     claim_token: str = "",
     score: dict | None = None,
 ) -> dict:
+    is_notstarted = (not mutated) and isinstance(score, dict) and score.get("status") == "NOTSTARTED"
     payload: dict = {
         "kind": "de25_pool restore receipt",
         "restore_verified": bool(restore_verified),
@@ -592,13 +615,14 @@ def build_verdict_payload(
         "images": dict(images),
         "started_at": started_at,
         "finished_at": finished_at,
-        "verdict": "PASS" if passed else "FAIL",
+        "verdict": "NOTSTARTED" if is_notstarted else ("PASS" if passed else "FAIL"),
         "harness": harness_path,
     }
     if pr:
         payload["pr"] = int(pr) if pr.isdigit() else pr
-        payload["live_head"] = live_head
-        payload["head_match"] = bool(live_head and live_head == head_sha)
+        if not is_notstarted or live_head:
+            payload["live_head"] = live_head
+            payload["head_match"] = bool(live_head and live_head == head_sha)
     if claim_token:
         payload["claim_token"] = claim_token
     if score is not None:
@@ -628,9 +652,13 @@ class Runner:
         audio_duration_s: float = 3.0,
         audio_mode: str = "auto",
         audio_recorder_cls=None,
+        head_override: str = "",
+        dirty_override: bool = False,
     ) -> None:
         if audio_mode not in ("auto", "hdmi", "network"):
             raise ValueError(f"invalid audio_mode {audio_mode!r}; expected auto, hdmi, or network")
+        if head_override and not re.fullmatch(r"[0-9a-f]{40}", head_override):
+            raise ValueError(f"invalid --head {head_override!r}; expected 40-char lowercase hex SHA")
         self.D = run_dir
         self.artifact = artifact
         self.fcore = fcore
@@ -648,6 +676,8 @@ class Runner:
         self.audio_duration_s = audio_duration_s
         self.audio_mode = audio_mode
         self.audio_recorder_cls = audio_recorder_cls
+        self.head_override = head_override
+        self.dirty_override = bool(dirty_override)
         self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
         for sub in ("logs", "kit", "private"):
@@ -1662,9 +1692,13 @@ class Runner:
 
     def run(self) -> int:
         started_at = now_iso()
-        git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
-        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
+        if self.head_override:
+            head_sha = self.head_override
+            dirty = self.dirty_override
+        else:
+            git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
+            head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
+            dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
 
         self.write_state(False)
         art_bytes = self.artifact.read_bytes()
@@ -1971,6 +2005,10 @@ def main() -> int:
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--serial", default="")
     ap.add_argument("--pr", default="")
+    ap.add_argument("--head", default="", help="Override 40-char git HEAD SHA (for standalone execution outside a checkout)")
+    ap.add_argument("--dirty", action="store_true", help="Mark tested tree dirty when --head is supplied")
+    ap.add_argument("--restore-py", default="", help="Path to scripts/de25_restore.py")
+    ap.add_argument("--rerecord-py", default="", help="Path to scripts/powerboat/de25_boot_rerecord.py")
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
@@ -1991,6 +2029,8 @@ def main() -> int:
         pr=args.pr,
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
+        restore_py=resolve_restore_py(args.restore_py or None),
+        rerecord_py=resolve_rerecord_py(args.rerecord_py or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         audio_min_rms=args.audio_min_rms,
@@ -1998,6 +2038,8 @@ def main() -> int:
         audio_tolerance=args.audio_tolerance,
         audio_duration_s=args.audio_duration_s,
         audio_mode=args.audio_mode,
+        head_override=args.head.strip(),
+        dirty_override=args.dirty,
     )
     try:
         return runner.run()

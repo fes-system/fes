@@ -12,8 +12,9 @@ machine clock (model_clocks.py):
   elaboration sets pc386_system's I486 parameter to 1, which the DE10's 386
   seal leaves at 0, and pc386_system ties x87_present to 0, as on the DE10.
 - 486dx: the DE25's i486DX (#2135; i486dx/derive.py): fes_i486dx_cpu, the
-  integer core's DE25-only derivation with an 8 KiB two-way L1I and 16 KiB four-way L1D and no
-  load forwarding, with the 486 identity and the 387 on (X87_PRESENT = 1).
+  integer core's DE25-only derivation with an 8 KiB two-way L1I, 16 KiB four-way
+  L1D, load forwarding, and 32-bit scaled-index late forwarding, with the 486
+  identity and the 387 on (X87_PRESENT = 1).
 The parameters are Yosys top parameters and the DX's files are outside the
 DE10's CPU closure, so no shared source changes and the DE10 netlist does not
 move.
@@ -56,7 +57,7 @@ F2SDRAM_SIM_FIFO_INSTANCE = "write_rsp_fifo"
 RESPONSE_FIFO_OPTIONAL_MODEL_KEYS = ("CHANNEL_WIDTH", "ERROR_WIDTH", "USE_FILL_LEVEL")
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
-MODELS = {"486sx": None, "486dx": None}
+MODELS = {"486dx": None, "486sx": None}
 # pc386_system's CPU identity parameter (fes_i386_cpu I486): the 486, both models.
 I486 = 1
 # pc386_system's VBE (docs/pc386-machine-design.md, VBE; #2217): Bochs DISPI and the
@@ -452,7 +453,7 @@ def guest_rates(model=None):
 
 
 def selected(model=None):
-    """The model a call builds: the first (486sx) when none is named. An unknown model is refused, so a
+    """The model a call builds: the first (486dx) when none is named. An unknown model is refused, so a
     model is never built as another."""
     model = model or next(iter(MODELS))
     if model not in MODELS:

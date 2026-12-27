@@ -364,6 +364,27 @@ func TestDiskImagesMakeRoomByAge(t *testing.T) {
 	}
 }
 
+// The running core keeps its image open, so removing it frees nothing: the
+// upload is refused before it starts, not when the card is full.
+func TestDiskImageStagingMeasuresTheSpaceItMade(t *testing.T) {
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(t.TempDir()))
+	stage := func(fill byte) *protocol.APIError {
+		data := bytes.Repeat([]byte{fill}, 1<<20)
+		sum := sha256.Sum256(data)
+		_, err := r.StageDiskImage(context.Background(), hex.EncodeToString(sum[:]), int64(len(data)), bytes.NewReader(data))
+		return err
+	}
+	if err := stage(1); err != nil {
+		t.Fatal(err)
+	}
+	measure := diskImageSpace
+	defer func() { diskImageSpace = measure }()
+	diskImageSpace = func(string) (int64, bool) { return diskImageHeadroom, true }
+	if err := stage(2); err == nil || err.Code != protocol.CodeCacheFull {
+		t.Fatalf("staged on a full card: %v", err)
+	}
+}
+
 func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "disk-images")
 	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(root))

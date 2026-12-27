@@ -244,6 +244,17 @@ func (c *TargetController) ObserveCore(observe func(context.Context) (CoreObserv
 	c.mu.Unlock()
 }
 
+// SetAnalogControllerPoster wires set_controller with sticks for a core that
+// declares fes.gamepad.analog. Without it such a core gets plain snapshots.
+func (c *TargetController) SetAnalogControllerPoster(poster AnalogControllerPoster) {
+	if c == nil || c.ports == nil {
+		return
+	}
+	c.ports.mu.Lock()
+	defer c.ports.mu.Unlock()
+	c.ports.analog = poster
+}
+
 // SetKeyboardHIDPoster wires set_keyboard_hid for fes.keyboard.hid sessions.
 func (c *TargetController) SetKeyboardHIDPoster(poster KeyboardHIDPoster) {
 	if c == nil || c.ports == nil || c.ports.hid == nil {
