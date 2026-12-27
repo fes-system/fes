@@ -129,6 +129,7 @@ class BuildFesC64Tests(unittest.TestCase):
         self.assertEqual(route[route.index("--qsf") + 1], "build/fes-c64-oss/socket.qsf")
         self.assertEqual(route[route.index("--seed") + 1], "4")
         self.assertEqual(route[route.index("--router") + 1], "gpu")
+        self.assertNotIn("--timing-allow-fail", route)
         with self.assertRaises(BuildError):
             producer.build_commands(ROOT, ROOT / "elsewhere", "0" * 32,
                                     {"yosys": Path("/y"), "nextpnr-mistral": Path("/n")})
