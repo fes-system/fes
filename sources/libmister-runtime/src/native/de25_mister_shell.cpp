@@ -1120,10 +1120,25 @@ void De25MisterShellCoreDriver::StopSd()
 	if (sd_thread_.joinable()) sd_thread_.join();
 	std::lock_guard<std::mutex> lock(mutex_);
 	psx_.reset();
+	pce_disc_.reset();
 	megacd_.reset();
 	save_.reset();
 	disk_.reset();
 	nvram_.reset();
+}
+
+Error De25MisterShellCoreDriver::RetireMedia(std::uint64_t deadline)
+{
+	// A soft reset leaves the PCE adapter's last SD request asserted until
+	// the host replies. Once the worker is joined, clear that request with
+	// emu.RESET before a shorter disc or a cartridge takes its place.
+	const bool replacing_disc = bool(pce_disc_);
+	StopSd();
+	if (!replacing_disc) return {};
+	std::lock_guard<std::mutex> lock(mutex_);
+	Error error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = shell_.SetRun(true, deadline);
+	return error;
 }
 
 void De25MisterShellCoreDriver::StartSd()
@@ -1136,10 +1151,12 @@ Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
 {
 	if (megacd_) return megacd_->Poll(shell_.NowMs(), deadline);
 	if (psx_) return psx_->Poll(deadline);
+	MisterSdBackend* backend = disk_.get();
+	if (pce_disc_) backend = pce_disc_.get();
 	bool served = true;
 	Error error;
 	for (int request = 0; error.ok() && served && request < 4; ++request)
-		error = disk_ ? MisterSdServe(shell_, wide_, *disk_, &served, deadline) : ServeSave(&served, deadline);
+		error = backend ? MisterSdServe(shell_, wide_, *backend, &served, deadline) : ServeSave(&served, deadline);
 	return error;
 }
 
@@ -1154,7 +1171,7 @@ void De25MisterShellCoreDriver::RunSd()
 			const Error error = PollSd(shell_.NowMs() + 1000);
 			if (!error.ok()) {
 				const char* source = megacd_ ? "mister_megacd.cd" : psx_ ? "mister_psx.cd" :
-					disk_ ? "mister_shell.disk" : "mister_shell.save";
+					pce_disc_ ? "mister_pce.cd" : disk_ ? "mister_shell.disk" : "mister_shell.save";
 				EmitDiagnostic(kDiagnosticLayerFpga, source, "error",
 					{DiagnosticString("message", error.message)});
 				poll_sd_.store(false);
@@ -1571,6 +1588,8 @@ Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& byt
 	if (!error.ok()) return error;
 	MisterMountEntry drive;
 	if (Mounts(mask, &drive)) {
+		if (CaseEqual(MisterCoreName(config_), "PCE"))
+			return {ErrorCode::invalid_request, "PC Engine CD requires a bound disc and System Card", "request"};
 		if (ConvertedDisk(extension_))
 			return {ErrorCode::unsupported_interface, "this disk type needs a conversion FES does not have", "request"};
 		if (save && !save->empty() && save->size() != bytes.size() - boot.file_offset)
@@ -1587,8 +1606,8 @@ Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, st
 	std::uint64_t deadline)
 {
 	Error error = AdmitMedia(bytes, save, deadline);
+	if (error.ok()) error = RetireMedia(deadline);
 	if (!error.ok()) return error;
-	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	error = SendGame(bytes, save, deadline);
 	if (!error.ok()) {
@@ -1845,6 +1864,41 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	if (error.ok() && save)
 		nvram_.reset(new ArcadeNvram{load.nvram_index, load.nvram_size, *save, shell_.NowMs()});
 	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadPceDisc(const std::vector<std::uint8_t>& card,
+	std::unique_ptr<MisterPceDisc> disc, std::uint64_t deadline)
+{
+	// Check the port before retiring a working disc. The original PCE shell
+	// offers S0,ISO and cannot interpret a mixed disc's table of contents.
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!identified_) return Unidentified();
+		if (!disc || card.size() != kPceCdBiosBytes)
+			return {ErrorCode::invalid_request, "invalid PC Engine CD launch", "request"};
+		std::uint16_t mask = 0;
+		const Error error = OsdMask(&mask, deadline);
+		if (!error.ok()) return error;
+		MisterFileEntry file;
+		MisterMountEntry drive;
+		if (!wide_ || !CaseEqual(MisterCoreName(config_), "PCE") ||
+			!MisterFirstFileEntry(config_, mask, &file, "pce") || file.slot || !TakesExtension(file.extensions, "pce") ||
+			!MisterMountFor(config_, mask, disc->extension(), &drive) || drive.slot)
+			return {ErrorCode::unsupported_interface, "PC Engine core lacks this CD drive", "request"};
+	}
+	Error error = RetireMedia(deadline);
+	if (!error.ok()) return error;
+	std::lock_guard<std::mutex> lock(mutex_);
+	file_sent_ = true;
+	// Keep the CPU in reset until both the System Card and drive are ready.
+	error = Status(true, deadline);
+	if (error.ok()) error = SendFile(0, card.data(), card.size(), deadline);
+	if (error.ok()) error = MisterSdMount(shell_, 0, disc->size(), true, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (!error.ok()) return error;
+	pce_disc_ = std::move(disc);
+	StartSd();
+	return {};
 }
 
 Error De25MisterShellCoreDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,

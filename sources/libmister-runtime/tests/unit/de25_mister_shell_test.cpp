@@ -113,6 +113,10 @@ public:
 			// or from 1.11 into a sector's 0x17.
 			if (Sector() && !(gpo & FesMisterShellGpStrobeMask) && value && value <= bank.size()) {
 				for (std::uint32_t i = 0; i < value; ++i) { ++count; sector_words.push_back(bank[i]); }
+				if (requested_blocks && sector_words.size() == requested_blocks * 256) {
+					reading = -1;
+					received.store(true);
+				}
 				bank.clear();
 				++commits;
 				return {};
@@ -219,8 +223,9 @@ public:
 		if (command == 0x1d && count == 2) mount_size |= std::uint32_t(word) << 16;
 		if (command == 0x1c && count == 1) {
 			mounted = word;
+			mounted_in_reset = status_word & 1;
 			mounted_in_download = files.size() >= 2 && files.back()[0] == 0x54;
-			reading = mount_size ? 0 : -1;
+			reading = mount_size ? first_lba : -1;
 		}
 		if (command == 0x1e && count == save_word) {
 			const bool save = word & save_bit;
@@ -249,10 +254,16 @@ public:
 		}
 		return 0;
 	}
-	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, slot 0, one block.
+	// A single burst read on mount when requested_blocks is nonzero.
+	unsigned requested_blocks = 0;
+	int first_lba = 0;
+	bool mounted_in_reset = false;
+	std::atomic<bool> received{false};
+	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, one block by default.
 	std::uint16_t SdStatus() const
 	{
-		return std::uint16_t(0x8000 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
+		const unsigned extra = requested_blocks ? requested_blocks - 1 : 0;
+		return std::uint16_t(0x8000 | extra << 9 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
 	}
 	// An arcade core with hiscore.v: its table in game RAM, and the copy the
 	// host reads.
@@ -1895,6 +1906,144 @@ void TestMegaCdRequiresWideMegaCdCore()
 	}
 }
 
+void TestPceDisc()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	FixedClock clock;
+	const Bytes bios(kPceCdBiosBytes, 0x49);
+	Bytes iso(4096, 0x5a);
+	std::copy_n("FESBOOT1", 8, iso.begin()); // The data itself stays opaque.
+	const Bytes cooked = BootStream(bios, iso);
+	Bytes raw{'F','E','S','P','C','D','2',0};
+	raw.resize(40);
+	raw[8] = 2;
+	raw[12] = 5;
+	raw[20] = 1; // Track 1, audio, begins after one sector of pregap.
+	raw[28] = 3;
+	raw[32] = 4;
+	raw[36] = 1; // Track 2, data, begins at LBA 4.
+	raw.insert(raw.end(), bios.begin(), bios.end());
+	const auto payload = raw.size();
+	raw.resize(payload + 5 * kRawSectorBytes, 0xcc);
+	const auto audio = payload + kRawSectorBytes;
+	for (unsigned i = 0; i < kRawSectorBytes; ++i) raw[audio + i] = std::uint8_t(7 * i + 1);
+	const auto user = payload + 4 * kRawSectorBytes + 16;
+	std::fill_n(raw.begin() + user, kPceCdSectorBytes, 0xe9);
+
+	const auto digest = [](const Bytes& data) {
+		Sha256 hash;
+		hash.Update(data.data(), data.size());
+		return Sha256Hex(hash.Final());
+	};
+	const auto iso_id = digest(iso);
+	const auto raw_id = digest(raw);
+	Bytes card;
+	auto open = [&](const Bytes& bytes, const std::string& id, bool mixed, bool truncate = false) {
+		char path[] = "/tmp/de25_pce_XXXXXX";
+		const int fd = mkstemp(path);
+		assert(fd >= 0 && write(fd, bytes.data(), bytes.size()) == ssize_t(bytes.size()));
+		std::unique_ptr<MisterPceDisc> disc;
+		auto result = MisterPceDisc::Open(path, bytes.size(), id, mixed, clock, 100, &card, &disc);
+		assert(result.ok() == bool(disc));
+		if (truncate) assert(ftruncate(fd, 0) == 0);
+		close(fd);
+		assert(unlink(path) == 0); // As on the kit after staging.
+		if (disc) assert(card == bios);
+		return disc;
+	};
+	assert(!open(cooked, digest(cooked), false)); // The card is outside the ISO digest.
+	assert(!open(raw, iso_id, true));
+	assert(!open(raw, raw_id, false));
+	assert(!open(cooked, iso_id, true));
+	for (unsigned at : {0, 8, 12, 16, 20 + int(kPceCdBiosBytes)}) {
+		auto broken = cooked;
+		broken[at] ^= 1;
+		assert(!open(broken, iso_id, false));
+	}
+	assert(!open(BootStream(bios, {}), digest({}), false));
+	assert(!open(BootStream(bios, {1}), digest({1}), false));
+	Bytes bad = raw;
+	bad[36] = 0;
+	assert(!open(bad, digest(bad), true)); // No data track.
+	clock.now = 100;
+	assert(!open(raw, raw_id, true) && !open(cooked, iso_id, false));
+	clock.now = 1;
+	Bytes block(512);
+	assert(!open(cooked, iso_id, false, true)->ReadSd(0, 0, 512, &block).ok());
+	assert(!open(raw, raw_id, true, true)->ReadSd(0, 9, 512, &block).ok());
+
+	auto disc = open(raw, raw_id, true);
+	assert(disc && disc->size() == 512 + 5 * 4096);
+	Bytes toc(512, 0);
+	PutLe32(&toc, 0, 0x02000005);
+	PutLe32(&toc, 4, 1);
+	PutLe32(&toc, 8, 0x80000004);
+	assert(disc->ReadSd(0, 0, 512, &block).ok() && block == toc);
+	assert(!disc->ReadSd(0, 41, 512, &block).ok());
+	assert(!disc->ReadSd(0, UINT32_MAX, 512, &block).ok());
+	assert(!disc->ReadSd(1, 0, 512, &block).ok());
+	assert(!disc->ReadSd(0, 0, 256, &block).ok());
+	assert(!disc->WriteSd(0, 1, 512, block).ok());
+	Bytes burst(2560, 0xcc);
+	assert(disc->ReadSd(0, 1, 512, &burst).ok() && burst == Bytes(2560, 0));
+	assert(disc->ReadSd(0, 25, 512, &burst).ok() && burst == Bytes(2560, 0));
+	assert(!disc->ReadSd(0, 8, 512, &burst).ok());
+	Bytes data(kPceCdSectorBytes, 0xe9);
+	assert(disc->ReadSd(0, 33, 512, &burst).ok());
+	auto padded = data;
+	padded.resize(2560);
+	assert(burst == padded); // Audio prefetch onto a data track cannot expose raw ECC bytes.
+	Bytes pcm(raw.begin() + audio, raw.begin() + audio + kRawSectorBytes);
+	pcm.resize(2560);
+
+	const char* legacy = "PCE;;F0,PCE,Card;F1,SGX,SuperGrafx;S0,ISO,Data disc;";
+	const char* both = "PCE;;F0,PCE,Card;F1,SGX,SuperGrafx;S0,ISOPCD,Disc;";
+	const auto mount = [&](const char* config, bool mixed, int lba, const Bytes& expected) {
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = config;
+		fake.first_lba = lba;
+		fake.requested_blocks = expected.size() / 512;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		auto media = mixed ? open(raw, raw_id, true) : open(cooked, iso_id, false);
+		const auto size = media->size();
+		auto err = driver.LoadPceDisc(card, std::move(media), 100);
+		if (expected.empty()) {
+			assert(err.code == mister::ErrorCode::unsupported_interface);
+			assert(fake.files.empty() && !fake.mounted);
+			return;
+		}
+		assert(err.ok());
+		for (int i = 0; i < 2000 && !fake.received.load(); ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		Bytes saved;
+		assert(!driver.ReadBackup(&saved, 100).ok());
+		assert(fake.received.load() && fake.sector_words == MisterIoWords(expected.data(), expected.size(), true));
+		assert(fake.mounted == 0x81 && fake.mount_size == size && fake.mounted_in_reset && !fake.mounted_in_download);
+		assert(fake.status_word == 0 && fake.files.size() == 4);
+		assert(fake.files[0] == std::vector<std::uint16_t>({0x55, 0}));
+		assert(fake.files[2].size() == 1 + kPceCdBiosBytes / 2 && fake.files[2][1] == 0x4949);
+		driver.NameMedia("pce");
+		assert(driver.LoadMedia({1, 2, 3, 4}, 100).ok());
+		assert(fake.run_changes == std::vector<std::uint32_t>({0, 1, 0, 1}));
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+	};
+	mount(legacy, true, 0, {});
+	mount("PCE;;F0,PCE;S1,ISOPCD;", true, 0, {});
+	mount("PCE;;F1,PCE;S0,ISOPCD;", true, 0, {});
+	mount("Other;;F0,PCE;S0,ISOPCD;", true, 0, {});
+	mount(legacy, false, 0, Bytes(iso.begin(), iso.begin() + 512));
+	mount(both, false, 4, Bytes(iso.begin() + 2048, iso.end()));
+	mount(both, true, 0, toc);
+	mount(both, true, 9, pcm);
+	mount(both, true, 33, data);
+}
+
 void TestThePsxCoreMountsItsDiscAndSavesItsCard()
 {
 	FakeShell fake;
@@ -2675,6 +2824,7 @@ int main()
 	TestMegaCdMountAndSave();
 	TestMegaCd32XBoot();
 	TestMegaCdRequiresWideMegaCdCore();
+	TestPceDisc();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");

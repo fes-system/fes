@@ -159,8 +159,12 @@ All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
 The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
-HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
-cartridges only. CD media and save export are outside that package.
+HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). PC Engine CD uses a
+[separate disc library](../sources/FogCast/docs/core-package-library.md#pc-engine-cd)
+and your own 256 KiB System Card. With matching DE25 kit software, the
+read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
+a port with the mixed-mode drive. Extract archives before scanning.
+The DE25 port has no save export.
 
 The DE25 Linux catalog lists the two experimental Capcom ports by default
 once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
@@ -187,7 +191,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
-| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of

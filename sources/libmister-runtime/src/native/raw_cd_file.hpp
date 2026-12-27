@@ -47,5 +47,23 @@ private:
 	std::uint32_t raw_offset_ = 0;
 };
 
+// The DE25 PC Engine uses a cooked data track. Keep the same descriptor
+// through validation, the System Card download and all later sector reads.
+class PceIsoFile {
+public:
+	~PceIsoFile();
+	PceIsoFile(const PceIsoFile&) = delete;
+	PceIsoFile& operator=(const PceIsoFile&) = delete;
+	static Error Open(const std::string& path, std::uint32_t size, const std::string& digest,
+		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* card, std::unique_ptr<PceIsoFile>*);
+	std::uint32_t size() const { return size_; }
+	Error Read(std::uint64_t offset, std::uint8_t* out, std::size_t length) const;
+
+private:
+	explicit PceIsoFile(std::uint32_t size) : size_(size) {}
+	const std::uint32_t size_;
+	int fd_ = -1;
+};
+
 } // namespace native
 } // namespace mister
