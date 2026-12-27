@@ -213,3 +213,26 @@ func TestProgrammingTransitionKeepsInFlightOverlayPixels(t *testing.T) {
 		t.Fatalf("wrong generation pixels %#x / %#x", a, b)
 	}
 }
+
+func TestProgrammingHorizontalDispatch(t *testing.T) {
+	// The scalar reference always uses the X tables, but the NEON kernel
+	// can hardwire 320/640/720/800 to 960. Check the actual dispatch argument.
+	s := NewScaler(nil)
+	defer s.Close()
+	for _, w := range []int{320, 640, 720, 800} {
+		for _, mode := range []ScaleMode{ScaleNearest, ScaleBilinear} {
+			for _, id := range []string{"fes.spectrum", "fes.zx81", ""} {
+				v := &OverlayView{Pixels: 1, Picture: ProgrammingPicture(id)}
+				a := s.buildScaleArgs(0, CaptureStrideWordsIndex8, w, mode, CRTNone, FormatIndex8, 0,
+					0, OutWidth, PictureLeft, 0, v.picture().Dy(), true, v, s.scratchA)
+				want := uint64(0)
+				if id == "" {
+					want = uint64(w)
+				}
+				if a.SrcW != uint64(w) || a.FastSrcW != want {
+					t.Fatalf("%q %d %v: decode %d fast %d, want %d/%d", id, w, mode, a.SrcW, a.FastSrcW, w, want)
+				}
+			}
+		}
+	}
+}

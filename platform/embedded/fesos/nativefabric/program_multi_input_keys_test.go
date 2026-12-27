@@ -74,8 +74,12 @@ func TestProgrammingKeysRespectFocusNeutralizationAndFault(t *testing.T) {
 			t.Fatalf("unexpected programming keys %x, %x, %x", h, down, last)
 		}
 	}
+	p.cfg.App.NoteInput(tenfoot.InputGamepad, 1)
 	src.keys([8]byte{0, 0, 4}, [8]byte{0, 0, 0x45})
 	multiNext(t, p, "F12 neutralizes before opening menu", tenfoot.CmdHome)
+	if got := p.cfg.App.Affinity().Kind; got != tenfoot.InputKeyboard {
+		t.Fatalf("F12 opened with %v hints", got)
+	}
 	checkEmpty()
 	src.keys([8]byte{}, [8]byte{0, 0, 5}, [8]byte{})
 	multiNext(t, p, "keypress before focus")

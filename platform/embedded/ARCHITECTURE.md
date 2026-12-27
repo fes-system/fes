@@ -268,6 +268,11 @@ together. The worker snapshots the pixels once per revision so a subsequent
 keypress cannot change a frame halfway through scanout. Fixed scanout
 and other machines keep their ordinary display controls.
 
+The standard DE25 ZX81 board echoes its CPU-HDMI mode (1 for full width,
+3 for packed 960, 0 for release). FesOS selects that encoding from the
+bound ZX81 package and requires the exact echo. Spectrum uses 3, 7 and 0
+with a zero acknowledgement. Neither path retries a failed command.
+
 A running HDMI+PR persona reports a Tenfoot session ID that includes the boot
 owner and persona generation. A switch invalidates the previous display,
 keyboard and Stop bindings even if the package ID stays the same.

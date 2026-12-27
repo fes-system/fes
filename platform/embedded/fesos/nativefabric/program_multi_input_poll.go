@@ -350,6 +350,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					}
 					p.coreKB = next
 					mediaPickerRequested = true
+					if p.cfg.App != nil {
+						p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
+					}
 					events = append(events, input.Event{Key: "home"})
 					break
 				}

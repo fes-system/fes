@@ -252,7 +252,7 @@ func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode, picture
 }
 
 func (s *Scaler) buildScaleArgs(
-	srcBase uintptr, srcStrideWords uint64, srcW, srcH int,
+	srcBase uintptr, srcStrideWords uint64, srcW int,
 	mode ScaleMode, crt CRTMode, format CaptureFormat, palettePtr uintptr,
 	dstBase uintptr, dstStrideWords uint64, dstXOffset uint64,
 	oyBegin, oyEnd int, pillarboxes bool,
@@ -262,7 +262,6 @@ func (s *Scaler) buildScaleArgs(
 		Src:            uint64(srcBase),
 		SrcStrideWords: srcStrideWords,
 		SrcW:           uint64(srcW),
-		SrcH:           uint64(srcH),
 		Mode:           uint64(mode),
 		CRT:            uint64(crt),
 		Format:         uint64(format),
@@ -280,6 +279,11 @@ func (s *Scaler) buildScaleArgs(
 		YW:             uint64(uintptr(unsafe.Pointer(&s.yW[0]))),
 		ScanGain:       uint64(uintptr(unsafe.Pointer(&s.scanGain[0]))),
 		Scratch:        uint64(scratch),
+	}
+	// The NEON fast paths hardwire a 960-pixel output and skip the X
+	// tables. Decoding still needs the actual capture width in either layout.
+	if overlay.picture().Dx() == PictureWidth {
+		args.FastSrcW = args.SrcW
 	}
 	if pillarboxes {
 		args.DoPillarboxes = 1
@@ -382,7 +386,7 @@ func (s *Scaler) ScaleBand(
 	}
 
 	if s.pool == nil {
-		args := s.buildScaleArgs(srcBase, srcStrideWords, srcW, srcH, mode, crt, format, palPtr,
+		args := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
 			dstBase, dstStrideWords, dstXOffset, oyBegin, oyEnd, pillarboxes, overlay, s.scratchA)
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
 		smp.ExecuteCpuHdmiScaleBandScalar(args)
@@ -393,13 +397,13 @@ func (s *Scaler) ScaleBand(
 	rows := oyEnd - oyBegin
 	if rows >= 48 && len(s.pool.CortexA76Workers()) >= 2 {
 		mid := oyBegin + rows/2
-		bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, srcH, mode, crt, format, palPtr,
+		bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
 			dstBase, dstStrideWords, dstXOffset, oyBegin, mid, pillarboxes, overlay, s.scratchA)
-		bandB := s.buildScaleArgs(srcBase, srcStrideWords, srcW, srcH, mode, crt, format, palPtr,
+		bandB := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
 			dstBase, dstStrideWords, dstXOffset, mid, oyEnd, pillarboxes, overlay, s.scratchB)
 		return s.pool.ScaleCpuHdmiBands(bandA, bandB)
 	}
-	bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, srcH, mode, crt, format, palPtr,
+	bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
 		dstBase, dstStrideWords, dstXOffset, oyBegin, oyEnd, pillarboxes, overlay, s.scratchA)
 	return s.pool.ScaleCpuHdmiBands(bandA, nil)
 }
