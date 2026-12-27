@@ -230,6 +230,7 @@ func (a *App) tickRoomLocked(now time.Time) {
 	if gen := a.padStateGen + 1; a.room.PadsGeneration() != gen {
 		a.room.SetPads(gen, a.roomPadsLocked())
 	}
+	a.room.SetPrompts(a.affinityPromptsLocked())
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
 	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {
