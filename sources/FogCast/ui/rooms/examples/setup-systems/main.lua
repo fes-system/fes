@@ -4,7 +4,9 @@
 -- catalog brings with it (named, with its licence), or the owner's own ROM
 -- files. Ticked rows install together with their starter games; the
 -- catalog manager does the work, and its jobs carry on if the person moves
--- on before they finish.
+-- on before they finish. It comes after the games step: when the library
+-- scan found games, the systems those games need come first and only they
+-- are ticked.
 
 local F = require "families"
 local S = require "setup"
@@ -23,8 +25,17 @@ local jobs = {}
 -- failed_note is why the first failed install failed, once every job has
 -- ended; empty when everything installed.
 local failed_note = ""
+-- FOUND is the latest scan's game count by system; found_any once any
+-- system has games. scan_running keeps reading it while the scan goes on.
+-- touched is set once the person ticks or unticks a row, so a late scan
+-- result no longer moves the ticks.
+local FOUND = {}
+local found_any, scan_running, touched = false, false, false
+local scan_elapsed, scan_reading = 0, false
 
 local function changed() generation = generation + 1 end
+-- publish is defined below; scan results arrive before it in the file.
+local publish
 
 local function plural(n, one, many)
   if n == 1 then return "1 " .. one end
@@ -133,6 +144,71 @@ local function build_rows(snap)
   return list
 end
 
+-- apply_found sets each row's game count from FOUND and, until the person
+-- changes a tick, ticks just the rows with games (when any were found),
+-- with those rows first.
+local function apply_found(fresh)
+  for _, row in ipairs(ROWS) do
+    local n = 0
+    for sys in pairs(row.systems) do n = n + (FOUND[sys] or 0) end
+    row.found = n
+    if not row.base_detail then row.base_detail = row.detail end
+    row.detail = n > 0 and (plural(n, "game") .. " found  ·  " .. row.base_detail) or row.base_detail
+  end
+  if touched or phase ~= "pick" then return end
+  for _, row in ipairs(ROWS) do
+    local free = not row.installed and not row.needs_rom
+    row.ticked = free and (not found_any or row.found > 0)
+  end
+  -- Keep the focus on the same system when the order changes.
+  local focused = not fresh and ROWS[row_focus] or nil
+  local function rank(row)
+    if row.found == 0 then return 3 end
+    return row.ticked and 1 or 2
+  end
+  table.sort(ROWS, function(a, b)
+    if rank(a) ~= rank(b) then return rank(a) < rank(b) end
+    return string.lower(a.label) < string.lower(b.label)
+  end)
+  row_focus = 1
+  for i, row in ipairs(ROWS) do
+    if row == focused then row_focus = i end
+  end
+end
+
+-- read_found reads the library scan's per-system game counts.
+local function read_found()
+  if library == nil or library.scan_status == nil or scan_reading then return end
+  scan_reading = true
+  library.scan_status(function(sc, err)
+    scan_reading = false
+    if err or not sc then scan_running = false; return end
+    local counts, any = {}, false
+    for sys, row in pairs(sc.by_system or {}) do
+      local n = tonumber(row.games) or 0
+      if n > 0 then counts[sys], any = n, true end
+    end
+    FOUND, found_any, scan_running = counts, any, sc.running == true
+    apply_found()
+    changed()
+    -- The ticks can change which buttons there are.
+    publish()
+  end)
+end
+
+-- found_names names up to three ticked systems with games, for the intro.
+-- A system whose games need the owner's ROMs shows its count on its row.
+local function found_names()
+  local names = {}
+  for _, row in ipairs(ROWS) do
+    if row.found and row.found > 0 and row.ticked then names[#names + 1] = row.label end
+  end
+  if #names == 0 then return "" end
+  if #names > 3 then return names[1] .. ", " .. names[2] .. ", " .. names[3] .. " and others" end
+  if #names == 1 then return names[1] end
+  return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+end
+
 local function ticked_totals()
   local systems_n, games_n, bytes = 0, 0, 0
   for _, row in ipairs(ROWS) do
@@ -169,7 +245,7 @@ local function buttons()
   return { { label = "Skip", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
 end
 
-local function publish()
+publish = function()
   if section == "rows" and (phase ~= "pick" or #ROWS == 0) then section = "buttons" end
   if section == "rows" then
     row_focus = math.max(1, math.min(row_focus, #ROWS))
@@ -196,6 +272,7 @@ local function fetch(refresh)
     else
       ROWS = build_rows(snap)
       phase = "pick"
+      apply_found(true)
       if #ROWS == 0 then
         local why = "The catalog lists no systems for this FES."
         for _, s in ipairs(snap.sources or {}) do
@@ -330,16 +407,23 @@ local function toggle(i)
   local row = ROWS[i]
   if not row or row.installed then return end
   row.ticked = not row.ticked
+  touched = true
   changed()
   publish()
 end
 
 function load()
   S.prepare(S.grid(), buttons())
+  read_found()
   fetch(false)
 end
 
 function update(dt)
+  -- While the library scan still runs, its counts can still grow.
+  if scan_running and not touched then
+    scan_elapsed = scan_elapsed + (dt or 0)
+    if scan_elapsed >= 2 then scan_elapsed = 0; read_found() end
+  end
   if phase ~= "installing" or polling then return end
   poll_elapsed = poll_elapsed + (dt or 0)
   if poll_elapsed < 1 then return end
@@ -425,6 +509,13 @@ local function intro()
   if phase == "done" and failed_note ~= "" then return "Some downloads failed. " .. failed_note end
   if phase == "done" then return "Done. Add or remove any of it later in Settings > Updates > Get More." end
   local _, _, bytes = ticked_totals()
+  local names = found_names()
+  if names ~= "" then
+    return "You have " .. names .. " games, so those are ticked; they download now (" .. megabytes(bytes) .. "). Tick more if you like, or add them later in Settings > Updates > Get More."
+  end
+  if scan_running then
+    return "Still looking through your games… Tick what you want; it downloads now (" .. megabytes(bytes) .. ")."
+  end
   return "Your FES starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
 end
 
