@@ -802,7 +802,6 @@ SIMULATION_FAMILIES = {
     "fes.sms": ("sms", "coleco", *_AUDIO),
     "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
     "fes.apple2": ("apple2", *_AUDIO),
-    "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
