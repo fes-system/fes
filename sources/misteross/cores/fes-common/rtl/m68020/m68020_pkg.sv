@@ -7,7 +7,7 @@ package m68020_pkg;
     typedef enum logic [5:0] {
         C_ALU, C_MOVE, C_TWOMEM, C_MUL, C_DIV, C_MOVEM, C_MOVEP, C_LEA, C_PEA, C_JMP, C_JSR, C_BCC, C_BSR,
         C_DBCC, C_RTS, C_RTD, C_RTR, C_RTE, C_LINK, C_UNLK, C_EXG, C_TRAP, C_TRAPCC, C_CHK, C_CHK2, C_CAS,
-        C_CAS2, C_TAS, C_BF, C_MOVEC, C_MOVES, C_TOSR, C_FROMSR, C_USP, C_STOP, C_RESET, C_NOP, C_BKPT, C_EXC, C_MMU
+        C_CAS2, C_TAS, C_BF, C_MOVEC, C_MOVES, C_TOSR, C_FROMSR, C_USP, C_STOP, C_RESET, C_NOP, C_BKPT, C_EXC, C_MMU, C_CP
     } class_t;
 
     typedef enum logic [5:0] {
