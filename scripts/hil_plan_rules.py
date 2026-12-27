@@ -71,6 +71,7 @@ RULES = [
         'config/de25-hil-games.toml',
         'scripts/de25_boot_screen.py',
         'scripts/de25_conformance.py',
+        'scripts/de25_nds_fixture.py',
         'scripts/de25_pc386_smoke.py',
         'scripts/de25_quake_benchmark.py',
         'scripts/pcxt_game_audio_capture.py',
