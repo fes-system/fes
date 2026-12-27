@@ -474,7 +474,7 @@ diagnostic, while whole-board physical qualification remains open.
 The backplane represents eight logical XT slots. These are virtual connectors;
 this design does not drive physical ISA cards or supply 5 V electrical signals.
 The preferred implementation extends the existing linkable multi-socket
-expansion mechanism used by Apple II, Spectrum and C64. Independently built
+expansion mechanism used by Spectrum and C64. Independently built
 ISA cards are composed into an exact frozen PC/XT shell before programming;
 this is a full-chip RBF composition, not live partial reconfiguration. A
 compile-in card is a simulation/bring-up option, not the intended expansion
@@ -526,7 +526,7 @@ mask; never globally truncate all I/O addresses to ten bits.
 
 Keep the CPU, RAM controller, BIOS, PIC/PIT/DMA/PPI, shared media transport,
 PCM mixer and output timing in the frozen shell. Put card-specific decode,
-registers and device state inside each card's fence. Use the Apple II card
+registers and device state inside each card's fence. Use the C64 card
 producer's frozen scaffold and named cart-region pattern, with PC-specific
 pinned boundary registers and clock coverage. Shell routes and other socket
 regions must remain unchanged when any one card is built.
