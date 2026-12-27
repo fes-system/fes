@@ -60,7 +60,7 @@ files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo
 mister = { svi328_basic = "Spectravideo/svi110.rom" }
 
 # The BIOS shows its title for some seconds, then the game asks for a skill
-# level: 1 on the keyboard is 1 on the controller's keypad.
+# level: the pad's X is 1 on the controller's keypad.
 [cores."mister.colecovision"]
 files = [{ from = "ColecoVision/Donkey Kong (1982).col", to = "donkey-kong.col" }]
 mister = { coleco_bios = "ColecoVision/colecovision.rom" }

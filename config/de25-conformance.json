@@ -3298,8 +3298,8 @@
           "covers": [
             "fes.audio.pcm-s16-stereo-48k"
           ],
-          "keys": [
-            "1"
+          "pad": [
+            "x"
           ],
           "settle": 8,
           "expect": {
