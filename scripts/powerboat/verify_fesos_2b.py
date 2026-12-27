@@ -631,6 +631,19 @@ def build_verdict_payload(
     return payload
 
 
+def _paced_core_upload(body: bytes, timeout: float):
+    # FesOS advertises a three-MSS receive window. A burst after a core
+    # switch can leave the sender waiting for a window update. Keep each
+    # write below half that window and allow the kit to drain between writes.
+    deadline = time.monotonic() + timeout
+    for offset in range(0, len(body), 2048):
+        if offset:
+            time.sleep(0.002)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("FesOS core upload timed out")
+        yield body[offset:offset + 2048]
+
+
 class Runner:
     def __init__(
         self,
@@ -1029,7 +1042,13 @@ class Runner:
         if headers:
             hdrs.update(headers)
         for attempt in range(6):
-            req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
+            data = body
+            if method == "POST" and path == "/v1/development/core" and body:
+                # The agent requires one length-delimited request and rejects
+                # HTTP chunked transfer encoding. Media operations stay unpaced.
+                hdrs["Content-Length"] = str(len(body))
+                data = _paced_core_upload(body, timeout)
+            req = urllib.request.Request(base_url + path, data=data, headers=hdrs, method=method)
             try:
                 with self.opener.open(req, timeout=timeout) as resp:
                     return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
