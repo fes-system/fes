@@ -22,8 +22,11 @@ place with its own font, so its check reads that text:
   read at 720p with the tester's own 8x8 font. The runner also checks the
   RUNNING-to-PASS sequence against the active session.
 
-Cores without a check (pc386) exit 3 and add
-no check. OCR cannot read the Atari ST desktop:
+Cores without a boot-screen check exit 3 even when no frames were captured.
+A console such as PC Engine can wait in reset for its cartridge. The smoke
+driver checks video and loaded-media conformance separately.
+
+OCR cannot read the Atari ST desktop:
 its menu text is large and pixelated and the desktop is a dithered fill.
 
 The Atari ST check recognises a GEM desktop by its layout, not by a stored
@@ -505,13 +508,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--core", required=True)
     parser.add_argument("--pcxt-fes-xt", action="store_true", help="check the FES XT default boot to FreeDOS")
-    parser.add_argument("frames", nargs="+")
+    parser.add_argument("frames", nargs="*")
     args = parser.parse_args(argv)
     check = pcxt_fes_xt_dos if args.pcxt_fes_xt and args.core == "fes.pcxt-dos" else CHECKS.get(args.core)
     size = SIZES.get(args.core, (WIDTH, HEIGHT))
     if check is None:
         print(json.dumps({"core": args.core, "checked": False}))
         return 3
+    if not args.frames:
+        print(json.dumps({"core": args.core, "checked": False, "error": "no boot frames captured"}))
+        return 2
     results = {}
     try:
         for frame in args.frames:
