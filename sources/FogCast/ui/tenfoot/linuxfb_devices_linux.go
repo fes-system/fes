@@ -37,8 +37,13 @@ type nativeInput struct {
 	// padSent is what each held button pressed on the port. Several buttons
 	// can send one control: it goes down with the first of them and up with
 	// the last.
-	padSent  map[Button]padKey
-	keysHeld map[uint16]string
+	padSent map[Button]padKey
+	// stickSent is where the machine last heard this pad's sticks are, for
+	// a machine that takes them as sticks. sticksMoved marks a pad whose
+	// sticks may have moved since.
+	stickSent   [4]int32
+	sticksMoved bool
+	keysHeld    map[uint16]string
 	// localKeyboardUI is used only by the opt-in delegated native keyboard
 	// boundary. Ordinary input keeps its existing handling.
 	localKeyboardUI *nativeKeyboardUIState

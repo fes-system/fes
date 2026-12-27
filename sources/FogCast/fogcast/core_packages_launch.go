@@ -99,7 +99,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
 		if snap.directCD != nil {
-			entry = *snap.directCD
+			var err error
+			entry, err = s.boundDiscEntry(ctx, snap.directCD)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
 		} else {
 			selected, err := s.CoreEntry(ctx, gameID)
 			if err != nil {

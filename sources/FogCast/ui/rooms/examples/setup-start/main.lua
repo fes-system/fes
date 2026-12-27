@@ -18,7 +18,7 @@ local CHOICES = {
     label = "Set up myself", action = "setup_manual", heading = "SET UP MYSELF",
     lines = {
       "Go straight to Ready, then Home.",
-      "Add systems from Get More, games from Settings > Games folders or the kit's web page, and change picture and sound in Settings.",
+      "Add systems from Get More, games from Settings > Games folders or the FES web page, and change picture and sound in Settings.",
     },
   },
 }

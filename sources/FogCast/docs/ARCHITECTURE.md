@@ -434,9 +434,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
-    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
-    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
+    `Sync`, and `Screenshot` (`Storage` runs `df` and `storage status`, plus
+    confirmation-gated `Expand` (`storage expand`) and `Cleanup`
+    (`storage cleanup`) when writable), plus FAT32/ext4 checks,
+    confirmation-gated FAT32 repair (`fsck -y fat`), and confirmation-gated
+    offline boot repair (`fsck schedule fat --reboot`) with `Status`, `Log`,
+    and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -462,6 +465,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
   `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
   safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
+  SMB2/SMB3 NAS shares mount at `/smb0` (`SMB0:` desktop icon and
+  `Windows -> Files: SMB0:`, redirecting to `Prefs -> SMB/NAS` when unmounted)
+  via the `smb` shell command and optional `FES/SMB.JSON` persistence, with
+  `Copy` from `/usb0/` or `/smb0/` supporting both single files (pre-filling
+  scanned `/fesdata3/games/<system>/` paths) and recursive folder copies (`cp -r`
+  / `shell.CopyTree`, pre-filling `/fesdata3/games/<folder>`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -518,7 +527,13 @@ See the [library and System Card setup](core-package-library.md#pc-engine-cd-bin
 The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
-The runtime selects the Mega-CD drive and backup protocol for this package.
+A launch can see one `mister-megacd-v1` package for DE10 and one
+`de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
+The launch snapshot keeps the installed IDs. With both packages present,
+FogCast queries the kit bound after placement and requires one matching
+programming profile. The target receives the same bound `FESMCD1` stream
+on either board. The runtime selects the Mega-CD drive and internal
+backup protocol for that package. An unbound stream is rejected.
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
@@ -2236,7 +2251,7 @@ Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
 expansion fitting is a separate operation.
 The `hard-disk` role uses the existing ATA import and purpose-specific storage
-read APIs for 1–128 MiB sector-aligned images, including launcher files and
+read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the
 disk; ordinary media retain their 32 MiB limit and existing timeout.
 **Expansion sockets** reads the package's declared physical topology and saved
@@ -3948,7 +3963,10 @@ product, version and name CRC, and reads it through the matching embedded SDL
 GameControllerDB Linux entry. If the DB does not list the pad, it uses the
 Linux gamepad-API codes plus a generic `BTN_TRIGGER`-range layout. Left stick
 and D-pad share `left-x`/`left-y`, and a held D-pad hat or D-pad axis owns
-that axis until it returns to centre. Logical codes are then remapped with the
+that axis until it returns to centre. The mapper also reads the triggers
+(`l2`, `r2`), the stick clicks (`l3`, `r3`) and the right stick (`right-x`,
+`right-y`); only a core that takes a pad with its sticks gets them, and no
+menu reads them. Logical codes are then remapped with the
 profile `tenfoot.json` saves under the pad's GUID (`ui/inputmap`).
 
 See [kit launcher](kit-launcher.md) and [host connection contract](launcher-host.md)
@@ -4145,7 +4163,9 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. The supervisor keeps at least the
+configuration, package files, media-cache or `library.sqlite3.media` (hard-disk
+images over 2 GiB; a restored catalog reports one that is gone, and importing
+the image again brings it back). The supervisor keeps at least the
 three newest catalog transitions by journal sequence, the pending operation and
 unreleased completion, and bounded rollback/readability records for the current
 and previous selections. A selection maps to `Source`, the bundle that ran
@@ -4805,9 +4825,11 @@ controller-to-ZX81-matrix translation. Packages that still declare
 
 A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
 two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
-have twelve buttons, so X, Y, L and R reach it too; on every other ports core
-those four are unsupported controls. `protocol.ControllerPorts` decides this
-from the shell ABI, never from the core ID.
+have twelve buttons, including X, Y, L and R. The DE25 Dreamcast library
+package uses `fes.gamepad.ports` 1.0. With that interface active and the
+descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
+and Y on the Maple pad and sends them in snapshot bits 8 and 9. L and R
+remain exclusive to the MiSTer shell. Other ports cores reject all four.
 
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
@@ -4856,6 +4878,14 @@ it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
 bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
 MiSTer port only; keypad bits are 0–9, `*`, `#`.
+For a MiSTer port whose active interfaces include `fes.gamepad.analog` 1.0 the
+snapshot also carries `axes` (left X, left Y, right X, right Y) and the bits
+L2, R2, L3 and R3 (codes 113 to 116; the right stick is axes 202 and 203), and
+the left stick is no longer folded into the direction bits. For every other
+core the agent refuses those codes, so the host API and Tenfoot do not send
+them: Tenfoot keeps pressing the D-pad from the left stick, and sends a
+machine that takes sticks each stick's whole travel outside a small rest zone
+(`stickTravel`), at most once a pad per input poll.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
@@ -5091,6 +5121,13 @@ resolve to `execution: fpga_native`. `fpga_development` remains the no-ABI
 fallback and the explicit LoadDevelopmentRBF / development-core path. Target
 status may still report `development: true` for the package-load transport;
 the host session and catalog labels follow the ABI policy, not that flag.
+A library launch on the DE25 MiSTer shell (`de25-mister-shell-v1` with
+`fes.mister-shell` 1.x) keeps its game ID and system under the selected
+target, package ID and generation. FileIO replies and later status reads can
+then identify the same title for per-game options and Stop. Removing or replacing
+the package drops that association. Shell sessions keep
+`fpga_development` execution.
+
 After a host restart, an in-progress recognized-ABI package session is
 reconstructed as `fpga_native` from that CorePackage ABI. A raw development
 RBF or unknown ABI still reconstructs as `fpga_development`.
@@ -5474,7 +5511,8 @@ stays volatile, so the agent inspects it without a game ID. A diskless
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
 several minors (unique by id and version). A pc386 library entry binds a raw
-hard-disk image (`hard-disk` role, 1..128 MiB, its own import route) and an
+hard-disk image (`hard-disk` role, its own import route; images over 2 GiB
+are files beside the catalog) and an
 optional CHS override; otherwise the host infers geometry from the image's MBR.
 Operators import the image with `fogcast core-hard-disk-install` or the web
 library panel, both posting to `POST /api/v1/core-media/hard-disk`, which
@@ -5889,13 +5927,35 @@ With the **TV surround** setting on (`surround` in `tenfoot.json`, the
 default), tenfoot opens a capable session's plane with machine focus as soon as
 the session is active. The parked frame becomes `drawSurround`:
 
-- an opaque cabinet and bezel;
-- the title, system and room hint;
+- a machine case or the generic cabinet with title, system and room hint;
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
 
-Until the picture is known, the frame is fully clear. While the hardware
-room holds launcher focus on that plane, tenfoot sets `room.overlay`. The room
+Until the picture is known, the frame is fully clear. The C64 and Spectrum
+profiles in `machine_overlay.go` use the active media interfaces or the
+catalog family and share case art between play and focused controls.
+For a variant, set `family_id` to `fes.c64` or `spectrum` and supply the
+core's `label`, `presentation.model` and optional `presentation.drive`
+in its catalog entry. The keyboard uses the model and the picker shows
+the machine label and drive. This requires no new package resources.
+The surround badge follows ready media units. FesOS can also report its
+mounted formats separately in top-level `media_units`. Those observations
+only supply artwork. Live swaps still require the existing package contracts.
+The focused picker uses the selected slot's interface to choose its illustration.
+
+The X shortcut switches between media and the machine keyboard within
+one focused plane. The picker retains its unit and navigation state.
+`guest_keyboard.go` describes physical keys, USB usages, geometry and
+modifiers. A focused `fes.computer` HID keyboard can send taps through
+`SetGuestKeyTap` on DE25 FesOS multi-input. With that service, a machine
+without live media opens the keyboard directly. X leads to its setup room
+when available. Other kits show the layout as a reference in the picker.
+Taps join the play input queue and carry the bound package and generation.
+A focus handoff or Stop waits for release. No guest key stays pressed between
+taps. The C64 RESTORE switch has no HID mapping and is disabled.
+
+While the hardware room holds launcher focus on that plane, tenfoot sets
+`room.overlay`. The room
 then clears to a premultiplied dark scrim and switches to light text on dark
 surfaces, so the machine stays visible behind it. `gfx.Color` is straight
 alpha, and `Software.Clear` and replacing fills store the premultiplied form
@@ -6371,8 +6431,8 @@ reads cannot address arbitrary host paths: USB reads use `os.Root`, reject
 escaping paths and nonregular files, and ordinary reads are limited to 32 MiB.
 Expansion archive reads use their declared archive bound. SMB reads stay
 relative to the selected share. Hard-disk pickers request the
-explicit `purpose=hard-disk` file route: it admits only 1–128 MiB raw images
-in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
+explicit `purpose=hard-disk` file route: it admits only raw images of
+1 MiB to under 128 GiB in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
 purpose cannot be combined with the caller-selected expansion-archive limit;
 ordinary reads keep their 32 MiB bound. Directory and connection work runs outside the
 tenfoot app lock. Existing game/session/package admission and captured

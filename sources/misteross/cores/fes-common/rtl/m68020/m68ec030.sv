@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // FES 68EC030: the processor with its pins. README.md says how to use it.
-module m68ec030 (
+module m68ec030 #(
+    parameter bit COPROCESSOR = 1'b0     // instructions for an FPU on the bus; without it they are line F
+) (
     input  logic        clk,
     input  logic        rst,            // synchronous power-on reset
     input  logic        clk_en_p, clk_en_n,
@@ -20,6 +22,7 @@ module m68ec030 (
     input  logic        ciin_n,         // low keeps the data out of the caches
     input  logic        cback_n,        // with STERM: one more long word can follow
     output logic        cbreq_n,        // asks for the rest of a cache line
+    output logic        ciout_n,        // low: an access control register keeps this cycle out of every cache
     input  logic [2:0]  ipl_n,
     input  logic        br_n,
     output logic        bg_n,
@@ -29,7 +32,7 @@ module m68ec030 (
     output logic        reset_out,      // the RESET instruction, active high
     output logic        halt_out        // double bus fault
 );
-    m680x0 #(.M68030(1'b1)) cpu (.clk, .rst, .clk_en_p, .clk_en_n, .addr, .fc, .siz, .as_n, .ds_n, .rw, .rmc_n, .data_in, .data_out, .data_oe,
+    m680x0 #(.COPROCESSOR(COPROCESSOR), .M68030(1'b1)) cpu (.clk, .rst, .clk_en_p, .clk_en_n, .addr, .fc, .siz, .as_n, .ds_n, .rw, .rmc_n, .data_in, .data_out, .data_oe,
         .dsack_n, .berr_n, .avec_n, .ipl_n, .br_n, .bg_n, .bus_oe, .cdis_n, .reset_in_n, .halt_in_n, .reset_out, .halt_out,
-        .sterm_n, .ciin_n, .cback_n, .cbreq_n);
+        .sterm_n, .ciin_n, .cback_n, .cbreq_n, .ciout_n);
 endmodule

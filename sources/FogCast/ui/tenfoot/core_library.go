@@ -608,7 +608,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	role := capMatched.Role
 	limit := storage.MaxFileBytes
 	if isMediaPick && role == protocol.HardDiskRole {
-		limit = protocol.AtaDiskPagedMaxBytes
+		limit = protocol.AtaDiskLargeMaxBytes
 	} else if isMediaPick && role == protocol.CDRole {
 		limit = protocol.AtapiCdMaxBytes
 	}

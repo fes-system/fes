@@ -127,7 +127,7 @@ func TestUnknownKitStatusNamesTheHeadline(t *testing.T) {
 	d := app.gamePlayDestinationLocked(availableGame("sms-data-storm", "Data Storm", "sms"))
 	app.mu.Unlock()
 	c := detailReadiness(d)
-	if d.Status != machineStatusUnknown || c.Headline != machineStatusUnknown || c.Headline == "Can't play here" || !strings.Contains(c.Explain, "Wait for the kit") {
+	if d.Status != machineStatusUnknown || c.Headline != machineStatusUnknown || c.Headline == "Can't play here" || !strings.Contains(c.Explain, "Wait for your FES") {
 		t.Fatalf("unknown headline dest=%+v readiness=%+v", d, c)
 	}
 	if libraryDetailHint(InputGamepad, 0, d) != "B back  Y search  GUIDE settings" {

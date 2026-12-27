@@ -122,7 +122,7 @@ func requireMediaExtension(ctx context.Context, client serviceClient) error {
 		}
 	}
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
-		Message: "the kit software cannot load this file type; update the kit software"}
+		Message: "the FES software cannot load this file type; update the FES software"}
 }
 
 const misterBootMagic = "FESBOOT1"

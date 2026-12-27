@@ -8,12 +8,19 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog.CoreEntry, error) {
+// When both board variants are installed, defer the choice until placement
+// has bound the launch to its actual kit. Package IDs stay fixed throughout.
+type directCDSelection struct {
+	catalog.CoreEntry
+	packages map[string]string // programming profile to installed package ID
+}
+
+func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directCDSelection, error) {
 	core, profile, name, bios := "mister.pce", "mister-pce-v1", "MiSTer PC Engine", s.pceCDSystemCard
 	media := "disc"
 	switch game.System {
 	case protocol.MegaCDPlatform:
-		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
+		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
 	case protocol.N64Platform:
@@ -26,44 +33,85 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
 	}
 	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
-		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
+		return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !directMediaFile(game) {
-		return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
+		return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	if game.System == protocol.ArcadePlatform {
 		root, ok := s.libraryRoot(game.LibraryID)
 		if !ok {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
+			return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
 		id, err := catalog.ArcadeCoreID(root.Path, game.RelativePath)
 		if err != nil {
-			return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			return directCDSelection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 				Message: "could not read the arcade game: " + err.Error(), Cause: err}
 		}
 		core, profile, name, media = id, protocol.MisterShellProfile, id, "arcade game"
 	}
 	if s.corePackages == nil {
-		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+		return directCDSelection{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	packages, err := s.corePackages.List(ctx)
 	if err != nil {
-		return catalog.CoreEntry{}, installedCoreError(err)
+		return directCDSelection{}, installedCoreError(err)
 	}
-	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: core}
+	entry := directCDSelection{
+		CoreEntry: catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: core},
+		packages:  make(map[string]string),
+	}
 	for _, p := range packages {
 		d := p.Descriptor
-		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == profile &&
-			(d.Format == 2 || d.Format == 6) && directCDPackageTakesDisc(d) {
-			if entry.PackageID != "" {
-				return catalog.CoreEntry{}, directCDPackageError("install only one " + name + " package")
+		got := d.Target.ProgrammingProfile
+		if d.Core.ID != core || (d.Format != 2 && d.Format != 6) || !directCDPackageTakesDisc(d) {
+			continue
+		}
+		if got != profile && !(core == protocol.MisterMegaCDCore && got == protocol.MisterShellProfile &&
+			d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6) {
+			continue
+		}
+		if entry.packages[got] != "" {
+			return directCDSelection{}, directCDPackageError("install only one " + name + " package per board")
+		}
+		entry.packages[got] = p.PackageID
+		entry.PackageID = p.PackageID
+	}
+	if entry.PackageID == "" {
+		return directCDSelection{}, directCDPackageError("install the " + name + " package to launch this " + media)
+	}
+	return entry, nil
+}
+
+// The caller holds lifecycle admission and has revalidated the launch snapshot.
+func (s *Service) boundDiscEntry(ctx context.Context, selection *directCDSelection) (catalog.CoreEntry, error) {
+	entry := selection.CoreEntry
+	if len(selection.packages) == 1 {
+		return entry, nil
+	}
+	s.targetMu.RLock()
+	client, _ := s.selectedClientLocked()
+	s.targetMu.RUnlock()
+	provider, ok := client.(targetCapabilitiesClient)
+	if !ok {
+		return catalog.CoreEntry{}, directCDPackageError("the target must report its programming profiles to select a disc package")
+	}
+	caps, err := provider.Capabilities(ctx)
+	if err != nil {
+		return catalog.CoreEntry{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	entry.PackageID = ""
+	for _, profile := range caps.ProgrammingProfiles {
+		if id := selection.packages[profile]; id != "" {
+			if entry.PackageID != "" && entry.PackageID != id {
+				return catalog.CoreEntry{}, directCDPackageError("more than one disc package matches this target")
 			}
-			entry.PackageID = p.PackageID
+			entry.PackageID = id
 		}
 	}
 	if entry.PackageID == "" {
-		return catalog.CoreEntry{}, directCDPackageError("install the " + name + " package to launch this " + media)
+		return catalog.CoreEntry{}, directCDPackageError("no installed disc package matches this target")
 	}
 	return entry, nil
 }

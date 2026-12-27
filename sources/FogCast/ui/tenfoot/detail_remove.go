@@ -163,11 +163,11 @@ func detailRemoveError(err error, deleteFile bool) string {
 		switch status.StatusCode {
 		case http.StatusConflict:
 			if deleteFile {
-				return "Kit busy, or the file changed. Stop play or rescan, then retry."
+				return "FES is busy, or the file changed. Stop play or rescan, then retry."
 			}
-			return "Kit busy. Stop play or finish recovery, then retry."
+			return "FES is busy. Stop play or finish recovery, then retry."
 		case http.StatusServiceUnavailable:
-			return "Can't check kits. Reconnect them and retry."
+			return "Can't check every FES. Reconnect them and retry."
 		case http.StatusBadRequest:
 			if deleteFile {
 				return "This game shares files with another. Remove it from a computer."

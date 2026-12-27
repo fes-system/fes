@@ -23,7 +23,8 @@ SECTOR = 512
 BOARD_LAYOUTS = {'de10-nano': [0x0C, 0xA2], 'de25-nano': [0x0B, 0x83]}
 # FAT is case-insensitive, so compare lower-case paths.
 PRIVATE_FILES = {'fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-id',
-                 'fes/agent.jsn', 'fes/bootseed.bin'}
+                 'fogcast/dev-mode.json', 'fes/agent.jsn', 'fes/agent.tok',
+                 'fes/bootseed.bin', 'fes/ssh.json', 'fes/ssh_host.key', 'fes/net.json'}
 PRIVATE_DIRECTORIES = ('fogcast/ssh/',)
 BOOT_ENVIRONMENT = 'linux/u-boot.txt'
 # Matched against the raw image, so a deleted file is found too. A long value is

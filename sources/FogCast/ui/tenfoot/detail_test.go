@@ -410,7 +410,7 @@ func TestGameDetailCopiesCatalogRegionAndOmitsMissingCopy(t *testing.T) {
 	}
 	cached := true
 	onKit := shared.GameDetail(hostclient.Game{Title: "Sonic", System: "megadrive", ROMCached: &cached}, hostclient.Presentation{})
-	if onKit.Cached != "ON KIT" || !strings.Contains(onKit.MetaFacts(), "ON KIT") {
+	if onKit.Cached != "ON FES" || !strings.Contains(onKit.MetaFacts(), "ON FES") {
 		t.Fatalf("cached %+v facts=%q", onKit, onKit.MetaFacts())
 	}
 	missing := false

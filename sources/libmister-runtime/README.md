@@ -124,6 +124,15 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+A port that also declares `fes.gamepad.analog` 1.0 (required) takes the
+pad's sticks, triggers and stick clicks (`SetAnalogController`): the left
+stick reaches `joystick_l_analog_0/1` (user I/O 0x1a) and the right
+`joystick_r_analog_0/1` (0x3d), scaled to -127..127. Its `jn` line may name
+`L2`, `R2`, `L3`, `R3` and the right stick's directions (`RS Up`, `RS Right`,
+`RS Down`, `RS Left`, pressed past half way), and `/` between several controls
+for one core button. For the N64 the left stick is shaped as Main_MiSTer
+shapes it, onto the octagon of the console's own stick: 85 along an axis and
+69 on each axis of a diagonal (`MisterN64Stick`).
 A port that declares `fes.keyboard.hid` 1.0 (required) also takes a keyboard:
 `MisterKeyboard` turns each key's press and release into the PS/2 set 2 bytes
 Main_MiSTer sends (user I/O 0x05), modifiers first on a press and last on a
@@ -146,7 +155,14 @@ whose configuration string names SNES, `MisterSnesImage` first does what Main's
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
 mirrored up to a power of two. Like Main, it leaves the block empty for a
 Sufami Turbo cartridge loaded on its own at offset zero.
-The PSX core (`mister.psx`) takes a bound library disc instead: a raw
+The experimental DE25 Linux Sega CD port (`mister.megacd`) uses the same
+bound `FESMCD1` stream as DE10. Supply a local 128 KiB BIOS and a BIN/CUE
+or CHD game through FogCast. The runtime services the drive through the
+wide MiSTer shell, mounts internal backup RAM at launch and reads all
+8 KiB before Stop. An incomplete read leaves the previous save intact.
+The 32X and external RAM cartridge are outside this path.
+
+The PSX core (`mister.psx`) takes a bound library disc through a raw
 `FESPSX1` stream (the shared raw-CD track table, the user's 512 KiB BIOS, then
 2352-byte sectors) of up to 900 MiB, checked against the bound media digest.
 `MisterPsxDisc` does what Main's `support/psx/psx.cpp` does when a disc is
@@ -623,7 +639,7 @@ optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016
 `OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
 contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
 admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
-declared slots. For non-PSX/non-NeoGeo/non-N64 MiSTer shell cores, `NativeHardware`
+declared slots. For MiSTer shell cores other than PSX, Sega CD, Neo Geo and N64, `NativeHardware`
 also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
 payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
 `ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the

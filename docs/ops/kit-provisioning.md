@@ -103,6 +103,16 @@ for that kit.
 | `network` | Network frame capture. Any free DE25 kit; prefers a kit without HDMI capture. Exports `DE25_VIDEO_MODE=network`. |
 | `no` | Non-video. Prefers a free kit without HDMI capture. |
 
+Add `--needs-serial` for bare-metal FesOS or UART jobs that require a local
+USB-serial console (`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0`).
+The pool checks device presence dynamically (override with
+`DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`) and
+never dispatches `--needs-serial` jobs to joined kits or to kits whose USB
+cable is connected to another host. Automated `hilq` adoption of the
+`de25-fesos` lane also requires staging durable `projects/{computer-project,menu-project}`
+and `inputs/ZX81.ROM` under `/home/deano/hil-assets/fesos-inputs` (or setting
+`FESOS_INPUTS_DIR`).
+
 Capture defaults to J8G (`TRWU8J8G`). CBL (`TRWU8CBL`) is automated-only
 for HDMI: its HDMI capture is unusable (USB fault since 2026-12-15), so
 CBL jobs use framebuffer capture, network frame capture and automated

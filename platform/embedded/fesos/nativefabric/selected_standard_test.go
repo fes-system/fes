@@ -270,6 +270,7 @@ type standardMockPort struct {
 	fetches uint32
 
 	// Firmware upload state
+	onFirmwareWord  func()
 	fwBegin         [2]uint16
 	fwExpectedBytes uint32
 	fwState         uint16
@@ -451,6 +452,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			}
 		}
 	case cg.FesFirmwareUploadOpcodeData:
+		if p.onFirmwareWord != nil {
+			p.onFirmwareWord()
+		}
 		p.fwBuf = append(p.fwBuf, byte(arg), byte(arg>>8))
 	case cg.FesFirmwareUploadOpcodeCommit:
 		size := int(uint32(p.fwBegin[0]) | uint32(p.fwBegin[1])<<16)
@@ -809,6 +813,69 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		p.gpi |= cg.FesComputerAckMask
 	}
 	return nil
+}
+
+func TestDE25StandardFirmwareBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wordDelay time.Duration
+		holdDelay time.Duration
+		wantError string
+	}{
+		{"slow upload", 250 * time.Millisecond, 400 * time.Millisecond, ""},
+		{"aggregate control deadline", 250 * time.Millisecond, 500 * time.Millisecond, "limit=1s"},
+		{"firmware deadline", 375 * time.Millisecond, 0, "limit=3s"},
+		{"individual acknowledgement deadline", time.Second, 0, "reason=ack-deadline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := mixedMenuTest(t)
+			f := r.f
+			loader, err := f.loader.WithDE25StandardCores()
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, _ := runtimeadmission.FindDE25StandardCore("fes.c64")
+			req, files, rom, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+			for k, v := range files {
+				f.files.files[k] = &fstest.MapFile{Data: v}
+			}
+			minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(spec.ID)
+			port := newStandardMockPort(f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+			port.fwExpectedBytes = uint32(len(rom))
+			port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+			f.cpu.port = port
+			f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: f.cpu, port: port}
+			f.s.state.loader = loader
+
+			// The two Holds bracket the upload. Advance time on eight separate
+			// word acknowledgements so a slow transfer can still meet each ACK.
+			now := time.Unix(100, 0)
+			f.s.state.limits.Now = func() time.Time { return now }
+			port.onHold = func() { now = now.Add(tc.holdDelay) }
+			port.onFirmwareWord = func() {
+				if len(port.fwBuf) < 16 {
+					now = now.Add(tc.wordDelay)
+				}
+			}
+			_, err = f.s.Launch(t.Context(), 0, req)
+			o, ok := f.s.FetchObservation()
+			if tc.wantError != "" {
+				if !errors.Is(err, computer.ErrLimit) || !strings.Contains(err.Error(), tc.wantError) ||
+					!errors.Is(err, ErrProgramRetired) || ok || port.fetches != 0 {
+					t.Fatalf("want %q before Run with service retired, got err=%v observation=%v runs=%d", tc.wantError, err, ok, port.fetches)
+				}
+				return
+			}
+			if err != nil || !ok || port.fetches != 1 || !bytes.Equal(port.firmware, rom) {
+				t.Fatalf("firmware launch failed: err=%v observation=%v runs=%d", err, ok, port.fetches)
+			}
+			if o.FirmwareBytes != uint32(len(rom)) || o.FirmwareLimitNS != int64(3*time.Second) ||
+				o.FirmwareElapsedNS != int64(8*tc.wordDelay) || o.ControlElapsedNS != int64(2*tc.holdDelay) ||
+				o.ElapsedNS != o.ControlElapsedNS+o.FirmwareElapsedNS || o.LimitNS != int64(4*time.Second) {
+				t.Fatalf("incorrect firmware or control budget: %+v", o)
+			}
+		})
+	}
 }
 
 func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {

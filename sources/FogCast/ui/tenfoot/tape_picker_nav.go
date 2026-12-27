@@ -24,6 +24,10 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 		}
 		return
 	}
+	if cmd == CmdSortCycle && a.mediaControlsDirect && a.guestKeyboardMachineLocked() != "" {
+		a.openGuestKeyboardLocked()
+		return
+	}
 	n := len(a.tapePickerRows)
 	if n == 0 {
 		if cmd == CmdBack {

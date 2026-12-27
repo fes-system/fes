@@ -468,6 +468,17 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	f.hardware.on_controller = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
 	assert(f.runtime.SetController(id, generation, 1, 4095, 4095).ok());
 	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 4095, 4095}));
+	assert(!f.hardware.controller_analog);
+	// A snapshot with sticks holds four more buttons and no keypad.
+	assert(f.runtime.SetController(id, generation, 0, 0, 1, mister::ControllerAxes{}).code ==
+		ErrorCode::invalid_request);
+	assert(f.runtime.SetController(id, generation, 0, 0, 0, mister::ControllerAxes{0, 0, 0, -32768}).code ==
+		ErrorCode::invalid_request);
+	assert(f.hardware.controller_calls == 1);
+	assert(f.runtime.SetController(id, generation, 1, 0xf010, 0, mister::ControllerAxes{1, -2, 32767, -32767}).ok());
+	assert(f.hardware.controller_analog && f.hardware.controller_calls == 2);
+	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 0xf010, 0}));
+	assert((f.hardware.controller_axes == mister::ControllerAxes{1, -2, 32767, -32767}));
 	f.hardware.controller_result = {ErrorCode::unsupported_interface, "unsupported"};
 	assert(!f.runtime.SetController(id, generation, 0, 0, 0).ok());
 	assert(f.runtime.status().state == State::running_development);

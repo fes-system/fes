@@ -13,9 +13,15 @@
 //
 // A read is worked off one cache entry (long word) at a time. A miss fetches the
 // whole entry: from a narrow port the bytes that nobody asked for come last.
+//
+// With MMU = 1 the address is logical, up to the pins, and so are the addresses in both
+// caches. m68030_mmu translates it in the clock before AS falls. A hit in the data cache
+// needs no translation. After a miss the cycle waits in B_WALK for the table search.
 module m68030_bus
     import m68020_pkg::*;
-(
+#(
+    parameter bit MMU = 1'b0
+) (
     input  logic        clk, rst, clk_en_p, clk_en_n,
     // Execution unit. Taken at a clk_en_p with avail high.
     input  logic        req, we, lock,
@@ -47,6 +53,19 @@ module m68030_bus
     // Data cache control. The clears last one clock.
     input  logic        d_enable, d_freeze, d_burst, d_allocate, d_clear, d_clear_entry,
     input  logic [5:0]  d_entry,
+    // Access control registers, and whether they keep the cycle on the pins out of the caches.
+    input  ac_t         ac0, ac1,
+    output logic        ciout_n,
+    // MMU. With probe the request is PTEST, PLOAD or PFLUSH, not a bus cycle.
+    input  logic [31:0] tc,
+    input  logic [63:0] crp, srp,
+    input  logic        flush,
+    input  logic        probe, probe_wr,
+    input  mmuop_t      probe_op,
+    input  logic [2:0]  probe_level, probe_mask,
+    output logic        mmu_busy,       // its registers must not change
+    output logic [15:0] mmu_status,
+    output logic [31:0] mmu_last,
     // Prefetch: always one aligned long word, and the rest of its line if if_burst is set.
     input  logic        if_req, if_burst,
     input  logic [31:0] if_addr,
@@ -58,12 +77,12 @@ module m68030_bus
     output logic [1:0]  if_index,
     output logic [31:0] if_data,
     // Pins.
-    output logic [31:0] a,
+    output logic [31:0] pin_a,
     output logic [2:0]  pin_fc,
-    output logic [1:0]  siz,
-    output logic        as_n, ds_n, rw, rmc_n, cbreq_n,
-    output logic [31:0] d_out,
-    output logic        d_oe, bus_oe,
+    output logic [1:0]  pin_siz,
+    output logic        pin_as_n, pin_ds_n, pin_rw, pin_rmc_n, cbreq_n,
+    output logic [31:0] pin_d,
+    output logic        pin_oe, bus_oe,
     input  logic [31:0] d_in,
     input  logic [1:0]  dsack_n,
     input  logic        sterm_n, cback_n, ciin_n,
@@ -71,8 +90,13 @@ module m68030_bus
     output logic        bg_n
 );
     // B_SYNC: STERM was there, its data comes. B_NEXT: a burst waits for the next STERM.
-    typedef enum logic [2:0] {B_IDLE, B_ADDR, B_WAIT, B_DATA, B_SYNC, B_NEXT} state_t;
+    typedef enum logic [2:0] {B_IDLE, B_ADDR, B_WAIT, B_DATA, B_SYNC, B_NEXT, B_WALK} state_t;
     state_t      state;
+    logic [31:0] a;
+    logic [2:0]  afc;
+    logic [1:0]  siz;
+    logic        as_n, ds_n, rw, rmc_n, d_oe;
+    logic [31:0] d_out;
     logic        is_if, is_we, is_iack, is_lock, fault, retry, hold_lock, granted;
     logic [2:0]  left;                  // bytes to go
     logic [31:0] w, acc, din_q;
@@ -90,12 +114,19 @@ module m68030_bus
     logic [1:0]  beat;
     logic [2:0]  rest;                  // bytes of the operand that the next entry has
     logic        dropped;               // the cache was cleared since the cycle began
+    // Translation of a, while the state is B_ADDR.
+    logic        fresh;                 // this is the request's first cycle
+    logic        is_probe, tt, inhibit, x_ci, x_miss, x_fault, x_done;
+    logic        miss_q, stop_q;        // what became of it: a table search, or a fault
+    logic        ci_q;
+    logic [31:0] pa, pa_q;
 
     // The data cache. -----------------------------------------------------------------
     logic [63:0] valid;
     logic        cw_2;
-    wire  [1:0]  cw = {cw_2, clocks == 3'd1 && is_we && d_enable && pin_fc != 3'd7};
+    wire  [1:0]  cw = {cw_2, state == B_ADDR && fresh && is_we && d_enable && afc != 3'd7};
                                         // a write that has just begun: its first and its second entry
+    logic        cw_page;               // the second one is in another page, which may not be for writing
 
     logic [29:0] after;                 // the long word after this one; follows a by one clk
     always_ff @(posedge clk) after <= a[31:2] + 30'd1;
@@ -103,7 +134,7 @@ module m68030_bus
     logic [2:0]  ix_fc;
     logic [31:0] line;
     always_comb begin
-        ix = cw[1] ? after : a[31:2]; ix_fc = pin_fc;
+        ix = cw[1] ? after : a[31:2]; ix_fc = afc;
         if (cw == 0 && look) begin ix = look_addr[31:2]; ix_fc = look_fc; end
     end
     logic [26:0] tag;
@@ -113,10 +144,45 @@ module m68030_bus
     assign look_hit = look && cw == 0 && !tail && d_enable && look_fc != 3'd7 && present &&
                       {1'b0, look_addr[1:0]} + look_left <= 3'd4;
 
-    wire cached  = d_enable && !is_if && !is_we && pin_fc != 3'd7;       // a read that the cache takes part in
+    // A PMOVE can change the registers while a prefetch is on the bus. Its cycle keeps what it began with.
+    logic inhibit_q;
+    wire is_wr = is_probe ? probe_wr : is_we;
+    wire in0   = ac_match(ac0, a[31:24], afc, !is_wr, is_lock), in1 = ac_match(ac1, a[31:24], afc, !is_wr, is_lock);
+    assign tt      = in0 || in1;
+    assign inhibit = state != B_ADDR ? inhibit_q : (ac0.ci && in0) || (ac1.ci && in1) || x_ci;
+    always_ff @(posedge clk) if (clk_en_n) inhibit_q <= inhibit;
+    assign ciout_n = !(inhibit && state != B_IDLE && state != B_WALK);
+
+    generate if (MMU) begin : g_mmu
+        logic [31:0] w_a;
+        logic [1:0]  w_siz;
+        logic [7:0]  w_d;
+        logic        w_as_n, w_ds_n, w_rw;
+        m68030_mmu mmu (.clk, .rst, .ce(clk_en_p), .clk_en_n, .tc, .crp, .srp, .flush,
+            .la(a), .fc(afc), .wr(is_wr || is_lock), .tt, .use_it(state == B_ADDR && !is_probe), .pa, .ci(x_ci), .miss(x_miss), .fault(x_fault),
+            .start(state == B_ADDR && miss_q), .probe(is_probe), .op(probe_op), .level(probe_level), .fcmask(probe_mask),
+            .busy(mmu_busy), .done(x_done), .status(mmu_status), .last(mmu_last),
+            .w_a, .w_as_n, .w_ds_n, .w_rw, .w_siz, .w_d, .d_in, .dsack_n, .sterm_n, .berr_n, .halt_n);
+        always_ff @(posedge clk) if (clk_en_n && state == B_ADDR) pa_q <= pa;
+        wire walk = state == B_WALK;
+        assign pin_a     = walk ? w_a : state == B_ADDR ? pa : pa_q;
+        assign pin_fc    = walk ? 3'd5 : afc;
+        assign pin_siz   = walk ? w_siz : siz;
+        assign pin_as_n  = as_n && w_as_n;
+        assign pin_ds_n  = ds_n && w_ds_n;
+        assign pin_rw    = walk ? w_rw : rw;
+        assign pin_rmc_n = rmc_n && !walk;
+        assign pin_d     = walk ? {4{w_d}} : d_out;
+        assign pin_oe    = d_oe || !w_rw;
+    end else begin : g_no_mmu
+        assign {x_ci, x_miss, x_fault, x_done, mmu_busy, mmu_status, mmu_last, pa, pa_q} = '0;
+        assign {pin_a, pin_fc, pin_siz, pin_as_n, pin_ds_n, pin_rw, pin_rmc_n, pin_d, pin_oe} = {a, afc, siz, as_n, ds_n, rw, rmc_n, d_out, d_oe};
+    end endgenerate
+
+    wire cached  = d_enable && !is_if && !is_we && !is_probe && afc != 3'd7;       // a read that the cache takes part in
     wire hit     = cached && !is_lock && !filler && fmask == 0 && present;
-    wire want    = is_if ? asked : cached && !d_freeze && d_burst && !is_lock && !filler && fmask == 0 &&
-                   (!match || empty) && {1'b0, a[3:0]} + {2'd0, left} <= 5'd16;
+    wire want    = !inhibit && (is_if ? asked : cached && !d_freeze && d_burst && !is_lock && !filler && fmask == 0 &&
+                   (!match || empty) && {1'b0, a[3:0]} + {2'd0, left} <= 5'd16);
 
     // Bytes that this cycle moved, from the port's width and the address. -------------
     wire from_cache = state == B_ADDR;
@@ -154,11 +220,11 @@ module m68030_bus
     end
 
     // The end of a cycle, and what follows. -------------------------------------------
-    wire ends = clk_en_p && !tail && ((state == B_ADDR && hit_q) || state == B_DATA || state == B_SYNC);
+    wire ends = clk_en_p && !tail && ((state == B_ADDR && (hit_q || stop_q)) || state == B_DATA || state == B_SYNC || (is_probe && x_done));
     wire [2:0] left_n   = left - moved;
     wire       entry    = filler || left_n == 0 || {1'b0, a[1:0]} + moved == 3'd4;     // the operand is through with this entry
     wire [3:0] fmask_n  = fmask | lanes;
-    wire       filling  = cached && !from_cache && (!d_freeze || present) && !no_fill && !ciin_q && !fault;
+    wire       filling  = cached && !inhibit && !from_cache && (!d_freeze || present) && !no_fill && !ciin_q && !fault;
     wire       more     = filling && fmask_n != '1 && entry;
     wire       fill     = ends && !retry && filling && fmask_n == '1;
     wire       bad      = fault && !filler;               // nobody asked for the others
@@ -181,7 +247,7 @@ module m68030_bus
     assign now_part = acc;
     assign if_done  = finish && is_if;
     assign if_err   = fault;
-    assign if_inhibit = ciin_q;
+    assign if_inhibit = ciin_q || inhibit;
     assign if_filling = tail && is_if;
     assign if_fill  = tail_beat && is_if && !fault && !ciin_q;
     assign if_index = beat_ix;
@@ -227,8 +293,9 @@ module m68030_bus
                 put = ~(4'b1111 >> second[1:0]);
                 put_data = second[1:0] == 2'd1 ? {w[7:0], 24'd0} : second[1:0] == 2'd2 ? {w[15:0], 16'd0} : {w[23:0], 8'd0};
             end
-            if (!present) begin
-                put_new = whole && d_allocate && !d_freeze;
+            if (miss_q || stop_q || (cw[1] && cw_page)) put = '0;
+            else if (!present) begin
+                put_new = whole && d_allocate && !d_freeze && !inhibit_q;
                 if (!put_new) put = '0;
             end
         end else if (fill && !dropped) begin put = '1; put_new = 1'b1; put_data = fbuf_n; end
@@ -245,7 +312,8 @@ module m68030_bus
         else if (clk_en_p) begin
             if (put_new && !tail && !match) valid[{ix[5:2], 2'b00} +: 4] <= '0;
             if (put_new) valid[put_ix] <= 1'b1;
-            if (cw != 0 && !present && !put_new && d_allocate && !d_freeze) valid[ix[5:0]] <= 1'b0;
+            if (cw != 0 && !miss_q && !present && !put_new && d_allocate && !d_freeze) valid[ix[5:0]] <= 1'b0;
+            if (cw[1] && cw_page && present) valid[ix[5:0]] <= 1'b0;
             if (finish && bad && cached) valid[{ix[5:2], 2'b00} +: 4] <= '0;
             if (d_clear) valid <= '0;
             else if (d_clear_entry) valid[d_entry] <= 1'b0;
@@ -255,17 +323,19 @@ module m68030_bus
         if (rst) begin
             state <= B_IDLE; {is_if, is_we, is_iack, is_lock, fault, retry, hold_lock, granted, wr_fault, autovec} <= '0;
             left <= '0; w <= '0; acc <= '0; din_q <= '0; ack_q <= '1; clocks <= '0;
-            a <= '0; pin_fc <= '0; f_addr <= '0; f_data <= '0; f_fc <= '0; f_left <= '0;
+            a <= '0; afc <= '0; f_addr <= '0; f_data <= '0; f_fc <= '0; f_left <= '0;
             {as_n, ds_n, rw, rmc_n, cbreq_n} <= '1; d_oe <= 1'b0;
             {hit_q, ciin_q, cback_q, filler, no_fill, asked, tail, tail_fill, dropped} <= '0;
-            fbuf <= '0; fmask <= '0; beat <= '0; rest <= '0; cw_2 <= 1'b0;
+            fbuf <= '0; fmask <= '0; beat <= '0; rest <= '0; {cw_2, cw_page, fresh, is_probe, miss_q, stop_q} <= '0;
         end else begin
             if (wr_fault_clear && clk_en_p) wr_fault <= 1'b0;
             if (clk_en_n) begin
                 case (state)
                     B_ADDR: begin                                                          // S1
                         hit_q <= hit;
-                        if (!hit) begin
+                        miss_q <= is_probe || (x_miss && !hit); stop_q <= x_fault && !hit && !is_probe;
+                        if (x_fault && !hit && !is_probe) fault <= 1'b1;
+                        else if (!hit && !x_miss && !is_probe) begin
                             as_n <= 1'b0; ds_n <= is_we; d_oe <= is_we; asked <= want; cbreq_n <= !want;
                         end
                     end
@@ -292,17 +362,20 @@ module m68030_bus
             if (clk_en_p) begin
                 if (clocks != '1) clocks <= clocks + 3'd1;
                 granted <= !br_n && (granted || state == B_IDLE) && !hold_lock;
-                cw_2 <= cw[0] && crosses;
+                cw_2 <= cw[0] && crosses && !miss_q && !stop_q;
+                cw_page <= MMU && tc[31] && a[7:2] == '1;
+                if (state == B_ADDR && !miss_q) fresh <= 1'b0;
                 if (d_clear || d_clear_entry) dropped <= 1'b1;
                 case (state)
-                    B_ADDR: if (!hit_q) state <= sterm_n ? B_WAIT : B_SYNC;
+                    B_ADDR: if (miss_q) begin state <= B_WALK; miss_q <= 1'b0; end else if (!hit_q && !stop_q) state <= sterm_n ? B_WAIT : B_SYNC;
+                    B_WALK: if (x_done && !is_probe) state <= B_ADDR;
                     B_WAIT: if (ack_q != 2'b11 || fault || retry) state <= B_DATA; else if (!sterm_n) state <= B_SYNC;
                     B_NEXT: if (!sterm_n) state <= B_SYNC;
                     default: ;
                 endcase
                 if (state inside {B_ADDR, B_WAIT, B_SYNC, B_NEXT}) begin cback_q <= !cback_n; ciin_q <= !ciin_n; end
                 if (ends) begin
-                    state <= B_IDLE; d_oe <= 1'b0; ack_q <= 2'b11; hit_q <= 1'b0;
+                    state <= B_IDLE; d_oe <= 1'b0; ack_q <= 2'b11; {hit_q, stop_q} <= '0;
                     if (retry) begin                          // the same cycle again
                         if (berr_n && halt_n) begin state <= B_ADDR; retry <= 1'b0; end
                         else state <= B_DATA;
@@ -319,7 +392,7 @@ module m68030_bus
                             a <= {after, 2'b00}; filler <= 1'b0; no_fill <= 1'b0; fmask <= '0;
                         end
                     end else if (fault && is_we) begin
-                        wr_fault <= 1'b1; f_addr <= a; f_data <= w; f_fc <= pin_fc; f_left <= left;
+                        wr_fault <= 1'b1; f_addr <= a; f_data <= w; f_fc <= afc; f_left <= left;
                     end
                 end
                 if (tail_beat) begin beat <= beat + 2'd1; state <= sterm_n ? B_NEXT : B_SYNC; end
@@ -328,11 +401,11 @@ module m68030_bus
                     if (rest != 0) begin state <= B_ADDR; a <= {after, 2'b00}; left <= rest; end
                 end
                 if (open && (req ? avail : if_req && !hold_lock)) begin
-                    state <= B_ADDR; is_if <= !req; is_we <= req && we; is_iack <= req && iack; is_lock <= req && lock;
+                    state <= B_ADDR; fresh <= 1'b1; is_probe <= MMU && req && probe; is_if <= !req; is_we <= req && we; is_iack <= req && iack; is_lock <= req && lock;
                     fault <= 1'b0; clocks <= 3'd1;
                     {filler, no_fill, dropped} <= '0; fmask <= '0; asked <= !req && if_burst;
                     a <= req ? addr : if_addr; left <= req ? nbytes : 3'd4; w <= wdata; acc <= part;
-                    pin_fc <= req ? fc : if_fc; rw <= !(req && we);
+                    afc <= req ? fc : if_fc; rw <= !(req && we);
                     rmc_n <= !(req && lock);
                 end else if (open && !hold_lock) begin rmc_n <= 1'b1; rw <= 1'b1; end
                 // Between the read and the write of a locked pair nobody else gets in.

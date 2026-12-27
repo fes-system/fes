@@ -22,6 +22,49 @@ class GamesTest(unittest.TestCase):
             self.assertEqual(imported, [] if "system" in entry else [f["to"] for f in entry["files"]], core)
             self.assertEqual("scan" in args, "system" in entry, core)
 
+    def test_megacd_stage_keeps_firmware_and_existing_saves_out_of_library(self):
+        spec = hil_games.load()
+        core = "mister.megacd"
+        entry = spec["cores"][core]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            games, bios, out = root / "games", root / "bios", root / "out"
+            for item in entry["files"]:
+                path = games / item["from"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"disc")
+            path.with_suffix(".srm").write_bytes(b"private")
+            pack = bios / entry["firmware"]["mega_cd_bios"]["zip"]
+            pack.parent.mkdir(parents=True)
+            data = bytes(128 << 10)
+            with zipfile.ZipFile(pack, "w") as archive:
+                archive.writestr("../outside", data)
+            cfg = hil_games.stage(spec, [core], out, games, bios)
+            library = out / core
+            self.assertEqual(cfg["libraries"], [{"id": "smoke-megacd", "root": str(library), "system": "segacd"}])
+            self.assertEqual(sorted(p.suffix for p in library.iterdir()), [".bin", ".cue"])
+            image = Path(cfg["firmware"]["mega_cd_bios"])
+            self.assertEqual(image.read_bytes(), data)
+            self.assertTrue(image.is_relative_to(out / "firmware"))
+            self.assertEqual(image.name, "mega_cd_bios")
+            self.assertEqual(path.with_suffix(".srm").read_bytes(), b"private")
+            for n, size in [(1, 123), (2, len(data))]:
+                with zipfile.ZipFile(pack, "w") as archive:
+                    for i in range(n):
+                        archive.writestr(str(i), data[:size])
+                with self.assertRaises(hil_games.GameError):
+                    hil_games.stage(spec, [core], root / str(n), games, bios)
+
+    def test_firmware_archive_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "games.toml"
+            for key, path, size in [("rom", "../other.zip", 10), ("../rom", "a.zip", 10),
+                                    ("rom", "a.zip", 0), ("rom", "a.zip", "true")]:
+                spec.write_text('[cores."mister.test"]\nfiles = [{from="x",to="x"}]\n'
+                                f'[cores."mister.test".firmware."{key}"]\nzip="{path}"\nbytes={size}\n')
+                with self.assertRaises(ValueError):
+                    hil_games.load(spec)
+
     def test_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

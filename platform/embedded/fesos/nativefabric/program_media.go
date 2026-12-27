@@ -1221,10 +1221,13 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		}
 		payload = zxrs
 	}
-	if err := p.pauseNetwork(ctx); err != nil {
+	paused, err := p.prepareMediaNetwork(ctx, !isPCFloppy && format != "")
+	if err != nil {
 		return err
 	}
-	defer p.finishNetwork(&result)
+	if paused {
+		defer p.finishNetwork(&result)
+	}
 	budget := 30 * time.Second
 	if calc, calcErr := standardMediaTransferBudget(format, len(payload), p.limits.Timeout); calcErr == nil && calc > budget {
 		budget = calc
@@ -1388,10 +1391,13 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	if isATAPICD && (p.atapiCdServer == nil || !p.atapiCdServer.Running()) {
 		return computer.ErrArgument
 	}
-	if err := p.pauseNetwork(ctx); err != nil {
+	paused, err := p.prepareMediaNetwork(ctx, !isPCFloppy && !isATAPICD)
+	if err != nil {
 		return err
 	}
-	defer p.finishNetwork(&result)
+	if paused {
+		defer p.finishNetwork(&result)
+	}
 	p.viewMu.Lock()
 	mounted := p.mediaUnits[unit].mounted
 	p.viewMu.Unlock()
@@ -1444,6 +1450,30 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	p.view = view
 	p.viewMu.Unlock()
 	return nil
+}
+
+// prepareMediaNetwork keeps the scoped C64/standard MAC live when the active
+// fes.computer core exposes a guarded live-media batch aperture and the media
+// path uses whitelisted live mailbox operations; otherwise it pauses the
+// network and fails closed if a scoped MAC grant was lost or retired.
+func (p *programService) prepareMediaNetwork(ctx context.Context, canRunLive bool) (paused bool, err error) {
+	if p.network == nil {
+		return false, nil
+	}
+	scoped, retired := false, false
+	if p.computer != nil {
+		scoped, retired = p.computer.port.scopedState()
+	}
+	if scoped && retired {
+		return false, p.networkFailure(errors.New("native C64: retained uncertain MAC/control scope"))
+	}
+	if scoped && canRunLive && p.computer.port.liveMediaBatch != nil {
+		return false, nil
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SaveMedia captures dirty writable media for unit (if modified) and persists

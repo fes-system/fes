@@ -9,7 +9,7 @@ from hil_paths import software_path, abi_path, IGNORED
 import org_hilq
 import hil_pc386
 from baseline import hstate as baseline_hstate
-from de25_hilq import kit_target as de25_kit_target, selected_kits, de25_producer
+from de25_hilq import kit_target as de25_kit_target, selected_kits, de25_producer, fesos_path
 from de25_pool import (check as check_de25_pool, available_boards as de25_available, choose_board as de25_choose,
                        refusal as de25_refusal, BOARDS as DE25_BOARDS, OUT_OF_DISPATCH as DE25_OUT_OF_DISPATCH,
                        eligible_boards as de25_eligible, board_capabilities as de25_capabilities, _keep_out as de25_keep_out)
@@ -54,15 +54,17 @@ def de25_last_runs():
             if kit: last[kit] = max(last.get(kit, ""), f[3] + f[4])
     except OSError: pass
     return last
-def de25_choice(mode, free, switch=None):
+def de25_choice(mode, free, switch=None, *, needs_serial=False):
     """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
-    capture are equal, those that joined by themselves too: the one whose last run is oldest goes first, and the
-    capture kit takes the job only when none of them can. A kit may be held by its person or have no Menu, so ask it."""
+    capture are equal, those that joined by themselves too (unless the job needs a local USB-serial console):
+    the one whose last run is oldest goes first, and the capture kit takes the job only when none of them can.
+    A kit may be held by its person or have no Menu, so ask it."""
     if mode not in ("network", "none"):
-        board = de25_choose(mode, free, switch)
+        board = de25_choose(mode, free, switch, needs_serial=needs_serial)
         return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
-    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True) if b in free and de25_run(b)]
+    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=not needs_serial, needs_serial=needs_serial)
+             if b in free and de25_run(b)]
     capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
     order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
     return next((b for b in order if not de25_keep_out(boards[b])), None)
@@ -80,7 +82,7 @@ MANUAL_JOBS = Path.home() / "lander-watch/jobs"
 DRY = "--dry-run" in sys.argv
 now = lambda: datetime.datetime.now().astimezone().strftime("%F %T %Z")
 RUNNER = {"kit-sw": "hil-run.sh", "core": "hil-core.sh", "core+sw": "hil-core.sh",
-          "de25-core": "hil-de25-core.sh"}
+          "de25-core": "hil-de25-core.sh", "de25-fesos": "hil-de25-fesos.sh"}
 
 def sh(*a, check=False):
     r = subprocess.run(a, capture_output=True, text=True);
@@ -202,12 +204,17 @@ def pc386_pr(title, files):
     return bool(PC386.search(title or "")) or any(PC386.search(f) for f in kit_facing)
 def classify(pr):
     files = [f["path"] for f in pr.get("files") or []]
+    labels = [l.get("name", "") for l in pr.get("labels") or []]
     if pr["isDraft"]: return "draft", "draft PR"
     if any(l.get("name") == "lane:deano" for l in pr.get("labels") or []): return "draft", "lane:deano (owner-held; hilq skips)"
     if files and PC386.search((pr.get("title") or "") + " " + " ".join(files)) and all(DOCS_ONLY.search(f) or IGNORED.search(f) for f in files):
         return "exempt", "pc386/i386 docs or tests only"
-    d25 = de25_kit_target(files, [l.get("name", "") for l in pr.get("labels") or []]) == "D25"
+    d25 = de25_kit_target(files, labels) == "D25"
+    d25_seal = de25_producer(files, labels) is not None
+    fesos_in_files = any(fesos_path(f) for f in files if not IGNORED.search(f) and not DOCS_ONLY.search(f))
     if pc386_pr(pr["title"], files):
+        if fesos_in_files:
+            return ("mixed-fesos", "mixed PR touches bare-metal FesOS (platform/embedded/) and pc386; requires per-cell HIL evidence (set overrides.json to run a specific cell)")
         rel = [f for f in files if not IGNORED.search(f) and not DOCS_ONLY.search(f)]
         combined = any(software_path(f) or abi_path(f) for f in rel) or bool(ABI_TITLE.search(pr["title"]))
         return ("core+sw" if combined else "core", "DE10 pc386 FreeDOS prompt and verified restore" + ("; also DE25 HIL" if d25 else ""))
@@ -215,10 +222,16 @@ def classify(pr):
     if not rel and not d25: return "exempt", "docs/tooling/nextpnr/yosys/mistral only"
     core = any(CORE_PATH.search(f) for f in rel)
     software = any(software_path(f) for f in rel)
+    fesos = any(fesos_path(f) for f in rel)
+    other_software = any(software_path(f) and not fesos_path(f) for f in rel)
+    other_hil = core or d25_seal or other_software or any(abi_path(f) for f in rel) or bool(ABI_TITLE.search(pr["title"]))
+    if fesos and other_hil:
+        return ("mixed-fesos", "mixed PR touches bare-metal FesOS (platform/embedded/) plus other kit-facing paths; requires per-cell HIL evidence (set overrides.json to run a specific cell)")
+    if fesos: return "de25-fesos", "DE25 bare-metal FesOS change: build UPLOAD.BIN and run Contract 5 HIL on a serial DE25 kit"
     if (core and software) or any(abi_path(f) for f in rel) or ABI_TITLE.search(pr["title"]):
         return ("core+sw", "core/software or ABI/capability change: needs sealed core plus PR host/kit software")
     if core: return ("core", "DE25 Quartus core change" if d25 else "FPGA core change: needs sealed Quartus package")
-    if d25: return "de25-core", "DE25 package/image change: Quartus Pro exact-head run on a DE25 kit"
+    if d25_seal: return "de25-core", "DE25 package/image change: Quartus Pro exact-head run on a DE25 kit"
     if software: return "kit-sw", ""
     return "exempt", "no kit-facing paths"
 def board_state(e):
@@ -231,6 +244,7 @@ def board_state(e):
         return f"HIL hold: {reason}{suffix}"
     if k == "draft": return f"draft (not HIL-ready: {e.get('why','draft PR')})"
     if k == "exempt": return f"HIL exempt: {e['why']}"
+    if k == "mixed-fesos": return f"HIL hold: {e['why']}"
     if e.get("pc386_cells"):
         cells = e["pc386_cells"]
         details = ", ".join(f"{name}: {cell.get('run', 'none')}" for name, cell in cells.items())
@@ -264,7 +278,7 @@ def hold_reason(e):
     return str(value) if isinstance(value, str) else "manual hold"
 
 def dispatchable(e):
-    return e.get("run") == "queued" and e.get("kind") != "exempt" and not entry_held(e)
+    return e.get("run") == "queued" and e.get("kind") not in ("exempt", "mixed-fesos") and not entry_held(e)
 
 def dispatch_queue(entries):
     return [(n, e) for n, e in entries.items() if dispatchable(e)]
@@ -281,7 +295,7 @@ def backoff_active(e, now=None):
     return until is not None and (time.time() if now is None else now) < float(until)
 
 def should_queue_hil(e, now=None):
-    return (e.get("kind") in ("kit-sw", "core+sw", "core", "de25-core") and e.get("build") == "ready"
+    return (e.get("kind") in ("kit-sw", "core+sw", "core", "de25-core", "de25-fesos") and e.get("build") == "ready"
             and e.get("run") == "none" and not entry_held(e) and not backoff_active(e, now))
 
 def queue_hil(e, now=None):
@@ -445,7 +459,7 @@ def needs_sw_build(e, bd, note):
             and core.read_text().startswith("DONE") and not (bd / "ks/status.txt").exists())
 def needs_seal(e, bd):
     """Auto-seal: core+sw waiting for its sealed core, or a core PR with no package yet (owner, 2026-11-02)."""
-    if entry_held(e) or e.get("kind") == "exempt" or (bd / "core-build.result").exists() or (bd / "seal.result").exists(): return False
+    if entry_held(e) or e.get("kind") in ("exempt", "mixed-fesos") or (bd / "core-build.result").exists() or (bd / "seal.result").exists(): return False
     if e["kind"] == "core+sw": return e["build"] == "waiting for sealed core"
     if e["kind"] == "core": return e["build"] == "none" and e["run"] == "none" and not (bd / "build.result").exists()
     if e["kind"] == "de25-core": return e["build"] == "none" and e["run"] == "none" and not (bd / "core-build.result").exists()
@@ -589,14 +603,22 @@ def de25_head_supports_native_audio(e):
         return False
     return "NATIVE_AUDIO_MIN_RMS" in smoke and "audio_source" in smoke
 
+def effective_needs_serial(e):
+    """Whether a queued DE25 job requires a local USB-serial console."""
+    explicit = e.get("needs_serial")
+    if isinstance(explicit, bool): return explicit
+    return e.get("kind") == "de25-fesos"
+
 def effective_video_mode(e):
     """Needs-video mode for de25_pool: 'hdmi'/'network'/'none', or None for the pool default (hdmi).
-    An explicit override always wins. Otherwise DE25 PR HIL opts into network frame capture so
-    non-HDMI cores can run on CBL (or any DE25 kit): every built package core must be outside
-    FORCED_HDMI_CORES, pc386/pcp5 need #713 native PCM audio qualification in the exact head,
-    and the exact head must carry #689's network capture support."""
+    An explicit override always wins. FesOS Contract 5 HIL runs without physical HDMI capture
+    ('none'). Otherwise DE25 PR HIL opts into network frame capture so non-HDMI cores can run on
+    CBL (or any DE25 kit): every built package core must be outside FORCED_HDMI_CORES, pc386/pcp5
+    need #713 native PCM audio qualification in the exact head, and the exact head must carry
+    #689's network capture support."""
     explicit = normalize_needs_video(e.get("needs_video"))
     if explicit is not None: return explicit
+    if e.get("kind") == "de25-fesos": return "none"
     if e.get("kit_target") != "D25": return None
     if e.get("kind") not in ("core", "core+sw", "de25-core"): return None
     cores = de25_plan_cores(e)
@@ -607,12 +629,14 @@ def effective_video_mode(e):
 def pick_de25(cands, free, switch=None):
     """(job, board, why): first job, in queue order, that some free DE25 kit can take.
     Video defaults to physical HDMI (J8G); network-eligible jobs (capable exact head, non-HDMI core)
-    go to a free kit without HDMI capture, CBL or a joined one (de25_choice)."""
+    go to a free kit without HDMI capture, CBL or a joined one (de25_choice). FesOS jobs require
+    a kit with a local USB-serial console."""
     for x in cands:
         mode = effective_video_mode(x[1])
-        b = de25_choice(mode, free, switch)
+        serial = effective_needs_serial(x[1])
+        b = de25_choice(mode, free, switch, needs_serial=serial)
         if b: return x, b, ""
-    why = next((r for r in (de25_refusal(effective_video_mode(x[1]), free, switch) for x in cands) if r), "")
+    why = next((r for r in (de25_refusal(effective_video_mode(x[1]), free, switch, needs_serial=effective_needs_serial(x[1])) for x in cands) if r), "")
     return None, None, why or "no free DE25 kit (no ledger FREE (baseline verified) or locks held)"
 def de10_kit_order():
     """DE10 Kit A and B are equivalent: try the kit whose last dispatched run is oldest first (A on a tie)."""
@@ -695,7 +719,7 @@ def main():
         kind, why = classify(p); o = ov.get(n, {})
         files = [f["path"] for f in p.get("files") or []]
         labels = [l.get("name", "") for l in p.get("labels") or []]
-        is_pc386 = kind not in ("draft", "exempt") and pc386_pr(p["title"], files)
+        is_pc386 = kind not in ("draft", "exempt", "mixed-fesos") and pc386_pr(p["title"], files)
         if not is_pc386: kind = o.get("kind", kind)
         why = o.get("why", why)
         e = st.get(n)
@@ -713,11 +737,11 @@ def main():
             e = new_head_entry(head, e)
         if is_pc386:
             pc386_cells_init(e, de25_kit_target(files, labels) == "D25")
-        if previous_kind is not None and previous_kind != kind and kind == "core+sw" and e.get("run") != "running" and e.get("build") != "building":
+        if previous_kind is not None and previous_kind != kind and (kind in ("core+sw", "de25-fesos", "mixed-fesos") or previous_kind in ("de25-fesos", "mixed-fesos")) and e.get("run") != "running" and e.get("build") != "building":
             e.update(build="none", run="none")
-        e.update(kind=kind, why=why, title=p["title"][:70], prefer=o.get("prefer"), needs_video=o.get("needs_video"), prio=o.get("priority", 9),
-                 seal_producer=o.get("seal_producer") or de25_producer([f["path"] for f in p.get("files") or []], [l.get("name", "") for l in p.get("labels") or []]) or seal_producer([f["path"] for f in p.get("files") or []]),
-                 kit_target=de25_kit_target([f["path"] for f in p.get("files") or []], [l.get("name", "") for l in p.get("labels") or []]))
+        e.update(kind=kind, why=why, title=p["title"][:70], prefer=o.get("prefer"), needs_video=o.get("needs_video"), needs_serial=o.get("needs_serial"), prio=o.get("priority", 9),
+                 seal_producer=o.get("seal_producer") or (None if kind in ("de25-fesos", "mixed-fesos") else (de25_producer(files, labels) or seal_producer(files))),
+                 kit_target=de25_kit_target(files, labels))
         if is_pc386:
             pc386_advance(e)
             if e["pc386_lane"] == "DE10":
@@ -809,17 +833,18 @@ def main():
     # builds: one at a time
     if not active_units("hilq-build-"):
         for n, e in sorted(st.items(), key=lambda x: (x[1].get("prio", 9), int(x[0]))):
-            if e["kind"] in ("kit-sw", "core+sw") and not entry_held(e) and e["build"] == "none" and e["run"] == "none":
+            if e["kind"] in ("kit-sw", "core+sw", "de25-fesos") and not entry_held(e) and e["build"] == "none" and e["run"] == "none":
                 u = f"hilq-build-{n}-{e['head'][:8]}"
-                if DRY: print(f"DRY would build #{n} {e['head'][:8]} as {u}")
+                builder = "build-de25-fesos.sh" if e["kind"] == "de25-fesos" else "build-sw.sh"
+                if DRY: print(f"DRY would build #{n} {e['head'][:8]} as {u} ({builder})")
                 else:
                     scope = pc386_scope(e)
                     if scope:
                         try: ensure_owner(Q / scope, "isolated DE10 pc386 seals and software builds")
                         except (OSError, RuntimeError) as exc: e["build_err"] = str(exc); gate(f"#{n} {exc}"); continue
                     env = (f"--setenv=HILQ_BUILD_SCOPE={scope}",) if scope else ()
-                    if not start_unit(u, "--collect", "-p", "TimeoutStartSec=0", *env, str(Q / "build-sw.sh"), n, e["head"]): break
-                    e["build"] = "building"; gate(f"#{n} build started {e['head'][:8]} ({u})")
+                    if not start_unit(u, "--collect", "-p", "TimeoutStartSec=0", *env, str(Q / builder), n, e["head"]): break
+                    e["build"] = "building"; gate(f"#{n} build started {e['head'][:8]} ({u}, {builder})")
                 break
     for n, e in st.items():
         if queue_hil(e):
@@ -915,12 +940,19 @@ def main():
             if not untied: (rd / "baseline.json").write_text(json.dumps(baseline, indent=1))
             if board:
                 wait_seconds = d25_wait_seconds()
-                args = ("--collect", "-p", "TimeoutStartSec=0", "-p", f"RuntimeMaxSec={d25_run_cap(e['build_dir']) + wait_seconds + 120}",
+                needs_serial = effective_needs_serial(e)
+                is_fesos = e["kind"] == "de25-fesos"
+                run_cap = 3600 if is_fesos else d25_run_cap(e["build_dir"])
+                extra_env = (f"--setenv=HILQ_DE25_RUNNER={Q / 'hil-de25-fesos.sh'}", "--setenv=HILQ_DE25_CAP=3600") if is_fesos else ()
+                serial_flag = ("--needs-serial",) if needs_serial else ()
+                args = ("--collect", "-p", "TimeoutStartSec=0", "-p", f"RuntimeMaxSec={run_cap + wait_seconds + 120}",
                         f"--setenv=LW_REPO=fes-system/fes", f"--setenv=LW_PR={n}",
                         f"--setenv=LW_HEAD={e['head']}", f"--setenv=DE25_RUN_DIR={rd}",
+                        *extra_env,
                         sys.executable, str(Q / "hilq-de25-pool.py"),
                         "--kit", k, "--wait-seconds", str(wait_seconds),
                         "--needs-video", effective_video_mode(e) or "default",
+                        *serial_flag,
                         kit_arg, n, e["head"], e["build_dir"], str(rd))
             else:
                 runner_env = [f"--setenv=HIL_KIND={e['kind']}", f"--setenv=HILQ_FOGCAST_BIN={job_fogcast(e, baseline)}"]

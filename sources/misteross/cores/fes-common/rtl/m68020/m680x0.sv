@@ -23,7 +23,9 @@
 module m680x0
     import m68020_pkg::*;
 #(
-    parameter bit M68030 = 1'b0         // data cache, bursts and synchronous cycles
+    parameter bit M68030 = 1'b0,        // data cache, bursts and synchronous cycles
+    parameter bit MMU = 1'b0,           // and the 68030's address translation
+    parameter bit COPROCESSOR = 1'b0    // the coprocessor interface
 ) (
     input  logic        clk,
     input  logic        rst,            // synchronous power-on reset
@@ -41,7 +43,7 @@ module m680x0
     input  logic [1:0]  dsack_n,        // {DSACK1, DSACK0}: 00 32 bits, 01 16 bits, 10 8 bits
     input  logic        berr_n, avec_n,
     input  logic        sterm_n, ciin_n, cback_n,       // 68030 only, as is CBREQ
-    output logic        cbreq_n,
+    output logic        cbreq_n, ciout_n,
     input  logic [2:0]  ipl_n,
     input  logic        br_n,
     output logic        bg_n,
@@ -57,7 +59,12 @@ module m680x0
         S_CK1, S_CK2, S_CAS1, S_C2A, S_C2B, S_C2C, S_C2D, S_C2W, S_TAS1, S_BF0, S_BF1, S_BF2, S_BF4,
         S_BF5, S_BF6, S_MVS, S_STOP, S_RSTI, S_BKPT,
         S_RTE0, S_RTE1, S_RTE2, S_RTE3, S_RTB0, S_RTB1, S_RTB2, S_RTB3, S_RTV, S_RTC, S_RTF, S_RTG, S_RTH,
-        S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT
+        S_INT, S_X0, S_X1, S_X2, S_X3, S_X4, S_X5, S_RES0, S_RES1, S_RES2, S_HALT,
+        S_MMU, S_MMW,
+        // Coprocessors: the dialogue, then what the primitives ask for, then save and restore.
+        S_CP0, S_CPI, S_CPJ, S_CPQ, S_CPR, S_CPD, S_CPN, S_CPA, S_CPX, S_CPB, S_CPV,
+        S_CPE, S_CPL, S_CPM, S_CPS, S_CPT, S_CPG, S_CPH, S_CPC, S_CPF, S_CPU, S_CPW, S_CPY, S_CPK, S_CPO, S_CPP, S_CPZ, S_CPZ2,
+        S_CSA, S_CSB, S_CSC, S_CSD, S_CRA, S_CRB, S_CRC, S_CRD, S_RT90, S_RT91, S_RT92, S_RT93
     } state_t;
 
     // The datapath's selects. -------------------------------------------------------
@@ -66,14 +73,14 @@ module m680x0
     } xsel_t;
     typedef enum logic [2:0] {Y_0, Y_W, Y_L, Y_B, Y_EXT, Y_BFO} ysel_t; // words of the program, bit field offset
     typedef enum logic [1:0] {Z_K, Z_XV, Z_XI} zsel_t;                  // constant, index
-    typedef enum logic [2:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT, AB_FA} absel_t;   // bus address
+    typedef enum logic [3:0] {AB_AGU, AB_DA, AB_DB, AB_DX, AB_EA, AB_RQ, AB_INT, AB_FA, AB_CP} absel_t;   // bus address
     typedef enum logic [3:0] {                          // write data
-        W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ
+        W_RES, W_M2, W_XI, W_DA, W_DB, W_DX, W_EA, W_PC, W_AGU, W_SR, W_FR, W_BF, W_RQ, W_AC, W_IPC
     } wsel_t;
     typedef enum logic [2:0] {R_AGU, R_RES, R_M, R_M2, R_LO, R_HI, R_HILO, R_SR} rsel_t;    // register write
     typedef enum logic [1:0] {PW_M2, PW_LO, PW_HI} psel_t;              // second register write
     typedef enum logic [2:0] {EA_KEEP, EA_AB, EA_AGU, EA_DA, EA_M} easel_t;
-    typedef enum logic [3:0] {M_KEEP, M_BUS, M_DA, M_M2, M_IML, M_IMW, M_BF, M_FD, M_RQ} msel_t;
+    typedef enum logic [3:0] {M_KEEP, M_BUS, M_DA, M_M2, M_IML, M_IMW, M_BF, M_FD, M_RQ, M_LAST, M_IPC} msel_t;
     typedef enum logic [2:0] {M2_KEEP, M2_M, M2_BUS, M2_DB, M2_AGU, M2_RES, M2_BF, M2_SHIFT} m2sel_t;
     typedef enum logic [2:0] {XI_KEEP, XI_0, XI_XV, XI_AGU, XI_M} xisel_t;
     typedef enum logic [1:0] {J_BR, J_M, J_EA, J_PC} jsel_t;            // where to go on
@@ -116,7 +123,7 @@ module m680x0
         // Where the instruction goes on after a bus error, until it is in the frame.
         logic        c_on;              // it does; otherwise RTE starts at the PC
         state_t      c_st;
-        logic [2:0]  c_cnt;
+        logic [9:0]  c_cnt;
         logic        c_trace;
         logic        c_wait, c_we;      // with a bus cycle that had to wait: address in m, data in bfo
         logic [4:0]  c_rq;              // its size and function code
@@ -128,12 +135,21 @@ module m680x0
     logic [31:0] ea, m, m2, ext, xi;    // address, operands, words after the opcode, scaled index
     logic [31:0] rqa, rqd;              // the bus cycle that waits
     logic [31:0] vbr, caar;
+    ac_t         ac [2];                // 68030: access control registers, and what PTEST found
+    logic        ac_hit;
+    logic        ac_we, ptest;
+    logic [31:0] tc;                    // MMU: translation control and the root pointers
+    logic [63:0] crp, srp;
+    logic        mmu_busy, mmu_flush;
+    logic [15:0] mmu_status;
+    logic [31:0] mmu_last;
+    logic [2:0]  ptest_fc;
     logic [31:0] bfo;                   // bit field: offset, bytes
     logic [39:0] bf;
     logic [31:0] xpc, fa, fd;           // exceptions: PC, fault address, write data or part of a read
     localparam logic [3:0] VERSION = 4'h1;                      // of the long frame's inner state
     localparam dec_t IDLE = '{cls: C_NOP, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0,
-        bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, cea: 1'b0};
+        bxa: 1'b0, dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd0, t: 7'd0, early: 2'd0, cea: 1'b0, head: 1'b0};
 
     wire ce = clk_en_p;
 
@@ -150,6 +166,8 @@ module m680x0
             else if (level == 3'd7 && level_q != 3'd7) nmi <= 1'b1;
         end
     wire int_due = level > r.im || nmi;
+    wire mid = COPROCESSOR && r.fmt == 4'h9;            // its frame
+    wire [2:0] int_level = nmi ? 3'd7 : level;                  // level 7 stays pending if the pins change again
 
     logic [1:0] rst_pins;
     logic       cpu_rst;
@@ -175,7 +193,7 @@ module m680x0
     logic        if_line, if_inhibit, if_filling, if_fill;
     logic [1:0]  if_index;
     logic [31:0] if_data;
-    m68020_fetch #(.LINES(M68030)) fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(r.st == S_RTC ? r.srs[13] : n.s), .take(tk), .q0, .q1, .qe, .qn,
+    m68020_fetch #(.LINES(M68030)) fetch (.clk, .rst(cpu_rst), .ce, .flush, .flush_pc, .flush_super(r.st == S_RTC || (COPROCESSOR && r.st == S_RT92) ? r.srs[13] : n.s), .take(tk), .q0, .q1, .qe, .qn,
         .pc(pcq), .pc_next(pcn), .busy(fetching), .enable(r.cacr[0] && cdis_n), .freeze(r.cacr[1]), .clear(cclear), .clear_entry(centry),
         .entry(caar[7:2]), .req(if_req), .addr(if_addr), .fc(if_fc), .avail(if_avail), .done(if_done),
         .err(if_err), .data(if_data),
@@ -190,15 +208,18 @@ module m680x0
     // MOVE from memory that has its destination already. So they wait for the bus.
     wire         joined = (r.ret == S_TM1 && d.op == A_CMP) || (r.ret == S_EXEC && r.e2_done);
     generate if (M68030) begin : g_030
-        m68030_bus bus (.clk, .rst(cpu_rst), .clk_en_p, .clk_en_n, .req(breq), .we(bwe), .lock(block), .iack(biack),
+        m68030_bus #(.MMU(MMU)) bus (.clk, .rst(cpu_rst), .clk_en_p, .clk_en_n, .req(breq), .we(bwe), .lock(block), .iack(biack),
             .addr(baddr), .nbytes(bn), .wdata(bdata), .fc(bfc), .avail, .keep_going(in_exc), .done(bdone), .err(berr), .extra(bextra),
             .rdata, .autovec, .writing, .now_addr, .now_left, .now_part,
             .part(bpart), .wr_fault, .wr_fault_clear(wr_clear), .f_addr, .f_data, .f_fc, .f_left,
             .if_req, .if_addr, .if_fc, .if_avail, .if_done, .if_err, .if_burst(if_line), .if_inhibit, .if_filling, .if_fill, .if_index, .if_data,
-            .look(r.st == S_RDI && !r.lock && !joined), .look_addr(rqa), .look_left(r.rqn), .look_fc(r.rqfc), .look_hit,
+            .look(r.st == S_RDI && !r.lock && !joined && !(probing && r.ret == S_MMU)), .look_addr(rqa), .look_left(r.rqn), .look_fc(r.rqfc), .look_hit,
             .d_enable(r.cacr[8] && cdis_n), .d_freeze(r.cacr[9]), .d_burst(r.cacr[12]), .d_allocate(r.cacr[13]), .d_clear(dclear), .d_clear_entry(dentry),
-            .d_entry(caar[7:2]),
-            .a(addr), .pin_fc(fc), .siz, .as_n, .ds_n, .rw, .rmc_n, .d_out(data_out), .d_oe(data_oe), .bus_oe,
+            .d_entry(caar[7:2]), .ac0(ac[0]), .ac1(ac[1]), .ciout_n,
+            .tc, .crp, .srp, .flush(mmu_flush), .probe, .probe_wr(!ext[9]), .probe_op(ext[15] ? MMU_TEST : ext[12:10] == 3'd0 ? MMU_LOAD : MMU_FLUSH),
+            .probe_level(ext[12:10]), .probe_mask(ext[7:5]), .mmu_busy, .mmu_status, .mmu_last,
+            .pin_a(addr), .pin_fc(fc), .pin_siz(siz), .pin_as_n(as_n), .pin_ds_n(ds_n), .pin_rw(rw), .pin_rmc_n(rmc_n),
+            .pin_d(data_out), .pin_oe(data_oe), .bus_oe,
             .d_in(data_in), .dsack_n, .sterm_n, .cback_n, .ciin_n, .cbreq_n, .berr_n, .halt_n(halt_in_n), .br_n, .avec_n, .bg_n);
     end else begin : g_020
         m68020_bus bus (.clk, .rst(cpu_rst), .clk_en_p, .clk_en_n, .req(breq), .we(bwe), .lock(block), .iack(biack),
@@ -211,10 +232,22 @@ module m680x0
         assign if_data = rdata;
         assign {if_inhibit, if_filling, if_fill, if_index, look_hit} = '0;
         assign cbreq_n = 1'b1;
+        assign ciout_n = 1'b1;
+        assign {mmu_busy, mmu_status, mmu_last} = '0;
     end endgenerate
 
-    dec_t dec;
-    m68020_decode decode (.ir(r.st == S_BKPT || r.st == S_RTC ? m[15:0] : q0), .d(dec));
+    dec_t        dec, dec_020;
+    wire  [15:0] dec_ir = r.st == S_BKPT || r.st == S_RTC || (COPROCESSOR && r.st == S_RT91) ? m[15:0] : q0;
+    m68020_decode #(.M68030(M68030), .COPROCESSOR(COPROCESSOR)) decode (.ir(dec_ir), .d(dec_020));
+    generate if (M68030) begin : g_030_clocks
+        logic [6:0] t;
+        logic [1:0] early;
+        logic       cea, head;
+        m68030_clocks clocks (.ir(dec_ir), .d(dec_020), .t, .early, .cea, .head);
+        always_comb begin dec = dec_020; dec.t = t; dec.early = early; dec.cea = cea; dec.head = head; end
+    end else begin : g_020_clocks
+        assign dec = dec_020;
+    end endgenerate
 
     // Registers. ----------------------------------------------------------------------
     // 0-7 D0-D7, 8-14 A0-A6, 15 USP, 16 ISP, 17 MSP.
@@ -233,6 +266,7 @@ module m680x0
 
     dec_t d;
     assign d = r.d;
+    wire is_cp = COPROCESSOR && d.cls == C_CP;          // a coprocessor instruction
     wire [2:0] rx = r.ir[11:9], ry = r.ir[2:0];
     wire [2:0] emode = r.e2 ? r.ir[8:6] : r.ir[5:3];
     wire [2:0] ereg  = r.e2 ? r.ir[11:9] : r.ir[2:0];
@@ -286,13 +320,22 @@ module m680x0
                 if (r.st == S_BF0) px = {2'b00, ext[2:0]};
                 if (r.st == S_BF0) pa = {2'b00, ry};
             end
+            C_MMU: pb = {2'b00, ext[2:0]};
+            C_CP: if (COPROCESSOR) begin
+                if (cp_cond && r.ir[5:4] == 2'd0) pa = {2'b00, ry};
+                case (r.st)
+                    S_CPO, S_CPP: pb = phys(r.st == S_CPO ? mm_bit : r.mmr);
+                    S_CPC:        pb = m[2:0] == 3'd0 ? P_USP : m[2:0] == 3'd3 ? P_MSP : P_ISP;
+                    default:      pb = phys(prim[12:8] == 5'h0C ? prim[3:0] : prim[12:8] == 5'h0E ? 4'd15 : {r.ir[3], ry});
+                endcase
+            end
             C_MOVEC, C_MOVES: begin
                 pb = phys(ext[15:12]);
                 if (d.cls == C_MOVEC) pa = ext[2:0] == 3'd0 ? P_USP : ext[2:0] == 3'd3 ? P_MSP : P_ISP;
             end
             default: ;
         endcase
-        if (r.st inside {S_X1, S_X2, S_RTC, S_RTF, S_RTG, S_RTH}) pb = phys(4'd15);
+        if (r.st inside {S_X1, S_X2, S_RTC, S_RTF, S_RTG, S_RTH} || (COPROCESSOR && r.st inside {S_RT92, S_RT93})) pb = phys(4'd15);
     end
 
     // ALU operands. ---------------------------------------------------------------------
@@ -431,6 +474,77 @@ module m680x0
     wire [39:0] bf_put   = (bf & ~bf_put_m) | (({bf_new, 8'd0} >> bf_bo) & bf_put_m);
     wire [39:0] bf_get   = r.cnt[0] ? {bf[39:8], m[7:0]} : {m, 8'd0} << bf_pad;
 
+    // The 68030 starts on the address while it takes the immediate word before it. Absolute
+    // addresses and a second immediate need words themselves.
+    wire ea_now = M68030 && d.eam != E_NONE && !reg_op && (r.ir[5:3] != 3'd7 || r.ir[2:1] == 2'd1) && !(d.cls == C_MOVEM && (mm_pre || mm_post));
+
+    // The MMU's instructions. PTEST, PLOAD and PFLUSH go through the bus controller, as a read
+    // without a bus cycle; PMOVE's operand is an ordinary one.
+    wire probe_op = ext[15:13] == 3'b100 || ext[15:13] == 3'b001;
+    wire probing  = MMU && d.cls == C_MMU && probe_op;
+    wire probe    = probing && go_ret == S_MMU;
+    wire mmu_ea   = d.eam != E_NONE;
+    wire mmu_wide = ext[15:11] == 5'b01001;                      // CRP and SRP
+    logic mmu_ok;
+    always_comb
+        case (ext[15:13])
+            3'b000:  mmu_ok = mmu_ea && ext[12:11] == 2'b01;                        // TTx
+            3'b010:  mmu_ok = mmu_ea && (ext[12:10] == 3'd0 || ext[12:11] == 2'b01);    // TC, SRP, CRP
+            3'b011:  mmu_ok = mmu_ea && ext[12:10] == 3'd0;                         // MMUSR
+            3'b001:  mmu_ok = ext[12:10] inside {3'd1, 3'd4} || (mmu_ea && ext[12:10] inside {3'd0, 3'd6});
+            3'b100:  mmu_ok = mmu_ea && !(ext[12:10] == 3'd0 && ext[8]);
+            default: mmu_ok = 1'b0;
+        endcase
+    // A TC that turns translation on has to account for all 32 address bits.
+    logic [6:0] tc_sum;
+    always_comb begin
+        tc_sum = {3'd0, m[23:20]} + {3'd0, m[19:16]} + {3'd0, m[15:12]};
+        if (m[15:12] != 0) begin
+            tc_sum += {3'd0, m[11:8]};
+            if (m[11:8] != 0) begin
+                tc_sum += {3'd0, m[7:4]};
+                if (m[7:4] != 0) tc_sum += {3'd0, m[3:0]};
+            end
+        end
+    end
+    wire mmu_bad = mmu_wide ? m2[1:0] == 0 : ext[15:10] == 6'b010000 && m[31] && (tc_sum != 7'd32 || !m[23]);
+
+    // Coprocessors. ext holds the response primitive or the format word once there is one, and xi the
+    // address that the effective address gave last.
+    wire [15:0] prim    = ext[15:0];
+    wire [7:0]  cp_len  = prim[7:0];
+    wire        cp_gen  = r.ir[8:6] == 3'd0, cp_cond = !r.ir[8] && !cp_gen;
+    wire        cp_save = r.ir[8:6] == 3'd4, cp_rest = r.ir[8:6] == 3'd5;
+    wire        cp_from = prim[13] && !cp_rest;                  // the data comes from the coprocessor
+    wire        cp_regs = cp_gen && prim[12:8] == 5'h01;         // its registers
+    wire        cp_more = r.trace || (r.flow && r.trace_flow);   // a trace waits for the coprocessor to finish
+    wire [2:0]  cp_part = r.cnt[7:2] != 0 ? 3'd4 : {1'b0, r.cnt[1:0]};
+    wire signed [10:0] cp_an = {3'd0, cp_cond || cp_len == 8'd1 ? {6'd0, ry == 3'd7, ry != 3'd7} : cp_len};
+    wire signed [10:0] cp_frame = {2'd0, prim[15:8] == 8'd0 ? 9'd4 : {1'b0, cp_len} + 9'd4};   // with the format word
+    wire        cp_short = cp_len == 8'd1 || cp_len == 8'd2 || cp_len == 8'd4;
+    size_t      cp_size;
+    assign      cp_size = cp_len[0] ? SZ_B : cp_len[1] ? SZ_W : SZ_L;
+    // The kinds of effective addresses, for the primitives that name one.
+    wire cp_m7   = r.ir[5:3] == 3'd7;
+    wire cp_pcr  = cp_m7 && (ry == 3'd2 || ry == 3'd3), cp_imm = cp_m7 && ry == 3'd4;
+    wire cp_any  = !cp_m7 || ry <= 3'd4;
+    wire cp_alt  = cp_any && !cp_pcr && !cp_imm;
+    wire cp_ctl  = r.ir[5:3] == 3'd2 || r.ir[5:3] == 3'd5 || r.ir[5:3] == 3'd6 || (cp_m7 && ry <= 3'd3);
+    logic cp_fits;
+    always_comb
+        case (prim[9:8])
+            2'd0:    cp_fits = cp_ctl;
+            2'd1:    cp_fits = cp_any && r.ir[5:3] != 3'd1;
+            2'd2:    cp_fits = cp_any && !e_reg;
+            default: cp_fits = cp_any;
+        endcase
+    function automatic logic cp_invalid(input logic [15:0] f);   // a format word; "not ready" is not one
+        return f[15:8] != 8'd0 && (f[15:12] == 4'd0 || f[1:0] != 2'd0);
+    endfunction
+
+    // This instruction ends one clock before its write, for a next one that can use the clock.
+    wire tail = M68030 && d.early == 2'd1;
+
     // The sequencer. --------------------------------------------------------------------------
     logic ex, stall, starved;
     logic [15:0] srv;                   // status register, or a small control register
@@ -461,6 +575,8 @@ module m680x0
     fdsel_t      fds;
     logic        ext_we, ext_m, bf0, bfo_m, bfo_rq, bf2, bf4, vbr_we, caar_we, ipc_we, ipc_m;
 
+    logic [4:0]  cir;                   // coprocessor interface register
+
     // Constants for the address adder.
     function automatic logic signed [10:0] inc(input size_t s, input logic [2:0] g);
         return s == SZ_B ? (g == 3'd7 ? 11'sd2 : 11'sd1) : s == SZ_W ? 11'sd2 : 11'sd4;
@@ -488,6 +604,33 @@ module m680x0
     function automatic void exc(input logic [7:0] v, input logic [3:0] f, input xpsel_t pc);
         n.vec = v; n.fmt = f; xps = pc; n.st = S_X0; n.intr = 1'b0;
     endfunction
+    function automatic void interrupt(input logic [3:0] f);
+        exc(8'd0, f, XP_PC); n.lvl = int_level; nmi_ack = int_level == 3'd7; n.intr = 1'b1;
+        rd(AB_INT, 3'd1, 3'd7, S_INT); biack = 1'b1;
+    endfunction
+    // Coprocessor interface registers.
+    function automatic void cp_rd(input logic [4:0] g, input logic [2:0] cnt, input state_t ret);
+        cir = g; rd(AB_CP, cnt, 3'd7, ret);
+    endfunction
+    function automatic void cp_wr(input logic [4:0] g, input logic [2:0] cnt, input wsel_t v, input state_t ret);
+        cir = g; wr(AB_CP, cnt, v, 3'd7, ret);
+    endfunction
+    function automatic void cp_abort();
+        srv = 16'd1; cp_wr(5'h02, 3'd2, W_SR, S_CPA);
+    endfunction
+    // An exception in the middle of the dialogue. The frame keeps the trace for later.
+    function automatic void cp_mid(); n.c_trace = r.trace; n.trace = 1'b0; endfunction
+    function automatic void cp_violation(); exc(8'd13, 4'd9, XP_PC); cp_mid(); endfunction
+    function automatic void cp_line_f(); exc(8'd11, 4'd0, XP_IPC); n.trace = 1'b0; endfunction
+    // Works out the effective address, for S_CPE.
+    function automatic void cp_ea();
+        n.eapc = 1'b0; n.st = S_CPE;
+        case (r.ir[5:3])
+            3'd3: begin sum(X_DA, Y_0, cp_an); es = EA_DA; if (!cp_rest && !cp_regs) w_an(ry); end
+            3'd4: begin sum(X_DA, Y_0, cp_save ? -cp_frame : -cp_an); es = EA_AGU; if (!cp_regs) w_an(ry); end
+            default: n.st = S_EA0;
+        endcase
+    endfunction
     // Bus and address errors.
     function automatic void fault(input logic [7:0] v, input logic [15:0] w, input fasel_t a, input xpsel_t pc);
         exc(v, 4'hB, pc);
@@ -495,7 +638,7 @@ module m680x0
     endfunction
     // And the instruction goes on in state st once a handler has dealt with it.
     function automatic void resume(input state_t st);
-        n.c_on = 1'b1; n.c_st = st; n.c_cnt = r.cnt[2:0]; n.c_trace = r.trace;
+        n.c_on = 1'b1; n.c_st = st; n.c_cnt = {COPROCESSOR ? r.cnt[9:3] : 7'd0, r.cnt[2:0]}; n.c_trace = r.trace;
     endfunction
     // A write failed that an earlier step had handed over.
     function automatic void late_write(input xpsel_t pc);
@@ -521,9 +664,16 @@ module m680x0
             else rd(a, nb(d.size), n.eapc ? fc_prog : fc_data, S_EXEC);
         end
     endfunction
-    // Clocks of the address, from the tables for fetching and calculating one.
-    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jc);
-        dl = d.cls == C_JMP || d.cls == C_JSR ? jc : d.cea ? calc : fea;
+    // Clocks of the address, from the tables for fetching and calculating one, and for jumps. The
+    // 68030 has other tables for an instruction with an immediate word or long word before the address.
+    function automatic void cost(input logic [8:0] fea, input logic [8:0] calc, input logic [8:0] jc,
+                                 input logic [8:0] fea3, input logic [8:0] calc3,
+                                 input logic [8:0] feaw, input logic [8:0] calcw, input logic [8:0] feal);
+        if (d.cls == C_JMP || d.cls == C_JSR) dl = jc;
+        else if (!M68030)        dl = d.cea ? calc : fea;
+        else if (d.pre == P_LONG) dl = feal;
+        else if (d.pre == P_WORD) dl = d.cea ? calcw : feaw;
+        else                     dl = d.cea ? calc3 : fea3;
     endfunction
     // The address of MOVE's destination, and its address register afterwards.
     function automatic absel_t mvd_sel();
@@ -536,7 +686,8 @@ module m680x0
     endfunction
 
     // Displacement of a branch.
-    wire        br_w = r.ir[7:0] == 8'h00 || d.cls == C_DBCC, br_l = r.ir[7:0] == 8'hFF && d.cls != C_DBCC;
+    wire        br_w = is_cp ? r.ir[7:6] != 2'd3 : r.ir[7:0] == 8'h00 || d.cls == C_DBCC;
+    wire        br_l = is_cp ? r.ir[7:6] == 2'd3 : r.ir[7:0] == 8'hFF && d.cls != C_DBCC;
     wire [31:0] br_d = br_w ? sx16(q0) : br_l ? {q0, q1} : {{24{r.ir[7]}}, r.ir[7:0]};
     wire [1:0]  br_len = br_w ? 2'd1 : br_l ? 2'd2 : 2'd0;
 
@@ -549,50 +700,55 @@ module m680x0
         md_start = 1'b0; ex = 1'b0; stall = 1'b0; starved = 1'b0; srv = '0; load = 1'b0; dl = '0;
         xs = X_DB; ys = Y_0; zs = Z_K; k = '0; as = AB_AGU; ws = W_RES; es = EA_KEEP; mss = M_KEEP; m2s = M2_KEEP;
         xis = XI_KEEP; js = J_BR; xps = XP_KEEP; fas = FA_KEEP; fds = FD_KEEP;
+        {ac_we, ptest} = '0; cir = '0;
         {ext_we, ext_m, bf0, bfo_m, bfo_rq, bf2, bf4, vbr_we, caar_we, ipc_we, ipc_m} = '0;
 
         case (r.st)
         S_START, S_EA0:
             if (r.st == S_START && d.priv && !r.s) begin n.trace = 1'b0; exc(8'd8, 4'd0, XP_IPC); end
-            else if (r.st == S_START && d.pre != P_NONE) begin
-                if (qn >= {1'b0, d.pre}) begin
-                    ext_we = 1'b1; tk = d.pre; n.st = S_EA0;
-                    if (d.cls == C_ALU && d.asel == O_EXT && !(d.op inside {A_BTST, A_BCHG, A_BCLR, A_BSET, A_PACK, A_UNPK}))
-                        dl = d.pre == P_LONG ? 9'sd4 : 9'sd2;
-                end else starved = 1'b1;
+            else if (r.st == S_START && d.pre != P_NONE && qn < {1'b0, d.pre}) starved = 1'b1;
+            else if (r.st == S_START && is_cp) begin ext_we = d.pre != P_NONE; tk = d.pre; n.st = S_CP0; end
+            else if (r.st == S_START && d.pre != P_NONE && !ea_now) begin
+                ext_we = 1'b1; tk = d.pre; n.st = S_EA0;
+                if (d.cls == C_ALU && d.asel == O_EXT && !(d.op inside {A_BTST, A_BCHG, A_BCLR, A_BSET, A_PACK, A_UNPK}) && !(M68030 && !e_reg) ||
+                    M68030 && e_reg && d.cls inside {C_MUL, C_DIV, C_BF})
+                    dl = d.pre == P_LONG ? 9'sd4 : 9'sd2;
             end else if (d.eam == E_NONE || reg_op || (d.cls == C_MOVEM && (mm_pre || mm_post))) begin
                 ex = 1'b1;
-                if (d.cls == C_MOVEM) dl = 9'sd2;
-            end else
+                if (d.cls == C_MOVEM) dl = M68030 && mm_post ? 9'sd4 : 9'sd2;
+            end else begin
+                if (r.st == S_START) begin ext_we = d.pre != P_NONE; tk = d.pre; end
                 case (r.ir[5:3])
                     3'd2, 3'd3: begin
-                        cost(9'd4, 9'd2, 9'd2);
+                        cost(9'd4, 9'd2, 9'd2, 9'd3, 9'd2, r.ir[3] ? 9'd5 : 9'd3, r.ir[3] ? 9'd4 : 9'd2, r.ir[3] ? 9'd7 : 9'd4);
                         sum(X_DA, Y_0, inc(d.size, ry)); ea_final(AB_DA);
                         if (r.ir[3]) w_an(ry);
                     end
-                    3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4); n.st = S_EA1; end
+                    3'd4, 3'd5: begin cost(9'd5, 9'd2, 9'd4, 9'd4, 9'd2, 9'd4, r.ir[3] ? 9'd4 : 9'd2, r.ir[3] ? 9'd6 : 9'd4); n.st = S_EA1; end
                     3'd6: n.st = S_EAX;
                     default:
                         case (ry)
                             3'd0:
                                 if (qn != 0) begin
-                                    cost(9'd4, 9'd2, 9'd2); tk = 2'd1; sum(X_0, Y_W, '0); ea_final(AB_AGU);
+                                    cost(9'd4, 9'd2, 9'd2, 9'd4, 9'd2, 9'd6, 9'd4, 9'd8); tk = 2'd1; sum(X_0, Y_W, '0); ea_final(AB_AGU);
                                 end else starved = 1'b1;
                             3'd1:
                                 if (qn >= 3'd2) begin
-                                    cost(9'd4, 9'd4, 9'd2); tk = 2'd2; sum(X_0, Y_L, '0); ea_final(AB_AGU);
+                                    cost(9'd4, 9'd4, 9'd2, 9'd4, 9'd4, 9'd6, 9'd6, 9'd8); tk = 2'd2; sum(X_0, Y_L, '0); ea_final(AB_AGU);
                                 end else starved = 1'b1;
-                            3'd2: begin cost(9'd5, 9'd2, 9'd4); n.eapc = 1'b1; n.st = S_EA1; end
+                            3'd2: begin cost(9'd5, 9'd2, 9'd4, 9'd4, 9'd2, 9'd4, 9'd4, 9'd6); n.eapc = 1'b1; n.st = S_EA1; end
                             3'd3: begin n.eapc = 1'b1; n.st = S_EAX; end
                             default:                              // immediate
                                 if (qn >= (d.size == SZ_L ? 3'd2 : 3'd1)) begin
-                                    cost(d.size == SZ_L ? 9'd4 : 9'd2, 9'd2, 9'd2);
+                                    dl = d.size == SZ_L ? 9'sd4 : 9'sd2;
+                                    if (M68030 && d.pre != P_NONE) dl = 9'sd6;           // MUL.L, DIV.L
                                     tk = d.size == SZ_L ? 2'd2 : 2'd1;
                                     mss = d.size == SZ_L ? M_IML : M_IMW;
                                     n.st = S_EXEC;
                                 end else starved = 1'b1;
                         endcase
                 endcase
+            end
         S_EA1:                                                    // -(An), (d16,An), (d16,PC)
             if (r.ir[5:3] == 3'd4) begin
                 sum(X_DA, Y_0, -inc(d.size, ry));
@@ -605,13 +761,18 @@ module m680x0
                 tk = 2'd1;
                 xs = r.eapc ? X_PC : X_DA;
                 if (!q0[8]) begin
-                    if (r.e2) dl = 9'sd2; else cost(9'd7, 9'd4, 9'd6);
+                    if (r.e2) dl = M68030 ? 9'sd0 : 9'sd2; else cost(9'd7, 9'd4, 9'd6, 9'd6, 9'd4, 9'd8, 9'd6, 9'd10);
                     ys = Y_B; zs = Z_XV; ea_final(AB_AGU);
                 end else begin
                     logic [8:0] c;
-                    if (q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd13 : q0[5:4] == 2'd2 && (q0[7] || q0[6]) ? 9'd9 : 9'd7;
+                    // Written for the 68020; the 68030 has the same steps with its own numbers.
+                    if (M68030 && q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd12 : q0[5:4] == 2'd2 && q0[7] ? 9'd8 : 9'd6;
+                    else if (M68030) c = (q0[5:4] == 2'd3 ? 9'd16 : q0[5:4] == 2'd2 && (q0[7] || !(q0[6] || q0[2])) ? 9'd12 : 9'd10) +
+                                         (r.e2 && q0[1:0] == 2'd3 ? 9'd4 : q0[1] ? 9'd2 : 9'd0);
+                    else if (q0[2:0] == 0) c = q0[5:4] == 2'd3 ? 9'd13 : q0[5:4] == 2'd2 && (q0[7] || q0[6]) ? 9'd9 : 9'd7;
                     else c = (q0[5:4] == 2'd3 ? 9'd18 : q0[5:4] == 2'd2 ? 9'd14 : 9'd12) + (q0[1] ? 9'd2 : 9'd0);
-                    if (r.e2) dl = c - 9'd3; else cost(c, c - 9'd1, c - 9'd1);
+                    if (r.e2) dl = !M68030 ? c - 9'd3 : q0[2:0] == 0 ? c - 9'd4 : c - 9'd6;      // MOVE has six
+                    else cost(c, c - 9'd1, M68030 ? c : c - 9'd1, c, c, c + 9'd2, c + 9'd2, c + 9'd4);
                     n.fx = q0; xis = q0[6] ? XI_0 : XI_XV; es = EA_AGU; n.st = S_EABD;
                     if (q0[7]) xs = X_0;
                 end
@@ -641,7 +802,7 @@ module m680x0
         end
         S_WRI: begin stall = r.budget <= 1; wr(AB_RQ, r.rqn, W_RQ, r.rqfc, r.ret); end
         S_RDW: begin
-            stall = bextra || d.cls == C_MOVEM;
+            stall = d.cls == C_MOVEM ? !M68030 : bextra;          // the 68030's MOVEM has clocks for them
             as = AB_EA;
             // MOVE from memory works out a simple destination during the read.
             if (d.cls == C_MOVE && r.ret == S_EXEC && !r.e2 && r.ir[8:7] != 2'd0 && !r.e2_done && mvd_ok && !mvd_bad &&
@@ -650,9 +811,10 @@ module m680x0
                 if (mvd_inc || mvd_dec) w_an(rx);
             end
             if (bdone) begin
-                mss = M_BUS; n.st = r.ret;
+                mss = probing && r.ret == S_MMU ? M_LAST : M_BUS; n.st = r.ret;
                 if (berr) begin
                     if (d.cls == C_BKPT && r.ret == S_BKPT) exc(8'd4, 4'd0, XP_IPC);
+                    else if (COPROCESSOR && r.ret == S_CSA) cp_line_f();                    // nobody there
                     else if (r.ret == S_INT) begin n.vec = 8'd24; n.st = S_X0; end          // spurious
                     else begin
                         fault(8'd2, {8'h01, r.lock, 1'b1, now_left[1:0], 1'b0, r.rqfc}, FA_BUS, XP_IPC);
@@ -715,24 +877,26 @@ module m680x0
             end
 
         S_MML: begin                                              // MOVEM to registers
-            stall = 1'b1;
+            stall = !M68030;                                      // it has four clocks for each register
             if (r.mmv) begin w_reg(r.mmr, R_M); rsx = 1'b1; rsz = d.size; end
             n.mmv = 1'b0;
             sum(X_EA, Y_0, inc(d.size, 3'd0));
             if (r.mask == 0) n.st = S_MME;
             else begin
                 rd(AB_EA, nb(d.size), fc_ea, S_MML);
+                if (M68030) dl = 9'sd4;
                 n.mmv = 1'b1; n.mmr = mm_reg; n.mask = r.mask & (r.mask - 16'd1); es = EA_AGU;
             end
         end
         S_MMS: begin                                              // MOVEM to memory
-            stall = r.budget <= 1;
+            stall = M68030 ? 1'b0 : r.budget <= 1;
             sum(X_EA, Y_0, mm_pre ? -inc(d.size, 3'd0) : inc(d.size, 3'd0));
-            if (!stall) ;                                         // the first write waits for its clock
+            if (!M68030 && !stall) ;                              // the first write waits for its clock
             else if (r.mask == 0) n.st = S_MME;
             else begin                                            // xi: the address register less one operand
                 wr(mm_pre ? AB_AGU : AB_EA, nb(d.size), mm_pre && mm_reg == {1'b1, ry} ? W_XI : W_DB, fc_data, S_MMS);
                 es = EA_AGU; n.mask = r.mask & (r.mask - 16'd1);
+                if (M68030) dl = 9'sd2;
             end
         end
         S_MME: begin xs = X_EA; if (mm_pre || mm_post) w_reg({1'b1, ry}, R_AGU); n.st = S_FIN; end
@@ -775,7 +939,7 @@ module m680x0
         S_CAS1: begin
             n.ccr = {r.ccr[4], nccr[3:0]};
             if (nccr[2]) wr(AB_EA, nb(d.size), W_DX, fc_data, S_FIN);
-            else begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; end
+            else begin w_part({1'b0, ext[2:0]}, R_M, d.size, 1'b0); n.st = S_FIN; if (M68030) dl = -9'sd2; end
         end
         // CAS2: m2 and m are the two operands. Both compares must hold.
         S_C2A: begin m2s = M2_M; rd(AB_DX, nb(d.size), fc_data, S_C2C); end
@@ -805,8 +969,9 @@ module m680x0
             if (bf_5)                                             // a fifth byte takes longer
                 case (bf_op)
                     3'd0:       dl = 9'sd4;
-                    3'd1, 3'd3: dl = 9'sd5;
+                    3'd1, 3'd3: dl = M68030 ? 9'sd6 : 9'sd5;
                     3'd7:       dl = 9'sd6;
+                    3'd5:       dl = M68030 ? 9'sd6 : 9'sd8;
                     default:    dl = 9'sd8;
                 endcase
         end
@@ -835,6 +1000,19 @@ module m680x0
 
         S_MVS: begin w_part(ext[15:12], R_M, d.size, 1'b0); rsx = ext[15]; n.st = S_FIN; end
 
+        S_MMU:
+            if (!MMU) begin ac_we = 1'b1; n.st = S_FIN; end
+            else if (probe_op) begin
+                if (ext[15] && ext[8]) w_reg({1'b1, ext[7:5]}, R_M);
+                n.st = S_FIN;
+            end else if (mmu_wide && !r.cnt[0]) begin
+                m2s = M2_M; n.cnt = 10'd1; k = 11'sd4; xs = X_EA; rd(AB_AGU, 3'd4, fc_data, S_MMU);
+            end else if (mmu_busy) stall = 1'b1;                  // a prefetch searches the tables
+            else begin
+                ac_we = 1'b1; n.st = S_FIN;
+                if (mmu_bad) exc(8'd56, 4'd2, XP_PC);
+            end
+        S_MMW: begin k = 11'sd4; xs = X_EA; wr(AB_AGU, 3'd4, W_AC, fc_data, S_FIN); end
         S_STOP: if (r.trace || int_due) n.st = S_FIN;
         S_RSTI: begin n.cnt = r.cnt - 10'd1; if (r.cnt == 0) n.st = S_FIN; end
         S_BKPT: begin n.ir = m[15:0]; n.d = dec; load = 1'b1; n.st = S_START; end
@@ -846,7 +1024,10 @@ module m680x0
             n.fmt = m[15:12];
             case (m[15:12])
                 4'h1: begin k = 11'sd8; w_reg(4'd15, R_AGU); set_sr(m2[15:0]); n.st = S_RTE0; end
-                4'h0, 4'h2, 4'h9: begin k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTE3); end
+                4'h0, 4'h2, 4'h9: begin
+                    k = COPROCESSOR && m[15:12] == 4'h9 ? 11'sd16 : 11'sd2;
+                    rd(AB_AGU, 3'd4, fc_data, COPROCESSOR && m[15:12] == 4'h9 ? S_RT90 : S_RTE3);
+                end
                 4'hA, 4'hB: begin k = 11'sd10; rd(AB_AGU, 3'd2, fc_data, S_RTB0); end
                 default: begin n.trace = 1'b0; exc(8'd14, 4'd0, XP_IPC); end
             endcase
@@ -881,7 +1062,8 @@ module m680x0
             case (r.cnt[3:0])
                 4'd0: begin
                     n.c_st = state_t'(m[31:25]);
-                    {n.c_cnt, n.eapc, n.e2, n.e2_done, n.c_trace, n.trace_flow, n.mmv} = m[24:16];
+                    {n.c_cnt[2:0], n.eapc, n.e2, n.e2_done, n.c_trace, n.trace_flow, n.mmv} = m[24:16];
+                    n.c_cnt[9:3] = COPROCESSOR ? m[9:3] : '0;
                     k = 11'sd20;
                 end
                 4'd1: begin {n.fx, n.ir} = m; n.d = dec; k = 11'sd56; end
@@ -908,7 +1090,7 @@ module m680x0
         end
         S_RTG: begin n.cnt = 10'd7; k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RTH); end
         S_RTH: begin
-            ipc_m = 1'b1; mss = M_FD; n.cnt = {7'd0, r.c_cnt}; n.trace = r.c_trace;
+            ipc_m = 1'b1; mss = M_FD; n.cnt = r.c_cnt; n.trace = r.c_trace;
             k = 11'sd92; w_reg(4'd15, R_AGU); set_sr(r.srs);
             if (r.c_wait && !r.ssw[6]) wr(AB_FA, rqleft, W_FR, r.ssw[2:0], r.c_st);    // fd is in frame 7
             else if (!r.ssw[6]) n.st = r.c_st;                         // it lacked a word of the program
@@ -923,7 +1105,7 @@ module m680x0
             if (r.intr) n.im = r.lvl;
         end
         S_X1: begin
-            k = r.fmt == 4'hB ? -11'sd92 : r.fmt == 4'h2 ? -11'sd12 : -11'sd8;
+            k = r.fmt == 4'hB ? -11'sd92 : mid ? -11'sd20 : r.fmt == 4'h2 ? -11'sd12 : -11'sd8;
             w_reg(4'd15, R_AGU); n.cnt = '0; n.st = S_X2;
         end
         S_X2: begin                                               // the data is in frame, below
@@ -931,10 +1113,10 @@ module m680x0
             case (r.cnt[5:0])
                 6'd0: begin k = 11'sd6; wr(AB_AGU, 3'd2, W_FR, fc_data, S_X2); end
                 6'd1: begin k = 11'sd2; wr(AB_AGU, 3'd4, W_FR, fc_data, S_X2); end
-                6'd2: wr(AB_AGU, 3'd2, W_FR, fc_data, r.fmt[1] ? S_X2 : S_X3);
+                6'd2: wr(AB_AGU, 3'd2, W_FR, fc_data, r.fmt[1] || mid ? S_X2 : S_X3);
                 default: begin
                     k = {3'd0, r.cnt[5:0], 2'b00} - 11'sd4;
-                    wr(AB_AGU, 3'd4, W_FR, fc_data, r.fmt == 4'h2 || r.cnt[5:0] == 6'd23 ? S_X3 : S_X2);
+                    wr(AB_AGU, 3'd4, W_FR, fc_data, r.fmt == 4'h2 || (mid && r.cnt[5:0] == 6'd5) || r.cnt[5:0] == 6'd23 ? S_X3 : S_X2);
                 end
             endcase
         end
@@ -954,20 +1136,226 @@ module m680x0
             n.pw = 1'b0;
             if (wr_fault) begin
                 late_write(XP_PC);
-            end else if (r.budget <= 1) begin
+            end else if (r.budget <= (tail && !dec.head ? 9'sd0 : 9'sd1)) begin
                 n.g0 = 1'b0; n.late = 1'b0;
                 if (r.trace || (r.flow && r.trace_flow)) begin {n.trace, n.flow} = '0; exc(8'd9, 4'd2, XP_PC); end
-                else if (int_due) begin
-                    exc(8'd0, 4'd0, XP_PC); n.lvl = level; nmi_ack = level == 3'd7; n.intr = 1'b1;
-                    rd(AB_INT, 3'd1, 3'd7, S_INT); biack = 1'b1;
-                end else if (qn != 0) begin
+                else if (int_due) interrupt(4'd0);
+                else if (qn != 0) begin
                     n.ir = q0; n.d = dec; ipc_we = 1'b1; tk = 2'd1; n.st = S_START; load = 1'b1;
                     n.trace = r.t1; n.trace_flow = r.t0; n.flow = 1'b0;
                     {n.eapc, n.e2, n.e2_done, n.mmv} = '0; n.cnt = '0;
                 end
             end
         end
-        default: n.st = S_HALT;
+        default: if (COPROCESSOR) case (r.st)
+            // Coprocessors. ------------------------------------------------------------------------
+            S_CP0:
+                case (r.ir[8:6])
+                    3'd0:    begin srv = ext[15:0]; cp_wr(5'h0A, 3'd2, W_SR, S_CPI); end
+                    3'd1:    begin srv = ext[15:0]; cp_wr(5'h0E, 3'd2, W_SR, S_CPI); end
+                    3'd4:    cp_rd(5'h04, 3'd2, S_CSA);
+                    3'd5:    cp_ea();
+                    default: begin srv = r.ir; cp_wr(5'h0E, 3'd2, W_SR, S_CPI); end
+                endcase
+            // S_CPJ is S_CPR for the first response: its read finds out if there is a coprocessor.
+            S_CPI: cp_rd(5'h00, 3'd2, S_CPJ);
+            S_CPQ: cp_rd(5'h00, 3'd2, S_CPR);
+            S_CPJ, S_CPR: begin ext_m = 1'b1; n.st = S_CPD; if (m[14]) cp_wr(5'h18, 3'd4, W_IPC, S_CPD); end
+            S_CPD: begin                                              // what the primitive asks for
+                n.st = S_CPN; n.cnt = {2'd0, cp_len};
+                if (cp_cond && !prim[15] && prim[13:9] != 5'b00100 && prim[12:10] != 3'b111) cp_violation();
+                else casez (prim[13:8])
+                    6'b00100?:                                        // null
+                        if (prim[15] || (cp_gen && cp_more && !prim[1])) begin
+                            n.st = S_CPQ;
+                            if (prim[8] && int_due) begin interrupt(4'd9); cp_mid(); end
+                        end else if (cp_gen) n.st = S_FIN;
+                        else if (r.ir[7]) begin                       // cpBcc
+                            if (qn < {1'b0, br_len}) begin starved = 1'b1; n.st = r.st; end
+                            else begin tk = br_len; n.st = S_FIN; if (prim[0]) jump(J_BR); end
+                        end else if (r.ir[5:3] == 3'd1) begin         // cpDBcc
+                            if (qn == 0) begin starved = 1'b1; n.st = r.st; end
+                            else begin
+                                tk = 2'd1; n.st = S_FIN;
+                                if (!prim[0]) begin
+                                    sum(X_DA, Y_0, -11'sd1); w_part({1'b0, ry}, R_AGU, SZ_W, 1'b1);
+                                    if (da[15:0] != 0) jump(J_BR);
+                                end
+                            end
+                        end else if (cp_m7 && ry[2:1] != 2'd0) begin  // cpTRAPcc
+                            if (qn < (ry[2] ? 3'd0 : ry[0] ? 3'd2 : 3'd1)) begin starved = 1'b1; n.st = r.st; end
+                            else begin tk = ry[2] ? 2'd0 : ry[0] ? 2'd2 : 2'd1; n.st = prim[0] ? S_CPV : S_FIN; end
+                        end else if (e_reg) begin                     // cpScc
+                            srv = {16{prim[0]}}; w_part({1'b0, ry}, R_SR, SZ_B, 1'b1); n.st = S_FIN;
+                        end else cp_ea();
+                    6'b100100: begin mss = M_IPC; n.st = S_CPB; end   // busy: the instruction starts again
+                    6'b000100: if (r.s) n.st = S_CPQ; else cp_abort();                          // supervisor check
+                    6'b000111: begin srv = r.ir; cp_wr(5'h08, 3'd2, W_SR, S_CPN); end          // operation word
+                    6'b001111: if (cp_len[0]) cp_violation(); else n.st = S_CPS;               // from the instruction stream
+                    6'b001010:                                        // evaluate and transfer the address
+                        if (!cp_gen) cp_violation();
+                        else if (!cp_ctl || cp_pcr) cp_abort();
+                        else cp_ea();
+                    6'b?10???:                                        // evaluate the address and transfer data
+                        if (!cp_gen) cp_violation();
+                        else if (!cp_fits || (!prim[10] && !cp_alt)) cp_abort();
+                        else if ((prim[13] && !cp_alt) || (e_reg && !cp_short) || (cp_imm && cp_len[0] && cp_len != 8'd1)) cp_violation();
+                        else if (cp_imm) n.st = S_CPS;
+                        else if (!e_reg) cp_ea();
+                        else if (prim[13]) cp_rd(5'h10, cp_len[2:0], S_CPH);
+                        else cp_wr(5'h10, cp_len[2:0], W_DB, S_CPN);
+                    6'b100000:                                        // write to the address evaluated before
+                        if (!cp_gen) cp_violation();
+                        else begin sum(X_0, Y_0, '0); zs = Z_XI; es = EA_AGU; n.eapc = 1'b0; n.st = S_CPL; end
+                    6'b?00101: cp_rd(5'h1C, 3'd4, S_CPT);             // take the address and transfer data
+                    6'b?01110:                                        // top of the stack
+                        if (!cp_short) cp_violation();
+                        else begin
+                            sum(X_DB, Y_0, prim[13] ? -{8'd0, cp_len[2:1], 1'b0} : {8'd0, cp_len[2:1], 1'b0});
+                            if (cp_len[0]) k = prim[13] ? -11'sd2 : 11'sd2;
+                            w_reg(4'd15, R_AGU); as = prim[13] ? AB_AGU : AB_DB; es = EA_AB; n.eapc = 1'b0; n.st = S_CPL;
+                        end
+                    6'b?01100:                                        // one register
+                        if (prim[13]) cp_rd(5'h10, 3'd4, S_CPH); else cp_wr(5'h10, 3'd4, W_DB, S_CPN);
+                    6'b?01101: cp_rd(5'h14, 3'd2, S_CPC);             // a control register
+                    6'b?00110: cp_rd(5'h14, 3'd2, S_CPK);             // several registers
+                    6'b?00001:                                        // several registers of the coprocessor
+                        if (!cp_gen || cp_len[0]) cp_violation();
+                        else if (prim[13] ? !(cp_ctl && !cp_pcr) && r.ir[5:3] != 3'd4 : !cp_ctl && r.ir[5:3] != 3'd3) cp_abort();
+                        else cp_ea();
+                    6'b?0001?:                                        // status register, and the scanPC
+                        if (!cp_gen) cp_violation();
+                        else if (prim[13]) cp_rd(5'h10, 3'd2, S_CPW);
+                        else if (prim[8]) cp_wr(5'h18, 3'd4, W_PC, S_CPU);
+                        else n.st = S_CPU;
+                    6'b011100, 6'b011101, 6'b011110: begin srv = 16'd2; cp_wr(5'h02, 3'd2, W_SR, S_CPX); end    // take an exception
+                    default: cp_violation();
+                endcase
+            end
+            S_CPN: n.st = prim[15] || (cp_gen && cp_more) ? S_CPQ : S_FIN;
+            S_CPA: begin n.trace = 1'b0; exc(r.ir[8] ? 8'd14 : prim[13:8] == 6'h04 ? 8'd8 : 8'd11, 4'd0, XP_IPC); end
+            S_CPX:
+                case (prim[9:8])
+                    2'd0:    begin exc(prim[7:0], 4'd0, XP_IPC); n.trace = 1'b0; end
+                    2'd1:    begin exc(prim[7:0], 4'd9, XP_PC); cp_mid(); end
+                    default: exc(prim[7:0], 4'd2, XP_PC);
+                endcase
+            S_CPB: begin n.st = S_FIN; jump(J_M); {n.trace, n.trace_flow, n.flow} = '0; end
+            S_CPV: exc(8'd7, 4'd2, XP_PC);
+            S_CPE: begin                                              // the address is in ea
+                xs = X_EA; xis = XI_AGU;
+                if (cp_cond) begin srv = {16{prim[0]}}; wr(AB_EA, 3'd1, W_SR, fc_data, S_FIN); end
+                else if (cp_rest) rd(AB_EA, 3'd2, fc_ea, S_CRA);
+                else if (cp_save) begin
+                    srv = prim; n.cnt = prim[15:8] == 8'd0 ? 10'd0 : {2'd0, cp_len};
+                    wr(AB_EA, 3'd2, W_SR, fc_data, S_CSC);
+                end else if (prim[12:8] == 5'h0A) cp_wr(5'h1C, 3'd4, W_EA, S_CPN);
+                else if (cp_regs) cp_rd(5'h14, 3'd2, S_CPZ);
+                else n.st = S_CPL;
+            end
+            // Up to four bytes at a time between ea and the operand register.
+            S_CPL:
+                if (r.cnt == 0) n.st = cp_rest ? S_FIN : cp_regs ? S_CPZ2 : S_CPN;
+                else if (cp_from) cp_rd(5'h10, cp_part, S_CPM);
+                else rd(AB_EA, cp_part, fc_ea, S_CPM);
+            S_CPM: begin
+                sum(X_EA, Y_0, {8'd0, cp_part}); es = EA_AGU; n.cnt = r.cnt - {7'd0, cp_part};
+                if (cp_from) wr(AB_EA, cp_part, W_RES, fc_data, S_CPL); else cp_wr(5'h10, cp_part, W_RES, S_CPL);
+            end
+            S_CPS:                                                    // words of the program
+                if (r.cnt == 0) n.st = S_CPN;
+                else if (qn < (r.cnt[7:2] != 0 ? 3'd2 : 3'd1)) starved = 1'b1;
+                else begin
+                    tk = r.cnt[7:2] != 0 ? 2'd2 : 2'd1; mss = r.cnt[7:2] != 0 ? M_IML : M_IMW; n.st = S_CPG;
+                end
+            S_CPG: begin cp_wr(5'h10, cp_part, W_RES, S_CPS); n.cnt = r.cnt - {7'd0, cp_part}; end
+            S_CPT: begin es = EA_M; n.eapc = 1'b0; n.st = S_CPL; end
+            S_CPH: begin                                              // one register from the coprocessor
+                if (prim[12:8] == 5'h0C) w_reg(prim[3:0], R_M);
+                else begin w_part({r.ir[3], ry}, R_M, cp_size, 1'b0); rsx = r.ir[3]; end
+                n.st = S_CPN;
+            end
+            S_CPC: begin                                              // a control register; its number is in m
+                m2s = M2_M;
+                srv = m[1] ? {2'b00, r.cacr} : {13'd0, m[0] ? r.dfc : r.sfc};
+                xs = m[0] ? X_VBR : X_CAAR;
+                if (!(m[11:0] inside {12'h000, 12'h001, 12'h002, 12'h800, 12'h801, 12'h802, 12'h803, 12'h804})) cp_violation();
+                else if (prim[13]) cp_rd(5'h10, 3'd4, S_CPF);
+                else cp_wr(5'h10, 3'd4, !m[11] ? W_SR : m[2:0] == 3'd1 || m[2:0] == 3'd2 ? W_AGU : W_DB, S_CPN);
+            end
+            S_CPF: begin
+                n.st = S_CPN; rs = R_M;
+                case ({m2[11], m2[2:0]})
+                    4'h0: n.sfc = m[2:0];
+                    4'h1: n.dfc = m[2:0];
+                    4'h2: begin
+                        n.cacr = m[13:0] & (M68030 ? 14'h3313 : 14'h0003);
+                        centry = m[2]; cclear = m[3]; dentry = m[10]; dclear = m[11];
+                    end
+                    4'h9: vbr_we = 1'b1;
+                    4'hA: caar_we = 1'b1;
+                    default: begin rfwe = 1'b1; rfwa = m2[2:0] == 3'd0 ? P_USP : m2[2:0] == 3'd3 ? P_MSP : P_ISP; end
+                endcase
+            end
+            S_CPU: begin srv = sr; cp_wr(5'h10, 3'd2, W_SR, S_CPN); end
+            S_CPW:
+                if (prim[8]) begin m2s = M2_M; cp_rd(5'h18, 3'd4, S_CPY); end
+                else begin set_sr(m[15:0]); n.st = S_CPN; jump(J_PC); end
+            S_CPY: begin set_sr(m2[15:0]); n.st = S_CPN; jump(J_M); end
+            S_CPK: begin n.mask = m[15:0]; n.st = S_CPO; end
+            S_CPO:
+                if (r.mask == 0) n.st = S_CPN;
+                else begin
+                    n.mask = r.mask & (r.mask - 16'd1); n.mmr = mm_bit;
+                    if (prim[13]) cp_rd(5'h10, 3'd4, S_CPP); else cp_wr(5'h10, 3'd4, W_DB, S_CPO);
+                end
+            S_CPP: begin w_reg(r.mmr, R_M); n.st = S_CPO; end
+            S_CPZ: begin n.mask = m[15:0]; n.st = S_CPZ2; end         // only the number of ones counts
+            S_CPZ2:
+                if (r.mask == 0) n.st = S_CPN;
+                else begin
+                    n.mask = r.mask & (r.mask - 16'd1); n.cnt = {2'd0, cp_len}; n.st = S_CPL;
+                    sum(X_DA, Y_0, r.ir[5:3] == 3'd4 ? -cp_an : cp_an);
+                    if (r.ir[5:3] == 3'd3 || r.ir[5:3] == 3'd4) w_an(ry);
+                    if (r.ir[5:3] == 3'd4) es = EA_AGU;
+                end
+
+            S_CSA: begin ext_m = 1'b1; n.st = S_CSB; end              // cpSAVE: the format word
+            S_CSB:
+                if (prim[15:8] == 8'd1) begin mss = M_IPC; n.st = S_CPB; end     // not ready: again, after interrupts
+                else if (cp_invalid(prim)) cp_abort();
+                else cp_ea();
+            S_CSC: if (r.cnt == 0) n.st = S_FIN; else cp_rd(5'h10, 3'd4, S_CSD);         // the last long word comes first
+            S_CSD: begin
+                sum(X_EA, Y_0, {1'b0, r.cnt}); wr(AB_AGU, 3'd4, W_RES, fc_data, S_CSC); n.cnt = r.cnt - 10'd4;
+            end
+            S_CRA: begin ext_m = 1'b1; cp_wr(5'h06, 3'd2, W_RES, S_CRB); end             // cpRESTORE
+            S_CRB: cp_rd(5'h06, 3'd2, S_CRC);
+            S_CRC:
+                if (m[15:8] == 8'd1) n.st = S_CRB;
+                else if (cp_invalid(m[15:0]) || cp_invalid(prim)) cp_abort();
+                else begin
+                    sum(X_DA, Y_0, cp_frame); if (r.ir[5:3] == 3'd3) w_an(ry);
+                    n.cnt = prim[15:8] == 8'd0 || m[15:8] == 8'd0 ? 10'd0 : {2'd0, cp_len}; n.st = S_CRD;
+                end
+            S_CRD: begin sum(X_EA, Y_0, 11'sd4); es = EA_AGU; n.st = S_CPL; end
+            // A coprocessor instruction goes on: it reads the response again. The PC comes last, for a bus error
+            // starts RTE again.
+            S_RT90: begin xis = XI_M; k = 11'sd12; rd(AB_AGU, 3'd4, fc_data, S_RT91); end
+            S_RT91: begin
+                {n.c_trace, n.trace_flow, n.cnt[0], n.ir} = m[18:0]; n.d = dec;
+                sum(X_M2, Y_0, '0); n.st = S_RT92;
+            end
+            S_RT92:
+                if (!r.cnt[1]) begin n.cnt[1] = 1'b1; k = 11'sd2; rd(AB_AGU, 3'd4, fc_data, S_RT92); end
+                else begin jump(J_M); k = 11'sd8; rd(AB_AGU, 3'd4, fc_data, S_RT93); end
+            S_RT93: begin
+                ipc_m = 1'b1; n.trace = r.c_trace; n.flow = r.cnt[0];
+                k = 11'sd20; w_reg(4'd15, R_AGU); set_sr(r.srs); n.st = is_cp ? S_CPQ : S_FIN;
+            end
+            default: n.st = S_HALT;
+            endcase
+            else n.st = S_HALT;
         endcase
 
         // Execution. --------------------------------------------------------------------------------
@@ -976,6 +1364,9 @@ module m680x0
             case (d.cls)
             C_ALU: begin
                 n.ccr = nccr;
+                // Shifts by more than the size of the operand.
+                if (M68030 && d.asel == O_COUNT && r.ir[5] && d.op inside {A_LSL, A_LSR, A_ASR} && db[5:0] > {nb(d.size), 3'b000})
+                    dl = d.op == A_ASR ? 9'sd4 : 9'sd2;
                 case (d.dst)
                     D_X:  w_part({1'b0, rx}, R_RES, res_size, 1'b0);
                     D_XA: w_reg({1'b1, rx}, R_RES);
@@ -1061,12 +1452,13 @@ module m680x0
                 n.ccr[2:0] = 3'b000;
                 if (neg || (nccr[3] == nccr[1] && !nccr[2])) begin n.ccr[3] = neg; exc(8'd6, 4'd2, XP_PC); end
             end
-            C_CHK2: rd(AB_EA, nb(d.size), fc_ea, S_CK1);
+            C_CHK2: begin rd(AB_EA, nb(d.size), fc_ea, S_CK1); if (M68030 && ext[11]) dl = -9'sd2; end
             C_CAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, nb(d.size), fc_data, S_CAS1); end
             C_CAS2: begin n.lock = 1'b1; block = 1'b1; rd(AB_DX, nb(d.size), fc_data, S_C2A); end
             C_TAS: begin n.lock = 1'b1; block = 1'b1; rd(AB_EA, 3'd1, fc_data, S_TAS1); end
             C_BF: n.st = S_BF0;
             C_MOVEC: begin
+                if (M68030 && r.ir[0] && !ext[11]) dl = 9'sd6;
                 case (ext[11:0])
                     12'h000, 12'h001, 12'h002: begin
                         srv = ext[1] ? {2'b00, r.cacr} : {13'd0, ext[0] ? r.dfc : r.sfc};
@@ -1089,8 +1481,22 @@ module m680x0
                 endcase
             end
             C_MOVES:
-                if (ext[11]) wr(AB_EA, nb(d.size), W_DB, r.dfc, S_FIN);
+                if (ext[11]) begin wr(AB_EA, nb(d.size), W_DB, r.dfc, S_FIN); if (M68030) dl = -9'sd2; end
                 else rd(AB_EA, nb(d.size), r.sfc, S_MVS);
+            C_MMU:
+                if (MMU) begin
+                    if (!mmu_ok) begin n.trace = 1'b0; exc(8'd11, 4'd0, XP_IPC); end
+                    else if (probe_op) rd(AB_EA, 3'd1, ptest_fc, S_MMU);
+                    else if (ext[9]) wr(AB_EA, ext[15:13] == 3'b011 ? 3'd2 : 3'd4, W_AC, fc_data, mmu_wide ? S_MMW : S_FIN);
+                    else rd(AB_EA, ext[15:13] == 3'b011 ? 3'd2 : 3'd4, fc_data, S_MMU);
+                end else if (ext[15:13] == 3'b001 && (d.eam != E_NONE || ext[12:10] == 3'd1 || ext[12:10] == 3'd4)) ;   // PFLUSH, PLOAD: nothing to do
+                else if (d.eam == E_NONE) begin n.trace = 1'b0; exc(8'd11, 4'd0, XP_IPC); end
+                else if (ext[15:13] == 3'b100) ptest = 1'b1;
+                else if (ext[15:11] == 5'b00001 || ext[15:10] == 6'b011000) begin                              // an ACx, or the status
+                    if (ext[9]) wr(AB_EA, ext[14] ? 3'd2 : 3'd4, W_AC, fc_data, S_FIN);
+                    else rd(AB_EA, ext[14] ? 3'd2 : 3'd4, fc_data, S_MMU);
+                end else begin n.trace = 1'b0; exc(8'd11, 4'd0, XP_IPC); end
+            C_CP: if (COPROCESSOR) n.st = S_CPE;
             C_TOSR: begin
                 srv = r.ir[15:12] != 4'h0 ? op_e[15:0] : r.ir[11:9] == 3'd0 ? sr | ext[15:0] :
                       r.ir[11:9] == 3'd1 ? sr & ext[15:0] : sr ^ ext[15:0];
@@ -1130,7 +1536,7 @@ module m680x0
         n.budget = load ? {2'b00, dec.t} : stall ? r.budget + dl : left;
 
         // The bus cycle. The write that ends an instruction starts when its clocks are used up.
-        breq = go && !flt && !(bwe && go_ret == S_FIN && left > 0);
+        breq = go && !flt && !(bwe && go_ret == S_FIN && left > $signed({7'd0, d.early}));
         flush = jmp && !flt;
         if (go) begin
             n.rqn = bn; n.rqfc = bfc; n.ret = go_ret;
@@ -1143,6 +1549,11 @@ module m680x0
             if (!(r.ret inside {[S_RTE0:S_RTH]})) begin
                 resume(r.ret); {n.c_wait, n.c_we, n.c_rq} = {1'b1, r.st == S_WRI, r.rqn[1:0], r.rqfc};
                 mss = M_RQ; bfo_rq = 1'b1;
+            end
+            // The write that starts an instruction found no coprocessor.
+            if (COPROCESSOR && r.st == S_RDI && r.ret inside {S_CPJ, S_CRC}) begin
+                n = r; flt = 1'b0; fds = FD_KEEP; fas = FA_KEEP; mss = M_KEEP; bfo_rq = 1'b0;
+                cp_line_f();
             end
         end
         if (flt) n.st = r.g0 && !(r.st == S_FIN && r.late) ? S_HALT : S_X0;
@@ -1187,7 +1598,8 @@ module m680x0
             AB_EA:   baddr = ea;
             AB_RQ:   baddr = rqa;
             AB_FA:   baddr = fa;
-            AB_INT:  baddr = {28'hFFF_FFFF, level, 1'b1};
+            AB_CP:   baddr = {16'h0002, r.ir[11:9], 8'd0, cir};
+            AB_INT:  baddr = {28'hFFF_FFFF, int_level, 1'b1};
             default: baddr = agu;
         endcase
     always_comb begin                                            // exception frames
@@ -1195,8 +1607,9 @@ module m680x0
             6'd0:    frame = {16'd0, r.fmt, 2'b00, r.vec, 2'b00};
             6'd1:    frame = xpc;
             6'd2:    frame = {16'd0, r.srs};
-            6'd3:    frame = r.fmt == 4'h2 ? ipc : {16'd0, r.ssw};
-            6'd5:    frame = fa;
+            6'd3:    frame = r.fmt == 4'h2 || mid ? ipc : {16'd0, r.ssw};
+            6'd4:    frame = mid ? {13'd0, r.c_trace, r.trace_flow, r.flow, r.ir} : '0;
+            6'd5:    frame = mid ? xi : fa;
             6'd6:    frame = {r.fx, r.ir};
             6'd7:    frame = fd;
             6'd8:    frame = ext;
@@ -1204,7 +1617,7 @@ module m680x0
             6'd10:   frame = r.ssw[8] ? pcq : fa;                 // stage B: the word that never came
             6'd11:   frame = r.c_st == S_BF2 ? bfo : xi;
             6'd13:   frame = ea;
-            6'd14:   frame = {r.c_st, r.c_cnt, r.eapc, r.e2, r.e2_done, r.c_trace, r.trace_flow, r.mmv, VERSION, 9'd0, r.c_we, r.c_wait, r.c_on};
+            6'd14:   frame = {r.c_st, r.c_cnt[2:0], r.eapc, r.e2, r.e2_done, r.c_trace, r.trace_flow, r.mmv, VERSION, 2'd0, r.c_cnt[9:3], r.c_we, r.c_wait, r.c_on};
             6'd15:   frame = pcq;
             6'd16:   frame = bf[39:8];
             6'd17:   frame = {r.mask, r.flow, r.mmr, r.bfw, r.c_rq};
@@ -1223,6 +1636,8 @@ module m680x0
             W_AGU:   bdata = agu;
             W_SR:    bdata = {16'd0, srv};
             W_FR:    bdata = frame;
+            W_AC:    bdata = mmu_q;
+            W_IPC:   bdata = ipc;
             W_BF:    bdata = r.st == S_BF6 ? {24'd0, bf[7:0]} : bf[39:8] >> bf_pad;
             W_RQ:    bdata = rqd;
             default: bdata = res;
@@ -1273,6 +1688,8 @@ module m680x0
                 M_BF:   m <= bf_new;
                 M_FD:   m <= fd;
                 M_RQ:   m <= rqa;
+                M_LAST: m <= mmu_last;
+                M_IPC:  m <= ipc;
                 default: ;
             endcase
             case (m2s)
@@ -1295,8 +1712,8 @@ module m680x0
                 default: ;
             endcase
             if (go) begin rqa <= baddr; if (bwe) rqd <= bdata; end
-            if (vbr_we) vbr <= db;
-            if (caar_we) caar <= db;
+            if (vbr_we) vbr <= is_cp ? m : db;
+            if (caar_we) caar <= is_cp ? m : db;
             if (bf0) bfo <= bfo_in;
             else if (bfo_m) bfo <= m;
             else if (bfo_rq) bfo <= rqd;
@@ -1334,6 +1751,42 @@ module m680x0
             r.e2_done <= '0; r.lock <= '0; r.t1 <= '0; r.t0 <= '0; r.ms <= '0; r.mmv <= '0; r.pw <= '0;
             r.intr <= '0; r.trace <= '0; r.trace_flow <= '0; r.flow <= '0; r.rqn <= '0; r.rqfc <= '0;
         end else if (ce) r <= n;
+
+    // The registers of the MMU, or the access control registers. The bits without a function read as zero.
+    logic [15:0] mmusr;
+    logic [31:0] mmu_q;
+    always_comb
+        if (!ext[14]) mmu_q = ac[ext[10]];
+        else if (ext[13] || !MMU) mmu_q = {16'd0, mmusr};
+        else if (!ext[11]) mmu_q = tc;
+        else mmu_q = r.st == S_MMW ? (ext[10] ? crp[31:0] : srp[31:0]) : ext[10] ? crp[63:32] : srp[63:32];
+    assign mmu_flush = MMU && ac_we && !ext[8] && ext[14:13] != 2'b11;
+    generate if (MMU) begin : g_mmu
+        always_ff @(posedge clk)
+            if (cpu_rst) begin tc <= '0; crp <= '0; srp <= '0; mmusr <= '0; end
+            else if (ce) begin
+                if (ac_we && ext[14:13] == 2'b11) mmusr <= m[15:0] & 16'hEE47;
+                if (r.st == S_MMU && probe_op && ext[15]) mmusr <= mmu_status;
+                if (ac_we && ext[14:13] == 2'b10)
+                    case (ext[11:10])
+                        2'b10:   srp <= {m2 & 32'hFFFF0003, m};
+                        2'b11:   crp <= {m2 & 32'hFFFF0003, m};
+                        default: tc <= {m[31] && !mmu_bad, 5'd0, m[25:0]};
+                    endcase
+            end
+    end else begin : g_no_mmu
+        assign {tc, crp, srp} = '0;
+        assign mmusr = {9'd0, ac_hit, 6'd0};
+    end endgenerate
+
+    assign ptest_fc = ext[4] ? ext[2:0] : ext[3] ? db[2:0] : ext[0] ? r.dfc : r.sfc;
+    always_ff @(posedge clk)
+        if (cpu_rst || !M68030) begin ac[0] <= '0; ac[1] <= '0; ac_hit <= 1'b0; end
+        else if (ce) begin
+            if (ac_we && ext[14]) ac_hit <= m[6];
+            if (ac_we && !ext[14]) ac[ext[10]] <= m & 32'hFFFF8777;
+            if (ptest) ac_hit <= ac_match(ac[0], ea[31:24], ptest_fc, ext[9], 1'b0) || ac_match(ac[1], ea[31:24], ptest_fc, ext[9], 1'b0);
+        end
 
     assign reset_out = r.st == S_RSTI;
     assign halt_out  = r.st == S_HALT;

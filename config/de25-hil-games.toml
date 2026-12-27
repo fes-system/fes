@@ -12,7 +12,7 @@ bios = "/mnt/emuhd/BIOS"
 # files     from (under games), to (in the library); a zip with unzip = true
 #           holds exactly one file, which is copied as "to"
 # mra       an arcade game's description, from the port's own fork at one commit
-# firmware  FogCast [firmware] entries, each a file or folder under bios
+# firmware  FogCast [firmware] entries under bios. A zip holds one image of the specified byte size.
 # mister    FogCast [firmware.mister] entries, likewise
 # needs     BIOS files that must be there when a folder is named above
 
@@ -29,6 +29,15 @@ system = "neogeo"
 files = [{ from = "Neo Geo/neo-geo-mvs-romset/mslug.zip", to = "mslug.zip" }]
 firmware = { neogeo_bios = "Neo Geo" }
 needs = ["Neo Geo/sp-s2.sp1", "Neo Geo/000-lo.lo", "Neo Geo/sfix.sfix"]
+
+# Only the CUE and its one BIN belong in the library. Leave the user's save alone.
+[cores."mister.megacd"]
+system = "segacd"
+files = [
+  { from = "Sega CD/megacd/Lunar - The Silver Star (Sega CD) (U).cue", to = "Lunar - The Silver Star (Sega CD) (U).cue" },
+  { from = "Sega CD/megacd/Lunar - The Silver Star (Sega CD) (U).bin", to = "Lunar - The Silver Star (Sega CD) (U).bin" },
+]
+firmware = { mega_cd_bios = { zip = "Genesis/[BIOS] Sega CD 2 (USA) (v2.00).zip", bytes = 131072 } }
 
 [cores."mister.psx"]
 system = "psx"

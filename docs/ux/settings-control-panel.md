@@ -49,7 +49,7 @@ three-tier **All Systems → System → Game** override cascade.
 │ HARDWARE & PICTURE                 Supports per-system & game overrides │
 │ [Display]    [Screen FX]  [Controllers] [Bluetooth]                     │ Row 1 (icon tiles)
 │                                                                         │
-│ LIBRARY & SYSTEM                                  Shared across kit     │
+│ LIBRARY & SYSTEM                                  Shared by all systems │
 │ [Folders]    [Firmware]   [Storage]     [Network]   [Updates]  [About]  │ Row 2 (icon tiles)
 │                                                                         │
 │ ┌─────────────────────────────────────────────────────────────────────┐ │ Recessed #080810
@@ -57,7 +57,7 @@ three-tier **All Systems → System → Game** override cascade.
 │ │ <plain one-line description of what this section controls>          │ │
 │ └─────────────────────────────────────────────────────────────────────┘ │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ Arrows move · A open · LB/RB scope · B close                  Kit name  │ Footer (#96DCFF + #080810)
+│ Arrows move · A open · LB/RB scope · B close                  FES name  │ Footer (#96DCFF + #080810)
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 

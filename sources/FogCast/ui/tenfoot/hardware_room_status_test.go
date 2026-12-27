@@ -10,7 +10,7 @@ func activeHardwareStatusSnapshot() Snapshot {
 	return Snapshot{
 		Room:     RoomSnapshot{DuringPlay: true},
 		Session:  SessionSnapshot{State: "active"},
-		Health:   HealthSnapshot{Ready: true, TargetReachable: true, TargetReady: false, Line: "kit not ready"},
+		Health:   HealthSnapshot{Ready: true, TargetReachable: true, TargetReady: false, Line: "FES not ready"},
 		KitLease: KitLeaseSnapshot{State: "held", Owner: "fogcast@host", Line: "lease held · fogcast@host"},
 		Status:   "Tape armed.",
 	}
@@ -40,7 +40,7 @@ func TestHardwareRoomStatusKeepsPrelaunchReadiness(t *testing.T) {
 			snap := activeHardwareStatusSnapshot()
 			snap.Session.State = state
 			snap.Room.DuringPlay = state != "active"
-			if got := hardwareRoomStatus(snap); got != "kit not ready" {
+			if got := hardwareRoomStatus(snap); got != "FES not ready" {
 				t.Fatalf("prelaunch readiness hidden: %q", got)
 			}
 		})
@@ -56,7 +56,7 @@ func TestHardwareRoomStatusKeepsTransportLeaseAndNoticePriority(t *testing.T) {
 	cases := []statusCase{
 		{"host unreachable", func(s *Snapshot) { s.Health.HostUnreachable = true; s.Health.Line = "host unreachable" }, "host unreachable"},
 		{"host not ready", func(s *Snapshot) { s.Health.Ready = false; s.Health.Line = "host not ready" }, "host not ready"},
-		{"target unreachable", func(s *Snapshot) { s.Health.TargetReachable = false; s.Health.Line = "kit unreachable" }, "kit unreachable"},
+		{"target unreachable", func(s *Snapshot) { s.Health.TargetReachable = false; s.Health.Line = "FES unreachable" }, "FES unreachable"},
 		{"lease unreachable", func(s *Snapshot) { s.KitLease.Unreachable = true; s.KitLease.Line = machineStatusUnknown }, machineStatusUnknown},
 		{"foreign held lease", func(s *Snapshot) {
 			s.KitLease.Owner = "hardware-operator"

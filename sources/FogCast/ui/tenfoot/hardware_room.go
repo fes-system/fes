@@ -100,7 +100,7 @@ func (a *App) playingHardwareRoomAvailableLocked() bool {
 	if !a.liveControlsOfferedLocked() || a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock {
 		return false
 	}
-	if a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked() {
+	if a.needsSessionDisplayLocked() && (a.sessionLiveMediaOfferedLocked() || (a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != "")) {
 		return true
 	}
 	if a.colecoSessionLocked() {
@@ -226,7 +226,8 @@ func (a *App) openPlayingHardwareRoomLocked() {
 	}
 	a.nativePadFenceMappingLocked()
 	directMedia := a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()
-	if !a.colecoSessionLocked() && !directMedia && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
+	directKeys := !directMedia && a.guestKeyboardMachineLocked() != "" && a.guestKeyTap != nil
+	if !a.colecoSessionLocked() && !directMedia && !directKeys && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
 		if coreID := strings.TrimSpace(a.session.CorePackage.CoreID); coreID != "" {
 			a.rememberPlayingSetupLocked(coreID)
 			a.playingSetupRoom = nil
@@ -239,13 +240,21 @@ func (a *App) openPlayingHardwareRoomLocked() {
 		a.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)
 		return
 	}
-	if a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked() {
+	if directMedia || directKeys {
 		a.roomDuringPlay = true
 		a.mediaControlsDirect = true
 		a.syncGPUParkLocked()
-		a.openTapePickerLocked()
+		if directMedia {
+			a.openTapePickerLocked()
+		} else {
+			a.openGuestKeyboardLocked()
+		}
 		return
 	}
+	a.openPlayingSetupLocked()
+}
+
+func (a *App) openPlayingSetupLocked() bool {
 	a.releasePlayHIDLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.repeat.Clear()
@@ -271,7 +280,7 @@ func (a *App) openPlayingHardwareRoomLocked() {
 		a.dropRoomNavActionsLocked()
 	}
 	if a.room == nil || a.room.ID() != roomID {
-		return
+		return false
 	}
 	a.playingSetupRoom = a.room
 	a.roomDuringPlay = true
@@ -281,6 +290,7 @@ func (a *App) openPlayingHardwareRoomLocked() {
 	if roomID == colecoArcadeRoomID {
 		a.status = playingColecoSelectorStatus
 	}
+	return true
 }
 
 // beginColecoCartridgeControlsLocked opens the kit display plane as a direct
@@ -308,6 +318,7 @@ func (a *App) resumeRoomSessionLocked() {
 }
 
 func (a *App) finishRoomSessionResumeLocked() {
+	a.closeGuestKeyboardLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()

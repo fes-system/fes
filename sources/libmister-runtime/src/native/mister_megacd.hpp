@@ -9,6 +9,7 @@
 namespace mister {
 namespace native {
 
+constexpr const char* kMisterMegaCdCoreId = "mister.megacd";
 constexpr std::size_t kMegaCdBiosBytes = 128u << 10;
 constexpr std::size_t kMegaCdBackupBytes = 8u << 10;
 
@@ -16,6 +17,9 @@ class MisterMegaCd {
 public:
 	MisterMegaCd(Spi& spi, std::unique_ptr<RawCdFile> media)
 		: spi_(spi), media_(std::move(media)) {}
+	// The caller holds reset through Mount and releases it before polling.
+	Error Mount(const std::vector<std::uint8_t>& bios, std::vector<std::uint8_t>& backup,
+		std::uint64_t deadline);
 	Error Poll(std::uint64_t now, std::uint64_t deadline);
 
 private:

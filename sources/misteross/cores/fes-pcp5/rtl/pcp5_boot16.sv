@@ -879,6 +879,9 @@ module pcp5_boot16 (
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     logic [4:0] length;
     logic rf_expires;
+    // Where a relative branch goes, and whether it goes there.
+    logic [31:0] branch_target;
+    logic relative_taken, relative_sized;
     logic valid, supported, range_error, stack_limit_fault, reg_we, flag_we,
           load_segment, write_cr0, write_debug, far_jump;
     logic stack_pop, memory_fault, complete, pop_segment;
@@ -1421,7 +1424,7 @@ module pcp5_boot16 (
         stack_bus_offset=0;
         wanted_selector=0; wanted_segment=0; wanted_target=0;
         load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
-        n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
+        n_ip=ip; branch_target=ip; relative_taken=0; relative_sized=1; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
         pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; alu_sum=0; write_result=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
         mul_left=0; mul_right=0; run_alu=0; run_shift=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
@@ -1450,6 +1453,7 @@ module pcp5_boot16 (
         RUN: begin
             logic short_cc_taken, short_relative, direct_near;
             logic [31:0] relative_delta;
+            logic [4:0] relative_size;
             if (cpuid) length=length+1;
             else if (sequencer_x87) begin
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
@@ -1866,8 +1870,15 @@ module pcp5_boot16 (
             relative_delta=(short_relative ? {{24{mr[7]}},mr} : 32'd0) |
                            (direct_near ? (wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]}) : 32'd0) |
                            (near_cc_taken ? bytes[47:16] : 32'd0);
-            if (short_relative || direct_near || near_cc_taken)
-                n_ip=advance(n_ip,relative_delta,short_cc_taken ? code32 : wide);
+            // A relative branch has no ModR/M byte, so its own size, not the
+            // general length, starts the target and the limit check on it.
+            relative_size=5'(prefix_count)+(near_cc_taken ? (wide ? 5'd6 : 5'd4) :
+                                            direct_near ? (wide ? 5'd5 : 5'd3) : 5'd2);
+            branch_target=advance(advance(ip,{27'd0,relative_size},code32 || (loop_branch && wide)),
+                                  relative_delta,short_cc_taken ? code32 : wide);
+            relative_taken=short_relative || direct_near || near_cc_taken;
+            relative_sized=relative_size==length;
+            if (relative_taken) n_ip=branch_target;
         end
         PUSH_ALL,POP_ALL_READ: begin
             mem_valid=1; mem_write=phase==PUSH_ALL;
@@ -2366,8 +2377,8 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
         // their target checks off bus admission while still blocking retirement.
-        if (phase==RUN && ((loop_taken && (code32 ? n_ip>cs_limit : wide && loop_target_out16(ip,mr,prefix_count))) ||
-            (pm && near_cc_taken && n_ip>cs_limit)))
+        if (phase==RUN && ((loop_taken && (code32 ? branch_target>cs_limit : wide && loop_target_out16(ip,mr,prefix_count))) ||
+            (pm && near_cc_taken && branch_target>cs_limit)))
             range_error=1;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
@@ -2541,6 +2552,10 @@ module pcp5_boot16 (
         io_granted<=0;
         go(PM_EVENT);
     endtask
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (!reset && valid && phase==RUN && supported && relative_taken) assert (relative_sized);
+`endif
     // A fault the instruction's own operands raise, at the instruction.
     task automatic instruction_fault(input logic [7:0] vector);
         if (cr0[0]) begin

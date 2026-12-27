@@ -1491,6 +1491,7 @@ Capabilities NativeHardware::capabilities() const
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({kGamepadAnalogInterfaceID,1,0});
    shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
@@ -1616,12 +1617,12 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
+     // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
      // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
-     result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
+     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
       generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
@@ -1919,6 +1920,17 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 		port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
 }
 
+// A snapshot with sticks reaches only a MiSTer port that declares
+// fes.gamepad.analog: its driver refuses it for any other core.
+Error NativeHardware::SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes)
+{
+	if (session_display_focused_ && (buttons != 0 || axes != ControllerAxes{}))
+		return {}; // UI focus never sends the pad to the running machine.
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetAnalogController(port, buttons, axes, Deadline(clock_, timeouts_.core_io_ms));
+	return {ErrorCode::unsupported_interface, "analog controller ports are inactive", "input"};
+}
+
 // ReleaseControllers lets go of every controller port. A core without
 // controller ports has nothing to release.
 Error NativeHardware::ReleaseControllers()
@@ -2004,6 +2016,8 @@ Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId)
+		return LoadMegaCd(path, size, cartridge);
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
 	// Put the running game's save away first: this may be the same game again.
@@ -2324,8 +2338,13 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 		};
 		std::copy(std::begin(footer), std::end(footer), record.bytes.end() - sizeof(footer));
 	}
-	auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
-	error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	if (ActiveMisterShell()) {
+		auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	} else {
+		auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
+		error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	}
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
 		cartridge_record_ = std::move(record);

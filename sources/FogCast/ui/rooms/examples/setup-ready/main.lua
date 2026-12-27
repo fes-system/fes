@@ -95,7 +95,7 @@ local function detail(f)
   local state = F.state(f)
   if state == "checking" then return "Checking…" end
   if state == "firmware" then return (F.games(f) or "No games yet") .. "  ·  needs your firmware files" end
-  if state == "missing" then return "Not on this kit" end
+  if state == "missing" then return "Not on this FES" end
   if state == "blocked" then
     local _, line = F.tile(f)
     return line
@@ -160,7 +160,7 @@ function draw()
     games_sub = "Add folders later"
   end
   stat_box(g, x, y, bw, bh, games, sum.games == 1 and "GAME FOUND" or "GAMES FOUND", games_sub)
-  stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this kit")
+  stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this FES")
   stat_box(g, x + (bw + 8) * 2, y, w - (bw + 8) * 2, bh, sum.checking and "…" or tostring(#sum.firmware), "NEED FIRMWARE", #sum.firmware > 0 and "see below" or "none")
   y = y + bh + 10
 
