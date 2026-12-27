@@ -711,9 +711,6 @@ def fpga_cores(path):
             owner = DE25_BOARD_OWNERS.get(parts[2])
             return ((owner,) if owner else ()) + ('zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'atari-st':
-            # The PC/XT takes the ST's SDRAM clock and transport derivations.
-            if parts[3:] == ('derive.py',):
-                return ('atari-st', 'pcxt'), 'DE25 Atari ST derivations, shared with the PC/XT'
             return ('atari-st',), 'DE25 Atari ST integration and its derivations'
         if parts[2] == 'c64':
             return ('c64',), 'DE25 C64 integration and its derivations'
@@ -731,8 +728,10 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2:] == ('machine', 'transport.py'):
-            # pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
-            return ('pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
+            # The PC/XT, pc386 (so pcp5), the CD-i, the managed RAM test and the clock test slice the computer transport.
+            return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
+        if parts[2:] == ('machine', 'sdram.py'):
+            return ('pcxt',), 'DE25 board SDRAM controller derivation'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
