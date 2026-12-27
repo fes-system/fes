@@ -124,7 +124,10 @@ func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool
 		delete(commands, CmdQuit)
 	}
 	if !paired || a.sessionMenuOwnsPadInputLocked() || a.console.open || a.textEntryOpenLocked() {
-		if !s.consuming {
+		// From DS confirmation until the launch reply, Start belongs to
+		// the incoming play. The ordinary launcher maps it to Quit.
+		loading := a.launch.Phase == "launching" && a.launch.ndsRetry != nil
+		if !s.consuming && !loading {
 			return false
 		}
 		s.resetLocked(a)

@@ -100,8 +100,29 @@ func TestSDLNDSGamepad(t *testing.T) {
 	up := func(c remoteinput.Code) remoteinput.Event {
 		return remoteinput.EventForCode(c, remoteinput.ActionRelease)
 	}
-	poll()
+	// A pending DS POST has no active session yet. Neither a Start tap
+	// deferred by the Settings chord nor a direct press may quit. Also
+	// cover the deferred release after a failed launch.
+	active := a.session
+	a.session = hostclient.SessionResult{}
+	a.launch = LaunchSnapshot{Phase: "launching", ndsRetry: &hostclient.Game{ID: "beacon"}}
+	for _, combo := range []bool{false, true} {
+		sdlPadForTest(pads, first).settingsCombo = combo
+		button(first, remoteinput.ButtonStart, true)
+		poll()
+		button(first, remoteinput.ButtonStart, false)
+		poll()
+	}
 	button(first, remoteinput.ButtonStart, true)
+	poll()
+	a.launch.Phase = "error"
+	button(first, remoteinput.ButtonStart, false)
+	poll()
+	a.launch.Phase = "launching"
+	button(first, remoteinput.ButtonStart, true)
+	poll()
+	a.launch = LaunchSnapshot{Phase: "ok"}
+	a.session = active
 	poll()
 	dispatchSyntheticSDL(a, int(evFocusGained), 0)
 	poll() // Ignore Start until it has come up.
