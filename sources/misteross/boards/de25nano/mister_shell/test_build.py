@@ -2024,8 +2024,9 @@ foreach c $::CALLS {puts $c}
         self.assertIn("fes_audio_capture_fifo.v", (HERE / "fes_de25_mister_shell_hw.tcl").read_text())
 
 
-    def test_window_storage_review_binds_the_compiled_sources(self):
+    def test_shell_storage_review_binds_the_compiled_sources(self):
         for path in ("boards/de25nano/mister_shell/fes_mister_window.v",
+                     "boards/de25nano/mister_shell/fes_mister_ddram.v",
                      "cores/fes-common/rtl/fes_hps_ddr_guard.v"):
             source = "sources/misteross/" + path
             self.assertIn(source, build.SOURCES)
@@ -2086,6 +2087,41 @@ foreach c $::CALLS {puts $c}
                         shell[:15] + [row(15, "vid_htime", shell_clk, sink="other")]):
             with self.assertRaises(mf.BuildError):
                 review(refused)
+
+    def test_video_calc_inside_jtframe_keeps_the_same_crossings(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc = (HERE / "mister-shell-clocks.sdc").read_text()
+        bases = [b for b in signoff_bases.BASES if b["name"].startswith("video-calc-")]
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core = prefix + "emu|pll|fes_mister_core_pll_outclk0"
+        sys_clk = "pll_inst|iopll_0_outclk0"
+        pixel = "fes_video_inst|video_clock|iopll_0_outclk0"
+        calc = prefix + "emu|u_frame|u_hps_io|video_calc|"
+        rows = [f"; {prefix}emu|u_frame|{sig} ; {calc}{sig}_sync ; {core} ; {sys_clk} ; 1 ; ;\n"
+                for sig in ("vs", "hs", "de")]
+        rows.append(f"; {prefix}display|memory|video_vs ; {calc}vs_hdmi_sync ; {pixel} ; {sys_clk} ; 1 ; ;\n")
+        rows.extend(f"; {calc}vid_pix[{i}] ; {calc}dout[{i}] ; {sys_clk} ; {core} ; 1 ; ;\n" for i in range(16))
+
+        def review(data, constraints=sdc):
+            report = (
+                "Status: Failed\n"
+                f"; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; {len(data)} ; 0 ; synchronizer ;\n"
+                "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n" + "".join(data)
+            )
+            (entry,) = mf.review(report, constraints, bases, mf.PORT_POLICY)
+            return {group["name"]: group["rows"] for group in entry["groups"]}
+
+        self.assertEqual(review(rows), {"video-calc-core-raster": 3, "video-calc-output-vsync": 1,
+                                        "video-calc-words": 16})
+        for path in ("u_other|u_hps_io", "u_frame|hps_io", "wrapper|u_frame|u_hps_io"):
+            with self.subTest(path=path), self.assertRaises(mf.BuildError):
+                review([line.replace("u_frame|u_hps_io", path) for line in rows])
+        for invalid in (rows[1:], rows + [rows[3]], rows[:-1], [rows[0].replace(core, pixel)] + rows[1:]):
+            with self.assertRaises(mf.BuildError):
+                review(invalid)
+        with self.assertRaises(mf.BuildError):
+            review(rows, sdc.replace("set_false_path -to $calc_head", ""))
 
     def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
         from boards.de25nano.scanout import machine_findings as mf

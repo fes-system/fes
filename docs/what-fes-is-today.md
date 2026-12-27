@@ -30,8 +30,8 @@ First-party source is GPL-3.0-or-later ([LICENSE](../LICENSE)). Cores come
 from two places:
 
 - **Native cores** (`fes.*`) are written for FES.
-- **MiSTer ports** (`mister.*`) are MiSTer cores rebuilt from source for the
-  DE25-Nano. Each keeps its own licence in its own fork.
+- **MiSTer ports** (`mister.*`) use the DE25-Nano MiSTer shell. Most are rebuilt
+  from upstream sources. Each port keeps a licence record in its own repository.
 
 ## Repositories
 
@@ -41,6 +41,8 @@ from two places:
 | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the pinned fes commit, the core pins and the catalog spec |
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
+| [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1 and CPS-2 ports |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -141,7 +143,10 @@ In development, with no registered recipe and in no published catalog:
   one ARM program reads the buttons and pen state. The other receives the
   sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
   [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. There is no DS board build yet.
+  with both instruction profiles under simulation. The family runs original
+  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
+  tests upload and readback with execution held. DE25 board builds are
+  diagnostic. There is no qualified DS package yet.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -152,6 +157,14 @@ three family cores, starts again there.
 
 All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
+
+The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
+HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
+cartridges only. CD media and save export are outside that package.
+
+The JTFRAME projects `mister.jtcps1` and `mister.jtcps2` are in development
+for DE25 Linux. They have no release pins yet. They use matching JTCPS1
+or JTCPS2 MRA metadata and the user's own ROM sets.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -171,6 +184,7 @@ says how one is made.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of

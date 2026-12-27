@@ -56,16 +56,13 @@ func drawSurround(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture) {
 	dev.SetBlend(gfx.BlendNone)
 	// Every frame starts with a clear so FrameCache can reuse an unchanged one.
 	dev.Clear(gfx.RGBA(0, 0, 0, 0))
-	if !picture.Empty() && picture.In(frame) && picture != frame && !drawMachineSurround(dev, snap) {
+	if snap.Programming.Machine != "" {
+		drawProgrammingKeyboard(dev, snap, labels, used)
+	} else if !picture.Empty() && picture.In(frame) && picture != frame && !drawMachineSurround(dev, snap) {
 		drawSurroundCabinet(dev, frame, picture, drawTheme(snap).SofaBackground)
 		drawSurroundLabels(dev, snap, labels, used, frame, picture)
 	}
-	for key, item := range labels {
-		if _, ok := used[key]; !ok {
-			dev.Destroy(item.tex)
-			delete(labels, key)
-		}
-	}
+	dropUnusedLabels(labels, used)
 	dev.Present()
 }
 

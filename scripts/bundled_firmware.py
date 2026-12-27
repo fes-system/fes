@@ -167,7 +167,7 @@ C64_ROOT = 'sources/misteross/firmware/c64'
 C64_LICENCES = ('LICENSE', f'{C64_ROOT}/LICENSE.microsoft', f'{C64_ROOT}/LICENSE.fes')
 C64_FIRMWARE = dict(
     kind='firmware', id='fes-open-c64', name='FES Open C64',
-    version='1.1', core_id='fes.c64', rom_id='c64-firmware',
+    version='1.2', core_id='fes.c64', rom_id='c64-firmware',
     file='c64-firmware.bin', size=36864, open_rom='c64',
     source_dirs=(C64_ROOT,),
     dependencies=(f'{C64_ROOT}/characters.py', f'{C64_ROOT}/README.md',
@@ -176,7 +176,8 @@ C64_FIRMWARE = dict(
                   'sources/misteross/cores/fes-c64/diagnostic/font.py') + C64_LICENCES,
     licence_paths=C64_LICENCES, licence='GPL-3.0-or-later AND MIT',
     licence_name='GNU GPL v3 or later and MIT',
-    notice='FES system ROM, character set and read-only 1541 DOS with a port of Microsoft 6502 BASIC. '
+    notice='FES system ROM, character set and 1541 DOS with a port of Microsoft 6502 BASIC. '
+           'Disk saves and program tapes need a compatible drive or cassette transport. '
            'BASIC copyright (c) Microsoft Corporation. FES font and assembler copyright (c) 2026 FES contributors. '
            'Programs that rely on private ROM routines or custom disk loaders may need original firmware.')
 CATALOG_FIRMWARE = (

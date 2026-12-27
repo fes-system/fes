@@ -36,9 +36,17 @@ jobs:
             sources/misteross/boards/de25nano
             sources/misteross/cores/fes-common/rtl/clock
           persist-credentials: false
-      - name: Port metadata
-        run: python3 .fes-tools/sources/misteross/scripts/mister_port.py validate --tree .
-      - name: Licence gate
-        run: python3 .fes-tools/sources/misteross/scripts/port_licenses.py check --tree .
-      - name: DE25 MiSTer shell
-        run: python3 .fes-tools/sources/misteross/boards/de25nano/mister_shell/build.py check --port .
+      - name: Check port metadata, licences and DE25 MiSTer shell for every project
+        run: |
+          set -euo pipefail
+          if [[ -e fes/ports || -L fes/ports ]]; then
+            projects=$(python3 .fes-tools/sources/misteross/scripts/mister_port.py validate-shared --tree .)
+          else
+            python3 .fes-tools/sources/misteross/scripts/mister_port.py validate --tree .
+            projects=.
+          fi
+          while IFS= read -r project; do
+            echo "Checking $project"
+            python3 .fes-tools/sources/misteross/scripts/port_licenses.py check --tree "$project"
+            python3 .fes-tools/sources/misteross/boards/de25nano/mister_shell/build.py check --port "$project"
+          done <<< "$projects"

@@ -16,6 +16,7 @@ import threading
 import unittest
 from unittest import mock
 import urllib.error
+import urllib.request
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -219,6 +220,7 @@ def _mock_fesos_server(
                 self._json(200, payload)
                 return
             if self.path == "/v1/development/core":
+                state["upload"] = (body, self.headers.get("Transfer-Encoding"))
                 state["status"] = "active"
                 state["dev"] = True
                 state["gen"] += 1
@@ -482,6 +484,47 @@ class VerifyFesOS2BTests(unittest.TestCase):
             srv2.shutdown()
             srv2.server_close()
             thread2.join(timeout=2)
+
+    def test_core_upload_paces_one_fixed_length_post_without_pacing_disk_swap(self) -> None:
+        srv, thread, token, state = _mock_fesos_server()
+        try:
+            runner = v2b.Runner.__new__(v2b.Runner)
+            runner.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            state["lease_token"] = "lease"
+            url = f"http://127.0.0.1:{srv.server_port}"
+            data = bytes(range(256)) * 16 + b"tail"
+            headers = {"Content-Type": "application/octet-stream", "X-FogCast-Kit-Lease": "lease"}
+            with mock.patch.object(v2b.time, "sleep") as pause:
+                status, _, _ = runner.http_req(url, token, "POST", "/v1/development/core", data, headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(state["upload"], (data, None))
+                self.assertEqual(pause.call_args_list, [mock.call(0.002)] * 2)
+                pause.reset_mock()
+                runner.http_req(url, token, "POST", "/v1/development/insert-media", data, headers)
+                pause.assert_not_called()
+            self.assertEqual(state["post_calls"], [
+                ("/v1/development/core", "lease"), ("/v1/development/insert-media", "lease"),
+            ])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+    def test_partial_core_upload_deadline_does_not_restart_the_post(self) -> None:
+        runner = v2b.Runner.__new__(v2b.Runner)
+        runner.opener = mock.Mock()
+        sent = []
+
+        def send(req, timeout):
+            sent.extend(req.data)
+
+        runner.opener.open.side_effect = send
+        with mock.patch.object(v2b.time, "monotonic", side_effect=[0, 0, 5]):
+            with self.assertRaises(TimeoutError):
+                runner.http_req("http://localhost", "tok", "POST", "/v1/development/core",
+                                body=b"x" * 4096, timeout=5)
+        runner.opener.open.assert_called_once()
+        self.assertEqual(sent, [b"x" * 2048])
 
     def test_http_req_retries_transient_connection_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

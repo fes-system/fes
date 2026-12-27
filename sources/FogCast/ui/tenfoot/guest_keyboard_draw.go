@@ -85,10 +85,16 @@ func (k GuestKeyboard) message(snap Snapshot) string {
 		if k.Machine == "spectrum" {
 			return "[ Caps  ] Symbol"
 		}
+		if k.Machine == "zx81" {
+			return "[ Shift"
+		}
 		return "[ Shift  ] C="
 	}
 	if k.Machine == "spectrum" {
 		return snap.padHint("LB Caps  RB Symbol")
+	}
+	if k.Machine == "zx81" {
+		return snap.padHint("LB Shift")
 	}
 	return snap.padHint("LB Shift  RB C=")
 }
@@ -107,12 +113,48 @@ func (k GuestKeyboard) hints(snap Snapshot) string {
 			hints = "Arrows Move  Esc Play"
 		}
 	}
+	if k.ProgrammingAvailable {
+		hints = "A Press  B Play  Y "
+		if snap.Affinity == InputKeyboard {
+			hints = "Enter Press  Esc Play  F "
+		}
+		if k.ProgrammingEnabled {
+			hints += "Full screen"
+		} else {
+			hints += "Programming"
+		}
+	}
 	if snap.Session.LoadTape {
 		hints += "  X Media"
 	} else if k.Setup {
 		hints += "  X Controls"
 	}
 	return snap.padHint(hints)
+}
+
+func (k GuestKeyboard) title() string {
+	if k.Machine != "spectrum" {
+		if k.Model != "" {
+			return k.Model
+		}
+		if k.Machine == "zx81" {
+			return "ZX81"
+		}
+		return "COMMODORE  64"
+	}
+	if model := spectrumModelSuffix(k.Model); model != "" {
+		return "ZX SPECTRUM " + model
+	}
+	return "ZX SPECTRUM"
+}
+
+// The catalog can supply either a suffix (48K) or a full model name.
+func spectrumModelSuffix(model string) string {
+	const family = "ZX SPECTRUM"
+	if len(model) >= len(family) && strings.EqualFold(model[:len(family)], family) {
+		return strings.TrimSpace(model[len(family):])
+	}
+	return model
 }
 
 func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -129,25 +171,16 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 			drawMask(dev, t, rect.Min.X+(rect.Dx()-t.w)*(align+1)/2, rect.Min.Y+(rect.Dy()-t.h)/2, color)
 		}
 	}
-	zx := k.Machine == "spectrum"
-	title := "COMMODORE  64"
+	zx := k.Machine == "spectrum" || k.Machine == "zx81"
 	shell, edge := gfx.RGB(185, 168, 145), gfx.RGB(34, 31, 33)
 	keytop, letters, accent := gfx.RGB(73, 63, 54), gfx.RGB(255, 241, 210), gfx.RGB(175, 231, 187)
 	radius := px(7)
 	if zx {
-		title = "ZX SPECTRUM"
 		shell, edge = gfx.RGB(32, 33, 39), gfx.RGB(16, 15, 20)
 		keytop, letters, accent = gfx.RGB(56, 56, 61), gfx.RGB(246, 247, 238), gfx.RGB(255, 220, 96)
 		radius = px(12)
 	}
 	navy := gfx.RGB(29, 36, 52)
-	if k.Model != "" {
-		if zx {
-			title += " " + k.Model
-		} else {
-			title = k.Model
-		}
-	}
 	dev.SetBlend(gfx.BlendAlpha)
 	fillRoundRect(dev, panel.Add(image.Pt(px(6), px(8))), px(10), gfx.RGBA(6, 9, 21, 112))
 	dev.SetBlend(gfx.BlendNone)
@@ -160,7 +193,7 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 	name := bar
 	// Reserve the full model width, including "ZX SPECTRUM 128K/+2".
 	name.Max.X = name.Min.X + px(350)
-	text(name, title, 25, letters, -1)
+	text(name, k.title(), 25, letters, -1)
 	message := bar
 	message.Min.X = name.Max.X + px(12)
 	if k.Status == "" {
@@ -178,7 +211,11 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 			label, legend := key.label, key.legend
 			if zx {
 				sub = gfx.RGB(133, 236, 220)
-				legend = k.spectrumLegend(col, key)
+				if k.Machine == "zx81" {
+					legend = zx81Legend(key, k.sticky == guestShiftBit)
+				} else {
+					legend = k.spectrumLegend(col, key)
+				}
 				if key.usage >= guestCtrl {
 					bg = gfx.RGB(165, 41, 49)
 					sub = letters

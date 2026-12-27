@@ -91,6 +91,15 @@ def port_files(**overrides):
     return {k: v for k, v in files.items() if v is not None}
 
 
+def shared_files():
+    files = {"upstream.v": "unrelated upstream project\n"}
+    for core in ("mister.cps1", "mister.cps2"):
+        project = port_files(**{"fes/port.toml": PORT_TOML.replace("mister.nes", core).replace("Nintendo", core),
+                                "rtl/nes.v": f"// {core}\n", "fes/signoff.toml": f"# {core}\n"})
+        files.update({f"fes/ports/{core}/{path}": text for path, text in project.items()})
+    return files
+
+
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -127,10 +136,10 @@ class LocalForks:
         upstream = git(work, "rev-parse", "HEAD")
         git(work, "checkout", "-qb", "fes")
         write_tree(work, {k: v for k, v in files.items() if k.startswith("fes/")})
-        if "fes/licenses.json" not in files and "fes/port.toml" in files:
-            (work / "fes").mkdir(exist_ok=True)
-            record = port_licenses.scan(work, "NES")
-            (work / port_licenses.RECORD).write_text(port_licenses.encode(record))
+        for project in [work, *(work / "fes/ports").glob("*")]:
+            if (project / mister_port.PORT_FILE).is_file() and not (project / port_licenses.RECORD).exists():
+                record = port_licenses.scan(project, "NES")
+                (project / port_licenses.RECORD).write_text(port_licenses.encode(record))
         git(work, "add", "-A")
         git(work, "commit", "-qm", "port")
         commit = git(work, "rev-parse", "HEAD")
@@ -246,6 +255,19 @@ class LicenceScanTest(unittest.TestCase):
 
 
 class PortMetadataTest(unittest.TestCase):
+    def test_shared_ci_validates_all_metadata_and_rejects_mixed_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_tree(root, shared_files())
+            projects = mister_port.shared_projects(root)
+            self.assertEqual([p.name for p in projects], ["mister.cps1", "mister.cps2"])
+            (projects[1] / mister_port.PORT_FILE).write_text(PORT_TOML)
+            with self.assertRaisesRegex(mister_port.PortError, "mister.cps2"):
+                mister_port.shared_projects(root)
+            (root / mister_port.PORT_FILE).write_text(PORT_TOML)
+            with self.assertRaisesRegex(mister_port.PortError, "both"):
+                mister_port.shared_projects(root)
+
     def test_reads_and_checks_port_toml(self):
         data = mister_port.parse_metadata(PORT_TOML, core_id="mister.nes")
         self.assertEqual((data["project"], mister_port.shell_major(data)), ("NES", 1))
@@ -296,6 +318,15 @@ class RegistryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError, "each native row has exactly"):
                 cores.load(self.registry(tmp, native))
+
+    def test_native_and_port_rows_cannot_share_a_fork_in_either_order(self):
+        native = ('[[cores]]\nfamily = "demo"\norigin = "native"\n'
+                  f'repo = "https://github.com/fes-system/fes-demo"\ncommit = "{"a" * 40}"\n')
+        port = self.ROW.replace("NES_MiSTer", "fes-demo")
+        with tempfile.TemporaryDirectory() as tmp:
+            for rows in (native + port, port + native):
+                with self.assertRaisesRegex(ValueError, "repository"):
+                    cores.load(self.registry(tmp, rows))
 
     def test_fes_runs_without_a_pin_list(self):
         # The pins belong to the distribution (ADR 0015): no file, no pinned cores.
@@ -378,6 +409,19 @@ class RegistryTest(unittest.TestCase):
 
 
 class ForkTest(unittest.TestCase):
+    def test_shared_project_must_be_self_contained(self):
+        with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+            commit, _ = forks.make("NES_MiSTer", shared_files())
+            root = Path(tmp) / "work-NES_MiSTer"
+            project = root / "fes/ports/mister.cps1"
+            git(root, "update-index", "--add", "--cacheinfo", "160000", commit, "fes/ports/mister.cps1/submodule")
+            git(root, "commit", "-qm", "gitlink")
+            with self.assertRaisesRegex(mister_port.PortError, "self-contained"):
+                mister_port.project_tree(root, "HEAD", "mister.cps1")
+            (project / "link").symlink_to("../../../upstream.v")
+            with self.assertRaisesRegex(mister_port.PortError, "symlink"):
+                mister_port.shared_projects(root)
+
     def test_fetch_reads_the_pin_and_builds_its_catalog_row(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
             commit, upstream = forks.make("NES_MiSTer", port_files())
@@ -393,6 +437,20 @@ class ForkTest(unittest.TestCase):
             tree = mister_port.export(bare, commit, Path(tmp) / "tree")
             self.assertFalse((tree / "sys").exists())
             self.assertTrue((tree / "rtl/t65/T65.vhd").is_file())
+
+    def test_rewritten_mirror_names_the_real_upstream_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q", "-b", "master")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.invalid")
+            real = "c" * 40
+            for message, expected in ((f"Add a pad\n\nFES-Upstream-Commit: {real}", real),
+                                      (f"FES-Upstream-Commit: {real}\n\nQuoted, not the last line", None)):
+                git(tmp, "commit", "-q", "--allow-empty", "-m", message)
+                base = git(tmp, "rev-parse", "HEAD")
+                git(tmp, "update-ref", "refs/fork/master", base)
+                git(tmp, "commit", "-q", "--allow-empty", "-m", "port work")
+                self.assertEqual(mister_port.upstream_commit(tmp, "HEAD", "master"), expected or base)
 
     def test_pin_must_be_on_the_fes_branch(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
@@ -432,6 +490,41 @@ class ProducerTest(unittest.TestCase):
             self.assertIn("shell (sys/, derived from Template_MiSTer): GPL-3.0-or-later", table["notice"])
             with self.assertRaises(self.producer.BuildError):
                 self.producer.prepare("mister.snes", FORK, commit, Path(tmp) / "work2", cache_root=Path(tmp) / "c")
+
+    def test_shared_fork_selects_one_project_for_catalog_and_build(self):
+        with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+            root = Path(tmp)
+            commit, upstream = forks.make("NES_MiSTer", shared_files())
+            git(root / "NES_MiSTer.git", "config", "uploadpack.allowFilter", "true")
+            rows = "".join(RegistryTest.ROW.replace("mister.nes", name).replace("a" * 40, commit)
+                           for name in ("mister.cps1", "mister.cps2"))
+            cache = root / "cache"
+            ports, _ = cores.check(RegistryTest().registry(tmp, rows), cache_root=cache)
+            for port in ports:
+                row = cores.fetch_catalog_row(port, cache)
+                self.assertTrue(row["label"].startswith(port.core_id))
+                self.assertEqual(row["source"]["upstream_commit"], upstream)
+                source = self.producer.prepare(port.core_id, FORK, commit, root / port.name, cache_root=cache)
+                self.assertEqual((source.core_id, source.commit), (port.core_id, commit))
+                self.assertIn(port.core_id, (source.tree / "rtl/nes.v").read_text())
+                self.assertIn(port.core_id, (source.tree / "fes/signoff.toml").read_text())
+                self.assertFalse((source.tree / "sys").exists())
+                self.assertFalse((source.tree / "upstream.v").exists())
+                self.assertFalse((source.tree / "fes/ports").exists())
+            bare = cache / "mister-ports/NES_MiSTer.git"
+            blob = git(bare, "rev-parse", commit + ":upstream.v")
+            self.assertIn("?" + blob, git(bare, "rev-list", "--objects", "--missing=print", commit))
+            for bad in ("mister.missing", "mister.cps1/.."):
+                with self.assertRaises(self.producer.BuildError):
+                    self.producer.prepare(bad, FORK, commit, root / "bad", cache_root=cache)
+
+    def test_shared_fork_cannot_use_another_projects_licence_record(self):
+        with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+            files = shared_files()
+            files["fes/ports/mister.cps2/fes/licenses.json"] = "{}"
+            commit, _ = forks.make("NES_MiSTer", files)
+            with self.assertRaisesRegex(self.producer.BuildError, "stale"):
+                self.producer.prepare("mister.cps2", FORK, commit, Path(tmp) / "work", cache_root=tmp)
 
     def test_stale_licence_record_stops_the_build(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
@@ -606,6 +699,18 @@ class PortCiSparseTest(unittest.TestCase):
 
 
 class PinTest(unittest.TestCase):
+    def test_shared_fork_has_one_pin_and_moves_every_row_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sibling = RegistryTest.ROW.replace("mister.nes", "mister.snes")
+            path = RegistryTest().registry(tmp, RegistryTest.ROW + "# keep me\n" + sibling)
+            self.assertTrue(cores.move_pin(FORK, "b" * 40, path))
+            self.assertEqual([p.commit for p in cores.load(path)], ["b" * 40] * 2)
+            self.assertIn("# keep me", path.read_text())
+            self.assertFalse(cores.move_pin(FORK, "b" * 40, path))
+            path.write_text(path.read_text().replace("b" * 40, "c" * 40, 1))
+            with self.assertRaisesRegex(ValueError, "same commit"):
+                cores.load(path)
+
     def test_move_pin_edits_one_row_and_keeps_comments(self):
         with tempfile.TemporaryDirectory() as tmp:
             rows = RegistryTest.ROW + "# keep me\n\n" + RegistryTest.ROW.replace("mister.nes", "mister.gb").replace(

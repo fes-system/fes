@@ -158,8 +158,11 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 `--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
-can load programs from read-only 35-track D64 media through the native 1541.
-A user can select original firmware for titles with ROM-specific loaders.
+can load programs from 35-track D64 media through the native 1541.
+Version 1.2 adds disk writes and standard-speed program tapes to the
+firmware. Saving needs a writable drive or a recording transport. The
+existing read-only packages stay write-protected and have no cassette
+input. A user can select original firmware for ROM-specific loaders.
 
 The object includes the GPL v3 and MIT texts and notices for the FES code,
 the FES font and assembler, and the port of
@@ -221,6 +224,13 @@ dir = "staged-firmware/emutos-192us"
 `fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. FesOS has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
+
+For objects built from the pinned FES sources, the distribution can declare
+`dir = "generated-firmware/<id>"`. The [nightly publisher](nightly-qualification.md)
+builds those objects once per feed in private scratch. It ignores any old
+files in that location in the distribution checkout. The build uses the same
+source and licence checks as `--catalog`. A declaration is still required for
+each object and the first listing remains subject to ADR 0014.
 
 ### FES XT BIOS
 

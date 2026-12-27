@@ -16,6 +16,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
@@ -119,6 +120,19 @@ Error WithPhase(Error error, const char* phase)
 {
 	if (!error.ok() && error.phase.empty()) error.phase = phase;
 	return error;
+}
+
+// Both JTFRAME CPS ports need a program download before reset is released.
+// Check the small blob path too, so a mod or DIP file alone never boots.
+Error CheckCpsMedia(const std::string& core, const std::vector<std::uint8_t>& bytes)
+{
+	if (core != kMisterCps1CoreId && core != kMisterCps2CoreId) return {};
+	MisterArcadeLoad load;
+	const Error error = MisterArcadePlan(bytes, &load);
+	if (!error.ok()) return error;
+	for (const auto& download : load.downloads)
+		if (!download.index && download.size) return {};
+	return {ErrorCode::invalid_request, "arcade launch: missing index 0 ROM", "request"};
 }
 
 bool RequiresFesGamepad(const CoreDescriptor& descriptor)
@@ -1633,13 +1647,15 @@ Capabilities NativeHardware::capabilities() const
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
      // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
-     // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
+     // its FESNEO1 container. N64 cartridges and bound CPS-2 FESMRA1
+     // streams reach 64 MiB. Other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
      result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
+      core == kMisterCps2CoreId ? kMisterCps2MaximumBytes :
       generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
@@ -1983,6 +1999,10 @@ Error NativeHardware::LoadComputerMedia(const std::string& path)
 	std::vector<std::uint8_t> bytes;
 	const Error admitted = ReadComputerMedia(path, &bytes);
 	if (!admitted.ok()) return WithPhase(admitted, "request");
+	if (ActiveMisterShell() && active_package_) {
+		const Error checked = CheckCpsMedia(active_package_->info().descriptor.core.id, bytes);
+		if (!checked.ok()) return checked;
+	}
 	return active_driver_->LoadMedia(
 		bytes, Deadline(clock_, timeouts_.core_io_ms));
 }
@@ -2059,6 +2079,8 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	}
 	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
 		active_package_->info().descriptor.core.id == kMisterN64CoreId;
+	const bool cps2 = !cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterCps2CoreId;
 	std::vector<std::uint8_t> bytes;
 	MisterBootLoad boot;
 	Error error;
@@ -2070,11 +2092,12 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
 		return {};
 	};
-	if (n64) {
-		// An N64 cartridge can pass the 32 MiB the stream snapshot holds, so
-		// the staged file is read whole and always checked against its digest.
-		error = MisterN64ReadBound(path, size, clock_, deadline, &bytes);
-		if (error.ok()) error = MisterBootPlan(bytes, &boot);
+	if (n64 || cps2) {
+		// The larger limit is only for a library game. A CPS-2 game's
+		// digest covers the entire FESMRA1 stream, including all downloads.
+		error = ReadBoundMisterMedia(path, size, n64 ? kMisterN64MaximumBytes : kMisterCps2MaximumBytes,
+			clock_, deadline, &bytes);
+		if (error.ok() && n64) error = MisterBootPlan(bytes, &boot);
 		if (error.ok()) error = game_is_the_librarys();
 		if (!error.ok()) return error;
 	} else {
@@ -2097,13 +2120,17 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		if (bytes.size() - boot.file_offset > generated::FesSimpleComputerMediaStreamMaxBytes)
 			return {ErrorCode::invalid_request, "game payload exceeds media stream limit", "request"};
 	}
+	if (active_package_) {
+		error = CheckCpsMedia(active_package_->info().descriptor.core.id, bytes);
+		if (!error.ok()) return error;
+	}
 	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
 		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
 		if (!error.ok()) return error;
 		release_save();
 		return active_driver_->LoadMedia(bytes, deadline);
 	}
-	if (!n64) {
+	if (!n64 && !cps2) {
 		error = game_is_the_librarys();
 		if (!error.ok()) return error;
 	}

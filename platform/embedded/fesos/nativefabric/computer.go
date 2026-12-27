@@ -134,6 +134,10 @@ type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
 }
 
+type mediaInfoBatchPlatform interface {
+	WithMediaInfoBatch(uint64, func(computer.IO) error) error
+}
+
 type coreV2MediaBatchPlatform interface {
 	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 }
@@ -169,6 +173,14 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 		return send(c)
 	}
 	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
+}
+
+func (c *computerIO) WithMediaInfoBatch(send func(computer.IO) error) error {
+	batch, ok := c.liveMediaBatch.(mediaInfoBatchPlatform)
+	if !ok {
+		return send(c)
+	}
+	return c.withDataBatch(send, batch.WithMediaInfoBatch)
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
@@ -516,7 +528,10 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
 	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
 	s.port.misterShellBatch, _ = cpu.(misterShellBatchPlatform)
-	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
+	wantID := computer.Identity{
+		Minor: m.Minor, Capabilities: m.Capabilities,
+		ZX81Scanout: standardScanout && binding.program.identity.CoreID == "fes.zx81",
+	}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {
 		return nil, errors.New("native fabric: computer build encoding invalid")

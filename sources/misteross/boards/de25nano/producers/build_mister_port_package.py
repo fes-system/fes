@@ -7,7 +7,7 @@ so a moved pin is a new recipe and a new build. This module:
 
 1. fetches the fork into the shared cache and checks the pin is on its `fes`
    branch (scripts/mister_port.py);
-2. exports the pinned commit without upstream sys/, reads fes/port.toml and
+2. exports its project at that commit without upstream sys/, reads fes/port.toml and
    refuses a port whose committed fes/licenses.json is stale or fails the
    licence gate (scripts/port_licenses.py);
 3. hands the tree to the DE25 MiSTer shell
@@ -112,10 +112,11 @@ def prepare(port_core_id, port_repo, port_commit, workdir, *, cache_root=None):
     """Fetch, export and check one port at its pin."""
     try:
         bare = mister_port.fetch(port_repo, port_commit, port_cache(cache_root))
-        metadata = mister_port.parse_metadata(mister_port.read_file(bare, port_commit, mister_port.PORT_FILE),
+        project = mister_port.project_tree(bare, port_commit, port_core_id)
+        metadata = mister_port.parse_metadata(mister_port.read_file(bare, project, mister_port.PORT_FILE),
                                               core_id=port_core_id)
         upstream = mister_port.upstream_commit(bare, port_commit, metadata.get('mirror_branch', 'master'))
-        tree = mister_port.export(bare, port_commit, Path(workdir) / 'port')
+        tree = mister_port.export(bare, project, Path(workdir) / 'port')
         record = port_licenses.check(tree, metadata['project'])
     except (mister_port.PortError, port_licenses.LicenceError) as error:
         raise BuildError(f'{port_repo}@{port_commit}: {error}') from error

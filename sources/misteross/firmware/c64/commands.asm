@@ -2,12 +2,21 @@
 ; The command channel accepts text with or without a trailing RETURN.
 ; M-W, M-R and M-E use binary operands, including literal zeroes.
 command:
+        lda writer
+        beq command_idle
+        lda #70
+        sta error
+        rts
+command_idle:
         lda #0
         sta reply_len
         sta error
+        sta write_pending
         lda rx
         cmp #77
-        beq memory
+        bne text_command
+        jmp memory
+text_command:
         cmp #73
         beq initialize
         cmp #85
@@ -17,20 +26,25 @@ command:
         cmp #78
         beq write_error
         cmp #82
-        beq write_error
+        beq modify
         cmp #67
         beq write_error
         cmp #83
-        beq write_error
+        beq modify
         cmp #86
         beq write_error
         cmp #80
         beq write_error
         cmp #13
         beq return
+        bne syntax
+modify: jmp modify_file
 syntax: lda #30
         bne set_error
 write_error:
+        lda disk
+        and #16
+        bne syntax
         lda #26
 set_error:
         sta error
@@ -44,9 +58,9 @@ user_command:
         cmp #65
         beq user_read
         cmp #50
-        beq write_error
+        beq user_write
         cmp #66
-        beq write_error
+        beq user_write
         cmp #73
         beq restart
         cmp #74
@@ -55,6 +69,8 @@ restart:
         lda #73
         sta error
         jmp dos_init
+user_write:
+        inc write_pending
 user_read:
         ldx #2
         jmp parse_read
@@ -68,16 +84,21 @@ block_command:
         bne check_pointer
         jmp parse_read
 check_pointer:
+        cmp #87
+        bne not_write
+        inc write_pending
+        jmp parse_read
+not_write:
         cmp #80
         bne write_error
         jmp buffer_pointer
 
 memory: lda length
         cmp #5
-        bcc syntax
+        bcc memory_syntax
         lda rx+1
         cmp #45
-        bne syntax
+        bne memory_syntax
         lda rx+3
         ldy rx+4
         sta dest
@@ -88,22 +109,26 @@ memory: lda length
         cmp #82
         beq read_memory
         cmp #87
-        bne syntax
+        bne memory_syntax
         lda length
         sec
         sbc #6
-        bcc syntax
+        bcc memory_syntax
         cmp rx+5
-        bcc syntax
+        bcc memory_syntax
         ldy #0
 write_byte:
         cpy rx+5
-        beq return
+        beq write_memory_done
         lda rx+6,y
         sta (dest),y
         iny
         bne write_byte
         rts
+write_memory_done:
+        rts
+memory_syntax:
+        jmp syntax
 execute:
         jmp (dest)
 read_memory:
@@ -302,6 +327,8 @@ pending_block:
 copy_block:
         pla
         tax
+        lda write_pending
+        bne store_block
         lda tracks,x
         sta dest+1
         lda #0
@@ -323,6 +350,27 @@ copy_sector:
         adc block
         sta sectors,x
 block_done:
+        rts
+store_block:
+        lda #0
+        sta write_pending
+        sta dest
+        lda tracks,x
+        sta dest+1
+        lda size
+        cmp #66
+        bne write_buffer
+        ldy #0
+        lda positions,x
+        sec
+        sbc #1
+        sta (dest),y
+write_buffer:
+        jsr remember_id
+        lda dest+1
+        jsr write_sector
+        bcc block_done
+        sta error
         rts
 send_buffer:
         lda error
@@ -459,10 +507,24 @@ save_digit:
         inx
         rts
 
-codes:  .byte 23,26,27,30,32,33,61,62,66,70,73,74,0
+codes:  .byte 1,23,25,26,27,29,30,32,33,61,62,63,64,66,70,71,72,73,74,0
 messages:
-        .word read_error,protected,read_error,unknown,unknown,unknown
-        .word not_open,not_found,bad_address,channels,banner,not_ready,ok
+        .word scratched,read_error,write_error_text,protected,read_error,id_error,unknown,unknown,unknown
+        .word not_open,not_found,exists,wrong_type,bad_address,channels
+        .word dir_error,disk_full,banner,not_ready,ok
+scratched:
+        .byte "FILES SCRATCHED",0
+write_error_text:
+        .byte "WRITE ERROR",0
+id_error:
+        .byte "DISK ID MISMATCH",0
+exists: .byte "FILE EXISTS",0
+wrong_type:
+        .byte "FILE TYPE MISMATCH",0
+dir_error:
+        .byte "DIR ERROR",0
+disk_full:
+        .byte "DISK FULL",0
 read_error:
         .byte "READ ERROR",0
 protected:

@@ -20,7 +20,11 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-import atari_st_disk_diagnostic as disk
+
+if __package__:
+    from . import atari_st_disk_diagnostic as disk
+else:
+    import atari_st_disk_diagnostic as disk
 
 ACIA_STATUS, ACIA_DATA = 0xFFFC00, 0xFFFC02
 YM_ADDRESS, YM_DATA = 0xFF8800, 0xFF8802

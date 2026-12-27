@@ -114,7 +114,24 @@ send:   php
         stx saved_x
         sty saved_y
         sta wire_byte
-        lda #16                 ; a directory search can span 18 sectors
+        ; Only the next ATN after a replace or scratch may have to
+        ; wait for the drive to check a full 664-block chain.
+        lda ports
+        and #8
+        beq normal_timeout
+        lda wire_byte
+        cmp #$28
+        beq drive_timeout
+        cmp #$48
+        beq drive_timeout
+        cmp #$3f
+        bne normal_timeout
+drive_timeout:
+        lda #0
+        beq send_timeout
+normal_timeout:
+        lda #16
+send_timeout:
         sta watchdog
         lda ports
         sta cia2

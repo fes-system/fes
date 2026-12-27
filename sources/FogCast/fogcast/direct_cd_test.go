@@ -231,4 +231,25 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 			t.Fatalf("media %q (%d), turn %d, %v", data, media.size, turn, err)
 		}
 	}
+
+	// The package selected from the MRA must also be the one whose
+	// transfer rules are used when the host reopens it for launch.
+	cps := misterShellPort("cps", "mister.jtcps2", true)
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{cps}}
+	if err := os.WriteFile(filepath.Join(library, "Game.mra"),
+		[]byte(`<x><rbf>jtcps2</rbf><rom index="0" address="0x30000000"><part>01 02</part></rom></x>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry, err = s.directCDEntry(ctx, games[0])
+	if err != nil || entry.PackageID != "cps" {
+		t.Fatalf("entry = %+v, %v", entry, err)
+	}
+	media, _, err := s.readDirectCD(ctx, games[0].ID, cps.Descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media.Close()
+	if _, _, err := s.readDirectCD(ctx, games[0].ID, core); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatalf("arcade staging address on a different board: %v", err)
+	}
 }

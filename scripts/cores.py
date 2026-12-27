@@ -1,6 +1,7 @@
 """The core pin registry, config/cores.toml (ADR 0011 D4, ADR 0013).
 
-Each row pins one core repository at one commit and names its origin.
+Each row pins a core at one commit and names its origin. All ports in a
+shared fork use the same commit, with one self-contained project per core.
 
 A MiSTer port row (origin mister-port) pins a fork: from it this module derives
 the port's DE25 producer recipe (one generic producer for every port), and,
@@ -109,7 +110,7 @@ def _native(row, families, repos):
     if family in families or row["repo"] in repos:
         raise ValueError(f"{family}: duplicate family or repository")
     families.add(family)
-    repos.add(row["repo"])
+    repos[row["repo"]] = None  # native families own their repository exclusively
     return Native(family, row["repo"], row["commit"])
 
 
@@ -134,7 +135,7 @@ def _read(path):
     rows = data.get("cores", [])
     if not isinstance(rows, list):
         raise ValueError("cores must be an array of tables")
-    ports, natives, ids, repos, families = [], [], set(), set(), set()
+    ports, natives, ids, repos, families = [], [], set(), {}, set()
     for row in rows:
         if isinstance(row, dict) and row.get("origin") == NATIVE_ORIGIN:
             natives.append(_native(row, families, repos))
@@ -152,10 +153,11 @@ def _read(path):
             raise ValueError(f"{row['core_id']}: ports build for {BOARD} only")
         if row["release_scope"] not in RELEASE_SCOPES:
             raise ValueError(f"{row['core_id']}: invalid release_scope")
-        if row["core_id"] in ids or row["repo"] in repos:
-            raise ValueError(f"{row['core_id']}: duplicate core id or repository")
+        if row["core_id"] in ids:
+            raise ValueError(f"{row['core_id']}: duplicate core id")
+        if repos.setdefault(row["repo"], row["commit"]) != row["commit"]:
+            raise ValueError(f"{row['repo']}: only ports at the same commit may share a repository")
         ids.add(row["core_id"])
-        repos.add(row["repo"])
         ports.append(Port(row["core_id"], row["repo"], row["commit"], tuple(row["boards"]), row["release_scope"]))
     return ports, natives
 
@@ -248,9 +250,13 @@ def catalog_row(port, metadata, licences, upstream):
 def fetch_catalog_row(port, cache_root):
     """catalog_row for a port, read from its fork at the pinned commit."""
     bare = mister_port.fetch(port.repo, port.commit, cache_root)
-    metadata = mister_port.parse_metadata(mister_port.read_file(bare, port.commit, mister_port.PORT_FILE),
+    return _catalog_row(port, bare, mister_port.project_tree(bare, port.commit, port.core_id))
+
+
+def _catalog_row(port, bare, project):
+    metadata = mister_port.parse_metadata(mister_port.read_file(bare, project, mister_port.PORT_FILE),
                                           core_id=port.core_id)
-    licences = json.loads(mister_port.read_file(bare, port.commit, port_licenses.RECORD))
+    licences = json.loads(mister_port.read_file(bare, project, port_licenses.RECORD))
     upstream = mister_port.upstream_commit(bare, port.commit, metadata.get("mirror_branch", "master"))
     return catalog_row(port, metadata, licences, upstream)
 
@@ -288,10 +294,14 @@ def check(path=REGISTRY, cache_root=None, recipes_path=RECIPES):
             print(f"{native.family}: {native.commit} ok, fes_ref {family['fes_ref']}, "
                   f"{len(family['cores'])} cores")
         cache = Path(cache_root or scratch)
+        forks = {}
         for port in rows:
-            row = fetch_catalog_row(port, cache)
-            tree = mister_port.export(mister_port.fetch(port.repo, port.commit, cache), port.commit,
-                                      Path(scratch) / ("tree-" + port.name))
+            if port.repo not in forks:
+                forks[port.repo] = mister_port.fetch(port.repo, port.commit, cache)
+            bare = forks[port.repo]
+            project = mister_port.project_tree(bare, port.commit, port.core_id)
+            row = _catalog_row(port, bare, project)
+            tree = mister_port.export(bare, project, Path(scratch) / ("tree-" + port.name))
             port_licenses.check(tree, mister_port.parse_metadata(
                 (tree / mister_port.PORT_FILE).read_bytes(), core_id=port.core_id)["project"])
             print(f"{port.core_id}: {port.commit} ok, {row['license']}")
@@ -299,23 +309,25 @@ def check(path=REGISTRY, cache_root=None, recipes_path=RECIPES):
 
 
 def move_pin(repo, commit, path=REGISTRY):
-    """Rewrite one row's pinned commit in place, keeping the file's comments and layout."""
+    """Move every row for a repository together, keeping comments and layout."""
     if not mister_port.COMMIT.match(commit):
         raise ValueError("commit must be a 40-hex commit id")
+    ports, families = _read(path)
+    expected = sum(row.repo == repo for row in ports + families)
     text = Path(path).read_text()
     blocks = re.split(r"(?m)^(?=\[\[cores\]\]\s*$)", text)
     matches = [i for i, block in enumerate(blocks)
                if block.startswith("[[cores]]") and re.search(rf'(?m)^repo\s*=\s*"{re.escape(repo)}"\s*$', block)]
-    if len(matches) != 1:
-        raise ValueError(f"{repo} has no single row in the core registry")
-    block = blocks[matches[0]]
-    updated, count = re.subn(r'(?m)^(commit\s*=\s*")[0-9a-f]{40}(")', rf"\g<1>{commit}\g<2>", block)
-    if count != 1:
-        raise ValueError(f"{repo}'s row has no single commit line")
-    blocks[matches[0]] = updated
-    Path(path).write_text("".join(blocks))
-    load(path)
-    return updated != block
+    if not expected or len(matches) != expected:
+        raise ValueError(f"cannot locate every row for {repo} in the core registry")
+    for i in matches:
+        blocks[i], count = re.subn(r'(?m)^(commit\s*=\s*")[0-9a-f]{40}(")', rf"\g<1>{commit}\g<2>", blocks[i])
+        if count != 1:
+            raise ValueError(f"{repo}'s row has no single commit line")
+    updated = "".join(blocks)
+    if updated != text:
+        Path(path).write_text(updated)
+    return updated != text
 
 
 def main(argv=None):

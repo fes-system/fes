@@ -127,6 +127,17 @@ still_data:
         and #4
         bne data_wait
         jsr receive
+        ldx channel
+        cpx #15
+        beq collect
+        ldy action
+        cpy #$60
+        bne collect
+        jsr accept_byte
+        lda final
+        beq data_wait
+        jmp idle
+collect:
         ldx length
         cpx #48
         bcs too_long
