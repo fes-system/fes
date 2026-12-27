@@ -494,7 +494,6 @@ class HilPlanTest(unittest.TestCase):
         scripts = 'sources/misteross/scripts/'
         texts = plan.script_texts()
         producers = (
-            'build_atari_st_slot_card.py',
             'build_c64_slot_card.py', 'build_coleco_bus_diagnostic.py',
             'build_coleco_sgm.py', 'build_zx81_bus_validation_cart.py',
         )
@@ -505,7 +504,6 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
 
         for path in (
-            'cores/fes-atari-st/expansions/st_probe.sv',
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
@@ -529,8 +527,7 @@ class HilPlanTest(unittest.TestCase):
                       result['rows'][0]['rule'])
 
         # Shared helpers also affect the archive producer that imports them.
-        for name, producer in (('atari_st_slot.py', 'build_atari_st_slot_card.py'),
-                               ('c64_slots.py', 'build_c64_slot_card.py')):
+        for name, producer in (('c64_slots.py', 'build_c64_slot_card.py'),):
             with self.subTest(helper=name):
                 result = plan.plan([scripts + name], texts)
                 self.assertEqual(result['decision'], 'FULL_IMAGE')
@@ -768,7 +765,6 @@ class HilPlanTest(unittest.TestCase):
                      'sources/misteross/sealed/fes-splash.build-summary.json',
                      'sources/misteross/cores/fes-splash/rtl/top.v',
                      'sources/misteross/scripts/build_fes_splash.py',
-                     'sources/misteross/scripts/build_atari_st_video_part.py',
                      'sources/misteross/scripts/build_video_part.py',
                      'sources/misteross/scripts/video_parts.py',
                      'sources/FogCast/appliance/software/manifest.go'):

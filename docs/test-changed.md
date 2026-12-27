@@ -238,13 +238,9 @@ the full 10k-row catalog fixture locally:
 make -C sources/FogCast test GO_TEST_FLAGS=
 ```
 
-The Atari 520ST family and shared 68000 files select `make sim-fes-atari-st`,
-covering CPU/MMU, SDRAM, peripherals, media upload, expansion and all video
-modes. Shared direct/scanline parts select Coleco and Atari ST; the shared
-computer mailbox and audio units include ST. Its reused C64 system PLL and
-ZX81 AY engine select their original consumers plus ST. The addon-SDRAM
-controller selects RAM tester and ST simulations. The ST producer is
-registered, with no factory image entry; CI still runs host checks only.
+The shared 68000 selects `make sim-fes-m68000`. The Atari 520ST that uses it
+lives in [fes-atari-st](https://github.com/fes-system/fes-atari-st), whose own CI runs its simulations against the
+fes commit it pins.
 
 In the local runner, Coleco's aggregate includes its OSS unit/board cases,
 the CPU-bus probe and registered diagnostic-through-socket test. It
@@ -269,7 +265,7 @@ and registered OSS lanes (14 jobs), the CPU expansion probe, the diagnostic
 through the registered socket, the video-parts check and seven SGM cases. Its
 smoke tier runs 5 of those jobs: unit, unit-oss, board-graphics, diagnostic and
 sgm-integrated. Outside Coleco, the smoke matrix reduces coverage for ZX81,
-C64, Atari ST, Spectrum, PC/XT and PC/386. Other families use identical target
+C64, PC/XT and PC/386. Other families use identical target
 sets in both tiers. The full tier preserves the cases and compiler flags in the
 local aggregate commands. Each job has isolated build output; the matrix runs
 at most eight jobs concurrently.

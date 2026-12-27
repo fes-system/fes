@@ -2,7 +2,7 @@
 
 This lane brings the FES PC/XT DOS machine (`fes.pcxt-dos`) to the DE25-Nano
 behind the shell the [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md) and
-[Atari ST](../atari-st/README.md) use: the managed board recipe's atomic
+[Atari ST](https://github.com/fes-system/fes-atari-st/blob/main/boards/de25nano/atari-st/README.md) use: the managed board recipe's atomic
 computer transport and allocated display, launch-time firmware upload and the
 board SDRAM. Its producer is `../producers/build_pcxt_package.py`, selected
 by the `de25-nano` `fes.pcxt-dos` recipe. Nothing here programs a kit.

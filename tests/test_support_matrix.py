@@ -310,7 +310,7 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual('v1', by_id['fes.atari-st']['release'])
+        self.assertEqual('v1', by_id['fes.c64']['release'])
         self.assertEqual('v2', by_id['fes.pc386']['release'])
         self.assertEqual('held-back', by_id['fes.coleco']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
@@ -375,20 +375,6 @@ class SupportMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'producer core IDs must be literal'):
                 SUPPORT_MATRIX.de25_core_ids(root)
 
-    def test_optional_atari_st_row_shows_derived_tier(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.atari-st')
-        self.assertTrue(row['optional'])
-        self.assertEqual('experimental', row['library_standing'])
-        self.assertEqual('experimental', row['signals']['catalog_standing'])
-        self.assertEqual('current', row['tier'])
-        line = next(
-            line for line in SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)).splitlines()
-            if line.startswith('| Atari ST (520ST) |')
-        )
-        self.assertIn('| Current |', line)
-        self.assertNotIn('experimental', line)
-
     def test_deano_overrides_replace_derived_tiers(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
@@ -401,8 +387,6 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertNotIn('Unresolved', rendered)
         self.assertNotIn('Distinct model', rendered)
         self.assertIn('| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current |', rendered)
-        self.assertIn('| Atari ST (STE) | Bring-up (queued) |', rendered)
-        self.assertEqual('current', SUPPORT_MATRIX.derive_tier(by_id['fes.atari-st']))
 
     def test_only_rows_the_dated_decision_named_may_cite_it(self):
         # The decision's rows are the overrides it named (recorded in
@@ -503,7 +487,7 @@ class SupportMatrixTests(unittest.TestCase):
         machines = data['de25_tier1']['machines']
         zx81 = next(m for m in machines if m['label'] == 'ZX81 family')
         del zx81['cells']['fes.zx81']
-        machines[1]['cells']['fes.c64'] = 'builds'
+        zx81['cells']['fes.c64'] = 'builds'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
         self.assertIn('de25_tier1 has no cell for tier 1 core fes.zx81', errors)
         self.assertIn('de25_tier1 records fes.c64 twice', errors)
@@ -512,9 +496,8 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         cells = {cid: m['cells'] for m in data['de25_tier1']['machines'] for cid in m['cells']}
         cells['fes.c64']['fes.c64'] = 'none'
-        cells['fes.atari-st']['fes.atari-st'] = 'kit-accepted'
-        # The ST row records its accepted package; without it the state has no evidence.
-        next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells']).pop('packages')
+        # The pc386 row records its accepted package; without it the state has no evidence.
+        next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells']).pop('packages')
         cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
         # Every tier 1 cell has a DE25 producer now; drop one to see its recorded state refused.
         original = SUPPORT_MATRIX.de25_core_ids
@@ -525,7 +508,7 @@ class SupportMatrixTests(unittest.TestCase):
             SUPPORT_MATRIX.de25_core_ids = original
         self.assertIn('de25_tier1 fes.zx81 says builds but no DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.c64 says none but a DE25 producer builds it', errors)
-        self.assertIn('de25_tier1 fes.atari-st says kit-accepted without the package that ran on Kit D25', errors)
+        self.assertIn('de25_tier1 fes.pc386 says kit-accepted without the package that ran on Kit D25', errors)
         self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", errors)
         # A built cell cannot claim sealed unless its recipe is also registered for DE25.
         cells['fes.pc386']['fes.pc386'] = 'sealed'
@@ -557,28 +540,28 @@ class SupportMatrixTests(unittest.TestCase):
 
     def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells'])
-        machine['cells']['fes.atari-st'] = 'sealed'
+        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells'])
+        machine['cells']['fes.pc386'] = 'sealed'
         machine.pop('packages')
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('de25_tier1 fes.atari-st says sealed without the package that ran on Kit D25', errors)
+        self.assertIn('de25_tier1 fes.pc386 says sealed without the package that ran on Kit D25', errors)
 
     def test_de25_smoke_receipt_must_match_core_package_kit_and_pass(self):
         check = SUPPORT_MATRIX.de25_package_errors
         sha = 'ab' * 32
-        good = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.atari-st', 'package_sha256': sha, 'verdict': 'PASS'}
+        good = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.pc386', 'package_sha256': sha, 'verdict': 'PASS'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def run(receipt, name='smoke.json', digest=sha):
                 (root / name).write_text(receipt if isinstance(receipt, str) else json.dumps(receipt))
-                return check(root, 'fes.atari-st', 'sealed', {'sha256': digest, 'evidence': name})
+                return check(root, 'fes.pc386', 'sealed', {'sha256': digest, 'evidence': name})
             self.assertEqual([], run(good))
             self.assertIn('package sha256 is not a lowercase SHA-256', run(good, digest=sha.upper())[0])
             self.assertIn('not JSON', run('ab' * 32, name='record.md')[0])
             self.assertIn('outside the repository',
-                          check(root / 'inner', 'fes.atari-st', 'sealed', {'sha256': sha, 'evidence': '../smoke.json'})[0])
+                          check(root / 'inner', 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': '../smoke.json'})[0])
             self.assertIn('outside the repository',
-                          check(root, 'fes.atari-st', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
+                          check(root, 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
             self.assertIn('unreadable', run('{', name='bad.json')[0])
             for key, value in (('core_id', 'fes.zx81'), ('package_sha256', 'cd' * 32),
                                ('kit_serial', 'TRWU8XXX'), ('verdict', 'FAIL')):
@@ -629,7 +612,7 @@ class SupportMatrixTests(unittest.TestCase):
         sha = 'ab' * 32
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for core_id, persistent in (('fes.atari-st', True), ('fes.c64', False)):
+            for core_id, persistent in (('fes.pc386', True), ('fes.c64', False)):
                 with self.subTest(core_id=core_id):
                     smoke = {'kit_serial': 'TRWU8J8G', 'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
                     (root / 'smoke.json').write_text(json.dumps(smoke))

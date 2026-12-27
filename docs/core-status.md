@@ -3,8 +3,8 @@
 This is the current described-core matrix. It is taken from
 `config/core-recipes.toml`,
 `profiles/native-integration-dev.toml`, and the misteross producers that emit
-format-2 manifests, except ZX81, C64, Spectrum and
-Atari ST format-3 manifests, and Coleco format-4 manifests with sealed ROM
+format-2 manifests, except ZX81 and
+C64 format-3 manifests, and Coleco format-4 manifests with sealed ROM
 maps. MiSTer port pins live in `config/cores.toml`; they are not native
 `fes.*` recipes.
 Boards, OSS versus Quartus toolchains and support tiers are the
@@ -35,11 +35,9 @@ only `fes.menu` display firmware and the locked idle RBF. All playable cores
 are package-only installations. Image inclusion is not hardware acceptance;
 the dated evidence below applies only to the artifacts tested.
 
-The following optional-core behavior applies when an operator explicitly adds
-Atari ST to an image selection; the default no longer selects it.
-
-`fes.atari-st` is optional (`optional = true` in its recipe). Every other recipe
-stays required. When the Atari ST producer misses timing, the image build
+A recipe with `optional = true` is an optional core. No recipe in fes is optional
+now; the Atari ST's, in [fes-atari-st](https://github.com/fes-system/fes-atari-st), is. When an optional core that
+an image selects misses timing, the image build
 continues and writes `unavailable-cores.json` with reason `timing-not-met`, the
 seeds, and the per-seed clock figures. The kit lists that core as
 `Hardware unavailable` and does not launch it. A matching functional-key cache
@@ -47,7 +45,7 @@ hit is still the source-derived package and is installed before a producer
 runs. A failed producer is left out of the image. `FES_REQUIRE_ALL_CORES=1`
 makes that omission fail the build; use it for a release or factory image that
 must contain every selected core. `FES_SKIP_OPTIONAL_CORES=1`, or
-`FES_SKIP_CORES=fes.atari-st`, skips the producer before place-and-route for a
+`FES_SKIP_CORES=<core id>`, skips the producer before place-and-route for a
 fast image of an unrelated change. Verify reuses the recorded omission, ignores
 skip flags, and does not rewrite `unavailable-cores.json`.
 `FES_REQUIRE_ALL_CORES=1` on verify rejects an image that left an optional core
@@ -55,7 +53,7 @@ out.
 
 The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+`fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. The Spectrum and Atari ST recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum) and [fes-atari-st](https://github.com/fes-system/fes-atari-st). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
 `fes.sms` and `fes.sg1000` no longer have a recipe or source here, so no image can
 be built with them. Spectrum and Atari ST have sealed packages for independent installation.
 The MiSTer ports and their release scopes are listed in
@@ -183,7 +181,7 @@ acceptance covers the named open diagnostics, not general cartridge compatibilit
 
 ## Atari 520ST integration
 
-The first 16-bit machine is [the `fes.atari-st` core](../sources/misteross/cores/fes-atari-st/README.md).
+The first 16-bit machine is [the `fes.atari-st` core](https://github.com/fes-system/fes-atari-st/blob/main/cores/fes-atari-st/README.md).
 It now assembles the real 8 MHz 68000, original ST MMU bank aliases, 512 KiB
 SDRAM, MFP vectored timers, native HBL/VBL interrupts, keyboard ACIA/IKBD,
 YM2149 audio and writable drive-A floppy/DMA. A separate buffer up to
@@ -661,9 +659,10 @@ now sit beside them:
   ([list](what-fes-is-today.md#mister-ports)). The porter procedure is
   [MiSTer ports](mister-ports.md).
 - **Native family repositories.** [ADR 0013](adr/0013-native-cores-in-family-repositories.md)
-  moves each family to `fes-system/fes-<family>`. The Spectrum's recipes,
-  simulations and HDMI+PR persona now live in
-  [fes-spectrum](https://github.com/fes-system/fes-spectrum). See
+  moves each family to `fes-system/fes-<family>`. The recipes, simulations
+  and HDMI+PR personas of the Spectrum and the Atari ST now live in
+  [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st). See
   [native core repositories](native-core-repos.md).
 
 DE25 HDMI+PR personas currently include idle/MENU, ZX81, 486SX/`fes.pc386`,

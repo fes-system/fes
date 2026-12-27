@@ -155,6 +155,15 @@ active, keeps the worker running and submits the completed overlay through
 Unimplemented Unix-socket and host-managed operations remain explicitly
 rejected without substituting weaker artifact checks.
 
+On DE25, `SetRunningMachineModel` supplies the model used by the running
+package and generation after launch overrides. Tenfoot draws the ZX80,
+ZX81, Timex Sinclair 1000 or 1500 case, the Spectrum +3 with its built-in
+disk drive, or the cream C64C with a matching 1541-II for inserted disks.
+The visible disk edge and cassette indicate mounted media. The normal
+family artwork applies when there is no model-specific case. Changing
+a preference for the next launch leaves the current case alone. Artwork
+does not enable input, media controls or Programming mode.
+
 On DE25, `SetProgrammingKeyboard` connects the active CPU-HDMI viewport
 and a local snapshot of accepted keyboard reports. The focused keyboard
 offers **Programming** with F or gamepad Y when both services and HID are
@@ -188,7 +197,7 @@ This boundary supports the experimental
 uses real VirtIO networking to a private FogCast host, FAT32 preferences, live
 USB boot-keyboard input and ramfb scanout. `cmd/fogcast-embedded-host` boots
 the current `fogcast.Open`/`Service.Scan` and HTTP handlers on a private loopback
-listener. It requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, owns its listener and
+listener. It owns its listener and
 service cleanup, and does not depend on the removed local-kit server helpers.
 The separate DE25 native implementation supplies board USB input, FPGA scanout
 and physical lifecycle controls. Bounded hardware diagnostics have run ZX81 and
@@ -6763,7 +6772,9 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
 timer in `App.Tick` until confirmed with `Select`), and updating source
-channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+channels live when **Settings › Updates › Update channel** switches between
+Stable and Nightly (Experimental holds test images only and is not offered;
+`update_channel` in `tenfoot.json` still accepts it). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
@@ -6818,7 +6829,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step
