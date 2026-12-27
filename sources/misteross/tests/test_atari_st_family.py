@@ -4,10 +4,15 @@ This file moves with the family. fes's tests check the registry, recipe and
 P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the Atari ST is checked here, in fes's tree or in an assembled family tree.
 """
+import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tomllib
 import unittest
+import unittest.mock
 
 from scripts import core_family, pnr_recipe
 from tests import test_pnr_recipes
@@ -63,9 +68,37 @@ class AtariStFamilyTest(unittest.TestCase):
         self.assertEqual(de25["toolchain"], "quartus")
 
     def test_pnr_recipe_lock_and_argv_goldens(self):
-        test_pnr_recipes.check_lock(self, self.rows()["de10-nano"], LOCK_SHA256)
+        test_pnr_recipes.check_lock(self, self.rows()["de10-nano"], LOCK_SHA256, option_count=105)
         test_pnr_recipes.check_goldens(self, "fes.atari-st", RECIPE_SHA256, ARGV_SHA256, ARGV_MATRIX_SHA256)
         self.assertEqual(pnr_recipe.recipe_for("fes.atari-st")["backend"], "HIP")
+
+    def test_toolchain_target_selects_the_family_lock(self):
+        result = subprocess.run(["make", "-n", "toolchain-fes-atari-st"], cwd=ROOT, text=True,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(ROOT / "cores/fes-atari-st/toolchain.lock"), result.stdout)
+
+    def test_cuda_lane_uses_the_shared_configuration(self):
+        from scripts import build_fes_atari_st_oss, fes_build_common
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FES_TOOLCHAIN_CUDA_ARCHITECTURES", None)
+            self.assertEqual(build_fes_atari_st_oss.gpu_choice("CUDA"),
+                             ("cuda", "unused", fes_build_common.FES_CUDA_TOOLCHAIN_CONFIGURATION))
+
+    def test_simulations_fetch_the_emutos_that_fes_bundles(self):
+        from scripts import fetch_atari_st_emutos as sim
+        spec = importlib.util.spec_from_file_location("fes_bundled_firmware", FES / "scripts/bundled_firmware.py")
+        bundled = importlib.util.module_from_spec(spec)
+        # fes's scripts/cores.py must not stay loaded in place of the cores/ directory here.
+        with unittest.mock.patch.dict(sys.modules), \
+                unittest.mock.patch.object(sys, "path", [str(FES / "scripts"), *sys.path]):
+            sys.modules.pop("cores", None)
+            spec.loader.exec_module(bundled)
+        emutos = next(entry for entry in bundled.FIRMWARE if entry["core_id"] == "fes.atari-st")
+        archive = bundled.ARCHIVES["emutos-192k"]
+        self.assertEqual((archive["url"], archive["sha256"]), (sim.URL, sim.ARCHIVE_SHA256))
+        self.assertEqual(emutos["sha256"], sim.ROM_SHA256)
+        self.assertIn(sim.SOURCE_COMMIT, emutos["notice"])
 
     def test_source_closure_lives_beside_the_family(self):
         own = json.loads((ROOT / "cores/fes-atari-st/source_closures.json").read_text())

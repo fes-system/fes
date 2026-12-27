@@ -12,11 +12,6 @@ lint_off -rule PROCASSINIT -file "*fes_holly_opaque.sv" -lines 707-708
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 23-34
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 62-67
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 121-125
-lint_off -rule PROCASSINIT -file "*/fes-atari-st/rtl/st_video.sv"
-lint_off -rule PROCASSINIT -file "*/fes-atari-st/rtl/st_video_socket.sv"
-lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_memory_sim_top.sv"
-lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_video_adapter_sim_top.sv"
-lint_off -rule PROCASSINIT -file "*/fes-atari-st/sim/st_video_sim_top.sv"
 lint_off -rule PROCASSINIT -file "*/c64_sid_8580_audio.sv"
 lint_off -rule PROCASSINIT -file "*/c64_sid_output_filter.sv"
 lint_off -rule PROCASSINIT -file "*/fes-c64/rtl/c64_vic.v"

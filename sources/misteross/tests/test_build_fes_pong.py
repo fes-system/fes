@@ -94,7 +94,6 @@ def _nextpnr_option_count_for_lock(lock_path: Path) -> int:
     if lock_path.as_posix().endswith((
         "cores/fes-pong/toolchain.lock",
         "cores/fes-zx81/toolchain.lock",
-        "cores/fes-atari-st/toolchain.lock",
     )):
         return 105
     return 96
