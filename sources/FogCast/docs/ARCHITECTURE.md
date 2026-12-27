@@ -671,7 +671,10 @@ action 2. For contact, use code 1 and pack physical 1280×720 HDMI pixels
 as `x | (y << 16)`. Release with code and value zero. The bridge frame
 carries the generation in `ServerMonoNS`. The target sends
 `set_nds_touch` only for the attached identity, releases on launcher focus
-or source loss, and never replays contact on reconnect.
+or source loss, and never replays contact on reconnect. A lost bridge
+connection ends the DS launcher's claim, even when the previous report
+was confirmed. The host drops the held buttons and any remaining drag
+samples. A new claim can reconnect and start a fresh gesture.
 
 The [paired DS stylus command](launcher-host.md#ds-stylus) sends one
 complete gesture to a running DS session. It converts native lower-screen
