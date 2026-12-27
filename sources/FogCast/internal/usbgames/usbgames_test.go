@@ -16,6 +16,13 @@ type fakeBackend struct {
 	drives  []storage.Drive
 	mounted map[string]string
 	fail    error
+	// elsewhere, when set, is where the volume is already mounted: Mount
+	// answers it rather than the target, as the storage package does.
+	elsewhere string
+	// hold, when set, makes Mount wait until it is closed.
+	hold chan struct{}
+	// started is closed when a held Mount begins.
+	started chan struct{}
 }
 
 func (f *fakeBackend) Discover(context.Context) ([]storage.Drive, error) {
@@ -25,8 +32,15 @@ func (f *fakeBackend) Discover(context.Context) ([]storage.Drive, error) {
 }
 
 func (f *fakeBackend) Mount(_ context.Context, d storage.Drive, target string) (string, error) {
+	if f.hold != nil {
+		close(f.started)
+		<-f.hold
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.elsewhere != "" {
+		return f.elsewhere, nil
+	}
 	if f.fail != nil {
 		return "", f.fail
 	}
@@ -54,6 +68,7 @@ func newManager(t *testing.T, state string, backend Backend) (*Manager, *[]strin
 	}
 	var unmounted []string
 	m.unmount = func(path string) error { unmounted = append(unmounted, path); return nil }
+	m.bind = func(string, string) error { return nil }
 	return m, &unmounted
 }
 
@@ -131,5 +146,59 @@ func TestManagerKeepsAMountFailureForTheList(t *testing.T) {
 	}
 	if list := m.List(); list[0].Error == "" || list[0].Games {
 		t.Fatalf("failure not shown or remembered %+v", list)
+	}
+}
+
+// A volume the storage package already mounted elsewhere is still shown at
+// the drive's own folder, so its games folders keep one path.
+func TestManagerKeepsItsOwnPathWhenTheVolumeIsMountedElsewhere(t *testing.T) {
+	backend := &fakeBackend{elsewhere: "/run/fogcast/drives/stick"}
+	backend.plug(storage.Drive{Kind: "usb", Source: "1234-ABCD", Label: "SANDISK"})
+	m, _ := newManager(t, t.TempDir(), backend)
+	var bound [][2]string
+	m.bind = func(source, target string) error { bound = append(bound, [2]string{source, target}); return nil }
+	m.Refresh(context.Background())
+	d, err := m.Use(context.Background(), "1234-ABCD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(m.mountDir, "1234-ABCD")
+	if d.Path != want || len(bound) != 1 || bound[0] != [2]string{"/run/fogcast/drives/stick", want} {
+		t.Fatalf("path %q, bound %v", d.Path, bound)
+	}
+}
+
+// A drive forgotten while its remount is under way is let go, not left
+// mounted.
+func TestManagerLetsGoOfADriveForgottenDuringItsRemount(t *testing.T) {
+	state := t.TempDir()
+	backend := &fakeBackend{}
+	drive := storage.Drive{Kind: "usb", Source: "1234-ABCD", Label: "SANDISK"}
+	backend.plug(drive)
+	m, unmounted := newManager(t, state, backend)
+	m.Refresh(context.Background())
+	if _, err := m.Use(context.Background(), drive.Source); err != nil {
+		t.Fatal(err)
+	}
+	backend.plug()
+	m.Refresh(context.Background()) // pulled out
+	*unmounted = nil
+	backend.plug(drive)
+	backend.hold, backend.started = make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() { m.Refresh(context.Background()); close(done) }()
+	<-backend.started
+	if err := m.Forget(drive.Source); err != nil {
+		t.Fatal(err)
+	}
+	close(backend.hold)
+	<-done
+	for _, d := range m.List() {
+		if d.Mounted {
+			t.Fatalf("forgotten drive still mounted: %+v", d)
+		}
+	}
+	if len(*unmounted) != 1 {
+		t.Fatalf("unmounted %v, want the remount let go", *unmounted)
 	}
 }
