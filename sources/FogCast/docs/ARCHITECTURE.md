@@ -1745,7 +1745,11 @@ activated descriptor's `core.id` in cached `/v1/status`; host polling keeps that
 identity with the matching package generation and can restore it from the saved
 launch record when an older target omits it. Tenfoot therefore recognizes
 `fes.coleco` even when the runtime's supported-interface projection omits its
-optional bus 2.0 interface. The room resolves installed Coleco titles from the
+optional bus 2.0 interface. A session with a package is a native Coleco session
+only when that package is `fes.coleco` or offers `fes.expansion.coleco-bus` 2.x.
+Another core that plays the same platform, such as a MiSTer port, takes the
+ordinary play routes and never opens this room, although its session's system is
+`coleco`; the system decides only for a session without a package. The room resolves installed Coleco titles from the
 `fpga` catalog platform, constrained by `core_id=fes.coleco`; package-library
 entries are not indexed on the hardware platform named `coleco`. While idle,
 Tab/Search opens that same filtered platform shelf, including after Stop, so
