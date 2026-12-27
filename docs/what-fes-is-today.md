@@ -169,14 +169,15 @@ says how one is made.
 | `mister.psx` | PlayStation | v2 |
 | `mister.svi328` | Spectravideo SVI-328 | v2 |
 | `mister.pacman` | Pac-Man arcade | v2 |
-| `mister.n64` | Nintendo 64 | held-back |
+| `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
 26 December the nightly catalog had nine ports: every v2 port above except the
-Game Boy Advance and the four that became v2 later that day (Game Boy,
-PlayStation, SVI-328 and Pac-Man). The stable catalog had only the NES.
+Game Boy Advance, the four that became v2 later that day (Game Boy,
+PlayStation, SVI-328 and Pac-Man) and the Nintendo 64, which became v2 on
+27 December. The stable catalog had only the NES.
 
 Which games were tested on each core, with the result, is on the
 systems pages of [fes-system.org](https://fes-system.org/cores/). The records
