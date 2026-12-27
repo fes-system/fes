@@ -38,7 +38,16 @@ module fes_arm #(
     assign mode = cpsr[4:0];
     assign thumb = cpsr[5];
     assign next_pc = pc + (thumb ? 2 : 4);
-    assign arch_pc = pc + (thumb ? 4 : 8);
+
+    // Read R15 alongside the other operands. Both PC biases are known
+    // during FETCH, before EXEC selects the operands and barrel shift.
+    logic [31:0] store_pc;
+    always_ff @(posedge clk) begin
+        if (ce && state == FETCH && ready) begin
+            arch_pc <= pc + (thumb ? 4 : 8);
+            store_pc <= pc + (thumb ? 8 : 12);
+        end
+    end
 
     // r0..r14 USR/SYS, r8..r14 FIQ, then separate SP/LR pairs.
     function automatic [4:0] slot(input [4:0] m, input [3:0] r);
@@ -220,12 +229,12 @@ module fes_arm #(
     logic carry_in, sh_c, alu_c, alu_v, is_math;
     logic [32:0] sum;
     always_comb begin
-        lhs = reg_shift && rn == 15 ? arch_pc + 4 : base;
+        lhs = reg_shift && rn == 15 ? store_pc : base;
         if (op[27:25] == 3'b001) begin
             rhs = ror({24'd0,op[7:0]}, {op[11:8],1'b0});
             sh_c = op[11:8] == 0 ? cpsr[29] : rhs[31];
         end else begin
-            {sh_c,rhs} = barrel(reg_shift && rm == 15 ? arch_pc + 4 : rm_value,
+            {sh_c,rhs} = barrel(reg_shift && rm == 15 ? store_pc : rm_value,
                 op[6:5], reg_shift ? rs_value[7:0] : {3'd0,op[11:7]}, reg_shift, cpsr[29]);
         end
         add_lhs = lhs;
@@ -300,7 +309,6 @@ module fes_arm #(
     wire [31:0] shared_value = operands[3];
     wire [31:0] rd_value = rd == 15 ? arch_pc : shared_value;
     wire [15:0] residue = remaining & (remaining - 1'b1);
-    wire [31:0] store_pc = arch_pc + 4;
     always_comb begin
         fetch = !reset && state == FETCH;
         valid = fetch || (!reset && (state == MEMORY || state == MULTIPLE));
