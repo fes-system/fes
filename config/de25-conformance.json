@@ -3312,7 +3312,7 @@
             "core-entry",
             "FES Coleco game {stamp}",
             "{package_id}",
-            "blob",
+            "0:cartridge",
             "{rom}=donkey-kong.col"
           ],
           "bind": {
