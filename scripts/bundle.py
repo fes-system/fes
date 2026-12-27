@@ -15,7 +15,7 @@ import tempfile
 _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
-from recipes import (FORMAT2_RECIPES, TOOLCHAIN_CACHE_ROOT, ARTIFACT_CACHE_ROOT, producer_environment,
+from recipes import (DEFAULT_BOARD, FORMAT2_RECIPES, TOOLCHAIN_CACHE_ROOT, ARTIFACT_CACHE_ROOT, producer_environment,
                      recipe_for, require_private_audit_cache, selected_gpu_router,
                      CUDA_ROUTER, CUDA_ARCHITECTURES)
 import artifact_cache
@@ -114,7 +114,7 @@ def _authenticate_assembly(top, source, recipe, urls):
             not isinstance(record.get("files"), list) or declaration not in record["files"] or producer not in record["files"] or
             (recipe.board == "de25-nano" and (not contract["de25"] or contract["de25"]["producer"] != producer)) or
             [(row.get("producer_script"), row.get("producer_module")) for row in contract["recipes"]
-             if (row["core_id"], row.get("board")) == (recipe.core_id, recipe.board)]
+             if (row["core_id"], row.get("board", DEFAULT_BOARD)) == (recipe.core_id, recipe.board)]
             != [(producer, recipe.producer_module)]):
         raise ValueError("native assembly, its pinned family contract and the recipe differ")
     # A materialized module is a detached copy of the root assembly commit.

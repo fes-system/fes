@@ -627,9 +627,15 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         recipe = replace(module.recipe_for("fes.pc386", board="de25-nano"), core_id="fes.sample",
                          producer_script=producer, producer_module=name)
         pin, base = "d" * 40, "e" * 40
-        record = dict(family="sample", repository=repo, commit=pin, fes_ref=base, files=[declaration, producer])
+        de10 = replace(recipe, board="de10-nano", producer_script="scripts/build_fes_sample.py",
+                       producer_module="scripts.build_fes_sample")
+        record = dict(family="sample", repository=repo, commit=pin, fes_ref=base,
+                      files=[declaration, producer, de10.producer_script])
         rows = "".join(f'[[recipes]]\ncore_id="{core}"\nboard="de25-nano"\nproducer_script="{producer}"\n'
                        f'producer_module="{name}"\n' for core in ("fes.sample", "fes.sample-ntsc"))
+        # A row without a board is a DE10 recipe.
+        rows += (f'[[recipes]]\ncore_id="fes.sample"\nproducer_script="{de10.producer_script}"\n'
+                 f'producer_module="{de10.producer_module}"\n')
         with tempfile.TemporaryDirectory() as temporary:
             def assembly(directory, record):
                 top = Path(temporary) / directory
@@ -639,9 +645,10 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                 path.write_text(f'version=1\nfamily="sample"\nfes_ref="{base}"\ncores=["fes.sample","fes.sample-ntsc"]\n'
                                 f'[de25]\nproducer="{producer}"\ninput_profile="computer"\n'
                                 '[simulations.sample]\nfull=["sim-fes-sample"]\n' + rows)
-                script = source / producer
-                script.parent.mkdir(parents=True)
-                script.write_text("# test producer\n")
+                for owned in (de10.producer_script, producer):
+                    script = source / owned
+                    script.parent.mkdir(parents=True)
+                    script.write_text("# test producer\n")
                 if record is not None:
                     (top / native_core.RECORD).write_text(json.dumps(record))
                 native_core._commit_output(top, repo, pin, base)
@@ -650,12 +657,13 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
             marker = top / native_core.RECORD
             for core in ("fes.sample", "fes.sample-ntsc"):
                 module.authenticate_misteross_origin(source, replace(recipe, core_id=core))
+            module.authenticate_misteross_origin(source, de10)
             for other in (None, replace(recipe, core_id="fes.pc386"), replace(recipe, board="de10-nano"),
                           replace(recipe, producer_module="scripts.another")):
                 with self.assertRaises(ValueError):
                     module.authenticate_misteross_origin(source, other)
             for number, bad in enumerate((None, dict(record, family="other"), dict(record, commit="1" * 40),
-                                          dict(record, fes_ref="1" * 40), dict(record, files=[declaration]),
+                                          dict(record, fes_ref="1" * 40), dict(record, files=[declaration, de10.producer_script]),
                                           dict(record, repository="https://example.invalid/fes-sample"))):
                 with self.subTest(record=bad), self.assertRaises(ValueError):
                     module.authenticate_misteross_origin(assembly(f"bad-{number}", bad)[1], recipe)
