@@ -24,7 +24,10 @@
 //   h62       VISR, cleared by its read: bits 0-2 an I, P, B picture shown
 //             (nothing before one is: the driver takes any of them as the
 //             picture a step asked for), bit 3 a period with none, bit 8 the
-//             VTIM timer
+//             VTIM timer, bit 11 the start of a display field. CHOICE: every
+//             field, a film showing or not. The driver, releasing the board,
+//             polls bit 11 until it has read it set twice, and never lets it
+//             interrupt; what sets it in the chip is not known
 //   h64       VTIM: the timer, from its write: it runs out every VTIM + 1
 //             ticks of 5.625 kHz (90 kHz / 16); 0 stops it. The driver
 //             counts its waits in the system's ticks of 10 ms, four of them
@@ -132,6 +135,7 @@ module cdi_fmv_regs #(
     input  logic        v_show,
     input  logic [2:0]  v_show_type,
     input  logic        v_empty,
+    input  logic        field_start,        // a display field starts (one clock)
     input  logic [11:0] v_width,
     input  logic [11:0] v_height,
     input  logic [3:0]  v_aspect,
@@ -276,7 +280,7 @@ module cdi_fmv_regs #(
             else vtim_rem <= vtim_rem - 48'sd5625;
         end
         // What sets the status this clock.
-        visr_set = {7'd0, vtim_tick, 4'd0, v_empty, 3'd0};
+        visr_set = {4'd0, field_start, 2'd0, vtim_tick, 4'd0, v_empty, 3'd0};
         if (v_show && v_show_type >= 3'd1 && v_show_type <= 3'd3) visr_set = visr_set | (16'd1 << (v_show_type - 3'd1));
         visr_was = visr; aisr_was = aisr;
 

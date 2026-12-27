@@ -138,6 +138,7 @@ module cdi_fmv_board #(
     logic [14:0] v_run_a0;
     logic [15:0] v_run_a4;
     logic [15:0] border_r, border_g, border_b, win_y, win_x, win_h, win_w, src_y, src_x;
+    logic        field_start;               // from the window, a clock after vsync rises
     cdi_fmv_regs #(.HZ(HZ)) regs (
         .clk, .reset,
         .sel(to_regs && !slot_iack), .iack(to_regs && slot_iack), .we(slot_we), .word(slot_word),
@@ -146,7 +147,7 @@ module cdi_fmv_board #(
         .border_r, .border_g, .border_b, .win_y, .win_x, .win_h, .win_w, .src_y, .src_x,
         .v_stream_id, .v_flush, .v_display_on, .v_display_off, .v_display_step, .v_clock_given, .v_clock_value,
         .v_in_valid, .v_in_ready, .v_in_data, .v_drained,
-        .v_show, .v_show_type, .v_empty, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
+        .v_show, .v_show_type, .v_empty, .field_start, .v_width, .v_height, .v_aspect, .v_rate, .v_period90,
         .v_tc_h, .v_tc_m, .v_tc_s, .v_tc_p, .v_tc_drop, .v_room,
         .v_run_req, .v_run_done, .v_run_any, .v_run_a0, .v_run_a4,
         .a_in_valid, .a_in_ready, .a_in_data, .a_write, .a_off, .a_value, .a_set, .a_avr, .a_current, .a_drained
@@ -157,7 +158,7 @@ module cdi_fmv_board #(
     logic shown_valid, have_seq, ended;
     logic [2:0] shown_store;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic field_start, plane_valid;
+    logic plane_valid;
     logic [2:0] plane_store;
     logic [5:0] plane_mbw, plane_mbh;
     logic [11:0] plane_width, plane_height;
