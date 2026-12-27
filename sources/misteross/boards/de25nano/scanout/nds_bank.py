@@ -140,6 +140,13 @@ PORT_ROUTER = re.compile(
     r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
+# The fitted bridge retimed wait_rise into one peripheral register.
+# Its Q drives only ENA on eight bypassed wr_reg_writedata FFs. Those
+# paths end at its D instead of the individual data registers.
+PORT_BRIDGE = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
+PORT_WAIT = PORT_BRIDGE + 'wait_rise~R12_X84_Y39_N0_I0_dff'
+PORT_WAIT_BITS = {0, 2, 3, 5, 9, 10, 18, 22}
+
 # Retiming inserted a clocked block input after the final synchronizer.
 # It is another timed peripheral load, never a new reset source.
 PORT_BLOCK = re.compile(re.escape(PORT + '[1]') + r'~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
@@ -189,8 +196,13 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
+                n == PORT_WAIT or PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
+    data = PORT_BRIDGE + 'wr_reg_writedata'
+    direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
+    require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
+            {n for n in port if n.startswith(data)} == {f'{data}[{i}]' for i in direct},
+            'changed Avalon write-data release paths')
     return links, loads, controller
 
 
@@ -271,16 +283,24 @@ def review_reports(directory):
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
     loader = SESSION + 'loader|'
     required = {SESSION + f'clocks[{i}]' for i in range(64)}
-    required.update(loader + n for n in ('abandoned', 'bad_read', 'aw_pending', 'guest|backing|discard'))
-    # In the retimed loader, w_pending~SCLR_dff.Q drives the synchronous
-    # clear on w_pending~.comb. The reset path ends at the former's D.
-    data_flag = loader + 'w_pending'
-    require(required <= synchronous and (data_flag in synchronous or data_flag + '~SCLR_dff' in synchronous),
-            'missing synchronous reset consumer')
+    required.update(loader + n for n in ('abandoned', 'bad_read', 'guest|backing|discard'))
+    require(required <= synchronous, 'missing synchronous reset consumer')
+    # The reset path may end at the D pin of a retimed clear register.
+    # Its Q drives SCLR on the corresponding bypassed flag, including
+    # both copies when the fitter duplicates the address or data flag.
+    for flag, names in (('aw_pending', ('', '~DUPLICATESCLR_dff')),
+                        ('w_pending', ('', '~SCLR_dff', '~DUPLICATESCLR_dff'))):
+        require(any(loader + flag + suffix in synchronous for suffix in names),
+                'missing synchronous reset consumer ' + flag)
     for i in range(30):
         bit = loader + f'rom_bytes[{i}]'
-        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or
-                {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous)),
+        # Fitted bit 26 uses two unduplicated control registers. Their
+        # Q outputs drive SCLR and ENA of the same bypassed loader FF.
+        # Both endpoints need full coverage with the same naming form.
+        split = {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous
+        if i == 26:
+            split |= {bit + '~SCLR_dff', bit + '~ENA_dff'} <= synchronous
+        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or split)),
                 'missing timed ' + bit)
     return {'path_count': sum(map(len, coverage.values())) + len(delays),
             'release_loads': {k: len(v) for k, v in sorted(loads.items())},
