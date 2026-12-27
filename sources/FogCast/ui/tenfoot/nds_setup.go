@@ -4,6 +4,8 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -35,15 +37,45 @@ var ndsBackups = [...]struct {
 // Only Details for a single raw card offers setup. Keep the catalog's generic
 // launch gate closed and preserve placement, readiness and source checks.
 func (a *App) canSetUpNDSLocked() bool {
-	g := a.roomDetail
-	if a.client == nil || !a.client.paired || a.kitHost || a.kitDisplay || a.room == nil ||
-		a.roomDuringPlay || !a.detailOpen || a.detailRemoveID != "" || a.detailRemoveBusy ||
-		g.ID == "" || g.Kind != "raw" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
-		g.PackageID != "" || g.Launchable || a.sessionStopOfferedLocked() {
+	return a.externalNDSPickerLocked() && a.room != nil && !a.roomDuringPlay && a.detailOpen &&
+		a.detailRemoveID == "" && !a.detailRemoveBusy && !a.sessionStopOfferedLocked() && ndsSetupCard(a.roomDetail)
+}
+
+func (a *App) externalNDSPickerLocked() bool {
+	return a.client != nil && a.client.paired && !a.kitHost && !a.kitDisplay
+}
+
+func ndsSetupCard(g hostclient.Game) bool {
+	if g.ID == "" || g.Kind != "raw" || g.System != string(protocol.NDSPlatform) || g.CoreID != "" ||
+		g.PackageID != "" || g.Launchable {
 		return false
 	}
 	g.Launchable = true
 	return g.LaunchBlock() == ""
+}
+
+// Home loads each title's releases concurrently. Share one lazy check per
+// room. Details checks again with the exact card when the player opens setup.
+func (a *App) ndsReleaseLabelLocked(roomID string) func(context.Context, hostclient.Game) string {
+	if (roomID != defaultHomeID && roomID != gameInfoRoomID) || !a.externalNDSPickerLocked() {
+		return nil
+	}
+	client := a.client
+	var once sync.Once
+	var label string
+	return func(ctx context.Context, g hostclient.Game) string {
+		if !ndsSetupCard(g) {
+			return ""
+		}
+		once.Do(func() {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if packages, err := client.NDSPackages(ctx); err == nil && len(packages) > 0 {
+				label = "Set up DS"
+			}
+		})
+		return label
+	}
 }
 
 type ndsSetup struct {

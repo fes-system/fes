@@ -276,8 +276,12 @@ Failures of that Stop stay visible and retain the retry path.
 
 Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json` on the
 external display. Pair with a DE25 and install a compatible DS package.
-Open a raw `.nds` card in the library, then choose **Set up DS** in
-Details. For an archived game, extract the card and rescan the library
+Home and Game info show **Set up DS** for an available raw card
+when the host has a package compatible with the paired kit. The launcher
+checks the package list once per room, without reading card contents.
+Open the card and choose **Set up DS** in Details. This checks the
+current kit and hashes the selected card, even if the earlier lookup
+failed and Home still says **Unavailable**. For an archived game, extract the card and rescan the library
 first. Select the installed core by version and package ID, choose the
 save chip type and size for this card, and confirm **Play**. Back returns
 to the previous choice.

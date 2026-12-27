@@ -185,6 +185,13 @@ local function ready_rows(rows)
   return out
 end
 
+local function unavailable_word(rows)
+  for _, r in ipairs(rows) do
+    if r.game.setup_label then return r.word end
+  end
+  return "Unavailable"
+end
+
 local function publish_game(game)
   if not game then
     destination.set{ kind = "unresolved", label = "No games here yet" }
@@ -201,7 +208,7 @@ local function publish_game(game)
     destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system }
     return
   end
-  local status = #ready == 0 and "Unavailable" or (#ready .. " ways to play")
+  local status = #ready == 0 and unavailable_word(rows) or (#ready .. " ways to play")
   destination.set{ kind = "unresolved", label = game.title, status = status, explain = "Confirm to choose where it plays." }
 end
 
@@ -1028,7 +1035,7 @@ local function readiness(game)
     if not seen then systems_line[#systems_line + 1] = tag end
   end
   if #ready > 0 then return "Ready", systems_line end
-  return "Unavailable", systems_line
+  return unavailable_word(rows), systems_line
 end
 
 local function draw_cover(grid, game, i, x, y, w, h)

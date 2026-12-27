@@ -524,7 +524,14 @@ func (r *Instance) libraryReleases(L *lua.LState) int {
 		if games == nil && err == nil {
 			games = []hostclient.Game{}
 		}
-		r.deliver(asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)})
+		res := asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)}
+		if label := r.opts.ReleaseLabel; label != nil && err == nil {
+			res.releaseLabels = make([]string, len(games))
+			for i, g := range games {
+				res.releaseLabels[i] = label(r.ctx, g)
+			}
+		}
+		r.deliver(res)
 	}()
 	return 0
 }
@@ -549,10 +556,18 @@ func (r *Instance) librarySetFavorite(L *lua.LState) int {
 }
 
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
+	return r.labeledGamesTable(games, nil)
+}
+
+func (r *Instance) labeledGamesTable(games []hostclient.Game, labels []string) *lua.LTable {
 	t := r.L.NewTable()
-	for _, g := range games {
+	for i, g := range games {
 		r.cacheGame(g.ID, g)
-		t.Append(r.gameTable(g))
+		row := r.gameTable(g)
+		if i < len(labels) && labels[i] != "" {
+			row.RawSetString("setup_label", lua.LString(labels[i]))
+		}
+		t.Append(row)
 	}
 	return t
 }

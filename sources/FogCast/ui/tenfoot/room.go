@@ -487,6 +487,7 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		Width:                  w,
 		Height:                 h,
 		Services:               roomServices{client: a.client},
+		ReleaseLabel:           a.ndsReleaseLabelLocked(pack.ID),
 		Index:                  a.roomsIndex,
 		Theme:                  a.theme,
 		ReducedMotion:          a.reducedMotion,

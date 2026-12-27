@@ -47,31 +47,41 @@ func (c *Client) NDSLaunchOptions(ctx context.Context, gameID string) (NDSOption
 		!row.RootOnline || row.State != "available" || protocol.ValidateDigest(row.SHA256) != nil {
 		return NDSOptions{}, errors.New("DS card is unavailable or has changed")
 	}
-	caps, err := c.TargetCapabilities(ctx)
+	packages, err := c.NDSPackages(ctx)
 	if err != nil {
 		return NDSOptions{}, err
 	}
-	opts := NDSOptions{GameID: gameID, CardSHA256: row.SHA256}
+	return NDSOptions{GameID: gameID, CardSHA256: row.SHA256, Packages: packages}, nil
+}
+
+// NDSPackages checks installed packages against the caller's live target
+// without asking the host to read or hash any library cards.
+func (c *Client) NDSPackages(ctx context.Context) ([]NDSPackage, error) {
+	caps, err := c.TargetCapabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if caps.Platform != "de25_nano" || !slices.Contains(caps.ProgrammingProfiles, protocol.NDSProfile) {
-		return opts, nil
+		return nil, nil
 	}
 	library, err := c.CoreLibrary(ctx)
 	if err != nil {
-		return NDSOptions{}, err
+		return nil, err
 	}
+	var packages []NDSPackage
 	for _, pkg := range library.Packages {
 		if pkg.CoreID != protocol.NDSCore {
 			continue
 		}
 		installed, err := c.CorePackage(ctx, pkg.PackageID)
 		if err != nil {
-			return NDSOptions{}, err
+			return nil, err
 		}
 		if ndsCompatible(installed.Descriptor, caps.ABIs) {
-			opts.Packages = append(opts.Packages, NDSPackage{ID: installed.PackageID, Version: installed.Descriptor.Core.Version})
+			packages = append(packages, NDSPackage{ID: installed.PackageID, Version: installed.Descriptor.Core.Version})
 		}
 	}
-	return opts, nil
+	return packages, nil
 }
 
 // Match the runtime's first compatible computer ABI. All required

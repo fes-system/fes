@@ -63,9 +63,7 @@ func TestNDSSetupRequiresRawSource(t *testing.T) {
 	}
 }
 
-func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
-	card := strings.Repeat("a", 64)
-	pkg := strings.Repeat("b", 64)
+func ndsSetupFixture() (protocol.RuntimeABI, corepackage.Descriptor) {
 	abi := protocol.RuntimeABI{ID: protocol.ComputerABIID, Major: 1, Minor: 1}
 	d := corepackage.Descriptor{Format: 2, Core: corepackage.Core{ID: protocol.NDSCore, Version: "demo"}, Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.NDSProfile}, ABI: corepackage.Contract{ID: protocol.ComputerABIID, Major: 1}}
 	for _, id := range []string{protocol.NDSLoaderInterface, "fes.memory.hps-ddr", "fes.fabric.de25-hps-window", "fes.gamepad.ports"} {
@@ -73,6 +71,13 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 		d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: id, Major: 1, Required: true})
 	}
 	d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: "fes.capture.de25-native", Major: 1})
+	return abi, d
+}
+
+func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
+	card := strings.Repeat("a", 64)
+	pkg := strings.Repeat("b", 64)
+	abi, d := ndsSetupFixture()
 	pkgs := []corepackage.Inspection{{PackageID: strings.Repeat("f", 64), Descriptor: d}, {PackageID: pkg, Descriptor: d}}
 	var reads, launches atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,5 +237,120 @@ func TestNDSSetupCancelAndGates(t *testing.T) {
 	}
 	if a.ndsSetup != nil || a.roomDetail.ID != removeEntries[0].ID {
 		t.Fatal("wrong edition")
+	}
+}
+
+func TestNDSHomeSetupLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, platform    string
+		paired, local, eligible bool
+	}{
+		{"paired", "raw", "de25_nano", true, false, true},
+		{"mixed editions", "raw", "de25_nano", true, false, true},
+		{"archive", "zip", "de25_nano", true, false, false},
+		{"unpaired", "raw", "de25_nano", false, false, false},
+		{"kit display", "raw", "de25_nano", true, true, false},
+		{"other board", "raw", "de10_nano", true, false, false},
+		{"missing loader", "raw", "de25_nano", true, false, false},
+		{"no package", "raw", "de25_nano", true, false, false},
+		{"blocked placement", "raw", "de25_nano", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRoomHost(t)
+			h.pairedLease = tc.paired
+			h.pairedLeaseBody = `{"state":"free","target_ready":true,"target_reachable":true}`
+			h.noCovers = true
+			h.games = []hostclient.Game{
+				{ID: "beacon", GameKey: "beacon", Title: "Beacon", System: "nds", Kind: tc.kind, State: "available", RootOnline: true},
+				{ID: "ribbons", GameKey: "ribbons", Title: "Ribbons", System: "nds", Kind: tc.kind, State: "available", RootOnline: true},
+			}
+			if tc.name == "blocked placement" {
+				h.games[0].Placement = hostclient.PlacementFailClosed
+			}
+			abi, d := ndsSetupFixture()
+			if tc.name == "missing loader" {
+				abi.Interfaces = abi.Interfaces[1:]
+			}
+			pkg := corepackage.Inspection{PackageID: strings.Repeat("b", 64), Descriptor: d}
+			var checks atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Has("nds_card") {
+					t.Error("browsing hashed the card")
+				}
+				out := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/api/v1/library/releases":
+					if tc.name == "mixed editions" && r.URL.Query().Get("game_key") == "beacon" {
+						zip := h.games[0]
+						zip.ID, zip.Kind = "zipped", "zip"
+						out.Encode(map[string]any{"releases": []hostclient.Game{zip, h.games[0]}})
+					} else {
+						h.server.Config.Handler.ServeHTTP(w, r)
+					}
+				case "/api/v1/target/capabilities":
+					checks.Add(1)
+					if r.Header.Get("X-FogCast-Target-ID") != "paired" || r.Header.Get("Authorization") != "Bearer sofa" {
+						t.Error("lost pairing")
+					}
+					out.Encode(protocol.TargetCapabilities{Platform: tc.platform, ProgrammingProfiles: []string{protocol.NDSProfile}, ABIs: []protocol.RuntimeABI{abi}})
+				case "/api/v1/library/core-entries":
+					fmt.Fprint(w, `{"entries":[]}`)
+				case "/api/v1/core-packages":
+					if tc.name == "no package" {
+						fmt.Fprint(w, `{"packages":[]}`)
+						return
+					}
+					out.Encode(map[string]any{"packages": []corepackage.Inspection{pkg}})
+				case "/api/v1/core-packages/" + pkg.PackageID:
+					out.Encode(pkg)
+				default:
+					h.server.Config.Handler.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			client := server.Client()
+			if tc.paired {
+				client = launcherHTTPClient("sofa", "paired")
+			}
+			a := newTestApp(NewClient(server.URL, client), 1024, 600)
+			a.SetPrefsPath(t.TempDir() + "/tenfoot.json")
+			a.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+			a.SetHomeRoom(defaultHomeID)
+			if tc.local {
+				a.SetKitDisplay("paired")
+			}
+			a.Start(t.Context())
+			t.Cleanup(a.Stop)
+			want := "Unavailable"
+			if tc.eligible {
+				want = "Set up DS"
+			}
+			s := waitFor(t, a, "Beacon Home shelf", func(s Snapshot) bool {
+				return homeFamilySettled(s) && s.Room.Destination.Label == "Beacon" && (roomTextHas(s, "○ Unavailable") || roomTextHas(s, "○ Set up DS"))
+			})
+			if !roomTextHas(s, "○ "+want) || s.Room.Destination.Status != want || s.Room.Destination.Kind == "game" {
+				t.Fatalf("want %q, got %+v", want, s.Room.Destination)
+			}
+			if (!tc.paired || tc.local || tc.kind != "raw") && checks.Load() != 0 {
+				t.Fatal("looked up a DS package for an ineligible room")
+			}
+			if !tc.eligible {
+				return
+			}
+			a.HandleCommand(CmdRight, time.Now())
+			waitFor(t, a, "second card", func(s Snapshot) bool { return s.Room.Destination.Label == "Ribbons" && roomTextHas(s, "○ Set up DS") })
+			if checks.Load() != 1 {
+				t.Fatalf("checked target %d times for one shelf", checks.Load())
+			}
+			a.HandleCommand(CmdSelect, time.Now())
+			waitFor(t, a, "Game info", func(s Snapshot) bool { return s.Room.ID == gameInfoRoomID && roomTextHas(s, "○ Set up DS") })
+			a.HandleCommand(CmdSelect, time.Now())
+			waitFor(t, a, "Details", func(s Snapshot) bool { return s.Detail.ndsAvailable })
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.roomDetail.ID != "ribbons" || a.roomDetail.LaunchEligible() || a.ndsSetup != nil || h.launchCount() != 0 {
+				t.Fatal("Confirm must open Details for the exact browse-only card")
+			}
+		})
 	}
 }

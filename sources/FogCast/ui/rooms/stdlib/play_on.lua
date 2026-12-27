@@ -8,8 +8,9 @@
 -- {game, core_id, system, label, model, origin, port, ready, word}, FES
 -- native cores before ports, then by label. A release is Ready when the
 -- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
--- with an installed core that boots a cartridge. `word` is Ready or Unavailable;
--- the host's destination check still decides at Play.
+-- with an installed core that boots a cartridge. A release needing manual
+-- setup can have a setup label instead of Unavailable. It stays unready
+-- until the host checks the selection at Play.
 --
 -- play_on.default(rows) is the row to pre-select: the core last picked for
 -- the system most recently picked from, else a Ready core remembered for
@@ -55,7 +56,7 @@ local function row_for(game, core, system)
     origin = origin,
     port = origin == "mister-port",
     ready = ready,
-    word = ready and "Ready" or "Unavailable",
+    word = ready and "Ready" or game.setup_label or "Unavailable",
   }
 end
 
