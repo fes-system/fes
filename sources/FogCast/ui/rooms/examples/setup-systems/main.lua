@@ -38,10 +38,16 @@ local function family_art(family_id, label, sys)
   return { id = family_id, label = label, variants = {}, art = { mark = string.upper(string.sub(sys, 1, 3)), ground = F.ground(nil, sys) } }
 end
 
--- A core needs the owner's files when the catalog serves none for it but
--- the core names a file to bring.
+-- Field Notes is a starter disk. Only a ROM can start the C64, regardless
+-- of the order of the catalog entries.
+local function system_file(c)
+  for _, fw in ipairs(c.firmware or {}) do
+    if c.core_id ~= "fes.c64" or fw.kind == "firmware" then return fw end
+  end
+end
+
 local function needs_rom(c)
-  return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
+  return (c.firmware_file or "") ~= "" and not system_file(c)
 end
 
 local function megabytes(bytes)
@@ -109,7 +115,8 @@ local function build_rows(snap)
     end
     local fw
     for _, c in ipairs(row.install) do
-      if c.firmware and c.firmware[1] then fw = c.firmware[1]; break end
+      fw = system_file(c)
+      if fw then break end
     end
     if row.installed then
       row.detail = "Already on this FES"
