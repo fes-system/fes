@@ -9,7 +9,7 @@ import (
 )
 
 // Only the paired launcher has this preview. Keep all chrome outside the
-// two LCDs so the drawn picture and the pen target agree even with the HUD.
+// two LCDs. Only the local gamepad pointer overlays the lower LCD.
 func drawNDSPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture) {
 	dev.Clear(loungeBackground)
 	used := map[string]struct{}{}
@@ -22,6 +22,9 @@ func drawNDSPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 		tex, ok := sessionPreviewTexture(dev, snap, textures)
 		if ok {
 			drawGPU(dev, tex, float32(r.Min.X), float32(r.Min.Y), float32(r.Dx()), float32(r.Dy()))
+			if snap.Preview.cursor.visible && !snap.Session.Stopping {
+				drawNDSCursor(dev, r, snap.Preview.cursor)
+			}
 		}
 		drawNDSGuide(dev, snap, labels, used, r, ok)
 	}
@@ -126,5 +129,30 @@ func drawNDSGuide(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, u
 		loungeLine(dev, labels, used, x+max(0, dx), y+size/5, keyW, n, true, loungeText, pair[0])
 		loungeLine(dev, labels, used, x+keyW+size, y+size/5, w-keyW-size, size, false, loungeText, pair[1])
 		y += step
+	}
+}
+
+// Keep the target pixel clear. A dark outline and light center remain
+// visible on both black and white backgrounds, even at a corner.
+func drawNDSCursor(dev gfx.Device, r image.Rectangle, c ndsCursor) {
+	r.Min.Y += r.Dy() / 2
+	x := r.Min.X + (2*c.point.X+1)*r.Dx()/512
+	y := r.Min.Y + (2*c.point.Y+1)*r.Dy()/384
+	unit := max(1, r.Dx()/224)
+	ink := loungeOnAccent
+	gap := 6 * unit
+	if c.pressed {
+		ink = gfx.RGBA(255, 199, 62, 255)
+		gap = 3 * unit
+	}
+	end := gap + 6*unit
+	for _, tick := range []image.Rectangle{
+		image.Rect(x-end, y-unit, x-gap, y+unit+1),
+		image.Rect(x+gap+1, y-unit, x+end+1, y+unit+1),
+		image.Rect(x-unit, y-end, x+unit+1, y-gap),
+		image.Rect(x-unit, y+gap+1, x+unit+1, y+end+1),
+	} {
+		fillRectI(dev, tick.Inset(-unit).Intersect(r), loungeText)
+		fillRectI(dev, tick.Intersect(r), ink)
 	}
 }

@@ -17,6 +17,7 @@ const (
 
 // PreviewSnapshot is the optional now-playing surface.
 type PreviewSnapshot struct {
+	cursor      ndsCursor
 	nds         *ndsPreview
 	captured    time.Time
 	Label       string
@@ -210,9 +211,16 @@ func (a *App) previewSnapshotLocked() PreviewSnapshot {
 	}
 	label := previewLabel
 	var captured time.Time
+	var cursor ndsCursor
 	if a.nds != nil {
 		captured = a.nds.captured
 		label = "Click or drag on the lower screen"
+		if a.ndsPenReadyLocked(a.nds, time.Now()) {
+			cursor = a.nds.cursor
+			if cursor.visible {
+				label = "Right stick aims. RT touches."
+			}
+		}
 		if a.nds.pen != nil && a.nds.pen.lidOnly {
 			label = "Lid closed. Release to open."
 		}
@@ -221,7 +229,7 @@ func (a *App) previewSnapshotLocked() PreviewSnapshot {
 		}
 	}
 	return PreviewSnapshot{
-		nds: a.nds, captured: captured,
+		nds: a.nds, captured: captured, cursor: cursor,
 		Label:       label,
 		Image:       a.previewImage,
 		FrameSeq:    a.previewSeq,

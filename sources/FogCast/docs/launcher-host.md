@@ -295,6 +295,13 @@ Click or hold the left mouse button on the lower screen to touch it.
 Drag while holding the button to move the stylus. Leaving the lower
 screen ends the stroke. Start a new press to touch again.
 
+With player one's gamepad, move the right stick to aim on the lower
+screen. Squeeze the right trigger to touch and hold it while dragging.
+The pointer starts in the center. A light tilt moves it slowly. It turns
+gold on contact and hides after three idle seconds. The mouse and gamepad
+cannot take over each other's strokes. Release the trigger before switching
+devices. The pointer appears only on the launcher.
+
 | External keyboard | DS control |
 | --- | --- |
 | Arrow keys or W A S D | D-pad |

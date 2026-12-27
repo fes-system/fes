@@ -20,7 +20,15 @@ type ndsCapture struct {
 	sequence uint32
 }
 
+// This local pointer is drawn only by the paired launcher. It never
+// changes the captured frame or the HDMI image.
+type ndsCursor struct {
+	point            image.Point
+	visible, pressed bool
+}
+
 type ndsPreview struct {
+	cursor   ndsCursor
 	session  hostclient.SessionResult
 	lease    string
 	captured time.Time

@@ -382,6 +382,9 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		}
 		if entry.info.Player == 1 {
 			ds.pad = entry
+			ds.x = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHTX))
+			ds.y = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHTY))
+			ds.trigger = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
 			ds.stop = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
 			// Stick clicks operate the lid and microphone only in DS play.
 			// Keep them out of the launcher's ordinary command list.
@@ -805,6 +808,25 @@ func attachVirtualSDLPadForTest(app *App, pads *sdlPadSet) (uint32, func(), erro
 		C.SDL_DetachVirtualJoystick(id)
 	}
 	return uint32(id), cleanup, nil
+}
+
+// A virtual joystick reports triggers across the full signed axis range.
+// SDL maps these to 0..32767 when pollGamepads reads the gamepad.
+func setVirtualSDLRightAxesForTest(pads *sdlPadSet, id uint32, x, y int16, down bool) error {
+	js := C.SDL_GetGamepadJoystick(pads.handle(C.SDL_JoystickID(id)))
+	trigger := C.Sint16(C.SDL_JOYSTICK_AXIS_MIN)
+	if down {
+		trigger = C.SDL_JOYSTICK_AXIS_MAX
+	}
+	if js == nil || !C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHTX, C.Sint16(x)) ||
+		!C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHTY, C.Sint16(y)) ||
+		!C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, trigger) {
+		return fmt.Errorf("virtual right axes: %s", sdlError())
+	}
+	C.SDL_UpdateJoysticks()
+	C.SDL_UpdateGamepads()
+	C.SDL_PumpEvents()
+	return nil
 }
 
 func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code, down bool) error {

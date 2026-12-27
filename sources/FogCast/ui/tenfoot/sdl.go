@@ -158,11 +158,11 @@ SDL_JoystickID fogcast_attach_virtual_gamepad(void) {
 	SDL_VirtualJoystickDesc desc;
 	SDL_INIT_INTERFACE(&desc);
 	desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-	desc.naxes = 2;
+	desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
 	desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
 	desc.nhats = 1;
 	desc.button_mask = 0xffffffffu;
-	desc.axis_mask = 0x00000003u;
+	desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
 	desc.name = "FogCast Smoke Pad";
 	return SDL_AttachVirtualJoystick(&desc);
 }

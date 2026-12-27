@@ -22,6 +22,7 @@ type ndsReport struct {
 type ndsStroke struct {
 	lidOnly bool // The only confirmed hold is the lid. Cleared on any new input.
 	mouse   int
+	pad     bool
 	down    bool
 	buttons map[remoteinput.Code]uint8
 	pending []ndsReport
@@ -186,7 +187,7 @@ func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
 		return false
 	}
 	if p := v.pen; p != nil && p.down {
-		if p.mouse != mouse {
+		if p.pad || p.mouse != mouse {
 			return inside
 		}
 		if inside {
@@ -201,9 +202,10 @@ func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
 	if !inside {
 		return false
 	}
+	v.cursor = ndsCursor{}
 	if button && down {
 		p := a.ndsInputLocked(v)
-		p.mouse, p.down = mouse, true
+		p.mouse, p.down, p.pad = mouse, true, false
 		p.push(ndsReport{point: point})
 	}
 	return true
@@ -212,7 +214,7 @@ func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
 func (a *App) releaseNDSPen(mouse int, all bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if v := a.nds; v != nil && v.pen != nil && (all || v.pen.down && v.pen.mouse == mouse) {
+	if v := a.nds; v != nil && v.pen != nil && (all || v.pen.down && !v.pen.pad && v.pen.mouse == mouse) {
 		v.cancelPen()
 	}
 }
@@ -227,11 +229,15 @@ func (a *App) runNDSPen(ctx context.Context, v *ndsPreview, pen *ndsStroke) {
 	}
 	v.pen = nil
 	v.failed = err != nil && err != context.Canceled
+	if err != nil || ctx.Err() != nil {
+		v.cursor = ndsCursor{}
+	}
 	// Reports can arrive after the idle cutoff while the server is closing
 	// our previous claim. They are all new. Never carry them across a failure.
 	if err == nil && ctx.Err() == nil && len(pen.pending) > 0 && a.ndsPenReadyLocked(v, time.Now()) {
 		next := a.ndsInputLocked(v)
 		next.pending, next.mouse, next.down, next.buttons = pen.pending, pen.mouse, pen.down, pen.buttons
+		next.pad = pen.pad
 	}
 }
 

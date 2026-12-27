@@ -64,3 +64,50 @@ func TestNDSPlayingLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestNDSCursorStaysOnTouchPanel(t *testing.T) {
+	for _, size := range []image.Point{{1280, 720}, {480, 270}} {
+		s := Screen{}
+		s.Layout(size.X, size.Y)
+		s.Safe = insetsFromPct(size.X, size.Y, DefaultSafeAreaPct)
+		dev, err := gfx.NewSoftware(size.X, size.Y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := ndsLCDs(s)
+		lower := r
+		lower.Min.Y += r.Dy() / 2
+		for _, pt := range []image.Point{{0, 0}, {255, 0}, {0, 191}, {255, 191}, {128, 96}} {
+			for _, press := range []bool{false, true} {
+				dev.Clear(loungeSurface)
+				drawNDSCursor(dev, r, ndsCursor{point: pt, visible: true, pressed: press})
+				dev.Present()
+				fb := dev.Framebuffer()
+				empty := fb.RGBAAt(0, 0)
+				hit := false
+				// The center of a native pixel maps to the nearest
+				// display point even on a window smaller than the LCD.
+				x0 := lower.Min.X + (2*pt.X+1)*lower.Dx()/512
+				y0 := lower.Min.Y + (2*pt.Y+1)*lower.Dy()/384
+				if fb.RGBAAt(x0, y0) != empty {
+					t.Fatal("crosshair covered its center", pt)
+				}
+				for y := 0; y < size.Y; y++ {
+					for x := 0; x < size.X; x++ {
+						if fb.RGBAAt(x, y) == empty {
+							continue
+						}
+						hit = true
+						if !image.Pt(x, y).In(lower) {
+							t.Fatalf("pointer %v drew outside lower screen at %d,%d", pt, x, y)
+						}
+					}
+				}
+				if !hit {
+					t.Fatal("missing cursor", size, pt, press)
+				}
+			}
+		}
+		dev.Close()
+	}
+}
