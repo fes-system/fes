@@ -1037,6 +1037,14 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual(result['cores'], [])
         self.assertTrue(result['lanes']['fpga'])
 
+    def test_verilator_host_dispatch_selects_no_cores(self):
+        for path in ('scripts/verilator_jobs.py', 'scripts/verilator_tools.py',
+                     'scripts/verilator_make_shell', 'scripts/verilator_make_shell.py'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/' + path])
+                self.assertEqual(result['cores'], [])
+                self.assertTrue(result['lanes']['fpga'])
+
     def test_unclassified_fpga_inputs_fail_broad(self):
         for path in ('', 'Makefile', 'toolchain.lock',
                      'toolchains/zx81-expansion.lock', 'scripts/new_helper.py',

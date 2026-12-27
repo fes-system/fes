@@ -17,6 +17,12 @@ import shutil
 import subprocess
 import sys
 
+# Fleet hosts queue Verilator compiles; --version probes stay unleased.
+try:
+    from scripts import verilator_tools as _verilator_lease  # noqa: F401
+except ImportError:
+    _verilator_lease = None
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / 'sim/verilator-5054.vlt'
 RULES = ('PROCASSINIT', 'SIMILARNAME', 'UNOPTPUBLIC', 'ALWNEVER', 'UNDRIVEN', 'MULTIDRIVEN')

@@ -161,6 +161,17 @@ these rules do not require keeping those artifacts on a host or Powerboat.
 
 GPU jobs follow the [Shared GPUs](shared-gpus.md) section.
 
+Verilator builds and simulations on Powerboat and the other listed build
+hosts go through the Verilator queue. For a pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a
+local tree, or a job that must stay on this host. Do not run raw unleased
+`verilator` or `V*` simulation binaries on Powerboat: those jobs share the
+host with Quartus, the kits and Deano's harness. `fes-hetzner` is preferred
+when it has Verilator and capacity; Verilator 5.032 is installed at
+`/usr/local/bin/verilator` there. Full rules:
+[Verilator hosts](../design/verilator-hosts.md).
+
 The four first-party modules develop only in this repository. Their former
 standalone repositories are archived; never send work or PRs there. Go import
 paths and dated provenance may keep the old names.

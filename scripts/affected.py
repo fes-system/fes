@@ -922,6 +922,9 @@ def fpga_cores(path):
     if len(parts) == 2 and parts[0] == 'scripts':
         if parts[1] == 'quartus_jobs.py':
             return (), 'Quartus host dispatch; no RTL consumer'
+        if parts[1] in ('verilator_jobs.py', 'verilator_tools.py',
+                        'verilator_make_shell', 'verilator_make_shell.py'):
+            return (), 'Verilator host dispatch; no RTL consumer'
         if parts[1] in ('sim_fes_native_video.py', 'sim_fes_coleco_native.py', 'sim_fes_native_socket.py',
                         'sim_fes_coleco_session.py'):
             return ('coleco',), 'native pixel/frame and Coleco source simulation recipes'

@@ -6,11 +6,13 @@
 nothing goes there unless a caller asks with `--burst` or `--host fes-gcp-burst`.
 `--no-burst` states the default; older checkouts need it to stay local.
 
-- **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
-  and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
-  first. Quartus DE25 jobs that declare the vendor archive also check that each
-  candidate host has the lock-matched archive installed. They use a ready local
-  slot with that archive; if none is ready, they wait, or with `--burst` probe an
+- **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py),
+  [`verilator_jobs.py`](../sources/misteross/scripts/verilator_jobs.py)
+  and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat`,
+  `chip-30x0-ai-dev` and `fes-hetzner` first. Quartus DE25 jobs that declare
+  the vendor archive also check that each candidate host has the lock-matched
+  archive installed. Verilator jobs skip a host without `verilator`. They use
+  a ready local slot; if none is ready, they wait, or with `--burst` probe an
   eligible burst host.
 - **Wake on overflow with `--burst`:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
@@ -192,7 +194,9 @@ python3 scripts/quartus_jobs.py pick --edition pro
 python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
 python3 scripts/quartus_jobs.py remote --edition pro --burst -- ...   # paid cloud time when local is full
 
-# Parallel Verilator simulations: local hosts, unless --burst allows fes-gcp-burst
+# Verilator builds and simulations: local hosts, unless --burst allows fes-gcp-burst
+python3 scripts/verilator_jobs.py status
+python3 scripts/verilator_jobs.py remote --host auto -- make sim-fes-application
 python3 scripts/sim_jobs.py status
 python3 scripts/sim_jobs.py remote --core pcxt pc386
 python3 scripts/sim_jobs.py remote --burst -- sim-fes-pcxt-dos sim-fes-de25-x87

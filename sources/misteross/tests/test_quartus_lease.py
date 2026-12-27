@@ -1338,6 +1338,17 @@ class LaunchGuardTests(unittest.TestCase):
                                         capture_output=True).returncode, 0)
         with self.assertRaises(qt.QuartusLeaseError):
             subprocess.run(["sh", "-c", "case x in x) $Q top ;; esac"], env={"Q": "true"})
+        # POSIX [ and bash [[ test commands are not glob expansions; commands in
+        # their branches are still checked.
+        self.assertEqual(qt.licensed_quartus_editions(["bash", "-c", 'if [ -n "$HOME" ]; then true; fi']), set())
+        self.assertEqual(subprocess.run(["sh", "-c", 'if [ -n "$HOME" ]; then true; fi'],
+                                        capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run(["bash", "-c", 'if [[ -n "$HOME" ]]; then true; fi'],
+                                        capture_output=True).returncode, 0)
+        for payload in ('if [ -n "$HOME" ]; then $Q top; fi',
+                        f'if [ -n "$HOME" ]; then {self.bin}/quartus_[f]it top; fi'):
+            with self.assertRaises(qt.QuartusLeaseError):
+                subprocess.run(["sh", "-c", payload], env={"Q": "true"})
         # Codex P1 at 3e1144c04: an assignment given to env as its own argument.
         with self.assertRaises(qt.QuartusLeaseError):
             subprocess.run(["env", f"Q={self.bin / 'quartus_sh'}", "sh", "-c", "$Q --flow compile top"])
