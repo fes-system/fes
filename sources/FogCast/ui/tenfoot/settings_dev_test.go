@@ -1,6 +1,7 @@
 package tenfoot
 
 import (
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,10 +145,23 @@ func TestSettingsHidesWhatNoInstalledCoreUses(t *testing.T) {
 		t.Error("versions missing from Updates")
 	}
 
+	// A core installed since the last inventory read shows its settings
+	// once Settings opens again.
 	app.mu.Lock()
-	app.localUses = localCoreUses{cpuPicture: true, midi: true}
+	fake := app.localCores.(*fakeLocalCores)
 	app.dev.state.Enabled = true
 	app.mu.Unlock()
+	fake.mu.Lock()
+	fake.cores = append(fake.cores, localcores.Core{CoreID: "fes.pc386", PackageID: "pc386-pkg", CPUPicture: true, MIDI: true})
+	fake.mu.Unlock()
+	app.mu.Lock()
+	app.openSettingsLocked()
+	app.mu.Unlock()
+	waitFor(t, app, "settings reread what the cores use", func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.localUses.midi
+	})
 	for _, id := range []string{"pc-midi-synth", settingsSectionRowPrefix + settingsSectionEffects, settingsSectionRowPrefix + settingsSectionDiagnostics} {
 		if _, ok := settingsSectionOfRow(app, id); !ok {
 			t.Errorf("%s missing with a core that uses it, in developer mode", id)
