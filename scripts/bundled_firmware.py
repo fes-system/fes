@@ -183,7 +183,7 @@ C64_FIRMWARE = dict(
 C64_NOTEBOOK = dict(
     kind='disk', id='field-notes-64', name='Field Notes 64',
     version='1.0', core_id='fes.c64', file='NOTES.d64', size=174848,
-    source_files=(f'{C64_ROOT}/NOTES.bas', 'sources/misteross/scripts/c64_basic_media.py', 'LICENSE'),
+    source_files=(f'{C64_ROOT}/examples/NOTES.bas', 'sources/misteross/scripts/c64_basic_media.py', 'LICENSE'),
     licence_paths=('LICENSE',), licence='GPL-3.0-or-later', licence_name='GNU GPL v3 or later',
     notice='A BASIC notebook with eight page slots. In Your disks, make a Field Notes 64 disk. '
            'Start it and press Shift+Escape at READY. Use W to write and R to read a page.')

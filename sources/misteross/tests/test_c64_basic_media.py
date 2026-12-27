@@ -9,13 +9,31 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-LISTING = ROOT / 'firmware/c64/NOTES.bas'
+LISTING = ROOT / 'firmware/c64/examples/NOTES.bas'
 with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
     import c64_basic_media
     from c64_gcr import offset, sector_count
 
 
 class BasicDiskTests(unittest.TestCase):
+    def test_basic_lab_menu_starts_first_and_lists_each_example(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / 'lab.d64'
+            command = [sys.executable, str(ROOT / 'scripts/c64_basic_media.py'), '--lab']
+            for invalid in ([str(output), str(LISTING)], [str(output.with_suffix('.prg'))]):
+                self.assertNotEqual(subprocess.run(command + invalid, capture_output=True).returncode, 0)
+            self.assertFalse(any(Path(work).iterdir()))
+            subprocess.run([*command, str(output)], check=True)
+            data = output.read_bytes()
+        self.assertEqual(len(data), 174848)
+        self.assertEqual(data[offset(18, 0) + 144:][:16], b'FES BASIC LAB'.ljust(16, b'\xa0'))
+        directory = data[offset(18, 1):][:256]
+        names = [directory[i+5:i+21].rstrip(b'\xa0') for i in range(0, 256, 32) if directory[i+2] == 0x82]
+        self.assertEqual(names, [b'START', b'HELLO', b'PALETTE', b'WAVES', b'NOTES'])
+        self.assertFalse(any(directory[5*32:]))
+        self.assertEqual(data, c64_basic_media.disk(
+            [LISTING.parent / (name.decode() + '.bas') for name in names], 'FES BASIC LAB'))
+
     def test_notebook_can_be_rebuilt_from_its_text(self):
         image = c64_basic_media.disk([LISTING], 'Field Notes 64')
         self.assertEqual(len(image), 174848)

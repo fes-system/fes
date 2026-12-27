@@ -17,13 +17,14 @@ import (
 // the C64's, Atari ST's or PC/XT's. The picker shows one level at a time: the
 // shelf, one disk's actions, a confirmation, or the new-disk form.
 type diskShelfState struct {
-	CoreID      string
-	PackageID   string
-	Loaded      bool
-	CanMake     bool
-	HasNotes    bool
-	NewNotebook bool
-	Sizes       []diskShelfSize
+	CoreID       string
+	PackageID    string
+	Loaded       bool
+	CanMake      bool
+	HasNotes     bool
+	NewNotebook  bool
+	OpenNotebook string // ID of the new personal copy to select after a successful refresh
+	Sizes        []diskShelfSize
 	// Contents are what a new disk can hold, the first the default: a
 	// PC/XT disk can start FreeDOS when the host has it, or be blank.
 	Contents    []diskShelfContents
@@ -124,6 +125,7 @@ func (a *App) openDiskShelfLocked(action rooms.Action) {
 func (a *App) loadDiskShelfLocked(during, after string) {
 	s := &a.coreLibrary
 	core, pkg := s.Shelf.CoreID, s.Shelf.PackageID
+	open := s.Shelf.OpenNotebook
 	s.Shelf = diskShelfState{CoreID: core, PackageID: pkg}
 	s.Index = 0
 	s.Status = during
@@ -173,6 +175,18 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 			}
 			s.Shelf.CanMake = len(s.Shelf.Sizes) > 0
 			break
+		}
+		// Offer Start on the refreshed personal copy. Never start a session
+		// on creation, or select a different disk with the same title.
+		if open != "" {
+			for i := range shelf.Disks {
+				d := shelf.Disks[i]
+				if d.GameID == open && d.PackageID == pkg && d.Made && !d.InDrive && d.Kept == hostclient.ShelfKeptNone {
+					s.Shelf.Disk = &d
+					s.Status = "At READY, press Shift+Escape. Use W to write a page and R to read one."
+					return
+				}
+			}
 		}
 		switch {
 		case after != "":
@@ -459,8 +473,10 @@ func (a *App) makeDiskShelfDiskLocked() {
 		req.Contents = st.Contents[st.NewContents%len(st.Contents)].Value
 	}
 	s.Status = "Making " + name + "…" + diskShelfSlow
+	var created hostclient.ShelfDisk
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
-		_, err := a.client.NewShelfDisk(ctx, core, req)
+		var err error
+		created, err = a.client.NewShelfDisk(ctx, core, req)
 		if err != nil {
 			return diskShelfError(err)
 		}
@@ -468,7 +484,7 @@ func (a *App) makeDiskShelfDiskLocked() {
 	}, func() {
 		done := "Made " + name + "."
 		if req.Contents == protocol.FieldNotes64 {
-			done += " Start this disk and press Shift+Escape at READY. Use W to write and R to read."
+			st.OpenNotebook = created.GameID
 		}
 		a.diskShelfChangedLocked(done)
 	})

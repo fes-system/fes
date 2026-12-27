@@ -71,7 +71,8 @@ class HilPlanTest(unittest.TestCase):
     def test_c64_catalog_firmware_uses_both_kit_types(self):
         planner = hil_module()
         for path in ('firmware/c64/basic.asm', 'firmware/c64/characters.py',
-                     'firmware/c64/NOTES.bas', 'scripts/c64_basic_media.py',
+                     'firmware/c64/examples/NOTES.bas', 'firmware/c64/examples/START.bas',
+                     'scripts/c64_basic_media.py',
                      'scripts/build_c64_openrom.py'):
             plan = planner.plan(['sources/misteross/' + path], texts={})
             self.assertEqual(plan['decision'], 'OVERLAY core:c64 core:de25-c64')

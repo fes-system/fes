@@ -754,7 +754,8 @@ The 1541 is device 8, media unit 0.
 
 When [Field Notes 64](../../../docs/bundled-firmware.md#field-notes-64)
 is installed, **Your disks** also offers **New Field Notes 64 notebook**.
-Choose **Make the notebook**, start it and press Shift+Escape at READY.
+Choose **Make the notebook**, then **Start the computer with this disk**.
+Press Shift+Escape at READY.
 Press 1 to edit a line, Return to finish it, W then 1 to write the first
 page, and R then 1 to read it. Each notebook has eight slots. New copies
 get their own titles and saved changes. The starter disk stays unchanged.

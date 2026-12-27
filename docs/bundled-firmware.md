@@ -181,9 +181,10 @@ and Deano's approval before listing the first firmware entries.
 
 On a channel carrying the Field Notes 64 disk, installing either C64
 package also downloads a clean notebook. At **Your disks**, select
-**New Field Notes 64 notebook** and then **Make the notebook**. Open the
-disk and press Shift+Escape at READY. You can also enter `LOAD"NOTES",8`
-and then `RUN`. The C64 still boots to BASIC without a disk.
+**New Field Notes 64 notebook** and then **Make the notebook**. Choose
+**Start the computer with this disk** and press Shift+Escape at READY.
+You can also enter `LOAD"NOTES",8` and then `RUN`. The C64 still boots to
+BASIC without a disk.
 
 - Press 1 through 8 to edit a line. Each holds 32 characters. Press Return
   to finish it. Double quotes are reserved for the file format.
@@ -198,18 +199,22 @@ and then `RUN`. The C64 still boots to BASIC without a disk.
 
 The `field-notes-64` object is a 35-track disk for `fes.c64` with
 `kind = "disk"` and no ROM ID. It needs `fes.media.c64-disk-write`.
-The [BASIC listing](../sources/misteross/firmware/c64/NOTES.bas) and
+The [BASIC listing](../sources/misteross/firmware/c64/examples/NOTES.bas) and
 [builder](../sources/misteross/scripts/c64_basic_media.py) ship under
 GPL-3.0-or-later. The catalog manifest pins both files and the licence
 to the source commit. Build your own media from the FES root with
 Python 3.11 or later. Each command requires a new output file.
 
 ```sh
-listing=sources/misteross/firmware/c64/NOTES.bas
+listing=sources/misteross/firmware/c64/examples/NOTES.bas
 python3 sources/misteross/scripts/c64_basic_media.py NOTES.d64 "$listing" --label "FIELD NOTES 64"
 python3 sources/misteross/scripts/c64_basic_media.py NOTES.prg "$listing"
 python3 sources/misteross/scripts/c64_tape.py NOTES.prg NOTES.tap --name NOTES
 ```
+
+For the [BASIC Lab menu and editable examples](../sources/misteross/firmware/c64/examples/README.md),
+run `python3 sources/misteross/scripts/c64_basic_media.py --lab basic-lab.d64`.
+Start the disk with Shift+Escape and press **4** to open the notebook.
 
 The tape carries the BASIC program. Keep a writable disk in drive 8 to
 save pages. Each page is a two-sector SEQ file named `FES NOTE 1` through

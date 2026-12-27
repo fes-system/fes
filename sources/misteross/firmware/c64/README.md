@@ -40,6 +40,13 @@ first program. Type `RUN` for a BASIC program or follow the author's
 start instructions for machine code. Shift+RUN/STOP types the first-file
 load and queues `RUN`.
 
+Try [BASIC Lab](examples/README.md) for a menu and editable programs.
+Build it from the FES root with
+`python3 sources/misteross/scripts/c64_basic_media.py --lab basic-lab.d64`.
+Start the disk with Shift+Escape. Press **4** to open Field Notes 64,
+edit a line with **1** and Return, then press **W** and **1** to save
+the first page on a writable disk. Press **R** and **1** to read it.
+
 ## What runs
 
 The computer boots directly to a tokenizing interpreter with 38,911 BASIC

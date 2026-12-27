@@ -279,8 +279,25 @@ class OpenC64SystemTests(unittest.TestCase):
                 expected[start:start+256] = bytes(range(256))
                 self.assertEqual(self.saved_disk, expected)
 
+    def test_basic_lab_chains_to_field_notes_and_reopens_a_page(self):
+        disk = c64_basic_media.basic_lab()
+        for model in ('pal', 'ntsc'):
+            with self.subTest(model=model):
+                def menu(image, keys):
+                    return self.boot('LOAD"*",8', 'RUN', '4' + keys, disk=image, writable=True,
+                                     model=model, cycles=130_000_000)[1]
+
+                rows = menu(disk, '1FIRST FIELD NOTE\nW1Q')
+                self.assertIn('SAVED FES NOTE 1.', rows)
+                written = self.saved_disk
+                self.assertNotEqual(written, disk)
+                rows = menu(written, 'R1Q')
+                self.assertIn('LOADED FES NOTE 1.', rows)
+                self.assertTrue(any('FIRST FIELD NOTE' in row for row in rows))
+                self.assertEqual(self.saved_disk, written)
+
     def test_field_notes_disk_reopens_a_page_on_cold_boot(self):
-        listing = Path(__file__).resolve().parents[1] / 'firmware/c64/NOTES.bas'
+        listing = Path(__file__).resolve().parents[1] / 'firmware/c64/examples/NOTES.bas'
         disk = c64_basic_media.disk([listing], 'FIELD NOTES 64')
         for model in ('pal', 'ntsc'):
             with self.subTest(model=model):

@@ -349,7 +349,7 @@ class CatalogOpenROMTests(unittest.TestCase):
         disk = (obj / staged['file']).read_bytes()
         self.assertEqual(sha(disk), staged['sha256'])
         self.assertEqual(sha(disk), '6ee50338ee71d612fa459abdd5531efee0c1535dedd286c6014d649b8120b711')
-        listing = self.root / fw.C64_ROOT / 'NOTES.bas'
+        listing = self.root / fw.C64_ROOT / 'examples/NOTES.bas'
         listing.write_text('10 END\n')
         with self.assertRaisesRegex(ValueError, 'NOTES.bas differs'):
             fw.stage_catalog(self.root / 'bad', self.root, commit, (fw.C64_NOTEBOOK,))

@@ -600,8 +600,15 @@ func TestC64FieldNotesShelf(t *testing.T) {
 	if got := h.snapshotCalls(); len(got) < 2 || got[len(got)-2] != want {
 		t.Fatalf("make notebook: %q", got)
 	}
-	if snap := shelfSnap(a); len(snap.Rows) != 3 || !strings.Contains(snap.Status, "Shift+Escape") {
-		t.Fatalf("missing launch help: %+v", snap)
+	if snap := shelfSnap(a); snap.Title != "Field Notes 64" || snap.Index != 0 || len(snap.Rows) == 0 ||
+		snap.Rows[0].Kind != "shelf-start" || !strings.Contains(snap.Status, "Shift+Escape") {
+		t.Fatalf("not ready to start the new notebook: %+v", snap)
+	}
+	a.mu.Lock()
+	a.diskShelfBackLocked()
+	a.mu.Unlock()
+	if snap := shelfSnap(a); len(snap.Rows) != 3 || snap.Rows[2].Kind != "shelf-disk:fpga-field-notes-64" {
+		t.Fatalf("personal disk missing after Back: %+v", snap)
 	}
 	shelfPick(t, a, "shelf-notebook")
 	if got := shelfSnap(a).Rows[0].Name; got != "Name · Field Notes 64 2" {
@@ -623,6 +630,16 @@ func TestC64FieldNotesShelf(t *testing.T) {
 		if !strings.Contains(s, "drive 8") {
 			t.Fatal(s)
 		}
+	}
+}
+
+func TestC64NotebookKeepsShelfWhenChangesUnknown(t *testing.T) {
+	a, _ := newShelfAppFor(t, &shelfHost{core: "fes.c64", keptKnown: false, notes: true,
+		sizes: [2]int64{protocol.C64DiskBytes, protocol.C64DiskBytes}})
+	shelfPick(t, a, "shelf-notebook")
+	shelfPick(t, a, "shelf-make")
+	if snap := shelfSnap(a); snap.Title != "Your disks" || len(snap.Rows) != 3 || !strings.Contains(snap.Status, "Made Field Notes") {
+		t.Fatalf("unknown changes should leave the full shelf open: %+v", snap)
 	}
 }
 

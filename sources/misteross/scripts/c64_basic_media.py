@@ -138,17 +138,28 @@ def disk(paths, label):
     return bytes(data)
 
 
+def basic_lab(label='FES BASIC LAB'):
+    """Put the menu first so Shift+RUN/STOP always starts it."""
+    folder = Path(__file__).resolve().parents[1] / 'firmware/c64/examples'
+    return disk([folder / f'{name}.bas' for name in ('START', 'HELLO', 'PALETTE', 'WAVES', 'NOTES')], label)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='new .prg or .d64 file')
-    parser.add_argument('listings', nargs='+', type=Path, help='BASIC text files in disk order')
-    parser.add_argument('--label', default='MY C64 PROGRAMS', help='D64 volume label')
+    parser.add_argument('listings', nargs='*', type=Path, help='BASIC text files in disk order')
+    parser.add_argument('--label', help='D64 volume label')
+    parser.add_argument('--lab', action='store_true', help='build the complete BASIC Lab disk with Field Notes 64')
     args = parser.parse_args()
     try:
-        if args.output.suffix.lower() == '.prg' and len(args.listings) == 1:
+        if args.lab:
+            if args.listings or args.output.suffix.lower() != '.d64':
+                parser.error('use --lab with a .d64 output and no extra listings')
+            raw = basic_lab() if args.label is None else basic_lab(args.label)
+        elif args.output.suffix.lower() == '.prg' and len(args.listings) == 1:
             raw = program(args.listings[0])
         elif args.output.suffix.lower() == '.d64':
-            raw = disk(args.listings, args.label)
+            raw = disk(args.listings, args.label if args.label is not None else 'MY C64 PROGRAMS')
         else:
             parser.error('use .prg with one listing or .d64 with one to eight')
         with args.output.open('xb') as f:
