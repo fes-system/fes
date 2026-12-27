@@ -66,6 +66,14 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 	// collection is still that system's games).
 	folderOf := map[string]protocol.System{}
 	folderAt := map[protocol.System]int{}
+	// A folder that is itself named for a system (NES, picked from inside
+	// a collection) is that system's games folder.
+	if sys, ok := folderNameSystem(filepath.Base(root), order); ok {
+		folderOf[root] = sys
+		folderAt[sys] = 0
+		plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: root})
+		order = nil // no folder below it is another system's
+	}
 	for _, sys := range order {
 		for _, m := range MatchSuggestedFolders(root, sys, nil, extensions[sys], maxCount) {
 			if _, taken := folderOf[m.Path]; taken {
@@ -132,7 +140,9 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 			}
 		}
 	}
-	walk(root, 0, "", false)
+	if _, named := folderOf[root]; !named {
+		walk(root, 0, "", false)
+	}
 	for path, sys := range folderOf {
 		walk(path, 0, sys, false)
 	}
@@ -213,6 +223,20 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 	plan.Unplaced = min(unplaced, maxCount)
 	sort.SliceStable(plan.Systems, func(i, j int) bool { return plan.Systems[i].GameCount > plan.Systems[j].GameCount })
 	return plan
+}
+
+// folderNameSystem is the first system in order with name as one of its
+// folder aliases.
+func folderNameSystem(name string, order []protocol.System) (protocol.System, bool) {
+	for _, sys := range order {
+		for _, alias := range SuggestedFolders(sys, nil) {
+			segs, ok := parseSafeRelSegments(alias)
+			if ok && len(segs) == 1 && strings.EqualFold(segs[0], name) {
+				return sys, true
+			}
+		}
+	}
+	return "", false
 }
 
 // holdsArchive reports whether dir holds a zip, up to two levels down: the

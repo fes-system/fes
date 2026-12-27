@@ -114,3 +114,16 @@ func TestPlanFolderCountsANestedFolderPastAHugeOne(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 }
+
+// A folder picked from inside a collection, named for its system, is that
+// system's folder, zips and all.
+func TestPlanFolderTakesAFolderNamedForASystem(t *testing.T) {
+	root := filepath.Join(planTree(t, "Genesis/sonic.md", "Genesis/zipped.zip", "Genesis/more/streets.bin"), "Genesis")
+	plan := PlanFolder(root, planOrder, planExts, 100)
+	if len(plan.Systems) != 1 || plan.Unplaced != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if md := plan.Systems[0]; md.System != protocol.SystemMegaDrive || md.Path != root || md.Loose || md.GameCount != 3 {
+		t.Fatalf("mega drive = %+v", md)
+	}
+}
