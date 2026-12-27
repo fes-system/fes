@@ -367,8 +367,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('machine/transport.py', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/sdram.py', ['pcxt']),
+        for path, cores in (('machine/sdram.py', ['pcxt']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
                             ('producers/build_c64_package.py', ['c64']),
                             ('pcxt/derive.py', ['pcxt']), ('pcxt/pcxt-clocks.sdc', ['pcxt']),
@@ -391,6 +390,8 @@ class AffectedTests(unittest.TestCase):
                             ('shared-rtl/fes_menu_reader.v', ['c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('shared-rtl/fes_menu_video.v', ['c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'zx81']),
                             ('shared-rtl/fes_menu_control.v', ['c64', 'cdi', 'menu', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/fes_de25_computer_transport.v', ['c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'zx81']),
+                            ('shared-rtl/generated/fes_de25_computer.vh', ['c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_computer_mailbox.v', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_display_plane.v', ['c64', 'pc386', 'pcp5', 'pcxt', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
@@ -712,24 +713,21 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_coleco_native.py': {'coleco'},
             'scripts/sim_fes_coleco_session.py': {'coleco'},
             'scripts/sim_fes_native_socket.py': {'coleco'},
-            'cores/fes-common/rtl/coleco_vdp.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64',
+            'cores/fes-common/rtl/coleco_vdp.sv': {'coleco'},
+            'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco'},
+            'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco'},
+            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'menu', 'ramtest'},
+            'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest'},
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'zx81', 'coleco', 'apple2', 'c64',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'zx81', 'coleco', 'apple2', 'c64',
                                                     'pc286', 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
-            'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
-            'cores/fes-pong/sim/board_models.v': {'pong', 'riscv'},
+            'cores/fes-common/rtl/fes_sn76489.sv': {'coleco'},
+            'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco'},
+            'cores/fes-pong/sim/board_models.v': {'pong'},
             'cores/pong/rtl/pong_game.sv': {'pong'},
-            'cores/fes-sms/rtl/sms_vdp.sv': {'sms'},
             'cores/fes-zx81/rtl/zx81_machine.sv': {'zx81'},
-            'cores/fes-sg1000/diagnostic/generate.py': {'sg1000'},
-            'cores/fes-sms/rtl/new_unit.sv': {'sms'},
             'scripts/sim_fes_application.py': {'application'},
             'cores/fes-common/sim/gp_tb.cpp': {'application'},
             'cores/fes-common/sim/audio_tb.cpp': {'application'},
@@ -768,9 +766,9 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_apple2_slot_card.py': {'apple2'},
             'scripts/c64_slots.py': {'c64'},
             'scripts/build_c64_slot_card.py': {'c64'},
-            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
-            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
-            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco', 'sg1000', 'sms', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco', 'zx81'},
+            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco', 'zx81'},
+            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco', 'zx81'},
             'cores/fes-common/sim/z80/cpu_tb.cpp': {'z80'},
             'cores/fes-common/sim/z80/new_fixture.bin': {'z80'},
             'scripts/sim_fes_z80.py': {'z80'},
@@ -779,8 +777,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-c64/rtl/c64_system_pll.v': {'c64'},
             'cores/fes-common/rtl/ay/zonx_ay.v': {'zx81'},
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'pcxt'},
-            'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
-            'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
+            'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
             'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'c64', 'pc386'},
             'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
@@ -816,9 +813,6 @@ class AffectedTests(unittest.TestCase):
             'scripts/yosys_netlist.py': {'pc386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
             'cores/fes-common/rtl/i386/toolchain.lock': {'pc386'},
-            'cores/fes-common/sim/riscv/rv32_model.h': {'riscv'},
-            'cores/fes-riscv/firmware/firmware.S': {'riscv'},
-            'scripts/sim_fes_riscv.py': {'riscv'},
             'cores/fes-common/rtl/m68000/m68000.sv': {'m68000'},
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
@@ -841,7 +835,7 @@ class AffectedTests(unittest.TestCase):
     def test_producer_software_does_not_recompile_unchanged_rtl(self):
         for path in ('scripts/build_fes_coleco_oss.py',
                      'scripts/fes_build_common.py', 'scripts/core_package.py',
-                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_sms.py',
+                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_coleco.py',
                      'tests/test_export_core_package.py', 'tests/test_coleco_sim_shards.py',
                      'scripts/rom_map.py', 'scripts/rom_map_oracle.py', 'tests/test_rom_map.py',
                      'tests/test_core_package_v3.py',
@@ -1059,10 +1053,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertFalse(result['test_modes']['video'])
 
     def test_mixed_changes_union_consumers_and_keep_software_lane(self):
-        result = plan(['sources/misteross/scripts/build_fes_sms.py',
-                       'sources/misteross/cores/fes-sms/rtl/sms_vdp.sv',
+        result = plan(['sources/misteross/scripts/build_fes_coleco.py',
+                       'sources/misteross/cores/fes-coleco/rtl/coleco_top.v',
                        'sources/misteross/cores/fes-zx81/sim/machine_tb.cpp'])
-        self.assertEqual(set(result['cores']), {'sms', 'zx81'})
+        self.assertEqual(set(result['cores']), {'coleco', 'zx81'})
         self.assertTrue(result['lanes']['fpga'])
 
     def test_consumer_rules_cover_current_simulation_and_producer_sources(self):
@@ -1081,8 +1075,6 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 # test_de25nano_reference_computer.py checks its RTL inputs.
                 continue
             targets = ['sim-fes-' + core]
-            if core in ('sg1000', 'sms'):
-                targets.append('sim-fes-' + core + '-oss')
             recipe = subprocess.check_output(
                 ['make', '--no-print-directory', '--dry-run', 'VERILATOR=true', *targets],
                 cwd=root, env=environment, text=True)
@@ -1092,7 +1084,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
+            if core in ('application', 'menu', 'z80', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'cdi':
                 sources.append(root / 'boards/de25nano/cdi/sim.py')
@@ -1521,8 +1513,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                     self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
 
     def test_reason_names_the_cores_the_nightly_covers(self):
-        reasons = plan(['sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])['reasons']
-        self.assertTrue(reasons[0].endswith('nightly covers sg1000, sms'), reasons)
+        reasons = plan(['sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv'])['reasons']
+        self.assertTrue(reasons[0].endswith('nightly covers coleco, zx81'), reasons)
 
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))

@@ -474,15 +474,16 @@ class HilPlanTest(unittest.TestCase):
 
     def test_producer_script_suffixes_map_to_canonical_cores(self):
         path = self.work / 'producers.files'
-        path.write_text('\n'.join((
-            'sources/misteross/scripts/build_fes_sg1000_oss.py',
-            'sources/misteross/scripts/build_fes_ramtest_quartus.py',
-        )) + '\n')
+        path.write_text('sources/misteross/scripts/build_fes_ramtest_quartus.py\n')
         result = run('classify', '--paths-file', path, '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
         components = set(json.loads(result.stdout)['components'])
-        self.assertTrue({'core:sg1000', 'core:ramtest'} <= components, components)
-        self.assertTrue({'core:sg1000-oss', 'core:ramtest-quartus'}.isdisjoint(components), components)
+        self.assertIn('core:ramtest', components)
+        self.assertNotIn('core:ramtest-quartus', components)
+        # An expansion archive imports each remaining -oss producer, so the
+        # plan escalates them; their own rule still names the deployed core.
+        row = hil_module().classify_path('sources/misteross/scripts/build_fes_c64_oss.py')
+        self.assertEqual(row['component'], 'core:c64')
         # The selected Coleco producer escalates through its video-part import,
         # but its own rule must still name the deployed core.
         row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_socket_v2.py')
@@ -570,7 +571,7 @@ class HilPlanTest(unittest.TestCase):
         texts = plan.script_texts()
         pll = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
         consumers = {row['component'] for row in plan.core_consumers(pll, texts)}
-        for component in ('core:pong', 'core:ramtest', 'core:riscv'):
+        for component in ('core:pong', 'core:ramtest'):
             self.assertIn(component, consumers)
         # build_fes_splash imports build_fes_pong, whose names reach this file, so
         # the boot /idle.rbf may change: the splash rule forces a full image.

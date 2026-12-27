@@ -44,11 +44,8 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 | `fes.ramtest` | Current | OSS | Quartus | pad, HDMI | [README](../sources/misteross/cores/fes-ramtest/README.md) |
 | ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus | tape, keys, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.coleco` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-coleco/README.md) |
-| `fes.sms` | Aging | OSS | — | cart, keys, HDMI | [README](../sources/misteross/cores/fes-sms/README.md) |
-| `fes.sg1000` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-sg1000/README.md) |
 | `fes.apple2` | Aging | OSS | — | disk, keys, HDMI | [README](../sources/misteross/cores/fes-apple2/README.md) |
 | C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current | OSS | Quartus | tape, disk, keys, HDMI | [README](../sources/misteross/cores/fes-c64/README.md) |
-| `fes.riscv` | Aging | OSS | — | pad, HDMI | [README](../sources/misteross/cores/fes-riscv/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
@@ -75,7 +72,7 @@ The release classifications below remain v1, v2 and held back. Tenfoot Home, fir
 
 - **v1:** `fes.zx81`, `fes.c64`
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
-- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, `fes.riscv`, `fes.pc286`
+- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.apple2`, `fes.pc286`
 
 ## DE25 tier 1 progress
 
@@ -105,19 +102,19 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 ## Quality tier
 
-The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco, SMS, SG-1000 and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.
+The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.
 
 Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it.
 
 | Quality tier | Meaning |
 | --- | --- |
 | Tier 1 | Release quality and supported. Decided set: ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386 on DE10. |
-| Tier 2 pending | The plan puts Coleco, SMS, SG-1000 and Apple II at tier 2 once they meet the port, and names no tier before that. |
-| Outside the ladder | Utilities and demos: Pong, RAM Tester and RISC-V. |
+| Tier 2 pending | The plan puts Coleco and Apple II at tier 2 once they meet the port, and names no tier before that. |
+| Outside the ladder | Utilities and demos: Pong and RAM Tester. |
 
 - **Tier 1:** `fes.zx81`, `fes.c64`, `fes.pcxt-dos`, `fes.pc386`
-- **Tier 2 pending:** `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`
-- **Outside the ladder:** `fes.pong`, `fes.ramtest`, `fes.riscv`
+- **Tier 2 pending:** `fes.coleco`, `fes.apple2`
+- **Outside the ladder:** `fes.pong`, `fes.ramtest`
 
 ## Open
 
@@ -130,12 +127,10 @@ These cells are still open. The wording is in [`support-matrix.json`](support-ma
 
 ## Needs Deano
 
-- SMS and SG-1000 are outside the first-party catalog; their development recipes remain registered. Tier aging uses owned RTL on 2026-10-06 and kit diagnostics on 2026-09-29. The catalog flag was not used.
 - Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.
 - Apple II kit diagnostic is 2026-09-27. Owned RTL is 2026-10-06 (#549). No later kit note was found.
 - Open issues on each row are title matches, not a full blocker audit.
 - RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).
-- SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.
-- fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.
+- Apple II's newest owned RTL is the original-glyph campaign (#1819). The owned-RTL rule counts it as core activity, so the freshness tier cannot be read as development activity on that row.
 - Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.
 - fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware).

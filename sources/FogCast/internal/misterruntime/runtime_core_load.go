@@ -329,7 +329,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			return CoreActivation{}, false, apiErr
 		}
 	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.Model3Core {
-		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 needs a supported Step 1.0 ROM set", Phase: "admission"}
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 needs a supported ROM set", Phase: "admission"}
 	}
 	// A machine without a settings record binds the game to its disks alone.
 	// Only a machine with a settings record uses it for core data too.
