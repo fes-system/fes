@@ -1,4 +1,4 @@
-# Games the DE25 kit tests play on MiSTer ports that show nothing without one.
+# Games the DE25 kit tests play on cores that show nothing without one.
 #
 # Neither the games nor the BIOS files can be shipped: they are the kit host's
 # own, under these folders (FES_DE25_GAMES and FES_DE25_BIOS name others).
@@ -93,3 +93,9 @@ mra = { repo = "Arcade-TimePilot_MiSTer", commit = "f72a3665bbdfe9fb31b77353c8fc
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/arkanoid.zip", to = "mame/arkanoid.zip" }]
 mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7", path = "releases/Arkanoid (W).mra", sha256 = "47a13f2a00a53bbc512e711bb28aee0db08479c0f2a4cb4ae0dfc40316b8c78d" }
+
+# Native Step 1.0 arcade family; FogCast refuses bare core-entry launches
+# without a verified Step 1.0 ROM set.
+[cores."fes.model3"]
+system = "model3"
+files = [{ from = "Arcade/MAME/0.256/roms/vf3.zip", to = "vf3.zip" }]
