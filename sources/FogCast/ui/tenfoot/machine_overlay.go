@@ -49,6 +49,42 @@ func (a *App) machineArtLocked() string {
 	return ""
 }
 
+// SetRunningMachineModel supplies the model applied at launch, including
+// media overrides. The provider runs under App.mu and must only read memory.
+func (a *App) SetRunningMachineModel(model func(coreID, packageID string, generation uint64) (uint16, bool)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.runningMachineModel = model
+}
+
+// Only the surround follows the model. The keyboard and media controls
+// retain their own capability checks and machine family.
+func (a *App) surroundCaseLocked() string {
+	p := a.session.CorePackage
+	if a.nativeSessionDisplay && a.runningMachineModel != nil && a.session.State == "active" &&
+		p != nil && p.PackageID != "" && p.Generation != 0 {
+		if model, ok := a.runningMachineModel(p.CoreID, p.PackageID, p.Generation); ok {
+			// Word 0 of each family's fes.machine.model layout.
+			switch p.CoreID {
+			case "fes.zx81":
+				names := [...]string{"zx81", "zx80", "ts1000", "ts1500"}
+				if int(model) < len(names) {
+					return names[model]
+				}
+			case "fes.spectrum":
+				if model == 2 {
+					return "spectrum-plus3"
+				}
+			case "fes.c64":
+				if model == 4 || model == 5 {
+					return "c64c"
+				}
+			}
+		}
+	}
+	return a.machineArtLocked()
+}
+
 func mediumArt(i protocol.RuntimeContract) string {
 	switch i {
 	case protocol.C64DiskInterface():
@@ -67,10 +103,22 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 	if machine == "" || s.CorePackage == nil {
 		return ""
 	}
+	// Normalize the case for unit checks without changing the controls.
+	switch machine {
+	case "spectrum-plus3":
+		machine = "spectrum"
+	case "c64c":
+		machine = "c64"
+	case "zx80", "ts1000", "ts1500":
+		machine = "zx81"
+	}
 	var disk, tape bool
 	for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
 		if u.State != protocol.MediaUnitReady {
 			continue
+		}
+		if machine == "zx81" && u.Interface == protocol.Zx81TapeInterface() {
+			return "zx81-tape"
 		}
 		switch mediumArt(u.Interface) {
 		case "d64":
@@ -87,6 +135,13 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 				continue
 			}
 			switch u.Format {
+			case "":
+				// FesOS omits format for ZX81 tapes. The file extension
+				// belongs to the picker, not the mounted unit.
+				iface := protocol.Zx81TapeInterface()
+				if machine == "zx81" && u.Unit == protocol.Zx81TapeUnit && sessionHasCoreInterface(s, iface.ID, iface.Major) {
+					return "zx81-tape"
+				}
 			case "c64-d64":
 				if machine == "c64" && u.Unit == protocol.C64DiskUnit {
 					return "d64"
@@ -114,7 +169,7 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
-	s.Machine = a.machineArtLocked()
+	s.Machine = a.surroundCaseLocked()
 	s.Medium = mountedArt(a.session, s.Machine)
 	if a.nativeSessionPicture != nil {
 		s.Picture = a.nativeSessionPicture()
