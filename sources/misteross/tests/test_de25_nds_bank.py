@@ -78,6 +78,7 @@ def fixture(directory):
         release(bank.PORT, bank.SESSION + f'clocks[{i}]', reset=False)
     for flag in ('aw_pending', 'w_pending', 'abandoned', 'bad_read', 'guest|backing|discard'):
         release(bank.PORT, bank.SESSION + 'loader|' + flag, reset=False)
+    release(bank.PORT, bank.PORT + '[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X83_Y12_N0_I65_dff', reset=False)
     for target in bank.LOCK_CLEAR:
         release(bank.PORT, target)
     release(bank.PORT, bank.ARCH + 'controller_reset', reset=False)
@@ -210,6 +211,19 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.subTest(node=node), self.assertRaisesRegex(BuildError, 'missing'):
                 bank.review_reports(self.reports)
 
+    def test_retimed_write_data_flag_needs_the_clocked_reset_load(self):
+        files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
+        flag = 'loader|w_pending'
+        originals = {p: p.read_text() for p in files}
+        for path, text in originals.items():
+            path.write_text(text.replace(flag, flag + '~SCLR_dff'))
+        bank.review_reports(self.reports)
+        for suffix in ('~.comb', '~ENA_dff', '~SCLR_dff~DUPLICATE'):
+            for path, text in originals.items():
+                path.write_text(text.replace(flag, flag + suffix))
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(BuildError, 'synchronous reset consumer'):
+                bank.review_reports(self.reports)
+
     def test_port_size_bit_has_both_halves_or_one_complete_load(self):
         files = [self.reports / name for name in ('topology.tsv', 'paths.tsv')]
         bit = 'rom_bytes[8]'
@@ -227,7 +241,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'
         original = report.read_text()
-        for node in ('i27~0_R12', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
+        for node in ('sync_regs[1]~BLOCK_INPUT', 'i27~0_R12', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
             with self.subTest(node=node):
                 # All corners are present, but the check type is wrong.
                 opposite = {'recovery': 'setup', 'removal': 'hold', 'setup': 'recovery', 'hold': 'removal'}
@@ -252,6 +266,9 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             ('topology.tsv', 'router|i27~0_R12', 'router|i28~0_R12'),
             ('topology.tsv', 'router|reduce_nor_3~0_R4', 'router|reduce_nor_3~0_R5'),
             ('topology.tsv', 'router|reduce_nor_3~0_R12', 'router|reduce_nor_3~0_R11'),
+            ('topology.tsv', 'sync_regs[1]~BLOCK_INPUT', 'sync_regs[0]~BLOCK_INPUT'),
+            ('topology.tsv', 'sync_regs[1]~BLOCK_INPUT', 'sync_regs[1]~DUPLICATE_BLOCK_INPUT'),
+            ('topology.tsv', 'X83_Y12_N0_I65_dff', 'X83_Y12_N0_I65_dff~DUPLICATE'),
             ('topology.tsv', bank.SDM, 'warm_reset'),
             ('topology.tsv', bank.CAL_IP, bank.VIDEO),
             ('topology.tsv', bank.VIDEO + 'monitor_ready_source', bank.READER + 'other'),

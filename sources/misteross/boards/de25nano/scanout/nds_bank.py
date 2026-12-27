@@ -140,6 +140,10 @@ PORT_ROUTER = re.compile(
     r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
+# Retiming inserted a clocked block input after the final synchronizer.
+# It is another timed peripheral load, never a new reset source.
+PORT_BLOCK = re.compile(re.escape(PORT + '[1]') + r'~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
+
 
 def topology(directory):
     edges = {}
@@ -185,7 +189,7 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                n.startswith((SESSION, ARCH)) for n in port),
+                PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
     return links, loads, controller
 
@@ -267,8 +271,12 @@ def review_reports(directory):
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
     loader = SESSION + 'loader|'
     required = {SESSION + f'clocks[{i}]' for i in range(64)}
-    required.update(loader + n for n in ('abandoned', 'bad_read', 'aw_pending', 'w_pending', 'guest|backing|discard'))
-    require(required <= synchronous, 'missing synchronous reset consumer')
+    required.update(loader + n for n in ('abandoned', 'bad_read', 'aw_pending', 'guest|backing|discard'))
+    # In the retimed loader, w_pending~SCLR_dff.Q drives the synchronous
+    # clear on w_pending~.comb. The reset path ends at the former's D.
+    data_flag = loader + 'w_pending'
+    require(required <= synchronous and (data_flag in synchronous or data_flag + '~SCLR_dff' in synchronous),
+            'missing synchronous reset consumer')
     for i in range(30):
         bit = loader + f'rom_bytes[{i}]'
         require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or
