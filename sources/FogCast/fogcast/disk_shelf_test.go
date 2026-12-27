@@ -975,9 +975,46 @@ func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
 	if first.MediaID == second.MediaID || first.GameID == second.GameID {
 		t.Fatal("notebook copies share an identity")
 	}
-	// Removing or updating the template must not remove an existing book.
+	// A catalog refresh can change the starter program. Existing notebooks
+	// keep their original program and their own saved changes on the kit.
+	saved := f.media(t, first.MediaID)
+	copy(saved[337*256:], "FESNOTE1")
+	id := protocol.MediaRecordIdentity{
+		CoreID: "fes.c64", GameID: first.GameID, BaseMediaID: first.MediaID, Unit: protocol.C64DiskUnit,
+	}
+	f.kit.saved[id] = saved
+	revision := savedRevision(saved)
+	checkSaved := func() {
+		t.Helper()
+		shelf, err := f.s.DiskShelf(ctx, "fes.c64")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range shelf.Disks {
+			if d.GameID == first.GameID && d.MediaID == first.MediaID &&
+				d.Kept == ShelfKeptChanges && d.KeptRevision == revision {
+				return
+			}
+		}
+		t.Fatalf("lost the saved notebook after the catalog changed: %+v", shelf.Disks)
+	}
+	next := bytes.Clone(template)
+	const program = 336 * 256
+	next[program+2] = 3
+	load(protocol.FieldNotes64, next)
+	req.Title = "Trees"
+	third, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data := f.media(t, third.MediaID); !bytes.Equal(data[program:program+256], next[program:program+256]) {
+		t.Fatal("new notebook did not get the refreshed program")
+	}
+	checkSaved()
 	f.s.LoadFirmware(ctx, "", "")
+	req.Title = "Flowers"
 	refuse()
+	checkSaved()
 	for _, disk := range []ShelfDisk{first, second} {
 		data := f.media(t, disk.MediaID)
 		if disk.MediaID == source || !disk.Made || disk.Kept != ShelfKeptNone || len(data) != len(template) {
