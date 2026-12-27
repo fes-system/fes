@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,21 +25,21 @@ type setupSlotSelection struct {
 }
 
 type coreLibraryState struct {
-	Open, Busy, Online                                bool
-	Cancel                                            context.CancelFunc
-	Gen, Index                                        int
-	Cores                                             []hostclient.AvailableCore
-	Ref                                               *hostclient.CoreReference
-	Setup                                             *hostclient.CoreSetup
-	ROMs                                              map[string]string
-	Label, Title, Status, Path, PickID                string
-	Files                                             []FirmwarePickerRow
-	FilterCoreID, HardwareMode                        string
-	HardwareGameID, HardwarePackageID string
-	ExpectedMediaID                                   string
-	ExpectedMediaUnit                                 uint8
-	ExpectedMediaByUnit                               map[uint8]string
-	SlotMediaByUnit                                   map[uint8]hostclient.SlotMedia
+	Open, Busy, Online                 bool
+	Cancel                             context.CancelFunc
+	Gen, Index                         int
+	Cores                              []hostclient.AvailableCore
+	Ref                                *hostclient.CoreReference
+	Setup                              *hostclient.CoreSetup
+	ROMs                               map[string]string
+	Label, Title, Status, Path, PickID string
+	Files                              []FirmwarePickerRow
+	FilterCoreID, HardwareMode         string
+	HardwareGameID, HardwarePackageID  string
+	ExpectedMediaID                    string
+	ExpectedMediaUnit                  uint8
+	ExpectedMediaByUnit                map[uint8]string
+	SlotMediaByUnit                    map[uint8]hostclient.SlotMedia
 	// MediaByUnit holds the media selected for each unit during new-game setup,
 	// with optional disk-set members per unit.
 	MediaByUnit map[uint8]setupSlotSelection
@@ -93,7 +94,8 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 			return rows
 		}
 		add("Refresh systems", "refresh")
-		if s.InstalledSetup {
+		// The published list is a PC host's; an FES installs from Get More.
+		if s.InstalledSetup && !a.kitHost {
 			add("Browse published systems", "published")
 		}
 		for _, r := range s.Cores {
@@ -257,12 +259,29 @@ func (a *App) coreLibraryAsyncDisksLocked(disks int, work func(context.Context) 
 		a.coreLibrary.Busy = false
 		a.coreLibrary.Cancel = nil
 		if err != nil {
-			a.coreLibrary.Status = err.Error()
+			a.coreLibrary.Status = coreLibraryErrorText(err)
 			return
 		}
 		done()
 	}()
 }
+
+// coreLibraryErrorText is a failed library action in words for the player:
+// the host's message without its status and code.
+func coreLibraryErrorText(err error) string {
+	var status *hostclient.HTTPStatusError
+	if !errors.As(err, &status) {
+		return err.Error()
+	}
+	if status.Code == string(protocol.CodeUnsupportedOperation) {
+		return "This isn't available here."
+	}
+	if _, message, ok := strings.Cut(status.Error(), status.Code+": "); ok && status.Code != "" && message != "" {
+		return strings.ToUpper(message[:1]) + message[1:]
+	}
+	return "The library didn't answer. Please retry."
+}
+
 func (a *App) refreshCoreLibraryLocked() {
 	a.coreLibrary.Online = false
 	a.coreLibrary.Setup = nil

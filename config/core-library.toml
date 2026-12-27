@@ -38,12 +38,6 @@ system = "ramtest"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.riscv"
-label = "FES RISC-V"
-system = "riscv"
-standing = "experimental"
-
-[[cores]]
 core_id = "fes.pcxt-dos"
 label = "FES PC/XT FreeDOS"
 system = "pcxt"

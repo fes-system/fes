@@ -330,8 +330,6 @@ class DoctorTests(unittest.TestCase):
                 "cores/fes-pc386/quartus.lock",
                 "cores/fes-pcxt/quartus.lock",
                 "cores/fes-ramtest/quartus.lock",
-                "cores/fes-sg1000/quartus.lock",
-                "cores/fes-sms/quartus.lock",
                 "cores/fes-zx81/quartus.lock",
             ],
         )

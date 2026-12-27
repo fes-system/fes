@@ -612,18 +612,22 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
-Sega Model 3 Step 1.0 sets follow the same MAME zip pattern under the
+Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under the
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
-`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
+Step 1.5 *Virtua Striker 2* sets (`vs215`, `vs215o`, `vs29815`, `vs29915`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode, initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping
-region descriptors with optional mirror offsets). At scan time `scanner.go` recognizes supported Step 1.0 `.zip` sets as raw
-games titled from the set table, and also emits merged clone entries
-(`<parent>.zip#<clone>`) when a parent archive's directory metadata contains
-every ROM required by a clone (suppressing duplicates if a standalone
-`<clone>.zip` is present in the same directory). `RemoveScannedGame` returns
-`ErrScannedGameShared` for merged clone rows and parent archives that own
+mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
+initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region
+descriptors with optional mirror offsets). At scan time `scanner.go` recognizes
+supported `.zip` sets as raw games titled from the set table, and also emits
+merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
+metadata contains every ROM required by a clone (including unsupported Step 2.0
+merged containers such as `vs2.zip`, `vs298.zip`, and `vs2v991.zip` without
+listing the unsupported parent itself, and suppressing duplicates if a
+standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
+returns `ErrScannedGameShared` for merged clone rows and parent archives that own
 merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
 `<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by
 CRC32+size then basename+size (with split parent `.zip` fallback) into a
@@ -631,7 +635,7 @@ content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
-DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.0`
+DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.x`
 (`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
 store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
 `X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
@@ -642,10 +646,12 @@ verifies the staged file digest (`internal/misterruntime/model3.go`,
 validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game_id>/`.
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
-persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted,
-calls `StartGuest` with saved EEPROM preload after `exec_hold` releases, drives
-live `EncodeModel3Input` updates (VF3, Bass Deluxe/Standard with active-high
-Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
+persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 and failing admission if
+readback does not latch it), calls `StartGuest` with saved EEPROM preload after
+`exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Bass Deluxe/Standard
+with active-high Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
 `InputModeBassUpright` with active-low Cast/Select from `0x01FFFFFF`, idle ADC
 `0x00008080`, Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick
 Y/X ch4/ch5, and D-pad fallback when the analog stick is centered), and
@@ -653,7 +659,8 @@ executes `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup
 RAM write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
 verified native FogCast launch, `source=raw` video progression, live 48 kHz
 stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
-`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano.
+`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano; Step 1.5
+*Virtua Striker 2* RTL support follows in `fes-model3`.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
@@ -2319,8 +2326,9 @@ change selects that core's own entries and package requirements without copying
 ROMs, media or expansion selections from another model or replacing live play.
 It resolves an explicitly selected entry directly if it falls outside the
 filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; the same overlay also
-links to published installation/setup. **Media for next start** reads package
+sealed ROM requirements without needing publication; on a PC
+launcher the same overlay also links to published installation/setup, and on an
+FES cores come from **Get More**. **Media for next start** reads package
 capabilities and saves the selected role with package/media compare-and-swap.
 Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;

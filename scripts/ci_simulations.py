@@ -21,8 +21,6 @@ TARGETS = {
     ) + ('sim-fes-coleco-expansion', 'sim-fes-coleco-diagnostic', 'sim-fes-video-parts') + tuple(
         'sim-fes-coleco-sgm-' + name for name in
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
-    'sms': ('sim-fes-sms sim-fes-sms-oss',),
-    'sg1000': ('sim-fes-sg1000 sim-fes-sg1000-oss', 'sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio'),
     'apple2': ('sim-fes-apple2',),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
@@ -31,7 +29,6 @@ TARGETS = {
     'm68882': ('sim-fes-m68882',),
     'arm': ('sim-fes-arm',),
     'ramtest': ('sim-fes-ramtest',),
-    'riscv': ('sim-fes-riscv',),
     'sh4': ('sim-fes-sh4',),
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',

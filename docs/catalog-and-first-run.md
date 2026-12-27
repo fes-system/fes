@@ -71,8 +71,6 @@ Absent from `official.toml` today:
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
   [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), never from this spec.
-- `fes.sms` and `fes.sg1000`. Their development recipes remain; they are
-  outside the first-party catalog.
 - `fes.menu`. MENU is factory display firmware, installed with the
   default image.
 
