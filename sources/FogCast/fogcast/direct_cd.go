@@ -22,6 +22,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	switch game.System {
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
+	case protocol.Sega32XPlatform:
+		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.misterBootROMs["sega32xcart"], "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
 	case protocol.N64Platform:
@@ -67,6 +69,9 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		d := p.Descriptor
 		got := d.Target.ProgrammingProfile
 		if d.Core.ID != core || (d.Format != 2 && d.Format != 6) || !directCDPackageTakesDisc(d) {
+			continue
+		}
+		if game.System == protocol.Sega32XPlatform && !towerCartridgePort(d) {
 			continue
 		}
 		if got != profile && !(core == protocol.MisterMegaCDCore && got == protocol.MisterShellProfile &&
@@ -120,6 +125,8 @@ func (s *Service) boundDiscEntry(ctx context.Context, selection *directCDSelecti
 // directMediaFile is a game file its platform's direct launch reads.
 func directMediaFile(game catalog.Game) bool {
 	switch game.System {
+	case protocol.Sega32XPlatform:
+		return protocol.MediaExtension(game.RelativePath) == "32x"
 	case protocol.DreamcastPlatform:
 		return catalog.IsDreamcastImage(game.RelativePath)
 	case protocol.Model3Platform:
@@ -214,6 +221,22 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	switch game.System {
 	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
+	case protocol.Sega32XPlatform:
+		if !towerCartridgePort(core) {
+			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
+		}
+		image, err := catalog.OpenSega32X(ctx, root.Path, game.RelativePath)
+		if err != nil {
+			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+				Message: "could not prepare 32X cartridge: " + err.Error(), Cause: err}
+		}
+		media, err := withMisterBootROMs(core, s.misterBootROMs, &coreEntryMedia{
+			ReadCloser: image, size: image.Size, stream: true, extension: "32x"})
+		if err != nil {
+			image.Close()
+			return nil, "", err
+		}
+		return media, image.Digest, nil
 	case protocol.NeoGeoPlatform:
 		bios := s.neoGeoBIOS
 		var fwSlot *corepackage.FirmwareSlotDescriptor
@@ -278,16 +301,8 @@ func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, na
 		core.ABI.ID != "fes.mister-shell" || core.Target.ProgrammingProfile != protocol.MisterShellProfile {
 		return disc, nil
 	}
-	slots := core.Firmware.Slots
-	if len(slots) != 1 || slots[0].ID != "sega32x" || slots[0].Delivery != "mister-ioctl" ||
-		len(slots[0].Files) != 2 {
+	if !towerFirmware(core.Firmware.Slots) {
 		return nil, directCDPackageError("expected a paired Sega 32X firmware slot")
-	}
-	for i, role := range []string{"master", "slave"} {
-		file := slots[0].Files[i]
-		if file.Role != role || file.TargetIndex != 6 || !slices.Equal(file.Sizes, []int64{2048 >> i}) {
-			return nil, directCDPackageError("invalid Sega 32X " + role + " ROM declaration")
-		}
 	}
 	prefix, err := misterBootPrefix(core, files, protocol.MediaExtension(name))
 	if err != nil {
@@ -300,4 +315,39 @@ func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, na
 		return nil, directCDPackageError("Sega CD disc and 32X firmware exceed the disc stream limit")
 	}
 	return prependMisterBoot(disc, prefix), nil
+}
+
+func towerCartridgePort(d corepackage.Descriptor) bool {
+	return d.Format == 6 && d.Core.ID == protocol.MisterMegaCDCore &&
+		d.Target.ProgrammingProfile == protocol.MisterShellProfile &&
+		d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6 &&
+		d.Firmware != nil && len(d.Firmware.Slots) == 2 && towerFirmware(d.Firmware.Slots)
+}
+
+// Each extension has exactly one ordered file-6 transfer. The vector ROM
+// is required only on the cartridge bus and must never reach the CD loader.
+func towerFirmware(slots []corepackage.FirmwareSlotDescriptor) bool {
+	if len(slots) < 1 || len(slots) > 2 {
+		return false
+	}
+	for i, slot := range slots {
+		if slot.Delivery != "mister-ioctl" || slot.RegionKeyed || len(slot.Files) != i+2 {
+			return false
+		}
+		if i == 0 {
+			if slot.ID != "sega32x" || slot.Required || !slices.Equal(slot.WhenExtensions, []string{".cue", ".chd"}) {
+				return false
+			}
+		} else if slot.ID != "sega32xcart" || !slot.Required || !slices.Equal(slot.WhenExtensions, []string{".32x"}) {
+			return false
+		}
+		for j, file := range slot.Files {
+			role := [...]string{"master", "slave", "vector"}[j]
+			size := [...]int64{2048, 1024, 256}[j]
+			if file.Role != role || file.TargetIndex != 6 || !slices.Equal(file.Sizes, []int64{size}) {
+				return false
+			}
+		}
+	}
+	return true
 }

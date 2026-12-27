@@ -255,6 +255,22 @@ Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
 
+## The Atari ST
+
+The Atari ST followed the same steps into
+[fes-atari-st](https://github.com/fes-system/fes-atari-st). Two things were new:
+
+- **A factory video part.** Its recipe has a `[recipes.video_part]` table that
+  names the part's producer and an adapter module, so
+  `scripts/factory_video_parts.py` checks the part without importing the core.
+- **Verilator waivers.** A family keeps its own in
+  `cores/fes-<family>/sim/verilator-5054.vlt`; `verilator_waivers.lint_config()`
+  adds that file to fes's.
+
+The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
+fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
+the runtime descriptors.
+
 ## Contributor how-to
 
 An in-tree family is one that `config/core-recipes.toml` lists in `families`
