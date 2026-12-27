@@ -294,9 +294,10 @@ class PnrRecipeTests(unittest.TestCase):
         # Advisory OSS rows (config/advisory-pnr-recipes.toml) keep a nextpnr
         # lane for cores whose registered producer is Quartus.
         advisory = tomllib.loads((ROOT / "config/advisory-pnr-recipes.toml").read_text())
-        # A native family's rows are checked by that family's own test, against
-        # goldens it keeps (tests/test_<family>_family.py).
-        entries = [entry for entry in registry["recipes"] if entry.get("toolchain", "oss") == "oss"]
+        # An in-tree family's rows (registry "families") are checked here; a
+        # family repository's rows by its own test (tests/test_<family>_family.py).
+        entries = [entry for entry in [*registry["recipes"], *core_family.recipes(registry, ROOT)]
+                   if entry.get("toolchain", "oss") == "oss"]
         entries += advisory["recipes"]
         self.assertEqual(set(GOLDENS), {entry["core_id"] for entry in entries})
         self.assertEqual(set(LOCK_SHA256), set(GOLDENS))

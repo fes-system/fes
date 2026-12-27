@@ -70,6 +70,14 @@ class CheckDocLinksTests(unittest.TestCase):
             'mister.nes is listed twice',
             'mister.nes is v2 in config/cores.toml but listed as held-back'])
 
+    def test_overview_counts_in_tree_family_cores(self):
+        family = 'sources/misteross/cores/fes-c64/fes/core.toml'
+        root = self.repo({
+            'docs/what-fes-is-today.md': '| `fes.zx81` | ZX81 | both | Catalog |\n| `fes.c64` | C64 | both | Catalog |\n',
+            'config/core-recipes.toml': f'families = ["{family}"]\n' + self.RECIPES,
+            family: 'cores = ["fes.c64"]\n'})
+        self.assertEqual(overview_errors(root), [])
+
     def test_overview_check_skips_absent_files(self):
         self.assertEqual(overview_errors(self.repo({'a.md': 'x\n'})), [])
         self.assertEqual(overview_errors(self.repo(
