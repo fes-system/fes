@@ -373,16 +373,19 @@ def review_reports(directory):
                         ('w_pending', ('', '~SCLR_dff', '~DUPLICATESCLR_dff'))):
         require(any(loader + flag + suffix in synchronous for suffix in names),
                 'missing synchronous reset consumer ' + flag)
+    # When Quartus bypasses a size register, the clear and enable FFs
+    # feed SCLR and ENA of that same bit. Require precisely the pair
+    # observed on the fitted netlist. Reject mixed or extra loads.
+    sizes = {n for n in synchronous if n.startswith(loader + 'rom_bytes[')}
     for i in range(30):
         bit = loader + f'rom_bytes[{i}]'
-        # Fitted bit 26 uses two unduplicated control registers. Their
-        # Q outputs drive SCLR and ENA of the same bypassed loader FF.
-        # Both endpoints need full coverage with the same naming form.
-        split = {bit + '~DUPLICATESCLR_dff', bit + '~DUPLICATEENA_dff'} <= synchronous
-        if i == 26:
-            split |= {bit + '~SCLR_dff', bit + '~ENA_dff'} <= synchronous
-        require(bit in synchronous or (i != 29 and (bit + '~.comb' in synchronous or split)),
-                'missing timed ' + bit)
+        suffixes = {n[len(bit):] for n in sizes if n.startswith(bit)}
+        if any('SCLR' in name or 'ENA' in name for name in suffixes):
+            complete = ((i in (13, 14, 26) and suffixes == {'~SCLR_dff', '~ENA_dff'}) or
+                        (i in (8, 16) and suffixes == {'~DUPLICATESCLR_dff', '~DUPLICATEENA_dff'}))
+        else:
+            complete = '' in suffixes or (i != 29 and '~.comb' in suffixes)
+        require(complete, 'missing timed ' + bit)
     pcm = pcm_timing(directory, synchronous, delays)
     return {'path_count': sum(map(len, coverage.values())) + len(delays) + pcm['path_count'],
             'pcm': pcm,
