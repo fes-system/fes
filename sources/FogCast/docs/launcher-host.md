@@ -151,6 +151,14 @@ Allowed operations are:
 - `GET /api/v1/session` and `GET /api/v1/status` for the requesting paired
   kit. An optional `target` query must name that same kit.
 - `GET /api/v1/session/input` for the requesting paired kit.
+- `GET /api/v1/launcher/nds-frame` for one read-only stacked DS frame.
+  Use `hostclient.Client.NDSFrame` with the session returned by this
+  paired listener. The request accepts no query or body. It binds the
+  configured target name and ID, host session, input attachment, runtime
+  instance, package and generation. A successful response echoes the
+  binding and includes the frame sequence. Its body contains 294,912
+  RGB24 bytes, 256×384 pixels with the top LCD first. Discard a pending
+  result when the observed attachment changes.
 - `POST /api/v1/session/launch` with the existing `{"game_id":"pong"}` body.
   The listener sets `target` to the requesting kit; another kit's play is preserved.
 - `POST /api/v1/session/stop` with no body, scoped to the paired kit. An optional
@@ -263,6 +271,38 @@ session status, and establish a fresh source after reconnect. It must discard
 queued input across that boundary. Kit tenfoot does not open this route for
 kit-local pads or keyboards. Its Stop chord remains `POST /api/v1/session/stop`.
 Failures of that Stop stay visible and retain the retry path.
+
+## DS play in the paired SDL launcher
+
+Start a [selected DS card](ARCHITECTURE.md#normal-fpga-game-launch) on the paired
+kit. Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json`
+on the external display. The play view shows both screens in order.
+It reads at most ten raw frames per second. The kit continues to present
+the game on HDMI. Audio stays on the kit.
+
+Click or hold the left mouse button on the lower screen to touch it.
+Drag while holding the button to move the stylus. Leaving the lower
+screen ends the stroke. Start a new press to touch again.
+
+| External keyboard | DS control |
+| --- | --- |
+| Arrow keys or W A S D | D-pad |
+| Z, Return or Space | A |
+| X | B |
+| C | X |
+| V | Y |
+| Q and E | L and R |
+| Tab and Shift | Start and Select |
+| Backspace | Stop the session |
+
+Player one's mapped digital gamepad buttons also work. Guide and the
+configured Select + Start shortcut open Settings. Release held buttons
+after changing focus or reconnecting a controller. The keyboard, pad and
+pen share one paired input stream, so you can hold a direction while
+drawing. The launcher waits for a new frame before accepting input if
+capture stalls for a second. Losing window focus, switching sessions or
+losing the lease ends control. A missing acknowledgment closes the stream
+without replaying input. The separate monitor remains read-only.
 
 ## DS stylus
 

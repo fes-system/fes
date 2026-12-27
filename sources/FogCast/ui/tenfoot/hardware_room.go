@@ -500,6 +500,10 @@ func (a *App) queuePlayHIDBindingLocked(events []remoteinput.Event, binding *loc
 	if len(events) == 0 || a.client == nil {
 		return
 	}
+	if a.pairedDSLocked() {
+		a.ndsControlButtonsLocked(events, ndsKeyboard)
+		return
+	}
 	previous := a.playHIDTail
 	if a.playHIDContext == nil {
 		parent := a.ctx

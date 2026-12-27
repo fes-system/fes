@@ -496,6 +496,8 @@ type App struct {
 	attractClosed      bool
 	attractMediaCancel context.CancelFunc
 
+	nds                *ndsPreview
+	ndsUnfocused       bool
 	previewGen         int
 	previewCancel      context.CancelFunc
 	previewLive        bool

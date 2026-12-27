@@ -675,6 +675,23 @@ complete gesture to a running DS session. It converts native lower-screen
 pixels to the current stacked HDMI presentation and waits for a bridge
 receipt for every report, including release. The monitor remains read-only.
 
+Only the paired launcher exposes `GET /api/v1/launcher/nds-frame`.
+It uses the same paired target client to read one frame and then verify
+the runtime instance, package and generation. The host checks the input
+attachment before and after the read without acquiring an input source.
+The target request uses `source=auto&format=raw` so the runtime stacks the
+native LCD samples in display order. Only unscaled 256×384 RGB24 frames
+from raw FV56 capture qualify. The launcher rejects display fallback.
+
+[External SDL play](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+keeps one frame read in flight at a time. The frame sequence must change
+to refresh the one-second input window. A successful presentation of
+that frame binds the lower-screen mouse rectangle. The client discards
+input on a change of window geometry, lease, play or attachment. It sends
+the pen and player-one digital controls on one acknowledged input stream
+and releases the claim after idle. The kit's local controls stay on
+their existing socket.
+
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
 console's byte order and joins it with the user's own console boot ROMs from

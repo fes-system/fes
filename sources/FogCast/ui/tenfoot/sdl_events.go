@@ -43,6 +43,7 @@ type sdlPad struct {
 }
 
 type sdlPadSet struct {
+	nds        sdlNDSPad
 	pads       map[C.SDL_JoystickID]*sdlPad
 	profileGen uint64
 }
@@ -157,6 +158,11 @@ func (s *sdlPadSet) detach(app *App, id C.SDL_JoystickID) {
 	entry := s.pads[id]
 	if entry == nil {
 		return
+	}
+	if app != nil && entry == s.nds.pad {
+		app.mu.Lock()
+		s.nds.resetLocked(app)
+		app.mu.Unlock()
 	}
 	if entry.handle != nil {
 		C.SDL_CloseGamepad(entry.handle)
@@ -294,6 +300,7 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		return applyPressed(app, map[Command]bool{}, held, now)
 	}
 	pads.syncProfiles(app)
+	var ds sdlNDSSample
 	pressed := map[Command]bool{}
 	prevStick := CmdNone
 	if stick != nil {
@@ -373,6 +380,11 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 				delete(entry.sent, button)
 			}
 		}
+		if entry.info.Player == 1 {
+			ds.pad = entry
+			ds.settings = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
+			ds.keys = sdlNDSKeysFor(padButtons)
+		}
 		if entry.settingsCombo {
 			if selectDown && startDown {
 				entry.chordFired = true
@@ -423,6 +435,13 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		}
 		if used {
 			active = append(active, int(id))
+		}
+	}
+	if pads.nds.route(app, ds, pressed, len(active) != 0, now) {
+		active = nil
+		stickCmd = CmdNone
+		for cmd := range held {
+			app.hold.Cancel(cmd)
 		}
 	}
 	if stick != nil {
@@ -576,11 +595,17 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		// and dummy video still drive the focus graph.
 		return false
 	case evMouseMove:
+		if app.ndsPointer(int(ev.which), int(ev.x), int(ev.y), false, false) {
+			return false
+		}
 		if app.HandlePlayMouseMotion(int(ev.which), float64(ev.dx), float64(ev.dy)) {
 			return false
 		}
 		app.PointerMoveFrom(int(ev.which), int(ev.x), int(ev.y), now)
 	case evMouseButton:
+		if ev.code == C.SDL_BUTTON_LEFT && app.ndsPointer(int(ev.which), int(ev.x), int(ev.y), true, ev.down != 0) {
+			return false
+		}
 		if app.HandlePlayMouseButton(int(ev.which), int(ev.code), ev.down != 0) {
 			return false
 		}
@@ -621,9 +646,14 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		app.DetachInput(InputKeyboard, int(ev.which))
 	case evMouseAdded:
 		app.AttachInput(InputMouse, int(ev.which))
+	case evFocusGained:
+		pads.ndsFocus(app, true)
 	case evFocusLost:
+		pads.ndsFocus(app, false)
+		app.releaseNDSPen(0, true)
 		app.ReleaseAllPlayMouse()
 	case evMouseRemoved:
+		app.releaseNDSPen(int(ev.which), false)
 		app.ReleasePlayMouse(int(ev.which))
 		app.DetachInput(InputMouse, int(ev.which))
 	}
@@ -771,6 +801,18 @@ func attachVirtualSDLPadForTest(app *App, pads *sdlPadSet) (uint32, func(), erro
 func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code, down bool) error {
 	var sdlBtn C.int
 	switch btn {
+	case remoteinput.ButtonDPadUp:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_UP
+	case remoteinput.ButtonDPadDown:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_DOWN
+	case remoteinput.ButtonDPadLeft:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_LEFT
+	case remoteinput.ButtonDPadRight:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_RIGHT
+	case remoteinput.ButtonL:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_LEFT_SHOULDER
+	case remoteinput.ButtonR:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER
 	case remoteinput.ButtonA:
 		sdlBtn = C.SDL_GAMEPAD_BUTTON_SOUTH
 	case remoteinput.ButtonB:

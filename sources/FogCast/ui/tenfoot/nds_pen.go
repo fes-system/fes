@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package tenfoot
+
+import (
+	"context"
+	"image"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+)
+
+type ndsReport struct {
+	button remoteinput.Event
+	point  image.Point
+	// A motion can replace another pending motion, never a press or lift.
+	motion, lift bool
+}
+
+type ndsStroke struct {
+	mouse   int
+	down    bool
+	buttons map[remoteinput.Code]uint8
+	pending []ndsReport
+	cancel  context.CancelFunc
+}
+
+func (v *ndsPreview) cancelPen() {
+	if v.pen != nil {
+		v.pen.cancel()
+	}
+}
+
+func (a *App) ndsPenReadyLocked(v *ndsPreview, now time.Time) bool {
+	return v != nil && !a.ndsUnfocused && a.nds == v && !v.shown.IsZero() && now.Sub(v.shown) < ndsFrameAge && v.screen == a.screen &&
+		a.ndsReadyLocked(now) && v.matches(a)
+}
+
+// The host atomically claims the input session. The last session poll can
+// still describe our own previous stroke after the server confirmed its lift.
+func (a *App) ndsInputLocked(v *ndsPreview) *ndsStroke {
+	if v.pen == nil {
+		ctx, cancel := context.WithCancel(a.ctx)
+		v.pen = &ndsStroke{buttons: make(map[remoteinput.Code]uint8), cancel: cancel}
+		v.failed = false
+		go a.runNDSPen(ctx, v, v.pen)
+	}
+	return v.pen
+}
+
+func (p *ndsStroke) push(e ndsReport) {
+	n := len(p.pending)
+	if e.motion && n != 0 && p.pending[n-1].motion {
+		p.pending[n-1] = e
+	} else if n >= maxPendingPlayHID {
+		p.cancel()
+	} else {
+		p.pending = append(p.pending, e)
+	}
+}
+
+const (
+	ndsKeyboard uint8 = 1 << iota
+	ndsGamepad
+)
+
+// The shared native-core layout maps C to the third action button.
+// DS has X instead, plus two shoulders.
+func (a *App) ndsKey(name string, down bool) (remoteinput.Event, bool) {
+	var code remoteinput.Code
+	switch name {
+	case "c":
+		code = remoteinput.ButtonX
+	case "q":
+		code = remoteinput.ButtonL
+	case "e":
+		code = remoteinput.ButtonR
+	default:
+		return remoteinput.Event{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	action := remoteinput.ActionRelease
+	if down {
+		action = remoteinput.ActionPress
+	}
+	return remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: code, Action: action}, a.pairedDSLocked()
+}
+
+// An old stream may have ended while a key was held. Its physical
+// contributors must never mask or prolong a fresh press on another key.
+func (a *App) ndsKeyboardReadyLocked(e remoteinput.Event) bool {
+	v := a.nds
+	ready := a.ndsPenReadyLocked(v, time.Now())
+	if !ready && v != nil {
+		v.cancelPen()
+	}
+	if !ready || v.pen == nil || v.pen.buttons[e.Code]&ndsKeyboard == 0 {
+		key := playHIDKey{e.Player, e.Device, e.Kind, e.Code}
+		for k, held := range a.playKeyAdmitted {
+			if held == key {
+				delete(a.playKeyAdmitted, k)
+			}
+		}
+		delete(a.playHIDHeld, key)
+	}
+	return ready
+}
+
+func (a *App) ndsButtonsLocked(events []remoteinput.Event) {
+	a.ndsControlButtonsLocked(events, ndsGamepad)
+}
+
+func (a *App) ndsControlButtonsLocked(events []remoteinput.Event, source uint8) {
+	v := a.nds
+	if !a.ndsPenReadyLocked(v, time.Now()) {
+		if v != nil {
+			v.cancelPen()
+		}
+		return
+	}
+	for _, e := range events {
+		if e.Player != 0 || e.Device != remoteinput.DeviceGamepad || e.Kind != remoteinput.KindButton || e.Value != 0 {
+			continue
+		}
+		if e.Action == remoteinput.ActionPress {
+			p := a.ndsInputLocked(v)
+			if p.buttons[e.Code] == 0 {
+				p.push(ndsReport{button: e})
+			}
+			p.buttons[e.Code] |= source
+		} else if p := v.pen; e.Action == remoteinput.ActionRelease && p != nil && p.buttons[e.Code]&source != 0 {
+			p.buttons[e.Code] &^= source
+			if p.buttons[e.Code] == 0 {
+				delete(p.buttons, e.Code)
+				p.push(ndsReport{button: e})
+			}
+		}
+	}
+}
+
+// A drag leaving the touch panel ends there. A new contact always requires
+// a fresh press on a presented frame.
+func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v := a.nds
+	if v == nil {
+		return false
+	}
+	point, inside := ndsPosition(v.screen, x, y)
+	if !a.ndsPenReadyLocked(v, time.Now()) {
+		v.cancelPen()
+		return false
+	}
+	if p := v.pen; p != nil && p.down {
+		if p.mouse != mouse {
+			return inside
+		}
+		if inside {
+			p.push(ndsReport{point: point, motion: true})
+		}
+		if !inside || button && !down {
+			p.push(ndsReport{lift: true})
+			p.down = false
+		}
+		return true
+	}
+	if !inside {
+		return false
+	}
+	if button && down {
+		p := a.ndsInputLocked(v)
+		p.mouse, p.down = mouse, true
+		p.push(ndsReport{point: point})
+	}
+	return true
+}
+
+func (a *App) releaseNDSPen(mouse int, all bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if v := a.nds; v != nil && v.pen != nil && (all || v.pen.down && v.pen.mouse == mouse) {
+		v.cancelPen()
+	}
+}
+
+func (a *App) runNDSPen(ctx context.Context, v *ndsPreview, pen *ndsStroke) {
+	defer pen.cancel()
+	err := a.driveNDSInput(ctx, v, pen)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if v.pen != pen {
+		return
+	}
+	v.pen = nil
+	v.failed = err != nil && err != context.Canceled
+	// Reports can arrive after the idle cutoff while the server is closing
+	// our previous claim. They are all new. Never carry them across a failure.
+	if err == nil && ctx.Err() == nil && len(pen.pending) > 0 && a.ndsPenReadyLocked(v, time.Now()) {
+		next := a.ndsInputLocked(v)
+		next.pending, next.mouse, next.down, next.buttons = pen.pending, pen.mouse, pen.down, pen.buttons
+	}
+}
+
+func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) error {
+	client := a.client
+	open := func(ctx context.Context, path string, body io.Reader) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.BaseURL()+path, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Close = true
+		req.Header.Set("Content-Type", "application/x-ndjson")
+		resp, err := client.PreviewHTTPClient().Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, hostclient.ErrNDSPenSession
+		}
+		return resp, nil
+	}
+	// Cover the handshake, every receipt and final lift. A held button or
+	// stationary contact refreshes before the launcher's one-second idle limit.
+	timeout := time.AfterFunc(time.Second, pen.cancel)
+	defer timeout.Stop()
+	return hostclient.RunNDSInput(ctx, v.session.Input.SessionID, open, func(input *hostclient.NDSInput) error {
+		tick := time.NewTicker(8 * time.Millisecond)
+		defer tick.Stop()
+		var last image.Point
+		var contact, sent time.Time
+		for {
+			a.mu.Lock()
+			if !a.ndsPenReadyLocked(v, time.Now()) || ctx.Err() != nil {
+				a.mu.Unlock()
+				return context.Canceled
+			}
+			pending := len(pen.pending) > 0
+			idle := !pending && !pen.down && len(pen.buttons) == 0
+			var e ndsReport
+			if pending {
+				e = pen.pending[0]
+				if e.lift && time.Since(contact) < 50*time.Millisecond {
+					pending = false
+				} else {
+					pen.pending = pen.pending[1:]
+				}
+			}
+			a.mu.Unlock()
+			if idle && time.Since(sent) >= 80*time.Millisecond {
+				return nil
+			}
+			var err error
+			switch {
+			case pending && e.button.Kind == remoteinput.KindButton:
+				err = input.Button(e.button)
+			case pending && e.lift:
+				err = input.Lift()
+			case pending:
+				if e.motion && last == e.point {
+					continue
+				}
+				err = input.Touch(e.point)
+				last, contact = e.point, time.Now()
+			case time.Since(sent) >= 300*time.Millisecond:
+				err = input.KeepAlive()
+			default:
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-tick.C:
+					continue
+				}
+			}
+			if err != nil {
+				return err
+			}
+			timeout.Reset(time.Second)
+			sent = time.Now()
+		}
+	})
+}

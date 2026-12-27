@@ -274,6 +274,10 @@ func (a *App) handlePlayHIDKey(source int, name string, usage uint8, down bool, 
 		}
 		return true
 	}
+	if event, ok := a.ndsKey(name, down); ok {
+		a.sendPhysicalPlayKey(source, name, usage, event)
+		return true
+	}
 	if event, ok := playhid.Event(name, down, a.ForwardsCoreKeyboard()); ok {
 		a.sendPhysicalPlayKey(source, name, usage, event)
 	}
@@ -400,6 +404,9 @@ func (a *App) flushPendingPlayKeyReleasesLocked() {
 func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event remoteinput.Event) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.pairedDSLocked() && !a.ndsKeyboardReadyLocked(event) {
+		return false
+	}
 	physical := physicalPlayKey{source: source, key: playHeldKey(name, usage)}
 	if event.Action == remoteinput.ActionRelease {
 		if admitted, ok := a.playKeyAdmitted[physical]; ok {
@@ -409,6 +416,10 @@ func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event re
 				return true
 			}
 			event = remoteinput.Event{Player: admitted.player, Device: admitted.device, Kind: admitted.kind, Code: admitted.code, Action: remoteinput.ActionRelease}
+		} else if a.pairedDSLocked() {
+			// A held key from a previous stream cannot release a new
+			// contributor that happens to map to the same DS button.
+			return false
 		}
 	}
 	if event.Action == remoteinput.ActionPress {
