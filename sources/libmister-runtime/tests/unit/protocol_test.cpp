@@ -1936,6 +1936,9 @@ void TestSessionDisplayRequestAndBoundStatus()
  status.menu_display.picture={312,90,656,540};
  auto response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"session\":true,\"core_generation\":7,\"focus\":\"machine\",\"picture\":[312,90,656,540]")!=std::string::npos);
+ assert(response.find("\"paused\"")==std::string::npos);
+ status.menu_display.paused="l";
+ assert(mister::daemon::EncodeResponse(2,true,status,"test").find("\"picture\":[312,90,656,540],\"paused\":\"l\",")!=std::string::npos);
  status.menu_display.launcher_focus=true;
  response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"core_generation\":7,\"focus\":\"launcher\",")!=std::string::npos);

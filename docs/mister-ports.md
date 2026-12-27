@@ -56,6 +56,9 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    with `/` between several controls for one core button: `RS Down/B`. Without
    it the left stick presses the D-pad, as for every other core. Kit software
    from before this interface refuses the package.
+   An arcade game's button named `Pause` must pause on one press, run on at the
+   next, and end the pause on reset, as upstream's `pause.v` does: FES counts the
+   presses to show "Paused, press L1 to continue".
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
