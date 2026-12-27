@@ -1,0 +1,82 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.de25-nds-loader
+description: >-
+  DS loader and input registers on the DE25-Nano HPS LWH2F bridge at
+  pb_cpu_0 offset 0x10800. Offset 0x08 reads the major and minor version
+  (16 bits each, major first) and accepts LOAD, RUN! and STOP writes.
+  Manifest-only interface alongside fes.memory.hps-ddr 1.0 and
+  fes.fabric.de25-hps-window 1.0. Grants no capability bit.
+major: 1
+minor: 0
+constants:
+  - {name: FesDe25NdsLoaderPeripheralOffset, value: 0x10800}
+  - {name: FesDe25NdsLoaderSpan, value: 0x40}
+  - {name: FesDe25NdsLoaderId, value: 0x4E445331}
+  - {name: FesDe25NdsLoaderVersion, value: 0x00010000}
+  - {name: FesDe25NdsLoaderIdOffset, value: 0x00}
+  - {name: FesDe25NdsLoaderStatusOffset, value: 0x04}
+  - {name: FesDe25NdsLoaderVersionOffset, value: 0x08}
+  - {name: FesDe25NdsLoaderCmdOffset, value: 0x08}
+  - {name: FesDe25NdsLoaderCardBytesOffset, value: 0x0C}
+  - {name: FesDe25NdsLoaderMediaOffset, value: 0x10}
+  - {name: FesDe25NdsLoaderProgressOffset, value: 0x14}
+  - {name: FesDe25NdsLoaderCursorOffset, value: 0x18}
+  - {name: FesDe25NdsLoaderDataOffset, value: 0x1C}
+  - {name: FesDe25NdsLoaderKeysOffset, value: 0x20}
+  - {name: FesDe25NdsLoaderTouchOffset, value: 0x24}
+  - {name: FesDe25NdsLoaderMicOffset, value: 0x28}
+  - {name: FesDe25NdsLoaderSessionStatusOffset, value: 0x2C}
+  - {name: FesDe25NdsLoaderRtcLowOffset, value: 0x30}
+  - {name: FesDe25NdsLoaderRtcHighOffset, value: 0x34}
+  - {name: FesDe25NdsLoaderArm9PcOffset, value: 0x38}
+  - {name: FesDe25NdsLoaderArm7PcOffset, value: 0x3C}
+  - {name: FesDe25NdsLoaderCmdLoad, value: 0x4C4F4144}
+  - {name: FesDe25NdsLoaderCmdRun, value: 0x52554E21}
+  - {name: FesDe25NdsLoaderCmdStop, value: 0x53544F50}
+
+  - {name: FesDe25NdsLoaderStatusMemoryReady, value: 0x01}
+  - {name: FesDe25NdsLoaderStatusRunning, value: 0x02}
+  - {name: FesDe25NdsLoaderStatusMemoryFault, value: 0x04}
+  - {name: FesDe25NdsLoaderStatusLoaded, value: 0x08}
+  - {name: FesDe25NdsLoaderStatusDrained, value: 0x10}
+  - {name: FesDe25NdsLoaderStatusStaging, value: 0x20}
+  - {name: FesDe25NdsLoaderSessionDrained, value: 0x01}
+  - {name: FesDe25NdsLoaderSessionWindowIdle, value: 0x02}
+  - {name: FesDe25NdsLoaderSessionGrantValid, value: 0x04}
+  - {name: FesDe25NdsLoaderSessionRunning, value: 0x08}
+  - {name: FesDe25NdsLoaderSessionMemoryFault, value: 0x10}
+
+  - {name: FesDe25NdsLoaderKeysMask, value: 0x0FFF}
+  - {name: FesDe25NdsLoaderLidClosed, value: 0x1000}
+  - {name: FesDe25NdsLoaderPause, value: 0x2000}
+  - {name: FesDe25NdsLoaderTouchXMask, value: 0x00000FFF}
+  - {name: FesDe25NdsLoaderTouchYMask, value: 0x0FFF0000}
+  - {name: FesDe25NdsLoaderTouchYShift, value: 16}
+  - {name: FesDe25NdsLoaderPenDown, value: 0x80000000}
+  - {name: FesDe25NdsLoaderMicMask, value: 0x0FFF}
+  - {name: FesDe25NdsLoaderRtcHighMask, value: 0x00FFFFFF}
+
+  # Media selectors describe the capacity in bytes, independent of the card.
+  - {name: FesDe25NdsLoaderSaveKindMask, value: 7}
+  - {name: FesDe25NdsLoaderSaveKind65536, value: 0}
+  - {name: FesDe25NdsLoaderSaveKind512, value: 1}
+  - {name: FesDe25NdsLoaderSaveKind8192, value: 2}
+  - {name: FesDe25NdsLoaderSaveKind262144, value: 3}
+  - {name: FesDe25NdsLoaderSaveKind524288, value: 4}
+  - {name: FesDe25NdsLoaderSaveKind1048576, value: 5}
+  - {name: FesDe25NdsLoaderFirmwarePresent, value: 8}
+
+  # Absolute cursor values for the data register. Holes are inaccessible.
+  - {name: FesDe25NdsLoaderRamBase, value: 0x40000000}
+  - {name: FesDe25NdsLoaderRamBytes, value: 0x00418000}
+  - {name: FesDe25NdsLoaderBios7Base, value: 0x40430000}
+  - {name: FesDe25NdsLoaderBios7Bytes, value: 0x4000}
+  - {name: FesDe25NdsLoaderBios9Base, value: 0x40434000}
+  - {name: FesDe25NdsLoaderBios9Bytes, value: 0x1000}
+  - {name: FesDe25NdsLoaderSaveBase, value: 0x40800000}
+  - {name: FesDe25NdsLoaderFirmwareBase, value: 0x40900000}
+  - {name: FesDe25NdsLoaderFirmwareBytes, value: 0x40000}
+  - {name: FesDe25NdsLoaderCardBase, value: 0x60000000}
+  - {name: FesDe25NdsLoaderCardMinBytes, value: 512}
+  - {name: FesDe25NdsLoaderCardMaxBytes, value: 0x20000000}
