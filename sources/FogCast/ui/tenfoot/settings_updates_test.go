@@ -1003,3 +1003,42 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 		t.Fatalf("prefs after pointer catalog confirm = %q err=%v", prefs.Theme, err)
 	}
 }
+
+// A check started with nothing to update ends on its result.
+func TestUpdateCheckEndsOnAResult(t *testing.T) {
+	ready := func(id string) rooms.CatalogCoreItem {
+		return rooms.CatalogCoreItem{SourceID: "org.fes.official", CoreID: id, Installed: true, UpdateAvailable: true, Status: "ready"}
+	}
+	for _, tc := range []struct {
+		found rooms.CatalogSnapshot
+		want  string
+	}{
+		{rooms.CatalogSnapshot{}, "All compatible items up to date"},
+		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81")}}, "1 update found. Select again to install it."},
+		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81"), ready("fes.c64")}}, "2 updates found. Select again to install them."},
+		{rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "org.fes.official", Error: "no network"}}}, "Catalog check failed: no network"},
+	} {
+		svc := &fakeUpdatesCatalogSvc{}
+		app := newTestApp(nil, 1280, 720)
+		app.SetCatalogService(svc)
+		now := time.Now()
+		app.HandleCommand(CmdSettings, now)
+		focusSettingsRow(t, app, "update-all", now)
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return app.updatesHaveSnap && !app.updatesLoading
+		})
+		started, release := make(chan struct{}), make(chan struct{})
+		svc.mu.Lock()
+		svc.snap, svc.forceStarted, svc.forceRelease = tc.found, started, release
+		svc.mu.Unlock()
+		app.HandleCommand(CmdSelect, now)
+		<-started
+		if got := app.Snapshot().Settings.Status; got != checkingForUpdates {
+			t.Fatalf("status during the check = %q", got)
+		}
+		close(release)
+		waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Status == tc.want })
+	}
+}

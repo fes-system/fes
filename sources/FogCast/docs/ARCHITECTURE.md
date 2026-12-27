@@ -6694,7 +6694,9 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** cycles. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
-ready compatible core, room, and theme updates via **Update all compatible**,
+ready compatible core, room, and theme updates via **Update all compatible**
+(with nothing queued yet it checks first, and the status line ends on what the
+check found or why it failed),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
