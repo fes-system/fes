@@ -9,4 +9,4 @@ project generate build:
 sim:
 	$(PYTHON) sim.py
 test:
-	cd ../../.. && $(PYTHON) -m unittest -v tests.test_atari_st_derive
+	$(PYTHON) -m unittest -v test_build
