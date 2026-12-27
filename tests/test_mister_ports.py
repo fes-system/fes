@@ -350,6 +350,47 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(output.split(), [str(Path(tmp) / "config/cores.toml"), "['mister.nes']",
                                               str(Path(tmp) / "config/catalog-v2/official.toml")])
 
+    def test_check_validates_format_6_slots_in_a_fresh_interpreter(self):
+        # A previous producer import in this process can mask a missing package
+        # when CI invokes scripts/cores.py directly.
+        metadata = PORT_TOML + """
+[[media.slots]]
+id = "cart"
+kind = "cartridge"
+transport = "mister-ioctl"
+target_index = 64
+required = true
+hot_swap = false
+writable = false
+min_bytes = 1
+max_bytes = 4194304
+
+[[firmware.slots]]
+id = "boot"
+required = false
+delivery = "mister-ioctl"
+files = [{role = "bios", target_index = 6, sizes = [2048]}]
+"""
+        for field, text in (("", metadata),
+                            ("media", metadata.replace("target_index = 64", "target_index = 256")),
+                            ("firmware", metadata.replace("target_index = 6,", "target_index = 256,"))):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+                commit, _ = forks.make("NES_MiSTer", port_files(**{"fes/port.toml": text}))
+                target = Path(tmp) / "config"
+                target.mkdir()
+                self.registry(target, self.ROW.replace("a" * 40, commit))
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/cores.py"), "check"],
+                                        env=dict(os.environ, FES_DISTRIBUTION=tmp, PYTHONPATH=""),
+                                        cwd=tmp, capture_output=True, text=True)
+                if field:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"{field}.slots[0]", result.stderr)
+                    self.assertIn("target_index", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"mister.nes: {commit} ok", result.stdout)
+
     def test_registry_no_longer_carries_producer_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = self.registry(tmp).with_name("old.toml")
@@ -421,23 +462,6 @@ class ForkTest(unittest.TestCase):
             (project / "link").symlink_to("../../../upstream.v")
             with self.assertRaisesRegex(mister_port.PortError, "symlink"):
                 mister_port.shared_projects(root)
-
-    def test_checks_declared_slots_from_the_command_line(self):
-        """scripts/cores.py loads mister_port by its path, so the slot checks' module must be there too."""
-        slot = ('\n[[media.slots]]\nid = "cartridge"\nkind = "cartridge"\ntransport = "mister-ioctl"\ntarget_index = 1\n'
-                'required = false\nhot_swap = false\nwritable = false\nextensions = [".nes"]\nmin_bytes = 1\nmax_bytes = 1024\n')
-        read = ("import sys; sys.path.insert(0, sys.argv[1]); import cores; "
-                "cores.mister_port.parse_metadata(sys.stdin.read())")
-        for text, error in ((PORT_TOML + slot, None),
-                            (PORT_TOML + slot.replace('"cartridge"\ntransport', '"teapot"\ntransport'), "PortError")):
-            with tempfile.TemporaryDirectory() as tmp:
-                done = subprocess.run([sys.executable, "-c", read, str(ROOT / "scripts")], input=text, text=True,
-                                      capture_output=True, cwd=tmp)
-            if error is None:
-                self.assertEqual(done.returncode, 0, done.stderr)
-            else:
-                self.assertNotEqual(done.returncode, 0)
-                self.assertIn(error, done.stderr)
 
     def test_fetch_reads_the_pin_and_builds_its_catalog_row(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
@@ -680,8 +704,8 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
             self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
             self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-            ci = self.init.ci_workflow("port-workflows-v4")
-            self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v8")
+            self.assertIn("port-ci.yml@port-workflows-v8\n    with:\n      fes_ref: port-workflows-v8\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")

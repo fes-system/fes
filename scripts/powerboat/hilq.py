@@ -434,12 +434,70 @@ def release_hold(n):
         gate(f"#{n} HIL hold released (targeted hold fields only)")
         return True
 
-SEAL_PRODUCERS = (("zx81", "build_fes_zx81_oss.py"), ("coleco", "build_fes_coleco_oss.py"), ("sg1000", "build_fes_sg1000_oss.py"),
-                  ("sms", "build_fes_sms_oss.py"), ("apple2", "build_fes_apple2_oss.py"),
+SEAL_PRODUCERS = (("zx81", "build_fes_zx81_oss.py"), ("coleco", "build_fes_coleco_oss.py"),
                   ("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
 # A DE25 selection may seal several packages (one per registered recipe and model);
 # each producer is capped inside de25-seal-auto.sh and the whole seal by de25-seal-remote.sh.
 DE25_SEAL_CAP = 28800
+DE25_SEAL_STAGGER = 60
+SEAL_DISK_MIN_BYTES = 80 * 2**30
+ORG_SEAL_UNIT = re.compile(r"^lander-seal-org-[0-9a-fA-F]{16}\.service$")
+def is_de25_seal(e):
+    return str(e.get("seal_producer") or "").startswith("de25:")
+def dispatch_seals(st, now_ts=None):
+    """Start at most one eligible seal unit within Quartus host-lease limits.
+    Up to two DE25 seals may run concurrently (60s stagger after the first),
+    even while a non-DE25 seal is active; any DE25 seal started while a
+    non-DE25 seal is active passes --setenv=DE25_EXCLUDE_HOSTS=powerboat.
+    Non-DE25 seals stay single-flight only among themselves and do not wait
+    for active DE25 seals. Org fork-PR trial units
+    (lander-seal-org-<16 hex>.service) do not block."""
+    if shutil.disk_usage(Path.home()).free <= SEAL_DISK_MIN_BYTES:
+        return None
+    seal_units = active_units("lander-seal-")
+    active_seals = [(n, e) for n, e in st.items()
+                    if f"lander-seal-{n}-{e['head'][:8]}.service" in seal_units]
+    active_d25 = [(n, e) for n, e in active_seals if is_de25_seal(e)]
+    active_other = [x for x in active_seals if x not in active_d25]
+    mapped_units = {f"lander-seal-{n}-{e['head'][:8]}.service" for n, e in active_seals}
+    unmapped_active = {u for u in seal_units if u not in mapped_units and not ORG_SEAL_UNIT.match(u)}
+    if unmapped_active:
+        return None
+    now_val = time.time() if now_ts is None else now_ts
+    d25_stagger_ok = (not active_d25 or
+                      (len(active_d25) == 1 and float(active_d25[0][1].get("seal_started_at", 0)) > 0 and
+                       now_val - float(active_d25[0][1]["seal_started_at"]) >= DE25_SEAL_STAGGER))
+    d25_ok = len(active_d25) < 2 and d25_stagger_ok
+    other_ok = not active_other
+    if not (d25_ok or other_ok):
+        return None
+    for n, e in sorted(st.items(), key=lambda x: (x[1].get("prio", 9), int(x[0]))):
+        if f"lander-seal-{n}-{e['head'][:8]}.service" in mapped_units: continue
+        bd = Path(e["build_dir"])
+        if not needs_seal(e, bd): continue
+        if not e.get("seal_producer"):
+            if not e.get("seal_note"): e["seal_note"] = "no unique seal producer; set overrides.json seal_producer"; gate(f"#{n} {e['seal_note']}")
+            continue
+        de25 = is_de25_seal(e)
+        if not (d25_ok if de25 else other_ok): continue
+        u = f"lander-seal-{n}-{e['head'][:8]}"
+        if DRY:
+            print(f"DRY would seal #{n} {e['head'][:8]} with {e['seal_producer']} as {u}")
+            return u
+        cap = DE25_SEAL_CAP if de25 or pc386_scope(e) else 5400
+        scope = pc386_scope(e)
+        if scope:
+            try: ensure_owner(Q / scope, "isolated DE10 pc386 seals and software builds")
+            except (OSError, RuntimeError) as exc: e["seal_note"] = str(exc); gate(f"#{n} {exc}"); continue
+        env = []
+        if scope: env.append(f"--setenv=HILQ_SEAL_SCOPE={scope}")
+        if de25 and active_other: env.append("--setenv=DE25_EXCLUDE_HOSTS=powerboat")
+        if not start_unit(u, "-p", f"RuntimeMaxSec={cap}", *env, str(Q / "seal-remote.sh"), n, e["head"], e["seal_producer"], e["kind"]):
+            return None
+        e["seal_started_at"] = now_val
+        gate(f"#{n} seal started {e['head'][:8]} ({u}, {e['seal_producer']})")
+        return u
+    return None
 def d25_wait_seconds():
     try: return max(1, int(os.environ.get("HILQ_DE25_WAIT_SECONDS", "1800")))
     except ValueError: return 1800
@@ -796,40 +854,7 @@ def main():
                 if pc386_advance(e):
                     e.update(kit_target="D25", seal_producer="de25:pr")
                     bd = Q / f"builds/{n}-{s8}"; e["build_dir"] = str(bd)
-    # DE25 has one independent Quartus Pro slot on each build host. Keep all
-    # other seal producers single-flight and never overlap them with DE25.
-    seal_units = active_units("lander-seal-")
-    active_seals = [(n, e) for n, e in st.items()
-                    if f"lander-seal-{n}-{e['head'][:8]}.service" in seal_units]
-    active_d25 = [(n, e) for n, e in active_seals
-                  if str(e.get("seal_producer", "")).startswith("de25:")]
-    active_other = [x for x in active_seals if x not in active_d25]
-    mapped_units = {f"lander-seal-{n}-{e['head'][:8]}.service" for n, e in active_seals}
-    unmapped_active = set(seal_units) - mapped_units
-    seal_dispatch_ok = not active_other and not unmapped_active and (not active_d25 or
-        (len(active_d25) == 1 and float(active_d25[0][1].get("seal_started_at", 0)) > 0 and
-         time.time() - float(active_d25[0][1]["seal_started_at"]) >= 60))
-    if seal_dispatch_ok and len(active_d25) < 2 and shutil.disk_usage(Path.home()).free > 80 * 2**30:
-        for n, e in sorted(st.items(), key=lambda x: (x[1].get("prio", 9), int(x[0]))):
-            bd = Path(e["build_dir"])
-            if active_d25 and not str(e.get("seal_producer", "")).startswith("de25:"): continue
-            if not needs_seal(e, bd): continue
-            if not e.get("seal_producer"):
-                if not e.get("seal_note"): e["seal_note"] = "no unique seal producer; set overrides.json seal_producer"; gate(f"#{n} {e['seal_note']}")
-                continue
-            u = f"lander-seal-{n}-{e['head'][:8]}"
-            if DRY: print(f"DRY would seal #{n} {e['head'][:8]} with {e['seal_producer']} as {u}")
-            else:
-                cap = DE25_SEAL_CAP if str(e["seal_producer"]).startswith("de25:") or pc386_scope(e) else 5400
-                scope = pc386_scope(e)
-                if scope:
-                    try: ensure_owner(Q / scope, "isolated DE10 pc386 seals and software builds")
-                    except (OSError, RuntimeError) as exc: e["seal_note"] = str(exc); gate(f"#{n} {exc}"); continue
-                env = (f"--setenv=HILQ_SEAL_SCOPE={scope}",) if scope else ()
-                if not start_unit(u, "-p", f"RuntimeMaxSec={cap}", *env, str(Q / "seal-remote.sh"), n, e["head"], e["seal_producer"], e["kind"]): break
-                e["seal_started_at"] = time.time()
-                gate(f"#{n} seal started {e['head'][:8]} ({u}, {e['seal_producer']})")
-            break
+    dispatch_seals(st)
     # builds: one at a time
     if not active_units("hilq-build-"):
         for n, e in sorted(st.items(), key=lambda x: (x[1].get("prio", 9), int(x[0]))):

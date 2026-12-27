@@ -2,7 +2,6 @@
 """Run the runtime's DE25 computer and PR control clients against the reference computer RTL."""
 import argparse
 import concurrent.futures
-import importlib.util
 import json
 from pathlib import Path
 import re
@@ -28,13 +27,13 @@ SCENARIOS = ("session", "media-bounds", "wrong-build", "bad-signature", "missing
              "slot-missing-response")
 BOARD = MISTEROSS / "boards/de25nano"
 COMMON = MISTEROSS / "cores/fes-common"
-COMPUTER = BOARD / "zx81-hps/fes_de25_computer.v"
 RTL = (HERE / "reference_computer.sv", HERE / "reference_machine.sv", HERE / "reference_personas.v",
        BOARD / "link-proof/fpga/shell.v", BOARD / "shared-rtl/fes_computer_mailbox.v",
+       BOARD / "shared-rtl/fes_de25_computer_transport.v",
        MISTEROSS / "cores/fes-ramtest/rtl/ram_font.v",
        *(COMMON / "rtl/z80" / (name + ".sv") for name in
          ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")))
-INCLUDES = (HERE, BOARD / "link-proof", BOARD / "zx81-hps", COMMON / "generated")
+INCLUDES = (HERE, BOARD / "link-proof", BOARD / "shared-rtl", COMMON / "generated")
 RUNTIME_SOURCES = tuple(RUNTIME / "src/native" / name for name in ("de25_computer.cpp", "de25_pr_control.cpp"))
 
 
@@ -46,14 +45,6 @@ def run(command, log, timeout=300, **options):
         raise ValueError(f"{Path(command[0]).name} exited {result.returncode}; see {log}\n"
                          + result.stderr.decode(errors="replace")[-2000:])
     return result.stdout
-
-
-def transport_slice():
-    """The shared register transport, cut from the file it still shares with the ZX81."""
-    spec = importlib.util.spec_from_file_location("reference_transport", BOARD / "machine/transport.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.transport(COMPUTER.read_bytes())[0]
 
 
 def write_firmware(path):
@@ -118,8 +109,6 @@ def execute(args):
     logs = output / "logs"
     logs.mkdir()
     write_firmware(output / "reference_monitor.hex")
-    transport = output / "fes_de25_computer_transport.v"
-    transport.write_bytes(transport_slice())
     observers = output / "read-only-observers.vlt"
     observers.write_text('`verilator_config\npublic_flat_rd -module "*" -var "*"\n')
     flags = ["-O2", "-I" + str(RUNTIME / "src"), "-I" + str(RUNTIME / "include")]
@@ -128,7 +117,7 @@ def execute(args):
          "-Wno-UNOPTFLAT", "-Wno-CASEINCOMPLETE", "-Wno-WIDTHTRUNC", "-Wno-WIDTHEXPAND", "-Wno-PINCONNECTEMPTY",
          "-Wno-IMPLICITSTATIC", "-Wno-CASEX",
          *("-I" + str(path) for path in INCLUDES), "-MAKEFLAGS", "OPT_FAST=-O3", "-CFLAGS", " ".join(flags),
-         "--Mdir", output / "obj", *RTL, transport, HERE / "cosim/sim_top.sv", HERE / "cosim/server.cpp"],
+         "--Mdir", output / "obj", *RTL, HERE / "cosim/sim_top.sv", HERE / "cosim/server.cpp"],
         logs / "rtl-build.log", timeout=600)
     server = output / "obj/Vreference_sim"
     build = ["-std=c++14", "-Wall", "-Wextra", "-Werror", "-pthread", *flags, HERE / "cosim/client.cpp", *RUNTIME_SOURCES]

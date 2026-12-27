@@ -26,7 +26,6 @@ Quartus settings every port producer runs with are the shell's toolchain, so
 they stay in fes: config/mister-port-producer.toml.
 """
 from dataclasses import dataclass
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -44,32 +43,13 @@ PRODUCER_SETTINGS = ROOT / "config/mister-port-producer.toml"
 MISTEROSS = ROOT / "sources/misteross"
 
 
-def _misteross_module(name):
-    """A module from sources/misteross/scripts, which the port producer also uses."""
-    qualified = "misteross_" + name
-    if qualified not in sys.modules:
-        spec = importlib.util.spec_from_file_location(qualified, MISTEROSS / "scripts" / (name + ".py"))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[qualified] = module
-        spec.loader.exec_module(module)
-    return sys.modules[qualified]
-
-
-def _slot_checks():
-    """core_package, under the name mister_port imports it by to check a port's
-    declared slots. It puts sources/misteross on the path for its own import,
-    which must not stay ahead of this repository's folders."""
-    path = list(sys.path)
-    try:
-        sys.modules.setdefault("core_package", _misteross_module("core_package"))
-    finally:
-        sys.path[:] = path
-
-
-mister_port = _misteross_module("mister_port")
-_slot_checks()
-port_licenses = _misteross_module("port_licenses")
-core_family = _misteross_module("core_family")
+# Use the producer's package layout. Load core_package here so mister_port's
+# deferred relative import for format 6 slots also works after restoring sys.path.
+sys.path.insert(0, str(MISTEROSS))
+try:
+    from scripts import core_family, core_package, mister_port, port_licenses
+finally:
+    sys.path.pop(0)
 
 BOARD = "de25-nano"
 PLATFORM = "de25_nano"

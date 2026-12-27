@@ -518,7 +518,9 @@ selections block launch before core activation; the same-contract rebind above
 can repair a stale package binding. Cartridge selections report
 `rom_required` / `rom_ready`; firmware-role selections report
 `firmware_required` / `firmware_ready` and open the package-firmware picker.
-That picker binds the selected binary to the title's ROM requirement. This
+That picker binds the selected binary to the title's ROM requirement. Guided
+setup also takes a zip holding exactly one file of an accepted size, and imports
+that file. This
 per-title firmware is independent of ordinary tape/media selection. Cartridge ROM bytes are consumed by
 linking and are never streamed a second time as media. Linked cartridge
 exports must omit `fes.media.blob-stream` 1.0 and, under `fes.application`
@@ -1072,11 +1074,13 @@ The core says how its picture is turned. A port that declares
 `horizontal`, `vertical (cw)`, `vertical (ccw)` or `horizontal (180)`. Any other
 text, or no tag, leaves it to the core.
 
-## PC Engine CD BIN/CUE and CHD
+## PC Engine CD
 
-On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
-programming profile. Point a FogCast library at the disc directory and
-configure your own 256 KiB Japanese System Card:
+On DE25-Nano Linux, install one CD-capable `mister.fes-pce` package and
+kit software with the read-only PC Engine drive. DE10-Nano uses
+`mister.pce`. If both are installed, FogCast selects the one for the kit.
+Point a FogCast library at the disc directory and configure your own
+256 KiB Japanese System Card.
 
 ```toml
 [[libraries]]
@@ -1088,13 +1092,20 @@ root = "/path/to/PC Engine CD"
 pce_cd_system_card = "/path/to/syscard3.pce"
 ```
 
-Tenfoot lists a CUE or a standalone version 5 CD CHD as the game. Keep a
-CUE's BIN files alongside it or in subdirectories under the sheet. CHD images
-are decoded directly in Go (no `chdman`, `prlimit`, or temporary extracted
+Restart the host after editing the config and scan the library. In Tenfoot,
+open **PC Engine CD**, select the disc and press **Play**. The CUE sheet
+or standalone version 5 CD CHD is the game. Keep a CUE's raw 2352-byte
+BIN or IMG track files alongside it or in subdirectories under the sheet.
+The DE25 port also accepts a single data track as a flat `.iso` with
+2048-byte sectors. Launch discs from this scanned library so the System Card
+travels with them. Use the cartridge importer for `.pce` and `.sgx` only.
+DE25 disc launches do not export saves.
+
+CHD images are decoded directly in Go (no `chdman`, `prlimit`, or temporary extracted
 BIN file required) across all host platforms, supporting uncompressed hunks as
 well as `zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, and `cdfl` codecs.
-Play stages the disc on the kit and boots the
-System Card. Press Run at its prompt. The adapter supports raw 2352-byte
+Play stages the disc on the kit and boots the System Card. Press Run at
+its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
