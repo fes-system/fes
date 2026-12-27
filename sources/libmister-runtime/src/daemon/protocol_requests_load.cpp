@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "daemon/protocol_internal.hpp"
+#include "native/pc386_net.hpp"
 
 #include <utility>
 
@@ -140,6 +141,40 @@ Error ParseLibraryMidi(const json::Value& midi, Request* parsed)
 	}
 	parsed->midi = std::move(cfg);
 	parsed->has_midi = true;
+	return {};
+}
+
+Error ParseLibraryNet(const json::Value& net, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"mode", "remote", "listen_port", "mac"};
+	if (net.type != json::Type::object || !HasOnly(net, keys, 4, &error))
+		return Invalid("invalid net configuration");
+	Pc386NetConfig cfg;
+	const std::string* mode = nullptr;
+	if (!StringMember(net, "mode", &mode, &error))
+		return error;
+	cfg.mode = *mode;
+	if (const auto* remote = Find(net, "remote")) {
+		if (remote->type != json::Type::string)
+			return Invalid("net.remote must be string");
+		cfg.remote = remote->string_value;
+	}
+	if (const auto* port = Find(net, "listen_port")) {
+		if (!BoundedInteger(port, 0, 65535))
+			return Invalid("net.listen_port must be 0..65535");
+		cfg.listen_port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	if (const auto* mac = Find(net, "mac")) {
+		if (mac->type != json::Type::string)
+			return Invalid("net.mac must be string");
+		cfg.mac = mac->string_value;
+	}
+	std::string err;
+	if (!native::ValidatePc386NetConfig(cfg, &err))
+		return Invalid(err);
+	parsed->net = std::move(cfg);
+	parsed->has_net = true;
 	return {};
 }
 
@@ -647,14 +682,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	if (update && machine + pcxt_machine + machine_model > 1)
 		return Invalid("settings update carries one machine layout");
 	const bool load = operation == "load_library_core";
-	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi")))
-		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image or midi");
+	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "net")))
+		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi or net");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
 		machine_model ? "machine_model" : pcxt_machine ? "pcxt_machine" : machine ? "machine" : "paddle_speed"};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
-		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "initial_media"};
-	if (!(load ? HasOnly(root, load_fields, 11, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
+		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "net", "initial_media"};
+	if (!(load ? HasOnly(root, load_fields, 12, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
 		return error;
 	if (const auto* initial = Find(root, "initial_media")) {
 		error = ParseLibraryInitialMedia(*initial, parsed);
@@ -672,6 +707,10 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		error = ParseLibraryMidi(*midi, parsed);
 		if (!error.ok()) return error;
 	}
+	if (const auto* net = Find(root, "net")) {
+		error = ParseLibraryNet(*net, parsed);
+		if (!error.ok()) return error;
+	}
 	if (const auto* disk = Find(root, "ata_disk")) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
@@ -682,7 +721,7 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		parsed->game_id = game->string_value;
 	}
 	if (parsed->has_initial_media &&
-		(parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
+		(parsed->has_net || parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const std::string *path = nullptr, *id = nullptr, *data_root = nullptr;
 	if (!StringMember(root, "package_path", &path, &error) ||

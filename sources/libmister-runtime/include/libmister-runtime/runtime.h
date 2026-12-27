@@ -271,6 +271,15 @@ struct Pc386MidiConfig {
     std::string soundfont_path;
 };
 
+// Optional DE25 pc386 paravirt Ethernet configuration (fes.fabric.pc386-net).
+// mode: "off", "nat", "ipx_client", "ipx_server", or "udp_l2".
+struct Pc386NetConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    std::string mac;
+};
+
 // One removable-media unit of an active fes.computer generation. Limits and
 // state come from the unit's live MediaInfo, not from its declaration.
 struct MediaUnitCapability {
@@ -983,6 +992,9 @@ public:
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
+	// Optional DE25 pc386 paravirt Ethernet configuration.
+	virtual Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 net is unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
@@ -1278,7 +1290,8 @@ public:
 		const InitialComputerMedia* initial_media = nullptr,
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr);
+		const Pc386MidiConfig* midi = nullptr,
+		const Pc386NetConfig* net = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);

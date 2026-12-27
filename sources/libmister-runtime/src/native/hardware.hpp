@@ -39,6 +39,7 @@ class De25Model3Loader;
 struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
+class Pc386NetService;
 
 class Clock {
 public:
@@ -191,6 +192,7 @@ public:
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
 	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
+	Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -433,6 +435,11 @@ private:
 	std::unique_ptr<Mpu401Service> mpu401_service_;
 	Error StartPc386Mpu401(const Pc386MidiConfig& midi);
 	void StopMpu401Service();
+	// Optional DE25 pc386 paravirt Ethernet frame ring (fes.fabric.pc386-net,
+	// [0x025A0000, 0x025C0000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386NetService> net_service_;
+	void StopNetService();
 };
 
 } // namespace native
