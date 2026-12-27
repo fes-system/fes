@@ -360,7 +360,7 @@ class ResolverTransactionCases:
         self.assertEqual(len(list(self.cache.glob("*/direct/cart-synth.json"))), 1)
 
     def test_raster_cache_keeps_its_original_member_set(self):
-        self.current["map"] = "fes.coleco-self.video.socket/1"
+        self.current["map"] = "fes.coleco-video.socket/1"
         self.shell()
         result = self.resolve()
         self.resolve(self.root / "second")
