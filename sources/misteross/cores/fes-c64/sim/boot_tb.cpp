@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
     if (!*disk_arg) return 2;
     RotatingDisk medium(disk_arg+sizeof("+C64_G64_PATH=")-1);
 #else
-    top.writable=0;top.snapshot_addr=0;top.tape_size=0;top.tape_byte=0;top.tape_accepted=0;
+    top.writable=0;top.snapshot_req=0;top.snapshot_addr=0;top.tape_size=0;top.tape_byte=0;top.tape_accepted=0;
     top.medium_ready=1;top.medium_write_addr=0;top.medium_write_data=0;top.medium_write_enable=0;
 #endif
     const std::string events_arg=Verilated::commandArgsPlusMatch("C64_DISK_CHANGES=");
@@ -493,10 +493,19 @@ int main(int argc, char **argv) {
         // replaced by a simulation output.
         FILE* out=std::fopen("snapshot.d64","wbx");
         if (!out) { std::perror("snapshot.d64"); return 2; }
+        top.snapshot_req=1;
         for(unsigned offset=0;offset<174848;++offset) {
             top.snapshot_addr=offset;
-            top.clk_sys=0;top.eval();
-            top.clk_sys=1;top.eval();
+            unsigned waits=0;
+            do {
+                top.clk_sys=0; top.eval();
+                top.clk_sys=1; top.eval();
+                if (++waits>8) {
+                    std::fprintf(stderr,"disk snapshot stalled at %u\n",offset);
+                    std::fclose(out);
+                    return 2;
+                }
+            } while (!top.snapshot_ready);
             if (std::fputc(top.snapshot_data,out)==EOF) { std::fclose(out);return 2; }
         }
         if (std::fclose(out)!=0) return 2;

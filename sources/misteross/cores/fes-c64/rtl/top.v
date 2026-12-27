@@ -73,11 +73,6 @@ module top #(
     wire [1:0] media_write_enable;
     wire [1:0] unit0_state;
     wire tape_written, disk_busy;
-    // Port B of the disk store is synchronous. A read request drops
-    // between the low and high byte of every snapshot word.
-    reg snapshot_valid = 0;
-    always @(posedge clk_sys) snapshot_valid <= snapshot_req && !snapshot_valid;
-    assign snapshot_ready = snapshot_valid;
     wire display_request, display_response_valid, display_response_error, display_quiesced;
     wire [6:0] display_opcode;
     wire [7:0] display_index;
@@ -139,6 +134,7 @@ module top #(
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
         .media_write_addr(media_write_addr[17:0]), .media_write_data(media_write_data),
         .media_write_enable(media_write_unit ? 2'b00 : media_write_enable),
+        .snapshot_req(snapshot_req), .snapshot_ready(snapshot_ready),
         .snapshot_addr(snapshot_addr[17:0]), .snapshot_data(snapshot_data),
         .media_frozen(media_frozen), .media_write_busy(disk_busy), .media_changed(media_changed),
         .tape_ready(unit1_state == 2'(`FES_COMPUTER_MEDIA_STATE_READY)), .tape_size(unit1_size[24:0]),

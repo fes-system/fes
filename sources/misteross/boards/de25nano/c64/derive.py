@@ -78,6 +78,8 @@ RAM_FILES = {
 MEDIA_PORTS = b"""    input  wire [17:0] media_write_addr,
     input  wire [15:0] media_write_data,
     input  wire [1:0]  media_write_enable,
+    input  wire        snapshot_req,
+    output wire        snapshot_ready,
     input  wire [17:0] snapshot_addr,
     output wire [7:0]  snapshot_data,
 """
@@ -94,12 +96,14 @@ DISK_INSTANCE = b"""    wire [17:0] guest_addr;
     wire [7:0] guest_data;
     wire guest_write;
     wire guest_accepted = 1'b1;
+    wire drive_read;
     c64_disk_store disk (
         .clk(clk_sys), .write_addr(guest_write ? guest_addr : media_write_addr),
         .write_data(guest_write ? {8'd0,guest_data} : media_write_data),
         .write_enable(guest_write ? 2'b01 : media_write_enable),
+        .snapshot_req(snapshot_req), .snapshot_ready(snapshot_ready),
         .snapshot_addr(snapshot_addr), .snapshot_data(snapshot_data),
-        .read_addr(disk_addr), .read_data(disk_byte)
+        .drive_read(drive_read), .read_addr(disk_addr), .read_data(disk_byte)
     );
 """
 
@@ -251,9 +255,9 @@ def retarget_machine(source):
                             (READ_BUS_BEFORE, READ_BUS_AFTER, 1), (RESET_BEFORE, RESET_AFTER, 1),
                             (MEDIA_PORTS, FETCH_PORTS, 1), (DISK_INSTANCE, b"", 1),
                             (b"    wire [17:0] disk_addr;\n    wire [7:0] disk_byte;\n", b"", 1),
-                            (b".disk_addr(disk_addr), .disk_data(disk_byte),",
+                            (b".disk_addr(disk_addr), .disk_data(disk_byte), .drive_read(drive_read),",
                              b".disk_addr(disk_addr), .disk_data(disk_byte),\n"
-                             b"        .disk_fetch(disk_fetch), .disk_fetch_ready(disk_fetch_ready),", 1),
+                             b"        .drive_read(), .disk_fetch(disk_fetch), .disk_fetch_ready(disk_fetch_ready),", 1),
                             *((before, after, 1) for before, after in RESET_USES)), "C64 machine ROM")
 
 

@@ -26,6 +26,8 @@ module c64_machine #(
     input  wire [17:0] media_write_addr,
     input  wire [15:0] media_write_data,
     input  wire [1:0]  media_write_enable,
+    input  wire        snapshot_req,
+    output wire        snapshot_ready,
     input  wire [17:0] snapshot_addr,
     output wire [7:0]  snapshot_data,
     input  wire        media_frozen,
@@ -422,12 +424,14 @@ module c64_machine #(
     wire [7:0] guest_data;
     wire guest_write;
     wire guest_accepted = 1'b1;
+    wire drive_read;
     c64_disk_store disk (
         .clk(clk_sys), .write_addr(guest_write ? guest_addr : media_write_addr),
         .write_data(guest_write ? {8'd0,guest_data} : media_write_data),
         .write_enable(guest_write ? 2'b01 : media_write_enable),
+        .snapshot_req(snapshot_req), .snapshot_ready(snapshot_ready),
         .snapshot_addr(snapshot_addr), .snapshot_data(snapshot_data),
-        .read_addr(disk_addr), .read_data(disk_byte)
+        .drive_read(drive_read), .read_addr(disk_addr), .read_data(disk_byte)
     );
     wire [9:0] write_block;
     wire [1:0] track_zone;
@@ -445,7 +449,7 @@ module c64_machine #(
     c64_d64_medium disk_medium (
         .clk(clk_sys), .reset(reset), .ref_ce(drive_ref_ce), .disk_ready(disk_ready && !flushing),
         .drive_pins(drive_pins), .drive_ddr(drive_ddr),
-        .disk_addr(disk_addr), .disk_data(disk_byte), .flux(drive_flux),
+        .disk_addr(disk_addr), .disk_data(disk_byte), .drive_read(drive_read), .flux(drive_flux),
         .cache_ready(medium_cache_ready), .halftrack(medium_halftrack),
         .rotation(medium_rotation), .debug_byte_addr(medium_byte_addr), .debug_byte(medium_byte),
         .write_block(write_block), .track_zone(track_zone)
@@ -455,6 +459,7 @@ module c64_machine #(
     assign drive_ready_n = read_ready_n;
     assign media_changed = 0;
     assign media_write_busy = 0;
+    assign snapshot_ready = 0;
     assign snapshot_data = 0;
 `endif
     wire [7:0] pa2_pin = {~(cpu_data_low | dev_data_low), ~(cpu_clk_low | dev_clk_low),

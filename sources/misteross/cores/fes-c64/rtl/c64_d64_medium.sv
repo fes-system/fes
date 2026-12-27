@@ -8,6 +8,7 @@ module c64_d64_medium (
  input wire [7:0] drive_pins, drive_ddr,
  output reg [17:0] disk_addr,
  input wire [7:0] disk_data,
+ output wire drive_read,
  output wire flux,
  output wire cache_ready,
  output reg [6:0] halftrack,
@@ -114,6 +115,9 @@ module c64_d64_medium (
             HEADER_SYNC=4,RAW=5,READ_WAIT=6,READ_GET=7,PACK=8,WRITE_GCR=9,
             HEADER_GAP=10,DATA_SYNC=11,SECTOR_GAP=12,TAIL=13,DONE=14;
  reg [3:0] state;
+ // Reserve the RAM read port one clock before the associated GET.
+ assign drive_read = !reset && disk_ready &&
+     (state == ID_WAIT0 || state == ID_WAIT1 || state == READ_WAIT);
  reg [12:0] write_addr;
  reg [4:0] run_count,sector;
  reg [17:0] sector_base;

@@ -26,12 +26,13 @@ int main(int argc,char** argv){try{
  RotatingDisk expected(argv[2]),replacement(argv[4]);
  Vmailbox_medium_top top;
  top.clk=0;top.reset=1;top.ref_ce=0;top.gpo=0;top.drive_pins=4;top.drive_ddr=7;
- uint64_t cycles=0,compared=0,fluxes=0,hidden=0,requests=0;
+ uint64_t cycles=0,compared=0,fluxes=0,hidden=0,requests=0,deferred=0;
  unsigned phase=0,worst_build=0;bool toggle=false,released=false;
  auto tick=[&](){
   phase+=16000000;top.ref_ce=phase>=52224000;
   if(top.ref_ce)phase-=52224000;top.clk=0;top.eval();
   if(!top.reset){
+   deferred+=top.snapshot_deferred;
    check(top.halftrack==expected.halftrack,"head changed across mailbox lifecycle");
    check(top.rotation==expected.rotation,"spindle angle changed across mailbox lifecycle");
    bool want=top.cache_ready&&expected.flux(top.ref_ce,top.drive_pins&4);
@@ -108,12 +109,20 @@ int main(int argc,char** argv){try{
  gp(13,0,1);
  check(!top.frozen && gp(12,0,0)==3,"failed save lost dirty state");
  gp(13,0,0);
+ // Rebuild track 19 on the same RAM port as the snapshot. The independent
+ // G64 reference below must still match every edge of the resulting track.
+ step(1);step(1);
+ check(!top.cache_ready&&top.halftrack==38,"seek did not invalidate track");
  for(unsigned pos=0;pos<first.size();pos+=512){
   const unsigned length=std::min<unsigned>(first.size()-pos,512);
   gp(14,0,pos&65535);gp(14,1,pos>>16);gp(14,2,length);
   for(unsigned i=0;i<length;i+=2)
    check(gp(15,i/2,0)==(first[pos+i]|unsigned(first[pos+i+1])<<8),"snapshot mismatch");
  }
+ check(deferred>0&&top.cache_ready,"snapshot never competed with track rebuild");
+ revolution();
+ step(-1);step(-1);build();
+ std::printf("Snapshot yielded to %llu track reads\n",(unsigned long long)deferred);
  gp(13,0,2);
  check(gp(12,0,0)==5,"saved state lost freeze or retained dirty");
  gp(13,0,1);check(!top.frozen,"could not resume");

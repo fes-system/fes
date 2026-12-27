@@ -14,7 +14,9 @@ module medium_top (
  output wire [1:0] track_zone
 );
  wire [17:0] disk_addr;wire [7:0] disk_data;
- c64_disk_store disk(.snapshot_addr(18'd0),.snapshot_data(),.clk(clk),.write_addr(write_addr),.write_data(write_data),
+ wire drive_read;
+ c64_disk_store disk(.drive_read(drive_read),.snapshot_req(1'b0),.snapshot_ready(),
+  .snapshot_addr(18'd0),.snapshot_data(),.clk(clk),.write_addr(write_addr),.write_data(write_data),
   .write_enable(write_enable),.read_addr(disk_addr),.read_data(disk_data));
  c64_d64_medium mechanism(.*);
 endmodule

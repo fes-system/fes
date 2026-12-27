@@ -221,6 +221,8 @@ XOR and both padding bytes can commit when the gate closes. The commit
 invalidates cached flux and marks the image dirty when its last byte
 lands. Freeze bars new writes, waits for an accepted transfer and leaves
 the disk readable. The host can then snapshot the D64 in 512-byte chunks.
+On DE10, track rebuild reads have priority on the shared RAM read port.
+Only the snapshot reader waits when the two requests coincide.
 The stored copy belongs to the game and original disk. A sector commit
 does not make a multi-sector DOS operation atomic.
 

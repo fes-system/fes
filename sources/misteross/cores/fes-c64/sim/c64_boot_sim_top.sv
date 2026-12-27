@@ -7,6 +7,8 @@ module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0
     output wire [15:0] sid_model,
 `ifndef FES_C64_EXTERNAL_MEDIUM_SIM
     input wire medium_ready, writable,
+    input wire snapshot_req,
+    output wire snapshot_ready,
     input wire [17:0] snapshot_addr,
     output wire [7:0] snapshot_data,
     output wire medium_busy, medium_changed,
@@ -74,6 +76,7 @@ module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0
         .keyboard_rows(keyboard_rows), .controller_buttons(16'd0),
 `ifdef FES_C64_EXTERNAL_MEDIUM_SIM
         .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+        .snapshot_req(1'b0), .snapshot_ready(),
         .snapshot_addr(18'd0), .snapshot_data(),
         .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(),
         .tape_byte(8'd0), .tape_fetch_ready(1'b0),
@@ -81,6 +84,7 @@ module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0
         .media_write_enable(2'b00), .disk_ready(1'b1),
 `else
         .media_frozen(!writable), .media_write_busy(medium_busy), .media_changed(medium_changed),
+        .snapshot_req(snapshot_req), .snapshot_ready(snapshot_ready),
         .snapshot_addr(snapshot_addr), .snapshot_data(snapshot_data),
         .tape_ready(|tape_size), .tape_size(tape_size), .tape_fetch(tape_fetch), .tape_addr(tape_addr),
         .tape_byte(tape_byte), .tape_fetch_ready(tape_accepted),
