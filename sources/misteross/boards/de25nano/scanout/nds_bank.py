@@ -140,6 +140,12 @@ PORT_ROUTER = re.compile(
     r'(?:reduce_nor_3~0_(?:R4|R6|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
+# C4 and R6 both register reduce_nor_3~0 from cmd_address[13:16].
+# The C4 copy drives the two other address decoders on the same clock.
+ROUTER_DECODE = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+ROUTER_C4 = ROUTER_DECODE + 'C4_X66_Y40_N0_I17_dff'
+ROUTER_R6 = ROUTER_DECODE + 'R6_X69_Y45_N0_I7_dff'
+
 # The fitted bridge retimed wait_rise into one peripheral register.
 # Its Q drives only ENA on eight bypassed wr_reg_writedata FFs. Those
 # paths end at its D instead of the individual data registers.
@@ -196,8 +202,9 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                n == PORT_WAIT or PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
+                n in (PORT_WAIT, ROUTER_C4) or PORT_BLOCK.fullmatch(n) or n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
+    require(ROUTER_C4 not in port or ROUTER_R6 in port, 'missing companion Avalon router register')
     data = PORT_BRIDGE + 'wr_reg_writedata'
     direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
     require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
@@ -283,8 +290,15 @@ def review_reports(directory):
     synchronous = loads[PORT + '[1]'] - LOCK_CLEAR
     loader = SESSION + 'loader|'
     required = {SESSION + f'clocks[{i}]' for i in range(64)}
-    required.update(loader + n for n in ('abandoned', 'bad_read', 'guest|backing|discard'))
+    required.update(loader + n for n in ('abandoned', 'bad_read'))
     require(required <= synchronous, 'missing synchronous reset consumer')
+    # When discard is bypassed, both routes from its combinational
+    # cell and the independently cleared duplicate must be timed.
+    discard = loader + 'guest|backing|discard'
+    copies = {n for n in synchronous if n.startswith(discard)}
+    if discard not in copies or any(n.startswith(discard + '~C4_') for n in copies):
+        expected = {discard + '~DUPLICATE', discard + '~C4_X89_Y11_N0_I10_dff', discard + '~C4_X87_Y7_N0_I48_dff'}
+        require(copies == expected, 'missing or changed synchronous reset consumer discard')
     # The reset path may end at the D pin of a retimed clear register.
     # Its Q drives SCLR on the corresponding bypassed flag, including
     # both copies when the fitter duplicates the address or data flag.
