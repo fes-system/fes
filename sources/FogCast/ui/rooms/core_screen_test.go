@@ -1199,19 +1199,17 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		core    localcores.Core
-		builtIn []string
 		hostErr error
 		setUp   bool
 		want    string
 	}{
-		{"writable tape", tape, nil, nil, true, "Set up the "},
-		{"writable tape, host down", tape, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
-		{"firmware the host has", rom, []string{"fes.atari-st"}, nil, true, "Set up the "},
-		{"firmware the user adds", rom, nil, nil, true, "Needs its firmware files before it can start."},
-		{"firmware, host down", rom, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
+		{"writable tape", tape, nil, true, "Set up the "},
+		{"writable tape, host down", tape, errors.New("host unreachable"), false, "Can't check this computer right now."},
+		{"firmware the user adds", rom, nil, true, "Needs its firmware files before it can start."},
+		{"firmware, host down", rom, errors.New("host unreachable"), false, "Can't check this computer right now."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &homeServices{builtIn: tc.builtIn, hardwareErr: tc.hostErr}
+			svc := &homeServices{hardwareErr: tc.hostErr}
 			r := loadCoreScreen(t, svc, "", tc.core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{tc.core}}})
 			f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.want) })
 			if tc.setUp && (frameHas(f, tc.core.Block) || !frameHas(f, "Set up the ")) {
@@ -1227,6 +1225,24 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A core whose firmware the host has needs no setup: Start launches it, and
+// setup stays in the menu for a ROM of the player's own.
+func TestCoreScreenStartsACoreWithBuiltInFirmware(t *testing.T) {
+	st := localcores.Core{CoreID: "fes.atari-st", PackageID: coreZXID, Name: "Atari ST", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware"}
+	svc := &homeServices{builtIn: []string{"fes.atari-st"}}
+	r := loadCoreScreen(t, svc, "", st.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{st}}})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Ready") })
+	if frameHas(f, "Set up the ") || frameHas(f, st.Block) {
+		t.Fatalf("asks for setup:\n%s", frameText(f))
+	}
+	r.Activate("start")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore || acts[0].PackageID != coreZXID {
+		t.Fatalf("Start = %+v", acts)
+	}
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Set up system") })
 }
 
 // A kit inventory read before the cartridge core was listed does not stick:
