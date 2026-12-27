@@ -168,7 +168,7 @@ function draw()
   if #sum.firmware > 0 then
     retro.text(g, "NEEDS YOUR FIRMWARE FILES", x, y, { title = true, color = t.secondary, on = "background" })
     y = y + 12
-    local hint = "Open it on SYSTEMS, then Y Menu › Firmware says which files and where they go."
+    local hint = "Open it on SYSTEMS, then " .. room.hint("Y Menu") .. " › Firmware says which files and where they go."
     for _, f in ipairs(sum.firmware) do
       if y + 22 > buttons_y - 30 then break end
       retro.bevel(g, x, y, w, 18)

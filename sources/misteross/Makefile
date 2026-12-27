@@ -4,6 +4,11 @@ EXP ?= 010_blinky
 BUILD ?= oss
 PYTHON ?= python3
 VERILATOR ?= verilator
+# On a listed build host, recipe lines that compile or run a Verilator sim
+# take a slot of that host's pool. Other machines keep the default shell.
+ifeq ($(origin FES_VERILATOR_MAKE_SHELL),undefined)
+SHELL := $(CURDIR)/scripts/verilator_make_shell
+endif
 # Older supported Verilator releases do not define these warning categories.
 VERILATOR_PROCASSINIT = $(shell $(VERILATOR) -Wno-PROCASSINIT --version >/dev/null 2>&1 && echo -Wno-PROCASSINIT)
 VERILATOR_SIMILARNAME = $(shell $(VERILATOR) -Wno-SIMILARNAME --version >/dev/null 2>&1 && echo -Wno-SIMILARNAME)
@@ -103,6 +108,7 @@ help:
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
+		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
@@ -253,6 +259,11 @@ sim-fes-arm:
 sim-fes-m68020:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68020 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68020"
+
+.PHONY: sim-fes-m68882
+sim-fes-m68882:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:

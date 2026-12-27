@@ -1432,6 +1432,52 @@
       "quality_tier": null
     },
     {
+      "id": "m68882",
+      "label": "`m68882`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/m68882"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared FPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party Motorola 68882 for the coprocessor bus of the shared 68020 and 68030, with all instructions, exceptions and state frames.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68882`, checked by `make -C sources/misteross sim-fes-m68882`. No toolchain lock of its own. Only simulated so far; no core uses it yet. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/m68882/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "arm",
       "label": "`arm`",
       "tier": "shared",

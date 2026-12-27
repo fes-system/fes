@@ -790,3 +790,27 @@ func roomTextRun(s Snapshot, texts ...string) bool {
 	}
 	return false
 }
+
+// The games folder step names the kit's web page, so games can come from a
+// computer's browser instead of a folder address typed on a pad.
+func TestSetupFoldersNamesTheGamesPage(t *testing.T) {
+	for _, tc := range []struct{ reply, want string }{
+		{`{"port":8080,"pin":"123456","pin_required":true}`, "Or add games from a computer: open http://192.0.2.7:8080 · PIN 123456"},
+		{`{"port":8080,"pin":"123456","pin_required":false}`, "Or add games from a computer: open http://192.0.2.7:8080"},
+	} {
+		host := newRoomHost(t)
+		host.contentPage = tc.reply
+		dir := t.TempDir()
+		app := startFirstRunWithHost(t, host, dir, 1280, 720)
+		app.SetKitDisplay("fes-kit-native")
+		waitRoom(t, app, "example.setup-controllers")
+		app.mu.Lock()
+		app.openSetupStepLocked(setupStepIndex("folders"))
+		app.mu.Unlock()
+		snap := waitFor(t, app, "games page line", func(s Snapshot) bool {
+			return s.Room.ID == "example.setup-folders" && roomTextIs(s, tc.want)
+		})
+		assertSetupTextClearOfButtons(t, snap)
+		writeHomeScreenshot(t, snap, "setup-folders-games-page")
+	}
+}

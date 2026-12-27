@@ -232,6 +232,14 @@ explains how to connect them and how they differ from the real parts. The Amiga 
 and CD32 in [fes-amiga](https://github.com/fes-system/fes-amiga) use the 68EC020.
 The 68EC030 is not finished and no core uses it yet.
 
+## Shared 68882
+
+`make sim-fes-m68882` tests the floating-point coprocessor in `cores/fes-common/rtl/m68882` on the shared 68030:
+random instructions against an exact model, with bus errors, page faults and interrupts, and directed tests
+of its exceptions and state frames. It takes about a minute. The
+[FPU README](../cores/fes-common/rtl/m68882/README.md) explains how to connect it and how it differs from the
+real part. No core uses it yet.
+
 ## Original Z80
 
 `make sim-fes-z80` validates original NMOS and documented fast CPU variants in
