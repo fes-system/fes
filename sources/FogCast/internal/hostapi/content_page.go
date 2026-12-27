@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -29,7 +31,9 @@ import (
 // The content page is a small web page a kit serves on the LAN so a person
 // can add, replace and delete games on the kit's card from a browser. It is
 // for a game console on a home network: a six-digit PIN that the TV shows
-// opens a session cookie, and that is all the protection it has.
+// opens a session cookie, and that is all the protection it has. The person
+// can turn the PIN off on the kit's screen; the page then opens for anyone
+// on the network. That choice is saved on the card.
 
 const (
 	contentSessionCookie = contentpage.SessionCookie
@@ -65,8 +69,13 @@ type ContentPage struct {
 	gamesRoot string
 	port      int
 
+	// settingsPath saves whether the page asks for the PIN; "" keeps the
+	// choice in memory only.
+	settingsPath string
+
 	mu       sync.Mutex
 	pin      string
+	pinOff   bool
 	failures int
 	sessions map[string]time.Time
 	// tries serializes wrong PINs, so the delay applies to all of them.
@@ -85,8 +94,10 @@ type ContentPage struct {
 }
 
 // NewContentPage makes a content page with a fresh PIN. ctx bounds the
-// library scans it starts after uploads.
-func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot string) (*ContentPage, error) {
+// library scans it starts after uploads. settingsPath is where the PIN
+// choice is saved ("" for none); a missing or unreadable file asks for the
+// PIN.
+func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot, settingsPath string) (*ContentPage, error) {
 	if service == nil || !filepath.IsAbs(gamesRoot) {
 		return nil, errors.New("content page needs the host service and an absolute games folder")
 	}
@@ -94,8 +105,57 @@ func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot s
 	if err != nil {
 		return nil, err
 	}
-	return &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
-		sessions: map[string]time.Time{}, scanCtx: ctx}, nil
+	p := &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
+		settingsPath: settingsPath, sessions: map[string]time.Time{}, scanCtx: ctx}
+	if settings, err := readContentPageSettings(settingsPath); err == nil {
+		p.pinOff = !settings.PINRequired
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "fogcast-api: content page settings: %v; asking for the PIN\n", err)
+	}
+	return p, nil
+}
+
+// ContentPageSettings is the saved choice: whether the page asks for the PIN.
+type ContentPageSettings struct {
+	PINRequired bool `json:"pin_required"`
+}
+
+func readContentPageSettings(path string) (ContentPageSettings, error) {
+	if path == "" {
+		return ContentPageSettings{}, fs.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ContentPageSettings{}, err
+	}
+	defer f.Close()
+	var settings ContentPageSettings
+	if err := json.NewDecoder(io.LimitReader(f, 4096)).Decode(&settings); err != nil {
+		return ContentPageSettings{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	return settings, nil
+}
+
+// SetPINRequired saves and applies whether the page asks for the PIN.
+// Turning the PIN back on ends every open session, so a browser that came in
+// without it has to enter it.
+func (p *ContentPage) SetPINRequired(required bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.settingsPath != "" {
+		data, err := json.Marshal(ContentPageSettings{PINRequired: required})
+		if err != nil {
+			return err
+		}
+		if err := atomicwrite.WriteFile(p.settingsPath, append(data, '\n'), 0o600); err != nil {
+			return fmt.Errorf("save the games page PIN choice: %w", err)
+		}
+	}
+	if required && p.pinOff {
+		p.sessions = map[string]time.Time{}
+	}
+	p.pinOff = !required
+	return nil
 }
 
 func newContentPIN() (string, error) {
@@ -118,18 +178,37 @@ func (p *ContentPage) SetPort(port int) {
 type ContentPageInfo struct {
 	Port int    `json:"port"`
 	PIN  string `json:"pin"`
+	// PINRequired is false when the person turned the PIN off.
+	PINRequired bool `json:"pin_required"`
 }
 
-// LoopbackHandler serves the PIN to the kit's own screen. Mount it only on
-// the loopback API.
+// LoopbackHandler serves the PIN to the kit's own screen, and PUT
+// {"pin_required": bool} turns the PIN on or off. Mount it only on the
+// loopback API.
 func (p *ContentPage) LoopbackHandler() http.Handler {
 	return noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodPut {
 			writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 			return
 		}
+		if r.Method == http.MethodPut {
+			var body struct {
+				PINRequired *bool `json:"pin_required"`
+			}
+			if decodeSingleJSON(w, r, &body) != nil {
+				return
+			}
+			if body.PINRequired == nil {
+				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "pin_required is missing")
+				return
+			}
+			if err := p.SetPINRequired(*body.PINRequired); err != nil {
+				writeError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+				return
+			}
+		}
 		p.mu.Lock()
-		info := ContentPageInfo{Port: p.port, PIN: p.pin}
+		info := ContentPageInfo{Port: p.port, PIN: p.pin, PINRequired: !p.pinOff}
 		p.mu.Unlock()
 		if info.Port == 0 {
 			writeError(w, http.StatusNotFound, "CONTENT_PAGE_UNAVAILABLE", "the content page is not running")
@@ -165,13 +244,21 @@ func (p *ContentPage) authorized(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
 			return
 		}
-		cookie, err := r.Cookie(contentSessionCookie)
-		if err != nil || !p.validSession(cookie.Value) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
-			return
+		if p.pinRequired() {
+			cookie, err := r.Cookie(contentSessionCookie)
+			if err != nil || !p.validSession(cookie.Value) {
+				writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
+				return
+			}
 		}
 		next(w, r)
 	}
+}
+
+func (p *ContentPage) pinRequired() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.pinOff
 }
 
 func (p *ContentPage) validSession(token string) bool {
@@ -278,6 +365,9 @@ type contentState struct {
 	Systems  []contentSystem        `json:"systems"`
 	Games    []contentGame          `json:"games"`
 	Scanning bool                   `json:"scanning"`
+	// PINOff is set when the page opens without the PIN, so it offers no
+	// Sign out.
+	PINOff bool `json:"pin_off,omitempty"`
 }
 
 func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
@@ -299,7 +389,7 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 			folders[root.System] = root.Path
 		}
 	}
-	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}}
+	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}, PINOff: !p.pinRequired()}
 	platforms := catalog.DefaultPlatforms()
 	for _, system := range contentSystems() {
 		platform, _ := platforms.Lookup(system)

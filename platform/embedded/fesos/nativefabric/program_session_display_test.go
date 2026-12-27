@@ -83,6 +83,12 @@ func postSessionDisplayRequest(pb *ProgramBackend, sessionID string, target, tar
 }
 
 func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
+	t.Run("spectrum", func(t *testing.T) { testSessionDisplayCoexistence(t, "spectrum", 0) })
+	t.Run("c64", func(t *testing.T) { testSessionDisplayCoexistence(t, "c64", 1) })
+}
+
+func testSessionDisplayCoexistence(t *testing.T, machine string, minor uint16) {
+	coreID := "fes." + machine
 	pkgID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	nativePic := stdimage.Rect(312, 90, 968, 630)
 	cpuPic := stdimage.Rect(smp.CpuHdmiPictureLeft, 0, smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth, smp.CpuHdmiOutHeight)
@@ -94,12 +100,12 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 			State:      ProgramRunning,
 			Generation: 7,
 			Identity: fabricmodel.PackageIdentity{
-				CoreID:             "fes.spectrum",
+				CoreID:             coreID,
 				PackageID:          pkgID,
 				ProgrammingProfile: "de25-linux-computer-v1",
 				ABI:                protocol.ComputerABIID,
 				Major:              1,
-				Minor:              0,
+				Minor:              minor,
 			},
 		},
 		activeDesc: corepackage.Descriptor{
@@ -203,11 +209,11 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	}
 
 	// A dock is accepted only for the active package with machine focus.
-	dock := tenfoot.ProgrammingKeyboard{Machine: "spectrum", PackageID: pkgID, Generation: 7}
-	picture := stdimage.Rect(320, 0, 960, 480)
-	if got := s.ProgrammingPicture("fes.spectrum", pkgID, 7); got != picture ||
+	dock := tenfoot.ProgrammingKeyboard{Machine: machine, PackageID: pkgID, Generation: 7}
+	picture := cpuhdmi.ProgrammingPicture(coreID)
+	if got := s.ProgrammingPicture(coreID, pkgID, 7); picture.Empty() || got != picture ||
 		!s.ProgrammingPicture("fes.zx81", pkgID, 7).Empty() ||
-		!s.ProgrammingPicture("fes.spectrum", pkgID, 8).Empty() {
+		!s.ProgrammingPicture(coreID, pkgID, 8).Empty() {
 		t.Fatal("wrong programming capability", got)
 	}
 	revision := uint64(1)
@@ -229,6 +235,12 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 	stale := dock
 	stale.Generation++
 	present(stale, stdimage.Rectangle{})
+	other := dock
+	other.Machine = "zx81"
+	present(other, stdimage.Rectangle{})
+	other = dock
+	other.PackageID = "f" + pkgID[1:]
+	present(other, stdimage.Rectangle{})
 	present(dock, picture)
 	slot := s.state.cpuHdmi.overlaySlot
 	present(dock, picture)
@@ -263,7 +275,7 @@ func TestProgramServiceSessionDisplayDirectAndCpuHdmiCoexistence(t *testing.T) {
 		t.Fatalf("restored native picture=%v, want %v", got, nativePic)
 	}
 
-	if !s.ProgrammingPicture("fes.spectrum", pkgID, 7).Empty() || s.state.cpuHdmi.hasOverlay {
+	if !s.ProgrammingPicture(coreID, pkgID, 7).Empty() || s.state.cpuHdmi.hasOverlay {
 		t.Fatal("dock survived worker stop")
 	}
 	present(dock, stdimage.Rectangle{})
