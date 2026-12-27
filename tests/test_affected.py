@@ -831,8 +831,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
             'cores/fes-common/sim/arm/Makefile': {'arm'},
-            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020'},
-            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020'},
+            'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
+            'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
+            'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1464,6 +1466,10 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['cdi', 'm68070'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m680x0.sv'), ['m68020', 'm68882'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68030_ram.sv'), ['m68020', 'm68882'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68ec030.sv'), ['m68020'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68882/m68882_engine.sv'), ['m68882'])
         self.assertEqual(self.cores('cores/fes-cdi/rtl/cdi_mcd212.sv'), ['cdi'])
         self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/cdi/fes_de25_cdi_standard.v'), ['cdi'])
@@ -1509,6 +1515,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
+                   'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'arm': ['cores/fes-common/sim/arm/Makefile'],
                    'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
