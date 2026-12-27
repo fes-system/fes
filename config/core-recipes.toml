@@ -1,13 +1,10 @@
 # FES package producers (format 2: ROM-less cores; format 3: ZX81, SMS,
-# SG-1000, Apple II, C64, Spectrum, Atari ST; format 4: Coleco). Paths are
+# SG-1000, Apple II, C64, Spectrum; format 4: Coleco). Paths are
 # relative to the selected misteross source.
 version = 1
 # In-tree native family files (ADR 0013): their recipe rows live beside the
 # family's cores and are read as part of this registry.
-families = [
-    "sources/misteross/cores/fes-atari-st/fes/core.toml",
-    "sources/misteross/cores/fes-c64/fes/core.toml",
-]
+families = ["sources/misteross/cores/fes-c64/fes/core.toml"]
 
 [[recipes]]
 core_id = "fes.menu"

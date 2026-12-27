@@ -277,6 +277,19 @@ func (p *programService) setupStandardCore(
 			canonicalLayoutID = "fes.pong.progress"
 		}
 		if layout.WordCount > 0 {
+			restore := func(words []uint16) error {
+				if err := c.RestoreData(ctx, layout, words); err != nil {
+					return fmt.Errorf("restore-data: %w", err)
+				}
+				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
+					// DATA_COMMIT under reset is the only way to change the model.
+					// Retain the accepted value after title and media overrides.
+					p.viewMu.Lock()
+					p.machineModel = words[cg.FesComputerMachineModelModelIndex]
+					p.viewMu.Unlock()
+				}
+				return nil
+			}
 			if p.launchOptions != nil && canonicalLayoutID != "" && ((canonicalLayoutID == "fes.pong.progress" && p.launchOptions.GameID == "") || (canonicalLayoutID != "fes.pong.progress" && p.launchOptions.GameID != "")) {
 				words := defaults
 				rev := protocol.MediaRecordAbsent
@@ -303,8 +316,8 @@ func (p *programService) setupStandardCore(
 				if canonicalLayoutID == cg.FesComputerInterfacePc386MachineID {
 					words = p.settings.autoGameport(p.isGamepadAttached(), words)
 				}
-				if err := c.RestoreData(ctx, layout, words); err != nil {
-					return fmt.Errorf("restore-data: %w", err)
+				if err := restore(words); err != nil {
+					return err
 				}
 				p.dataLayout = layout
 				p.dataSaveKey = ""
@@ -327,8 +340,8 @@ func (p *programService) setupStandardCore(
 				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
 					words = p.settings.mediaModel(program, p.activeMediaPaths[0], words)
 				}
-				if err := c.RestoreData(ctx, layout, words); err != nil {
-					return fmt.Errorf("restore-data: %w", err)
+				if err := restore(words); err != nil {
+					return err
 				}
 				p.dataLayout = layout
 				p.dataSaveKey = saveKey
@@ -341,8 +354,8 @@ func (p *programService) setupStandardCore(
 					words = p.settings.autoGameport(p.isGamepadAttached(), words)
 				}
 				if len(p.settings.originals) != 0 {
-					if err := c.RestoreData(ctx, layout, words); err != nil {
-						return fmt.Errorf("restore-data: %w", err)
+					if err := restore(words); err != nil {
+						return err
 					}
 				}
 			}

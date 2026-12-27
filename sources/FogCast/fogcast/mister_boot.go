@@ -88,6 +88,13 @@ func misterTypedMedia(descriptor corepackage.Descriptor, launch []*coreEntryMedi
 	if descriptor.ABI.ID != "fes.mister-shell" {
 		return false
 	}
+	// The Mega-CD runtime uses the cartridge extension to choose the
+	// cartridge bus before it opens a drive or binds the disc backup.
+	if descriptor.Core.ID == protocol.MisterMegaCDCore && slices.ContainsFunc(launch, func(m *coreEntryMedia) bool {
+		return m != nil && m.stream && m.extension == "32x"
+	}) {
+		return true
+	}
 	if descriptor.Format == 6 && descriptor.Media != nil {
 		return slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
 			if media == nil || !media.stream || media.extension == "" {

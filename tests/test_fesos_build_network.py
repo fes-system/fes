@@ -149,9 +149,8 @@ class TamagoNetworkBuildOptionTests(unittest.TestCase):
                     network_recover_link_flap=recover_link_flap,
                     hps_first_project=Path(tmp), output=output)
                 with self.subTest(route='build pin', opt_in=opt_in):
-                    with mock.patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}):
-                        with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
-                            build.build(args)
+                    with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
+                        build.build(args)
             self.assertFalse(output.exists())
 
 

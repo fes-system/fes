@@ -1988,6 +1988,15 @@ backup RAM. The driver restores RUN before releasing console reset.
 A transfer failure leaves reset asserted and requires a fresh session.
 A bare disc leaves RUN unchanged and skips file 6.
 
+On DE25 a bound `32x` stream selects the separate cartridge bus when
+the package also declares the required `sega32xcart` slot. The runtime
+requires an additional 256-byte vector ROM after the master and slave,
+checks the linear image header and hashes only the cartridge bytes.
+With RUN low, FileIO 64 loads the game first and selects cartridge
+mode. FileIO 6 then sends the three ROMs as one 3,328-byte transfer.
+Failure requires a fresh session. The cartridge path opens no drive
+or backup file and starts no CD polling worker.
+
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it
 back on Stop. The persistent record binds the exact media digest to the

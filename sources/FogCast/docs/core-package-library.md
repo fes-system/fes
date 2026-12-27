@@ -1094,11 +1094,13 @@ their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
 set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1 and CPS-2 ports, the MRA must name
-`jtcps1` or `jtcps2` respectively. Keep the original MRA, including its
-MiSTer staging address. FogCast assembles it into a file transfer for the
-kit. Include any additional local zip the MRA names. The standard six-button
-mapping uses A, B, X, Y, L and R, with Select for coin and Start to play.
+For the experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports, the MRA must
+name `jtcps1`, `jtcps15` or `jtcps2` respectively. Keep the original MRA,
+including its MiSTer staging address. FogCast assembles it into a file
+transfer for the kit. Include any additional local zip the MRA names,
+such as `qsound.zip`. CPS-1.5 uses EEPROM for game settings. Its two-button
+games typically map Attack to A and Jump to B. The standard six-button
+mapping uses A, B, X, Y, L and R. Select inserts a coin and Start begins play.
 CPS-2 streams above 32 MiB need mounted FESDATA3 storage on the kit.
 
 The core says how its picture is turned. A port that declares

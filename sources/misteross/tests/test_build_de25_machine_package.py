@@ -1,4 +1,4 @@
-"""DE25 Atari ST, C64, PC/XT and pc386 producer identity, manifest and firmware binding.
+"""DE25 C64, PC/XT and pc386 producer identity, manifest and firmware binding.
 
 The temporary Git tree and payload below exercise source and manifest
 boundaries; they are deliberately unqualified and never stand in for a
@@ -17,7 +17,6 @@ from unittest import mock
 from boards.de25nano.package.core_package import PackageError, encode_manifest, read_package, validate_rom_map
 from boards.de25nano.package.export_core_package import (
     build_identity, export_package, verify_record_source_at_revision)
-from boards.de25nano.producers import build_atari_st_package as atari_st
 from boards.de25nano.producers import build_c64_package as c64
 from boards.de25nano.producers import build_cdi_package as cdi
 from boards.de25nano.producers import build_machine_package as shared
@@ -30,21 +29,19 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
-                                 'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
     (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
      {'fes.media.c64-disk', 'fes.media.c64-disk-write', 'fes.media.c64-tape',
       'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
-PRODUCERS = (atari_st, c64, pcxt, pc386, cdi)
+PRODUCERS = (c64, pcxt, pc386, cdi)
 # Machines whose guest memory is the HPS DDR window.
-WINDOW = (atari_st, c64, pcxt)
+WINDOW = (c64, pcxt)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
-MACHINE_CLOCK = {atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {atari_st: 0, c64: 1, pcxt: 1}
+MACHINE_CLOCK = {c64: 52222222, pcxt: 100000000}
+ABI_MINOR = {c64: 1, pcxt: 1}
 
 
 class MachineProducerFixture(unittest.TestCase):
@@ -118,7 +115,7 @@ def check_manifest(test, producer, model, size, core_id, rom_id, interfaces, opt
     payload.write_bytes(b'unqualified payload fixture')
     test.addCleanup(payload.unlink, missing_ok=True)
     record = test.record(producer, model)
-    manifest = tomllib.loads(producer.manifest(record, payload).decode())
+    manifest = tomllib.loads(producer.manifest(record, payload, root=test.root).decode())
     test.assertEqual(manifest['format'], 2)
     test.assertEqual(manifest['core']['id'], core_id)
     test.assertEqual(manifest['target'], {'platform': 'de25_nano', 'device': shared.DEVICE,
@@ -146,6 +143,47 @@ def check_mono_audio(test, producer, model):
     test.assertNotIn('standard_audio_left', top)
 
 
+def check_source_notice(test, producer, model, required_text):
+    """A sealed package links its published sources and carries the producer's notices."""
+    store = Path(tempfile.mkdtemp(prefix='de25-notices-store-'))
+
+    def discard():
+        subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
+        shutil.rmtree(store)
+
+    test.addCleanup(discard)
+    work = test.root / 'build/notices'
+    work.mkdir(parents=True)
+    test.addCleanup(shutil.rmtree, test.root / 'build', ignore_errors=True)
+    payload = work / 'core.rbf'
+    payload.write_bytes(b'unqualified payload fixture')
+    record = test.record(producer, model)
+    (work / 'build-inputs.json').write_bytes(record)
+    mapping = work / 'rom-map.json'
+    mapping.write_bytes(producer.MACHINE.rom_map(record, payload))
+    directory = export_package(producer.manifest(record, payload, root=test.root), payload, store, rom_map=mapping,
+                               rom_id=producer.MACHINE.rom_id_for(model), rom_role='firmware')
+    for target in (directory, directory.with_suffix('.fcore')):
+        package = read_package(target)
+        test.assertEqual(package.fields['format'], 3)
+        source = package.fields['source']
+        test.assertEqual((source['license'], source['repository'], source['revision']),
+                         ('GPL-3.0-or-later', REPOSITORY, test.revision))
+        notice = source['notice']
+        test.assertLessEqual(len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2,
+                             shared.MAX_RUNTIME_NOTICE_BYTES)
+        test.assertIn(f'{REPOSITORY}/tree/{test.revision}', notice)
+        test.assertIn(f'{REPOSITORY}/archive/{test.revision}.tar.gz', notice)
+        test.assertIn(f'{REPOSITORY}/blob/{test.revision}/LICENSE', notice)
+        test.assertIn(f'{REPOSITORY}/blob/{test.revision}/sources/misteross/{producer.RECIPE}', notice)
+        for _, path in (*producer.SOURCE_NOTICE.licences, *producer.SOURCE_NOTICE.provenance,
+                        *producer.SOURCE_NOTICE.provenance_links):
+            test.assertIn(f'{REPOSITORY}/blob/{test.revision}/sources/misteross/{path}', notice)
+        for snippet in required_text:
+            test.assertIn(snippet, notice)
+    return record, payload
+
+
 WINDOW_INTERFACES = {'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
 
 
@@ -160,7 +198,7 @@ class MachineProducerTests(MachineProducerFixture):
                     machine_clock_hz=MACHINE_CLOCK[producer]))
         self.assertEqual(len(identities), len(CASES))
         with self.assertRaisesRegex(shared.BuildError, 'no model'):
-            self.record(atari_st, '1040st')
+            self.record(pcxt, 'at')
         changed = dict(self.captured[c64])
         rtl = next(name for name in sorted(changed) if name.startswith('sources/misteross/cores/fes-c64/rtl/'))
         changed[rtl] = b'changed'
@@ -195,18 +233,18 @@ class MachineProducerTests(MachineProducerFixture):
             subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
             shutil.rmtree(store)
         self.addCleanup(discard)
-        record = self.record(atari_st, '520st')
+        record = self.record(pcxt, 'xt')
         payload = work / 'core.rbf'
         payload.write_bytes(b'unqualified payload fixture')
         (work / 'build-inputs.json').write_bytes(record)
-        manifest = atari_st.manifest(record, payload)
+        manifest = pcxt.manifest(record, payload)
         mapping = work / 'rom-map.json'
-        mapping.write_bytes(atari_st.MACHINE.rom_map(record, payload))
+        mapping.write_bytes(pcxt.MACHINE.rom_map(record, payload))
         directory = export_package(manifest, payload, store, rom_map=mapping,
-                                   rom_id=atari_st.MACHINE.rom_id, rom_role='firmware')
+                                   rom_id=pcxt.MACHINE.rom_id, rom_role='firmware')
         package = read_package(directory)
         self.assertEqual(package.fields['format'], 3)
-        self.assertEqual(package.fields['rom'], {'id': 'atari-st-firmware', 'role': 'firmware', 'source_size': 196608,
+        self.assertEqual(package.fields['rom'], {'id': 'pcxt-firmware', 'role': 'firmware', 'source_size': 73728,
             'file': 'rom-map.json', 'size': len(mapping.read_bytes()),
             'sha256': package.fields['rom']['sha256']})
         self.assertEqual(package.rom_map_bytes, mapping.read_bytes())
@@ -440,84 +478,18 @@ class MachineProducerTests(MachineProducerFixture):
         import inspect
         self.assertEqual(inspect.signature(shared.Machine.build).parameters['seed'].default, 1)
 
-    def test_atari_st_and_c64_packages_carry_source_notices_and_provenance(self):
-        store = Path(tempfile.mkdtemp(prefix='de25-notices-store-'))
-
-        def discard():
-            subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
-            shutil.rmtree(store)
-
-        self.addCleanup(discard)
-        work = self.root / 'build/notices'
-        work.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
-        payload = work / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-
-        cases = (
-            (atari_st, '520st', (
-                'Hatari v2.5.0',
-                'Copyright 2012 Paulo Simoes',
-            )),
-            (c64, 'c64', (
-                'FES NMOS 6502 (GPL-2.0-or-later)',
-                'reSID-derived SID RTL',
-                'VICE 3.10-derived CIA RTL',
-            )),
-        )
-        records = {}
-        for producer, model, required_text in cases:
-            with self.subTest(core=producer.MACHINE.core_id):
-                record = self.record(producer, model)
-                records[producer] = record
-                inputs = json.loads(record)['source_inputs']
-                for path in producer.SOURCE_NOTICE.verified_paths():
-                    self.assertIn(path, inputs)
-                encoded = producer.manifest(record, payload, root=self.root)
-                (work / 'build-inputs.json').write_bytes(record)
-                mapping = work / f'{producer.MACHINE.core_id}.rom-map.json'
-                mapping.write_bytes(producer.MACHINE.rom_map(record, payload))
-                directory = export_package(
-                    encoded, payload, store,
-                    rom_map=mapping,
-                    rom_id=producer.MACHINE.rom_id_for(model),
-                    rom_role='firmware',
-                )
-                for target in (directory, directory.with_suffix('.fcore')):
-                    package = read_package(target)
-                    self.assertEqual(package.fields['format'], 3)
-                    source = package.fields['source']
-                    self.assertEqual(
-                        (source['license'], source['repository'], source['revision']),
-                        ('GPL-3.0-or-later', REPOSITORY, self.revision),
-                    )
-                    notice = source['notice']
-                    self.assertLessEqual(
-                        len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2,
-                        shared.MAX_RUNTIME_NOTICE_BYTES,
-                    )
-                    self.assertIn(f'{REPOSITORY}/tree/{self.revision}', notice)
-                    self.assertIn(f'{REPOSITORY}/archive/{self.revision}.tar.gz', notice)
-                    self.assertIn(f'{REPOSITORY}/blob/{self.revision}/LICENSE', notice)
-                    self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{producer.RECIPE}', notice)
-                    for _, path in (
-                        *producer.SOURCE_NOTICE.licences,
-                        *producer.SOURCE_NOTICE.provenance,
-                        *producer.SOURCE_NOTICE.provenance_links,
-                    ):
-                        self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{path}', notice)
-                    for snippet in required_text:
-                        self.assertIn(snippet, notice)
-
-        # Sibling isolation: Atari ST and C64 provenance inputs do not leak into each other.
-        st_inputs = json.loads(records[atari_st])['source_inputs']
-        c64_inputs = json.loads(records[c64])['source_inputs']
-        for path in atari_st.SOURCE_NOTICE.verified_paths():
-            self.assertNotIn(path, c64_inputs)
+    def test_c64_package_carries_source_notices_and_provenance(self):
+        record, payload = check_source_notice(self, c64, 'c64', (
+            'FES NMOS 6502 (GPL-2.0-or-later)',
+            'reSID-derived SID RTL',
+            'VICE 3.10-derived CIA RTL',
+        ))
+        self.assertTrue(set(c64.SOURCE_NOTICE.verified_paths()) <= set(json.loads(record)['source_inputs']))
+        # Sibling isolation: one machine's provenance does not enter another's record.
+        sibling = self.record(pcxt, 'xt')
         for path in c64.SOURCE_NOTICE.verified_paths():
-            self.assertNotIn(path, st_inputs)
-        manifest = tomllib.loads(pcxt.manifest(self.record(pcxt, 'xt'), payload).decode())
-        self.assertNotIn('source', manifest)
+            self.assertNotIn(path, json.loads(sibling)['source_inputs'])
+        self.assertNotIn('source', tomllib.loads(pcxt.manifest(sibling, payload).decode()))
 
     def test_an_assembled_native_core_names_its_two_published_sources(self):
         """The commit that native_core.py makes of a family repository and fes is on no server."""
@@ -558,24 +530,24 @@ class MachineProducerTests(MachineProducerFixture):
         self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
         payload = work / 'core.rbf'
         payload.write_bytes(b'unqualified payload fixture')
-        record = self.record(atari_st, '520st')
+        record = self.record(c64, 'c64')
 
         with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
             tampered = Path(temp) / 'sources/misteross'
             shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / 'cores/fes-atari-st/data/GPL-2.0.txt'
+            licence_path = tampered / c64.SOURCE_NOTICE.licences[0][1]
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
-                atari_st.manifest(record, payload, root=tampered)
+                c64.manifest(record, payload, root=tampered)
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
-                atari_st.MACHINE._build_manifest(record, payload, tampered)
+                c64.MACHINE._build_manifest(record, payload, tampered)
 
         # Subclasses with a 2-arg manifest override (like Pc386Machine) must keep working in Machine.build().
         pc386_record = self.record(pc386, '486sx', {**self.tools, 'yosys': 'explicit fixture yosys'})
         pc386_manifest = tomllib.loads(pc386.MACHINE._build_manifest(pc386_record, payload, self.root).decode())
         self.assertEqual(pc386_manifest['source']['license'], 'GPL-3.0-only')
 
-        oversized = copy.copy(atari_st.MACHINE)
+        oversized = copy.copy(c64.MACHINE)
         oversized.source_notice = shared.SourceNotice(
             license='GPL-3.0-or-later',
             summary=('Oversized test notice',),

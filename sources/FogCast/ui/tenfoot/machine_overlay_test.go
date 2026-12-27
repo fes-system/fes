@@ -215,8 +215,10 @@ func TestC64BothMediaVisible(t *testing.T) {
 	s.CorePackage.ABI.Minor = 1
 	s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, hostclient.SessionCoreInterface{ID: protocol.C64TapeInterface().ID, Major: 1})
 	s.CorePackage.MediaUnits = append(s.CorePackage.MediaUnits, protocol.MediaUnitStatus{Unit: 1, Interface: protocol.C64TapeInterface(), MinBytes: 21, MaxBytes: 1 << 24, ChunkBytes: 512, State: protocol.MediaUnitReady})
-	if got := mountedArt(s, "c64"); got != "tape+disk" {
-		t.Fatal(got)
+	for _, model := range []string{"c64", "c64c"} {
+		if got := mountedArt(s, model); got != "tape+disk" {
+			t.Fatalf("%s mounted %q", model, got)
+		}
 	}
 	s.CorePackage.MediaUnits[0].State = protocol.MediaUnitEmpty
 	if got := mountedArt(s, "c64"); got != "tape" {
