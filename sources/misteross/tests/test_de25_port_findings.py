@@ -233,11 +233,15 @@ def flp_report(rows):
             f'Status: FAIL\n; {rule} ;\n; ' + ' ; '.join(PIPELINE) + ' ;\n' + body)
 
 
-class WindowStorageTests(unittest.TestCase):
+# M20K use depends on the window mapping and whether the port uses DDRAM.
+STORAGE = {'window-command-wide': 3, 'window-command-tail': 1, 'window-tag-beats': 1,
+           'window-tag-last-low': 1, 'ddram-command': 1, 'ddram-write-data': 1}
+
+
+class ShellStorageTests(unittest.TestCase):
     def test_only_the_reviewed_mappings_and_counts_match(self):
         shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_window_storage')
         bases = [b for b in shell.BASES if b["rule"] == "FLP-10000"]
-        prefix = E + "window|"
         suffix = "_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM"
 
         def report(rows):
@@ -246,22 +250,31 @@ class WindowStorageTests(unittest.TestCase):
                     "; FLP-10000 - RAM usage ;\n"
                     "; Physical RAM Location ; Physical RAM Usage Bits ; Physical RAM Usage Percentage ; "
                     "Logical RAM Name ; Waived ;\n" +
-                    "".join(f"; M20K_X65_Y{44+i}_N0 ; {bits} ; {percent} ; {prefix}{node}{suffix} ; ;\n"
+                    "".join(f"; M20K_X65_Y{44+i}_N0 ; {bits} ; {percent} ; {E}{node}{suffix} ; ;\n"
                             for i, (bits, percent, node) in enumerate(rows)))
 
-        wide = (80, "0.4", "port0|command_writedata")
-        tail = (16, "0.1", "port0|command_writedata")
-        tag = (128, "0.6", "tag_beats")
-        mapped = [tail, wide, wide, wide, tag]
+        wide = (80, "0.4", "window|port0|command_writedata")
+        tail = (16, "0.1", "window|port0|command_writedata")
+        tag = (128, "0.6", "window|tag_beats")
+        mask = (32, "0.2", "window|tag_last_low_rtl")
+        cmd = (384, "1.9", "ddram|cmd_fifo|memory")
+        data = (1536, "7.5", "ddram|wdata_fifo|memory")
+        mapped = [tail, wide, wide, wide, tag, mask, cmd, data]
         entries = m.review(report(mapped), "", bases, m.PORT_POLICY)
-        self.assertEqual(entries[0]["violations"], 5)
-        self.assertEqual([g["rows"] for g in entries[0]["groups"] if g["name"].startswith("window-")], [3, 1, 1])
+        self.assertEqual(entries[0]["violations"], 8)
+        self.assertEqual({g["name"]: g["rows"] for g in entries[0]["groups"] if g["rows"]},
+                         STORAGE)
         m.review(report([tag]), "", bases, m.PORT_POLICY)
-        for extra in (wide, tail, tag, (80, "0.4", "port1|command_writedata"),
-                      (80, "0.4", "tag_beats"), (128, "0.6", "other")):
+        for extra in (wide, tail, tag, mask, cmd, data, (80, "0.4", "window|port1|command_writedata"),
+                      (80, "0.4", "window|tag_beats"), (128, "0.6", "window|other")):
             with self.subTest(extra=extra), self.assertRaises(m.BuildError):
                 m.review(report(mapped + [extra]), "", bases, m.PORT_POLICY)
-        for changed in (report(mapped).replace(prefix, prefix + "emu|"),
+        for bits, percent, node in (mask, cmd, data):
+            for wrong in ((bits + 1, percent, node), (bits, "1.0", node), (bits, percent, "emu|" + node),
+                          (bits, percent, "ddram|rdata_fifo|memory")):
+                with self.subTest(wrong=wrong), self.assertRaises(m.BuildError):
+                    m.review(report([wrong]), "", bases, m.PORT_POLICY)
+        for changed in (report(mapped).replace(E, E + "emu|"),
                         report(mapped).replace("M20K", "MLAB"), report(mapped).replace("0.4", "0.5")):
             with self.assertRaises(m.BuildError):
                 m.review(changed, "", bases, m.PORT_POLICY)
@@ -338,15 +351,11 @@ class FrameStatusTests(unittest.TestCase):
     # the FPGA memory's reference pin (signoff_bases.AUDIO_NO_MIN), one row in every other.
     AUDIO = {'audio-sample-max-delay-no-min': 'TMC-20021'}
 
-    # The window queues may use logic. If placed in M20Ks they occupy at
-    # most three 80-bit fragments, one 16-bit fragment and one 128-bit block.
-    WINDOW = {'window-command-wide': 3, 'window-command-tail': 1, 'window-tag-beats': 1}
-
     def test_only_these_reviewed_rows_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
                          set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR)
-                         | set(self.AUDIO) | set(self.WINDOW))
-        for name, count in self.WINDOW.items():
+                         | set(self.AUDIO) | set(STORAGE))
+        for name, count in STORAGE.items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), ('FLP-10000', 0, count))
         for name, rule in (self.FPGA_DDR | self.AUDIO).items():
