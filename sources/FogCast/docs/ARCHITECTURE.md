@@ -2271,6 +2271,10 @@ capabilities and saves the selected role with package/media compare-and-swap.
 Saved media labels name the selected role; package guidance still describes the
 model's full media support. Adding a setup confirms only the library entry;
 expansion fitting is a separate operation.
+On an FES, a core
+that lacks only firmware the host supplies skips setup: **Start** calls
+`session.launch_core`, and the kit host makes the package's library entry with
+that firmware (`KitHostEntry`), reuses it later, and launches it.
 The `hard-disk` role uses the existing ATA import and purpose-specific storage
 read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the

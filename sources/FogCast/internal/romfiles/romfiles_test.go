@@ -37,6 +37,7 @@ func TestFindListsFilesAndZipsThatFit(t *testing.T) {
 		"two.zip":         zipOf(t, map[string]int{"a.img": 4096, "b.img": 4096}),
 		"game.zip":        zipOf(t, map[string]int{"game.st": 5000}),
 		"broken.zip":      []byte("not a zip"),
+		"rom-sized.zip":   make([]byte, 4096),
 		".hidden/tos.img": make([]byte, 4096),
 	} {
 		path := filepath.Join(root, name)

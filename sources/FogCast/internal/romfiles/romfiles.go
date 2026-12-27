@@ -57,7 +57,12 @@ func Find(ctx context.Context, root string, sizes []int64) []File {
 		if err != nil {
 			return nil
 		}
-		if slices.Contains(sizes, info.Size()) || (IsZIP(path) && zipFits(path, info.Size(), sizes)) {
+		fits := slices.Contains(sizes, info.Size())
+		if IsZIP(path) {
+			// A zip whose own size matches is still a zip.
+			fits = zipFits(path, info.Size(), sizes)
+		}
+		if fits {
 			found = append(found, File{Path: path, Size: info.Size()})
 		}
 		return nil

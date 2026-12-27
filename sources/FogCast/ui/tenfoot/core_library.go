@@ -684,7 +684,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 		}
 		defer f.Close()
 		var content io.Reader = f
-		if !isMediaPick && romfiles.IsZIP(name) && !slices.Contains(romSizes, size) {
+		if !isMediaPick && romfiles.IsZIP(name) {
 			data, err := romfiles.FromZIP(f, size, romSizes)
 			if err != nil {
 				return err
