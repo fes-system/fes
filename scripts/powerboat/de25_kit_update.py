@@ -97,6 +97,8 @@ def git(*words: str) -> str:
 def read_kit(short: str, target_id: str) -> dict:
     """The record fields of an idle kit, and what its software supervisor says."""
     parts = kit_join.probe(short, PROBE)
+    # J8G and CBL have their ID in agent.toml and no target-id file. The agent knows it in both cases.
+    parts["target_id"] = str(kit_join._object(parts, "health").get("target_id"))
     state = kit_join.read_state(parts, target_id)
     address = re.search(r"\binet ([0-9.]+)/", parts.get("address", ""))
     if not address:

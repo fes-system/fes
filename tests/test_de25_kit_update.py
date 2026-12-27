@@ -37,9 +37,10 @@ elif "@@%s" in command:
         sys.exit(255)
     native = f"boot_id={{kit['boot']}}\\n\\nkernel={{kit['kernel']}}\\n\\nmac={MAC}\\n\\nmounts\\n/dev/root / ext4 ro 0 0\\n"
     parts = {{
-        "machine": "aarch64\\n", "dev_mode": '{{"enabled":true}}', "target_id": "{TARGET}\\n",
+        "machine": "aarch64\\n", "dev_mode": '{{"enabled":true}}', "target_id": "",
         "kit_sw": kit["current"] + "\\n",
-        "health": json.dumps({{"ready": True, "boot_id": kit["boot"], "artifacts": {{"image_sha256": "{IMAGE}"}}}}),
+        "health": json.dumps({{"target_id": "{TARGET}", "ready": True, "boot_id": kit["boot"],
+                              "artifacts": {{"image_sha256": "{IMAGE}"}}}}),
         "status": '{{"state":"idle"}}', "lease": '{{"state":"free"}}', "native": native,
         "address": "2: eth0    inet 192.168.10.13/24 brd 192.168.10.255 scope global eth0\\n", "menu": "up\\n",
         "software": json.dumps({{"selected": kit["selected"]}}),
