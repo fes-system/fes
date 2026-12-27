@@ -158,10 +158,13 @@ func (s *sdlNDSPad) route(a *App, sample sdlNDSSample, commands map[Command]bool
 	if neutral {
 		s.stopArmed = true
 	}
-	if !a.ndsPenReadyLocked(a.nds, now) {
+	// The SDL frame timestamp predates event processing. Check freshness
+	// under the lock so a concurrent status update cannot look future-dated.
+	checked := time.Now()
+	if !a.ndsPenReadyLocked(a.nds, checked) {
 		// Keep the admitted lid contributor until its actual release.
 		// Changes to other buttons cannot reach the sleeping guest.
-		if s.view == a.nds && a.ndsKeepLidLocked(s.view, now) {
+		if s.view == a.nds && a.ndsKeepLidLocked(s.view, checked) {
 			// A trigger held during sleep must come up before the first touch.
 			s.stylus.held = sample.trigger > ndsTriggerRelease
 			s.stylus.last = now

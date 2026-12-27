@@ -214,9 +214,22 @@ func (a *App) ndsPointer(mouse, x, y int, button, down bool) bool {
 func (a *App) releaseNDSPen(mouse int, all bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if v := a.nds; v != nil && v.pen != nil && (all || v.pen.down && !v.pen.pad && v.pen.mouse == mouse) {
-		v.cancelPen()
+	v := a.nds
+	if v == nil || v.pen == nil {
+		return
 	}
+	p := v.pen
+	if !all && (!p.down || p.pad || p.mouse != mouse) {
+		return
+	}
+	if all || !a.ndsPenReadyLocked(v, time.Now()) {
+		v.cancelPen()
+		return
+	}
+	// Unplugging the mouse ends only its own stroke. Keyboard and
+	// controller buttons still belong to the same live input stream.
+	p.push(ndsReport{lift: true})
+	p.down = false
 }
 
 func (a *App) runNDSPen(ctx context.Context, v *ndsPreview, pen *ndsStroke) {
