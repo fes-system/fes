@@ -3,6 +3,7 @@ package catalog
 import (
 	"embed"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -50,39 +51,33 @@ func builtinArcade(name string) *builtinArcadeGame {
 	return builtinArcadeGames()[strings.ToLower(path.Base(name))]
 }
 
-// dropRepeatedArcadeGames keeps one candidate per built-in game. An .mra in
-// the library with the same name wins, then the zip its MRA names first, so a
-// split set's parent and clone zips are one game.
+// dropRepeatedArcadeGames keeps one candidate per built-in game. A readable
+// file wins over a broken one, then an .mra in the library with the same name,
+// then the zip its MRA names first, so a split set's parent and clone zips are
+// one game.
 func dropRepeatedArcadeGames(candidates []Candidate) []Candidate {
-	const mraRank = -1
-	best := map[string]int{}
 	rank := func(candidate Candidate) int {
+		r := 0 // An .mra.
 		if game := builtinArcade(candidate.RelativePath); game != nil {
-			name := strings.ToLower(path.Base(candidate.RelativePath))
-			for i, zip := range game.zips {
-				if zip == name {
-					return i
-				}
-			}
+			r = 1 + slices.Index(game.zips, strings.ToLower(path.Base(candidate.RelativePath)))
 		}
-		return mraRank
+		if candidate.State != SourceStateAvailable {
+			r += 1 << 16
+		}
+		return r
 	}
-	for _, candidate := range candidates {
-		title, r := strings.ToLower(candidate.Title), rank(candidate)
-		if current, ok := best[title]; !ok || r < current {
-			best[title] = r
+	best := map[string]int{}
+	for i, candidate := range candidates {
+		title := strings.ToLower(candidate.Title)
+		if current, ok := best[title]; !ok || rank(candidate) < rank(candidates[current]) {
+			best[title] = i
 		}
 	}
-	kept := candidates[:0]
-	for _, candidate := range candidates {
-		title, r := strings.ToLower(candidate.Title), rank(candidate)
-		if r != mraRank {
-			if best[title] != r {
-				continue
-			}
-			best[title] = mraRank // The same zip in a second folder.
+	kept := make([]Candidate, 0, len(candidates))
+	for i, candidate := range candidates {
+		if builtinArcade(candidate.RelativePath) == nil || best[strings.ToLower(candidate.Title)] == i {
+			kept = append(kept, candidate)
 		}
-		kept = append(kept, candidate)
 	}
 	return kept
 }

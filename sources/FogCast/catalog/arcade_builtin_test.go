@@ -71,10 +71,10 @@ func scanArcade(t *testing.T, rootPath string) []Game {
 
 func TestScannerListsKnownArcadeZips(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"ARKANOID.zip", "mame/arkatayt.zip", "mame/unknown.zip", "ponpoko.zip", "timeplt.zip", "old/timeplt.zip"} {
+	for _, name := range []string{"ARKANOID.zip", "mame/arkatayt.zip", "mame/unknown.zip", "ponpoko.zip", "timeplt.zip", "old/timeplt.zip", "mame/ladybug.zip"} {
 		writeArcadeZip(t, filepath.Join(root, name), zipMember{"rom", []byte(name)})
 	}
-	for name, text := range map[string]string{"pengo.zip": "not a zip", "Ponpoko.mra": "<misterromdescription/>"} {
+	for name, text := range map[string]string{"pengo.zip": "not a zip", "ladybug.zip": "not a zip", "Ponpoko.mra": "<misterromdescription/>"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -87,10 +87,11 @@ func TestScannerListsKnownArcadeZips(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s = %s %s", game.RelativePath, game.Title, game.State))
 	}
 	slices.Sort(got)
-	// Arkanoid's clone zip, Ponpoko's zip beside its own MRA and the second
-	// Time Pilot are not games of their own.
-	want := []string{"ARKANOID.zip = Arkanoid (W) available", "Ponpoko.mra = Ponpoko available",
+	// Arkanoid's clone zip, Ponpoko's zip beside its own MRA, the second Time
+	// Pilot and the broken Lady Bug are not games of their own.
+	want := []string{"ARKANOID.zip = Arkanoid (W) available", "mame/ladybug.zip = Lady Bug available", "Ponpoko.mra = Ponpoko available",
 		"old/timeplt.zip = Time Pilot available", "pengo.zip = Pengo (Set 1, Rev C) invalid"}
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("games %q, want %q", got, want)
 	}
@@ -125,6 +126,27 @@ func TestBuiltinArcadeZipLaunches(t *testing.T) {
 			t.Errorf("%s: %v, want %q", trial.member.name, err, trial.want)
 		}
 	}
+}
+
+func TestBuiltinArcadeZipIsReadWhereItIs(t *testing.T) {
+	games := builtinArcadeGames()
+	parent, clone := []byte("parent"), []byte("clone")
+	game := &builtinArcadeGame{title: "Test", zips: []string{"fes-clone.zip", "fes-parent.zip"}, mra: fmt.Appendf(nil,
+		`<misterromdescription><rbf>test</rbf><rom index="0" zip="fes-clone.zip|fes-parent.zip"><part name="c" crc="%08x"/><part name="p" crc="%08x"/></rom></misterromdescription>`,
+		crc32.ChecksumIEEE(clone), crc32.ChecksumIEEE(parent))}
+	games["fes-clone.zip"], games["fes-parent.zip"] = game, game
+	t.Cleanup(func() { delete(games, "fes-clone.zip"); delete(games, "fes-parent.zip") })
+	root := t.TempDir()
+	// Upper-case names, and a broken zip of the same name where the MRA's
+	// lookup would go first.
+	writeArcadeZip(t, filepath.Join(root, "FES-CLONE.ZIP"), zipMember{"c", clone})
+	writeArcadeZip(t, filepath.Join(root, "Fes-Parent.zip"), zipMember{"p", parent})
+	writeArcadeZip(t, filepath.Join(root, "mame", "fes-clone.zip"), zipMember{"c", []byte("wrong")})
+	image, err := OpenArcade(context.Background(), root, "FES-CLONE.ZIP", "mister.test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = image.Close()
 }
 
 func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {

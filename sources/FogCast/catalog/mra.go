@@ -152,7 +152,9 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	}
 	zips := newArcadeZips(root, path.Dir(mraPath))
 	defer zips.Close()
-	zips.exactCRC = builtinArcade(mraPath) != nil
+	if builtinArcade(mraPath) != nil {
+		zips.selected, zips.exactCRC = mraPath, true
+	}
 	build := arcadeBuild{ctx: ctx, zips: zips, maxBytes: int(protocol.MaxMediaStreamBytes)}
 	switch coreID {
 	case "mister.jtcps2":
@@ -699,6 +701,8 @@ type arcadeZips struct {
 	// the person gave a zip alone, so a wrong MAME version must be named
 	// instead of starting a broken game.
 	exactCRC bool
+	// selected is the zip the person launched, read from its own path.
+	selected string
 }
 
 type arcadeZip struct {
@@ -731,7 +735,10 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	}
 	opened := &arcadeZip{}
 	z.opened[name] = opened
-	candidates := make([]string, 0, 2*len(z.folders))
+	candidates := make([]string, 0, 1+2*len(z.folders))
+	if z.selected != "" && strings.EqualFold(path.Base(name), path.Base(z.selected)) {
+		candidates = append(candidates, z.selected)
+	}
 	for _, folder := range z.folders {
 		if !strings.HasPrefix(name, "/") {
 			candidates = append(candidates, path.Join(folder, "mame", name))
@@ -740,8 +747,8 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	}
 	opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
 	for _, candidate := range candidates {
-		info, err := z.root.Stat(candidate)
-		if err != nil || !info.Mode().IsRegular() {
+		candidate, info := z.find(candidate)
+		if info == nil {
 			continue
 		}
 		file, err := z.root.Open(candidate)
@@ -757,6 +764,31 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 		break
 	}
 	return opened.reader, opened.err
+}
+
+// find is the regular file at name, whose own name may differ in letter case:
+// MiSTer's exFAT card ignores case, a library's filesystem may not.
+func (z *arcadeZips) find(name string) (string, os.FileInfo) {
+	if info, err := z.root.Stat(name); err == nil && info.Mode().IsRegular() {
+		return name, info
+	}
+	folder, err := z.root.Open(path.Dir(name))
+	if err != nil {
+		return "", nil
+	}
+	defer folder.Close()
+	files, _ := folder.Readdirnames(-1)
+	slices.Sort(files)
+	for _, file := range files {
+		if !strings.EqualFold(file, path.Base(name)) {
+			continue
+		}
+		file = path.Join(path.Dir(name), file)
+		if info, err := z.root.Stat(file); err == nil && info.Mode().IsRegular() {
+			return file, info
+		}
+	}
+	return "", nil
 }
 
 // read finds a part by CRC and then by name. JTFRAME searches the entire
