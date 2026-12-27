@@ -50,6 +50,9 @@ one before it, and an interrupt can come in while it waits. Clocks from the oper
 | Packed decimal, in or out | 150 to 450 |
 | `FMOD`, `FREM` | one for each bit between the two exponents |
 
+On a DE25-Nano it takes about 4,200 ALMs, 5 M20K blocks and 9 DSP blocks. Its slowest path is 13.2 ns long, in
+a build with a 17.6 ns clock.
+
 ## State frames
 
 `FSAVE` writes the null frame, format word `$0000`, if there was no instruction since the reset, and
