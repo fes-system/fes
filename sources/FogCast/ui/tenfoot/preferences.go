@@ -46,6 +46,7 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 		return fmt.Errorf("load tenfoot preferences: %w", err)
 	}
 	a.preferenceStore = store
+	a.programming.enabled = prefs.Programming
 	a.prefsWriteWarned = false
 	a.setSafeAreaPctLocked(prefs.SafeAreaPct, false)
 	a.attractPrefEnabled = prefsAttractEnabled(prefs)

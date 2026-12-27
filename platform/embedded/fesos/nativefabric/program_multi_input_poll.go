@@ -30,6 +30,7 @@ func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error 
 	}
 	_, err := p.poll(ctx, true)
 	if err != nil {
+		p.ResetProgrammingKeys()
 		p.fault = err
 	}
 	return err
@@ -69,6 +70,7 @@ func (p *ProgramMultiInputPlatform) runGameplayFastPath(ctx context.Context) (te
 }
 
 func (p *ProgramMultiInputPlatform) handleInputFault(err error) (tenfoot.PlatformInput, error) {
+	p.ResetProgrammingKeys()
 	p.fault = err
 	if p.session.Generation() != 0 && p.backend.service.Status().State == ProgramRunning {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -110,6 +112,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 	v := b.service.Status()
 	if v.State != ProgramReady && v.State != ProgramRunning {
+		p.ResetProgrammingKeys()
 		return nil, nil
 	}
 	if b.service.PRShellBusy() {
@@ -120,6 +123,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	gameplay := v.State == ProgramRunning || prRunning
 	boundaryChanged := p.boundary != b.inputBoundary || p.mode != v.State || p.generation != v.Generation || p.prActive != prRunning || p.prGen != prGen
 	if boundaryChanged {
+		p.ResetProgrammingKeys()
 		p.pending = nil
 		p.returnRequested = false
 		p.pendingTogglePairing = false
@@ -162,6 +166,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 		}
 	}
+	var inputTarget *protocol.CorePackageStatus
 	if prRunning {
 		p.prActive = true
 		p.prGen = prGen
@@ -171,9 +176,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.nativeMouse = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityMouseRelative != 0
 		p.prUseKeyEvents = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityKeyboardEvents != 0
 		if prDesc, prPkgID, _, prStatusGen, prOK := b.service.prShellCoreStatus(); prOK {
-			p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildPRShellCorePackageStatus(prDesc, prPkgID, prStatusGen))
-		} else {
-			p.sessionDisplayCapable = false
+			inputTarget = buildPRShellCorePackageStatus(prDesc, prPkgID, prStatusGen)
 		}
 		if boundaryChanged {
 			if err := b.service.PRShellNeutralizeInput(ctx); err != nil {
@@ -207,7 +210,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
 		p.nativeMouse = b.service.PointerCapable(b.session)
 		p.multiMedia = b.c64Disks != nil || b.service.HasMultiMedia(b.session)
-		p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildCorePackageStatus(b.service, v))
+		inputTarget = buildCorePackageStatus(b.service, v)
 		if boundNew || boundaryChanged {
 			if err := p.neutralizeControllerPorts(ctx); err != nil {
 				b.inputFault = err
@@ -219,6 +222,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 		}
 	}
+	p.sessionDisplayCapable = protocol.SessionDisplayCapable(inputTarget)
 	p.mode, p.generation, p.boundary = v.State, v.Generation, b.inputBoundary
 
 	var serviceErr error
@@ -364,6 +368,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				return nil, err
 			}
 			p.kbRows = nextKBRows
+			if p.sessionDisplayCapable && guestKeyboardCapable(inputTarget) {
+				p.recordProgrammingKeys(inputTarget.PackageID, inputTarget.Generation, nextKBRows)
+			}
 			p.coreKB = next
 			continue
 		}

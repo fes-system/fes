@@ -740,6 +740,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			platform, err = nativefabric.NewProgramGamepadPlatform(serialPlatform, nativeProgramBackend, &sharedProgramGamepad{programGamepadSource, &sharedInputMetrics}, programGamepadDescriptor, input.GamepadButtons{Confirm: 1, Back: 2}, keys)
 		case "multi":
 			var base nativefabric.ProgramMultiSource
+			var keyboard atomic.Pointer[nativefabric.ProgramMultiInputPlatform]
 			if programBusHost != nil {
 				bonds := l2cap.NewBondStore()
 				fw := programBTFirmwareLoader{store: store}
@@ -788,6 +789,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					Firmware:     fw,
 					PersistBonds: persistBonds,
 					OnDeviceEvent: func(ev usbhub.DeviceEvent) {
+						switch ev.Kind {
+						case usbhub.EventKeyboardDetached, usbhub.EventBTPlayerDetached, usbhub.EventBTDongleDetached:
+							if m := keyboard.Load(); m != nil {
+								m.ResetProgrammingKeys()
+							}
+						}
 						fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
 					},
 					OnBusEvent: usbStorageMgr.HandleBusEvent,
@@ -843,6 +850,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 			if err == nil && paired {
 				app.SetGuestKeyTap(multiPlatform.TapGuestKey)
+				keyboard.Store(multiPlatform)
+				app.SetProgrammingKeyboard(programService.ProgrammingPicture, multiPlatform.ProgrammingKeys)
 			}
 			platform = multiPlatform
 		default:
@@ -875,6 +884,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					state.Owner, state.Generation, visible, activity.Cycles, state.DiskSHA256)
 			})
 		}
+		menu.SetFrameRevision(renderDevice.Revision)
 		platform = menu
 		display = "fpga-menu"
 	}

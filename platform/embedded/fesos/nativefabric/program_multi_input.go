@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
@@ -104,6 +105,7 @@ type ProgramMultiInputPlatform struct {
 	coreKB            usb.BootKeyboard
 	menuPadPressed    [11]bool
 	kbRows            [9]uint16
+	programmingKeys   atomic.Pointer[programmingKeyState]
 	padRows           [9]uint16
 	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
 	ctrlPorts         [usbhub.MaxPlayerPorts]uint16
@@ -475,6 +477,7 @@ func (p *ProgramMultiInputPlatform) writeCoreRows(ctx context.Context, rows [9]u
 }
 
 func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
+	p.ResetProgrammingKeys()
 	if p.prActive {
 		if err := p.backend.service.PRShellNeutralizeInput(ctx); err != nil {
 			return err

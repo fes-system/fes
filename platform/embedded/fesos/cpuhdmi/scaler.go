@@ -3,6 +3,7 @@ package cpuhdmi
 
 import (
 	"errors"
+	"image"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -43,10 +44,10 @@ func ComputeAxisSample(o, srcLen, dstLen int, mode ScaleMode) (idx0, idx1, weigh
 
 // SourceRowsForBand returns the half-open source row range [syBegin, syEnd)
 // required to scale output lines [oyBegin, oyEnd).
-func SourceRowsForBand(srcH int, mode ScaleMode, crt CRTMode, oyBegin, oyEnd int) (syBegin, syEnd int) {
+func SourceRowsForBand(srcH, dstH int, mode ScaleMode, crt CRTMode, oyBegin, oyEnd int) (syBegin, syEnd int) {
 	clampedEnd := oyEnd
-	if clampedEnd > PictureHeight {
-		clampedEnd = PictureHeight
+	if clampedEnd > dstH {
+		clampedEnd = dstH
 	}
 	if oyBegin >= clampedEnd {
 		return 0, 0
@@ -60,8 +61,8 @@ func SourceRowsForBand(srcH int, mode ScaleMode, crt CRTMode, oyBegin, oyEnd int
 		effBegin = 0
 	}
 	effEnd := clampedEnd + halo
-	if effEnd > PictureHeight {
-		effEnd = PictureHeight
+	if effEnd > dstH {
+		effEnd = dstH
 	}
 	h := srcH
 	if h < 1 {
@@ -69,8 +70,8 @@ func SourceRowsForBand(srcH int, mode ScaleMode, crt CRTMode, oyBegin, oyEnd int
 	} else if h > smp.CpuHdmiMaxSrcHeight {
 		h = smp.CpuHdmiMaxSrcHeight
 	}
-	firstI0, _, _ := ComputeAxisSample(effBegin, h, PictureHeight, mode)
-	lastI0, lastI1, lastW := ComputeAxisSample(effEnd-1, h, PictureHeight, mode)
+	firstI0, _, _ := ComputeAxisSample(effBegin, h, dstH, mode)
+	lastI0, lastI1, lastW := ComputeAxisSample(effEnd-1, h, dstH, mode)
 	lastSrc := lastI0
 	if lastW != 0 && lastI0 != lastI1 {
 		lastSrc = lastI1
@@ -79,13 +80,13 @@ func SourceRowsForBand(srcH int, mode ScaleMode, crt CRTMode, oyBegin, oyEnd int
 }
 
 // ComputeScanlineGain computes per-output-row CRT scanline brightness gain (120..255).
-func ComputeScanlineGain(oy, srcH int) uint8 {
-	if srcH <= 0 {
+func ComputeScanlineGain(oy, srcH, dstH int) uint8 {
+	if srcH <= 0 || dstH <= 0 {
 		return 255
 	}
-	const denom = 2 * PictureHeight
+	denom := 2 * dstH
 	rem := ((2*oy + 1) * srcH) % denom
-	u := (rem*256 + PictureHeight) / denom
+	u := (rem*256 + dstH) / denom
 	var d int
 	if u >= 128 {
 		d = u - 128
@@ -105,12 +106,13 @@ func ComputeScanlineGain(oy, srcH int) uint8 {
 type Scaler struct {
 	pool *smp.Pool
 
-	cachedW    int
-	cachedH    int
-	cachedMode ScaleMode
-	cachedCRT  CRTMode
-	cachedCRTH int
-	crtValid   bool
+	cachedW       int
+	cachedH       int
+	cachedPicture image.Rectangle
+	cachedMode    ScaleMode
+	cachedCRT     CRTMode
+	cachedCRTH    int
+	crtValid      bool
 
 	xIdx0    [PictureWidth]uint16
 	xIdx1    [PictureWidth]uint16
@@ -120,11 +122,13 @@ type Scaler struct {
 	yW       [PictureHeight]uint16
 	scanGain [PictureHeight]uint8
 
-	scratchRawA [smp.CpuHdmiScratchBytes + 64]byte
-	scratchRawB [smp.CpuHdmiScratchBytes + 64]byte
-	scratchA    uintptr
-	scratchB    uintptr
-	bgrx        []uint32
+	scratchRawA   [smp.CpuHdmiScratchBytes + 64]byte
+	scratchRawB   [smp.CpuHdmiScratchBytes + 64]byte
+	scratchA      uintptr
+	scratchB      uintptr
+	bgrx          []uint32
+	overlayPixels []uint32
+	overlayView   OverlayView
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).
@@ -158,6 +162,9 @@ func (s *Scaler) Close() {
 	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scanGain[0]))
 	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]))
 	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]))
+	if s.overlayPixels != nil {
+		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]))
+	}
 }
 
 func align64(p *byte) uintptr {
@@ -165,8 +172,45 @@ func align64(p *byte) uintptr {
 	return (addr + 63) &^ 63
 }
 
+// prepareOverlay snapshots each visible generation under the worker's
+// overlay lock. The producer may reuse its previous buffer as soon as the
+// next SetOverlay returns, even if a stripe is still waiting for capture.
+func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
+	if s.overlayPixels == nil {
+		s.overlayPixels = make([]uint32, OutWidth*OutHeight)
+		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]), uintptr(len(s.overlayPixels))*4)
+	}
+	s.overlayView = *v
+	s.overlayView.Pixels = uintptr(unsafe.Pointer(&s.overlayPixels[0]))
+	s.overlayView.StrideWords = OutWidth
+	if v.StrideWords == 0 || v.StrideWords == OutWidth {
+		src := smp.ResolveCpuHdmiPointer(uint64(v.Pixels))
+		copy(s.overlayPixels, unsafe.Slice((*uint32)(src), len(s.overlayPixels)))
+	} else {
+		for y := range OutHeight {
+			src := uint64(v.Pixels) + uint64(y)*uint64(v.StrideWords)*4
+			copy(s.overlayPixels[y*OutWidth:], unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(src)), OutWidth))
+		}
+	}
+	// The NEON kernel processes 960 pixels per row. Composite the two
+	// extra side strips over black so none of its padding shows through.
+	picture := v.picture()
+	if picture.Dy() < PictureHeight {
+		s.overlayView.CenterNonEmpty = true
+		for y := range picture.Dy() {
+			row := s.overlayPixels[y*OutWidth:][:OutWidth]
+			for x := PictureLeft; x < picture.Min.X; x++ {
+				row[x] |= 0xff000000
+				row[OutWidth-1-x] |= 0xff000000
+			}
+			s.overlayView.RowCenterNonEmpty[y] = 1
+		}
+	}
+	return &s.overlayView
+}
+
 // EnsureLUTs recomputes cached horizontal, vertical, and scanline LUTs on mode or dimension changes.
-func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode) {
+func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode, picture image.Rectangle) {
 	if srcW < 1 {
 		srcW = 1
 	} else if srcW > smp.CpuHdmiMaxSrcWidth {
@@ -177,18 +221,24 @@ func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode) {
 	} else if srcH > smp.CpuHdmiMaxSrcHeight {
 		srcH = smp.CpuHdmiMaxSrcHeight
 	}
-	if s.cachedW != srcW || s.cachedH != srcH || s.cachedMode != mode {
+	layoutChanged := picture != s.cachedPicture
+	if layoutChanged || s.cachedW != srcW || s.cachedH != srcH || s.cachedMode != mode {
+		s.cachedPicture = picture
 		s.cachedW = srcW
 		s.cachedH = srcH
 		s.cachedMode = mode
+		// Extend edge samples into the masked padding and the bottom CRT
+		// halo. The kernel's fixed-size LUTs must always hold valid indices.
 		for o := 0; o < PictureWidth; o++ {
-			s.xIdx0[o], s.xIdx1[o], s.xW[o] = ComputeAxisSample(o, srcW, PictureWidth, mode)
+			x := min(max(o+PictureLeft-picture.Min.X, 0), picture.Dx()-1)
+			s.xIdx0[o], s.xIdx1[o], s.xW[o] = ComputeAxisSample(x, srcW, picture.Dx(), mode)
 		}
 		for o := 0; o < PictureHeight; o++ {
-			s.yIdx0[o], s.yIdx1[o], s.yW[o] = ComputeAxisSample(o, srcH, PictureHeight, mode)
+			y := min(o, picture.Dy()-1)
+			s.yIdx0[o], s.yIdx1[o], s.yW[o] = ComputeAxisSample(y, srcH, picture.Dy(), mode)
 		}
 	}
-	if !s.crtValid || s.cachedCRTH != srcH || s.cachedCRT != crt {
+	if layoutChanged || !s.crtValid || s.cachedCRTH != srcH || s.cachedCRT != crt {
 		s.crtValid = true
 		s.cachedCRTH = srcH
 		s.cachedCRT = crt
@@ -196,7 +246,7 @@ func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode) {
 			return
 		}
 		for oy := 0; oy < PictureHeight; oy++ {
-			s.scanGain[oy] = ComputeScanlineGain(oy, srcH)
+			s.scanGain[oy] = ComputeScanlineGain(min(oy, picture.Dy()-1), srcH, picture.Dy())
 		}
 	}
 }
@@ -254,7 +304,7 @@ func (s *Scaler) buildScaleArgs(
 	return args
 }
 
-// ScaleFrame scales a capture frame band [oyBegin, oyEnd) into dstBase, splitting across two
+// ScaleBand scales a capture frame band [oyBegin, oyEnd) into dstBase, splitting across two
 // Cortex-A76 workers when dual workers are available and height >= 48.
 func (s *Scaler) ScaleBand(
 	srcBase uintptr, srcStrideWords uint64, srcW, srcH int,
@@ -266,7 +316,24 @@ func (s *Scaler) ScaleBand(
 	if oyBegin >= oyEnd {
 		return nil
 	}
-	s.EnsureLUTs(srcW, srcH, mode, crt)
+	picture := overlay.picture()
+	if picture.Dy() < PictureHeight && overlay != &s.overlayView {
+		overlay = s.prepareOverlay(overlay)
+	}
+	if picture.Dy() < PictureHeight && oyEnd > picture.Dy() {
+		// The keyboard, like the outer pillarboxes, is static until the next
+		// overlay generation. Refresh it just once per scanout slot.
+		if pillarboxes {
+			if err := s.CompositeOverlayOverBlack(overlay, dstBase, dstStrideWords, max(oyBegin, picture.Dy()), oyEnd); err != nil {
+				return err
+			}
+		}
+		oyEnd = picture.Dy()
+		if oyBegin >= oyEnd {
+			return nil
+		}
+	}
+	s.EnsureLUTs(srcW, srcH, mode, crt, picture)
 	if format == FormatBGR888 {
 		if srcBase == 0 || srcStrideWords != CaptureStrideWordsBGR888 ||
 			srcW < 1 || srcW > smp.CpuHdmiMaxSrcWidth || srcH < 1 || srcH > smp.CpuHdmiMaxSrcHeight ||
@@ -275,7 +342,7 @@ func (s *Scaler) ScaleBand(
 		}
 		// The SMP and local kernels take one of three word-packed formats.
 		// Expand only the rows covered by this band, including its CRT halo.
-		first, last := SourceRowsForBand(srcH, mode, crt, oyBegin, oyEnd)
+		first, last := SourceRowsForBand(srcH, picture.Dy(), mode, crt, oyBegin, oyEnd)
 		if s.bgrx == nil {
 			s.bgrx = make([]uint32, smp.CpuHdmiMaxSrcWidth*smp.CpuHdmiMaxSrcHeight)
 		}
