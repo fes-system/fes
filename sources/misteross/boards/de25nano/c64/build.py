@@ -107,8 +107,6 @@ def component_files(sources):
     files["fes_machine_model.sv"] = sources[COMMON + "rtl/fes_machine_model.sv"]
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
     files["c64_vic_de25.v"], derived["c64_vic_de25.v"] = derive.retarget_vic(sources[CORE + "c64_vic.v"])
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 

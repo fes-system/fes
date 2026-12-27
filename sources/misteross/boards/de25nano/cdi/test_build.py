@@ -21,8 +21,7 @@ build = load(HERE / "build.py", "de25_cdi_build_test")
 
 
 def sources():
-    return {path: (REPO / path).read_bytes() for path in build.SOURCES |
-            {build.BOARD + "zx81-hps/fes_de25_computer.v"}}
+    return {path: (REPO / path).read_bytes() for path in build.SOURCES}
 
 
 class Component(unittest.TestCase):
