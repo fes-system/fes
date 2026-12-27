@@ -2342,8 +2342,9 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	std::vector<std::uint8_t> bios;
 	std::unique_ptr<RawCdFile> media;
+	const auto* boot = ActiveMisterShell() ? MisterMegaCdBoot(active_package_->info().descriptor) : nullptr;
 	auto error = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, size,
-		binding.base_media_id, clock_, deadline, &bios, &media);
+		binding.base_media_id, clock_, deadline, &bios, &media, boot);
 	if (!error.ok()) return error;
 	if (!media || !media->tracks().front().data || media->tracks().front().start != 0)
 		return {ErrorCode::invalid_request, "Sega CD requires a Mode 1 boot track at LBA zero", "request"};

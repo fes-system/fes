@@ -43,7 +43,7 @@ RawCdFile::~RawCdFile()
 
 Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::string& path, std::uint32_t size,
 	const std::string& digest, Clock& clock, std::uint64_t deadline,
-	std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>* output)
+	std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>* output, const RawCdBoot* boot)
 {
 	const Error invalid{ErrorCode::invalid_request, "invalid raw CD disc", "request"};
 	std::unique_ptr<RawCdFile> disc;
@@ -56,9 +56,21 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 		close(fd);
 		return invalid;
 	}
+	std::uint32_t base = 0;
 	if (!std::equal(header.begin(), header.begin() + 8, magic)) {
-		close(fd);
-		return {};
+		if (!boot) {
+			close(fd);
+			return {};
+		}
+		std::vector<std::uint8_t> prefix(boot->header.size());
+		if (prefix.empty() || prefix.size() > size || boot->payload_bytes > size - prefix.size() ||
+			!ReadAt(fd, prefix.data(), prefix.size(), 0) || prefix != boot->header ||
+			!ReadAt(fd, header.data(), header.size(), prefix.size() + boot->payload_bytes) ||
+			!std::equal(header.begin(), header.begin() + 8, magic)) {
+			close(fd);
+			return invalid;
+		}
+		base = prefix.size() + boot->payload_bytes;
 	}
 	const auto count = Little32(header.data() + 8);
 	const auto sectors = Little32(header.data() + 12);
@@ -66,13 +78,17 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 	disc->raw_fd_ = fd;
 	if (!count || count > 99 || !sectors || sectors > kMaxLba || size > kRawCdMaximumBytes)
 		return invalid;
-	const std::uint32_t bios_offset = header.size() + count * 12;
+	if (base) {
+		disc->boot_.resize(boot->payload_bytes);
+		if (!ReadAt(fd, disc->boot_.data(), disc->boot_.size(), boot->header.size())) return invalid;
+	}
+	const std::uint32_t bios_offset = base + header.size() + count * 12;
 	disc->raw_offset_ = bios_offset + bios_bytes;
 	if (size != disc->raw_offset_ + sectors * kRawSectorBytes)
 		return invalid;
 	for (unsigned i = 0; i < count; ++i) {
 		std::array<std::uint8_t, 12> entry{};
-		if (!ReadAt(fd, entry.data(), entry.size(), header.size() + i * entry.size())) return invalid;
+		if (!ReadAt(fd, entry.data(), entry.size(), base + header.size() + i * entry.size())) return invalid;
 		const auto gap = Little32(entry.data());
 		const auto start = Little32(entry.data() + 4);
 		const auto mode = Little32(entry.data() + 8);
@@ -82,11 +98,12 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 	}
 	bios->resize(bios_bytes);
 	if (!ReadAt(fd, bios->data(), bios_bytes, bios_offset)) return invalid;
-	// Hash the retained file before starting the BIOS. The agent unlinks
-	// its private staged path after the request and this descriptor remains open.
+	// Bind the entire original CD stream (including the CD BIOS). Optional
+	// boot ROMs are not part of the disc's save identity. All reads use
+	// the same descriptor, retained after the agent unlinks the staged file.
 	Sha256 hash;
 	std::vector<std::uint8_t> block(128u << 10);
-	for (std::uint32_t offset = 0; offset < size;) {
+	for (std::uint32_t offset = base; offset < size;) {
 		const auto n = std::min<std::size_t>(block.size(), size - offset);
 		if (clock.NowMs() >= deadline)
 			return {ErrorCode::io_failed, "CD verification timed out", "request"};

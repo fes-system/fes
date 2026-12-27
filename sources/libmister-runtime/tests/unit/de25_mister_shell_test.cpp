@@ -115,6 +115,9 @@ public:
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
+			if (open && fail_expansion && files.size() >= 3 &&
+				files[files.size() - 3] == std::vector<std::uint16_t>{0x55, 6})
+				return {mister::ErrorCode::io_failed, "32X file transfer failure"};
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
 			files.back().insert(files.back().end(), bank.begin(), bank.begin() + value);
 			count += int(value);
@@ -275,7 +278,7 @@ public:
 	std::vector<std::array<std::uint16_t, 3>> sticks;
 	std::vector<std::uint16_t> status_words;
 	std::array<std::uint16_t, 8> status{};
-	bool dropped = false, video_ready = true;
+	bool dropped = false, video_ready = true, fail_expansion = false;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
@@ -1710,6 +1713,106 @@ void TestMegaCdMountAndSave()
 	}
 }
 
+void TestMegaCd32XBoot()
+{
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterMegaCdCoreId;
+	descriptor.target.programming_profile = "de25-mister-shell-v1";
+	descriptor.abi.minor = 6;
+	descriptor.format = 6;
+	assert(!MisterMegaCdBoot(descriptor));
+	descriptor.has_firmware = true;
+	CoreFirmwareSlot slot;
+	slot.id = "sega32x";
+	slot.delivery = "mister-ioctl";
+	slot.files = {{"master", 6, {"32x_m_bios.bin"}, {2048}}, {"slave", 6, {"32x_s_bios.bin"}, {1024}}};
+	descriptor.firmware.slots.push_back(slot);
+	const auto* boot = MisterMegaCdBoot(descriptor);
+	assert(boot && boot->payload_bytes == 3072);
+	auto wrong = descriptor;
+	wrong.firmware.slots.front().files[1].target_index = 5;
+	assert(!MisterMegaCdBoot(wrong));
+	wrong = descriptor;
+	wrong.target.programming_profile = "mister-megacd-v1";
+	assert(!MisterMegaCdBoot(wrong));
+
+	// Keep the same digest, BIOS, sector zero and save slot whether or not
+	// firmware is supplied. Include two tracks to catch shifted table offsets.
+	using Bytes = std::vector<std::uint8_t>;
+	Bytes cd{'F','E','S','M','C','D','1',0};
+	cd.resize(40);
+	cd[8] = 2;
+	cd[12] = 10;
+	cd[24] = 1;
+	cd[28] = cd[32] = 4;
+	cd.resize(40 + kMegaCdBiosBytes, 0x5a);
+	cd.resize(cd.size() + 10 * kRawSectorBytes, 0x81);
+	Sha256 hash;
+	hash.Update(cd.data(), cd.size());
+	const auto digest = Sha256Hex(hash.Final());
+	Bytes stream{'F','E','S','B','O','O','T','1', 2,0,0,0, 6,0,0,0, 0,8,0,0, 6,0,0,0, 0,4,0,0};
+	for (unsigned i = 0; i != 3072; ++i) stream.push_back(std::uint8_t((i >> 8) ^ i));
+	stream.insert(stream.end(), cd.begin(), cd.end());
+	FixedClock clock;
+	Bytes bios;
+	auto open = [&](const Bytes& data, const RawCdBoot* declared) {
+		char path[] = "/tmp/de25_megacd_XXXXXX";
+		const int fd = mkstemp(path);
+		assert(fd >= 0 && write(fd, data.data(), data.size()) == ssize_t(data.size()));
+		close(fd);
+		std::unique_ptr<RawCdFile> media;
+		const auto result = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, data.size(), digest,
+			clock, 100, &bios, &media, declared);
+		unlink(path);
+		assert(!media || result.ok());
+		return media;
+	};
+	assert(!open(stream, nullptr));
+	assert(open(cd, boot)->boot().empty());
+	for (auto offset : {0, 8, 12, 16, 20, 24, 3100, 3140, int(stream.size()) - 1}) {
+		auto broken = stream;
+		broken[offset] ^= 1;
+		assert(!open(broken, boot));
+	}
+	assert(!open(Bytes(stream.begin(), stream.begin() + 3099), boot));
+	for (bool fail : {false, true}) {
+		auto media = open(stream, boot);
+		assert(media && media->tracks().size() == 2 && media->tracks()[1].start == 4);
+		assert(bios == Bytes(kMegaCdBiosBytes, 0x5a));
+		std::uint8_t first = 0;
+		assert(media->Read(0, &first, 1) && first == 0x81);
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		fake.ram.resize(kMegaCdBackupBytes);
+		fake.fail_expansion = fail;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		Bytes ram(kMegaCdBackupBytes, 0x42);
+		const auto result = driver.LoadMegaCd(bios, std::move(media), ram, 100);
+		assert(fake.ram == ram && fake.mounted == 1);
+		if (fail) {
+			assert(!result.ok() && (fake.status_word & 1));
+			assert(!driver.LoadMegaCd(bios, open(stream, boot), ram, 100).ok());
+			assert(fake.status_word & 1);
+			continue;
+		}
+		assert(result.ok() && !(fake.status_word & 1));
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+		const auto end = fake.files.end();
+		assert((end[-7] == std::vector<std::uint16_t>{0x55, 5}));
+		assert((end[-4] == std::vector<std::uint16_t>{0x55, 6}));
+		assert((end[-3] == std::vector<std::uint16_t>{0x53, 0xff}));
+		assert(end[-2].size() == 1537 && end[-2][0] == 0x54);
+		for (unsigned i = 0; i < 3072; i += 2)
+			assert(end[-2][1 + i / 2] == (stream[28 + i] | (stream[29 + i] << 8)));
+		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
+	}
+}
+
 void TestMegaCdRequiresWideMegaCdCore()
 {
 	for (int which = 0; which < 3; ++which) {
@@ -2506,6 +2609,7 @@ int main()
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestMegaCdDriveOverShell();
 	TestMegaCdMountAndSave();
+	TestMegaCd32XBoot();
 	TestMegaCdRequiresWideMegaCdCore();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();

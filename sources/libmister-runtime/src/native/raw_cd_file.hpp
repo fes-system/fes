@@ -19,14 +19,22 @@ struct CdTrack {
 	bool data;
 };
 
+// An optional, fixed firmware envelope in front of the bound CD stream.
+// Only a matching core may opt in. The header must match byte for byte.
+struct RawCdBoot {
+	std::vector<std::uint8_t> header;
+	std::uint32_t payload_bytes;
+};
+
 // Holds the verified staged file after the target agent unlinks its path.
 class RawCdFile {
 public:
 	~RawCdFile();
 	static Error Open(const char* magic, std::size_t bios_bytes, const std::string& path,
 		std::uint32_t size, const std::string& digest, Clock&, std::uint64_t deadline,
-		std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>*);
+		std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>*, const RawCdBoot* = nullptr);
 	bool Read(std::uint32_t lba, std::uint8_t* out, std::size_t size, std::size_t offset = 0) const;
+	const std::vector<std::uint8_t>& boot() const { return boot_; }
 	const std::vector<CdTrack>& tracks() const { return tracks_; }
 	std::uint32_t sectors() const { return sectors_; }
 
@@ -34,6 +42,7 @@ private:
 	explicit RawCdFile(std::uint32_t sectors) : sectors_(sectors) {}
 	const std::uint32_t sectors_;
 	std::vector<CdTrack> tracks_;
+	std::vector<std::uint8_t> boot_;
 	int raw_fd_ = -1;
 	std::uint32_t raw_offset_ = 0;
 };
