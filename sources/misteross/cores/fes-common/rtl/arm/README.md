@@ -35,7 +35,10 @@ timings of a particular ARM chip.
 
 The 30 physical registers use a single write port and four clocked read
 ports. FETCH selects the banked slots for Rm, Rs, Rn and Rd alongside
-Thumb expansion. Thumb long branches use the Rd port to read LR. A block
+Thumb expansion. The same edge captures R15 with the instruction's
+pipeline bias, including the extra word for ARM stores and register
+shifts. This keeps PC addition out of the shifter path without adding a
+cycle. Thumb long branches use the Rd port to read LR. A block
 store uses that port in EXEC for its first word and on each accepted beat
 for the next word. A stalled store keeps its data. Each reset clears a
 validity mask, so unwritten registers read as zero even when memory
