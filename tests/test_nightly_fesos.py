@@ -338,6 +338,19 @@ class NightlyFesosTests(unittest.TestCase):
                 # Build UPLOAD.BIN was cleaned up after admission
                 self.assertFalse((work / f"hilq/builds/nightly-{first[:8]}/UPLOAD.BIN").exists())
 
+    def test_claimed_dispatches_kit_and_env(self) -> None:
+        for serial, expected_kit in (("TRWU8J8G", "D25"), ("TRWU8CBL", "CBL")):
+            with self.subTest(serial=serial), mock.patch.dict(os.environ, {"DE25_SERIAL": serial}), \
+                    mock.patch.object(nf.subprocess, "run") as run_mock:
+                run_mock.return_value.returncode = 0
+                rc = nf.main(["--claimed", "/bin/hil.sh", "/bin/verify.py", "nightly", "a" * 40, "/b", "/r"])
+                self.assertEqual(rc, 0)
+                cmd = run_mock.call_args.args[0]
+                env = run_mock.call_args.kwargs["env"]
+                self.assertEqual(cmd, ["bash", "/bin/hil.sh", expected_kit, "nightly", "a" * 40, "/b", "/r"])
+                self.assertEqual(env["DE25_RUN_DIR"], "/r")
+                self.assertEqual(env["FESOS_VERIFY_PY"], "/bin/verify.py")
+
 
 if __name__ == "__main__":
     unittest.main()

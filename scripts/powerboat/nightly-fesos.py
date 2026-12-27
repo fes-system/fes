@@ -532,10 +532,6 @@ def run_qualification(
             count = _record_failure(work_dir, state, target_head, reason)
             return 1, {"status": "FAIL", "head": target_head, "failed_count": count, "reason": reason}
 
-        inner = (
-            'case "${DE25_SERIAL:?}" in TRWU8J8G) KIT=D25;; *) KIT=${DE25_SERIAL: -3}; KIT=${KIT^^};; esac; '
-            'exec "$1" "$KIT" "$2" "$3" "$4" "$5"'
-        )
         pool_cmd = [
             sys.executable,
             str(pool_py),
@@ -549,14 +545,11 @@ def run_qualification(
             str(wait_seconds),
             "--run",
             "--",
-            "env",
-            f"DE25_RUN_DIR={run_dir}",
-            f"FESOS_VERIFY_PY={verify_py}",
-            "bash",
-            "-c",
-            inner,
-            "_",
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--claimed",
             str(hil_sh),
+            str(verify_py),
             "nightly",
             target_head,
             str(build_dir),
@@ -677,7 +670,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["--claimed"]:
+        if len(raw_argv) != 7:
+            raise ValueError("--claimed requires: HIL_SH VERIFY_PY PR HEAD BUILD RUN")
+        _, hil_sh, verify_py, pr_arg, head_arg, build_arg, run_arg = raw_argv
+        serial = os.environ.get("DE25_SERIAL", "").strip()
+        if not serial:
+            raise ValueError("--claimed requires DE25_SERIAL from de25_pool.py")
+        kit = "D25" if serial == "TRWU8J8G" else serial[-3:].upper()
+        env = dict(os.environ, DE25_RUN_DIR=run_arg, FESOS_VERIFY_PY=verify_py)
+        return subprocess.run(
+            ["bash", hil_sh, kit, pr_arg, head_arg, build_arg, run_arg],
+            env=env,
+            check=False,
+        ).returncode
+    args = build_parser().parse_args(raw_argv)
     if args.command == "plan":
         result = plan_qualification(
             args.repo.resolve(),
