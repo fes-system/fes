@@ -52,7 +52,7 @@ BUILD_OUTPUTS = ("cart.json", "cart-synthesized.json", "cart.rbf", "cart-routed.
                  "scaffold.json", "cart.qsf", "cram-diff.json")
 PLACER_SEED = 3
 SLOT_CLOCK = "system_clock.clocks[0]"
-REQUIRED_CLOCKS_MHZ = {"system_clock.clocks[0]": 52.224, "machine.main_ram.clk_b": 74.25,
+REQUIRED_CLOCKS_MHZ = {"system_clock.clocks[0]": 52.224, "display.control.clk": 74.25,
                        "system_clock.clocks[1]": 12.288}
 
 

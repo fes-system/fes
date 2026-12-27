@@ -143,6 +143,14 @@ class C64SlotCardTests(unittest.TestCase):
         text = card.cart_clock_constraints(ROOT).decode()
         self.assertIn("[get_nets {FPGA_CLK1_50}]", text)
         self.assertNotIn("get_ports", text)
+        # Match the final clock names in the pinned shell's routed netlist.
+        self.assertEqual(card.REQUIRED_CLOCKS_MHZ, {
+            "system_clock.clocks[0]": 52.224,
+            "display.control.clk": 74.25,
+            "system_clock.clocks[1]": 12.288,
+        })
+        self.assertIn("create_clock -name {display.control.clk} -period 13.468013468013 "
+                      "[get_nets {display.control.clk}]", text)
         for name in card.REQUIRED_CLOCKS_MHZ:
             self.assertIn(f"[get_nets {{{name}}}]", text)
         good = {"fmax": {name: {"constraint": mhz, "achieved": mhz + 1}
