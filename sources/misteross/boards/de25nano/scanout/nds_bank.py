@@ -1,0 +1,327 @@
+"""Fitted DS Bank B and 50 MHz reference-domain evidence.
+
+The clock50 calibration reader holds a successful status until configuration
+reset. Its level enters the AXI clock through two registers. The EMIF's
+controller-ready output is synchronous to that port. The HDMI configuration
+release shares clock50 but must have no loads in the calibration controller.
+The combined RDC and CDC tables are checked by their respective owners.
+"""
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from boards.de25nano.scanout import bridge_reset, machine_findings, output_reset, video_outputs
+from scripts.fes_build_common import BuildError
+
+HERE = Path(__file__).resolve().parent
+POLICY = 'de25-nds-bank-b-v1'
+PROJECT = Path('combined/hps/project')
+REF = 'fes_video_inst|video_clock|iopll_0_refclk'
+BUS = bridge_reset.PERIPHERAL
+VIDEO = 'fes_video_inst|'
+SDM = ('auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|agilexconfigreset|user_reset|'
+       'sdm_gpo_out_user_reset~internal_ctrl_clock.reg')
+CONFIG = VIDEO + 'config_reset|sync_regs'
+CAL = 'nds_cal_reset|sync_regs'
+PORT = 'fpga_ddr|bank|port_reset|sync_regs'
+ROOTS = {CONFIG: {SDM, 'fes_top_reset_inst|sync_regs[1]',
+                  VIDEO + 'video_clock|iopll_0|tennm_ph2_iopll~pll_ctrl_reg'},
+         CAL: {SDM}, PORT: {SDM}}
+QUALIFIED = VIDEO + 'qualified_sync'
+REMOTE = set(output_reset.STAGES) | {QUALIFIED + '[0]'}
+READER = 'fpga_ddr|bank|calibration|'
+LEVEL = READER + 'calibrated'
+META = 'fpga_ddr|calibrated_sync[0]'
+SECOND = 'fpga_ddr|calibrated_sync[1]'
+READY = 'fpga_ddr|memory_ready'
+PORT_ASYNC = {META, SECOND, READY}
+SESSION = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|session|'
+BANK = 'fpga_ddr|bank|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0'
+ARCH = BANK + '|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
+CAL_IP = BANK + '|emif_arch_top|io0.calip_0|cal_0|cal_arch_0|'
+HARD_FROM = ARCH + 'wrapper_fahmc_wide|gen_hmc_c2p_fa.fa_c2p_hmc~hmc_fa_reg'
+HARD_TO = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
+IP_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
+IP_PATH = 'fes_fpga_ddr/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/' + IP_SDC
+CDC_ROW = [LEVEL, META, REF, BUS, 'Asynchronous transfer', '']
+REPORTS = {'topology.tsv', 'paths.tsv', *(f'calibration-{i}.rpt' for i in range(4))}
+# Compiled paths, including the derived board wrapper that checks AXI-Lite
+# RRESP and connects the port reset to EMIF independently of guest reset.
+PINNED = {
+    'fes_fpga_ddr/nds_emif.sv': 'b8f41397f1b1326f4a5fe28032e51955d7e62b87d6b1ba21d94a94ebce22037f',
+    'fes_fpga_ddr/nds_emif_board.v': '1265b5968a4ba7245082bd009f6d451911dc33051a489f8c2aae13d528815198',
+    'fes_fpga_ddr/fes_mister_lpddr_calibration.v': 'f9cd325706d911a88dab832a6fafd03b4f070a283452a84e8357a60ec0531800',
+    'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
+    'fes_mailbox/fes_de25_scanout_board.v': '2e14ffb7a5dc7e38b70a4f1cd3a28c2451b8420eb8c0fec2d174125740d8e74e',
+    'fes_mailbox/nds-clocks.sdc': '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef',
+    'fes_mailbox/clocks.sdc': '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
+    IP_PATH: '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
+}
+
+
+def require(ok, why):
+    if not ok:
+        raise BuildError('DS Bank B: ' + why)
+
+
+def require_timing(standard):
+    """Numerical DS clocks in addition to the common DE25 summaries."""
+    from boards.de25nano.producers.review_audio_clocks import NDS_MASTER
+    expected = {(kind, clock) for kind in ('Setup', 'Hold', 'Recovery', 'Removal')
+                for clock in (NDS_MASTER, REF)}
+    expected.update(('Setup Data Delay', clock) for clock in (NDS_MASTER, BUS, video_outputs.CLOCK))
+    expected.update(('Minimum Pulse Width', clock) for clock in
+                    (NDS_MASTER, REF, BUS, video_outputs.CLOCK, BANK + '_0_phy_clk_0',
+                     'de25_i2s_bit_clock', 'de25_i2s_word_clock',
+                     'de25_i2s_bit_clock_output', 'de25_i2s_word_clock_output'))
+    # The forwarded bit clock has a setup check only. The bank's internal
+    # PHY hold check is separate from the constrained calibration transfer.
+    expected.update({('Setup', 'de25_i2s_bit_clock_output'), ('Hold', BANK + '_0_phy_clk_0')})
+    missing = expected - standard
+    require(not missing, 'missing numerical clock checks ' + str(sorted(missing)))
+
+
+def compiled_source(directory):
+    from boards.de25nano.scanout import async_inputs as a
+    require(bridge_reset.selected(directory) == bridge_reset.NDS_POLICY, 'wrong memory or clock profile')
+    project = Path(directory) / PROJECT
+    require(not (project / 'golden_top.qsf').is_symlink(), 'linked project assignments')
+    inputs = json.loads((project.parent / 'inputs.json').read_bytes())
+    profile = inputs['standard_zx81']
+    memory = profile['fpga_ddr']
+    require(profile['core'] == 'fes.nds' and memory['clock_hz'] == 100000000 and
+            profile['standard_sdc_sha256'] == PINNED['fes_mailbox/nds-clocks.sdc'], 'changed project')
+    assignments = [' '.join(x.split()) for x in (project / 'golden_top.qsf').read_text().splitlines()]
+    result = {}
+    for name, digest in {**PINNED, 'golden_top.v': inputs['scanout']['compiled_top_sha256']}.items():
+        path = project / name
+        require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(project.resolve())
+                and a.sha(path) == digest, 'changed ' + name)
+        if name not in {IP_PATH, 'golden_top.v'}:
+            hashes = memory['source_sha256'] if name.startswith('fes_fpga_ddr/') else profile['staged_source_sha256']
+            require(hashes.get(name) == digest, 'unbound ' + name)
+            if name != 'fes_mailbox/clocks.sdc':  # sourced by nds-clocks.sdc
+                kind = {'.sv': 'SYSTEMVERILOG_FILE', '.v': 'VERILOG_FILE', '.sdc': 'SDC_FILE'}[path.suffix]
+                require(assignments.count(f'set_global_assignment -name {kind} {name}') == 1, 'unselected ' + name)
+        result[name] = digest
+    top = ' '.join(re.sub(r'/\*.*?\*/|//[^\n]*', '', (project / 'golden_top.v').read_text(), flags=re.S).split())
+    require(top.count("fes_de25_top_reset nds_cal_reset ( .clk(CLOCK0_50), .ninit_done(ninit_done), "
+                      ".pll_locked(1'b1), .reset_n(cal_reset_n) ); nds_emif fpga_ddr ( "
+                      ".clock50(CLOCK0_50), .cal_reset_n(cal_reset_n), .ninit_done(ninit_done),") == 1 and
+            top.count('.ddram_clk(fpga_ddr_clk)') == top.count('.fes_scanout_fpga_ddr_clk(fpga_ddr_clk)') == 1 and
+            top.count('.axi_reset(fpga_ddr_axi_reset)') == top.count('.fes_scanout_fpga_ddr_axi_reset(fpga_ddr_axi_reset)') == 1,
+            'changed Bank B reset or clock wiring')
+    return result
+
+
+def rows(directory, name, width):
+    with (directory / name).open() as stream:
+        for line in stream:
+            fields = line.rstrip('\n').split('\t')
+            require(len(fields) == width and all(fields), 'malformed row in ' + name)
+            yield fields
+
+
+def topology(directory):
+    edges = {}
+    for role, node, other in rows(directory, 'topology.tsv', 3):
+        neighbors = edges.setdefault((role, node), set())
+        require(other not in neighbors, 'duplicate topology edge')
+        neighbors.add(other)
+
+    def take(role, node):
+        values = edges.pop((role, node), None)
+        require(values, 'missing ' + role + ' for ' + node)
+        return values
+
+    # Both stages must see the same asynchronous source. The release
+    # register is the only consumer of the metastability-prone first bit.
+    links = {META: (SECOND, BUS), SECOND: (READY, BUS), QUALIFIED + '[0]': (QUALIFIED + '[1]', video_outputs.CLOCK)}
+    loads = {}
+    for stem, expected in ROOTS.items():
+        first, last = stem + '[0]', stem + '[1]'
+        require(take('clear', first) == take('clear', last) == expected, 'changed reset sources for ' + stem)
+        links[first] = last, BUS if stem == PORT else REF
+        loads[last] = take('out', last)
+    for source, (target, _) in links.items():
+        require(take('out', source) == {target}, 'unexpected first consumer of ' + source)
+    for node in PORT_ASYNC:
+        require(take('clear', node) == {PORT + '[1]'}, 'wrong port release at ' + node)
+    require(take('out', LEVEL) - {LEVEL} == {META} and take('in', META) == {LEVEL} and
+            take('in', SECOND) == {META}, 'unexpected calibration crossing')
+    fanin = take('in', READY)
+    controller = fanin - {SECOND}
+    require(SECOND in fanin and controller and all(n.startswith(ARCH) for n in controller),
+            'missing or non-EMIF controller ready')
+    require(not edges, 'unexpected topology edges')
+    cal, hdmi, port = (loads[s + '[1]'] for s in (CAL, CONFIG, PORT))
+    require(LEVEL in cal and any(n.startswith(CAL_IP) for n in cal) and
+            all(n.startswith((READER, CAL_IP)) for n in cal), 'nonlocal or missing calibration loads')
+    require(REMOTE <= hdmi and VIDEO + 'monitor_ready_source' in hdmi and
+            any(n.startswith(VIDEO + 'hdmi_config|') for n in hdmi) and
+            all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
+    require(PORT_ASYNC <= port and
+            all(n in PORT_ASYNC or n == 'fes_audio_inst|mute' or n.startswith((SESSION, ARCH)) for n in port),
+            'changed AXI reset consumers')
+    return links, loads, controller
+
+
+def calibration_delay(directory):
+    """Check the evaluated path, including the effective exception, at every corner."""
+    from boards.de25nano.scanout import async_inputs as a
+    delays = {}
+    for i in range(4):
+        text = (directory / f'calibration-{i}.rpt').read_text()
+        require(re.search(r'Snapshot:\s*\n\s*final\b', text), 'calibration snapshot is not final')
+        props = [row for row in a.rows(text) if len(row) == 2]
+        model = a.value(props, 'Worst-Case Operating Conditions')
+        require(model in video_outputs.MODELS and model not in delays, 'duplicate or unknown calibration corner')
+        for field, expected in {
+            'From Node': LEVEL, 'To Node': META, 'Launch Clock': REF, 'Latch Clock': BUS,
+            'Max Delay Exception (Datapath Only)': '10.000',
+            'SDC Exception': ('nds-clocks.sdc:32: set_data_delay -from [get_registers {' + LEVEL +
+                              '}] -to [get_registers {' + META + '}] 10.000'),
+        }.items():
+            require(a.value(props, field) == expected, 'changed calibration ' + field)
+        slack = a.value(props, 'Slack').removesuffix(' (MET)')
+        a.number(slack, 'calibration data delay')
+        delays[model] = slack
+    return delays
+
+
+def review_reports(directory):
+    """Cross-check independent inventories and timing paths, never just counts."""
+    from boards.de25nano.scanout import async_inputs as a
+    directory = Path(directory)
+    require(not directory.is_symlink() and {p.name for p in directory.iterdir()} == REPORTS and
+            all(p.is_file() and not p.is_symlink() for p in directory.iterdir()), 'unexpected report inventory')
+    links, loads, controller = topology(directory)
+    delays = calibration_delay(directory)
+    expected = {('link', source, target): (clock, clock) for source, (target, clock) in links.items()}
+    for source in controller:
+        expected['controller', source, READY] = BUS, BUS
+    expected['hard_ip', HARD_FROM, HARD_TO] = BUS, BUS
+
+    coverage, worst = {}, {}
+    for model, role, kind, source, target, slack, launch, latch in rows(directory, 'paths.tsv', 8):
+        key = role, source, target
+        if role == 'release':
+            require(source in loads and target in loads[source] and target not in REMOTE,
+                    'unaccounted reset endpoint ' + target)
+            clock = BUS if source == PORT + '[1]' else REF
+            slow = source == CONFIG + '[1]' and target.startswith(VIDEO + 'hdmi_config|')
+            require(launch == clock and (latch == clock or (slow and latch == 'adv7513_config')),
+                    'wrong reset clock at ' + target)
+            asynchronous = kind in ('recovery', 'removal')
+            if source == CAL + '[1]' or target in PORT_ASYNC or target == VIDEO + 'monitor_ready_source':
+                require(asynchronous, 'expected asynchronous clear at ' + target)
+            elif source == PORT + '[1]' and not target.startswith(ARCH):
+                require(not asynchronous, 'asynchronous port reset in guest logic')
+        else:
+            require(expected.get(key) == (launch, latch), 'unexpected synchronous path ' + target)
+            asynchronous = False
+        checks = ('recovery', 'removal') if asynchronous else ('setup', 'hold')
+        group = key, launch, latch, checks
+        covered = coverage.setdefault(group, set())
+        require(model in video_outputs.MODELS and kind in checks and (model, kind) not in covered,
+                'wrong corner, duplicate or wrong check')
+        covered.add((model, kind))
+        number = a.number(slack, role + ' ' + kind)
+        name = role + '/' + kind
+        worst[name] = min(worst.get(name, number), number)
+
+    # clocks_min.sdc targets exactly qualified_sync[0].D and the two
+    # output_release clears. The link and output_reset cover the receivers.
+    needed = set(expected) | {('release', source, target) for source, targets in loads.items()
+                              for target in targets - REMOTE}
+    require({g[0] for g in coverage} == needed and
+            all(seen == {(m, k) for m in video_outputs.MODELS for k in g[3]} for g, seen in coverage.items()),
+            'missing fitted endpoint, check or corner')
+    # One register can have both SCLR and ENA pins. Require the exact DRC
+    # row separately and enough timed receivers even if those pins overlap.
+    sync = {target for (_, source, target), _, _, checks in coverage
+            if source == PORT + '[1]' and 'setup' in checks}
+    require(len(sync) >= max(map(int, RESET_ROW[5:7])) and
+            all(pin.rsplit('|', 1)[0] in sync for pin in RESET_ROW[2:4]),
+            'reported reset loads missing from fitted topology')
+    return {'path_count': sum(map(len, coverage.values())) + len(delays),
+            'release_loads': {k: len(v) for k, v in sorted(loads.items())},
+            'controller_sources': sorted(controller), 'data_delay_slack_ns': delays,
+            'worst_slack_ns': {name: str(value) for name, value in sorted(worst.items())}}
+
+
+# The exact observed rows. Do not treat other partial delays, omitted checks,
+# a second driver or different fanout counts as this fit.
+IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
+          'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
+RESET_ROW = [PORT + '[1]', READY + '|CLRN', SESSION + 'loader|rom_bytes[29]|SCLR',
+             SESSION + 'loader|w_pending|ENA', '3', '132', '6', '']
+
+
+HEADERS = {
+    'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
+    'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
+    'LNT-30010': ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                  'Number of Clock Enable Signals', 'Waived'],
+}
+
+
+def review(directory, reports):
+    coverage = review_reports(reports)
+    drc = (Path(directory) / PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    findings = []
+    for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW),
+                                ('LNT-30010', 'Low', RESET_ROW)]:
+        summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
+        header, detail = machine_findings.table(drc, rule)
+        require(summary == [(str(len(detail)), '0')] and detail.count(row) == 1 and
+                header == HEADERS[rule] and all(len(r) == len(header) and not r[-1] for r in detail),
+                'changed or waived ' + rule)
+        if rule == 'CDC-50002':
+            continue  # Calibration is one row. The scanner owns the other crossing.
+        require(detail == [row], 'additional ' + rule + ' finding')
+        findings.append({'id': rule, 'basis': POLICY, 'violations': 1, 'row': row})
+    return {'policy': POLICY, 'coverage': coverage, 'calibration_row': CDC_ROW, 'findings': findings}
+
+
+def collect(directory, copied_project, output, quartus_sta):
+    from boards.de25nano.scanout import async_inputs as a
+    directory, output = Path(directory).resolve(), Path(output).resolve()
+    project = Path(copied_project).resolve()
+    require(project == output.parent / 'project-inputs' / PROJECT, 'expected private fitted copy')
+    before = a.bindings(directory)
+    output.mkdir(exist_ok=False)
+    reports = output / 'reports'
+    reports.mkdir()
+    tool = Path(quartus_sta).resolve()
+    command = [str(tool), '-t', str(HERE / 'nds_bank.tcl'), str(project), str(reports)]
+    tools = {str(p): a.sha(p) for p in (tool, HERE / 'nds_bank.py', HERE / 'nds_bank.tcl')}
+    with (output / 'quartus-sta.log').open('wb') as stream:
+        subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=300)
+    # Keep the raw query results even if the fitted design has changed.
+    sources = compiled_source(directory)
+    require(sources == compiled_source(output.parent / 'project-inputs'), 'query copy differs from original')
+    result = review(directory, reports)
+    require(a.bindings(directory) == before and all(a.sha(p) == d for p, d in tools.items()),
+            'fit/tool/source changed during query')
+    receipt = {'bindings': before, 'compiled_source': sources, 'tools_sha256': tools, 'command': command,
+               'reports_sha256': {name: a.sha(reports / name) for name in sorted(REPORTS)}, 'result': result}
+    (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
+
+
+def verify(directory, output, *, retained_source_inputs=None):
+    from boards.de25nano.scanout import async_inputs as a
+    output = Path(output).resolve()
+    reports = output / 'reports'
+    receipt_file = output / 'receipt.json'
+    require(receipt_file.is_file() and not receipt_file.is_symlink(), 'missing or linked receipt')
+    receipt = json.loads(receipt_file.read_bytes())
+    require(receipt['bindings'] == a.bindings(directory, retained_source_inputs=retained_source_inputs)
+            and receipt['compiled_source'] == compiled_source(directory), 'fitted binding changed')
+    a.verify_query_sources(receipt['command'], receipt['tools_sha256'], output, 'nds_bank', retained_source_inputs)
+    require(receipt['reports_sha256'] == {name: a.sha(reports / name) for name in REPORTS}, 'changed reports')
+    result = review(directory, reports)
+    require(receipt['result'] == result, 'changed result')
+    return dict(result, receipt_sha256=a.sha(receipt_file))
