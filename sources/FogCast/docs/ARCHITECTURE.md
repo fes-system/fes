@@ -162,6 +162,10 @@ available. Returning to play leaves the session plane shown with machine
 focus, even with TV surround off. The picture, keyboard, and last chord
 share a single overlay revision bound to the active package and generation.
 Held keys follow input, and presses between frames get a short visible pulse.
+On C64, Alt acts as the Commodore key. Hold it or Ctrl for color legends.
+The two Shift keys light independently. Left, Up and the even function
+keys light the same two switches the C64 core uses. RESTORE and SHIFT
+LOCK are dimmed because neither has a USB binding in this layout.
 Only the per-core opt-in goes into Tenfoot preferences. No keyboard reports
 are saved or sent to the host.
 
