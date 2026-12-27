@@ -126,6 +126,12 @@ defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
 return (`0x02500000`–`0x0257FFFF`). It supplies matching Verilog, C++ and Go
 constants shared between the RTL bridge and the runtime transport.
 
+[`fes.fabric.pc386-serial`](packages/fabric/fes_fabric_pc386_serial.yaml)
+defines the shared-window control page and ring layout for DE25 pc386 COM1
+NS16550A UART (`3F8h`–`3FFh`, IRQ 4) TX/RX byte rings and modem control lines
+(`0x02580000`–`0x0258FFFF`). It supplies matching Verilog, C++ and Go constants
+shared between the DE25 RTL bridge and the runtime transport.
+
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
 defines the HPS LWH2F cursor bridge (`0x10440`), `M3L1` control/input/EEPROM
 registers, Bank B Backup RAM layout, and `FESM3R1` stream constants for Sega

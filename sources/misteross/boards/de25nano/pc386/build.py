@@ -109,7 +109,8 @@ def assignments(model=None):
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v",
                "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
-               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv")
+               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv",
+               "generated/fes_pc386_serial.vh", "pc386_uart_bridge.sv")
 # The DE25 HPS window's control block and contract header, shared with the other DE25 machines.
 WINDOW_FILES = ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
@@ -625,6 +626,8 @@ def elaboration(sources, model=None):
     system, derived["pc386_system.sv"] = derive.retarget_system(
         sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
+    uart, derived["pc386_uart.sv"] = derive.retarget_uart(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_uart.sv"])
+    port2, derived["pc386_port2.sv"] = derive.retarget_port2(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_port2.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
     vga, derived["pc386_vga.sv"] = derive.retarget_vga(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga.sv"])
@@ -633,6 +636,8 @@ def elaboration(sources, model=None):
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
+             "pc386_uart.sv": uart, "pc386_port2.sv": port2,
+             "pc386_uart_bridge.sv": sources[BOARD + "pc386/pc386_uart_bridge.sv"],
              "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
              "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
