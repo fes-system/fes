@@ -437,7 +437,7 @@ class RecipeDataTest(unittest.TestCase):
         families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
                     if row.get('board') == 'de25-nano'}
         self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
-                         {'fes.menu', 'fes.zx81', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.zx81', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.
@@ -606,6 +606,30 @@ class RecipeDataTest(unittest.TestCase):
             document["recipes"][0][field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.load_document(document)
+
+    def test_a_family_declares_its_own_video_part_producer(self):
+        part = {"adapter": "scripts.example_factory_video", "producer": "scripts/build_example_video_part.py",
+                "output": "build/example-video-parts", "map": "fes.example-video.socket/1",
+                "shell_output": "build/fes-example-oss", "shell_members": ["rom-map.json"], "placer_seed": 5}
+
+        def load(value, profiles=("direct", "scanlines")):
+            document = self.document()
+            coleco = next(row for row in document["recipes"] if row["core_id"] == "fes.coleco")
+            coleco.update(video_part=value, video_profiles=list(profiles))
+            return self.load_document(document)
+
+        self.assertEqual(load(part)["fes.coleco"].video_part, part)
+        self.assertIsNone(recipes.recipe_for("fes.coleco").video_part)
+        for change in ({"adapter": "os.path"}, {"adapter": "scripts/x.py"}, {"producer": "../x.py"},
+                       {"output": "/tmp/x"}, {"shell_output": "build/../x"}, {"map": "fes.example"},
+                       {"shell_members": ["../x.json"]}, {"shell_members": ["a.json", "a.json"]},
+                       {"placer_seed": 0}, {"placer_seed": True}, {"extra": 1}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "video_part"):
+                load({**part, **change})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load({name: value for name, value in part.items() if name != "map"})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load(part, profiles=())
 
     def test_invalid_field_values_rejected(self):
         cases = {

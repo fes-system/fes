@@ -1306,8 +1306,9 @@ local function footer()
   end
   local x = 8
   for _, p in ipairs(parts) do
-    local w = text_width(p[1], 8, BODY)
-    text(p[1], x, H - 15, 8, ink(T.text, "footer_bar"), 0, BODY)
+    local word = room.hint(p[1])
+    local w = text_width(word, 8, BODY)
+    text(word, x, H - 15, 8, ink(T.text, "footer_bar"), 0, BODY)
     if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
     x = x + w + 16
   end
@@ -1465,7 +1466,8 @@ local function refresh()
   local hs, us = head_sig(), upper_sig()
   local menu_at = menu and (menu .. menu_i) or ""
   local ls = rev .. (overlay and "|overlay" or "") .. "|" .. (menu and "" or focus)
-  local ts = rev .. "|" .. focus .. "|" .. menu_at
+  -- The footer's glyphs change with the pad in use.
+  local ts = rev .. "|" .. focus .. "|" .. menu_at .. "|" .. room.hint("A  B  X  Y  LB/RB")
   -- The list follows the drive part, which places it.
   local function gs() return ls .. "|" .. games_y end
   local stale = (head.sig ~= hs and 1 or 0) + (upper.sig ~= us and 1 or 0) + (lower.sig ~= ls and 1 or 0) +

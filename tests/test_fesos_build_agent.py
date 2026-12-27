@@ -152,9 +152,8 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                     hps_first_project=Path(tmp), output=output,
                 )
                 with self.subTest(route='build pin', opt_in=opt_in):
-                    with mock.patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}):
-                        with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
-                            build.build(args)
+                    with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
+                        build.build(args)
                     self.assertFalse(output.exists())
 
     def test_appliance_writable_storage_option(self):
@@ -381,7 +380,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                     flag,
                 ]
                 with self.assertRaises(SystemExit) as ctx:
-                    run_args.parse_and_validate_args(ROOT, lambda: None, 'test', argv)
+                    run_args.parse_and_validate_args(ROOT, 'test', argv)
                 self.assertEqual(ctx.exception.code, 2)
 
     def test_verify_menu_arena_cli_flag_and_ldflag(self):

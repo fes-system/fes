@@ -26,7 +26,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SIBLING_DIR = Path(__file__).resolve().parent
-DEFAULT_REPO = Path("/home/deano/fes")
+def _default_repo() -> Path:
+    env_repo = os.environ.get("FES_REPO")
+    if env_repo and (Path(env_repo) / "scripts/nightly_catalog.py").is_file():
+        return Path(env_repo)
+    for candidate in (Path("/home/deano/fes-system-main"), Path("/home/deano/fes")):
+        if (candidate / "scripts/nightly_catalog.py").is_file():
+            return candidate
+    return Path("/home/deano/fes")
+
+
+DEFAULT_REPO = _default_repo()
 DEFAULT_HISTORY = Path.home() / ".local/share/fes-catalog/nightly"
 DEFAULT_WORK_DIR = Path("/home/deano/fes-hil/nightly-fesos")
 DEFAULT_LOCK = Path("/home/deano/fes-hil/hilq-state/nightly-fesos.lock")

@@ -210,7 +210,8 @@ The old contents are saved on the card first.</p>
 {{else if eq .State "unknown"}}
 <p>The flash of this board holds something this setup does not know. Nothing was changed, and FES can't set it up by itself.</p>
 {{else}}
-<p>{{if .Step}}{{.Step}}{{else}}Checking the board{{end}}</p><progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
+<p>Checking the board. This takes a minute or two, and nothing is changed. The page goes on by itself.</p>
+{{if .Step}}<p>{{.Step}}</p>{{end}}<progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
 {{end}}
 {{if .Problem}}<p>Details: {{.Problem}}</p>{{end}}
 </body></html>

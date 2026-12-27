@@ -38,8 +38,7 @@ In short:
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
 the native Tenfoot SD card, or `make de25-dualboot-image` and
 `make verify-de25-dualboot-image` for the [Zero-QSPI dual-boot system](docs/de25-dualboot.md)
-fitting alongside Linux on one SD card. Those image targets still require
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
+fitting alongside Linux on one SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
 lists the matched boot, SDK, recovery and staging inputs.
 
 Agents: read [AGENTS.md](AGENTS.md), then the

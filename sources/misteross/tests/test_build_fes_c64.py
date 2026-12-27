@@ -86,8 +86,10 @@ class BuildFesC64Tests(unittest.TestCase):
         from scripts.functional_execution import AuditedRoots, source_roots_for_inputs, source_roots_for_producer
         roots = source_roots_for_producer("build_fes_c64_oss", producer.PINNED_INPUTS, ROOT)
         # Setting names (fes/options.json) are catalog data, so changing one
-        # does not rebuild the core.
-        derived = [path for path in static("build_fes_c64_oss") if path != "cores/fes-c64/fes"]
+        # does not rebuild the core. The family file (fes/core.toml) and make
+        # targets (core.mk) are read by fes, not by the producer.
+        derived = [path for path in static("build_fes_c64_oss")
+                   if path not in ("cores/fes-c64/fes", "cores/fes-c64/core.mk")]
         self.assertIsInstance(roots, AuditedRoots)
         self.assertEqual(list(roots), derived)
         broad = source_roots_for_inputs(producer.PINNED_INPUTS)

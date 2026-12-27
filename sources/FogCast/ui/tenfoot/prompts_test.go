@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
@@ -96,4 +97,49 @@ func TestHeaderHintUsesTheAffinityPadsGlyphs(t *testing.T) {
 	if snap := app.Snapshot(); snap.Prompts != nil {
 		t.Fatal("a detached pad's glyphs outlived it")
 	}
+}
+
+// usePlayStationPad attaches a PlayStation pad, uses it and returns its glyphs.
+func usePlayStationPad(app *App) PadPrompts {
+	app.SetPadInfo(9, PadInfo{Family: gfx.PromptPlayStation})
+	app.AttachInput(InputGamepad, 9)
+	app.NoteInput(InputGamepad, 9)
+	return NewPadPrompts(gfx.PromptPlayStation, nil)
+}
+
+func TestSettingsRowsUseThePadsGlyphs(t *testing.T) {
+	app := pairedKitSettingsApp(t)
+	app.HandleCommand(CmdSettings, time.Now())
+	pad := usePlayStationPad(app)
+	app.mu.Lock()
+	app.settingsConfirm = "factory-reset"
+	rows := app.settingsAboutRowsLocked()
+	app.mu.Unlock()
+	for _, row := range rows {
+		if row.ID == "factory-reset" {
+			if want := pad.apply("A again to erase"); row.Value != want {
+				t.Fatalf("factory reset asks %q, want %q", row.Value, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no factory reset row")
+}
+
+// Home's footer draws the pad in use, and changes when another pad is used.
+func TestRoomFooterFollowsThePadInUse(t *testing.T) {
+	app, _ := startNewHome(t, 1280, 720)
+	app.SetPadInfo(7, PadInfo{Family: gfx.PromptXbox})
+	app.AttachInput(InputGamepad, 7)
+	usePlayStationPad(app)
+	footer := func(family gfx.PromptFamily) func(Snapshot) bool {
+		hint := NewPadPrompts(family, nil).apply("A Play  Y Info  X A-Z  LB/RB Tab  B Back")
+		return func(s Snapshot) bool { return s.Room.ID == "example.home" && roomTextHas(s, hint) }
+	}
+	app.NoteInput(InputGamepad, 9)
+	writeHomeScreenshot(t, waitFor(t, app, "PlayStation footer", footer(gfx.PromptPlayStation)), "hints-playstation")
+	app.NoteInput(InputGamepad, 7)
+	waitFor(t, app, "Xbox footer", footer(gfx.PromptXbox))
+	app.NoteInput(InputKeyboard, 1)
+	waitFor(t, app, "footer without a pad", func(s Snapshot) bool { return roomTextHas(s, "A Play  Y Info") })
 }

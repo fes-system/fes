@@ -1,7 +1,7 @@
 # Native SD launcher
 
-This guide covers building, assembling, and using the opt-in Linux-free Tenfoot
-SD launcher on DE25-Nano (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`). For system
+This guide covers building, assembling, and using the Linux-free Tenfoot
+SD launcher on DE25-Nano. For system
 architecture, delegation, and launch/return diagrams, see
 [../ARCHITECTURE.md](../ARCHITECTURE.md). To boot FesOS alongside DE25-Nano Linux
 on one SD card without QSPI reflashing, see [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
@@ -164,7 +164,7 @@ images assembled with this workflow.
 export DE25_EMBEDDED_ARGS="--uboot-build /absolute/native-uboot \
   --entry-build /absolute/native-entry --native-build /absolute/native-sdk \
   --recovery-kit /absolute/recovery-kit --launcher-staging /absolute/new-launcher-staging"
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image
+make de25-embedded-image
 make verify-de25-embedded-image
 ```
 

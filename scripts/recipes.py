@@ -112,6 +112,7 @@ class Format2Recipe:
     producer_arguments: tuple[str, ...] = ()
     producer_options: tuple[tuple[str, object], ...] = ()
     video_profiles: tuple[str, ...] = ()
+    video_part: dict | None = None
     optional: bool = False
     toolchain: str = "oss"
     front_end: str = "yosys"
@@ -123,7 +124,7 @@ class Format2Recipe:
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "config/core-recipes.toml"
 _OPTIONAL_RECIPE_FIELDS = frozenset({
-    "producer_arguments", "producer_options", "video_profiles", "optional", "toolchain", "front_end",
+    "producer_arguments", "producer_options", "video_profiles", "video_part", "optional", "toolchain", "front_end",
     "quartus", "hil_check", "hil_kits", "board"})
 # The tool that elaborates a core's logic, and the Quartus edition and device
 # family pairs it permits. An OSS row elaborates with Yosys and says so by
@@ -137,6 +138,27 @@ _VIDEO_ARGUMENT = {
     "--video-socket": ("video_socket", True),
 }
 _VIDEO_OPTION = {key: flag for flag, (key, _) in _VIDEO_ARGUMENT.items()}
+_VIDEO_PART_FIELDS = frozenset({"adapter", "producer", "output", "map", "shell_output", "shell_members", "placer_seed"})
+
+
+def _check_video_part(table, profiles):
+    """How a family's own video parts are built and checked (factory_video_parts.py)."""
+    if not isinstance(table, dict) or set(table) != _VIDEO_PART_FIELDS or not profiles:
+        raise ValueError("video_part needs video_profiles and exactly " + ", ".join(sorted(_VIDEO_PART_FIELDS)))
+    if (not isinstance(table["adapter"], str) or not re.fullmatch(r"scripts\.[a-z0-9_]+", table["adapter"])
+            or not isinstance(table["producer"], str) or not re.fullmatch(r"scripts/[a-z0-9_]+\.py", table["producer"])):
+        raise ValueError("video_part adapter and producer must be scripts of the source component")
+    if any(not isinstance(table[name], str) or not re.fullmatch(r"build/[a-z0-9-]+", table[name])
+           for name in ("output", "shell_output")):
+        raise ValueError("video_part output and shell_output must be directories in build/")
+    if not isinstance(table["map"], str) or not re.fullmatch(r"fes\.[a-z0-9.-]+/[1-9][0-9]*", table["map"]):
+        raise ValueError("video_part map must be a versioned socket id")
+    if (not isinstance(table["shell_members"], list) or len(set(map(str, table["shell_members"]))) != len(table["shell_members"])
+            or any(not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+\.[a-z]+", name)
+                   for name in table["shell_members"])):
+        raise ValueError("video_part shell_members must be distinct file names")
+    if type(table["placer_seed"]) is not int or table["placer_seed"] < 1:
+        raise ValueError("video_part placer_seed must be a positive integer")
 
 
 def align_video_producer_choice(arguments, options):
@@ -318,6 +340,8 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, cores_path=cores.RE
             raise ValueError("invalid producer options")
         if profiles not in ([], ["direct", "scanlines"]):
             raise ValueError("video profiles must select direct and scanlines in order")
+        if entry.get("video_part") is not None:
+            _check_video_part(entry["video_part"], profiles)
         if hil_check is not None and (not isinstance(hil_check, str) or not _relative_path(hil_check)):
             raise ValueError("HIL check must be a safe repository-relative path")
         if (not isinstance(hil_kits, list) or any(not isinstance(kit, str) or kit_type(kit) is None

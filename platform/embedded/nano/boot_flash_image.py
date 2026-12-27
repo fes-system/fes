@@ -173,14 +173,12 @@ def prepare(composition, launcher, factory, expected_factory_sha, pfg, lock, out
     source_head = clean_head(ROOT)
     sources = committed_sources(ROOT, source_head)
     sys.path.insert(0, str(ROOT/SOURCE_SCOPE))
-    from experiment import require_experiment
     from cold_profile import EXPERIMENTAL_FILE, MAX_FIT_SIZE
     from flash_trial import ARRAY_BYTES, FLASH, PART, validate_plan
     from launcher_image import record, regular, verify_prepared_image
     from package import sha
     from sof_hps import inspect
 
-    require_experiment()
     native_result = composition/'result.json'
     sd_result = launcher/'result.json'
     native_bytes = regular(native_result, 1 << 20)
