@@ -353,6 +353,7 @@ func (a *App) configureCatalogService(opts Options) {
 		go updater.followChannel(kitSoftwareCtx)
 		a.mu.Lock()
 		a.kitSoftware = updater
+		a.noteRunningReleaseLocked(os.Getenv("FES_SOFTWARE_BUNDLE_ID"), os.Getenv("FES_SOFTWARE_BASE_IDENTITY"))
 		a.mu.Unlock()
 	}
 	stopOSImage := func() {}
@@ -893,6 +894,7 @@ func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftw
 		RunningVersion: offer.RunningVersion,
 		Automatic:      offer.Automatic,
 		Reason:         offer.Reason,
+		Outcome:        offer.Outcome,
 	}, nil
 }
 

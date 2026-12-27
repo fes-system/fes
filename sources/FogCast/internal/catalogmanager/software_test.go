@@ -122,6 +122,10 @@ func TestPlanKitSoftware(t *testing.T) {
 			if offer.State != tc.state || offer.Automatic != tc.automatic || offer.Entry.ID != tc.entry || offer.Board != "de10-nano" {
 				t.Fatalf("offer = %+v", offer)
 			}
+			// The offer says how the earlier switch to it ended.
+			if want := tc.status.Receipts["r"].Result; offer.Outcome != want {
+				t.Fatalf("outcome = %q, want %q", offer.Outcome, want)
+			}
 		})
 	}
 	if _, err := PlanKitSoftware(channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: strings.Repeat("f", 64)}}, releases, nil); err == nil {

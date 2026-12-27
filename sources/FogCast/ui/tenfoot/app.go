@@ -165,6 +165,17 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
+	// kitSoftwareLine and osImageLine are those rows' updates as last put on
+	// the status line. The Updated flags say this launcher started on newer
+	// FES software or a newer system image than the one before it;
+	// runningSoftware and runningImage name what it runs on.
+	kitSoftwareLine                    string
+	osImageLine                        string
+	kitSoftwareUpdated, osImageUpdated bool
+	// systemUpdateGen counts finished installs of either, so an answer asked
+	// for before one does not undo what it left.
+	systemUpdateGen               int
+	runningSoftware, runningImage string
 	// osImage and the fields beside it back the Settings row for the OS
 	// image from the catalog and the idle rule that applies it.
 	osImage          OSImageService
@@ -596,6 +607,8 @@ type App struct {
 	updatesErr              string
 	updatesGen              int
 	updatesBulkBusy         bool
+	updatesFollowedAt       time.Time
+	updateRun               updateRun
 	catalogSourceDraftLabel string
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
