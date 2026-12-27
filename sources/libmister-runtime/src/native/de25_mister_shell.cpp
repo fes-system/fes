@@ -1000,6 +1000,66 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 	return options;
 }
 
+namespace {
+
+std::string MisterConfigField(const std::string& config, const char* prefix)
+{
+	for (std::size_t start = 0; start <= config.size();) {
+		std::size_t end = config.find(';', start);
+		if (end == std::string::npos) end = config.size();
+		const std::string item = config.substr(start, end - start);
+		if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
+		start = end + 1;
+	}
+	return {};
+}
+
+std::vector<std::string> SplitButtons(const std::string& list)
+{
+	std::vector<std::string> items;
+	for (std::size_t start = 0; !list.empty() && start <= list.size();) {
+		std::size_t end = list.find(',', start);
+		if (end == std::string::npos) end = list.size();
+		// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
+		std::string item = list.substr(start, std::min(end, list.find_first_of("|(", start)) - start);
+		item.erase(0, item.find_first_not_of(' '));
+		item.erase(item.find_last_not_of(' ') + 1);
+		for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
+		if (item == "lt" || item == "rt") item.pop_back();
+		items.push_back(std::move(item));
+		start = end + 1;
+	}
+	return items;
+}
+
+std::vector<std::string> MisterButtonNames(const std::string& config, const std::string& button_names)
+{
+	std::string named = button_names;
+	if (named.empty()) named = MisterConfigField(config, "J1,");
+	if (named.empty()) named = MisterConfigField(config, "J,");
+	return SplitButtons(named);
+}
+
+const struct { const char* name; std::uint32_t bit; } kPauseButtons[] = {{"a", kMisterShellPadA},
+	{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
+	{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+
+} // namespace
+
+std::pair<std::uint32_t, std::uint32_t> MisterPauseButton(const std::string& config,
+	const std::string& button_names, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& joystick)
+{
+	const std::vector<std::string> names = MisterButtonNames(config, button_names);
+	const auto at = std::find(names.begin(), names.end(), "pause");
+	const auto button = std::size_t(at - names.begin());
+	if (at == names.end() || button >= 28) return {};
+	for (const auto& entry : joystick)
+		if (entry.second == 1u << (4 + button))
+			for (const auto& known : kPauseButtons)
+				if (known.bit == entry.first) return entry;
+	return {};
+}
+
 std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names, const std::string& button_defaults)
 {
@@ -1013,32 +1073,6 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std
 		{"l2", kMisterShellPadL2}, {"r2", kMisterShellPadR2}, {"l3", kMisterShellPadL3}, {"r3", kMisterShellPadR3},
 		{"rs up", kMisterShellPadRightStickUp}, {"rs right", kMisterShellPadRightStickRight},
 		{"rs down", kMisterShellPadRightStickDown}, {"rs left", kMisterShellPadRightStickLeft}};
-	auto field = [&](const char* prefix) {
-		for (std::size_t start = 0; start <= config.size();) {
-			std::size_t end = config.find(';', start);
-			if (end == std::string::npos) end = config.size();
-			const std::string item = config.substr(start, end - start);
-			if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
-			start = end + 1;
-		}
-		return std::string();
-	};
-	auto split = [](const std::string& list) {
-		std::vector<std::string> items;
-		for (std::size_t start = 0; !list.empty() && start <= list.size();) {
-			std::size_t end = list.find(',', start);
-			if (end == std::string::npos) end = list.size();
-			// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
-			std::string item = list.substr(start, std::min(end, list.find_first_of("|(", start)) - start);
-			item.erase(0, item.find_first_not_of(' '));
-			item.erase(item.find_last_not_of(' ') + 1);
-			for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
-			if (item == "lt" || item == "rt") item.pop_back();
-			items.push_back(std::move(item));
-			start = end + 1;
-		}
-		return items;
-	};
 	// One entry's controls: "rs down/b" is the right stick pushed down, or B.
 	auto controls = [](const std::string& entry) {
 		std::vector<std::string> items;
@@ -1054,11 +1088,9 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std
 		}
 		return items;
 	};
-	std::string named = button_names;
-	if (named.empty()) named = field("J1,");
-	if (named.empty()) named = field("J,");
-	const std::vector<std::string> names = split(named);
-	const std::vector<std::string> defaults = split(button_defaults.empty() ? field("jn,") : button_defaults);
+	const std::vector<std::string> names = MisterButtonNames(config, button_names);
+	const std::vector<std::string> defaults =
+		SplitButtons(button_defaults.empty() ? MisterConfigField(config, "jn,") : button_defaults);
 	std::size_t given = 0;
 	const std::size_t count = std::min<std::size_t>(names.empty() ? defaults.size() : names.size(), 28);
 	for (std::size_t button = 0; button < count; ++button) {
@@ -1144,6 +1176,9 @@ void De25MisterShellCoreDriver::BeginSession()
 	chosen_.fill(0);
 	config_.clear();
 	joystick_.clear();
+	pause_ = {};
+	pause_held_.fill(false);
+	paused_ = 0;
 	uart_line_.clear();
 	uart_skip_ = false;
 	if (display_) display_->BeginSession();
@@ -1154,6 +1189,8 @@ Error De25MisterShellCoreDriver::SendStatus(bool reset, int trigger, std::uint64
 	std::vector<std::uint16_t> words{0x1e};
 	words.insert(words.end(), status_.begin(), status_.end());
 	if (reset) words[1] |= 1;
+	// Bit 0 is the core's reset, also when its own menu pulses it.
+	if (reset || trigger == 0) paused_ = 0;
 	if (trigger >= 0) words[1 + unsigned(trigger) / 16] |= std::uint16_t(1u << (unsigned(trigger) % 16));
 	return shell_.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
@@ -1301,6 +1338,7 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	SetAudioRunning(false);
+	paused_ = 0;
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
 }
@@ -1361,6 +1399,12 @@ Error De25MisterShellCoreDriver::SendPad(std::uint8_t port, std::uint32_t button
 	// UIO_JOYSTICK0 and UIO_JOYSTICK1: the low word, then the high word.
 	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
 		std::uint16_t(joystick >> 16)}, nullptr, deadline);
+	if (pause_.second && error.ok()) {
+		// The core sees the two pads' buttons as one, and acts on the press.
+		const bool held = pause_held_[0] || pause_held_[1];
+		pause_held_[port] = (joystick & pause_.second) != 0;
+		if (!held && pause_held_[port]) paused_ = paused_ ? 0 : pause_.first;
+	}
 	if (analog_ && error.ok()) {
 		// UIO_ASTICK and UIO_ASTICK_2: the port, then Y in the high byte and X in
 		// the low one, each -127..127 with right and down positive.
@@ -1382,6 +1426,14 @@ Error De25MisterShellCoreDriver::SendPad(std::uint8_t port, std::uint32_t button
 	}
 	if (!error.ok()) error.phase = "input";
 	return error;
+}
+
+std::string De25MisterShellCoreDriver::PausedButton() const
+{
+	const std::uint32_t paused = paused_;
+	for (const auto& button : kPauseButtons)
+		if (button.bit == paused) return button.name;
+	return {};
 }
 
 Error De25MisterShellCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t)
@@ -1777,6 +1829,7 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	if (!error.ok()) return error;
 	turn_ = load.turn;
 	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
+	pause_ = MisterPauseButton(config_, load.button_names, joystick_);
 	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
 	// these cores do not reset on a download themselves.
 	error = Status(true, deadline);
@@ -1806,9 +1859,14 @@ Error De25MisterShellCoreDriver::LoadMegaCd(const std::vector<std::uint8_t>& bio
 	// The CD drive and backup slot are bound to this session. A partial
 	// transfer must also start afresh, with the CPU still held in reset.
 	file_sent_ = true;
+	// The adapter only accepts file 6 under emu.RESET. Status bit 0
+	// resets the console but does not assert the shell's execution hold.
+	const bool expansion = !media->boot().empty();
 	auto drive = std::make_unique<MisterMegaCd>(shell_, std::move(media));
 	Error error = Status(true, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(false, deadline);
 	if (error.ok()) error = drive->Mount(bios, backup, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(true, deadline);
 	if (error.ok()) error = Status(false, deadline);
 	if (!error.ok()) return error;
 	megacd_ = std::move(drive);

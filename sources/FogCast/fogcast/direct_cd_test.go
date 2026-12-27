@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -252,4 +253,80 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	if _, _, err := s.readDirectCD(ctx, games[0].ID, core); apiCode(err) != protocol.CodeBadRequest {
 		t.Fatalf("arcade staging address on a different board: %v", err)
 	}
+}
+
+func TestMegaCDOptional32XBoot(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	master, slave := make([]byte, 2048), make([]byte, 1024)
+	master[0], master[2047], slave[0], slave[1023] = 0x11, 0x22, 0x33, 0x44
+	write("32x_m_bios.bin", master)
+	fw := map[string]string{"sega32x": dir}
+	core := misterShellPort("de25", protocol.MisterMegaCDCore, true).Descriptor
+	core.ABI.Minor = 6
+	disc := func(size int64) *coreEntryMedia {
+		return &coreEntryMedia{ReadCloser: io.NopCloser(strings.NewReader("FESMCD1\x00disc")), mediaID: "original-disc", size: size, stream: true}
+	}
+	plain := func(d corepackage.Descriptor, files map[string]string, name string) {
+		t.Helper()
+		input := disc(12)
+		got, err := withMegaCDBootROMs(d, files, name, input)
+		if err != nil || got != input {
+			t.Fatalf("plain launch changed: %v", err)
+		}
+		got.Close()
+	}
+	plain(core, fw, "game.cue")
+	core.Format = 6
+	core.Firmware = &corepackage.FirmwareDeclaration{Slots: []corepackage.FirmwareSlotDescriptor{{
+		ID: "sega32x", Delivery: "mister-ioctl", WhenExtensions: []string{".cue", ".chd"},
+		Files: []corepackage.FirmwareFileDescriptor{
+			{Role: "master", TargetIndex: 6, Candidates: []string{"32x_m_bios.bin"}, Sizes: []int64{2048}},
+			{Role: "slave", TargetIndex: 6, Candidates: []string{"32x_s_bios.bin"}, Sizes: []int64{1024}},
+		},
+	}}}
+	plain(core, nil, "game.cue")
+	plain(core, fw, "game.bin")
+	de10 := core
+	de10.Target.ProgrammingProfile = protocol.MegaCDProfile
+	plain(de10, fw, "game.cue")
+	bad := func(size int64) {
+		t.Helper()
+		input := disc(size)
+		defer input.Close()
+		if got, err := withMegaCDBootROMs(core, fw, "game.chd", input); err == nil || got != nil {
+			t.Fatal("invalid 32X launch accepted")
+		}
+	}
+	bad(12) // no slave
+	write("32x_s_bios.bin", slave[:1023])
+	bad(12)
+	write("32x_s_bios.bin", slave)
+	bad(protocol.PceCDMaxBytes - 3099)
+	want := []byte("FESBOOT1")
+	for _, v := range []uint32{2, 6, 2048, 6, 1024} {
+		want = binary.LittleEndian.AppendUint32(want, v)
+	}
+	want = append(want, master...)
+	want = append(want, slave...)
+	want = append(want, "FESMCD1\x00disc"...)
+	for _, name := range []string{"Game.CUE", "dir/Game.chd"} {
+		input := disc(protocol.PceCDMaxBytes - 3100) // The disc is streamed, independent of the cartridge limit.
+		got, err := withMegaCDBootROMs(core, fw, name, input)
+		if err != nil || got.mediaID != input.mediaID || got.size != protocol.PceCDMaxBytes || !got.stream {
+			t.Fatalf("boot binding or size: %v %v", got, err)
+		}
+		payload, err := io.ReadAll(got)
+		if err != nil || !slices.Equal(payload, want) {
+			t.Fatalf("wrong boot file order or bytes for %s: %v", name, err)
+		}
+		got.Close()
+	}
+	core.Firmware.Slots[0].Files[1].TargetIndex = 5
+	bad(12)
 }

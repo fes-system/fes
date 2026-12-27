@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -259,5 +260,44 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
 	}
-	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
+	media := &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}
+	if game.System == protocol.MegaCDPlatform {
+		media, err = withMegaCDBootROMs(core, s.misterBootROMs, game.RelativePath, media)
+		if err != nil {
+			image.Close()
+			return nil, "", err
+		}
+	}
+	return media, image.Digest, nil
+}
+
+// The DE25 port accepts the master and slave ROMs together on file 6.
+// Keep the original FESMCD1 digest as the binding for the disc and its BRAM.
+func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, name string, disc *coreEntryMedia) (*coreEntryMedia, error) {
+	if core.Format != 6 || core.Firmware == nil || core.Core.ID != protocol.MisterMegaCDCore ||
+		core.ABI.ID != "fes.mister-shell" || core.Target.ProgrammingProfile != protocol.MisterShellProfile {
+		return disc, nil
+	}
+	slots := core.Firmware.Slots
+	if len(slots) != 1 || slots[0].ID != "sega32x" || slots[0].Delivery != "mister-ioctl" ||
+		len(slots[0].Files) != 2 {
+		return nil, directCDPackageError("expected a paired Sega 32X firmware slot")
+	}
+	for i, role := range []string{"master", "slave"} {
+		file := slots[0].Files[i]
+		if file.Role != role || file.TargetIndex != 6 || !slices.Equal(file.Sizes, []int64{2048 >> i}) {
+			return nil, directCDPackageError("invalid Sega 32X " + role + " ROM declaration")
+		}
+	}
+	prefix, err := misterBootPrefix(core, files, protocol.MediaExtension(name))
+	if err != nil {
+		return nil, err
+	}
+	if len(prefix) == 0 {
+		return disc, nil
+	}
+	if disc.size > protocol.PceCDMaxBytes-int64(len(prefix)) {
+		return nil, directCDPackageError("Sega CD disc and 32X firmware exceed the disc stream limit")
+	}
+	return prependMisterBoot(disc, prefix), nil
 }

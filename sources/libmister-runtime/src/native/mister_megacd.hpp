@@ -13,6 +13,8 @@ constexpr const char* kMisterMegaCdCoreId = "mister.megacd";
 constexpr std::size_t kMegaCdBiosBytes = 128u << 10;
 constexpr std::size_t kMegaCdBackupBytes = 8u << 10;
 
+const RawCdBoot* MisterMegaCdBoot(const CoreDescriptor& descriptor);
+
 class MisterMegaCd {
 public:
 	MisterMegaCd(Spi& spi, std::unique_ptr<RawCdFile> media)

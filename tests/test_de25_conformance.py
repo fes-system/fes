@@ -1016,6 +1016,7 @@ class Spec(unittest.TestCase):
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+            "fes.model3": [audio],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.fes-pce": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],

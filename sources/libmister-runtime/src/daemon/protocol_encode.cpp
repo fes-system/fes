@@ -600,6 +600,10 @@ void AppendMenuDisplay(BoundedOutput* output, const MenuDisplayStatus& menu)
 			output->Append(std::to_string(picture.h));
 			output->Append("]");
 		}
+		if (!menu.paused.empty()) {
+			output->Append(",\"paused\":");
+			AppendQuoted(output, menu.paused);
+		}
 	}
 	output->Append(",\"generation\":");
 	output->Append(std::to_string(menu.generation));
