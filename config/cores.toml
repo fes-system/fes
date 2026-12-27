@@ -155,7 +155,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/N64_MiSTer"
 commit = "faac38555bf343fc7132b202b5e319bb6708664b"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.megadrive"
