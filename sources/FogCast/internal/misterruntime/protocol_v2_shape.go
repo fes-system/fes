@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -265,7 +266,7 @@ func validateProtocol2Shape(line []byte) error {
 }
 
 func validateMenuDisplayShape(raw json.RawMessage) error {
-	menu, err := exactRawObject(raw, []string{"available", "package_id", "generation", "width", "height", "stride", "byte_count", "slot_bytes", "slots", "format", "displayed_sequence", "underflows", "error"}, []string{"session", "core_generation", "focus", "picture", "frame_mapping", "live"})
+	menu, err := exactRawObject(raw, []string{"available", "package_id", "generation", "width", "height", "stride", "byte_count", "slot_bytes", "slots", "format", "displayed_sequence", "underflows", "error"}, []string{"session", "core_generation", "focus", "picture", "paused", "frame_mapping", "live"})
 	if err != nil {
 		return err
 	}
@@ -294,7 +295,7 @@ func validateMenuDisplayShape(raw json.RawMessage) error {
 			return errInvalidRuntimeResponse
 		}
 	} else {
-		for _, field := range []string{"core_generation", "focus", "picture"} {
+		for _, field := range []string{"core_generation", "focus", "picture", "paused"} {
 			if _, present := menu[field]; present {
 				return errInvalidRuntimeResponse
 			}
@@ -308,6 +309,12 @@ func validateMenuDisplayShape(raw json.RawMessage) error {
 		if json.Unmarshal(raw, &picture) != nil || len(picture) != 4 || json.Unmarshal(menu["width"], &width) != nil ||
 			json.Unmarshal(menu["height"], &height) != nil || picture[2] == 0 || picture[3] == 0 ||
 			uint64(picture[0])+uint64(picture[2]) > width || uint64(picture[1])+uint64(picture[3]) > height {
+			return errInvalidRuntimeResponse
+		}
+	}
+	if raw, present := menu["paused"]; present {
+		var button string
+		if json.Unmarshal(raw, &button) != nil || !slices.Contains([]string{"a", "b", "x", "y", "l", "r", "select", "start"}, button) {
 			return errInvalidRuntimeResponse
 		}
 	}

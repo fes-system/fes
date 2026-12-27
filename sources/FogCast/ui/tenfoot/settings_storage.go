@@ -58,7 +58,7 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		case u.UnusedObjects == 0:
 			unused = "nothing to remove"
 		case a.settingsConfirm == "storage-unused":
-			unused = fmt.Sprintf("%s  ·  A again to remove", formatStorageSize(u.UnusedBytes))
+			unused = a.padHintLocked(fmt.Sprintf("%s  ·  A again to remove", formatStorageSize(u.UnusedBytes)))
 		default:
 			unused = fmt.Sprintf("%s  ·  %s", storageItems(u.UnusedObjects), formatStorageSize(u.UnusedBytes))
 		}
@@ -82,9 +82,9 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 			expandVal = "blocked (" + dp.BlockedReason + ")"
 		case a.settingsConfirm == "storage-expand":
 			if dp.Action == "create" {
-				expandVal = fmt.Sprintf("create %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+				expandVal = a.padHintLocked(fmt.Sprintf("create %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes)))
 			} else {
-				expandVal = fmt.Sprintf("expand to %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+				expandVal = a.padHintLocked(fmt.Sprintf("expand to %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes)))
 			}
 		default:
 			if dp.Action == "create" {

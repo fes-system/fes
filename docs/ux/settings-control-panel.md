@@ -105,7 +105,7 @@ Opening an icon tile displays a two-column bevelled sheet inside the same
 - **Refresh rate** (`refresh-rate`, DE25): `60 Hz` or `50 Hz (PAL)`, applied to
   the running output at once and to every core started later. A game's or
   system's override applies while that game runs. Picking 50 Hz for the whole
-  kit waits 15 seconds for `A keep / B revert` and is saved only when kept, so a
+  kit waits 15 seconds for `A keep  B revert` and is saved only when kept, so a
   TV that shows nothing comes back by itself. While the menu shows, the kit
   reads the TV's EDID: when that does not list 720p at 50 Hz, only 60 Hz is
   offered and output, the row says so, and a saved 50 Hz waits for a TV that

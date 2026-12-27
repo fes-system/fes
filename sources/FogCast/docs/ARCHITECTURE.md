@@ -548,9 +548,30 @@ A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
 The launch snapshot keeps the installed IDs. With both packages present,
 FogCast queries the kit bound after placement and requires one matching
-programming profile. The target receives the same bound `FESMCD1` stream
-on either board. The runtime selects the Mega-CD drive and internal
-backup protocol for that package. An unbound stream is rejected.
+programming profile. On either board the runtime binds the `FESMCD1`
+stream to the game and selects its Mega-CD drive and internal backup
+protocol. An unbound stream is rejected.
+
+A format-6 DE25 shell package can declare the optional `sega32x` firmware
+slot. Setting `firmware.mister.sega32x` to a local folder enables the
+expansion for the slot's matching disc extensions. The folder supplies
+`32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
+resolve in that order. FogCast places them in a two-entry `FESBOOT1`
+prefix ahead of the disc. The complete transfer stays within the CD
+stream limit. The digest of the original `FESMCD1` stream still selects
+the 8 KiB save. Leaving the setting unset sends only the disc, as do
+DE10 and packages without the slot.
+
+The `32x` library can use a DE25 `mister.megacd` package that also
+declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+This setting only applies to `.32x`. Raw, big-endian cartridges must
+have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
+sends the three ROMs in one `FESBOOT1` prefix followed by the linear
+cartridge. The game digest covers only the cartridge bytes. The kit
+must accept media extensions so the runtime can select the cartridge
+bus. This mode needs no CD BIOS and has no cartridge saves.
+
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
@@ -632,8 +653,12 @@ console's byte order and joins it with the user's own console boot ROMs from
 the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
 database (`src/native/mister_n64.cpp`).
 
-The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
-zips they read. A launch resolves the installed `mister.<rbf>` package from
+The `arcade` library lists MiSTer `.mra` files and the MAME set zips that a
+built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
+Such a zip launches with that MRA; an `.mra` of the same name in the library
+replaces it, and a ROM that matches only by name is refused as a different MAME
+version. The scanner skips every other zip, and the games page says so when
+one is uploaded. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
@@ -646,8 +671,8 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps2`) can receive ROM
-index 0 over file I/O even when their MRA requests the standard MiSTer
+The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps15` and `mister.jtcps2`)
+can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
 the listed zips before matching by name, checks a supplied `asm_md5` on the
@@ -1038,6 +1063,13 @@ may consume host, target-client, and public protocol contracts, but do not own
 target handlers, runtime lifecycle, image assembly, or FPGA builds. The FES
 parent selects the FogCast revision and owns image integration and release
 evidence.
+
+On a kit's own display (`-gfx menu-display` or `linuxfb`), `fogcast-tenfoot`
+binds its main thread, which runs the UI loop and draws, to the fast CPU cores
+before the UI starts (`cmd/fogcast-tenfoot/fastcpu.go`). It takes the cores
+that `/proc/cpuinfo` does not list as Cortex-A55, so on a DE25 the two
+Cortex-A76; with one kind of core, as on a DE10, it binds nothing. All other
+threads may run on every core.
 
 The host API and catalog CLI share `fogcast.PathsForConfig` when given an
 explicit `--config`, so scans and API reads use the same selected index,
@@ -3080,6 +3112,13 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 `FogCast/rooms/<room-id>.state.json` there. Home saves its tab
 (`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
 and reopens on it.
+
+Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
+`gfx.PromptHint` draws that word as the glyph on the pad in use, through its
+saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
+`Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
+`room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
+makes the room paint again when the player picks up another pad.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
@@ -5989,6 +6028,11 @@ the session is active. The parked frame becomes `drawSurround`:
 - a machine case or the generic cabinet with title, system and room hint;
 - a clear window over the runtime's `menu_display.picture`, which
   `gfx.MenuDisplay.SessionPicture` reports, with shaded edges.
+
+While `menu_display.paused` names a button, an arcade game stands in its own
+pause and `drawSurround` adds "Paused, press L1 to continue" over the picture,
+with the button as the pad in use names it. With the surround off there is no
+plane and no message.
 
 Until the picture is known, the frame is fully clear. The C64 and Spectrum
 profiles in `machine_overlay.go` use the active media interfaces or the

@@ -26,7 +26,20 @@ import urllib.request
 import zlib
 import wave
 
-REPO = Path(__file__).resolve().parents[2]
+def _resolve_repo_root() -> Path:
+    env_repo = os.environ.get("FES_REPO")
+    if env_repo and (Path(env_repo) / "scripts/de25_restore.py").is_file():
+        return Path(env_repo)
+    here = Path(__file__).resolve().parents[2]
+    if (here / "scripts/de25_restore.py").is_file():
+        return here
+    for candidate in (Path("/home/deano/fes-system-main"), Path("/home/deano/fes")):
+        if (candidate / "scripts/de25_restore.py").is_file():
+            return candidate
+    return here
+
+
+REPO = _resolve_repo_root()
 DEFAULT_KSSH = "/home/deano/lander-hilq/kits/kssh"
 DEFAULT_RESTORE_PY = REPO / "scripts/de25_restore.py"
 DEFAULT_RERECORD_PY = REPO / "scripts/powerboat/de25_boot_rerecord.py"
@@ -37,7 +50,12 @@ DEFAULT_HOST_BIN_FALLBACK = Path("/home/deano/.local/bin/fogcast-api")
 def resolve_restore_py(explicit: str | os.PathLike | None = None) -> Path:
     if explicit:
         return Path(explicit)
-    for candidate in (DEFAULT_RESTORE_PY, Path("/home/deano/fes/scripts/de25_restore.py")):
+    for candidate in (
+        DEFAULT_RESTORE_PY,
+        Path(__file__).resolve().parent / "de25_restore.py",
+        Path("/home/deano/fes-system-main/scripts/de25_restore.py"),
+        Path("/home/deano/fes/scripts/de25_restore.py"),
+    ):
         if candidate.is_file():
             return candidate
     return DEFAULT_RESTORE_PY
@@ -937,7 +955,8 @@ class Runner:
         (self.D / "kit" / f"{name}.json").write_text(json.dumps(d, indent=2) + "\n" if d else r.stdout, encoding="utf-8")
         checks = d.get("checks", {})
         npass = sum(1 for v in checks.values() if v)
-        self.log(f"de25_restore {name}: rc={r.returncode} passed={d.get('passed')} {npass}/{len(checks)}")
+        err = f" stderr={r.stderr.strip()[:200]!r}" if r.returncode != 0 and r.stderr.strip() else ""
+        self.log(f"de25_restore {name}: rc={r.returncode} passed={d.get('passed')} {npass}/{len(checks)}{err}")
         return r.returncode == 0 and d.get("passed") is True, f"{npass}/{len(checks)}"
 
     def rerecord(self, before: Path, verification: Path, tag: str) -> dict:

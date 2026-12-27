@@ -256,6 +256,8 @@ type Instance struct {
 	// pads is room.pads(); padsGen changes with every SetPads.
 	pads    []Pad
 	padsGen uint64
+	// prompts are the glyphs room.hint draws, by button word.
+	prompts map[string]string
 
 	frame         Frame
 	building      *Frame

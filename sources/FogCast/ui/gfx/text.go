@@ -99,7 +99,12 @@ func uiFaceLocked(sizePx int, w Weight) font.Face {
 		}
 		face = newPixelFace(face, fallback, parsed)
 	}
-	face = PromptFace(face, sizePx)
+	promptPx := sizePx
+	if w == WeightTerminal {
+		// This face's capitals are short for its size.
+		promptPx = sizePx * 3 / 4
+	}
+	face = PromptFace(face, promptPx)
 	uiFaces[key] = face
 	return face
 }
@@ -298,6 +303,19 @@ func UIText(text string, sizePx int, w Weight, maxWidth int) (m *Mask, src image
 		width = min(width, maxWidth)
 	}
 	return line.Mask, src, width
+}
+
+// UITextTop is where text's ink starts in the UI face of weight w at sizePx,
+// measured down from the baseline, so negative for most text. A caller that
+// draws UIText masks side by side needs it to put them on one baseline.
+func UITextTop(text string, sizePx int, w Weight) int {
+	uiMu.Lock()
+	defer uiMu.Unlock()
+	face := uiFaceLocked(sizePx, w)
+	if face == nil {
+		return 0
+	}
+	return LayoutText(face, text).Origin.Y
 }
 
 // TextLine is text laid out along a baseline in one face.

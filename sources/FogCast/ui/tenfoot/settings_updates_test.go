@@ -881,7 +881,7 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
 		t.Fatalf("unconfirmed preview modified tenfoot.json: got %+v err=%v", prefs.Theme, err)
 	}
-	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep / B revert (10s)") {
+	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep  B revert (10s)") {
 		t.Fatalf("theme row value = %q, want countdown", val)
 	}
 	app.HandleCommand(CmdBack, t0.Add(2*time.Second))

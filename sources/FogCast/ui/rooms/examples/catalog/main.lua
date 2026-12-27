@@ -770,7 +770,7 @@ local function onboarding_box(g, t)
       ty = ty + 10
     end
   end
-  retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
+  retro.text(g, onboarding.busy and "Adding folder and scanning…" or room.hint("A Scan now   B Dismiss"), mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
 end
 
 local function chrome(g, top, bottom, lw, dx, dw)

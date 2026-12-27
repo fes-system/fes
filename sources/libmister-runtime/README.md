@@ -217,8 +217,10 @@ declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
 the MRA names, and the presenter uses it in place of the core's rotation until
 the next game or session. The picture's shape stays the core's.
 
-The experimental JTFRAME CPS ports use that file path for every download
-and require a nonempty ROM at index 0.
+The experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports use that file path
+for every download and require a nonempty ROM at index 0.
+For `mister.jtcps15`, the runtime sends the MRA's EEPROM defaults at
+index 2 and restores any saved settings before releasing reset.
 For `mister.jtcps2` a library-bound FESMRA1 stream can reach 64 MiB.
 The runtime checks the staged file's size, download table and full library
 digest before transfer. Unbound media and other arcade streams keep their
@@ -267,9 +269,9 @@ an interface without the ones it extends, or any other format or version is
 refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
-`misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
-DE25 transport against the Verilated RTL of all three machines. Host software
-coverage only; DE25 hardware acceptance of these machines does not exist.
+The Atari ST family's `boards/de25nano/atari-st/driver_proof.py` runs this
+driver and its DE25 transport against that machine's Verilated RTL. Host
+software coverage only; no hardware is involved.
 
 The static format5 variant additionally requires the optional
 `fes.expansion.zx81-bus` 2.0 declaration. It retains all nine required standard

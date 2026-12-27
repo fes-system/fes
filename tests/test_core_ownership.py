@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, make_dataclass, replace
 from pathlib import Path
 import re
 import subprocess
@@ -84,6 +84,19 @@ class OwnershipTest(unittest.TestCase):
         digest = core_ownership.recipe_digest(recipe)
         self.assertEqual(digest, core_ownership.recipe_digest(replace(recipe, hil_kits=('A',), hil_check='x')))
         self.assertNotEqual(digest, core_ownership.recipe_digest(replace(recipe, producer_arguments=('--x',))))
+
+    def test_video_part_only_changes_recipes_that_use_it(self):
+        digest = core_ownership.recipe_digest
+        for board in recipes.BOARDS:
+            with self.subTest(board=board):
+                recipe = replace(recipes.recipe_for('fes.c64', board=board), video_part=None)
+                previous = asdict(recipe)
+                del previous['video_part']
+                old = make_dataclass('PreviousRecipe', previous)(**previous)
+                self.assertEqual(digest(old), digest(recipe))
+                part = replace(recipe, video_part={'placer_seed': 1})
+                self.assertNotEqual(digest(recipe), digest(part))
+                self.assertNotEqual(digest(part), digest(replace(recipe, video_part={'placer_seed': 2})))
 
 
 class ContractTest(unittest.TestCase):
