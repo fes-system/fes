@@ -14,12 +14,18 @@ module emu (
         "J,I,II,Select,Run;",
         "jn,A,B,Select,Start;"
     };
-    wire clk, locked;
-    pll clock_gen (.refclk(CLK_50M), .rst(1'b0), .locked(locked), .outclk_0(clk));
-    logic [2:0] power_on = 3'b111;
+    wire clk;
+    pll clock_gen (.refclk(CLK_50M), .rst(1'b0), .locked(), .outclk_0(clk));
+
+    // This fixed PLL runs from configuration and is never reset or retuned.
+    // The FES shell holds RESET through host startup, RUN and the DDR grant.
+    // Synchronize this one request into clk. The PLL status signal belongs
+    // to the reference domain and is not a second execution request.
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    logic [2:0] reset_sync = 3'b111;
     always_ff @(posedge clk)
-        power_on <= {power_on[1:0],RESET || !locked};
-    wire hard_reset = power_on[2];
+        reset_sync <= {reset_sync[1:0],RESET};
+    wire hard_reset = reset_sync[2];
 
     wire [127:0] status;
     wire [31:0] joy;

@@ -91,7 +91,10 @@ ISO slot. Load the card first and then mount the ISO. Replacing a loaded
 card detaches the old disc. A region or SuperGrafx mode change resets the
 console. Downloads clear backup RAM. Soft resets preserve it.
 It does not yet export saves or implement the FES mixed-disc transport.
-The shell's single PLL is driven directly by the board clock. For a diagnostic
+The adapter runs its fixed PLL directly from the board clock from power-up.
+It depends on the FES shell holding RESET until the host asserts RUN and
+the DDR window is granted. A three-stage synchronizer brings that request
+into the console clock domain. For a diagnostic
 fit use the [DE25 shell workflow](../../boards/de25nano/mister_shell/README.md#building)
 from a clean commit, with `--port cores/fes-pce --core-id mister.pce`.
 This generates no signed or sealed package.

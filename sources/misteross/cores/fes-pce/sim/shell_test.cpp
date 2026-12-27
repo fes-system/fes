@@ -98,6 +98,19 @@ int main(int argc, char **argv) {
     check(red == 3072 && green == 3072 && blue == 3072, "wrong shell pixels");
     check(events == 8 || events == 9, "wrong shell audio");
 
+    // A shell execution reset must quiesce the guest and invalidate the
+    // loaded image. Releasing it alone must not restart the old program.
+    d.reset = 1;
+    for (unsigned i = 0; i < 32; ++i) step();
+    unsigned previous = reads;
+    for (int held : {1,0}) {
+        d.reset = held;
+        for (unsigned i = 0; i < 4096; ++i) {
+            step();
+            check(!d.dd_rd && !d.dd_wr && reads == previous, "stale DDR access after RESET");
+        }
+    }
+
     // Replace the HuCard, then mount a 200-sector data image. Exercise
     // image selection, SD polling and the real hps_io halfword stream.
     load(disc_program(), 1);
