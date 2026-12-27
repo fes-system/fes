@@ -181,6 +181,7 @@ or JTCPS2 MRA metadata and the user's own ROM sets.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
