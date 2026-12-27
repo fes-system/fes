@@ -255,8 +255,10 @@ def review_reports(directory):
 # a second driver or different fanout counts as this fit.
 IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
           'Min delay for this path exists but no max delay was set.', IP_SDC + ':334 (from IP)', '']
+# The 100 MHz fit of fes-nds 56c76c7 has 120 synchronous clears. The
+# earlier failed fit reported 132 with the same representative pins.
 RESET_ROW = [PORT + '[1]', READY + '|CLRN', SESSION + 'loader|rom_bytes[29]|SCLR',
-             SESSION + 'loader|w_pending|ENA', '3', '132', '6', '']
+             SESSION + 'loader|w_pending|ENA', '3', '120', '6', '']
 
 
 HEADERS = {

@@ -122,7 +122,7 @@ class BankTests(unittest.TestCase):
         self.assertEqual(result['calibration_row'], bank.CDC_ROW)
         self.assertEqual([x['id'] for x in result['findings']], ['TMC-20021', 'LNT-30010'])
         self.assertEqual(set(result['coverage']['data_delay_slack_ns']), video_outputs.MODELS)
-        for old, new in [('132', '133'), ('; Low ; 1 ; 0', '; Low ; 1 ; 1'),
+        for old, new in [('120', '132'), ('120', '119'), ('; Low ; 1 ; 0', '; Low ; 1 ; 1'),
                          ('334 (from IP)', '335 (from IP)'), (bank.META, bank.SECOND)]:
             self.drc.write_text(drc().replace(old, new))
             with self.assertRaises(BuildError):
