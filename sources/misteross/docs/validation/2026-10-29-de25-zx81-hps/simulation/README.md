@@ -93,7 +93,7 @@ adapted files were subsequently verified byte-for-byte against the final
 builder helpers. This is a binding of the original working-copy evidence;
 the original run did not select that later Git commit or the final runner.
 
-The final [runner](../../../../boards/de25nano/zx81-hps/sim.py) supports
+The final [runner](../../../../boards/de25nano/zx81/hps/sim.py) supports
 `--bench all`, `--bench endpoint` and `--bench machine`; `all` runs both benches
 in separate fresh directories. Its default machine parameter remains zero,
 and its endpoint parameter is the nonzero value above.

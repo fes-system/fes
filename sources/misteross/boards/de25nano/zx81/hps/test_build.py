@@ -20,6 +20,10 @@ MIN_SPEC.loader.exec_module(MB)
 HPS = B.load(HERE.parents[1] / "hps/build.py", "de25_hps_zx81_test_helpers")
 
 
+# Where these files were when the 2026-10-29 records were made.
+RECORDED = B.BOARD + "zx81-hps/"
+
+
 class HpsZX81BuildTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="fes-de25-zx81-hps-build-test-")
@@ -169,9 +173,9 @@ class HpsZX81BuildTests(unittest.TestCase):
             hashlib.sha256((B.ROOT / name).read_bytes()).hexdigest() != recorded
         }
         self.assertTrue({
-            B.BOARD + "zx81/hps/board.v",
-            B.BOARD + "zx81/hps/clocks.sdc",
-            B.BOARD + "zx81/hps/fes_de25_computer.v",
+            RECORDED + "board.v",
+            RECORDED + "clocks.sdc",
+            RECORDED + "fes_de25_computer.v",
         } <= drifted)
         report = " ".join((record / "README.md").read_text().split())
         self.assertIn("**Evidence status:** historical producer", report)
@@ -204,10 +208,10 @@ class HpsZX81BuildTests(unittest.TestCase):
             hashlib.sha256((B.ROOT / item["path"]).read_bytes()).hexdigest() != item["sha256"]
         }
         self.assertTrue({
-            leaf_path,
-            B.BOARD + "zx81/hps/computer_tb.cpp",
-            B.BOARD + "zx81/hps/sim.py",
-            B.BOARD + "zx81/hps/build.py",
+            RECORDED + "fes_de25_computer.v",
+            RECORDED + "computer_tb.cpp",
+            RECORDED + "sim.py",
+            RECORDED + "build.py",
         } <= drifted)
 
         report = " ".join((record / "README.md").read_text().split())
