@@ -16,6 +16,8 @@ TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
+    'boards/de25nano/mister_shell/fes_mister_ddram.v':
+        'b4b6c008dd17c16fbe00a86a3c5a1350eb7cccc6c1edcb21176efaae175b0302',
     'boards/de25nano/mister_shell/fes_mister_window.v':
         'db13b061241969c6741e79392aea6bdfc47b6379b2e0521c67a0dd25e1ffb0b5',
     'cores/fes-common/rtl/fes_hps_ddr_guard.v':
@@ -209,10 +211,10 @@ MENU_REPLY_PIPELINE['match'][1] = '-1'
 MENU_REPLY_PIPELINE['match'][3] = '16'
 
 
-def window_storage(name, array, bits, percent, blocks, qualifier):
-    """Only these mapped fragments of the two small shell queues, when fitted as M20Ks."""
-    ram = 'window|' + array + '_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
-    return {'rule': 'FLP-10000', 'name': 'window-' + name, 'count': blocks, 'minimum': 0, 'sdc': (),
+def queue_storage(name, array, bits, percent, blocks, qualifier):
+    """Only these mapped fragments of the shell queues, when fitted as M20Ks."""
+    ram = array + '_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
+    return {'rule': 'FLP-10000', 'name': name, 'count': blocks, 'minimum': 0, 'sdc': (),
             'match': {0: r'M20K_X\d+_Y\d+_N\d+', 1: str(bits), 2: re.escape(percent), 3: E + re.escape(ram)},
             'qualifier': qualifier}
 
@@ -366,10 +368,20 @@ BASES = (
         r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
         'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
-    window_storage('command-wide', 'port0|command_writedata', 80, '0.4', 3, WINDOW_DATA),
-    window_storage('command-tail', 'port0|command_writedata', 16, '0.1', 1, WINDOW_DATA),
-    window_storage('tag-beats', 'tag_beats', 128, '0.6', 1,
-                   'fes_mister_window stores an eight-bit beat count for each of the 16 outstanding reads. '
-                   'FLP-10000 reports unused capacity when the fitter puts the 128 bits in a block RAM.'),
+    queue_storage('window-command-wide', 'window|port0|command_writedata', 80, '0.4', 3, WINDOW_DATA),
+    queue_storage('window-command-tail', 'window|port0|command_writedata', 16, '0.1', 1, WINDOW_DATA),
+    queue_storage('window-tag-beats', 'window|tag_beats', 128, '0.6', 1,
+                  'fes_mister_window stores an eight-bit beat count for each of the 16 outstanding reads. '
+                  'FLP-10000 reports unused capacity when the fitter puts the 128 bits in a block RAM.'),
+    queue_storage('window-tag-mask', 'window|tag_last_low_rtl', 32, '0.2', 1,
+                  'fes_mister_window writes tag_first_high and tag_last_low together for each of 16 reads. '
+                  'The fitter combines the two half-beat masks into a single 16 by 2 memory.'),
+    queue_storage('ddram-command', 'ddram|cmd_fifo|memory', 416, '2', 1,
+                  'fes_mister_ddram uses a dual-clock M20K for 16 commands. The Mega-CD framebuffer fit '
+                  'retains 26 of the 38 bits per command. FLP-10000 reports spare capacity in that block.'),
+    queue_storage('ddram-write-tail', 'ddram|wdata_fifo|memory', 1536, '7.5', 1,
+                  'fes_mister_ddram queues 64 writes of 128 data and 16 byte-enable bits. The fitter '
+                  'maps three 40-bit slices and one 24-bit tail to dual-clock M20Ks. Only the 64 by 24 '
+                  'tail matches this utilization advisory. The FIFO pointer checks are separate.'),
     MENU_REPLY_PIPELINE,
 )
