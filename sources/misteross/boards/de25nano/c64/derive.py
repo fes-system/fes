@@ -41,7 +41,7 @@ READ_BUS_AFTER = b"    assign read_data =\n"
 # the same machine clock, one clock after the DE10's term; the CPU still starts
 # on the same Phi2 cycle, since the release follows reset_hold, which counts
 # Phi2 ticks.
-RESET_GROUPS = ("cpu", "cia1", "cia2", "drive", "gcr", "vic", "sid")
+RESET_GROUPS = ("cpu", "cia1", "cia2", "drive", "gcr", "writer", "tape", "vic", "sid")
 RESET_BEFORE = b"    wire system_reset = reset || reset_hold != 4'd0;\n"
 RESET_AFTER = (b"    // DE25: the system reset is registered, one copy per subsystem; see derive.py.\n"
                b"    wire system_reset_next = reset || reset_hold != 4'd0;\n"
@@ -52,6 +52,10 @@ RESET_AFTER = (b"    // DE25: the system reset is registered, one copy per subsy
                b"".join(b"        reset_" + g.encode() + b" <= system_reset_next;\n" for g in RESET_GROUPS) +
                b"    end\n")
 RESET_USES = (
+    (b".reset(system_reset), .phi(cpu_ce), .motor(!port_eff[5])",
+     b".reset(reset_tape), .phi(cpu_ce), .motor(!port_eff[5])"),
+    (b"c64_gcr_write writer (\n        .clk(clk_sys), .reset(system_reset),",
+     b"c64_gcr_write writer (\n        .clk(clk_sys), .reset(reset_writer),"),
     (b".clk(clk_sys), .reset(system_reset), .AB(cpu_ab)", b".clk(clk_sys), .reset(reset_cpu), .AB(cpu_ab)"),
     (b".tod_tick(tod_tick), .reset(system_reset), .cs(sel_cia1)", b".tod_tick(tod_tick), .reset(reset_cia1), .cs(sel_cia1)"),
     (b".tod_tick(tod_tick), .reset(system_reset), .cs(sel_cia2)", b".tod_tick(tod_tick), .reset(reset_cia2), .cs(sel_cia2)"),
@@ -74,15 +78,28 @@ RAM_FILES = {
 MEDIA_PORTS = b"""    input  wire [17:0] media_write_addr,
     input  wire [15:0] media_write_data,
     input  wire [1:0]  media_write_enable,
+    input  wire [17:0] snapshot_addr,
+    output wire [7:0]  snapshot_data,
 """
-FETCH_PORTS = b"""    output wire [17:0] disk_addr,
+FETCH_PORTS = b"""    output wire [17:0] guest_addr,
+    output wire [7:0]  guest_data,
+    output wire        guest_write,
+    input  wire        guest_accepted,
+    output wire [17:0] disk_addr,
     output wire        disk_fetch,
     input  wire        disk_fetch_ready,
     input  wire [7:0]  disk_byte,
 """
-DISK_INSTANCE = b"""    c64_disk_store disk (
-        .clk(clk_sys), .write_addr(media_write_addr), .write_data(media_write_data),
-        .write_enable(media_write_enable), .read_addr(disk_addr), .read_data(disk_byte)
+DISK_INSTANCE = b"""    wire [17:0] guest_addr;
+    wire [7:0] guest_data;
+    wire guest_write;
+    wire guest_accepted = 1'b1;
+    c64_disk_store disk (
+        .clk(clk_sys), .write_addr(guest_write ? guest_addr : media_write_addr),
+        .write_data(guest_write ? {8'd0,guest_data} : media_write_data),
+        .write_enable(guest_write ? 2'b01 : media_write_enable),
+        .snapshot_addr(snapshot_addr), .snapshot_data(snapshot_data),
+        .read_addr(disk_addr), .read_data(disk_byte)
     );
 """
 

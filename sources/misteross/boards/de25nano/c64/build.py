@@ -41,6 +41,7 @@ MACHINE_FILES = ("c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
                  "c64_sid.v", "c64_sid_envelope.sv", "c64_sid_oscillator.sv", "c64_sid_wave_tables.sv",
                  "c64_sid_svf.sv", "c64_sid_8580_audio.sv", "c64_sid_output_filter.sv", "c64_cia.v",
                  "c64_drive1541.sv", "c64_via.v", "c64_gcr_read.v", "c64_keyboard.v",
+                 "c64_gcr_write.sv", "c64_tape.sv",
                  "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh",
                  "c64_sid_8580_tables.vh", "c64_sid_svf_tables.vh")
 CPU_FILES = ("cpu6502.v", "cpu6502_alu.v")

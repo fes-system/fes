@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
     if (!*disk_arg) return 2;
     RotatingDisk medium(disk_arg+sizeof("+C64_G64_PATH=")-1);
 #else
+    top.writable=0;top.snapshot_addr=0;top.tape_size=0;top.tape_byte=0;top.tape_accepted=0;
     top.medium_ready=1;top.medium_write_addr=0;top.medium_write_data=0;top.medium_write_enable=0;
 #endif
     const std::string events_arg=Verilated::commandArgsPlusMatch("C64_DISK_CHANGES=");
@@ -93,6 +94,22 @@ int main(int argc, char **argv) {
     const std::string restore_path=option("C64_RESTORE=");
     const std::string save_path=option("C64_SAVE=");
     const std::string final_save_path=option("C64_SAVE_FINAL=");
+#ifndef FES_C64_EXTERNAL_MEDIUM_SIM
+    const std::string tape_path=option("C64_TAP=");
+    std::vector<uint8_t> tape;
+    if (!tape_path.empty()) {
+        std::ifstream input(tape_path, std::ios::binary);
+        tape.assign(std::istreambuf_iterator<char>(input), {});
+        if (!input || tape.size()<21 || tape.size()>(1u<<24)) return 2;
+        top.tape_size=tape.size();
+    }
+    top.writable=std::string(option("C64_WRITABLE="))=="1";
+    if ((top.writable || !tape.empty()) && (!restore_path.empty() || !save_path.empty() ||
+            !final_save_path.empty() || !events_arg.empty())) {
+        std::fprintf(stderr,"use a fresh boot with a single disk for media write and tape tests\n");
+        return 2;
+    }
+#endif
     const std::string sid_trace_path=option("C64_SID_TRACE=");
     const std::string audio_pcm_path=option("C64_AUDIO_PCM=");
     const uint64_t save_cycle=std::strtoull(option("C64_SAVE_CYCLE="),nullptr,10);
@@ -277,7 +294,15 @@ int main(int argc, char **argv) {
             medium.move(top.drive_pins,top.drive_ddr);
             top.drive_flux=medium.flux(disk_reference,disk_motor);
 #else
-            if(rising)disk_changes.prepare(sys_edge/2,top);
+            if (rising) {
+                disk_changes.prepare(sys_edge/2,top);
+                top.tape_accepted=top.tape_fetch && top.tape_addr<tape.size();
+                if (top.tape_accepted) top.tape_byte=tape[top.tape_addr];
+                if (top.medium_changed) {
+                    std::printf("D64 sector committed at cycle %llu\n",static_cast<unsigned long long>(sys_edge/2));
+                    std::fflush(stdout);
+                }
+            }
 #endif
 
             top.clk_sys = rising;
@@ -411,6 +436,21 @@ int main(int argc, char **argv) {
     }
 
 #ifndef FES_C64_EXTERNAL_MEDIUM_SIM
+    if (top.writable) {
+        top.writable=0;
+        if (top.medium_busy) { std::fprintf(stderr,"disk still busy\n");return 2; }
+        // Use exclusive creation so a pre-existing user disk cannot be
+        // replaced by a simulation output.
+        FILE* out=std::fopen("snapshot.d64","wbx");
+        if (!out) { std::perror("snapshot.d64"); return 2; }
+        for(unsigned offset=0;offset<174848;++offset) {
+            top.snapshot_addr=offset;
+            top.clk_sys=0;top.eval();
+            top.clk_sys=1;top.eval();
+            if (std::fputc(top.snapshot_data,out)==EOF) { std::fclose(out);return 2; }
+        }
+        if (std::fclose(out)!=0) return 2;
+    }
     std::printf("RTL medium final head=%u rotation=%u cache=%u ready=%u transfer=%u offset=%u\n",top.medium_halftrack,top.medium_rotation,top.medium_cache_ready,top.medium_ready,disk_changes.transferring,disk_changes.transfer_offset);
 #endif
     std::printf("Disk media active=%u changes=%zu\n",disk_changes.active,disk_changes.cycles.size());

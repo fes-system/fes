@@ -265,6 +265,7 @@ class BuildFesC64Tests(unittest.TestCase):
         self.assertEqual(interfaces, {
             "fes.video.fixed-720p60": True, "fes.keyboard.hid": True, "fes.gamepad.ports": True,
             "fes.audio.pcm-s16-stereo-48k": True, "fes.media.c64-disk": True,
+            "fes.media.c64-disk-write": True, "fes.media.c64-tape": True,
             "fes.expansion.c64-bus": False,
             "fes.memory.hps-ddr": True, "fes.video.session-display": True,
             "fes.fabric.video.display-plane": True,
@@ -273,16 +274,21 @@ class BuildFesC64Tests(unittest.TestCase):
         self.assertEqual(manifest["rom"]["role"], "firmware")
         self.assertEqual(manifest["rom"]["source_size"], 36864)
 
-    def test_session_display_requires_read_only_boot_ddr_layout(self) -> None:
+    def test_read_only_display_and_dedicated_tape_port(self) -> None:
         from scripts import fes_de10nano_evidence as board
         ports = {name: [str((value >> bit) & 1) for bit in range(board.HPS_DDR_CFG_PORTS[name][1])]
                  for name, value in board.hps_ddr_layout(ROOT).items()}
         ports.update({name: ["0"] for name in board.HPS_DDR_COMMAND_INPUTS})
         ports["cmd_data_0"] = [42, "0"] + ["0"] * 58
+        ports["cmd_data_1"] = [43, 44] + ["0"] * 58
+        ports["cmd_valid_1"] = [45]
+        ports["wr_valid_2"] = [44]
         good = {"modules": {"top": {"cells": {"display.memory.f2sdram": {
             "type": "cyclonev_hps_interface_fpga2sdram", "connections": ports}}}}}
         self.assertTrue(producer._session_display_evidence(good, "fixture", ROOT)["read_only"])
-        for port, bits in (("wr_valid_0", [42]), ("cmd_valid_1", [42]),
+        for port, bits in (("wr_valid_0", [42]), ("cmd_valid_2", [42]),
+                           ("cmd_valid_1", ["0"]), ("wr_valid_2", [42]),
+                           ("cmd_data_1", ["0", 44] + ["0"] * 58),
                            ("cmd_data_0", [42, "1"] + ["0"] * 58),
                            ("cfg_port_width", ["x"] * 12)):
             changed = json.loads(json.dumps(good))

@@ -37,12 +37,14 @@ SOURCE_NOTICE = SourceNotice(
 )
 MACHINE = Machine(
     recipe=RECIPE, directory='c64', core_id='fes.c64', rom_id='c64-firmware',
-    name='Commodore 64', version='1.1.0',
+    name='Commodore 64', version='1.2.0',
     descriptions={
         'c64': 'Commodore 64 or 64C for PAL, NTSC, early NTSC or PAL-N by setting, with uploaded 36 KiB '
-               'firmware, a native 1541 and a D64 in board SDRAM'},
+               'firmware, a writable D64 and TAP playback in board SDRAM'},
     abi_minor=1,
     interfaces=(('fes.media.c64-disk', 1, 0),
+                ('fes.media.c64-disk-write', 1, 0),
+                ('fes.media.c64-tape', 1, 0),
                 ('fes.persistence.words', 1, 0),
                 ('fes.machine.model', 1, 0),
                 ('fes.memory.hps-ddr', 1, 0),

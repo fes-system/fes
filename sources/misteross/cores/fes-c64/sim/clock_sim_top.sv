@@ -9,6 +9,8 @@ module clock_sim_top(input wire clk, output wire [5:0] enables, output wire [5:0
         c64_machine #(.SYSTEM_CLOCK_HZ(SYS),.CPU_CLOCK_HZ(CPU)) machine (
             .clk_sys(clk),.region(2'd0), .sid_8580(1'b0),.video_clk(clk),.reset(1'b1),.keyboard_rows(144'd0),
             .controller_buttons(16'd0),.media_write_addr(18'd0),.media_write_data(16'd0),
+            .snapshot_addr(18'd0), .snapshot_data(), .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+            .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(), .tape_fetch_ready(1'b0), .tape_byte(8'd0),
             .media_write_enable(2'd0),.disk_ready(1'b0),.slot1_response(0),.slot2_response(0),
             .slot1_request(),.slot2_request(),.red(),.green(),.blue(),.de(),.hsync(),.vsync(),
             .audio_sample(),.debug_stage(),.debug_error(),.debug_iec(),.debug_pc()
@@ -21,6 +23,8 @@ module clock_sim_top(input wire clk, output wire [5:0] enables, output wire [5:0
     c64_machine ntsc (
         .clk_sys(clk), .region(2'd1), .sid_8580(1'b0), .video_clk(clk), .reset(1'b0), .keyboard_rows(144'd0),
         .controller_buttons(16'd0), .media_write_addr(18'd0), .media_write_data(16'd0),
+        .snapshot_addr(18'd0), .snapshot_data(), .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+        .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(), .tape_fetch_ready(1'b0), .tape_byte(8'd0),
         .media_write_enable(2'd0), .disk_ready(1'b0), .slot1_response(0), .slot2_response(0),
         .slot1_request(), .slot2_request(), .red(), .green(), .blue(), .de(), .hsync(), .vsync(),
         .audio_sample(), .debug_stage(), .debug_error(), .debug_iec(), .debug_pc()
@@ -28,6 +32,8 @@ module clock_sim_top(input wire clk, output wire [5:0] enables, output wire [5:0
     c64_machine paln (
         .clk_sys(clk), .region(2'd3), .sid_8580(1'b0), .video_clk(clk), .reset(1'b0), .keyboard_rows(144'd0),
         .controller_buttons(16'd0), .media_write_addr(18'd0), .media_write_data(16'd0),
+        .snapshot_addr(18'd0), .snapshot_data(), .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+        .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(), .tape_fetch_ready(1'b0), .tape_byte(8'd0),
         .media_write_enable(2'd0), .disk_ready(1'b0), .slot1_response(0), .slot2_response(0),
         .slot1_request(), .slot2_request(), .red(), .green(), .blue(), .de(), .hsync(), .vsync(),
         .audio_sample(), .debug_stage(), .debug_error(), .debug_iec(), .debug_pc()

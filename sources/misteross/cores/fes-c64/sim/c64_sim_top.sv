@@ -38,6 +38,8 @@ module c64_sim_top (
         .clk_sys(clk_sys), .reset(reset), .region(2'd0), .sid_8580(1'b0),
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
         .media_write_addr(18'd0), .media_write_data(16'd0), .media_write_enable(2'b00),
+        .snapshot_addr(18'd0), .snapshot_data(), .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+        .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(), .tape_fetch_ready(1'b0), .tape_byte(8'd0),
         .disk_ready(disk_ready),
         .slot1_request(slot1_request), .slot2_request(slot2_request),
         .slot1_response(slot1_response), .slot2_response(slot2_response),

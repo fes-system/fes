@@ -34,12 +34,21 @@ def main():
     parser.add_argument('--kernal', type=Path, required=True)
     parser.add_argument('--chargen', type=Path, required=True)
     parser.add_argument('--disk', type=Path, required=True)
+    parser.add_argument('--writable-disk', action='store_true',
+                        help='enable drive writes and create snapshot.d64 under the output directory')
+    parser.add_argument('--tap', type=Path, help='mount a standard C64 TAP v0/v1 with PLAY pressed')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--cycles', type=int, default=3 * 52224000)
     parser.add_argument('--type-command', default='', help='native C64 text, starting at three seconds')
     parser.add_argument('--then-command', default='', help='second native command after loading')
     parser.add_argument('--then-at-cycles', type=int, default=58 * 52224000)
     args = parser.parse_args()
+    if args.tap or args.writable_disk:
+        if (args.medium_oracle or args.restore_state or args.save_state or args.save_final_state or
+                args.disk_change or args.append_disk_change or args.prg_fixture):
+            parser.error('use the RTL medium with one disk and a cold boot for tape or write tests')
+    if args.writable_disk and (args.output/'snapshot.d64').exists():
+        parser.error('snapshot.d64 exists, choose another output directory')
     if not 1044480 <= args.cycles <= 1800 * 52224000:
         parser.error('cycles must cover 0.02 to 1800 machine seconds')
     if args.save_at_cycles and (not args.save_state or not 0 < args.save_at_cycles <= args.cycles):
@@ -101,6 +110,20 @@ def main():
     if args.save_state and args.save_final_state and args.save_state.resolve()==args.save_final_state.resolve():
         parser.error('intermediate and final checkpoints need different paths')
     inputs = {}
+    if args.tap:
+        data = args.tap.read_bytes()
+        if (not 21 <= len(data) <= 1 << 24 or data[:12] != b'C64-TAPE-RAW' or
+                data[12] > 1 or data[13] != 0 or int.from_bytes(data[16:20], 'little') != len(data)-20):
+            parser.error('expected a C64 TAP v0 or v1 with matching data length')
+        if data[12]:
+            pos = data.find(b'\0', 20)
+            while pos != -1:
+                if pos + 4 > len(data) or not any(data[pos+1:pos+4]):
+                    parser.error('invalid extended TAP pulse')
+                pos = data.find(b'\0', pos+4)
+        inputs['tap'] = {'path': str(args.tap.resolve()), 'bytes': len(data),
+                         'sha256': hashlib.sha256(data).hexdigest()}
+        tape_bytes = data
     blobs = {}
     for name, size in [('basic', 8192), ('kernal', 8192), ('chargen', 4096), ('drive_rom', 16384), ('disk', 174848)]:
         path = getattr(args, name).resolve()
@@ -277,6 +300,12 @@ def main():
     # Execute an immutable private copy and retain its launch-time hash. The
     # checkout fields describe the invocation, not compiler input provenance.
     with tempfile.TemporaryDirectory(prefix='c64-simulator-', dir=output) as run_directory:
+        if args.tap:
+            mounted_tape = Path(run_directory)/'input.tap'
+            mounted_tape.write_bytes(tape_bytes)
+            command.append(f'+C64_TAP={mounted_tape}')
+        if args.writable_disk:
+            command.append('+C64_WRITABLE=1')
         frozen_binary = Path(run_directory) / binary.name
         shutil.copy2(binary, frozen_binary)
         simulator_sha256 = hashlib.sha256(frozen_binary.read_bytes()).hexdigest()
@@ -304,6 +333,10 @@ def main():
         with (output / 'boot.log').open('w') as log:
             subprocess.run(command, cwd=output, stdout=log, stderr=subprocess.STDOUT, check=True)
     outputs_to_hash.append('drive-ram.bin')
+    if args.writable_disk:
+        if (output/'snapshot.d64').stat().st_size != 174848:
+            raise RuntimeError('incomplete D64 snapshot')
+        outputs_to_hash.append('snapshot.d64')
     capture=None
     if args.sid_trace or args.audio_capture:
         capture=json.loads((output/'capture.json').read_text())

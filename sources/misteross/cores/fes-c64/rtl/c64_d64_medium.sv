@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only standard 35-track D64 rotating medium. The 1541 CPU/VIA/GCR reader remain external.
+// Standard 35-track D64 rotating medium. The 1541 CPU, VIA and codec remain external.
 // A single GCR track is rebuilt after media insertion or integer-track movement.
 // Motor angle and head position survive replacement/ejection. All time is
 // advanced by the 16 MHz ref_ce supplied by the drive motherboard.
@@ -13,7 +13,9 @@ module c64_d64_medium (
  output reg [6:0] halftrack,
  output reg [21:0] rotation,
  output wire [12:0] debug_byte_addr,
- output wire [7:0] debug_byte
+ output wire [7:0] debug_byte,
+ output wire [9:0] write_block,
+ output wire [1:0] track_zone
 );
  function automatic [1:0] zone(input [5:0] t);
   zone=t<=17?2'd3:t<=24?2'd2:t<=30?2'd1:2'd0;
@@ -81,6 +83,29 @@ module c64_d64_medium (
  // A D64 supplies only full tracks. Do not expose the lower track's cached
  // flux while the head is between tracks; keep the cache for a return step.
  assign cache_ready=valid && disk_ready && !halftrack[0] && build_track==selected_track;
+ // Locate the splice by spindle angle, even with custom drive firmware.
+ // One record has 5 sync, 10 header, 9 gap, 5 sync, 325 data bytes
+ // followed by a zone-specific gap. Catch up one sector per system
+ // clock during a seek. There are thousands of clocks per sector.
+ reg [12:0] field_start;
+ reg [4:0] field_sector;
+ reg [9:0] field_block;
+ wire [17:0] track_address=track_start(selected_track);
+ wire [12:0] field_offset=debug_byte_addr-field_start;
+ wire [12:0] stride=13'd354+{8'd0,sector_gap(selected_zone)};
+ always @(posedge clk)begin
+  if(reset || !cache_ready || debug_byte_addr<field_start)begin
+   field_start<=0;field_sector<=0;field_block<=track_address[17:8];
+  end else if(field_offset>=stride && field_sector<sector_count(selected_zone))begin
+   field_start<=field_start+stride;
+   field_sector<=field_sector+1'b1;field_block<=field_block+1'b1;
+  end
+ end
+ // Only the post-header gap or data sync may be spliced. Neither
+ // an off-track head nor the unformatted tail maps to a D64 block.
+ assign track_zone=selected_zone;
+ assign write_block=cache_ready && field_sector<sector_count(selected_zone) &&
+                    field_offset>=15 && field_offset<29 ? field_block : 10'h3ff;
  wire track_tail=debug_byte_addr>=track_length(selected_zone);
  assign flux=ref_ce && motor && cache_ready && bit_phase[selected_zone]==0 &&
              (track_tail ? bit_position[selected_zone][0] : cache_byte[7-bit_position[selected_zone][2:0]]);

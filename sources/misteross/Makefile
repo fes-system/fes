@@ -1330,7 +1330,8 @@ C64_RTL := cores/fes-c64/rtl/c64_machine.sv cores/fes-c64/rtl/c64_ram.v \
 	cores/fes-c64/rtl/c64_rom.v cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv \
 	cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv cores/fes-c64/rtl/c64_frame_store.sv cores/fes-c64/rtl/c64_sid_envelope.sv cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid.v $(C64_SID_AUDIO_SOURCES) \
 	cores/fes-c64/rtl/c64_cia.v cores/fes-c64/rtl/c64_disk_store.v \
-	cores/fes-c64/rtl/c64_drive1541.sv cores/fes-c64/rtl/c64_via.v cores/fes-c64/rtl/c64_gcr_read.v cores/fes-c64/rtl/c64_d64_medium.sv \
+	cores/fes-c64/rtl/c64_drive1541.sv cores/fes-c64/rtl/c64_via.v cores/fes-c64/rtl/c64_gcr_read.v \
+	cores/fes-c64/rtl/c64_gcr_write.sv cores/fes-c64/rtl/c64_tape.sv cores/fes-c64/rtl/c64_d64_medium.sv \
 	cores/fes-c64/rtl/c64_keyboard.v cores/fes-c64/rtl/c64_slot_sockets.v \
 	cores/fes-c64/expansions/probe.v \
 	cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v
@@ -1537,6 +1538,23 @@ $(C64_BOOT_TARGETS):
 		--Mdir "$(CURDIR)/build/sim/$(C64_BOOT_SIM_NAME)" \
 		cores/fes-c64/sim/c64_boot_sim_top.sv $(C64_RTL) \
 		"$(CURDIR)/cores/fes-c64/sim/boot_tb.cpp"
+
+.PHONY: sim-fes-c64-write sim-fes-c64-tape
+sim-fes-c64-write:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-c64-write
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_gcr_write $(C64_VERILATOR_FLAGS) \
+		--Mdir "$(CURDIR)/build/sim/fes-c64-write" cores/fes-c64/rtl/c64_gcr_write.sv \
+		"$(CURDIR)/cores/fes-c64/sim/gcr_write_tb.cpp"
+	@build/sim/fes-c64-write/Vc64_gcr_write
+
+sim-fes-c64-tape:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-c64-tape
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_tape $(C64_VERILATOR_FLAGS) \
+		--Mdir "$(CURDIR)/build/sim/fes-c64-tape" cores/fes-c64/rtl/c64_tape.sv \
+		"$(CURDIR)/cores/fes-c64/sim/tape_tb.cpp"
+	@build/sim/fes-c64-tape/Vc64_tape
 
 C64_MEDIUM_FIXTURE := build/sim/fes-c64-medium-fixture
 .PHONY: c64-medium-fixture sim-fes-c64-medium sim-fes-c64-medium-mailbox
@@ -1819,7 +1837,7 @@ sim-fes-c64-frame:
 sim-fes-c64-cpu-group: sim-fes-6502 sim-fes-c64-rmw sim-fes-c64-sax sim-fes-c64-axs sim-fes-c64-axs-oracle sim-fes-c64-jsr sim-fes-c64-push sim-fes-c64-irq sim-fes-c64-nmi sim-fes-c64-ready sim-fes-c64-clock sim-fes-c64-cadence
 sim-fes-c64-video-a-group: sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-d021 sim-fes-c64-ba-timing sim-fes-c64-vic-timing sim-fes-c64-sprite-pal sim-fes-c64-open-graphics sim-fes-c64-graphics sim-fes-c64-border-position sim-fes-c64-scroll sim-fes-c64-graphics-modes
 sim-fes-c64-video-b-group: sim-fes-c64-ntsc-display sim-fes-c64-collision-cpu sim-fes-c64-collisions sim-fes-c64-sprite-video sim-fes-c64-border sim-fes-c64-readback sim-fes-c64-vic sim-fes-c64-sprite sim-fes-c64-video sim-fes-c64-fetch sim-fes-c64-frame
-sim-fes-c64-system-group: sim-fes-c64-openrom sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
+sim-fes-c64-system-group: sim-fes-c64-openrom sim-fes-c64-write sim-fes-c64-tape sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
 sim-fes-c64: sim-fes-c64-cpu-group sim-fes-c64-video-a-group sim-fes-c64-video-b-group sim-fes-c64-system-group
 sim-fes-c64-machine: c64-diagnostic
 	$(require_local_sim)

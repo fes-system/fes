@@ -30,6 +30,10 @@ addresses 0 through 174,847 in board SDRAM rank 0. The board SDRAM controller
 runs on the machine clock. D64 writes acknowledge through the existing media
 backpressure path after the SDRAM write response. HOLD resets the drive and
 its track builder while SDRAM keeps refreshing the committed image.
+The TAP occupies a separate 16 MiB region at 0x01000000. A grant
+holds each host or 1541 store through its response. A tape byte fetch,
+a frozen disk snapshot read and a track cache miss share one tagged
+halfword cache, in that priority order.
 Both cartridge sockets are vacant
 (an all-zero response), as the DE10 shell's are without a linked card.
 
@@ -92,11 +96,12 @@ make build QUARTUS_ROOTDIR=/absolute/altera_pro/26.3 \
 `sim` assembles the open diagnostic firmware (without its cartridge stages,
 since the sockets are vacant) and the synthetic D64, then drives the
 component's Avalon computer slave on three unrelated clocks. It checks
-identity and capabilities (`0x304f`), that the Model setting refuses an unknown
+identity and capabilities (`0x1c02304f`), that the Model setting refuses an unknown
 model, that execution cannot be released
 without firmware, a wrong size and a wrong CRC, every stored firmware byte in
 each region, every byte of the D64 committed through the mailbox (a 7-byte
 first chunk puts later pairs at odd addresses) into a logical SDRAM model,
+TAP insertion and independent ejection, all 174848 frozen disk bytes,
 joystick and keyboard input, the diagnostic running to its PASS
 stage (CPU, CIA timers and interrupts, SID audio and the native 1541 reading
 the committed disk), that a hold keeps the firmware and disk, and that the

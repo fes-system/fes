@@ -23,6 +23,16 @@ int main(int argc,char**argv){
     std::fprintf(stderr,"position mismatch at %llu head %u/%u angle %u/%u\n",(unsigned long long)ticks,t.halftrack,expected.halftrack,t.rotation,expected.rotation);std::exit(1);
    }
    if((t.halftrack&1) && (t.cache_ready||t.flux))throw std::runtime_error("half-track exposed cached track or flux");
+   if(t.write_block!=1023){
+    unsigned track=t.halftrack/2, start=0;
+    for(unsigned n=1;n<track;++n)start+=n<=17?21:n<=24?19:n<=30?18:17;
+    unsigned zone=track<=17?3:track<=24?2:track<=30?1:0;
+    unsigned stride=zone==3?362:zone==2?371:zone==1?366:363;
+    unsigned pos=t.debug_byte_addr%stride;
+    if(!t.cache_ready || zone!=t.track_zone || pos<15 || pos>=29 ||
+       t.write_block!=start+t.debug_byte_addr/stride)
+     throw std::runtime_error("invalid writable field or block");
+   }
    bool want=t.cache_ready&&expected.flux(t.ref_ce,t.drive_pins&4);
    if(bool(t.flux)!=want){
     std::fprintf(stderr,"flux mismatch at %llu head%u angle%u cache%u byte%u=%02x got%u want%u\n",(unsigned long long)ticks,t.halftrack,t.rotation,t.cache_ready,t.debug_byte_addr,t.debug_byte,t.flux,want);std::exit(1);

@@ -58,10 +58,26 @@ module top #(
     wire exec_reset;
     wire [143:0] keyboard_rows;
     wire [15:0] controller_buttons;
-    wire [17:0] media_write_addr;
+    localparam C64_MEDIA = 1;
+    wire [23:0] media_write_addr;
+    wire media_write_unit, media_frozen, media_write_busy, media_changed;
+    wire snapshot_req, snapshot_ready;
+    wire [19:0] snapshot_addr;
+    wire [7:0] snapshot_data;
+    wire [1:0] unit1_state;
+    wire [31:0] unit1_size;
+    wire [23:0] tape_addr;
+    wire [7:0] tape_byte;
+    wire tape_fetch, tape_accepted;
     wire [15:0] media_write_data;
     wire [1:0] media_write_enable;
     wire [1:0] unit0_state;
+    wire tape_written, disk_busy;
+    // Port B of the disk store is synchronous. A read request drops
+    // between the low and high byte of every snapshot word.
+    reg snapshot_valid = 0;
+    always @(posedge clk_sys) snapshot_valid <= snapshot_req && !snapshot_valid;
+    assign snapshot_ready = snapshot_valid;
     wire display_request, display_response_valid, display_response_error, display_quiesced;
     wire [6:0] display_opcode;
     wire [7:0] display_index;
@@ -73,9 +89,10 @@ module top #(
     wire [3:0] model;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_C64_DISK(1),
+        .ENABLE_C64_DISK_WRITE(C64_MEDIA), .ENABLE_C64_TAPE(C64_MEDIA),
         .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
-        .MEDIA_AW(18),
+        .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(24),
         .UNIT0_MIN(`FES_COMPUTER_C64_DISK_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_C64_DISK_BYTES)
     ) gp_mailbox (
@@ -83,11 +100,13 @@ module top #(
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),
         .controller_buttons(controller_buttons),
         .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),
-        .media_write_busy(1'b0), .media_changed(1'b0), .media_reset(1'b0), .media_frozen(),
-        .media_read_req(), .media_read_addr(), .media_read_ready(1'b0), .media_read_data(8'd0),
+        .media_write_busy(media_write_busy), .media_changed(media_changed),
+        .media_reset(1'b0), .media_frozen(media_frozen),
+        .media_read_req(snapshot_req), .media_read_addr(snapshot_addr),
+        .media_read_ready(snapshot_ready), .media_read_data(snapshot_data),
         .media_write_addr(media_write_addr), .media_write_data(media_write_data),
-        .media_write_enable(media_write_enable), .media_write_ready(1'b1), .unit0_state(unit0_state),
-        .unit0_size(), .media_write_unit(), .unit1_state(), .unit1_size(),
+        .media_write_enable(media_write_enable), .media_write_ready(!media_write_unit || tape_written), .unit0_state(unit0_state),
+        .unit0_size(), .media_write_unit(media_write_unit), .unit1_state(unit1_state), .unit1_size(unit1_size),
         .display_request(display_request), .display_opcode(display_opcode),
         .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_response_valid),
@@ -118,8 +137,13 @@ module top #(
         .clk_sys(clk_sys), .reset(exec_reset),
         .region(model[1:0]), .sid_8580(model[2]),
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
-        .media_write_addr(media_write_addr), .media_write_data(media_write_data),
-        .media_write_enable(media_write_enable),
+        .media_write_addr(media_write_addr[17:0]), .media_write_data(media_write_data),
+        .media_write_enable(media_write_unit ? 2'b00 : media_write_enable),
+        .snapshot_addr(snapshot_addr[17:0]), .snapshot_data(snapshot_data),
+        .media_frozen(media_frozen), .media_write_busy(disk_busy), .media_changed(media_changed),
+        .tape_ready(unit1_state == 2'(`FES_COMPUTER_MEDIA_STATE_READY)), .tape_size(unit1_size[24:0]),
+        .tape_fetch(tape_fetch), .tape_addr(tape_addr),
+        .tape_fetch_ready(tape_accepted), .tape_byte(tape_byte),
         .disk_ready(unit0_state == 2'(`FES_COMPUTER_MEDIA_STATE_READY)),
         .slot1_request(slot1_request), .slot2_request(slot2_request),
         .slot1_response(slot1_response), .slot2_response(slot2_response),
@@ -164,17 +188,36 @@ module top #(
         .ddr_waitrequest(ddr0_waitrequest), .ddr_readdata(ddr0_readdata),
         .ddr_readdatavalid(ddr0_readdatavalid)
     );
-    // The plane is the only DDR client: port 0 reads, ports 1 and 2 are off.
-    fes_hps_ddr #(.P0_WRITE_ENABLE(1'b0), .P1_ENABLE(1'b0), .P2_ENABLE(1'b0)) memory (
+    // Port 0 remains the session plane. Unit 1 occupies the next
+    // 16 MiB at $31000000 in the reserved HPS window, on port 1.
+    wire tape_reset, tape_drained, tape_read, tape_write, tape_wait, tape_rvalid;
+    wire [28:0] tape_address;
+    wire [7:0] tape_burst, tape_be;
+    wire [63:0] tape_wdata, tape_rdata;
+    assign media_write_busy = disk_busy || (exec_reset && !tape_drained);
+    fes_media_ddr #(.BASE(32'h31000000), .AW(24)) tape_store (
+        .clk(clk_sys), .reset(tape_reset),
+        .write_addr(media_write_addr), .write_data(media_write_data),
+        .write_enable(media_write_unit ? media_write_enable : 2'b00), .write_ready(tape_written),
+        .stream_enable(1'b0), .stream_bytes(25'd0),
+        .stream_valid(), .stream_data(), .stream_take(1'b0),
+        .fetch(tape_fetch && !exec_reset), .fetch_addr(tape_addr),
+        .fetch_ready(tape_accepted), .fetch_data(tape_byte),
+        .address(tape_address), .burstcount(tape_burst), .read(tape_read), .write(tape_write),
+        .writedata(tape_wdata), .byteenable(tape_be), .waitrequest(tape_wait),
+        .readdata(tape_rdata), .readdatavalid(tape_rvalid)
+    );
+    fes_hps_ddr #(.P0_WRITE_ENABLE(1'b0), .P1_ENABLE(1'b1), .P2_ENABLE(1'b0)) memory (
         .hold(ddr_hold),
         .p0_clk(pixel_clk), .p0_reset(ddr0_reset), .p0_drained(ddr0_drained),
         .p0_address(ddr0_address), .p0_burstcount(ddr0_burstcount),
         .p0_waitrequest(ddr0_waitrequest), .p0_readdata(ddr0_readdata),
         .p0_readdatavalid(ddr0_readdatavalid), .p0_read(ddr0_read),
         .p0_writedata(128'd0), .p0_byteenable(16'd0), .p0_write(1'b0),
-        .p1_clk(pixel_clk), .p1_reset(), .p1_drained(), .p1_address(29'd0), .p1_burstcount(8'd0),
-        .p1_waitrequest(), .p1_readdata(), .p1_readdatavalid(), .p1_read(1'b0),
-        .p1_writedata(64'd0), .p1_byteenable(8'd0), .p1_write(1'b0),
+        .p1_clk(clk_sys), .p1_reset(tape_reset), .p1_drained(tape_drained),
+        .p1_address(tape_address), .p1_burstcount(tape_burst),
+        .p1_waitrequest(tape_wait), .p1_readdata(tape_rdata), .p1_readdatavalid(tape_rvalid),
+        .p1_read(tape_read), .p1_writedata(tape_wdata), .p1_byteenable(tape_be), .p1_write(tape_write),
         .p2_clk(pixel_clk), .p2_reset(), .p2_drained(), .p2_address(29'd0), .p2_burstcount(8'd0),
         .p2_waitrequest(), .p2_readdata(), .p2_readdatavalid(), .p2_read(1'b0),
         .p2_writedata(64'd0), .p2_byteenable(8'd0), .p2_write(1'b0)

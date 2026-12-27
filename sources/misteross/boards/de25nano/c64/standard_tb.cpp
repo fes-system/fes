@@ -288,27 +288,27 @@ struct Board {
     }
 };
 
-void upload_disk(Board& board, const std::vector<uint8_t>& disk) {
+void upload(Board& board, unsigned unit, const std::vector<uint8_t>& disk) {
     const uint32_t disk_crc = crc32(disk);
-    board.ok(6, 0, kDiskBytes & 0xffff, "begin total");
-    board.ok(6, 1, kDiskBytes >> 16, "begin total high");
-    board.ok(6, 2, disk_crc & 0xffff, "crc lo");
-    board.ok(6, 3, disk_crc >> 16, "crc hi");
+    board.ok(6, 4 * unit + 0, disk.size() & 0xffff, "begin total");
+    board.ok(6, 4 * unit + 1, disk.size() >> 16, "begin total high");
+    board.ok(6, 4 * unit + 2, disk_crc & 0xffff, "crc lo");
+    board.ok(6, 4 * unit + 3, disk_crc >> 16, "crc hi");
     // A 7-byte first chunk leaves every later pair at an odd address, where
     // its low byte goes to the odd lane and its high byte to the even lane.
     for (size_t offset = 0, length = 7; offset < disk.size(); offset += length,
          length = std::min<size_t>(512, disk.size() - offset)) {
-        board.ok(7, 0, offset & 0xffff, "chunk offset");
-        board.ok(7, 1, offset >> 16, "chunk offset high");
-        board.ok(7, 2, length, "chunk length");
+        board.ok(7, 4 * unit + 0, offset & 0xffff, "chunk offset");
+        board.ok(7, 4 * unit + 1, offset >> 16, "chunk offset high");
+        board.ok(7, 4 * unit + 2, length, "chunk length");
         // An odd chunk's last word carries one byte and a zero high byte.
         for (size_t i = 0; i < length; i += 2) {
             const unsigned high = i + 1 < length ? disk[offset + i + 1] : 0;
             board.ok(8, i / 2, disk[offset + i] | (high << 8), "data");
         }
     }
-    board.ok(9, 0, 0, "commit");
-    require(board.ok(5, 5, 0, "ready") == 3, "disk did not become ready");
+    board.ok(9, unit, 0, "commit");
+    require(board.ok(5, 8 * unit + 5, 0, "ready") == 3, "media did not become ready");
 }
 
 }  // namespace
@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
     // the HPS DDR window (bit 12) and the session display (bit 13), then
     // persistence and the machine model (bits 17 and 26).
     require(board.ok(1, 7, 0, "capabilities") == 0x304f, "capability word");
-    require(board.ok(1, 16, 0, "high capabilities") == 0x0402, "high capability word");
+    require(board.ok(1, 16, 0, "high capabilities") == 0x1c02, "high capability word");
     board.refused(0x14, 1u, 3u, kErrorState, "menu control while quiesced");
     require(board.ok(1, 8, 0, "build") == 0x1100, "build identity");
 
@@ -390,7 +390,31 @@ int main(int argc, char** argv) {
     require(board.ok(5, 0, 0, "min lo") == (kDiskBytes & 0xffff), "disk minimum");
     require(board.ok(5, 1, 0, "min hi") == (kDiskBytes >> 16), "disk minimum high");
     require(board.ok(5, 5, 0, "state") == 1, "disk starts empty");
-    upload_disk(board, disk);
+    upload(board, 0, disk);
+    require(board.ok(5, 8, 0, "tape minimum") == 21, "TAP minimum");
+    require(board.ok(5, 11, 0, "tape maximum") == 256, "TAP maximum high");
+    const std::vector<uint8_t> tape = {'C','6','4','-','T','A','P','E','-','R','A','W',
+                                       1,0,0,0,7,0,0,0,45,65,86,0,0xee,0x33,0};
+    upload(board, 1, tape);
+    for (size_t i = 0; i < tape.size(); ++i)
+        require(board.sdram.byte(0x1000000 + i) == tape[i], "tape SDRAM mismatch");
+    require(board.ok(12, 1, 0, "disk layout") == 5, "D64 layout");
+    require(board.ok(12, 0, 0, "disk flags") == 1, "fresh D64");
+    board.ok(13, 0, 0, "freeze");
+    require(board.ok(12, 0, 0, "disk flags") == 5, "frozen D64");
+    board.ok(10, 1, 0, "tape eject");
+    require(board.ok(5, 13, 0, "tape empty") == 1, "tape stuck after eject");
+    for (size_t pos = 0; pos < disk.size(); pos += 512) {
+        const auto count = std::min<size_t>(disk.size() - pos, 512);
+        board.ok(14, 0, pos & 0xffff, "D64 snapshot low");
+        board.ok(14, 1, pos >> 16, "D64 snapshot high");
+        board.ok(14, 2, count, "D64 snapshot chunk");
+        for (size_t i = 0; i < count; i += 2)
+            require(board.ok(15, i / 2, 0, "D64 snapshot data") ==
+                        (disk[pos+i] | (disk[pos+i+1] << 8)), "D64 snapshot mismatch");
+    }
+    board.ok(13, 0, 2, "saved");
+    board.ok(13, 0, 1, "resume");
     for (size_t i = 0; i < disk.size(); ++i)
         require(board.sdram.byte(i) == disk[i], "disk SDRAM byte " + std::to_string(i) + " differs");
 

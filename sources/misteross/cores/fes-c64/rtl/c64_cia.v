@@ -22,6 +22,7 @@
 module c64_cia (
     input  wire       clk,
     input  wire       phi,
+    input  wire       flag_fall, // Negative edge on FLAG, synchronous to Phi.
     input  wire       tod_tick, // One power-supply pulse, synchronous to clk.
     input  wire       reset,
     input  wire       cs,
@@ -276,7 +277,7 @@ module c64_cia (
         pin_d = irq_pin;
         d7_d = icr_d7;
         bug_d = tb_read_bug;
-        new_flags = {2'b0, tod_alarm_event, 2'b0};
+        new_flags = {flag_fall, 1'b0, tod_alarm_event, 2'b0};
         flags_d = flags_d | new_flags;
         if (tod_alarm_event && icr_mask[2])
             delay_d = delay_d | RAISE1 | D7SET1;

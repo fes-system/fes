@@ -173,6 +173,11 @@ module hdmi_pr_realcore_slot_c64 (
         .sid_8580(1'b0),
         .keyboard_rows(keyboard_rows),
         .controller_buttons(controller_buttons),
+        // The PR persona has only an on-chip, protected D64 store.
+        .media_frozen(1'b1), .media_write_busy(), .media_changed(),
+        .guest_addr(), .guest_data(), .guest_write(), .guest_accepted(1'b0),
+        .tape_ready(1'b0), .tape_size(25'd0), .tape_fetch(), .tape_addr(),
+        .tape_fetch_ready(1'b0), .tape_byte(8'd0),
         .disk_addr(disk_addr),
         .disk_byte(disk_byte),
         .disk_fetch(disk_fetch),

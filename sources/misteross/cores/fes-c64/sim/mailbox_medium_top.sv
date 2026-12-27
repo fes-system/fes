@@ -2,6 +2,8 @@
 // Exercise the runtime mailbox and actual D64 store before the rotating medium.
 module mailbox_medium_top (
  input wire clk,reset,ref_ce,
+ input wire busy,changed,
+ output wire frozen,
  input wire [31:0] gpo,
  output wire [31:0] gpi,
  input wire [7:0] drive_pins,drive_ddr,
@@ -18,17 +20,23 @@ module mailbox_medium_top (
  wire [1:0] write_enable;
  wire [7:0] disk_data;
  wire disk_ready=unit0_state==2'd3;
- fes_computer_mailbox #(.ENABLE_C64_DISK(1),.MEDIA_AW(18),
+ wire [19:0] snapshot_addr;
+ wire [7:0] snapshot_data;
+ wire snapshot_req;
+ reg snapshot_valid;
+ initial snapshot_valid=0;
+ always @(posedge clk) snapshot_valid<=snapshot_req && !snapshot_valid;
+ fes_computer_mailbox #(.ENABLE_C64_DISK(1),.ENABLE_C64_DISK_WRITE(1),.MEDIA_AW(18),
   .UNIT0_MIN(174848),.UNIT0_MAX(174848)) io(
   .clk(clk),.gpo(gpo),.build_id(128'd0),.gpi(gpi),.exec_reset(exec_reset),
   .keyboard_rows(),.controller_buttons(),.mouse_valid(),.mouse_dx(),
   .mouse_dy(),.mouse_buttons(),.mouse_ready(1'b0),
   .media_write_addr(write_addr),.media_write_data(write_data),
   .media_write_enable(write_enable),.media_write_ready(1'b1),
-  .media_write_busy(1'b0),.media_changed(1'b0),.media_frozen(),
-  .media_read_req(),.media_read_addr(),.media_read_ready(1'b0),
-  .media_read_data(8'd0),.unit0_state(unit0_state),.unit0_size(unit0_size));
- c64_disk_store disk(.clk(clk),.write_addr(write_addr),.write_data(write_data),
+  .media_write_busy(busy),.media_changed(changed),.media_frozen(frozen),
+  .media_read_req(snapshot_req),.media_read_addr(snapshot_addr),.media_read_ready(snapshot_valid),
+  .media_read_data(snapshot_data),.unit0_state(unit0_state),.unit0_size(unit0_size));
+ c64_disk_store disk(.snapshot_addr(snapshot_addr[17:0]),.snapshot_data(snapshot_data),.clk(clk),.write_addr(write_addr),.write_data(write_data),
   .write_enable(write_enable),.read_addr(disk_addr),.read_data(disk_data));
- c64_d64_medium mechanism(.*);
+ c64_d64_medium mechanism(.write_block(),.track_zone(),.*);
 endmodule

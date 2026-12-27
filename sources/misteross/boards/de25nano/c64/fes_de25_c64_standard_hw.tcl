@@ -27,7 +27,7 @@ foreach file {fes_c64_core.v fes_machine_model.sv fes_firmware_upload.v fes_c64_
     c64_vic_fetch.sv c64_vic_sprite_fetch.sv c64_sid.v c64_sid_envelope.sv c64_sid_oscillator.sv
     c64_sid_wave_tables.sv c64_sid_svf.sv c64_sid_8580_audio.sv c64_sid_output_filter.sv
     c64_sid_8580_lookup_de25.sv
-    c64_cia.v c64_drive1541.sv c64_via.v c64_gcr_read.v
+    c64_cia.v c64_drive1541.sv c64_via.v c64_gcr_read.v c64_gcr_write.sv c64_tape.sv
     c64_d64_medium_de25.sv c64_keyboard.v cpu6502.v cpu6502_alu.v} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }

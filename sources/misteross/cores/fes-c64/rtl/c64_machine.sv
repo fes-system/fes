@@ -26,6 +26,16 @@ module c64_machine #(
     input  wire [17:0] media_write_addr,
     input  wire [15:0] media_write_data,
     input  wire [1:0]  media_write_enable,
+    input  wire [17:0] snapshot_addr,
+    output wire [7:0]  snapshot_data,
+    input  wire        media_frozen,
+    output wire        media_write_busy, media_changed,
+    input  wire        tape_ready,
+    input  wire [24:0] tape_size,
+    output wire        tape_fetch,
+    output wire [23:0] tape_addr,
+    input  wire        tape_fetch_ready,
+    input  wire [7:0]  tape_byte,
     input  wire        disk_ready,
     output wire [`C64_BUS_REQ-1:0] slot1_request,
     output wire [`C64_BUS_REQ-1:0] slot2_request,
@@ -164,9 +174,10 @@ module c64_machine #(
 
     reg [7:0] ddr = 8'h00;
     reg [7:0] pr = 8'h00;
+    wire tape_sense_n, tape_flag;
     wire [7:0] port_eff = {
         ddr[7] ? pr[7] : 1'b1, ddr[6] ? pr[6] : 1'b1,
-        ddr[5] ? pr[5] : 1'b1, ddr[4] ? pr[4] : 1'b1,
+        ddr[5] ? pr[5] : 1'b1, ddr[4] ? pr[4] : tape_sense_n,
         ddr[3] ? pr[3] : 1'b1, ddr[2] ? pr[2] : 1'b1,
         ddr[1] ? pr[1] : 1'b1, ddr[0] ? pr[0] : 1'b1
     };
@@ -355,7 +366,13 @@ module c64_machine #(
                                  : TOD_PHASE_BITS'(tod_phase + tod_step);
     end
 
+    c64_tape tape (
+        .clk(clk_sys), .reset(system_reset), .phi(cpu_ce), .motor(!port_eff[5]),
+        .mounted(tape_ready), .size(tape_size), .sense_n(tape_sense_n), .flag(tape_flag),
+        .fetch(tape_fetch), .address(tape_addr), .accepted(tape_fetch_ready), .data(tape_byte)
+    );
     c64_cia cia1 (
+        .flag_fall(tape_flag),
         .clk(clk_sys), .phi(cpu_ce), .tod_tick(tod_tick), .reset(system_reset), .cs(sel_cia1),
         .we(cia1_we), .reading(!bus_we), .read_sample(bus_sample),
         .rs(cia1_rs), .din(cia1_din),
@@ -370,15 +387,16 @@ module c64_machine #(
     wire drive_ref_ce;
     wire [7:0] drive_pins, drive_ddr;
     wire [15:0] drive_pc;
-    wire [7:0] drive_data;
+    wire [7:0] drive_data, drive_pa, drive_pa_ddr;
+    wire read_ready_n, writable;
     wire drive_sync, drive_ready_n, drive_reading, drive_enabled;
     c64_drive1541 drive (
         .clk(clk_sys), .reset(system_reset),
         .atn_low(cia2_ddra[3] & cia2_pa[3]),
         .host_clock_low(cpu_clk_low), .host_data_low(cpu_data_low),
         .drive_clock_low(dev_clk_low), .drive_data_low(dev_data_low),
-        .disk_data(drive_data), .disk_pb({!drive_sync,3'b110,4'b1111}),
-        .byte_ready_n(drive_ready_n), .disk_pa_out(), .disk_pa_ddr(),
+        .disk_data(drive_data), .disk_pb({!drive_sync,2'b11,writable,4'b1111}),
+        .byte_ready_n(drive_ready_n), .disk_pa_out(drive_pa), .disk_pa_ddr(drive_pa_ddr),
         .disk_pb_out(drive_pins), .disk_pb_ddr(drive_ddr),
         .byte_ready_enable(drive_enabled), .read_mode(drive_reading),
         .debug_pc(drive_pc), .phi(), .ref_ce(drive_ref_ce),
@@ -388,7 +406,7 @@ module c64_machine #(
         .clk(clk_sys), .reset(system_reset), .ref_ce(drive_ref_ce), .flux(drive_flux),
         .motor(drive_pins[2]), .reading(drive_reading), .ready_enable(drive_enabled),
         .density(drive_pins[6:5]), .data(drive_data), .sync_found(drive_sync),
-        .byte_ready_n(drive_ready_n), .bit_sample()
+        .byte_ready_n(read_ready_n), .bit_sample()
     );
     assign debug_iec = {drive_sync, drive_ready_n, 4'b0, dev_clk_low, dev_data_low};
 `ifndef FES_C64_EXTERNAL_MEDIUM_SIM
@@ -400,21 +418,49 @@ module c64_machine #(
     wire [21:0] medium_rotation;
     wire [12:0] medium_byte_addr;
     wire [7:0] medium_byte;
+    wire [17:0] guest_addr;
+    wire [7:0] guest_data;
+    wire guest_write;
+    wire guest_accepted = 1'b1;
     c64_disk_store disk (
-        .clk(clk_sys), .write_addr(media_write_addr), .write_data(media_write_data),
-        .write_enable(media_write_enable), .read_addr(disk_addr), .read_data(disk_byte)
+        .clk(clk_sys), .write_addr(guest_write ? guest_addr : media_write_addr),
+        .write_data(guest_write ? {8'd0,guest_data} : media_write_data),
+        .write_enable(guest_write ? 2'b01 : media_write_enable),
+        .snapshot_addr(snapshot_addr), .snapshot_data(snapshot_data),
+        .read_addr(disk_addr), .read_data(disk_byte)
     );
+    wire [9:0] write_block;
+    wire [1:0] track_zone;
+    wire flushing, write_ready_n;
+    c64_gcr_write writer (
+        .clk(clk_sys), .reset(system_reset), .ref_ce(drive_ref_ce),
+        .motor(drive_pins[2]), .reading(drive_reading), .ready_enable(drive_enabled),
+        .density(drive_pins[6:5]), .pa(drive_pa), .pa_ddr(drive_pa_ddr),
+        .ready_n(write_ready_n), .mounted(disk_ready), .frozen(media_frozen),
+        .cache_ready(medium_cache_ready), .write_block(write_block), .track_zone(track_zone),
+        .writable(writable), .busy(media_write_busy), .flushing(flushing), .changed(media_changed),
+        .address(guest_addr), .data(guest_data), .request(guest_write), .accepted(guest_accepted)
+    );
+    assign drive_ready_n = drive_reading ? read_ready_n : write_ready_n;
     c64_d64_medium disk_medium (
-        .clk(clk_sys), .reset(reset), .ref_ce(drive_ref_ce), .disk_ready(disk_ready),
+        .clk(clk_sys), .reset(reset), .ref_ce(drive_ref_ce), .disk_ready(disk_ready && !flushing),
         .drive_pins(drive_pins), .drive_ddr(drive_ddr),
         .disk_addr(disk_addr), .disk_data(disk_byte), .flux(drive_flux),
         .cache_ready(medium_cache_ready), .halftrack(medium_halftrack),
-        .rotation(medium_rotation), .debug_byte_addr(medium_byte_addr), .debug_byte(medium_byte)
+        .rotation(medium_rotation), .debug_byte_addr(medium_byte_addr), .debug_byte(medium_byte),
+        .write_block(write_block), .track_zone(track_zone)
     );
+`else
+    assign writable = 0;
+    assign drive_ready_n = read_ready_n;
+    assign media_changed = 0;
+    assign media_write_busy = 0;
+    assign snapshot_data = 0;
 `endif
     wire [7:0] pa2_pin = {~(cpu_data_low | dev_data_low), ~(cpu_clk_low | dev_clk_low),
                           (cia2_ddra[5:0] & cia2_pa[5:0]) | (~cia2_ddra[5:0] & 6'h3F)};
     c64_cia cia2 (
+        .flag_fall(1'b0),
         .clk(clk_sys), .phi(cpu_ce), .tod_tick(tod_tick), .reset(system_reset), .cs(sel_cia2),
         .we(cia2_we), .reading(!bus_we), .read_sample(bus_sample),
         .rs(cia2_rs), .din(cia2_din),

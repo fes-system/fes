@@ -1,8 +1,8 @@
 # FES Commodore 64
 
-`fes.c64` 1.0.0 is a package-only Commodore 64 on `fes.computer`
-1.1. It follows the Apple II pattern: late-bound firmware, a live removable
-disk, linkable expansion cards, and an in-session display plane. It is not in
+`fes.c64` 1.2.0 is a package-only Commodore 64 on `fes.computer`
+1.1. Its source supports late-bound firmware, writable D64 images, TAP
+playback, linkable expansion cards and an in-session display plane. It is not in
 the factory image. No Commodore ROM is in this tree. The records below are for
 the one-model packages it replaces and do not qualify it. Session display and live
 D64 insert/eject passed the [Kit A diagnostic](../../../../docs/validation/2026-10-23-c64-session-display/README.md)
@@ -157,7 +157,7 @@ and [VIC-II cycle tables](https://github.com/VICE-Team/svn-mirror/blob/08b38de80
   and CRB-selected alarm writes with ICR bit 2. Serial shift, FLAG input and
   PB6/PB7 timer outputs remain unimplemented. Port 2 (CIA1 port A) is controller port 0.
 - In-session menus use the shared `fes.video.session-display` plane over
-  the finished machine video word, backed by read-only `fes.memory.hps-ddr`.
+  the finished machine video word. It reads `fes.memory.hps-ddr` on port 0.
   The plane reports the centred 960×720 machine rectangle and blends launcher
   frames without resetting the CPU or changing media. Closing or faulting the
   plane returns the running machine picture. The package requires the display,
@@ -199,7 +199,7 @@ scanning or electrical ghosting between pressed keys.
 floppy uses; a core declares one of them). The image is an exact 174,848-byte
 35-track D64. The native 1541 executes the selected drive firmware on a
 1 MHz 6502 with 2 KiB mirrored RAM, two VIAs, IEC inverter/ATN logic and a
-16 MHz digital GCR read channel. Its CPU handles DOS and uploaded fastloaders.
+16 MHz digital GCR channel. Its CPU handles DOS and uploaded fastloaders.
 CIA2 CLK/DATA inputs read high when the open-collector wires are released.
 
 The drive's 16 MHz reference enable is predicted one system edge ahead into a
@@ -210,9 +210,35 @@ physical track's density zone. D64 contains no half-track flux, so the medium
 reports none between tracks while the spindle continues to rotate. Rebuilding a track takes at most 29,705 system
 clocks (0.569 ms); flux is unavailable during that interval. Media loading
 and ejection hide the disk without resetting either CPU, the head position or
-spindle angle. Disk writes, raw/protected tracks and analogue drive effects
-remain unsupported. The write-protect input is fixed; general DOS disk-change
-sensing is not yet modelled.
+spindle angle. Raw tracks, analogue drive effects and general DOS
+disk-change sensing remain unsupported.
+
+`fes.media.c64-disk-write` enables the 1541 write gate. The rotating
+medium identifies a sector by the data splice position on a full track.
+The writer clocks the VIA at the selected density and buffers 256 bytes.
+Only a complete data field with sync, legal symbols, marker 7, matching
+XOR and both padding bytes can commit when the gate closes. The commit
+invalidates cached flux and marks the image dirty when its last byte
+lands. Freeze bars new writes, waits for an accepted transfer and leaves
+the disk readable. The host can then snapshot the D64 in 512-byte chunks.
+The stored copy belongs to the game and original disk. A sector commit
+does not make a multi-sector DOS operation atomic.
+
+## Cassette
+
+`fes.media.c64-tape` mounts a complete 21-byte to 16 MiB C64 TAP v0/v1
+on unit 1. The DE10 shell stores it from 0x31000000 on DDR port 1,
+outside the session display slots. Insert presses PLAY. Bit 4 of the
+processor port senses PLAY, bit 5 controls the motor and CIA1 FLAG sees
+each falling edge. The tape keeps its place while the motor is off.
+Insert again to rewind. With a tape in place, enter `LOAD` and then
+`RUN`. This interface is for playback. It cannot record a tape.
+
+## Media tests
+
+`make sim-fes-c64-write` exercises the VIA strobes at all four densities,
+malformed fields, stalls and reset. `make sim-fes-c64-tape` checks both
+formats, motor pause and end of tape.
 
 `make sim-fes-c64-medium` compares complete revolutions on all 35 tracks with
 an independent flux model. `make sim-fes-c64-medium-mailbox` exercises the
@@ -423,11 +449,6 @@ temporary adaptor. `make sim-fes-c64-readback` checks all 256 write values at
 61 VIC addresses, including read-only light-pen result registers and unused
 bits. Light-pen capture itself is not implemented.
 
-C64's D64/IEC path remains read-only. Atari ST's initial-disk-before-release
-and writable-disk save/restore path is a useful ordering reference, but its
-sector commit and game/base-media persistence contract is not implemented by
-C64 and is not implied by a successful C64 LOAD.
-
 | Stage | Check |
 | --- | --- |
 | 1 | RAM |
@@ -561,9 +582,10 @@ investigation and supplies no evidence of live native graphics fidelity.
 
 Firmware and disk memories accept Verilator-only `+C64_FIRMWARE_HEX=...` and
 `+C64_DISK_HEX=...` overrides; the ordinary open diagnostic retains its defaults.
-Version 0.4.0 links a 36 KiB firmware image and requires a fresh seal and
-hardware acceptance. The D64 media interface
-remains read-only media unit 0.
+For a cold boot on the RTL medium with one disk, `--writable-disk` enables
+the drive write gate and creates `snapshot.d64` in a fresh output directory.
+Use `--tap FILE` for a standard TAP. Neither option allows a checkpoint,
+program injection or a disk swap during that run.
 
 `c64_vic_graphics_pixels` preserves graphics shift-register carry across byte
 boundaries and latches matrix/color metadata at the selected scroll slot.

@@ -113,6 +113,7 @@ RTL_SOURCES = (
     "cores/fes-menu/rtl/fes_menu_control.v",
     "cores/fes-menu/rtl/fes_menu_video.v",
     "cores/fes-menu/rtl/fes_menu_reader.v",
+    "cores/fes-common/rtl/fes_media_ddr.v",
     "cores/fes-common/rtl/fes_hps_ddr.v",
     "cores/fes-common/rtl/fes_hps_ddr_guard.v",
     "cores/fes-c64/rtl/c64_sid_filter_rom.sv",
@@ -152,6 +153,8 @@ RTL_SOURCES = (
     "cores/fes-c64/rtl/c64_drive1541.sv",
     "cores/fes-c64/rtl/c64_via.v",
     "cores/fes-c64/rtl/c64_gcr_read.v",
+    "cores/fes-c64/rtl/c64_gcr_write.sv",
+    "cores/fes-c64/rtl/c64_tape.sv",
     "cores/fes-c64/rtl/c64_d64_medium.sv",
     "cores/fes-c64/rtl/c64_disk_store.v",
     "cores/fes-c64/rtl/c64_keyboard.v",
@@ -534,15 +537,15 @@ def validate_frame_store(cells: dict) -> None:
 
 
 def _session_display_evidence(design: dict, label: str, source_root: Path) -> dict:
-    """The plane reads launcher frames through one read-only fpga2sdram port."""
+    """Port 0 reads only the display. Port 1 carries tape reads and writes."""
     normalized = fes_de10nano_evidence.layout_graph_with_constants(design)
     evidence = fes_de10nano_evidence.hps_ddr_layout_evidence(normalized, label, source_root, idle=False)
     cells = normalized["modules"][TOP].get("cells", {})
     memory = next(cell for cell in cells.values()
                   if cell.get("type") == "cyclonev_hps_interface_fpga2sdram")
     ports = memory.get("connections", {})
-    unused = tuple(f"cmd_valid_{port}" for port in range(1, 6)) + tuple(
-        f"wr_valid_{port}" for port in range(4))
+    unused = tuple(f"cmd_valid_{port}" for port in range(2, 6)) + tuple(
+        f"wr_valid_{port}" for port in (0, 1, 3))
     grounds = [["0"]] + [cell.get("connections", {}).get("Q") for cell in cells.values()
         if cell.get("type") == "MISTRAL_CONST"
         and set(str(cell.get("parameters", {}).get("LUT", ""))) == {"0"}
@@ -550,11 +553,22 @@ def _session_display_evidence(design: dict, label: str, source_root: Path) -> di
         and len(cell["connections"]["Q"]) == 1]
     if any(ports.get(port) not in grounds for port in unused) or ports.get("cmd_data_0", [])[1:2] not in grounds:
         raise BuildError("session display DDR writes and unused ports must be tied low")
+    # Tape is the only allowed writer. Command bit 1 and data valid must
+    # be the same live net. Neither a tied-off writer nor a spare master
+    # may pass just because the plane has its original read-only layout.
+    command = ports.get("cmd_data_1", [])
+    writes = ports.get("wr_valid_2", [])
+    live = (ports.get("cmd_valid_1", []), command[:1], writes)
+    constants = [cell.get("connections", {}).get("Q") for cell in cells.values()
+                 if cell.get("type") == "MISTRAL_CONST"]
+    if (len(command) != 60 or command[1:2] != writes or
+            any(len(pin) != 1 or type(pin[0]) is not int or pin in constants for pin in live)):
+        raise BuildError("cassette DDR port 1 requires live read, command and matched write strobes")
     for name, cell in cells.items():
         if (name.startswith("display.scanout.reader.") and cell.get("type") == "MISTRAL_M10K"
                 and int(str(cell.get("parameters", {}).get("CFG_ASYNC_READ", "0")), 2)):
             raise BuildError("session display FIFO requires synchronous M10K reads")
-    return {**evidence, "read_only": True, "unused_ports_disabled": True}
+    return {**evidence, "read_only": True, "tape_port": 1, "unused_ports_disabled": True}
 
 
 def _plane_dsp_evidence(design: dict) -> None:
@@ -666,6 +680,7 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str,
     required = [
         "fes.video.fixed-720p60", "fes.keyboard.hid", "fes.gamepad.ports",
         "fes.audio.pcm-s16-stereo-48k", "fes.media.c64-disk",
+        "fes.media.c64-disk-write", "fes.media.c64-tape",
         "fes.memory.hps-ddr", "fes.video.session-display", "fes.fabric.video.display-plane",
         "fes.persistence.words", "fes.machine.model",
     ]
@@ -675,9 +690,9 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str,
             "id": CORE_ID,
             "name": NAME,
             "description": "Commodore 64 or 64C for PAL, NTSC, early NTSC or PAL-N by setting: MOS6581 or "
-                           "MOS8580 sound, linked 36 KiB C64/1541 firmware, a read-only 1541 and two "
+                           "MOS8580 sound, linked 36 KiB C64/1541 firmware, writable D64, TAP playback and two "
                            "cartridge sockets",
-            "version": "1.0.0",
+            "version": "1.2.0",
         },
         "target": {"platform": "de10_nano", "device": TARGET, "programming_profile": "fes-gp-v1"},
         "payload": {"file": "core.rbf", "size": rbf["size"], "sha256": rbf["sha256"]},
