@@ -300,6 +300,19 @@ func UIText(text string, sizePx int, w Weight, maxWidth int) (m *Mask, src image
 	return line.Mask, src, width
 }
 
+// UITextTop is where text's ink starts in the UI face of weight w at sizePx,
+// measured down from the baseline, so negative for most text. A caller that
+// draws UIText masks side by side needs it to put them on one baseline.
+func UITextTop(text string, sizePx int, w Weight) int {
+	uiMu.Lock()
+	defer uiMu.Unlock()
+	face := uiFaceLocked(sizePx, w)
+	if face == nil {
+		return 0
+	}
+	return LayoutText(face, text).Origin.Y
+}
+
 // TextLine is text laid out along a baseline in one face.
 type TextLine struct {
 	// Mask is the ink, nil when the text has none.
