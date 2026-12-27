@@ -228,7 +228,7 @@ python3 scripts/cores.py pin --repo https://github.com/fes-system/NES_MiSTer \
   --commit <commit on the fork's fes branch>
 ```
 
-`cores.py pin` rewrites one row's `commit`. The producer refuses a pin
+`cores.py pin` rewrites every row for that repository in one change. The producer refuses a pin
 that is not on the fork's `fes` branch. Main CI fetches every pin when
 `config/cores.toml` changes.
 
@@ -251,6 +251,26 @@ PORT_UPSTREAM=...` after Deano's word.
 The nightly treats a port as a DE25 cell whose recipe comes from its
 pin. The port compiles none of the native CI simulation families; its
 kit gate qualifies it.
+
+### Several arcade projects in one fork
+
+JTFRAME generates multiple MiSTer projects from one source tree. In a shared
+fork, put each complete build tree under `fes/ports/<core_id>/`. For example,
+`fes/ports/mister.jtcps1/` contains `jtframe_emu.sv`, `files.qip`, `rtl/pll.v`
+and its own `fes/port.toml`, `fes/licenses.json`, SDRAM and signoff tables.
+Keep the fork's workflow callers and agent instructions at the repository root.
+Use either this layout or a root `fes/port.toml`. A fork with both is refused.
+
+The porter generates the projects in the fork and commits their regular files,
+including the headers, initialisation data and submodule inputs they compile.
+Upstream merges must refresh them. The farm exports only the selected Git tree
+and never runs generators from a fork. Each project passes its own licence and
+shell checks and keeps its own core id, release scope, build and kit results.
+All rows for the fork must name the same commit on `fes`. A pin update therefore
+rebuilds every registered sibling. To list and validate the projects locally,
+run `python3 sources/misteross/scripts/mister_port.py validate-shared --tree <fork>`.
+Use a revision of the reusable workflow with shared-project support for both
+the caller's `uses` and `fes_ref`.
 
 ### Launch
 
