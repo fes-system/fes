@@ -389,7 +389,9 @@ async function findServers() {
       button.type = "button";
       button.textContent = server.name || server.address;
       button.title = server.address;
-      button.onclick = () => { $("share-address").value = "\\\\" + (server.name || server.address); $("share-names-box").classList.add("hidden"); $("share-user").focus(); };
+      // The name is what the server calls itself (an mDNS name can hold
+      // spaces and needn't resolve); the address is what FES connects to.
+      button.onclick = () => { $("share-address").value = "\\\\" + server.address; $("share-names-box").classList.add("hidden"); $("share-user").focus(); };
       box.append(button);
     }
     $("share-servers-box").classList.toggle("hidden", !result.servers.length);
