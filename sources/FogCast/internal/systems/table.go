@@ -103,7 +103,7 @@ var table = []Row{
 	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Sega CD", PlatformID: protocol.MegaCDPlatform, Label: "Sega CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
 	{FolderAlias: "NeoGeo", PlatformID: protocol.NeoGeoPlatform, Label: "Neo Geo", Extensions: []string{".neo"}, Capability: CapabilityCatalog},
-	{PlatformID: "32x", Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
+	{PlatformID: protocol.Sega32XPlatform, Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
 	{PlatformID: "saturn", Label: "Saturn", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Dreamcast", PlatformID: protocol.DreamcastPlatform, Label: "Dreamcast", Extensions: []string{".gdi", ".cdi", ".chd"}, Capability: CapabilityCatalog},
 	{PlatformID: "psp", Label: "PSP", Extensions: []string{".iso", ".cso", ".pbp"}, Capability: CapabilityCatalog},

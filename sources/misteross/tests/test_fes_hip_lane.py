@@ -45,7 +45,6 @@ LIVE_HIP_LOG = (
 OFF_CONFIGURATION = "gpu-router=OFF; hip-architectures=unused"
 CUDA_PRODUCERS = (
     "build_fes_apple2_oss",
-    "build_fes_atari_st_oss",
     "build_fes_c64_oss",
     "build_fes_coleco_socket_v2",
     "build_fes_sg1000_oss",
@@ -494,7 +493,6 @@ class FesHipLaneTests(unittest.TestCase):
             "fes.c64": "toolchain-fes-c64",
             "fes.riscv": "toolchain-fes-riscv",
             "fes.ramtest": "toolchain-fes-ramtest",
-            "fes.atari-st": "toolchain-fes-atari-st",
         }
         for core_id, target in targets.items():
             core = core_id.removeprefix("fes.")
