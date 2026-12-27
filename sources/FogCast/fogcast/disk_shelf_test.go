@@ -929,6 +929,24 @@ func (c *shelfImportCounter) ImportCoreMediaStream(ctx context.Context, size int
 	return c.Store.ImportCoreMediaStream(ctx, size, body)
 }
 
+func TestFieldNotesDefaultTitleGetsANewDiskID(t *testing.T) {
+	// The catalog disk and the suggested notebook name share a label.
+	// Drawing its ID as well would reproduce the immutable template.
+	image := blankC64Disk()
+	bam := image[c64BAM:]
+	copy(bam[144:160], "FIELD NOTES 64\xa0\xa0")
+	copy(bam[162:164], "64")
+	original := bytes.Clone(image)
+	labelC64Disk(image, "Field Notes 64", [2]byte{6, 4})
+	if string(bam[162:164]) == "64" {
+		t.Fatal("the new notebook reused the catalog disk ID")
+	}
+	copy(bam[162:164], "64")
+	if !bytes.Equal(image, original) {
+		t.Fatal("the new disk ID changed other bytes")
+	}
+}
+
 func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
 	ctx := context.Background()
 	f := newShelf(t)

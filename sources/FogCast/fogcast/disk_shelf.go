@@ -539,14 +539,23 @@ func newC64ShelfImage(s *Service, ctx context.Context, d corepackage.Descriptor,
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, canonicalError(protocol.CodeInternal, err)
 	}
+	labelC64Disk(image, req.Title, id)
+	return image, nil
+}
+
+func labelC64Disk(image []byte, title string, id [2]byte) {
 	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	bam := image[c64BAM:]
 	for i := 144; i < 160; i++ {
 		bam[i] = 0xa0
 	}
-	copy(bam[144:160], shelfVolumeLabel(req.Title, 16))
-	bam[162], bam[163] = digits[int(id[0])%len(digits)], digits[int(id[1])%len(digits)]
-	return image, nil
+	copy(bam[144:160], shelfVolumeLabel(title, 16))
+	first, last := digits[int(id[0])%len(digits)], int(id[1])%len(digits)
+	// A notebook can keep its template's label, but needs a distinct disk ID.
+	if first == bam[162] && digits[last] == bam[163] {
+		last = (last + 1) % len(digits)
+	}
+	bam[162], bam[163] = first, digits[last]
 }
 
 const c64BAM = 17 * 21 * 256 // track 18 sector 0
