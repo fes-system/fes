@@ -349,7 +349,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil && machine.Disk != nil && !protocol.DeclaresAtaDisk(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no hard disk", Phase: "admission"}
 	}
-	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || staged.InitialMedia.GameID != machine.GameID) {
+	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || machine.Serial != nil || staged.InitialMedia.GameID != machine.GameID) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "initial media does not match the library game binding", Phase: "admission"}
 	}
 	if machine != nil && len(machine.Floppies) != 0 && !protocol.DeclaresPcFloppy(staged.Descriptor) {
@@ -357,6 +357,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	}
 	if machine != nil && machine.CD != nil && !protocol.DeclaresAtapiCd(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no ATAPI CD-ROM drive", Phase: "admission"}
+	}
+	if machine != nil && machine.Serial != nil && machine.Serial.Mode != "off" && !protocol.DeclaresPc386Serial(staged.Descriptor) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no pc386 serial bridge", Phase: "admission"}
 	}
 	disk, diskErr := r.resolveStagedDisk(machine, protocol.AtaDiskMaxBytesFor(staged.Descriptor))
 	if diskErr != nil {
@@ -373,6 +376,20 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	midi, midiErr := r.resolveStagedSoundFont(machine)
 	if midiErr != nil {
 		return CoreActivation{}, false, midiErr
+	}
+	var serial *serialRequest
+	if machine != nil && machine.Serial != nil {
+		if !machine.Serial.Valid() {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "serial binding is invalid", Phase: "admission"}
+		}
+		if machine.Serial.Mode != "off" {
+			serial = &serialRequest{
+				Mode:       machine.Serial.Mode,
+				Remote:     machine.Serial.Remote,
+				ListenPort: machine.Serial.ListenPort,
+				TurboBaud:  machine.Serial.TurboBaud,
+			}
+		}
 	}
 	if machine != nil && !gd && !m3 {
 		_, loads := r.control.(protocol2MachineLibraryControl)
@@ -489,7 +506,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if pcxtInitial && machine != nil {
 			m := staged.InitialMedia
 			initial := &InitialMediaRequest{Path: m.Path, Size: uint32(m.Size), Unit: m.Unit, DataRoot: MediaDataRoot, GameID: m.GameID, BaseMediaID: m.BaseMediaID}
-			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil)
+			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil, nil)
 			r.noteDispatch("load_library_core", callErr == nil)
 		} else if pcxtInitial {
 			response, callErr = r.loadInitialCore(operationOwner, staged)
@@ -578,7 +595,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		response, callErr = r.control.(model3Control).LoadModel3Core(operationOwner, staged.Directory, staged.PackageID, m3Path, CoreDataRoot, machine.GameID)
 		r.noteDispatch("load_model3_core", callErr == nil)
 	} else if machine != nil {
-		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi)
+		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi, serial)
 		r.noteDispatch("load_library_core", callErr == nil)
 	} else if libraryID != "" {
 		response, callErr = r.control.(protocol2LibraryControl).LoadLibraryCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot)

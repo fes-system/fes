@@ -39,6 +39,7 @@ class De25Model3Loader;
 struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
+class Pc386SerialService;
 
 class Clock {
 public:
@@ -191,6 +192,7 @@ public:
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
 	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
+	Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -433,6 +435,11 @@ private:
 	std::unique_ptr<Mpu401Service> mpu401_service_;
 	Error StartPc386Mpu401(const Pc386MidiConfig& midi);
 	void StopMpu401Service();
+	// Optional DE25 pc386 COM1 serial bridge (fes.fabric.pc386-serial,
+	// [0x02580000, 0x02590000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386SerialService> serial_service_;
+	void StopSerialService();
 };
 
 } // namespace native

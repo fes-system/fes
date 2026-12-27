@@ -582,6 +582,34 @@ void TestPc386CoreDataProtocol()
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
 		",\"midi\":{\"enabled\":false}}", &request).ok());
 
+	// load_library_core optional serial bridge configuration.
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"modem\",\"listen_port\":2323,\"turbo_baud\":true}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "modem" &&
+		request.serial.listen_port == 2323 && request.serial.turbo_baud);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1:2323\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "tcp_client" &&
+		request.serial.remote == "127.0.0.1:2323" && request.serial.listen_port == 0);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"off\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "off");
+	for (const std::string& bad : {
+		std::string("\"serial\":true"),
+		std::string("\"serial\":{}"),
+		std::string("\"serial\":{\"mode\":\"bogus\"}"),
+		std::string("\"serial\":{\"mode\":\"off\",\"turbo_baud\":true}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_listen\",\"listen_port\":0}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"listen_port\":70000}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"extra\":1}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
 	assert(Parse(pcxt_update + "{\"video_card\":2,\"mono_tint\":2}}", &request).ok());

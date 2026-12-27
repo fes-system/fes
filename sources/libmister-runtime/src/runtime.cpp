@@ -843,7 +843,8 @@ public:
 		const DreamcastLaunchFiles* dreamcast = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
 		const Pc386MidiConfig* midi = nullptr,
-		const Model3LaunchFiles* model3 = nullptr)
+		const Model3LaunchFiles* model3 = nullptr,
+		const Pc386SerialConfig* serial = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -965,6 +966,8 @@ public:
 				prepared = hardware_.PreparePc386Cd(package.get(), game_id, *cd_image);
 			if (prepared.ok() && midi != nullptr)
 				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
+			if (prepared.ok() && serial != nullptr)
+				prepared = hardware_.PreparePc386Serial(package.get(), *serial);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3402,16 +3405,31 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const InitialComputerMedia* initial_media,
 	const std::vector<InitialComputerMedia>* floppies,
 	const Pc386CdImage* cd_image,
-	const Pc386MidiConfig* midi)
+	const Pc386MidiConfig* midi,
+	const Pc386SerialConfig* serial)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || serial || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
 	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))
 		return Invalid("invalid SoundFont path");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi);
+	if (serial) {
+		std::string serial_error;
+		if (serial->mode != "off" && serial->mode != "modem" &&
+			serial->mode != "tcp_client" && serial->mode != "tcp_listen")
+			return Invalid("serial mode must be one of: off, modem, tcp_client, tcp_listen");
+		if (serial->mode == "off" && (!serial->remote.empty() || serial->listen_port != 0 || serial->turbo_baud))
+			return Invalid("serial mode 'off' cannot set remote, listen_port, or turbo_baud");
+		if (serial->mode == "modem" && !serial->remote.empty())
+			return Invalid("serial mode 'modem' cannot set remote");
+		if (serial->mode == "tcp_client" && (serial->remote.empty() || serial->listen_port != 0))
+			return Invalid("serial mode 'tcp_client' requires remote and forbids listen_port");
+		if (serial->mode == "tcp_listen" && (!serial->remote.empty() || serial->listen_port == 0))
+			return Invalid("serial mode 'tcp_listen' requires listen_port and forbids remote");
+	}
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, serial);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)

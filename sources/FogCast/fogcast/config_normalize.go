@@ -354,6 +354,18 @@ func normalizeMidi(raw *fileMidi) (MidiConfig, error) {
 	return MidiConfig{SoundFont: path, Enabled: enabled}, nil
 }
 
+func normalizeSerial(raw *fileSerial) (protocol.SerialSettings, error) {
+	if raw == nil {
+		return protocol.SerialSettings{Mode: "off"}, nil
+	}
+	return (protocol.SerialSettings{
+		Mode:       raw.Mode,
+		Remote:     raw.Remote,
+		ListenPort: raw.ListenPort,
+		TurboBaud:  raw.TurboBaud,
+	}).Normalized()
+}
+
 func normalizeLibraryMedia(raw []fileLibraryMedia) ([]librarymedia.Root, error) {
 	roots := make([]librarymedia.Root, 0, len(raw))
 	ids := make(map[string]struct{}, len(raw))
