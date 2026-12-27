@@ -707,9 +707,6 @@ def fpga_cores(path):
             owner = DE25_BOARD_OWNERS.get(parts[2])
             return ((owner,) if owner else ()) + ('zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'atari-st':
-            # The PC/XT takes the ST's SDRAM clock derivation.
-            if parts[3:] == ('derive.py',):
-                return ('atari-st', 'pcxt'), 'DE25 Atari ST derivations, shared with the PC/XT'
             return ('atari-st',), 'DE25 Atari ST integration and its derivations'
         if parts[2] == 'c64':
             return ('c64',), 'DE25 C64 integration and its derivations'
@@ -726,6 +723,8 @@ def fpga_cores(path):
                     or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
+        if parts[2:] == ('machine', 'sdram.py'):
+            return ('pcxt',), 'DE25 board SDRAM controller derivation'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):

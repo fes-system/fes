@@ -327,11 +327,15 @@ kept too.
 Firmware comes only from explicit `[[firmware]]` entries in the official
 distribution spec. Before staging, follow [ADR 0014](adr/0014-firmware-from-the-catalog.md).
 The first entries need Deano's approval and a compatible reader on every
-kit following the channel. To prepare the [catalog objects](bundled-firmware.md#catalog-only-objects),
-check out the pinned, pushed FES commit and run
-`python3 scripts/bundled_firmware.py --catalog --output <empty-directory>`.
-The publisher resolves each relative `dir` from the directory containing
-`official.toml`, even when `stage` writes its temporary spec elsewhere.
+kit following the channel. Run from a clean checkout of the pushed FES pin
+with `FES_DISTRIBUTION` pointing to the distribution checkout.
+For each `dir = "generated-firmware/<id>"`, `stage` builds exactly the selected
+[catalog objects](bundled-firmware.md#catalog-only-objects) in its temporary
+directory using the recipes in `scripts/bundled_firmware.py`. A mismatched
+`config/fes.toml` pin, unknown ID, duplicate ID or changed source stops the
+build before signing. Run `python3 scripts/nightly_catalog.py check-firmware`
+to check that build without contacting the live channel or using signing keys.
+Other relative directories still name prepared inputs beside `official.toml`.
 One declaration serves both board variants. The staging report lists the
 verified archive digest for each published object. A spec without firmware
 continues to omit the field.

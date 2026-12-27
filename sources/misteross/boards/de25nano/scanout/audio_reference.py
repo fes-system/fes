@@ -1,7 +1,6 @@
-"""The two audio-clock exceptions approved on 2026-11-04.
+"""Per-fit audio clock evidence for each reviewed DE25 board profile.
 
-Only the reviewed standard stock-RAM/constant-PCM base is eligible. This is
-a stock-reference decision, not independent PCB timing or hardware acceptance.
+Stock-reference evidence covers neither independent PCB timing nor hardware acceptance.
 """
 import importlib.util
 import json
@@ -108,12 +107,19 @@ MINIMAL_STAGED_NAMES = {
 # from one VCO; its SDRAM outputs leave beside the reviewed audio wiring, and
 # its left and right PCM have their own wires, as pc386's do.
 MACHINE_POLICY = fitted.MACHINE_POLICY
+NDS_AUDIO_POLICY = vendor_reference.NDS_AUDIO_POLICY
+# The generated DS SDC and the stock Terasic M58/C236 PLL with only the SCS device retarget.
+NDS_SDC = '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef'
+NDS_PLL = 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179'
 SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4')
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c7af1ada352ab7dc8a1af0ea12efea722cb')
+# The Model 3 core uses PCXT_PLL (100 MHz machine clock, 12.295 MHz audio master)
+# with only outclk_0/outclk_1 connected and separate left/right PCM channels.
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL}
+                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL,
+                'fes.model3': PCXT_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's.
@@ -172,7 +178,7 @@ MACHINE_SOURCES = {
 }
 # Machines, beside every MiSTer port, wired with separate left/right PCM channels into the same unchanged
 # fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
-STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', 'fes.cdi', *AMIGA_CORES}
+STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', 'fes.cdi', 'fes.model3', *AMIGA_CORES}
 
 
 def require(condition, message):
@@ -231,9 +237,58 @@ def eligible_minimal(directory, record):
 def eligible(directory):
     directory = Path(directory)
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
+    if vendor_reference.nds_audio(record):
+        return eligible_nds(directory, record)
     if fitted.machine(record):
         return eligible_machine(directory, record)
     return eligible_minimal(directory, record)
+
+
+def eligible_nds(directory, record):
+    """The machine serializer on the stock M58/C236 PLL, with a 100 MHz PCM source."""
+    project = directory / 'combined/hps/project'
+    require(all(record['source_inputs'].get(name) == digest for name, digest in MACHINE_SOURCES.items()),
+            'reviewed DS audio sources changed')
+    files = {Path(name).name: digest for name, digest in MACHINE_SOURCES.items()}
+    files['nds-clocks.sdc'] = NDS_SDC
+    qsf = project / 'golden_top.qsf'
+    assignments = [' '.join(line.split()) for line in qsf.read_text().splitlines()]
+    result = {}
+    for name, digest in files.items():
+        path = project / 'fes_mailbox' / name
+        kind = 'SDC_FILE' if name.endswith('.sdc') else 'VERILOG_FILE'
+        require(path.is_file() and not path.is_symlink() and async_inputs.sha(path) == digest and
+                assignments.count(f'set_global_assignment -name {kind} fes_mailbox/{name}') == 1,
+                'changed or unselected DS audio source: ' + name)
+        result['fes_mailbox/' + name] = digest
+    # stock_audio() separately checks the complete retargeted PLL against the vendor archive.
+    pll = project / 'fes_mailbox/av_pll.ip'
+    top = project / 'golden_top.v'
+    require(not any(p.is_symlink() for p in (top, pll, qsf)) and
+            pll.is_file() and async_inputs.sha(pll) == NDS_PLL and
+            [s for s in assignments if 'av_pll.ip' in s or 'machine_pll.ip' in s] ==
+            ['set_global_assignment -name IP_FILE fes_mailbox/av_pll.ip'],
+            'DS requires only the stock audio PLL')
+    text = ' '.join(re.sub(r'/\*.*?\*/|//[^\n]*', '', top.read_text(), flags=re.S).split())
+    wiring = """wire [15:0] nds_audio_left, nds_audio_right;
+    wire nds_audio_reset, nds_audio_clk, nds_audio_locked;
+    av_pll fes_audio_pll (
+      .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(nds_audio_clk), .locked(nds_audio_locked)
+    );
+    fes_de25_machine_audio fes_audio_inst (
+      .source_clk(system_clk_100_internal), .audio_clk(nds_audio_clk), .locked(nds_audio_locked),
+      .hold(nds_audio_reset), .fault(scanout_clock_fault),
+      .left_sample(nds_audio_left), .right_sample(nds_audio_right),
+      .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+      .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S)
+    );"""
+    conduit = """qsys_top soc_inst (
+      .fes_scanout_audio_left(nds_audio_left), .fes_scanout_audio_right(nds_audio_right),
+      .fes_scanout_audio_reset(nds_audio_reset),"""
+    require(all(text.count(' '.join(fragment.split())) == 1 for fragment in (wiring, conduit)) and
+            all(text.count('nds_audio_' + role) == 3 for role in ('left', 'right', 'reset', 'clk', 'locked')),
+            'DS audio wiring changed')
+    return {**result, 'golden_top.v': async_inputs.sha(top), 'fes_mailbox/av_pll.ip': async_inputs.sha(pll)}
 
 
 def eligible_machine(directory, record):
@@ -302,6 +357,8 @@ def output_findings(drc, *, timed_video=False):
 
 def policy(directory):
     record = json.loads((Path(directory).parent / 'build-inputs.json').read_text())
+    if vendor_reference.nds_audio(record):
+        return NDS_AUDIO_POLICY
     return MACHINE_POLICY if fitted.machine(record) else MINIMAL_POLICY
 
 
@@ -323,6 +380,7 @@ def verify(directory, review):
     selected = json.loads((review / 'approved-reference.json').read_text())
     selected_policy = policy(directory)
     machine_pll = selected_policy == MACHINE_POLICY
+    nds = selected_policy == NDS_AUDIO_POLICY
     require(selected['policy'] == selected_policy and selected['compiled_files_sha256'] == eligible(directory),
             'selected policy or compiled audio sources changed')
     receipt = json.loads((review / 'receipt.json').read_text())
@@ -330,10 +388,10 @@ def verify(directory, review):
     require(receipt['source_revision'] == json.loads((directory.parent / 'build-inputs.json').read_text())['revision'],
             'source revision changed')
     command = receipt['command']
-    require(len(command) == (6 if machine_pll else 5) and Path(command[0]).name == 'quartus_sta' and command[1:] == [
+    require(len(command) == (6 if machine_pll or nds else 5) and Path(command[0]).name == 'quartus_sta' and command[1:] == [
                 '-t', str(fitted.TCL.resolve()),
                 str(review.resolve() / 'project-inputs/combined/hps/project'),
-                str(review.resolve() / 'reports'), *([fitted.MACHINE_MASTER] if machine_pll else [])] and set(receipt['tools_sha256']) == {
+                str(review.resolve() / 'reports'), *fitted.master_argument(machine_pll, nds)] and set(receipt['tools_sha256']) == {
                     command[0], str(fitted.TCL.resolve()), str(Path(fitted.__file__).resolve())},
             'missing or changed fitted-observation invocation/tool inventory')
     require(all(async_inputs.sha(p) == digest for p, digest in receipt['tools_sha256'].items()),
@@ -344,7 +402,7 @@ def verify(directory, review):
     require(receipt['reports_sha256'] == {p.name: async_inputs.sha(p) for p in sorted(reports.iterdir())},
             'fitted clock/path reports changed')
     inputs = json.loads((directory / 'combined/hps/inputs.json').read_text()) if machine_pll else None
-    observations = fitted.observations(reports, machine_pll=machine_pll,
+    observations = fitted.observations(reports, machine_pll=machine_pll, nds=nds,
                                        master_mhz=fitted.machine_master_mhz(inputs) if machine_pll else None)
     require(all(receipt[k] == value for k, value in observations.items()), 'clock/path observations changed')
     require(all(fitted.number(row[k]) > 0 for row in observations['conditional_pin_budgets']

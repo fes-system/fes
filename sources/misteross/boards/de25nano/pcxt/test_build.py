@@ -4,6 +4,7 @@ import importlib.util
 import re
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -88,9 +89,26 @@ class Derivations(unittest.TestCase):
                      ".fes_scanout_sdram_clk_capture(machine_sdram_clk_capture),"):
             self.assertIn(line, top)
         # The shared PLL's machines keep the board top exactly.
-        st = load(HERE.parent / "atari-st/build.py", "de25_pcxt_st_build")
-        self.assertIs(st.board.top_after(st), st.board.TOP_AFTER)
-        self.assertEqual(st.board.clocks(st)[0], 52222222)
+        shared = SimpleNamespace(NAME="shared-pll")
+        self.assertIs(build.board.top_after(shared), build.board.TOP_AFTER)
+        self.assertEqual(build.board.clocks(shared)[0], 52222222)
+
+    def test_only_the_shared_sdram_controllers_forwarded_clock_changes(self):
+        sdram = load(HERE.parent / "machine/sdram.py", "de25_machine_sdram")
+        source = (ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes()
+        result, record = sdram.retarget_sdram(source)
+        self.assertNotIn(b"altddio", result)
+        begin = source.index(sdram.CLOCK_BEGIN)
+        self.assertEqual(result[:begin], source[:begin])
+        self.assertTrue(result[begin:].startswith(sdram.CLOCK_AFTER))
+        self.assertTrue(source.endswith(result[begin + len(sdram.CLOCK_AFTER):]))
+        self.assertEqual(record["source_sha256"], sdram.sha(source))
+        for changed in (source.replace(b".outclock(clk_pin)", b".outclock(clk)"),
+                        source.replace(b'"Cyclone V"', b'"Cyclone 10"'),
+                        source + sdram.CLOCK_BEGIN,
+                        source.replace(sdram.CLOCK_END, b"    );\n")):
+            with self.assertRaises(ValueError):
+                sdram.retarget_sdram(changed)
 
     def test_machine_reset_max_fanout_is_emitted_once_at_the_component_instance(self):
         build = load(HERE / "build.py", "de25_pcxt_build")

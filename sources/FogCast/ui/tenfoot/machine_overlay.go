@@ -138,19 +138,29 @@ func (a *App) GuestKeyboardAvailable() bool {
 	return a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != ""
 }
 
-func (a *App) guestKeyboardMachineLocked() string {
+func (a *App) guestHIDLocked() bool {
 	p := a.session.CorePackage
 	if !a.hasKitDisplayLocked() || !hostclient.SessionDisplayCapable(p) ||
 		!protocol.ComputerABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) ||
 		sessionHasCoreInterface(a.session, protocol.KeyboardEventsInterface().ID, 1) {
-		return ""
+		return false
 	}
 	for _, i := range p.ActiveInterfaces {
 		if (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) == protocol.KeyboardHIDInterface() {
-			return a.machineArtLocked()
+			return true
 		}
 	}
-	return ""
+	return false
+}
+
+func (a *App) guestKeyboardMachineLocked() string {
+	if !a.guestHIDLocked() {
+		return ""
+	}
+	if canonicalOverrideSystemKey(a.session.CorePackage.CoreID) == "zx81" && !a.programmingPictureLocked().Empty() {
+		return "zx81"
+	}
+	return a.machineArtLocked()
 }
 
 func (a *App) openGuestKeyboardLocked() {
@@ -209,6 +219,12 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 	if k.Busy || k.Machine == "" || k.Machine != a.guestKeyboardMachineLocked() ||
 		!a.roomDuringPlay || !a.roomOverlayLocked() || a.sessionDisplayBusy || a.displayShuttingDown ||
 		a.retryStopLock || a.stopPhase == "stopping" {
+		return
+	}
+	// FesOS sends the pad's north button as the Info key ("i"). Only
+	// reinterpret it here, while the guest keyboard owns focus.
+	if cmd == CmdSearch || cmd == CmdDetails {
+		a.toggleProgrammingLocked()
 		return
 	}
 	usage, mods := k.command(cmd)
