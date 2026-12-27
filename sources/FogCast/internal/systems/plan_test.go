@@ -103,3 +103,14 @@ func TestPlanFolderCountsEveryFolderPastAHugeOne(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 }
+
+func TestPlanFolderCountsANestedFolderPastAHugeOne(t *testing.T) {
+	rels := []string{"games/NES/mario.nes"}
+	for i := 0; i < planWalkLimit+10; i++ {
+		rels = append(rels, filepath.Join("aaa", "f"+strconv.Itoa(i)+".txt"))
+	}
+	plan := PlanFolder(planTree(t, rels...), planOrder, planExts, 100)
+	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemNES || plan.Systems[0].GameCount != 1 {
+		t.Fatalf("plan = %+v", plan)
+	}
+}

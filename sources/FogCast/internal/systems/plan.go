@@ -92,9 +92,10 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 		ignored bool
 	}
 	var files []file
-	// Each matched folder gets its own walk budget, and the rest of the
-	// tree another, so one huge folder can't hide the others' games. A
-	// walk that stops early only rules out adding a whole root.
+	// Each matched folder is walked on its own, with its own budget, and
+	// the rest of the tree with another, so one huge folder can't hide the
+	// others' games. A walk that stops early only rules out adding a whole
+	// root.
 	seen := map[protocol.System]int{}
 	truncated := false
 	var walk func(dir string, depth int, in protocol.System, ignored bool)
@@ -104,13 +105,9 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 			return
 		}
 		for _, e := range entries {
-			// Past the budget, only matched folders (with their own
-			// budget) are still walked.
 			if seen[in] >= planWalkLimit {
 				truncated = true
-				if _, matched := folderOf[filepath.Join(dir, e.Name())]; !matched || !e.IsDir() {
-					continue
-				}
+				return
 			}
 			seen[in]++
 			name := e.Name()
@@ -124,11 +121,10 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 					truncated = true
 					continue
 				}
-				next := in
-				if sys, ok := folderOf[path]; ok {
-					next = sys
+				if _, matched := folderOf[path]; matched {
+					continue // walked on its own below
 				}
-				walk(path, depth+1, next, hidden || strings.EqualFold(name, "BIOS"))
+				walk(path, depth+1, in, hidden || strings.EqualFold(name, "BIOS"))
 				continue
 			}
 			if e.Type().IsRegular() {
@@ -137,6 +133,9 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 		}
 	}
 	walk(root, 0, "", false)
+	for path, sys := range folderOf {
+		walk(path, 0, sys, false)
+	}
 	reads := func(sys protocol.System, ext string) bool {
 		for _, owner := range owners[ext] {
 			if owner == sys {
