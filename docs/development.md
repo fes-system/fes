@@ -80,8 +80,20 @@ from `sources/misteross`, and pass `--fetch DIR` to copy `{run}/package` back.
 Use `run` only for uncommitted bytes, a manual `quartus_sh`, or a job that
 must stay on this host. `--burst` is required to use the paid `fes-gcp-burst`
 host ([Quartus hosts and the lease](design/quartus-hosts.md),
-[GCP burst host setup](gcp-burst-host.md)). Multi-target Verilator runs can
-overflow to the same burst host via `python3 scripts/sim_jobs.py remote --burst`.
+[GCP burst host setup](gcp-burst-host.md)).
+
+Verilator builds and simulations on a listed build host use the
+**Verilator lease** (`sources/misteross/scripts/verilator_jobs.py`). For a
+pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `run` only for uncommitted bytes, a local tree, or a
+job that must stay on this host. Do not run raw unleased `verilator` or `V*`
+simulation binaries on Powerboat or the other listed hosts. Multi-target
+Verilator runs still use `python3 scripts/sim_jobs.py remote`, and can
+overflow to the same burst host with `--burst`
+([Verilator hosts and the lease](design/verilator-hosts.md)).
+`fes-hetzner` is preferred when it has Verilator and capacity; Verilator
+5.032 is being installed there so that host can take Verilator jobs.
 
 ## Isolate component work
 
@@ -252,6 +264,13 @@ Flex/zlib development libraries, then run:
 bash scripts/ci_verilator.sh "$PWD/out/tools/ci-verilator" "$PWD/out/work/ci-verilator"
 make -C sources/misteross VERILATOR="$PWD/out/tools/ci-verilator/bin/verilator" sim-fes-application
 ```
+
+On a listed build host, wrap that `make` in the Verilator queue:
+`python3 scripts/verilator_jobs.py run --stay -- make VERILATOR=... sim-fes-application`
+from `sources/misteross` for a local tree, or
+`python3 scripts/verilator_jobs.py remote --host auto -- make ...` for a
+pushed commit. CI runners and laptops are not listed hosts, so the lease is
+a no-op there.
 
 CI `parent-tests` (`software` partition) also uses this cached Verilator build
 instead of Ubuntu's apt package. When running local `misteross` or parent unit

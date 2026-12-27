@@ -4,6 +4,11 @@ EXP ?= 010_blinky
 BUILD ?= oss
 PYTHON ?= python3
 VERILATOR ?= verilator
+# On a listed build host, recipe lines that compile or run a Verilator sim
+# take a slot of that host's pool. Other machines keep the default shell.
+ifeq ($(origin FES_VERILATOR_MAKE_SHELL),undefined)
+SHELL := $(CURDIR)/scripts/verilator_make_shell
+endif
 # Older supported Verilator releases do not define these warning categories.
 VERILATOR_PROCASSINIT = $(shell $(VERILATOR) -Wno-PROCASSINIT --version >/dev/null 2>&1 && echo -Wno-PROCASSINIT)
 VERILATOR_SIMILARNAME = $(shell $(VERILATOR) -Wno-SIMILARNAME --version >/dev/null 2>&1 && echo -Wno-SIMILARNAME)
