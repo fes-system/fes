@@ -78,7 +78,7 @@ def fixture(directory):
     for target in bank.LOCK_CLEAR:
         release(bank.PORT, target)
     release(bank.PORT, bank.ARCH + 'controller_reset', reset=False)
-    for node in ('reduce_nor_3~0_R4', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
+    for node in ('reduce_nor_3~0_R4', 'reduce_nor_3~0_R12', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
         release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
                 node + '_X76_Y40_N0_I13_dff', reset=False)
     release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
@@ -175,16 +175,16 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 bank.review(self.fit, self.reports)
 
     def test_bind_each_fitted_count_to_the_same_synthesized_port(self):
-        for count in ('126', '135'):
-            self.drc.write_text(drc().replace('; 0 ; 126 ; 6 ;', f'; 0 ; {count} ; 6 ;'))
+        for count, enables in (('126', '6'), ('132', '4'), ('135', '6')):
+            self.drc.write_text(drc().replace('; 0 ; 126 ; 6 ;', f'; 0 ; {count} ; {enables} ;'))
             result = bank.review(self.fit, self.reports)
             self.assertEqual(result['synthesized_reset'][4:7], ['0', '98', '4'])
-            self.assertEqual(result['findings'][-1]['row'][4:7], ['0', count, '6'])
+            self.assertEqual(result['findings'][-1]['row'][4:7], ['0', count, enables])
         # The smaller release inventory still covers 126 but cannot cover 135.
         for name in ('topology.tsv', 'paths.tsv'):
             path = self.reports / name
             path.write_text(''.join(line for line in path.read_text().splitlines(True)
-                                    if not any(f'test_data[{i}]' in line for i in range(123, 126))))
+                                    if not any(f'test_data[{i}]' in line for i in range(122, 126))))
         with self.assertRaisesRegex(BuildError, 'reset or enable'):
             bank.review(self.fit, self.reports)
         self.drc.write_text(drc())
@@ -209,6 +209,10 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 ('; -- ;', '; ' + bank.READY + '|CLRN ;'),
                 ('; 0 ; 126 ; 6 ;', '; 3 ; 120 ; 6 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 127 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 126 ; 4 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 131 ; 4 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 132 ; 6 ;'),
+                ('; 0 ; 126 ; 6 ;', '; 0 ; 133 ; 4 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 134 ; 6 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 136 ; 6 ;'),
                 ('; 0 ; 126 ; 6 ;', '; 0 ; 135 ; 7 ;'),
@@ -224,7 +228,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'
         original = report.read_text()
-        for node in ('i27~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
+        for node in ('i27~0_R12', 'reduce_nor_3~0_R12', 'lock_sync_inst|din_s1', bank.READY, 'loader|rom_bytes[29]'):
             with self.subTest(node=node):
                 # All corners are present, but the check type is wrong.
                 opposite = {'recovery': 'setup', 'removal': 'hold', 'setup': 'recovery', 'hold': 'removal'}
@@ -248,6 +252,7 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             ('topology.tsv', 'cmd_read', 'unrelated_master'),
             ('topology.tsv', 'router|i27~0_R12', 'router|i28~0_R12'),
             ('topology.tsv', 'router|reduce_nor_3~0_R4', 'router|reduce_nor_3~0_R5'),
+            ('topology.tsv', 'router|reduce_nor_3~0_R12', 'router|reduce_nor_3~0_R11'),
             ('topology.tsv', bank.SDM, 'warm_reset'),
             ('topology.tsv', bank.CAL_IP, bank.VIDEO),
             ('topology.tsv', bank.VIDEO + 'monitor_ready_source', bank.READER + 'other'),

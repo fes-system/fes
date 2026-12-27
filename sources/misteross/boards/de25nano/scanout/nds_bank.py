@@ -137,7 +137,7 @@ PORT_CLIENT = re.compile(
 # pb_cpu_0. Only these retimed router registers saw the port release.
 PORT_ROUTER = re.compile(
     r'soc_inst\|subsys_periph\|mm_interconnect_1\|router\|'
-    r'(?:reduce_nor_3~0_R4|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
+    r'(?:reduce_nor_3~0_(?:R4|R12)|i27~0_(?:R12|BLOCK_INPUT_MUX_PASSTHROUGH))'
     r'_X\d+_Y\d+_N\d+_I\d+_dff')
 
 
@@ -280,12 +280,13 @@ IP_ROW = ['-to [get_registers {' + BANK + '*arch_0*hmc_core_reg}]',
 # LNT-30010 reports reset and enable use even with zero asynchronous
 # pins. The controller's internal lock synchronizer is checked separately
 # for recovery and removal. Never accept the prior asynchronous guest clears.
-# The two final layouts have the same synthesized reset net. Count pins
+# The three final layouts have the same synthesized reset net. Count pins
 # separately from the much larger transitive timing endpoint inventory.
 RESET_PINS = [PORT + '[1]', '--', SESSION + 'loader|rom_bytes[29]|SCLR',
               SESSION + 'loader|w_pending|ENA', '0']
 SYNTH_RESET = RESET_PINS + ['98', '4', '']
-FITTED_RESETS = (RESET_PINS + ['126', '6', ''], RESET_PINS + ['135', '6', ''])
+FITTED_RESETS = (RESET_PINS + ['126', '6', ''], RESET_PINS + ['132', '4', ''],
+                 RESET_PINS + ['135', '6', ''])
 HEADERS = {
     'CDC-50002': ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
     'TMC-20021': ['Assignment', 'Reason', 'Location', 'Waived'],
