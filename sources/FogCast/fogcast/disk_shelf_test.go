@@ -754,12 +754,12 @@ func TestEachShelfKeepsToItsOwnComputer(t *testing.T) {
 		req  ShelfNewDisk
 		code protocol.ErrorCode
 	}{
-		"PC/XT geometry":         {pcxtCoreID, ShelfNewDisk{Title: "A", PackageID: pkg, Tracks: 80, Heads: 2, Sectors: 9}, protocol.CodeBadRequest},
-		"ST FreeDOS":             {atariStCoreID, ShelfNewDisk{Title: "B", PackageID: f.pkg, Contents: ShelfContentsFreeDOS}, protocol.CodeBadRequest},
-		"unknown contents":       {pcxtCoreID, ShelfNewDisk{Title: "C", PackageID: pkg, Contents: "dos"}, protocol.CodeBadRequest},
-		"ST package on PC/XT":    {pcxtCoreID, ShelfNewDisk{Title: "D", PackageID: f.pkg}, protocol.CodeUnsupportedOperation},
-		"PC/XT package on ST":    {atariStCoreID, ShelfNewDisk{Title: "E", PackageID: pkg}, protocol.CodeUnsupportedOperation},
-		"computer with no shelf": {"fes.c64", ShelfNewDisk{Title: "F", PackageID: pkg}, protocol.CodeUnsupportedOperation},
+		"PC/XT geometry":      {pcxtCoreID, ShelfNewDisk{Title: "A", PackageID: pkg, Tracks: 80, Heads: 2, Sectors: 9}, protocol.CodeBadRequest},
+		"ST FreeDOS":          {atariStCoreID, ShelfNewDisk{Title: "B", PackageID: f.pkg, Contents: ShelfContentsFreeDOS}, protocol.CodeBadRequest},
+		"unknown contents":    {pcxtCoreID, ShelfNewDisk{Title: "C", PackageID: pkg, Contents: "dos"}, protocol.CodeBadRequest},
+		"ST package on PC/XT": {pcxtCoreID, ShelfNewDisk{Title: "D", PackageID: f.pkg}, protocol.CodeUnsupportedOperation},
+		"PC/XT package on ST": {atariStCoreID, ShelfNewDisk{Title: "E", PackageID: pkg}, protocol.CodeUnsupportedOperation},
+		"no C64 package here": {"fes.c64", ShelfNewDisk{Title: "F", PackageID: pkg}, protocol.CodeUnsupportedOperation},
 	} {
 		if _, err := f.s.NewShelfDisk(ctx, tc.core, tc.req); apiCode(err) != tc.code {
 			t.Errorf("%s: %v, want %s", name, err, tc.code)

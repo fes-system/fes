@@ -323,12 +323,12 @@ func buildMediaUnitStatuses(
 		}}
 	case cg.FesComputerInterfaceMediaC64DiskID:
 		return []protocol.MediaUnitStatus{{
-			Unit:       protocol.C64DiskUnit,
-			Interface:  contract,
-			MinBytes:   uint32(protocol.C64DiskBytes),
-			MaxBytes:   uint32(protocol.C64DiskBytes),
-			ChunkBytes: protocol.ComputerMediaChunkBytes,
-			State:      unitState(protocol.C64DiskUnit),
+			Unit:        protocol.C64DiskUnit,
+			Interface:   contract,
+			MinBytes:    uint32(protocol.C64DiskBytes),
+			MaxBytes:    uint32(protocol.C64DiskBytes),
+			ChunkBytes:  protocol.ComputerMediaChunkBytes,
+			State:       unitState(protocol.C64DiskUnit),
 			Persistence: persistentMediaStatus(states[protocol.C64DiskUnit]),
 		}}
 	case cg.FesComputerInterfaceMediaC64TapeID:

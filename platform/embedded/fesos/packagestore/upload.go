@@ -35,7 +35,7 @@ type UploadedSelection struct {
 
 // ParseUploadedCore reads an exact-sized development upload stream and decodes
 // either a canonical format-2 .fcore archive, a canonical ROMInput container
-// (format-3 firmware upload + optional Atari ST initial floppy), or a
+// (format-3 firmware upload + optional Atari ST or C64 initial disk), or a
 // canonical PcxtInitialInput container (format-2 PC/XT package + initial floppy).
 func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSelection, error) {
 	if ctx == nil || r == nil {
@@ -211,6 +211,8 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 		return UploadedSelection{}, errors.New("package store: unsupported ROM input composition on DE25")
 	}
 	var initialDisk []byte
+	// This canonical member name is fixed by the ROMInput transport.
+	// The admitted package determines which disk format to validate.
 	if tr.peek() == "initial-media.st" {
 		initialDisk, err = tr.read("initial-media.st", corepackage.AtariStGeometryMaxBytes)
 		if err != nil {
