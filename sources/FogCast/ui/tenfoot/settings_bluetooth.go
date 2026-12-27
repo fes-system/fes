@@ -30,8 +30,11 @@ type BluetoothStatus struct {
 	PairingRemaining time.Duration
 	ConnectedCount   int
 	Devices          []BluetoothDevice
-	BondsPending     bool
-	BondsSaveFailed  bool
+	// PairedAddress is the device that paired in the last pairing window,
+	// where the adapter says so.
+	PairedAddress   string
+	BondsPending    bool
+	BondsSaveFailed bool
 }
 
 // BluetoothController connects Settings › Bluetooth to a local Bluetooth stack.
@@ -209,7 +212,7 @@ func (a *App) toggleSettingsBluetoothPairingLocked() {
 		a.settingsStatus = bluetoothPairPrompt
 		a.bluetoothPairing = map[string]bool{}
 		for _, dev := range st.Devices {
-			a.bluetoothPairing[dev.Address] = dev.Connected
+			a.bluetoothPairing[dev.Address] = true
 		}
 	}
 	a.status = a.settingsStatus
@@ -220,7 +223,9 @@ func (a *App) toggleSettingsBluetoothPairingLocked() {
 const bluetoothPairPrompt = "Put the pad or keyboard in pairing mode"
 
 // followBluetoothPairingLocked says how a pairing window opened in Settings
-// ended: with the device that paired, or without one.
+// ended: with the device that paired, or without one. An adapter that does not
+// name that device has added it to the list; a known one that reconnected was
+// there already.
 func (a *App) followBluetoothPairingLocked() {
 	if a.bluetoothPairing == nil {
 		return
@@ -239,12 +244,15 @@ func (a *App) followBluetoothPairingLocked() {
 		a.settingsStatus = "The Bluetooth adapter was unplugged"
 	}
 	for _, dev := range st.Devices {
-		if dev.Connected && !before[dev.Address] {
+		if dev.Address == st.PairedAddress || st.PairedAddress == "" && !before[dev.Address] {
 			name := strings.TrimSpace(dev.Name)
 			if name == "" {
 				name = "Device"
 			}
-			a.settingsStatus = name + " is paired and connected"
+			a.settingsStatus = name + " is paired"
+			if dev.Connected {
+				a.settingsStatus += " and connected"
+			}
 			break
 		}
 	}

@@ -601,7 +601,7 @@ type App struct {
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
 	// bluetoothPairing is set while a pairing window opened in Settings runs:
-	// which known devices were connected when it opened, by address.
+	// the devices known when it opened, by address.
 	bluetoothPairing map[string]bool
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController

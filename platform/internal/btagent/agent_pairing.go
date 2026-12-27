@@ -148,6 +148,7 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 		dev = existing
 	}
 	dev.Paired = true
+	a.pairedAddress = deviceAddress(dev)
 	if result.trustErr != nil {
 		a.logf("trust:"+dev.Path, "bluetooth: trust %s: %v", dev.Path, result.trustErr)
 	}

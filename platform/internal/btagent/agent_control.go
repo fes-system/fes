@@ -101,6 +101,7 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend
 	a.switch2.CancelConnecting()
 	clear(a.switch2PausedDiscovery)
 	a.pairingKeep = extend
+	a.pairedAddress = ""
 	prevForgotten := maps.Clone(a.forgotten)
 	clear(a.forgotten)
 	a.pairingUntil = now.Add(duration)
@@ -244,6 +245,7 @@ func (a *agent) publishSnapshot() {
 
 	st := Status{
 		AdapterConnected: len(a.adapters) > 0,
+		PairedAddress:    a.pairedAddress,
 	}
 	if len(adapterNames) > 0 {
 		st.AdapterName = adapterNames[0]

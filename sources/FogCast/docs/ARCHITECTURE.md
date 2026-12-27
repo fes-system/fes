@@ -232,8 +232,8 @@ Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
 idle). The window closes as soon as a device has paired and connected
-(`fes-bluetooth`), and Settings then names that device on its status line, or
-says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
+that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the

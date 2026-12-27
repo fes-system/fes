@@ -913,7 +913,7 @@ func TestPairingWindowClosesOncePaired(t *testing.T) {
 			a := &agent{
 				bluezOwner:       ":1.1",
 				adapters:         map[string]adapterInfo{},
-				devices:          map[string]devInfo{pad: {Path: pad, Name: "DualSense", Paired: true, Connected: tc.connectErr == nil}},
+				devices:          map[string]devInfo{pad: {Path: pad, Address: "11:22:33:44:55:66", Name: "DualSense", Paired: true, Connected: tc.connectErr == nil}},
 				attempts:         newAttempts(),
 				pairDisconnected: map[string]bool{},
 				logged:           map[string]time.Time{},
@@ -924,8 +924,12 @@ func TestPairingWindowClosesOncePaired(t *testing.T) {
 			}
 			a.initSwitch2()
 			a.finishPair(context.Background(), pairResult{dev: a.devices[pad], owner: ":1.1", connectErr: tc.connectErr})
-			if got := a.snapshot().PairingActive; got != tc.active {
-				t.Fatalf("pairing active = %v, want %v", got, tc.active)
+			st := a.snapshot()
+			if st.PairingActive != tc.active {
+				t.Fatalf("pairing active = %v, want %v", st.PairingActive, tc.active)
+			}
+			if st.PairedAddress != "11:22:33:44:55:66" {
+				t.Fatalf("paired address = %q", st.PairedAddress)
 			}
 		})
 	}
