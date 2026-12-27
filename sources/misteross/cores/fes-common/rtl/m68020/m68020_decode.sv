@@ -58,7 +58,7 @@ module m68020_decode
 
     always_comb begin
         d = '{cls: C_EXC, op: A_MOVE, size: SZ_L, eam: E_NONE, pre: P_NONE, asel: O_E, bx: 1'b0, bxa: 1'b0,
-              dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd4, t: 7'd20, cea: 1'b0};
+              dst: D_NONE, asext: 1'b0, priv: 1'b0, vec: 8'd4, t: 7'd20, early: 2'd0, cea: 1'b0, head: 1'b0};
         case (ir[15:12])
         4'h0:
             if (ir[8] && an) begin                                        // MOVEP

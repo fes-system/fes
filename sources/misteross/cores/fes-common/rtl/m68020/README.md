@@ -6,8 +6,8 @@ microcode from another core. Both use the same execution unit.
 
 - **68EC020**, `m68020.sv`: the Amiga 1200 and CD32 cores run on it on the DE25. The
   A1200 has passed a kit test there with an open diagnostic ROM.
-- **68EC030**, `m68ec030.sv`: being built. It has both caches and the 68030's bus, and
-  has only run in simulation. The 68030's own clock counts are still missing.
+- **68EC030**, `m68ec030.sv`: being built. It has both caches, the 68030's bus and
+  its clock counts, and has only run in simulation.
 
 ## Using it
 
@@ -76,6 +76,7 @@ Reset clears them. `PTEST` sets bit 6 of `ACUSR` if one of them has the address,
 | --- | --- |
 | `m68020_pkg.sv` | Types shared by the others |
 | `m68020_decode.sv` | What an opcode does, which opcodes are legal, and their clocks |
+| `m68030_clocks.sv` | 68EC030: the clocks of each instruction, in place of the 68020's |
 | `m68020_fetch.sv` | The 256-byte instruction cache and a queue of four words, for both |
 | `m68020_bus.sv` | 68EC020: bus cycles, port sizes, misalignment, bus errors, retries, arbitration |
 | `m68030_bus.sv` | 68EC030: the same with synchronous cycles, bursts and the data cache |
@@ -105,8 +106,19 @@ still on the bus.
   Without the cache the order of prefetches and operands on the bus is not that of
   the real part either. It is not cycle-accurate the way the 68000 is.
   `MOVEM` to memory and `MOVEP` from memory take one clock too many.
-- **68EC030 clock counts.** They are still the 68020's. Data cache hits, synchronous cycles
-  and bursts only take away time spent waiting for the bus.
+- **68EC030 clock counts.** They follow the "instruction-cache case" of the 68030's tables, where
+  reads and writes take two clocks, and the overlaps that the manual gives as head and tail:
+  the next instruction starts in the last clock of a write. Known differences:
+  - `PEA`, and `MOVE` of a register to `-(An)`, have a tail of two clocks in the manual, and one here.
+    `MOVES` to memory has none here. `MOVEP.L` from memory takes one clock too many.
+  - `MOVEM` from memory has two spare clocks for each register, as in the manual, but counts them over the
+    whole instruction. With two wait states it runs late after about six registers. With three or
+    more it can be a few clocks early.
+  - A read that hits the data cache still counts as a two-clock read.
+  - The copy of the manual that was used is hard to read in places. The clocks of an immediate
+    followed by an indexed address are worked out from the tables around them. The manual has none
+    for `PMOVE` and `PTEST`, so they are a guess.
+  - Exceptions and `RTE` do not follow the tables.
 - **68EC030 without an MMU.** `PMOVE` with `TC`, `CRP` or `SRP` takes the line F exception. What
   the real part does with them is not documented. `ACUSR` has bit 6 only.
 - **A block that `AC0` or `AC1` has just closed to the caches** can still hit what the data cache
@@ -140,7 +152,7 @@ still on the bus.
 
 - Instructions and flags: M68000 Family Programmer's Reference Manual.
 - Bus, cache, exceptions and clock counts: MC68020 User's Manual, sections 5 to 8.
-- The 68030's bus and caches: MC68030 User's Manual, sections 6 and 7.
+- The 68030's bus, caches and clock counts: MC68030 User's Manual, sections 6, 7 and 11.
 - An independent model: QEMU's 68020, through
   [Unicorn](https://github.com/unicorn-engine/unicorn) 2.1.4. It is run as a
   program and its source was not opened. It does not model time or the bus. Where it
@@ -160,7 +172,7 @@ two minutes. It needs Verilator, a C++ compiler and Python.
 | `random` | 3,000 random instructions with random operands and addressing modes, run four times: plain; with waits, interrupts and another bus master; with random port sizes; and with all of it. All registers, flags and memory have to match the model |
 | `faults` | The same instructions with a bus error on one cycle in 40, in `RTE` too. The handler in `faults.S` checks the frame, and then lets the cycle run again or does it itself. The results have to be the same |
 | `program` | 73 directed tests: exception frames, the three stacks, traces, privilege, bus and address errors, the cache, `CAS2`, `MOVES`, extreme divisions |
-| `timing` | 183 instructions and addressing modes against the manual's clock counts |
+| `timing` | Instructions and addressing modes against the clock counts of the manuals: 187 on the 68EC020, 449 on the 68EC030 |
 | `m68030` | The 68EC030 with its caches on: `random`, `faults` and `program` again, now with synchronous cycles, bursts and uncached memory, and 30 directed tests of the caches and the access control registers in `cache.S` |
 
 The bench also checks the bus protocol in every run. `make fresh SEED=7 COUNT=9000`
@@ -177,16 +189,16 @@ Each built alone for the DE25, with its test shell:
 
 | | 68EC020 | 68EC030 |
 | --- | --- | --- |
-| ALMs, of 46,800 | 6,251 | 7,209 |
+| ALMs, of 46,800 | 6,251 | 7,283 |
 | Block RAMs, for the instruction cache | 2 | 2 |
-| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.7 ns |
+| Read data through the ALU to the next instruction, half a CPU clock | 11.3 ns | 12.9 ns |
 | Highest CPU clock from that | about 44 MHz | about 39 MHz |
 
 The data cache is in MLABs. Quartus is particular about them: see `m68030_ram.sv`.
 
 ## Changing it without changing its clocks
 
-The tests above compare results and 183 clock counts. To see that a change for size or
+The tests above compare results and a few hundred clock counts. To see that a change for size or
 speed leaves every pin the same in every clock, run it beside the version before it:
 `make -C sources/misteross/cores/fes-common/sim/m68020 lockstep OLD=<the old rtl/m68020>`.
 It feeds both the same random programs with waits, bus errors, interrupts and resets.
