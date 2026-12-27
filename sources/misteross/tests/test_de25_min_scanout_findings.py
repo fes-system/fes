@@ -215,6 +215,14 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             audio_clock_reference_policy=vendor_reference.NDS_AUDIO_POLICY)
         record['source_inputs']['boards/de25nano/dreamcast/audio.py'] = _sha(
             self.scanout_dir.parent / 'dreamcast/audio.py')
+        staged = {}
+        for name in ('nds_bus.sv', 'nds_audio_mixer.sv'):
+            source = self.mailbox / name
+            source.write_text('direct ' + name)
+            record['source_inputs']['cores/fes-nds/rtl/' + name] = _sha(source)
+            staged['fes_mailbox/' + name] = _sha(source)
+        (self.mailbox.parent.parent / 'inputs.json').write_text(json.dumps(
+            {'standard_zx81': {'staged_source_sha256': staged}}))
         path.write_text(json.dumps(record))
         bank = dict(policy=nds_bank.POLICY, calibration_row=nds_bank.CDC_ROW,
                     coverage={'pcm': {'bits': [*range(6, 16), *range(22, 32)]}})
@@ -237,7 +245,9 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         report = report.replace('High ; 1 ;', 'High ; 2 ;').replace('Low ; 3 ;', 'Low ; 4 ;')
         report = report.replace('violations:\t1\n; CDC-50002', 'violations:\t2\n; CDC-50002')
         report = report.replace('violations:\t3\n; CDC-50102', 'violations:\t4\n; CDC-50102')
-        with mock.patch.object(audio_reference, 'NDS_SDC', _sha(sdc)):
+        direct = {name: _sha(self.mailbox / name) for name in ('nds_bus.sv', 'nds_audio_mixer.sv')}
+        with (mock.patch.object(audio_reference, 'NDS_SDC', _sha(sdc)),
+              mock.patch.object(m, 'NDS_DIRECT_DAC', direct)):
             result = m.findings(self.root, report, **args)
             self.assertEqual({r['id']: r['violations'] for r in result},
                              {'CDC-50001': 2, 'CDC-50002': 2, 'CDC-50008': 2, 'CDC-50102': 4})
@@ -247,15 +257,29 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
                 m.findings(self.root, wide, **args)
             lanes = args['bank']['coverage']['pcm']
             original_bits = lanes['bits']
-            lanes['bits'] = list(range(32))
-            result = m.findings(self.root, wide, **args)
-            self.assertEqual(result[-1]['crossings'][-1]['transfer_width'], 32)
+            # Timing and DRC can agree on the wrong width. Only the
+            # reviewed direct pair may omit the two six-bit groups.
+            bus = self.mailbox / 'nds_bus.sv'
+            old = bus.read_bytes()
+            bus.write_text('selectable attenuation')
             with self.assertRaises(producer.BuildError):
                 m.findings(self.root, report, **args)
-            for invalid in ([], [0] * 32, list(range(31)), list(range(20)), [False, *range(1, 32)]):
-                lanes['bits'] = invalid
-                with self.subTest(bits=invalid), self.assertRaises(producer.BuildError):
-                    m.findings(self.root, wide, **args)
+            bus.write_bytes(old)
+            lanes['bits'] = list(range(32))
+            with self.assertRaises(producer.BuildError):
+                m.findings(self.root, wide, **args)
+            with mock.patch.object(m, 'NDS_DIRECT_DAC', {**direct, bus.name: 'other'}):
+                result = m.findings(self.root, wide, **args)
+                self.assertEqual(result[-1]['crossings'][-1]['transfer_width'], 32)
+                with self.assertRaises(producer.BuildError):
+                    m.findings(self.root, report, **args)
+                lanes['bits'] = original_bits
+                with self.assertRaises(producer.BuildError):
+                    m.findings(self.root, report, **args)
+                for invalid in ([], [0] * 32, list(range(31)), list(range(20)), [False, *range(1, 32)]):
+                    lanes['bits'] = invalid
+                    with self.subTest(bits=invalid), self.assertRaises(producer.BuildError):
+                        m.findings(self.root, wide, **args)
             lanes['bits'] = original_bits
             for key in args:
                 for evidence in (None, {}, dict(policy='other')):
