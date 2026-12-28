@@ -77,6 +77,7 @@ func TestLaunchBoxCatalogCoversEveryFPGALaunchableSystem(t *testing.T) {
 		{protocol.SystemGameBoyColor, "Nintendo Game Boy Color"},
 		{protocol.SystemAtari2600, "Atari 2600"},
 		{protocol.SystemColecoVision, "ColecoVision"},
+		{protocol.SystemSG1000, "Sega SG-1000"},
 		{protocol.SystemAtariLynx, "Atari Lynx"},
 	}
 	var xml strings.Builder
