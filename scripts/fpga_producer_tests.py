@@ -26,7 +26,6 @@ MISTEROSS = ROOT / MODULE_ROOTS['fpga']
 # File-name tokens and the families they name. Shared peripherals name every
 # PC family that instantiates them; z80 and fes-common suites stay shared.
 NAME_TOKENS = {
-    'zx81': ('zx81',), 'zonx': ('zx81',),
     'pc286': ('pc286',), 'pc386': ('pc386',), 'i386': ('pc386',), 'i486': ('pc386',), 'dev86': ('pc286', 'pc386'),
     'x87': ('de25-x87', 'pc386'), 'pcxt': ('pcxt',), 'pcp5': ('pcp5',),
     'kf8253': ('pcxt', 'pc286', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc286', 'pc386', 'pcp5'),
