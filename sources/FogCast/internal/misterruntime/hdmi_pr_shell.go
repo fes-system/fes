@@ -123,9 +123,6 @@ func (r *Runtime) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellReque
 	var status protocol.HdmiPrShellStatus
 	var err error
 	if req.ATADisk != nil {
-		if req.Persona != "pc286" && req.Persona != "fes.pc286" {
-			return empty, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "hard disk is supported for the pc286 persona", Phase: "admission"}
-		}
 		diskCopy := *req.ATADisk
 		binding := &protocol.LibraryMachineBinding{GameID: req.GameID, Disk: &diskCopy}
 		disk, diskErr := r.resolveStagedDisk(binding, protocol.AtaDiskPagedMaxBytes)

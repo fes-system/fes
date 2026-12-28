@@ -73,30 +73,15 @@ func packageSelectionFixtureWithFormat(t *testing.T, coreID string, format int) 
 }
 
 func corePackageSelectionRecordNameForTest(coreID string) string {
-	switch coreID {
-	case "fes.menu":
-		return "fes-menu.package-selection.toml"
-	case "fes.pong":
-		return "fes-pong.package-selection.toml"
-	case "fes.zx81":
-		return "fes-zx81.package-selection.toml"
-	case "fes.coleco":
-		return "fes-coleco.package-selection.toml"
-	case "fes.c64":
-		return "fes-c64.package-selection.toml"
-	case "fes.ramtest":
-		return "fes-ramtest.package-selection.toml"
-	case "fes.spectrum":
-		return "fes-spectrum.package-selection.toml"
-	case "fes.atari-st":
-		return "fes-atari-st.package-selection.toml"
-	default:
-		panic("unsupported test core ID")
+	name, err := packageSelectionNameForCore(coreID)
+	if err != nil {
+		panic("unsupported test core ID: " + err.Error())
 	}
+	return name
 }
 
 func TestCorePackageSelectionSupportsSelectedFESPackageCores(t *testing.T) {
-	for _, coreID := range []string{"fes.menu", "fes.pong", "fes.zx81", "fes.coleco", "fes.c64", "fes.spectrum", "fes.ramtest", "fes.atari-st"} {
+	for _, coreID := range []string{"fes.menu", "fes.pong", "fes.zx81", "fes.coleco", "fes.c64", "fes.spectrum", "fes.ramtest", "fes.atari-st", "fes.custom-core"} {
 		t.Run(coreID, func(t *testing.T) {
 			directory, record, selection := packageSelectionFixtureForCore(t, coreID)
 			cache := t.TempDir()
@@ -124,6 +109,17 @@ func TestCorePackageSelectionSupportsSelectedFESPackageCores(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestPackageCoreNameValidation(t *testing.T) {
+	if name, err := packageSelectionNameForCore("fes.custom-core"); err != nil || name != "fes-custom-core.package-selection.toml" {
+		t.Fatalf("packageSelectionNameForCore(fes.custom-core) = (%q, %v)", name, err)
+	}
+	for _, bad := range []string{"", "other.core", "fes.", "fes.-bad", "fes.bad-", "fes.../escape", "fes.BAD", "fes.a_b"} {
+		if _, err := packageCoreName(bad); err == nil {
+			t.Errorf("expected packageCoreName(%q) to fail", bad)
+		}
 	}
 }
 
