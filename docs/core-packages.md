@@ -111,7 +111,7 @@ exact 8 KiB `coleco-bios` and 16 KiB `coleco-cart`. Pad a shorter fixed-map
 cartridge with `0xff` before import.
 All C64 and C64C models on DE10 and DE25 use one 36 KiB `c64-firmware`
 image with 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541
-ROM in that order. [FES Open C64](../sources/misteross/firmware/c64/README.md)
+ROM in that order. [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 builds that input from free sources. The disk interface is `fes.media.c64-disk` 1.0, an exact
 174,848-byte `.d64` on media unit 0, read only. Its two cartridge sockets are
 the optional `fes.expansion.c64-bus` 1.0.

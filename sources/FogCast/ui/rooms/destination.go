@@ -80,6 +80,9 @@ var launcherActions = map[string]struct{}{
 	"controllers": {},
 	// Settings › Games folders, which returns to the room when it closes.
 	"games_folders": {},
+	// The games screen's Done, opened from Settings › Games folders: back
+	// to that list.
+	"games_places_done": {},
 	// First-run setup (ui/tenfoot/setup.go): the next step, the step
 	// before, Skip setup, Finish, and Home's Finish setup.
 	"setup_continue": {},
@@ -97,6 +100,8 @@ var launcherActions = map[string]struct{}{
 	// Setup's Start step: the guided path or setting up by hand.
 	"setup_guided": {},
 	"setup_manual": {},
+	// Setup's Games step: go on without Pick your systems.
+	"setup_skip_systems": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
 	// Home in developer mode: keep new test jobs off the kit, or let them on.

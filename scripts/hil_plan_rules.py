@@ -35,8 +35,6 @@ def load_sibling(module_name, package=None):
 # these are the others. Match the rule so that a more specific exclusion
 # (e.g. documentation) always takes priority.
 SHARED_CONSUMERS = {
-    'sources/misteross/firmware/c64/**': ('core:de25-c64',),
-    'sources/misteross/scripts/build_c64_openrom.py': ('core:de25-c64',),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast'),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast',),
 }
@@ -150,12 +148,10 @@ RULES = [
     ('sources/mister-packages/packages/fabric/fes_fabric_de25_computer.yaml', 'none', None),
     ('sources/mister-packages/packages/fabric/fes_fabric_de25_ramtest.yaml', 'none', None),
     ('sources/mister-packages/packages/fabric/fes_fabric_de25_pr_control.yaml', 'none', None),
-    # DE25 now has deployed MENU and ZX81 packages. Keep board-qualified names:
-    # a DE10 package/HIL run cannot satisfy these consumers. Shared board code
-    # conservatively selects both DE25 packages; it does not require an OS image.
+    # Keep board-qualified names for DE25 packages: a DE10 package/HIL run
+    # cannot satisfy these consumers. Shared board code selects core:de25-ALL;
+    # it does not require an OS image.
     ('sources/misteross/boards/de25nano/producers/build_menu_package.py', 'overlay', 'core:de25-menu'),
-    ('sources/misteross/boards/de25nano/producers/build_zx81_package.py', 'overlay', 'core:de25-zx81'),
-    ('sources/misteross/boards/de25nano/producers/review_audio_clocks.py', 'overlay', 'core:de25-zx81'),
     ('sources/misteross/boards/de25nano/**/test_*.py', 'none', None),
     ('sources/misteross/boards/de25nano/**/*_tb.cpp', 'none', None),
     ('sources/misteross/boards/de25nano/**/*_harness.v', 'none', None),
@@ -170,20 +166,17 @@ RULES = [
     ('sources/misteross/boards/de25nano/ramtest/sdram.v', 'overlay', 'core:de25-ALL'),
     ('sources/misteross/boards/de25nano/ramtest_managed/**', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/boards/de25nano/producers/build_ramtest_package.py', 'overlay', 'core:de25-ramtest'),
-    ('sources/misteross/boards/de25nano/zx81/hps/**', 'overlay', 'core:de25-zx81'),
-    ('sources/misteross/boards/de25nano/zx81/rtl/**', 'overlay', 'core:de25-zx81'),
-    # The packaged ZX81 loads these.
-    ('sources/misteross/boards/de25nano/zx81/audio_review.py', 'overlay', 'core:de25-zx81'),
-    ('sources/misteross/boards/de25nano/zx81/build.py', 'overlay', 'core:de25-zx81'),
-    ('sources/misteross/boards/de25nano/zx81/firmware.py', 'overlay', 'core:de25-zx81'),
     # These remaining diagnostics have no deployed package consumer.
     *[('sources/misteross/boards/de25nano/' + path, 'none', None) for path in (
         'blinky.v', 'blinky.sv', 'blinky_tb.cpp', 'pins.qsf', 'clocks.sdc',
         'Makefile', 'test_build.py', 'test_de25nano.py', 'sim/**',
-        'ramtest/**', 'link-proof/**', 'reference-computer/**', 'zx81/**',
+        'ramtest/**', 'link-proof/**', 'reference-computer/**',
     )],
     ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
     ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
+    ('sources/misteross/boards/de25nano/cdi/**', 'overlay', 'core:de25-cdi'),
+    ('sources/misteross/boards/de25nano/producers/build_cdi_package.py', 'overlay', 'core:de25-cdi'),
+    ('sources/misteross/boards/de25nano/shared-rtl/fes_cdi_core.sv', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.
@@ -268,9 +261,6 @@ RULES = [
     # kit_software.py stages bundled objects for the host. Its catalog
     # objects can also be installed separately on an existing system.
     ('scripts/bundled_firmware.py', 'overlay', 'kit-go+host'),
-    # The replaceable C64 firmware is linked or uploaded on launch.
-    ('sources/misteross/firmware/c64/**', 'overlay', 'core:c64'),
-    ('sources/misteross/scripts/build_c64_openrom.py', 'overlay', 'core:c64'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
@@ -296,10 +286,10 @@ RULES = [
     ('sources/misteross/scripts/*slot_card*', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_zx81_bus_validation_cart.py', 'full', 'expansion-archive'),
-    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so
-    # its deployed RTL routes to core:de25-pcp5 rather than a DE10 core.
+    # fes.pcp5 and fes.cdi are registered only for de25-nano in
+    # config/core-recipes.toml, so their deployed RTL routes to a DE25 core.
     ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
+    ('sources/misteross/cores/fes-cdi/**', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),
@@ -342,46 +332,28 @@ def classify_path(path):
     # DE10 source closures. Keep their deployed package consumers explicit.
     de25 = {
         'sources/misteross/boards/de25nano/producers/build_menu_package.py':
-            ('core:de25-menu', ('core:de25-zx81',)),
-        'sources/misteross/boards/de25nano/producers/build_zx81_package.py':
-            ('core:de25-zx81', ()),
+            'core:de25-menu',
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
-            ('core:de25-hdmi-pr-shell', ()),
+            'core:de25-hdmi-pr-shell',
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_release.py':
-            ('core:de25-hdmi-pr-shell', ()),
+            'core:de25-hdmi-pr-shell',
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_persona_package.py':
-            ('core:de25-hdmi-pr-shell', ()),
-        'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':
-            ('core:de25-zx81', ()),
-        'sources/misteross/boards/de25nano/package/core_package.py':
-            ('core:de25-menu', ('core:de25-zx81',)),
-        'sources/misteross/boards/de25nano/package/export_core_package.py':
-            ('core:de25-menu', ('core:de25-zx81',)),
-        'sources/misteross/boards/de25nano/shared-rtl/fes_menu_reader.v':
-            ('core:de25-menu', ('core:de25-zx81',)),
-        'sources/misteross/boards/de25nano/shared-rtl/fes_menu_video.v':
-            ('core:de25-menu', ('core:de25-zx81',)),
+            'core:de25-hdmi-pr-shell',
     }
     local = de25.get(path)
     if local is None and path.startswith('sources/misteross/boards/de25nano/shared-rtl/'):
         name = Path(path).name
         if name in ('fes_menu_control.v', 'fes_menu_ddr.v',
                     'fes_menu_endpoint.v', 'fes_menu_top.v'):
-            local = ('core:de25-menu', ())
-        elif name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
-            local = ('core:de25-zx81', ())
+            local = 'core:de25-menu'
     if (local is None
             and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
                  or re.match(r'sources/misteross/boards/de25nano/[^/]+/hdmi_pr_persona/', path))
             and not path.endswith('.md')):
-        local = ('core:de25-hdmi-pr-shell', ())
+        local = 'core:de25-hdmi-pr-shell'
     if local is not None:
-        component, consumers = local
-        row = {'path': path, 'class': 'overlay', 'component': component,
-               'rule': 'DE25 board-local package input'}
-        if consumers:
-            row['consumers'] = list(consumers)
-        return row
+        return {'path': path, 'class': 'overlay', 'component': local,
+                'rule': 'DE25 board-local package input'}
     for pattern, category, component in RULES:
         if glob_matches(path, pattern):
             if component and '{' in component:

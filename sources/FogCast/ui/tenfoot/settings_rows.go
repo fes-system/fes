@@ -182,9 +182,9 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	switch id {
 	case settingsSectionFolders:
 		if n := len(a.settingsDraftLibraries); n > 0 {
-			return fmt.Sprintf("BIOS & media drives  ·  %d libraries", n)
+			return pluralCount(n, "folder", "folders") + "  ·  Add games"
 		}
-		return "BIOS & media drives"
+		return "Add games"
 	case settingsSectionFirmware:
 		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
@@ -237,33 +237,6 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 // do nothing there and are left out.
 func (a *App) settingsHostRowsLocked() bool {
 	return a.client == nil || !a.client.paired
-}
-
-func (a *App) settingsFolderRowsLocked() []SettingsRow {
-	rows := []SettingsRow{{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer"}}
-	if !a.settingsHostRowsLocked() {
-		return rows
-	}
-	rows = append(rows, a.settingsFamilyFolderRowsLocked()...)
-	for i, library := range a.settingsDraftLibraries {
-		root := strings.TrimSpace(library.Root)
-		if root == "" {
-			root = "(empty)"
-		}
-		rows = append(rows, SettingsRow{
-			ID:    fmt.Sprintf("library-%d", i),
-			Label: a.settingsSystemLabelLocked(library.System),
-			Value: root,
-		})
-	}
-	save := "saved"
-	if a.settingsLibrariesDirty {
-		save = a.padHintLocked("A save")
-	}
-	return append(rows,
-		SettingsRow{ID: "add-library", Label: "Add library", Value: a.padHintLocked("A add")},
-		SettingsRow{ID: "save-libraries", Label: "Save libraries", Value: save},
-	)
 }
 
 func (a *App) settingsDisplayRowsLocked() []SettingsRow {
@@ -746,20 +719,17 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
-	if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
-		if len(a.familyRootsLocked(sysID)) > 0 {
-			return settingsRemoveHint(kind, "edit path", "", leave)
-		}
-		if _, hasSug := a.familySuggestionLocked(sysID); hasSug {
-			return settingsActionHint(kind, "accept suggestion", "", leave)
-		}
-		return settingsActionHint(kind, "choose path", "", leave)
-	}
 	if _, ok := parseSettingsLibraryRowID(id); ok {
-		return settingsRemoveHint(kind, "path", "Left/Right system", leave)
+		if a.settingsLibrariesDirty {
+			return settingsRemoveHint(kind, "save", "Left/Right system", leave)
+		}
+		return "Left/Right system  " + westWord(kind) + " remove  " + backWord(kind) + " " + leave
 	}
 	if _, ok := parseSettingsFirmwareRowID(id); ok {
 		return settingsActionHint(kind, "details", "", leave)
+	}
+	if strings.HasPrefix(id, settingsSystemBIOSRowPrefix) {
+		return backWord(kind) + " " + leave
 	}
 	if _, ok := parseSettingsBluetoothDeviceRowID(id); ok {
 		if a.settingsConfirm == id {
@@ -836,10 +806,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "save targets", "", leave)
 	case "systems":
 		return settingsActionHint(kind, "browse systems", "", leave)
-	case "add-library":
-		return settingsActionHint(kind, "add library", "", leave)
-	case "save-libraries":
-		return settingsActionHint(kind, "save libraries", "", leave)
+	case settingsAddGamesID:
+		return settingsActionHint(kind, "add games", "", leave)
 	case "rescan-folders":
 		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":

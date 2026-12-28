@@ -321,10 +321,26 @@ The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
 fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
 the runtime descriptors.
 
+## The ZX81
+
+The ZX81 family (ZX81, ZX80, TS1000 and TS1500) followed into
+[fes-zx81](https://github.com/fes-system/fes-zx81). New with it:
+
+- **Open ROMs.** The family declares the free ROM it ships in
+  [`fes/firmware.toml`](#fesfirmwaretoml).
+- **Advisory nextpnr rows.** `advisory_recipes` in `fes/core.toml` replaced a
+  shared fes file.
+- **The DE25 client proof** no longer needs a real core: fes runs it on the
+  [reference computer](../sources/misteross/boards/de25nano/reference-computer/README.md).
+
+The Z80, the AY sound engine, the Z80 assembler and the socket experiments
+(`893`, `904` to `907`) stay in fes. Host code stays too: the tape format, the
+catalog rows and the runtime descriptors.
+
 ## Contributor how-to
 
 An in-tree family is one that `config/core-recipes.toml` lists in `families`
-(the C64 and the ZX81 while they move). A family repository must pin `fes_ref`;
+(none at the moment). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word

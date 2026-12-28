@@ -810,8 +810,11 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 		return state.BIOS
 	}
 	bios := readBIOS()
-	if len(bios) != 1 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
-		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") {
+	// The NES port's Famicom Disk System BIOS is a boot ROM the host finds in
+	// the BIOS folder by itself.
+	if len(bios) != 2 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
+		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") ||
+		bios[1].CoreID != "mister.nes" || !bios[1].Auto || bios[1].Label != "Famicom Disk System BIOS" || bios[1].ROMID != "nes_fds_bios" {
 		t.Fatalf("bios = %+v", bios)
 	}
 	// Wrong size: refused, nothing kept.
@@ -850,5 +853,133 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 	fake.mu.Unlock()
 	if scans != 0 {
 		t.Fatalf("scans = %d", scans)
+	}
+}
+
+func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+	games := t.TempDir()
+	neoDir := filepath.Join(games, "neogeo")
+	if err := os.MkdirAll(neoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	neo := fogcast.InstalledCorePackage{}
+	neo.Descriptor.Core = corepackage.Core{ID: "mister.neogeo", Name: "MiSTer Neo Geo"}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "neo", System: "neogeo", Path: neoDir}}},
+		packages:    []fogcast.InstalledCorePackage{neo},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["neogeo"],"core_systems":{"mister.neogeo":"neogeo"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	readBIOS := func() []contentBIOS {
+		response := client.do(http.MethodGet, "/api/state", nil, true)
+		var state contentState
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+			t.Fatalf("state = %d", response.StatusCode)
+		}
+		return state.BIOS
+	}
+	bios := readBIOS()
+	var parts []string
+	for _, need := range bios {
+		if need.CoreID != "mister.neogeo" || !need.Auto || len(need.Files) != 0 || need.Core != "Neo Geo" {
+			t.Fatalf("need = %+v", need)
+		}
+		parts = append(parts, need.ROMID+"="+strings.Join(need.Names, "|"))
+	}
+	if !slices.Equal(parts, []string{"system=sp-s2.sp1|neo-epo.sp1", "lo=000-lo.lo", "sfix=sfix.sfix|sfix.sfx"}) || !strings.Contains(bios[0].Hint, "neogeo.zip") {
+		t.Fatalf("parts = %v hint %q", parts, bios[0].Hint)
+	}
+	// A plain file under another name is refused: the host looks for names.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=lo&name=lo.bin", make([]byte, 128<<10), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong name = %d", response.StatusCode)
+	}
+	// MAME's neogeo.zip as it is: the three parts come out of it, by name.
+	var zipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	for name, size := range map[string]int{"sp-s2.sp1": 128 << 10, "000-lo.lo": 128 << 10, "SFIX.SFIX": 128 << 10, "sm1.sm1": 128 << 10, "uni-bios_4_0.rom": 128 << 10} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=neogeo.zip", zipped.Bytes(), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("neogeo.zip = %d", response.StatusCode)
+	}
+	entries, _ := os.ReadDir(filepath.Join(neoDir, "BIOS"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"000-lo.lo", "sfix.sfix", "sp-s2.sp1"}) {
+		t.Fatalf("BIOS folder = %v", names)
+	}
+	for _, need := range readBIOS() {
+		if len(need.Files) != 1 {
+			t.Fatalf("after zip: %+v", need)
+		}
+	}
+	// A ZIP with none of them says which files it wanted.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=other.zip", zipHolding(t, "x.bin", 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other zip = %d", response.StatusCode)
+	}
+}
+
+// A PlayStation BIOS uploaded through the package's own firmware row (older
+// kit software) sits in the PlayStation folder's BIOS folder: the page lists
+// only the part the host reads, and finds that file.
+func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
+	games := t.TempDir()
+	psxDir := filepath.Join(games, "psx")
+	if err := os.MkdirAll(filepath.Join(psxDir, catalog.BIOSFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(psxDir, catalog.BIOSFolder, "scph1001.bin"), make([]byte, 512<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	psx := fogcast.InstalledCorePackage{}
+	psx.Descriptor.Core = corepackage.Core{ID: protocol.MisterPsxCore, Name: "MiSTer PSX"}
+	psx.Descriptor.ROM = &corepackage.ROM{ID: "bios", Role: protocol.FirmwareRole, SourceSize: 512 << 10}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "psx", System: protocol.PsxPlatform, Path: psxDir}}},
+		packages:    []fogcast.InstalledCorePackage{psx},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["psx"],"core_systems":{"`+protocol.MisterPsxCore+`":"psx"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	bios, err := page.biosState(t.Context())
+	if err != nil || len(bios) != 1 || !bios[0].Auto || bios[0].ROMID != "bios" || len(bios[0].Files) != 1 {
+		t.Fatalf("bios = %+v err=%v", bios, err)
 	}
 }

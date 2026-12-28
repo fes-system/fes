@@ -516,7 +516,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	}
 	switch id {
 	case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume",
-		"setup_offline", "setup_static", "setup_update", "setup_channel", "setup_guided", "setup_manual":
+		"setup_offline", "setup_static", "setup_update", "setup_channel", "setup_guided", "setup_manual",
+		"setup_skip_systems":
 		a.runSetupActionLocked(id)
 	case "setup_swap_ab":
 		a.setupSwapABLocked()
@@ -524,6 +525,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 		a.openRoomControllersLocked()
 	case "games_folders":
 		a.openRoomGamesFoldersLocked(system)
+	case "games_places_done":
+		a.gamesPlacesDoneLocked()
 	case "kit_hold":
 		a.toggleKitHoldLocked()
 	case "local_shell":

@@ -48,7 +48,8 @@ DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
 DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
-DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go")
+DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go",
+                         "scripts/powerboat/de25_nds_smoke/buttons.S")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -822,8 +823,8 @@ SIMULATION_FAMILIES = {
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    "fes.zx81": ("zx81", "zx81-openrom", "z80", *_AUDIO),
-    "fes.c64": ("c64", "6502", *_AUDIO),
+    # The CD-i with its 68070 and the shared SDRAM controller.
+    "fes.cdi": ("cdi", "m68070", "sdram", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {

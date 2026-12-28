@@ -88,7 +88,7 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Start", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-start" && roomTextHas(s, "HOW DO YOU WANT TO START?") && roomTextHas(s, "4 START")
+		return s.Room.ID == "example.setup-start" && roomTextHas(s, "HOW DO YOU WANT TO START?") && roomTextHas(s, "4 GAMES")
 	})
 	if d := snap.Room.Destination; d.LauncherAction != "setup_guided" {
 		t.Fatalf("Start opens on %+v", d)
@@ -97,18 +97,18 @@ func TestFirstRunGoesThroughEachStepThenHome(t *testing.T) {
 	// systems (no catalog here, so it offers Continue).
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "Folders", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?") && roomTextHas(s, "4 START")
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?") && roomTextHas(s, "4 GAMES")
 	})
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Systems", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-systems" && roomTextHas(s, "PICK YOUR SYSTEMS") && roomTextHas(s, "4 START") && roomTextHas(s, "Can't reach the catalog")
+		return s.Room.ID == "example.setup-systems" && roomTextHas(s, "PICK YOUR SYSTEMS") && roomTextHas(s, "5 SYSTEMS") && roomTextHas(s, "Can't reach the catalog")
 	})
 	if d := snap.Room.Destination; d.LauncherAction != "setup_continue" {
 		t.Fatalf("Systems without a catalog opens on %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitRoom(t, app, "example.setup-ready")
-	if !roomTextHas(snap, "5 READY") {
+	if !roomTextHas(snap, "6 READY") {
 		t.Fatal("Ready has no step tabs")
 	}
 	waitFor(t, app, "Ready rows", func(s Snapshot) bool {
@@ -809,9 +809,12 @@ func roomTextRun(s Snapshot, texts ...string) bool {
 // The games folder step names the kit's web page, so games can come from a
 // computer's browser instead of a folder address typed on a pad.
 func TestSetupFoldersNamesTheGamesPage(t *testing.T) {
-	for _, tc := range []struct{ reply, want string }{
-		{`{"port":8080,"pin":"123456","pin_required":true}`, "Or add games from a computer: open http://192.0.2.7:8080 · PIN 123456"},
-		{`{"port":8080,"pin":"123456","pin_required":false}`, "Or add games from a computer: open http://192.0.2.7:8080"},
+	for _, tc := range []struct {
+		reply   string
+		withPIN bool
+	}{
+		{`{"port":8080,"pin":"123456","pin_required":true}`, true},
+		{`{"port":8080,"pin":"123456","pin_required":false}`, false},
 	} {
 		host := newRoomHost(t)
 		host.contentPage = tc.reply
@@ -822,10 +825,32 @@ func TestSetupFoldersNamesTheGamesPage(t *testing.T) {
 		app.mu.Lock()
 		app.openSetupStepLocked(setupStepIndex("folders"))
 		app.mu.Unlock()
-		snap := waitFor(t, app, "games page line", func(s Snapshot) bool {
-			return s.Room.ID == "example.setup-folders" && roomTextIs(s, tc.want)
+		snap := waitFor(t, app, "games page address", func(s Snapshot) bool {
+			return s.Room.ID == "example.setup-folders" && roomTextIs(s, "192.0.2.7:8080")
 		})
+		if got := roomTextIs(snap, "123456"); got != tc.withPIN {
+			t.Fatalf("PIN shown = %v, want %v", got, tc.withPIN)
+		}
 		assertSetupTextClearOfButtons(t, snap)
 		writeHomeScreenshot(t, snap, "setup-folders-games-page")
+	}
+}
+
+// The games step's "Not now" goes on past Pick your systems.
+func TestSetupSkipSystemsGoesPastPickYourSystems(t *testing.T) {
+	app := startFirstRun(t, t.TempDir(), 1280, 720)
+	waitRoom(t, app, "example.setup-controllers")
+	app.mu.Lock()
+	app.setup.guided = true
+	app.openSetupStepLocked(setupStepIndex("folders"))
+	app.runSetupActionLocked("setup_skip_systems")
+	app.mu.Unlock()
+	waitRoom(t, app, "example.setup-ready")
+	// Anywhere but the games step it does nothing.
+	app.mu.Lock()
+	app.runSetupActionLocked("setup_skip_systems")
+	app.mu.Unlock()
+	if id := app.Snapshot().Room.ID; id != "example.setup-ready" {
+		t.Fatalf("setup_skip_systems on Ready moved to %s", id)
 	}
 }

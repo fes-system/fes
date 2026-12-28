@@ -60,11 +60,12 @@ To select DE25-Nano through the same command, pass the preparation board
 explicitly:
 
 ```sh
-make core-dev CORE_DEV_ARGS='prepare --board de25-nano --core fes.zx81 --output out/core-dev/de25-zx81-001'
+make core-dev CORE_DEV_ARGS='prepare --board de25-nano --core fes.pcxt-dos --output out/core-dev/de25-pcxt-001'
 ```
 
-Registered DE25 recipes currently cover `fes.menu`, `fes.zx81`, `fes.spectrum`,
-`fes.atari-st`, `fes.c64` and `fes.pcxt-dos`. Unsupported board/core pairs fail
+Registered DE25 recipes currently cover `fes.menu`, `fes.pcxt-dos`,
+`fes.ramtest`, `fes.pc386` and `fes.pcp5`. A family in its own repository builds
+from its assembled tree ([native core repositories](native-core-repos.md)). Unsupported board/core pairs fail
 before source staging or compilation. DE25 uses its authenticated Quartus Pro
 26.3 producer, vendor source archive, canonical Qsys/QIP generation (#2090) and
 complete timing/signoff gate before package export. An ineligible candidate
@@ -127,7 +128,8 @@ restart without reimport, and the second launch must report the same composition
 
 ### ZX81 keyboard quick-start
 
-With the selected toolchain/package cache available, prepare a new candidate:
+The ZX81 lives in [fes-zx81](https://github.com/fes-system/fes-zx81). In its assembled tree,
+with the selected toolchain/package cache available, prepare a new candidate:
 
 ```sh
 mkdir -p out/core-dev

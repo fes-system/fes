@@ -192,7 +192,7 @@ struct Port {
 			(down ? FesDe25NdsLoaderPenDown : 0));
 	}
 
-	void Controls(const NdsControls& c)
+	std::uint32_t Controls(const NdsControls& c, std::uint16_t pads)
 	{
 		if (c.keys > FesDe25NdsLoaderKeysMask || c.touch_x > FesDe25NdsLoaderTouchXMask ||
 			c.touch_y > (FesDe25NdsLoaderTouchYMask >> FesDe25NdsLoaderTouchYShift) ||
@@ -200,8 +200,10 @@ struct Port {
 			throw Error{ErrorCode::invalid_request, "DS input out of range", "input"};
 		Touch(c.touch_x, c.touch_y, c.pen_down);
 		Write32(FesDe25NdsLoaderMicOffset, std::uint32_t(c.mic_sample) & FesDe25NdsLoaderMicMask);
-		Write32(FesDe25NdsLoaderKeysOffset, c.keys | (c.lid_closed ? FesDe25NdsLoaderLidClosed : 0) |
-			(c.pause ? FesDe25NdsLoaderPause : 0));
+		const auto keys = c.keys | (c.lid_closed ? FesDe25NdsLoaderLidClosed : 0) |
+			(c.pause ? FesDe25NdsLoaderPause : 0);
+		Write32(FesDe25NdsLoaderKeysOffset, keys | pads);
+		return keys;
 	}
 
 	void SeedRtc()
@@ -376,6 +378,8 @@ struct De25NdsLoader::Session {
 	Fd directory;
 	std::string backup_name;
 	std::uint32_t card_size = 0, media = 0;
+	std::uint32_t control_keys = 0;
+	std::uint16_t pad_keys[2] = {};
 	std::uint16_t adc_x[kNdsWidth], adc_y[kNdsHeight];
 	Bytes original, backup;
 	bool save = false;
@@ -441,7 +445,7 @@ Error De25NdsLoader::LoadImage(const De25NdsImage& image, std::uint64_t deadline
 		port.WaitStopped();
 		data.upload->stage(port, clock_, deadline, pending->original.empty() ? nullptr : &pending->original);
 		data.card.CheckUnchanged();
-		port.Controls({});
+		port.Controls({}, 0);
 		port.SeedRtc();
 		port.Budget();
 		session_ = std::move(pending);
@@ -486,6 +490,27 @@ Error De25NdsLoader::SetTouch(unsigned x, unsigned y, bool down, std::uint64_t d
 	});
 }
 
+Error De25NdsLoader::ApplyController(std::uint8_t index, std::uint16_t buttons, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!session_ || session_->phase != Session::running || index >= 2 || buttons > kControllerButtonMask)
+		return {ErrorCode::invalid_request, "invalid or inactive DS controller", "input"};
+	// Protocol 2 bit order: Up, Down, Left, Right, A, B, Select, Start, X, Y, L, R.
+	// The loader uses the DS KEYINPUT and EXTKEYIN order, active high.
+	constexpr unsigned key_bits[] = {6, 7, 5, 4, 0, 1, 2, 3, 10, 11, 9, 8};
+	std::uint16_t keys = 0;
+	for (unsigned bit : key_bits) {
+		keys |= (buttons & 1u) << bit;
+		buttons >>= 1;
+	}
+	return Checked(ErrorCode::io_failed, "input", [&] {
+		Port port(mmio_, clock_, deadline);
+		port.Write32(FesDe25NdsLoaderKeysOffset, session_->control_keys | session_->pad_keys[index ^ 1] | keys);
+		session_->pad_keys[index] = keys;
+		port.Budget();
+	});
+}
+
 Error De25NdsLoader::ApplyControls(const NdsControls& controls, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -493,7 +518,7 @@ Error De25NdsLoader::ApplyControls(const NdsControls& controls, std::uint64_t de
 		return {ErrorCode::invalid_request, "DS input is unavailable", "input"};
 	return Checked(ErrorCode::io_failed, "input", [&] {
 		Port port(mmio_, clock_, deadline);
-		port.Controls(controls);
+		session_->control_keys = port.Controls(controls, session_->pad_keys[0] | session_->pad_keys[1]);
 		port.Budget();
 	});
 }

@@ -23,7 +23,8 @@ class TestNDSFixture(unittest.TestCase):
         self.staged = self.work / "prebuilt"
         self.staged.mkdir()
         self.manifest()
-        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock", "wdepth")
+        guests = ("touch", "save", "flash", "kites", "parquet", "ribbons", "loopback",
+                  "capacity", "regatta", "clock", "wdepth", "buttons")
         self.images = {name: name.encode() for name in guests}
         self.assertEqual(set(self.images), set(fixture.CARDS))
         for name, data in self.images.items():
@@ -51,6 +52,13 @@ class TestNDSFixture(unittest.TestCase):
         for guest, data in self.images.items():
             self.assertEqual((self.output / (guest + ".nds")).read_bytes(), data)
 
+    def test_changed_button_probe_stops_before_build(self):
+        with mock.patch.object(fixture, "BUTTONS_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "controller probe"):
+                fixture.prepare(self.package, self.output)
+        self.build.assert_not_called()
+        self.assertFalse(self.output.exists())
+
     def test_exact_family_revision(self):
         fixture.prepare(self.package, self.output)
         self.read.assert_called_once_with(fixture.REPOSITORY, "a" * 40, mock.ANY)
@@ -74,6 +82,15 @@ class TestNDSFixture(unittest.TestCase):
         self.build.assert_not_called()
         self.assertFalse(self.output.exists())
 
+    def test_missing_parquet_source_blocks_build_and_prestaged(self):
+        del self.files["cores/fes-nds/diagnostic/parquet9.S"]
+        missing = "missing DS diagnostic source .*parquet9"
+        for candidate in (None, self.staged):
+            with self.subTest(candidate=candidate), self.assertRaisesRegex(ValueError, missing):
+                fixture.prepare(self.package, self.output, candidate)
+        self.build.assert_not_called()
+        self.assertFalse(self.output.exists())
+
     def test_prestaged_digest(self):
         for guest, data in self.images.items():
             card = self.staged / (guest + ".nds")
@@ -87,10 +104,13 @@ class TestNDSFixture(unittest.TestCase):
         self.assert_cards()
 
     def test_incomplete_card_set(self):
-        (self.staged / "ribbons.nds").unlink()
-        with self.assertRaises(FileNotFoundError):
-            fixture.prepare(self.package, self.output, self.staged)
-        self.assertFalse(self.output.exists())
+        for guest, data in self.images.items():
+            card = self.staged / (guest + ".nds")
+            card.unlink()
+            with self.subTest(guest=guest), self.assertRaises(FileNotFoundError):
+                fixture.prepare(self.package, self.output, self.staged)
+            self.assertFalse(self.output.exists())
+            card.write_bytes(data)
         self.build.assert_not_called()
         self.build.side_effect = lambda work, name: b"bad" if name == "loopback" else self.images[name]
         with self.assertRaisesRegex(ValueError, "loopback card digest mismatch"):
@@ -106,16 +126,30 @@ class TestNDSFixture(unittest.TestCase):
         self.assertEqual(prior.read_bytes(), b"existing")
 
 
-class TestWDepthFixture(unittest.TestCase):
-    def test_wdepth_entry_points(self):
+class TestSharedArm7Fixture(unittest.TestCase):
+    def test_entry_points(self):
+        for guest in ("wdepth", "parquet"):
+            with (self.subTest(guest=guest), tempfile.TemporaryDirectory() as work,
+                  mock.patch.object(subprocess, "run") as run):
+                work = Path(work)
+                (work / (guest + ".nds")).write_bytes(guest.encode())
+                self.assertEqual(fixture.build(work, guest), guest.encode())
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertIn(("arm-none-eabi-as", "-o", guest + "9.o", guest + "9.S"), commands)
+                self.assertIn(("arm-none-eabi-as", "-o", "arm7.o", "arm7.S"), commands)
+                self.assertEqual(commands[-1][-4:], ("image.py", guest + "9.bin", "arm7.bin", guest + ".nds"))
+
+
+class TestButtonsFixture(unittest.TestCase):
+    def test_controller_entry_points(self):
         with tempfile.TemporaryDirectory() as work, mock.patch.object(subprocess, "run") as run:
             work = Path(work)
-            (work / "wdepth.nds").write_bytes(b"wdepth")
-            self.assertEqual(fixture.build(work, "wdepth"), b"wdepth")
+            (work / "buttons.nds").write_bytes(b"buttons")
+            self.assertEqual(fixture.build(work, "buttons"), b"buttons")
         commands = [call.args[0] for call in run.call_args_list]
-        self.assertIn(("arm-none-eabi-as", "-o", "wdepth9.o", "wdepth9.S"), commands)
-        self.assertIn(("arm-none-eabi-as", "-o", "arm7.o", "arm7.S"), commands)
-        self.assertEqual(commands[-1][-4:], ("image.py", "wdepth9.bin", "arm7.bin", "wdepth.nds"))
+        self.assertIn(("arm-none-eabi-as", "-o", "buttons9.o", "buttons.S"), commands)
+        self.assertIn(("arm-none-eabi-as", "--defsym", "ARM7=1", "-o", "buttons7.o", "buttons.S"), commands)
+        self.assertEqual(commands[-1][-4:], ("image.py", "buttons9.bin", "buttons7.bin", "buttons.nds"))
 
 
 class TestClockFixture(unittest.TestCase):

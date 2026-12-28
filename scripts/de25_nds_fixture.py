@@ -27,6 +27,7 @@ SOURCES = {
     "kites9.S": "b159de1a7a1fa76d4c2aea2f10a71179d6ae4a26304fd1bb6f4b97e3c06ce656",
     "loopback7.S": "fe9c171f7ce3a33c9feed46ba67898d04d8095140da089a50eb6eae48658badb",
     "loopback9.S": "ba7e25f9d12e9a5e44690fdf1a46908267b4db80198f09bb31519f87ea7c6ee7",
+    "parquet9.S": "f0c35313e4723118499cc7fb1d22e344d5631d3df6b114fa2aa23fe4ee0000ef",
     "regatta9.S": "f77fb267f76cb10e56cc6f3703887a7a357386e8563a3b4b302eaf334bf96555",
     "ribbons9.S": "60dccf7bbf8f7d5aa945550c79e01fe40b0d6dce0ded971cb0886a0ba3eca533",
     "save7.S": "f73504a1d712c351ebb7ca1e30e9ac9d20966d1eb844ebc6674bfe01fc04db69",
@@ -36,13 +37,17 @@ SOURCES = {
     "wdepth9.S": "d1fbb4ebb3a776e7120fa78fc65c5d9d11b45166c16d50a1fd0bd504ead20243",
     "image.py": "7a825a245c54c06980b651eb7e0248eb4d85ae594e545e63f3c1406679587508",
 }
+BUTTONS = Path(__file__).parent / "powerboat/de25_nds_smoke/buttons.S"
+BUTTONS_SHA256 = "be28ad59d044a7ff621055a25b109bd0a686dff0ed84839c8c353b5c7c2402ba"
 CARDS = {
+    "buttons": "e596527531fb2cd7bdf84bacb4536ec2bd8c66b3783f7bea1998efffbb0b24f7",
     "touch": "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
     "save": "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
     "capacity": "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
     "clock": "5d7dcf6ec4c04abafaa50f0dd86b0eaa391563d91c4944f6742ddb8ea9eec42c",
     "flash": "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
     "kites": "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+    "parquet": "49d9b8ad76e77dafed6c9844921730feb181cbd40b5018c762ee6372dabd28e9",
     "regatta": "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
     "ribbons": "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
     "loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
@@ -55,9 +60,13 @@ def build(work, guest):
         subprocess.run(cmd, cwd=work, check=True, timeout=30)
 
     arm9 = "save9" if guest == "flash" else guest + "9"
-    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity", "regatta", "wdepth") else guest + "7"
+    arm7 = "arm7" if guest in ("kites", "parquet", "ribbons", "capacity", "regatta", "wdepth") else guest + "7"
     for cpu, address in ((arm9, "0x02000000"), (arm7, "0x03800000")):
-        if cpu == "clock7":
+        if guest == "buttons":
+            binary = cpu + ".o"
+            flags = ("--defsym", "ARM7=1") if cpu == "buttons7" else ()
+            run("arm-none-eabi-as", *flags, "-o", binary, "buttons.S")
+        elif cpu == "clock7":
             # Clock shares one source. Its ARM7 entry is position-independent.
             binary = "clock7.o"
             run("arm-none-eabi-as", "--defsym", "ARM7=1", "-o", binary, "clock9.S")
@@ -100,6 +109,13 @@ def prepare(package, output, prebuilt=None):
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError(f"review changed DS diagnostic source {path} before running its checks")
             (work / name).write_bytes(data)
+
+        # This controller probe belongs to the FES input path. It also
+        # runs on previously sealed family packages with the same loader.
+        buttons = BUTTONS.read_bytes()
+        if hashlib.sha256(buttons).hexdigest() != BUTTONS_SHA256:
+            raise ValueError("review changed DS controller probe before running its checks")
+        (work / "buttons.S").write_bytes(buttons)
 
         cards = {}
         for guest, expected in CARDS.items():

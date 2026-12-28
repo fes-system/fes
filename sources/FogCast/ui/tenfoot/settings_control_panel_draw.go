@@ -944,12 +944,17 @@ func drawGenericPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	if descH >= 24*s {
 		box := rectI{pane.X + pad, descY, pane.W - 2*pad, descH}
 		drawRetroBevel(dev, box, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
+		// The focused row's own words, where it has them, say what it is
+		// and what to do; otherwise the section's.
 		desc := settingsSectionDescription(snap.Settings.Section)
+		if i := snap.Settings.Index; snap.Settings.Section != settingsSectionList && i >= 0 && i < len(snap.Settings.Rows) && snap.Settings.Rows[i].Description != "" {
+			desc = snap.Settings.Rows[i].Description
+		}
 		wrapSize := bodySize
 		if pal.bodyFace == gfx.WeightTerminal {
 			wrapSize = bodySize * 2
 		}
-		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, 4, pal.bodyFace) {
+		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, max(4, (box.H-8*s)/(14*s)), pal.bodyFace) {
 			drawRetroLine(dev, labels, used, "", box.X+5*s, box.Y+4*s+i*14*s, box.W-10*s, bodySize, pal.bodyFace, pal.textLight, line)
 		}
 	}

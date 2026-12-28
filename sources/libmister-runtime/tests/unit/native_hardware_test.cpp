@@ -9506,19 +9506,47 @@ void TestNdsSession()
 	if (!first.ok()) fprintf(stderr, "DS load: %s\\n", first.message.c_str());
 	assert(first.ok());
 	assert(hardware.SetNdsTouch(64, 64, true).ok() && port.reg[9] == 0x85800480);
-	assert(hardware.SetController(0, 1, 0).ok() && port.reg[9] == 0x85800480);
-	assert(hardware.SetController(0, 0, 0).ok() && port.reg[9] == 0x85800480);
-	assert(hardware.SetSessionDisplay(true, true).ok() && !port.reg[9]);
+	mister::KeyboardHidRows hid{};
+	hid[0] = 0x10; // USB A independently holds the DS X button.
+	assert(hardware.SetKeyboardHid(hid).ok());
+	const auto gp_writes = bridge.writes;
+	// Each pad alone can reach all twelve DS buttons. Exercise single-bit
+	// replacement snapshots so a swapped direction or retained bit is visible.
+	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x01,0x02,0x04,0x08,0x400,0x800,0x200,0x100};
+	for (unsigned pad : {0, 1}) {
+		unsigned button = 1;
+		for (auto keys : expected) {
+			const auto writes = port.writes;
+			assert(hardware.SetController(pad, button, 0).ok());
+			assert(port.writes == writes + 1 && port.reg[8] == keys && port.reg[9] == 0x85800480);
+			button <<= 1;
+		}
+		assert(hardware.SetController(pad, 0, 0).ok() && !port.reg[8]);
+	}
+	assert(bridge.writes == gp_writes && bridge.endpoint.rows[0] == 0x10);
+	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x401); // A + X
+	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x501); // X + R
+	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x500);
+	const auto pad_writes = port.writes;
+	assert(hardware.SetController(1, 0, 1).code == mister::ErrorCode::unsupported_interface);
+	assert(hardware.SetController(2, 0, 0).code == mister::ErrorCode::invalid_request);
+	assert(hardware.SetController(1, 0x1000, 0).code == mister::ErrorCode::invalid_request);
+	assert(port.writes == pad_writes && port.reg[8] == 0x500 && port.reg[9] == 0x85800480);
+	assert(hardware.SetController(0, 0xfff, 0).ok() && port.reg[8] == 0xfff);
+	assert(hardware.SetSessionDisplay(true, true).ok() && !port.reg[8] && !port.reg[9]);
+	assert(!bridge.endpoint.rows[0]);
+	assert(hardware.SetController(1, 0xfff, 0).ok() && !port.reg[8]);
 	assert(hardware.SetNdsTouch(64, 64, true).ok() && !port.reg[9]);
 	assert(hardware.SetSessionDisplay(true, false).ok());
+	assert(hardware.SetController(0, 0x400, 0).ok() && port.reg[8] == 0x200);
 	assert(hardware.SetNdsTouch(255, 191, true).ok() && port.reg[9] == 0x8e6e0ef2);
-	assert(hardware.SetNdsTouch(0, 0, false).ok() && !port.reg[9]);
+	assert(hardware.SetNdsTouch(0, 0, false).ok() && !port.reg[9] && port.reg[8] == 0x200);
 	assert(loader.active() && port.running && window.IsOpen());
 	assert(port.ram.at(0x800000) == 0xff);
 	port.ram.at(0x800000) = 0xa5;
 	// Unprepared replacement must leave both the old game and its save intact.
 	assert(!hardware.LoadCore(admit(), 3).error.ok());
-	assert(port.running && port.starts == 1 && window.IsOpen());
+	assert(port.running && port.starts == 1 && window.IsOpen() && port.reg[8] == 0x200);
 	// An invalid destination must not stop the old guest or follow a link.
 	auto rejected = files;
 	rejected.game_id = "second";
@@ -9541,6 +9569,7 @@ void TestNdsSession()
 	port.fail_stop = false;
 	assert(launch(5).ok());
 	assert(port.starts == 2 && port.running && port.ram.at(0x800000) == 0xa5);
+	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x800);
 	port.ram.at(0x800001) = 0x64;
 	// Direct process handoff requires idle MENU. A failed snapshot and
 	// then a conflicting writer must retain the grant and the MENU target.
@@ -9563,11 +9592,25 @@ void TestNdsSession()
 	assert(hardware.LoadIdle().error.ok() && hardware.menu_display().available);
 	assert(!window.IsOpen() && !loader.active() && fpga.calls == programs + 1);
 	port.block_mmio = false;
-	assert(launch(6).ok() && port.ram.at(0x800001) == 0x64);
+	// A loader alone does not advertise controller ports.
+	TempDirectory no_pads(workspace.path);
+	auto no_pads_manifest = manifest;
+	ReplaceAll(&no_pads_manifest, "[[interfaces]]\nid = \"fes.gamepad.ports\"\nmajor = 1\nminor = 0\nrequired = true\n", "");
+	no_pads.File("manifest.toml", no_pads_manifest);
+	no_pads.File("core.rbf", rbf);
+	OpenedCorePackage no_pads_package;
+	assert(OpenCorePackage(no_pads.path, "", &no_pads_package).ok());
+	bridge.endpoint.set_capabilities(caps & ~FesComputerCapabilityGamepadPorts);
+	assert(hardware.AdmitCorePackage(no_pads.path, no_pads_package.package_id, &next).ok());
+	assert(hardware.PrepareNds(next.get(), files).ok() && hardware.LoadCore(std::move(next), 6).error.ok());
+	assert(hardware.SetController(0, 0x100, 0).code == mister::ErrorCode::unsupported_interface && !port.reg[8]);
+	assert(hardware.LoadIdle().error.ok());
+	bridge.endpoint.set_capabilities(caps);
+	assert(launch(7).ok() && port.ram.at(0x800001) == 0x64);
 	// The outgoing game saves even when its replacement fails to program.
 	port.ram.at(0x800002) = 0x35;
 	fpga.fail_call = fpga.calls + 1;
-	assert(!launch(7).ok() && fpga.calls == fpga.fail_call);
+	assert(!launch(8).ok() && fpga.calls == fpga.fail_call);
 	assert(!window.IsOpen() && !port.running && !loader.active());
 	auto backup = mister_test::nds::ReadFile(path);
 	assert(backup.size() == 512 && backup[0] == 0xa5 && backup[1] == 0x64 && backup[2] == 0x35);

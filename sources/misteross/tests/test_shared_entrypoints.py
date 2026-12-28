@@ -223,7 +223,6 @@ class SharedEntrypointTests(unittest.TestCase):
         environment.pop("PYTHON", None)
         for target, script in (
             ("build-fes-pong", "scripts/build_fes_pong.py"),
-            ("build-fes-zx81", "scripts/build_fes_zx81_oss.py"),
             ("build-fes-coleco", "scripts/build_fes_coleco_socket_v2.py"),
         ):
             with self.subTest(target=target):

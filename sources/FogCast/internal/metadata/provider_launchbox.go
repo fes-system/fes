@@ -145,6 +145,7 @@ func LoadLaunchBoxCatalog(reader io.Reader) (*LaunchBoxCatalog, error) {
 			protocol.SystemGameBoyColor: nil,
 			protocol.SystemAtari2600:    nil,
 			protocol.SystemColecoVision: nil,
+			protocol.SystemSG1000:       nil,
 			protocol.SystemAtariLynx:    nil,
 		},
 		covers: make(map[string]string),
@@ -245,6 +246,8 @@ func launchBoxSystem(platform string) (protocol.System, bool) {
 		return protocol.SystemAtari2600, true
 	case "ColecoVision":
 		return protocol.SystemColecoVision, true
+	case "Sega SG-1000":
+		return protocol.SystemSG1000, true
 	case "Atari Lynx":
 		return protocol.SystemAtariLynx, true
 	default:

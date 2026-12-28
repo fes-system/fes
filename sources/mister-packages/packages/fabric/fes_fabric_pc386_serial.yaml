@@ -1,0 +1,59 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.pc386-serial
+description: >-
+  COM1 NS16550A UART (3F8h-3FFh, IRQ 4) byte-stream and modem-line transport for
+  DE25 pc386 cores over the fixed HPS DDR window region 0x02580000..0x0258FFFF
+  (64 KiB). The FPGA implements pc386_uart with a zero-M20K single-beat DDR
+  bridge while the runtime terminates the stream as a virtual Hayes AT modem,
+  TCP null-modem bridge, or SLIP/PPP link.
+
+  Control-page words (64-bit aligned, relative to FesPc386SerialControlOffset):
+    Host-written cacheline (0x0000..0x003F):
+      0x0000 (HostCtl):
+        [31:0] magic (0x53455231 "SER1"), [47:32] gen,
+        [48] enable, [49] cts, [50] dsr, [51] ri, [52] dcd, [53] turbo_baud
+      0x0008 (HostTxConsumed):
+        [31:0] tx_consumed, [47:32] gen
+      0x0010 (HostRxProduced):
+        [31:0] rx_produced, [47:32] gen
+
+    Core-written cacheline (0x0040..0x007F):
+      0x0040 (CoreTxProduced):
+        [31:0] tx_produced, [47:32] gen,
+        [48] dtr, [49] rts, [50] tx_overflow
+      0x0048 (CoreRxConsumed):
+        [31:0] rx_consumed, [47:32] gen
+
+  Rings (relative to FesPc386SerialWindowOffset):
+    0x00001000 TxRing: 2048 x 64-bit slots ({56'd0, tx_byte[7:0]})
+    0x00005000 RxRing: 2048 x 64-bit slots ({56'd0, rx_byte[7:0]})
+major: 1
+minor: 0
+constants:
+  - {name: FesPc386SerialMagic, value: 0x53455231}
+  - {name: FesPc386SerialVersion, value: 0x00010000}
+  - {name: FesPc386SerialWindowOffset, value: 0x02580000}
+  - {name: FesPc386SerialWindowBytes, value: 0x00010000}
+  - {name: FesPc386SerialControlOffset, value: 0x00000000}
+  - {name: FesPc386SerialControlBytes, value: 0x00001000}
+  - {name: FesPc386SerialHostCtlOffset, value: 0x0000}
+  - {name: FesPc386SerialHostTxConsumedOffset, value: 0x0008}
+  - {name: FesPc386SerialHostRxProducedOffset, value: 0x0010}
+  - {name: FesPc386SerialCoreTxProducedOffset, value: 0x0040}
+  - {name: FesPc386SerialCoreRxConsumedOffset, value: 0x0048}
+  - {name: FesPc386SerialHostCtlEnableBit, value: 1}
+  - {name: FesPc386SerialHostCtlCtsBit, value: 2}
+  - {name: FesPc386SerialHostCtlDsrBit, value: 4}
+  - {name: FesPc386SerialHostCtlRiBit, value: 8}
+  - {name: FesPc386SerialHostCtlDcdBit, value: 16}
+  - {name: FesPc386SerialHostCtlTurboBaudBit, value: 32}
+  - {name: FesPc386SerialCoreTxProducedDtrBit, value: 1}
+  - {name: FesPc386SerialCoreTxProducedRtsBit, value: 2}
+  - {name: FesPc386SerialCoreTxProducedTxOverflowBit, value: 4}
+  - {name: FesPc386SerialTxRingOffset, value: 0x00001000}
+  - {name: FesPc386SerialTxRingSlots, value: 2048}
+  - {name: FesPc386SerialTxRingBytes, value: 0x00004000}
+  - {name: FesPc386SerialRxRingOffset, value: 0x00005000}
+  - {name: FesPc386SerialRxRingSlots, value: 2048}
+  - {name: FesPc386SerialRxRingBytes, value: 0x00004000}

@@ -15,6 +15,7 @@ module cdi_fmv_video #(
     // The registers' strobes.
     input  logic [7:0]  stream_id,
     input  logic        flush,
+    input  logic        clear_shown,
     input  logic        display_on,
     input  logic        display_off,
     input  logic        display_step,
@@ -141,7 +142,7 @@ module cdi_fmv_video #(
         .wr_req, .wr_addr, .wr_data, .wr_ack, .busy(recon_busy)
     );
     cdi_fmv_ctrl #(.HZ(HZ)) ctrl (
-        .clk, .reset, .flush, .display_on, .display_off, .display_step, .field_start, .clock_given, .clock_value,
+        .clk, .reset, .flush, .clear_shown, .display_on, .display_off, .display_step, .field_start, .clock_given, .clock_value,
         .pack, .scr,
         .es_in_valid(dm_valid), .es_in_ready(dm_ready), .es_in_data(dm_data), .es_in_pts_valid(dm_pts_valid), .es_in_pts(dm_pts),
         .es_out_valid(fi_valid), .es_out_ready(fi_ready), .es_out_data(fi_data),

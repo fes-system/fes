@@ -1,5 +1,10 @@
 # FES ZX81
 
+The core's source, builds and simulations live in
+[fes-zx81](https://github.com/fes-system/fes-zx81). The `make` and `scripts/` commands
+here run in its assembled tree
+([how](native-core-repos.md#contributor-how-to)).
+
 The standard core is one `fes.computer` 1.1 package (`fes.zx81` 2.0.0 on the
 DE10-Nano, 2.1.0 on the DE25-Nano) that runs as four machines. The Model and
 Memory settings choose which, before the machine starts:
@@ -13,7 +18,7 @@ Memory settings choose which, before the machine starts:
 
 Memory is 16K for every model unless it is set to As sold. The settings are the
 package's `fes.machine.model` 1.0 record, saved per title; the names are in
-[`options.json`](../sources/misteross/cores/fes-zx81/fes/options.json).
+[`options.json`](https://github.com/fes-system/fes-zx81/blob/main/cores/fes-zx81/fes/options.json).
 The package has HID keyboard rows mapped to the 40-key matrix, one tape unit for
 `.p` programs and ZX80 `.o` programs, BASIC SAVE on every model but the ZX80,
 fixed 720p60 HDMI, the session-display plane for kit launcher frames, and a
@@ -63,7 +68,7 @@ reaches uinput.
 ## Producers
 
 The standard machine, computer mailbox, tape/SAVE and video capture live in
-`sources/misteross/cores/fes-zx81/rtl/fes_zx81_core.v`. Board wrappers provide
+`cores/fes-zx81/rtl/fes_zx81_core.v`. Board wrappers provide
 clocks, HPS transport, the session-plane memory adapter, expansion placement and
 HDMI/audio output. The registered DE10 (Quartus) package builds no expansion
 socket; the advisory nextpnr shell keeps its expansion boundary at the original
@@ -147,7 +152,7 @@ bundle afterwards.
 
 ## Open ROM
 
-`make zx81-openrom` (in `sources/misteross`) assembles a clean-room,
+`make zx81-openrom` (in the assembled family tree) assembles a clean-room,
 GPL-2.0-or-later ZX81 ROM from `cores/fes-zx81/openrom` into
 `build/zx81-openrom/zx81-openrom.bin`, so the machine runs without Sinclair's
 firmware. Select that 8192-byte file as the `machine-rom` like any other
@@ -240,7 +245,7 @@ ordinary programs, strings and slicing, numeric arrays, `FOR`/`GOSUB`, `RND`,
 - No printer: `LPRINT`, `LLIST` and `COPY` do nothing.
 - `LOAD`/`SAVE` ignore the name and work only through the core's tape unit.
 - The ZX80 model has its own open ROM: `make zx80-openrom` builds the 4096-byte
-  file (see [its README](../sources/misteross/cores/fes-zx81/openrom-zx80/README.md)).
+  file (see [its README](https://github.com/fes-system/fes-zx81/blob/main/cores/fes-zx81/openrom-zx80/README.md)).
 
 Best-effort differences:
 

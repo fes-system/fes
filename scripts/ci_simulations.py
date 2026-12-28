@@ -11,7 +11,8 @@ from scripts.cores import core_family, ROOT
 
 COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io', 'sprites')
 TARGETS = {
-    'application': ('sim-fes-application', 'sim-fes-computer-mailbox'),
+    'application': ('sim-fes-application', 'sim-fes-computer-mailbox', 'sim-fes-machine-model',
+                    'sim-fes-display-plane'),
     'pong': ('sim-fes-pong',),
     'coleco': tuple(
         'sim-fes-coleco-' + scenario + suffix

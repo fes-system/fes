@@ -509,6 +509,8 @@ void player() {
     }
     put(ROM, address(0x00008000) + address(ENTRY));
     const Words vtim_reads = Words{0x303c, 999, 0x3239} + address(REGS + 0x62) + Words{0x51c8, 0xfff8};    // MOVE.W #n,D0; MOVE.W VISR,D1; DBF
+    // Until VISR's bit 11, a display field's start, reads set (and is cleared by it), as the driver waits: MOVE.W VISR,D0; BTST #11,D0; BEQ.
+    const Words field_wait = Words{0x3039} + address(REGS + 0x62) + Words{0x0800, 0x000b, 0x67f4};
     const Words lines = Words{0x303c, uint16_t(384 * 140 / 4 - 1), 0x20c1, 0x51c8, 0xfffc};    // MOVE.W #n,D0; MOVE.L D1,(A0)+; DBF
     put(ENTRY,
         // The board's memories: the extension RAM, its RAM (once GCR is written), its ROM.
@@ -527,9 +529,11 @@ void player() {
         Words{0x41f9} + address(PLANE_A) + Words{0x223c} + address(0x01010101) + lines +
         Words{0x7200} + lines +                                                                      // MOVEQ #0,D1
         ica + long_to(0x50000000 | PLANE_B, 0x200400) +
-        word_to(0x0200, 0x4fffe2) + word_to(0xc200, DCR1) + STOP);
+        word_to(0x0200, 0x4fffe2) + word_to(0xc200, DCR1) +
+        copy_word(REGS + 0x62, 0x002018) +              // (one from before cleared, as the driver does)
+        field_wait + word_to(1, 0x2012) + field_wait + word_to(2, 0x2014) + field_wait + word_to(3, 0x2016) + STOP);
     equal("player: the ROMs went in", m.load(rom, fmv_rom), 1);
-    equal("player: the program ran to its STOP", m.run_to_stop(3000000), 1);
+    equal("player: the program ran to its STOP", m.run_to_stop(6000000), 1);
     equal("player: the extension RAM, a word", m.wrote[0x2000], 0x129a);
     equal("player: the extension RAM, a word at its far end", m.wrote[0x2002], 0x5678);
     equal("player: the extension RAM, an odd byte", m.wrote[0x2004], 0x9a);
@@ -539,6 +543,10 @@ void player() {
     equal("player: the board's ROM, its last word", m.wrote[0x200c], fmv_rom[0xffff]);
     equal("player: the board's ROM, an odd byte", m.wrote[0x200e], fmv_rom[0x777 / 2] & 0xff);
     equal("player: the board's ROM, a write dropped", m.wrote[0x2010], fmv_rom[8]);
+    // The board's field bit, with no film: once a field of 312 lines of 1920 clocks (a poll of it is well under 200).
+    const long long field_a = (long long)(m.wrote_at[0x2014] - m.wrote_at[0x2012]), field_b = (long long)(m.wrote_at[0x2016] - m.wrote_at[0x2014]);
+    std::printf("     VISR bit 11 set %lld and %lld clocks apart\n", field_a, field_b);
+    equal("player: VISR bit 11 sets once each display field", std::llabs(field_a - 312 * 1920) < 200 && std::llabs(field_b - 312 * 1920) < 200, 1);
     // VTIM's period at this clock's rate (30 MHz): 2 x 30e6 / 5625 = 10666 2/3 clocks.
     bool periods = m.vtim_ticks.size() >= 3;
     for (size_t k = 1; k < m.vtim_ticks.size(); ++k) {
@@ -589,7 +597,7 @@ void player_slave_reset() {
     equal("player reset: the program ran to its STOP", m.run_to_stop(3000000), 1);
     equal("player reset: h88 booted it a second time", m.wrote[0x2070], 2);
     equal("player reset: VTIM ran before it", m.wrote[0x2080] & 0x100, 0x100);
-    equal("player reset: and does not after it", m.wrote.count(0x2082) ? m.wrote[0x2082] : 0xffff, 0);
+    equal("player reset: and does not after it", m.wrote.count(0x2082) ? m.wrote[0x2082] & 0x100 : 0xffff, 0);
     equal("player reset: the extension RAM is kept", m.wrote[0x2084], 0x1234);
 }
 #endif

@@ -106,7 +106,7 @@ direct message.
 ## Select and claim
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
-`core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
+`core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
 the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
@@ -272,6 +272,21 @@ a full image or boot-path change, build the exact DE25 image and run the
 corresponding boot checks as well; a package run does not qualify an image
 change.
 
+#### CD-i
+
+A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
+`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
+it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
+`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
+the seal selection to build the CD-i.
+
+Nothing of Philips' or of a disc is in the repository or the package. The kit
+host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table
+(`~/lander-hilq/hil_rom.py`), and Ultra CD-i Soccer's CUE and BIN from the
+archive that `config/de25-hil-games.toml` names. The steps move the pointer with
+the mouse and the pad on the player's own screen, then insert the disc live,
+and check that the picture changes and that it plays sound.
+
 #### Nintendo DS
 
 Use the exact-package job for `fes.nds` on any free DE25 kit. The kit runs
@@ -296,8 +311,9 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies fifteen source files at the
-package's family revision and builds ten original diagnostics with ARM
+Before activating software, the runner verifies sixteen source files at the
+package's family revision and the FES controller probe in
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds twelve cards with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +324,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the ten programs fails preflight.
+of the eleven family programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +333,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers fourteen launches of the same archive and eighteen raw
+One target lease covers sixteen launches of the same archive and 51 raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -402,15 +418,36 @@ Each Stop must return idle and a second status read must confirm it.
     band uses W depth and reverses the colors. Both draw orders must
     agree. The guest turns the lower LCD green only after checking the
     crossings and the blue rear plane captured after an empty swap.
+15. Buttons uses a 512-byte backup. ARM7 sends changes in KEYINPUT,
+    EXTKEYIN and pen contact to ARM9 via the IPC FIFO. ARM9 writes the
+    same RGB555 backdrop to both LCDs. Bit 14 indicates a live report.
+    Bits 0–9 hold the pressed keys in DS order, bits 10 and 11 hold
+    X and Y, and bit 12 indicates pen contact. Both LCDs must agree
+    on a fresh raw frame for the initial state, each press and release
+    of all twelve buttons, and six changes combining the pen, L on
+    port 0 and Y on port 1. Releasing L must preserve Y and contact.
+    Lifting the pen must preserve Y. The last release returns to neutral.
+16. Parquet fills each polygon list with 2,048 polygons and 6,144 vertices.
+    The lower LCD holds a capture of the first list, with each 8×6 cell
+    split diagonally into two colored triangles. The upper LCD shows the
+    second list live. Each cell contains two 4×6 quads. Together they
+    exercise 6,144 stored triangles across the two banks. Check all 98,304
+    pixels again at least 30 FV56 sequences later in the same generation.
+    This tests the repeated front list and both panels down to the final
+    row. It does not measure guest speed or count dropped polygons.
+    To check either raw capture independently, use the package's family
+    revision and run `python3 cores/fes-nds/sim/parquet.py --fv56 frame.ppm`.
 
-For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock, WDepth and Parquet select a
 512-byte backup, give no input and use the same FV56 conversion as
 for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
 `loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
-`clock.ppm` and `wdepth.ppm` as private 512×192 raw evidence.
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm`, `parquet.ppm`,
+`parquet-repeat.ppm` and the `key-*`, `release-*`
+and `chord-*` pictures as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.

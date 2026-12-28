@@ -7,12 +7,6 @@ on:
   push:
     branches: [main]
     paths:  # scripts/long_simulations.py LONG_SIMULATIONS; tests compare the two.
-      - 'sources/misteross/cores/fes-zx81/**'
-      - 'sources/misteross/cores/fes-common/rtl/z80/**'
-      - 'sources/misteross/scripts/build_zx81_openrom.py'
-      - 'sources/misteross/scripts/verilator_waivers.py'
-      - 'sources/misteross/scripts/z80asm.py'
-      - 'sources/FogCast/internal/zx81tapes/assets/**'
       - 'scripts/ci_verilator.sh'
       - 'sources/misteross/cores/fes-pcxt/**'
       - 'sources/misteross/cores/fes-common/generated/**'
