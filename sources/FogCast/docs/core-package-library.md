@@ -1257,6 +1257,14 @@ list. The optional sixth argument selects the unit (`0..7`, default `0`). Disk
 1's name is the slot's `name`, set through `PUT .../media-name` with an explicit
 `unit`.
 
+The launcher's pickers make the set from what is chosen: a file named
+`(Disk 1 of 3)` brings the others from its folder, and a zip brings every image
+in it that fits the drive. In a zip, a disk whose last bracket says boot,
+startup, program, main, master, system or game comes first, then numbered or
+lettered disks, then the rest, such as `(Data Disk)`. A running machine takes a
+zip with one image; for a zip with several, choose it in the stopped game's
+setup.
+
 - Launch starts from each slot's disk 1 (pc386/AT stages HDD, A:, B:, and CD
   together; other cores deliver filled slots in ascending unit order). The
   other disks go into the drive during play. A read-only drive takes any library

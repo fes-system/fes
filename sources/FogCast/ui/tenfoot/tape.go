@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
 )
 
 const (
@@ -142,7 +144,7 @@ func listTapePickerDir(p *hostclient.SessionCorePackage, unit uint8, path string
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if !admitSessionUnitMedia(p, unit, name, info.Size()) {
+		if !listsSessionUnitFile(p, unit, name, info.Size()) {
 			continue
 		}
 		files = append(files, TapePickerRow{
@@ -377,6 +379,21 @@ func admitSessionUnitMedia(p *hostclient.SessionCorePackage, unit uint8, name st
 		return hostclient.AdmitCartridge(p, name, size)
 	}
 	return hostclient.AdmitUnitMedia(p, unit, name, size)
+}
+
+// listsSessionUnitFile is a file the selector shows for unit: one it can use,
+// or a zip that may hold one.
+func listsSessionUnitFile(p *hostclient.SessionCorePackage, unit uint8, name string, size int64) bool {
+	return admitSessionUnitMedia(p, unit, name, size) || opensSessionUnitZip(p, unit, name) && size <= storage.MaxFileBytes
+}
+
+// opensSessionUnitZip reports a zip for a disk drive or a cassette deck.
+func opensSessionUnitZip(p *hostclient.SessionCorePackage, unit uint8, name string) bool {
+	if !romfiles.IsZIP(name) || hostclient.CartridgeSwapCapable(p) {
+		return false
+	}
+	u, ok := sessionMediaUnit(p, unit)
+	return ok && u.Interface != protocol.AtapiCdInterface()
 }
 
 func sessionUnitMediaAdmissionError(p *hostclient.SessionCorePackage, unit uint8) *protocol.APIError {
