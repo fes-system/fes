@@ -72,7 +72,7 @@ func exactlyOnce(h, want http.Header) bool {
 }
 
 func (b Binding) Accepts(m protocol.DisplayFrameMetadata) bool {
-	return m.CoreID == protocol.NDSCore && m.PackageID == b.Runtime.PackageID && m.Generation == b.Runtime.Generation &&
+	return m.CoreID != "" && m.PackageID == b.Runtime.PackageID && m.Generation == b.Runtime.Generation &&
 		m.Source == protocol.DisplayFrameSourceRaw && m.CaptureFormat == "fv56" && m.PixelFormat == protocol.DisplayFramePixelFormatRGB24 &&
 		m.Width == Width && m.Height == Height && m.Stride == Width*3
 }

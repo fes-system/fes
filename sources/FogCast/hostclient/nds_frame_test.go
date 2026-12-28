@@ -39,7 +39,7 @@ func TestNDSFrameSessionGuard(t *testing.T) {
 		func(s *SessionResult) { s.RuntimeInput.Generation++ },
 		func(s *SessionResult) { s.RuntimeInput.PackageID = strings.Repeat("c", 64) },
 		func(s *SessionResult) { s.CorePackage.ActiveInterfaces[0].Major++ },
-		func(s *SessionResult) { s.CorePackage.CoreID = "fes.zx81" },
+		func(s *SessionResult) { s.CorePackage.CoreID = "" },
 	} {
 		s := ndsPreviewSession()
 		edit(&s)

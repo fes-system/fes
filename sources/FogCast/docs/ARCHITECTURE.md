@@ -775,6 +775,12 @@ card. Both digests are lowercase hex for case-insensitive filesystems
 and long game IDs. Replacing the card at the same library path gives
 the new card an independent save. An untouched first boot leaves no
 file. Once a save exists, select its exact capacity to reload it.
+Launch, touch, preview, frame binding, and shutdown matching across FogCast
+and `libmister-runtime` identify DS packages by declared
+`fes.fabric.de25-nds-loader` `1.x` plus DE25 capture/memory interfaces
+(`protocol.DeclaresNDS` / `protocol.NDSActive` / `DeclaresDe25NdsLoader`) with
+any non-empty core ID, while keeping `fes.nds` as the on-disk backup directory
+namespace.
 
 Stop gives a persistent DS session the same 135-second target budget
 and 150-second HTTP budget as a bound disk. The runtime reads the backup
@@ -5236,7 +5242,8 @@ descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
 and Y on the Maple pad and sends them in snapshot bits 8 and 9.
 
 The DE25 Nintendo DS package requires both active `fes.gamepad.ports` 1.0
-and a descriptor matching `protocol.DeclaresNDS` for twelve-button input.
+and a descriptor matching `protocol.DeclaresNDS` (any non-empty core ID with
+the DS loader, memory, and native capture interfaces) for twelve-button input.
 On each port the agent sends Up, Down, Left, Right, A, B, Select, Start,
 X, Y, L and R in bits 0 through 11 of the `set_controller` snapshot.
 Other ports cores reject X, Y, L and R. Only the MiSTer shell can bind

@@ -266,7 +266,7 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	core, keyboard, ports, keypad, mouse := attachment.Core, attachment.Keyboard, attachment.Ports, attachment.Keypad, attachment.Mouse
 	var nds *protocol.RuntimeInputIdentity
 	if id := attachment.NDSTouch; id != (protocol.RuntimeInputIdentity{}) {
-		if core != protocol.NDSCore || id.Kind != protocol.RuntimeInputDescribed || id.Validate() != nil {
+		if id.Kind != protocol.RuntimeInputDescribed || id.Validate() != nil {
 			return ErrRemoteInputInvalid
 		}
 		nds = &id

@@ -139,7 +139,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
-		if entry.CoreID == protocol.NDSCore {
+		if protocol.DeclaresNDS(inspection.Descriptor) || (snap.directCD != nil && snap.directCD.ndsCard != nil) {
 			if snap.directCD == nil || snap.directCD.ndsCard == nil || entry.HasMedia() ||
 				inspection.PackageID != entry.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
 				return coreLoadSource{}, directCDPackageError("select a DS card and its backup capacity")

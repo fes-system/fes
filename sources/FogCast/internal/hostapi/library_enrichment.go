@@ -124,10 +124,11 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 	if len(byGame) != len(requested) {
 		return errors.New("filtered core identity is missing")
 	}
+	ndsPackages := ndsPackagesByID(ctx, service)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
 	return nil
@@ -181,12 +182,31 @@ func attachCoreIdentities(ctx context.Context, service Service, games []gameResu
 			}
 		}
 	}
+	ndsPackages := ndsPackagesByID(ctx, service)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
+}
+
+func ndsPackagesByID(ctx context.Context, service Service) map[string]bool {
+	reader, ok := service.(interface {
+		CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error)
+	})
+	if !ok {
+		return nil
+	}
+	pkgs, err := reader.CorePackages(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(pkgs))
+	for _, pkg := range pkgs {
+		out[strings.TrimSpace(pkg.PackageID)] = protocol.DeclaresNDS(pkg.Descriptor)
+	}
+	return out
 }
 
 func gamesNeedCoreIdentity(games []gameResult) bool {
@@ -207,7 +227,7 @@ func gameWantsCoreID(game gameResult) bool {
 	return game.Kind == catalog.SourceKindCorePackage || game.System == catalog.CorePlatform
 }
 
-func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
+func stampCoreID(game *gameResult, byGame map[string]stampedCore, ndsPackages map[string]bool) {
 	if game == nil || !gameWantsCoreID(*game) {
 		return
 	}
@@ -218,7 +238,8 @@ func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
 	game.CoreID = id.coreID
 	// Older DS entries remain visible for removal. Only a scanned raw
 	// card can supply the selection required by a DS launch.
-	if id.coreID == protocol.NDSCore {
+	isNDS, known := ndsPackages[id.packageID]
+	if (known && isNDS) || (!known && id.coreID == protocol.NDSCore) {
 		game.Launchable = false
 	}
 	if id.packageID != "" {

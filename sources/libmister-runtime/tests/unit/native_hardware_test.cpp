@@ -9467,8 +9467,13 @@ void TestNdsSession()
 
 	assert(DeclaresDe25NdsLoader(opened.descriptor));
 	assert(CheckDe25StandardComputerContract(opened.descriptor).ok());
+	auto alt = opened.descriptor;
+	alt.core.id = "org.custom-nds";
+	assert(DeclaresDe25NdsLoader(alt));
+	assert(CheckDe25StandardComputerContract(alt).ok());
 	auto bad = opened.descriptor;
-	bad.core.id = "fes.other";
+	bad.core.id = "";
+	assert(!DeclaresDe25NdsLoader(bad));
 	assert(!CheckDe25StandardComputerContract(bad).ok());
 	bad = opened.descriptor;
 	bad.interfaces.push_back({kDe25Model3LoaderInterfaceID, 1, 0, true});
@@ -9481,7 +9486,11 @@ void TestNdsSession()
 		it->minor = 1;
 		assert(!CheckDe25StandardComputerContract(bad).ok());
 		bad.interfaces.erase(it);
-		assert(!CheckDe25StandardComputerContract(bad).ok());
+		if (std::string(id) == kDe25NdsLoaderInterfaceID) {
+			assert(!DeclaresDe25NdsLoader(bad));
+		} else {
+			assert(!CheckDe25StandardComputerContract(bad).ok());
+		}
 	}
 	bad = opened.descriptor;
 	auto capture = std::find_if(bad.interfaces.begin(), bad.interfaces.end(),
