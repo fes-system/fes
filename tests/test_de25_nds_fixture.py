@@ -23,7 +23,7 @@ class TestNDSFixture(unittest.TestCase):
         self.staged = self.work / "prebuilt"
         self.staged.mkdir()
         self.manifest()
-        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock")
+        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock", "wdepth")
         self.images = {name: name.encode() for name in guests}
         self.assertEqual(set(self.images), set(fixture.CARDS))
         for name, data in self.images.items():
@@ -104,6 +104,18 @@ class TestNDSFixture(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             fixture.prepare(self.package, self.output)
         self.assertEqual(prior.read_bytes(), b"existing")
+
+
+class TestWDepthFixture(unittest.TestCase):
+    def test_wdepth_entry_points(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(subprocess, "run") as run:
+            work = Path(work)
+            (work / "wdepth.nds").write_bytes(b"wdepth")
+            self.assertEqual(fixture.build(work, "wdepth"), b"wdepth")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(("arm-none-eabi-as", "-o", "wdepth9.o", "wdepth9.S"), commands)
+        self.assertIn(("arm-none-eabi-as", "-o", "arm7.o", "arm7.S"), commands)
+        self.assertEqual(commands[-1][-4:], ("image.py", "wdepth9.bin", "arm7.bin", "wdepth.nds"))
 
 
 class TestClockFixture(unittest.TestCase):

@@ -41,6 +41,7 @@ var cardSHA = map[string]string{
 	"capacity":  "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
 	"clock":     "5d7dcf6ec4c04abafaa50f0dd86b0eaa391563d91c4944f6742ddb8ea9eec42c",
 	"loopback":  "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
+	"wdepth":    "26807d01753605f6e684ba95fdbbdb645896e63de6db3733e0f5a632c27022ce",
 }
 
 type inputs struct {
@@ -134,6 +135,7 @@ var (
 	kitesRGB    = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
 	capacityRGB = "1bfad1a75e97c49c4c2c9cf2154a2265ccd1c9fbe68b1287df698ae495d13a63" // 64 MiB, 13E0 and 7C04 in RGB555
 	clockRGB    = "654ea7c9f64f76dad98f865f51aedf9c84c044d4e27c4d51ae1801d8e66b5634" // cyan above, magenta below
+	wdepthRGB   = "e326a21ec608479d2e1384841b9d1eaa264ccc30d7611407b96960d160fa6b53" // Z/W/Z bands on the left, green on the right
 	ribbonsRGB  = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
 )
 
@@ -271,6 +273,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"capacity", "capacity", capacityRGB},
 		{"regatta", "regatta", regattaRGB[0]},
 		{"clock", "clock", clockRGB},
+		{"wdepth", "wdepth", wdepthRGB},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -558,8 +561,9 @@ func main() {
 		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
 		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"], "clock_card_sha256": cardSHA["clock"],
-		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
-		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"wdepth_card_sha256": cardSHA["wdepth"],
+		"software_revision":  os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":             os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
 	err = run(in, report)
 	if err != nil {

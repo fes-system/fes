@@ -33,6 +33,7 @@ SOURCES = {
     "save9.S": "49515fbe89b16785507d9f588793efa55b517967035a8a8b516969da839bd764",
     "touch7.S": "e3c705780299202ab5eca0d218a524c59e44556389f78f5844a7ce13ef4b2b6e",
     "touch9.S": "a671ce6cde3fded1b17fb9b648cc7a8ef6436bc5103698ba4c0e3294936cc667",
+    "wdepth9.S": "d1fbb4ebb3a776e7120fa78fc65c5d9d11b45166c16d50a1fd0bd504ead20243",
     "image.py": "7a825a245c54c06980b651eb7e0248eb4d85ae594e545e63f3c1406679587508",
 }
 CARDS = {
@@ -45,6 +46,7 @@ CARDS = {
     "regatta": "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
     "ribbons": "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
     "loopback": "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
+    "wdepth": "26807d01753605f6e684ba95fdbbdb645896e63de6db3733e0f5a632c27022ce",
 }
 
 
@@ -53,7 +55,7 @@ def build(work, guest):
         subprocess.run(cmd, cwd=work, check=True, timeout=30)
 
     arm9 = "save9" if guest == "flash" else guest + "9"
-    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity", "regatta") else guest + "7"
+    arm7 = "arm7" if guest in ("kites", "ribbons", "capacity", "regatta", "wdepth") else guest + "7"
     for cpu, address in ((arm9, "0x02000000"), (arm7, "0x03800000")):
         if cpu == "clock7":
             # Clock shares one source. Its ARM7 entry is position-independent.

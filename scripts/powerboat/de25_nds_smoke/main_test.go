@@ -29,11 +29,33 @@ func picture(score int) []byte {
 	return bytes.Repeat([]byte{77, byte(score), 12}, 512*192)
 }
 
+// diagnostic/wdepth.md puts the crossing between columns 84 and 85 in
+// both draw orders. Each raw row pairs the upper LCD with the status LCD.
+func wdepthPicture(fault string) []byte {
+	red, green := []byte{255, 0, 0}, []byte{0, 255, 0}
+	band := func(first, second []byte) []byte {
+		half := append(bytes.Repeat(first, 85), bytes.Repeat(second, 43)...)
+		upper, lower := bytes.Repeat(half, 2), bytes.Repeat(green, 256)
+		switch fault {
+		case "wdepth-panels-wrong":
+			upper, lower = lower, upper
+		case "wdepth-status-wrong":
+			lower = bytes.Repeat(red, 256)
+		}
+		return bytes.Repeat(append(upper, lower...), 64)
+	}
+	z, w := band(red, green), band(green, red)
+	if fault == "wdepth-z-wrong" {
+		w = z
+	}
+	return append(append(z, w...), z...)
+}
+
 var launches = [...]struct{ name, card string }{
 	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
 	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
 	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"}, {"capacity", "capacity"},
-	{"regatta", "regatta"}, {"clock", "clock"},
+	{"regatta", "regatta"}, {"clock", "clock"}, {"wdepth", "wdepth"},
 }
 
 func mockCard(name string) []byte {
@@ -81,7 +103,7 @@ func TestReadCards(t *testing.T) {
 	}
 	got, err := readCards(dir)
 	if err != nil || len(got) != len(cardSHA) || !bytes.Equal(got["companion"], mockCard("companion")) {
-		t.Fatal("expected nine cards and the derived companion", err)
+		t.Fatal("expected ten cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -446,6 +468,8 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "clock":
 			line := append(bytes.Repeat([]byte{0, 255, 255}, 256), bytes.Repeat([]byte{255, 0, 255}, 256)...)
 			data = bytes.Repeat(line, 192)
+		case "wdepth":
+			data = wdepthPicture(g.fault)
 		case "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
 		case "save", "companion", "flash":
@@ -518,7 +542,9 @@ func TestRun(t *testing.T) {
 		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong",
 		"capacity-stale", "capacity-red", "capacity-wrong", "regatta-stale", "regatta-wrong",
 		"regatta-wave-stale", "regatta-wave-wrong", "regatta-wave-repeat", "regatta-wave-stuck", "regatta-stop",
-		"clock-generation", "clock-stale", "clock-red", "clock-wrong", "clock-stop"} {
+		"clock-generation", "clock-stale", "clock-red", "clock-wrong", "clock-stop",
+		"wdepth-generation", "wdepth-stale", "wdepth-panels-wrong", "wdepth-status-wrong",
+		"wdepth-z-wrong", "wdepth-wrong", "wdepth-stop"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
@@ -592,11 +618,11 @@ func TestRun(t *testing.T) {
 					}
 					continue
 				}
-				if step.name == "clock" {
-					_, statErr := os.Stat(filepath.Join(s.out, "clock.ppm"))
-					if s.report["lease_free"] != true || (g.sequence == 0) != (fault == "clock-generation") ||
+				if step.name == "clock" || step.name == "wdepth" {
+					_, statErr := os.Stat(filepath.Join(s.out, step.name+".ppm"))
+					if s.report["lease_free"] != true || (g.sequence == 0) != (fault == step.name+"-generation") ||
 						(captured && statErr != nil) || (!captured && !os.IsNotExist(statErr)) {
-						t.Fatal("incorrect Clock evidence or cleanup after", fault, g.sequence, statErr)
+						t.Fatal("incorrect frame evidence or cleanup after", fault, g.sequence, statErr)
 					}
 				}
 				if fault == step.name+"-stop" {

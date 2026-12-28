@@ -296,8 +296,8 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies fourteen source files at the
-package's family revision and builds nine original diagnostics with ARM
+Before activating software, the runner verifies fifteen source files at the
+package's family revision and builds ten original diagnostics with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +308,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the nine programs fails preflight.
+of the ten programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +317,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers thirteen launches of the same archive and seventeen raw
+One target lease covers fourteen launches of the same archive and eighteen raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -386,15 +386,21 @@ Each Stop must return idle and a second status read must confirm it.
     snapshots after the IPC reply. A mismatch or missing reply leaves
     both panels red. Both processors use `clock9.S`. Assemble it with
     `--defsym ARM7=1` for ARM7 and extract `.text` without linking.
+14. WDepth must show three 64-row bands on the upper LCD and a solid
+    green lower LCD by frame 6 in simulation. Each half of a Z band
+    starts with 85 red pixels followed by 43 green pixels. The middle
+    band uses W depth and reverses the colors. Both draw orders must
+    agree. The guest turns the lower LCD green only after checking the
+    crossings and the blue rear plane captured after an empty swap.
 
-For Kites, Ribbons, Loopback, Capacity, Regatta and Clock select a
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
 512-byte backup, give no input and use the same FV56 conversion as
 for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
-`loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm` and
-`clock.ppm` as private 512×192 raw evidence.
+`loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
+`clock.ppm` and `wdepth.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
