@@ -234,7 +234,7 @@ there is a separate step.
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.
-[FES Open C64](../sources/misteross/firmware/c64/README.md) builds a free
+[FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
 

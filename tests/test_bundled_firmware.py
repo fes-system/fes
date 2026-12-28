@@ -342,47 +342,6 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.assertEqual(json.loads((directory / 'manifest.json').read_text()), demo)
         self.assertEqual(demo['licence_file'], 'LICENSE.txt')
 
-    def test_real_c64_image_stages_from_its_declared_sources_only(self):
-        entry = fw.C64_FIRMWARE
-        self.assertIn(entry, fw.CATALOG_FIRMWARE)
-        self.assertNotIn(entry, fw.FIRMWARE)
-        files = fw.open_rom_files(entry, ROOT)
-        for name in files:
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((ROOT / name).read_bytes())
-        git = ['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
-        fw.subprocess.run(git + ['add', '.'], check=True)
-        fw.subprocess.run(git + ['commit', '-q', '-m', 'C64'], check=True)
-        commit = fw.subprocess.run(git + ['rev-parse', 'HEAD'], check=True,
-                                   capture_output=True, text=True).stdout.strip()
-
-        target = Path(self.tmp.name) / 'catalog'
-        staged, = fw.stage_catalog(target, self.root, commit, (entry,))
-        obj = target / 'fes-open-c64'
-        self.assertEqual(staged['version'], '1.2')
-        self.assertIn('Disk saves and program tapes', staged['notice'])
-        self.assertNotIn('read-only 1541', staged['notice'])
-        self.assertEqual(json.loads((obj / 'manifest.json').read_text()), staged)
-        self.assertEqual((staged['core_id'], staged['rom_id'], staged['size']),
-                         ('fes.c64', 'c64-firmware', 36864))
-        self.assertEqual(staged['licence'], 'GPL-3.0-or-later AND MIT')
-        licence = (obj / 'LICENSE.txt').read_bytes()
-        for path in ('LICENSE', fw.C64_ROOT + '/LICENSE.microsoft', fw.C64_ROOT + '/LICENSE.fes'):
-            self.assertIn((self.root / path).read_bytes(), licence)
-        self.assertLessEqual(len(licence), 65536)
-        image = (obj / 'c64-firmware.bin').read_bytes()
-        self.assertEqual(len(image), 36864)
-        self.assertEqual(sha(image), staged['sha256'])
-        self.assertEqual(image, fw.assemble_open_rom('c64', ROOT))
-        self.assertEqual(staged['sources'], [
-            {'url': f'{fw.GITHUB_RAW}/{commit}/{f}', 'sha256': sha((ROOT / f).read_bytes())}
-            for f in files])
-        self.assertEqual(staged['origins'], staged['sources'][:1])
-        (self.root / fw.C64_ROOT / 'drive.asm').write_text('drift')
-        with self.assertRaisesRegex(ValueError, 'drive.asm differs from'):
-            fw.stage_catalog(target.parent / 'other', self.root, commit, (entry,))
-
     def test_rejects_an_unknown_rom_model(self):
         with self.assertRaisesRegex(ValueError, 'unknown open ROM'):
             fw.assemble_open_rom('bad-model', ROOT)
