@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -128,6 +129,27 @@ func TestCoreMediaInstallVerifiesDigestAndSize(t *testing.T) {
 				t.Fatalf("code=%d calls=%d out=%s err=%s", code, calls, &out, &stderr)
 			}
 		})
+	}
+}
+
+func TestCoreMediaInstallTakesTheTracksOfAnIPF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "game.ipf")
+	data := []byte("CAPS\x00\x00\x00\x0c, as far as the host needs to be asked")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	for reply, want := range map[string]bool{
+		`{"media_id":"` + strings.Repeat("a", 64) + `","size":2752512}`:                               true,
+		`{"media_id":"` + hex.EncodeToString(digest[:]) + `","size":` + strconv.Itoa(len(data)) + `}`: false,
+		`{"media_id":"no digest","size":2752512}`:                                                     false,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, reply) }))
+		result := runCoreLibraryCommand(context.Background(), server.URL, []string{"core-media-install", path})
+		server.Close()
+		if (result.err == nil) != want {
+			t.Errorf("%s: %v", reply, result.err)
+		}
 	}
 }
 

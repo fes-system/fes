@@ -359,7 +359,14 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 			MediaID string `json:"media_id"`
 			Size    int64  `json:"size"`
 		}
-		if json.Unmarshal(body, &result) != nil || result.MediaID != expectedMediaID || result.Size != mediaSnapshot.size {
+		installed := json.Unmarshal(body, &result) == nil
+		if mediaSnapshot.isIPF() {
+			// The host stores the raw tracks that it makes from the file.
+			installed = installed && protocol.ValidateDigest(result.MediaID) == nil && result.Size == protocol.TrackImageBytes
+		} else {
+			installed = installed && result.MediaID == expectedMediaID && result.Size == mediaSnapshot.size
+		}
+		if !installed {
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "installed media response differs from imported bytes"}, exit: 1}
 		}
 	}

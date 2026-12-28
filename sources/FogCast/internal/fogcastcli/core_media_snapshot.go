@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/amigatracks"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -22,6 +23,13 @@ type coreMediaSnapshot struct {
 	mediaID  string
 	closed   bool
 	closeErr error
+}
+
+// isIPF reports an Amiga floppy that the host converts as it imports it.
+func (s *coreMediaSnapshot) isIPF() bool {
+	head := make([]byte, amigatracks.HeadBytes)
+	_, err := s.file.ReadAt(head, 0)
+	return err == nil && amigatracks.IsIPF(head)
 }
 
 func (s *coreMediaSnapshot) Close() error {
