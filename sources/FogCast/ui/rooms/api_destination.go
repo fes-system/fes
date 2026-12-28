@@ -336,6 +336,7 @@ func (r *Instance) gamesFromLua(v lua.LValue) []hostclient.Game {
 		}
 		g := hostclient.Game{
 			ID:                 id,
+			Kind:               optString(row, "source_kind"),
 			Title:              optString(row, "title"),
 			System:             optString(row, "system"),
 			Genre:              optString(row, "genre"),

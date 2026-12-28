@@ -23,6 +23,8 @@ type shotSlot struct {
 
 // DetailSnapshot is renderer-facing focused-pane state.
 type DetailSnapshot struct {
+	nds             *ndsSetupView
+	ndsAvailable    bool
 	Open            bool
 	Index           int
 	Count           int
@@ -113,6 +115,7 @@ func detailHint(count int) string {
 }
 
 func (a *App) closeDetailLocked() {
+	a.closeNDSSetupLocked()
 	a.detailRemoveID = ""
 	a.detailRemoveError = ""
 	a.detailRemoveGeneration++
@@ -291,7 +294,14 @@ func (a *App) detailSnapshotLocked() DetailSnapshot {
 	if a.room == nil {
 		hint = libraryDetailHint(a.affinity.current.Kind, len(ids), a.detailPlayLocked())
 	}
-	if a.detailRemoveID != "" {
+	nds := a.canSetUpNDSLocked()
+	picker := a.ndsSetup.view(a.affinity.current.Kind, a.roomDetail.Title)
+	if nds {
+		hint = selectWord(a.affinity.current.Kind) + " set up DS  " + backWord(a.affinity.current.Kind) + " back"
+	}
+	if picker != nil {
+		hint = picker.hint
+	} else if a.detailRemoveID != "" {
 		if a.detailRemoveBusy {
 			hint = "Removing..."
 		} else {
@@ -305,7 +315,8 @@ func (a *App) detailSnapshotLocked() DetailSnapshot {
 		}
 	}
 	return DetailSnapshot{
-		Open:              a.detailOpen,
+		Open:         a.detailOpen,
+		ndsAvailable: nds, nds: picker,
 		Index:             index,
 		Count:             len(ids),
 		Hint:              hint,

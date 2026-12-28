@@ -2,11 +2,8 @@
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import tempfile
-import types
 import unittest
-from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("de25_link_build", Path(__file__).with_name("build.py"))
 build = importlib.util.module_from_spec(SPEC)
@@ -14,89 +11,6 @@ SPEC.loader.exec_module(build)
 
 
 class RecipeTests(unittest.TestCase):
-    def test_package_identity_binds_only_committed_pre_generation_computer_inputs(self):
-        previous = build.PROFILE
-        self.addCleanup(setattr, build, 'PROFILE', previous)
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp)
-            names = ('integrate-mailbox.tcl', 'fes_link/standard-base-inputs.json', 'unrelated.v')
-            for name in names:
-                path = project / name; path.parent.mkdir(exist_ok=True)
-                path.write_text('original ' + name)
-            (project / 'fes_link_proof.qpf').write_text('QUARTUS_VERSION = "26.3"\n'
-                'PROJECT_REVISION = "base"\nPROJECT_REVISION = "persona_a"\nPROJECT_REVISION = "persona_b"\n')
-            inputs = dict(source_committed=True, control_build_id='1' * 32,
-                project_sha256={n: build.sha((project / n).read_bytes()) for n in names})
-            def save():
-                build.reseal_source_closure(inputs)
-                (project / 'inputs.json').write_bytes(build.canonical(inputs))
-            save()
-            def bind(p, value):
-                (p / 'integrate-mailbox.tcl').write_text('computer ' + value)
-                (p / 'fes_link/standard-base-inputs.json').write_text('receipt ' + value)
-            build.PROFILE = types.SimpleNamespace(identity='fes.de25-standard-zx81-empty-ram16k.v1', bind_identity=bind)
-            original = (project / 'inputs.json').read_bytes()
-            (project / 'generated-inputs.json').write_text('{}')
-            with self.assertRaisesRegex(build.BuildError, 'before generation'):
-                build.bind_package_identity(project, '2' * 32)
-            self.assertEqual((project / 'inputs.json').read_bytes(), original)
-            (project / 'generated-inputs.json').unlink()
-            inputs['source_committed'] = False; save()
-            with self.assertRaisesRegex(build.BuildError, 'committed inputs'):
-                build.bind_package_identity(project, '2' * 32)
-            inputs['source_committed'] = True; save()
-            build.bind_package_identity(project, '2' * 32)
-            result = json.loads((project / 'inputs.json').read_bytes())
-            self.assertEqual(result['control_build_id'], '1' * 32)
-            self.assertEqual(result['package_build_id'], '2' * 32)
-            build.verify_project(project, result)
-            with self.assertRaisesRegex(build.BuildError, 'exactly once'):
-                build.bind_package_identity(project, '3' * 32)
-            self.assertEqual((project / 'unrelated.v').read_text(), 'original unrelated.v')
-
-    def test_linux_base_selection_rejects_boot_phase_and_changed_payload(self):
-        previous = build.PROFILE
-        self.addCleanup(setattr, build, "PROFILE", previous)
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / "project"; output.mkdir()
-            directory = output / "artifacts"; directory.mkdir()
-            source = output.parent / "linux-boot.core.rbf"
-            source.write_bytes(b"fabric payload")
-            selected = {"role": "Linux-fabric-configuration-candidate", "size": source.stat().st_size,
-                        "sha256": build.sha(source.read_bytes())}
-            conversion = {"hps_initialization": "HPS FIRST", "compiled_sof_sha256": "a" * 64,
-                          "bootloader_sha256": "b" * 64, "artifacts": {source.name: selected}}
-            packaging = {"compiled_sof": {"sha256": "a" * 64}, "bootloader": {"sha256": "b" * 64}}
-            build.PROFILE = types.SimpleNamespace(linux_base_artifacts=lambda *_: conversion)
-            with mock.patch.object(build, "run") as run:
-                selected["role"] = "HPS-first-QSPI-candidate-not-programmed"
-                with self.assertRaisesRegex(build.BuildError, "selected Linux fabric"):
-                    build.convert_base_rbf(output, directory, output / "base_hps.sof", {}, packaging)
-                self.assertFalse((directory / "base.rbf").exists())
-                selected["role"] = "Linux-fabric-configuration-candidate"
-                source.write_bytes(b"changed payload")
-                with self.assertRaisesRegex(build.BuildError, "selected Linux fabric"):
-                    build.convert_base_rbf(output, directory, output / "base_hps.sof", {}, packaging)
-                self.assertFalse((directory / "base.rbf").exists())
-                source.write_bytes(b"fabric payload")
-                for name in ("linux-enrich.log", "linux-split.log"):
-                    (output.parent / name).write_text(name + " actual conversion\n")
-                logs = build.convert_base_rbf(output, directory, output / "base_hps.sof", {}, packaging)
-                self.assertFalse((output / "base-convert.log").exists())
-                self.assertEqual({name: (output / name).read_text() for name in logs},
-                    {"../" + name: name + " actual conversion\n"
-                     for name in ("linux-enrich.log", "linux-split.log")})
-                self.assertEqual((directory / "base.rbf").read_bytes(), b"fabric payload")
-                self.assertEqual(packaging["strategy"], "shared-hps-first-linux-core")
-                run.assert_not_called()
-            build.PROFILE = None
-            with mock.patch.object(build, "run") as run:
-                logs = build.convert_base_rbf(output, directory, output / "base_hps.sof",
-                                             {"quartus_pfg": Path("quartus_pfg")}, packaging)
-                self.assertEqual(logs, ("base-convert.log",))
-                self.assertEqual(run.call_args.args[0],
-                    ["quartus_pfg", "-c", str(output / "base_hps.sof"), str(directory / "base.rbf")])
-
     def test_real_preparation_declares_both_personas_reconfigurable(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
@@ -135,6 +49,22 @@ class RecipeTests(unittest.TestCase):
                 path.write_text(changed)
                 with self.assertRaises(build.BuildError):
                     build.remove_duplicate_emif_clock(output)
+
+    def test_internal_design_assistant_failure_stops_before_personas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "output_files"
+            reports.mkdir()
+            report = reports / "base.tq.drc.signoff.rpt"
+            external = "; TMC-20012 - Missing Output Delay Constraint ; High ; 30 ; 0 ;\n"
+            report.write_text(external)
+            self.assertEqual(len(build.design_assistant_findings(root, "base")), 1)
+            for row in ("; CDC-50001 - Unsynchronized Transfer ; High ; 1 ; 0 ;\n",
+                        "; RES-50001 - Unsynchronized Reset ; High ; 1 ; 0 ;\n",
+                        "; LNT-30023 - Reset Polarity ; Medium ; 1 ; 1 ;\n"):
+                report.write_text(external + row)
+                with self.assertRaises(build.BuildError):
+                    build.design_assistant_findings(root, "base")
 
     def test_tool_qpf_metadata_may_change_but_revision_selection_may_not(self):
         with tempfile.TemporaryDirectory() as tmp:

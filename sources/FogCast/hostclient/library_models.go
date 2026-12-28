@@ -7,6 +7,7 @@ import (
 
 // Game is one catalog row from GET /api/v1/games.
 type Game struct {
+	Kind               string `json:"kind,omitempty"`
 	ID                 string `json:"id"`
 	Title              string `json:"title"`
 	System             string `json:"system"`

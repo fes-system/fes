@@ -12,6 +12,7 @@ import (
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/host"
 	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/ndsframe"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -221,6 +222,10 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 		}
 		if _, pairedToken := targets[headerID]; !pairedToken {
 			writeError(w, http.StatusForbidden, "TARGET_MISMATCH", "launcher target does not match the selected target")
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == ndsframe.Path {
+			a.launcherNDSFrame(w, r, headerID)
 			return
 		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/launcher/input" {

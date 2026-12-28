@@ -65,7 +65,8 @@ SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
 REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
                  'boards/de25nano/scanout/audio_clocks.tcl',
                  'boards/de25nano/producers/review_audio_clocks.py',
-                 'boards/de25nano/scanout/min_scanout_findings.py')
+                 'boards/de25nano/scanout/min_scanout_findings.py',
+                 'boards/de25nano/zx81/audio_review.py')
 DEVICE = common.DEVICE
 FABRIC = common.MANAGED_FABRIC
 sha = common.sha

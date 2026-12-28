@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -105,7 +106,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			}
 			romID = req.ID
 		} else {
-			role, mediaName = "blob", cartridgeFileName(game, prepared.Content.Extension)
+			role, ok = cartridgeSlotRole(pkg.Descriptor, prepared.Content.Extension)
+			if !ok {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			mediaName = cartridgeFileName(game, prepared.Content.Extension)
 		}
 	}
 	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID)
@@ -252,6 +257,21 @@ func cartridgeFileName(game catalog.Game, extension string) string {
 		return ""
 	}
 	return name
+}
+
+// cartridgeSlotRole is the role a scanned cartridge fills in the package. A
+// package that declares its slots takes the file in the one that lists its
+// extension; any other takes it as its one blob.
+func cartridgeSlotRole(descriptor corepackage.Descriptor, extension string) (string, bool) {
+	if descriptor.Format != 6 || descriptor.Media == nil {
+		return "blob", true
+	}
+	for _, declared := range protocol.DeclaredCoreMediaCapabilities(descriptor) {
+		if len(declared.Extensions) == 0 || slices.Contains(declared.Extensions, "."+strings.ToLower(extension)) {
+			return declared.Role, true
+		}
+	}
+	return "", false
 }
 
 func kitHostEntryTitle(name, coreID string) string {

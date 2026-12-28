@@ -5,6 +5,7 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +71,52 @@ func TestNTFSFUSEMountMatchesResolvedCurrentDevicePath(t *testing.T) {
 	fuseMount.FSType = "ext4"
 	if mountMatchesDevice(fuseMount, device) {
 		t.Fatal("kernel filesystem mount bypassed its block identity check")
+	}
+}
+
+func TestMountCommandAsksFATForUTF8Names(t *testing.T) {
+	for _, tc := range []struct {
+		filesystem, command, want string
+	}{
+		{"vfat", "mount", "-t vfat -o ro,nosuid,nodev,noexec,utf8 /dev/sda1 /mnt/x"},
+		{"exfat", "mount", "-t exfat -o ro,nosuid,nodev,noexec /dev/sda1 /mnt/x"},
+		{"ext3", "mount", "-t ext4 -o ro,nosuid,nodev,noexec /dev/sda1 /mnt/x"},
+		{"ntfs", "ntfs-3g", "-o ro,nosuid,nodev,noexec /dev/sda1 /mnt/x"},
+	} {
+		command, args := mountCommand(tc.filesystem, "/dev/sda1", "/mnt/x")
+		if command != tc.command || strings.Join(args, " ") != tc.want {
+			t.Errorf("%s: got %s %v, want %s %s", tc.filesystem, command, args, tc.command, tc.want)
+		}
+	}
+}
+
+func TestFormatsTheKernelCantReadNeedANewerCard(t *testing.T) {
+	proc := "nodev\tsysfs\nnodev\tproc\n\text4\n\tvfat\nnodev\tfuse\n"
+	if !kernelHasFilesystem(proc, "vfat") || !kernelHasFilesystem(proc, "ext4") {
+		t.Fatal("listed filesystems not found")
+	}
+	if kernelHasFilesystem(proc, "exfat") {
+		t.Fatal("exfat found in a list without it")
+	}
+	if !lacksKernelDriver(proc, "exfat") || lacksKernelDriver(proc, "vfat") || lacksKernelDriver(proc, "ext3") {
+		t.Fatal("kernel driver check wrong for exfat, vfat or ext3")
+	}
+	if lacksKernelDriver(proc, "ntfs") {
+		t.Fatal("a failed ntfs-3g mount blamed on the kernel")
+	}
+	if err := formatSupported("ntfs", false, true); err == nil || !strings.Contains(err.Error(), "NTFS") || !strings.Contains(err.Error(), "newer SD card") {
+		t.Fatalf("ntfs without FUSE: %v", err)
+	}
+	if err := formatSupported("ntfs", true, false); err == nil {
+		t.Fatal("ntfs without ntfs-3g allowed")
+	}
+	if err := formatSupported("ntfs", true, true); err != nil {
+		t.Fatalf("ntfs with FUSE and ntfs-3g: %v", err)
+	}
+	if err := formatSupported("exfat", false, false); err != nil {
+		t.Fatalf("exfat refused before trying: %v", err)
+	}
+	if err := needsNewerCard("exfat"); !strings.Contains(err.Error(), "exFAT") {
+		t.Fatalf("exfat message: %v", err)
 	}
 }

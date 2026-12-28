@@ -343,6 +343,58 @@ func TestKitHostEntryKeepsTheScannedFilesType(t *testing.T) {
 	}
 }
 
+// A package that declares its slots takes a scanned cartridge in the slot for
+// its type, and refuses a file that none of them lists.
+func TestKitHostEntryUsesTheDeclaredCartridgeSlot(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "coleco", System: protocol.SystemColecoVision, Path: t.TempDir()}
+	for i, name := range []string{"Own.col", "Other.rom"} {
+		if err := os.WriteFile(filepath.Join(root.Path, name), bytes.Repeat([]byte{byte(i + 1)}, 1024), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	raw := slottedLibraryPackageFixture(t)
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 2 {
+		t.Fatalf("games=%+v err=%v", games, err)
+	}
+	for _, game := range games {
+		entry, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
+		if game.RelativePath == "Other.rom" {
+			if err == nil {
+				t.Fatalf("a type no slot lists was prepared: %+v", entry)
+			}
+			continue
+		}
+		if err != nil || len(entry.Media) != 1 || entry.Media[0].Role != protocol.CartridgeRole || entry.Media[0].Name != "Own.col" {
+			t.Fatalf("%s: entry=%+v err=%v", game.RelativePath, entry, err)
+		}
+		media, err := s.readCoreEntrySlots(ctx, pkg.Descriptor, entry)
+		if err != nil || len(media) != 1 || !media[0].stream || media[0].extension != "col" {
+			t.Fatalf("%s: launch media=%+v err=%v", game.RelativePath, media, err)
+		}
+		if err := closeCoreEntryMediaList(media); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestKitHostEntrySkipsRetainedUserTitle(t *testing.T) {
 	ctx := context.Background()
 	s, pkg := catalogServiceFixture(t)

@@ -970,6 +970,7 @@ gba_bios = "/path/to/gba_bios.bin"
 | --- | --- | --- | --- |
 | `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
 | `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
+| `mister.colecovision` (DE25-Nano) | `coleco_bios` | 8 KiB | nothing: a ColecoVision cartridge does not launch; an SG-1000 one (`.sg`) needs none |
 | `mister.svi328` (DE25-Nano) | `svi328_basic` | 32 KiB | nothing: no file launches |
 | `mister.svi328` (DE25-Nano) | `svi328_sv806_font` | 4 KiB | the SV-806 80-column card is left out |
 
@@ -1258,7 +1259,7 @@ restore the partition table's geometry, and fails unless the host answers
 with exactly that entry, image and geometry.
 
 The response is the stored media (`media_id`, `size`) plus the `geometry` the
-host infers from its master boot record, which the library panel also shows.
+host infers from its partition table, which the library panel also shows.
 Every filled start or end CHS of a filled partition entry must decode to that
 entry's LBA (start, or start + count − 1) under the geometry, so a partition
 that does not end on a cylinder still names the heads and sectors per track it
@@ -1266,7 +1267,9 @@ was written with. When several geometries fit, the first entry's end CHS read
 as the last head and sector of a cylinder picks one. A table with no filled
 CHS takes 16 heads and 63 sectors. Cylinders follow from the size, capped at
 16383, or at 65535 for a core that takes large images. An override goes up to
-16383 cylinders. A table that fits no geometry, fits only geometries with more than 16
+16383 cylinders. An Amiga's disk, one with a rigid disk block (`RDSK`) in its first 16
+sectors, gets the heads and sectors that cover every sector of the image, or as many as
+they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits no geometry, fits only geometries with more than 16
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is

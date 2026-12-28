@@ -225,7 +225,6 @@ class SharedEntrypointTests(unittest.TestCase):
             ("build-fes-pong", "scripts/build_fes_pong.py"),
             ("build-fes-zx81", "scripts/build_fes_zx81_oss.py"),
             ("build-fes-coleco", "scripts/build_fes_coleco_socket_v2.py"),
-            ("build-fes-c64", "scripts/build_fes_c64_oss.py"),
         ):
             with self.subTest(target=target):
                 shell = self.fixture / f"make-shell-{target}"

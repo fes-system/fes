@@ -250,3 +250,21 @@ func TestNDSLaunchRefusesInvalidSelections(t *testing.T) {
 		}
 	}
 }
+
+func TestNDSLaunchInvalidCLIInput(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("invalid selection sent to the host") }))
+	defer server.Close()
+	for _, tc := range []struct{ card, save, want string }{
+		{id, "0", "65536"}, {id, "4294967808", "65536"}, {"private/game.nds", "512", "SHA-256"},
+	} {
+		var out bytes.Buffer
+		args := []string{"--api", server.URL, "--json", "launch", "game", "--nds", id, tc.card, tc.save}
+		code := Run(t.Context(), args, &out, &out, failOpen(t))
+		var result errorResult
+		if code == 0 || json.Unmarshal(out.Bytes(), &result) != nil || result.Error.Code != protocol.CodeBadRequest ||
+			result.Error.Phase != "nds-launch" || !strings.Contains(result.Error.Message, tc.want) || strings.Contains(out.String(), "private/") {
+			t.Errorf("exit %d %q", code, out.String())
+		}
+	}
+}

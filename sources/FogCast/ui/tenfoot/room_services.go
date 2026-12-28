@@ -55,7 +55,8 @@ type RoomSnapshot struct {
 
 // roomServices adapts the host client for room scripts.
 type roomServices struct {
-	client *Client
+	ndsCards bool
+	client   *Client
 }
 
 var (
@@ -102,6 +103,9 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error) {
 	if !s.connected() {
 		return nil, errNoHostClient
+	}
+	if s.ndsCards {
+		return s.client.GameReleasesWithNDSCards(ctx, gameKey)
 	}
 	return s.client.GameReleases(ctx, gameKey)
 }

@@ -1,0 +1,25 @@
+# The family's free ROM for the firmware catalog (docs/native-core-repos.md).
+# Paths are from sources/misteross.
+
+# fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also run,
+# then the 4 KiB ZX80 ROM.
+[[firmware]]
+id = "fes-open-zx81"
+name = "FES Open ZX81 and ZX80 ROMs"
+version = "open ROMs: no trig functions, string arrays or printer yet; ZX80 SAVE does nothing yet"
+core_id = "fes.zx81"
+rom_id = "machine-rom"
+file = "zx81-family-openrom.bin"
+size = 12288
+builder = "scripts/build_zx81_openrom.py"
+sources = [
+    "cores/fes-zx81/openrom",
+    "cores/fes-zx81/openrom-zx80",
+    "cores/fes-zx81/openrom/font.txt",
+    "scripts/build_zx81_openrom.py",
+    "scripts/z80asm.py",
+]
+licence = "GPL-2.0-or-later"
+licence_name = "GNU General Public License v2 or later"
+licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]
+notice = "An original ROM written for FES, not derived from Sinclair's. It is free software under GPL-2.0-or-later; its source is listed with it."

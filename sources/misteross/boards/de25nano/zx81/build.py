@@ -2,6 +2,9 @@
 """Build an FPGA-only DE25 ZX81 BASIC/HDMI diagnostic; never program hardware."""
 from __future__ import annotations
 
+# Tells scripts/quartus_jobs.py that this build unpacks the Terasic archive.
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import argparse
 from decimal import Decimal
 from fractions import Fraction

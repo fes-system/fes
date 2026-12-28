@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/fes-system/fes/sources/software/coreoptions"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -136,6 +137,8 @@ type tenfootPrefs struct {
 	Overrides SettingsOverrides `json:"overrides,omitempty"`
 	// CoreOptions stores only explicit choices. Packages own all defaults and labels.
 	CoreOptions coreoptions.Profiles `json:"core_options,omitempty"`
+	// NDSSaves holds save size hints for exact card images, most recent first.
+	NDSSaves []protocol.NDSCard `json:"nds_saves,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
 	// KitName is the kit's own name, shown quietly in Home's header so

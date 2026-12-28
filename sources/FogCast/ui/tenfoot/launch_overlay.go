@@ -158,6 +158,14 @@ func (a *App) retryLaunchOverlayLocked() {
 	if a.launch.Phase == "launching" {
 		return
 	}
+	if game := a.launch.ndsRetry; game != nil {
+		a.dismissLaunchOverlayLocked()
+		if a.room != nil && !a.sessionStopOfferedLocked() {
+			a.openRoomDetailsForLocked(*game)
+			a.openNDSSetupLocked()
+		}
+		return
+	}
 	dest := rooms.Destination{}
 	if a.room != nil {
 		dest = a.roomDestinationLocked()
@@ -191,6 +199,7 @@ func (a *App) dismissLaunchOverlayLocked() {
 		a.status = "launch in progress"
 		return
 	}
+	a.launch.ndsRetry = nil
 	a.launch.Phase = "idle"
 	a.launchLeaseRefusal = false
 	a.launch.Message = ""

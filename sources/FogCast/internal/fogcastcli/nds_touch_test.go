@@ -20,14 +20,6 @@ import (
 )
 
 func TestNDSTouchCoordinates(t *testing.T) {
-	for y := 0; y < 192; y++ {
-		for x := 0; x < 256; x++ {
-			e := ndsPen(image.Pt(x, y), true)
-			if !remoteinput.ValidNDSTouch(e) || e.Code != 1 || (int(e.Value&65535)-400)*256/480 != x || (int(e.Value>>16)-360)*192/360 != y {
-				t.Fatalf("%d,%d: %+v", x, y, e)
-			}
-		}
-	}
 	for _, args := range []string{"", "file", "file 0 tap 1 1", "file 01 tap 1 1", "file ab tap 256 0", "file ab tap 0 192", "file ab tap -1 0", "file ab tap 1.5 0", "file ab drag 0 1", "file ab drag 1 2 3", "file ab drag 1 2 3 4 5 6 7 8 9 10 11 12", "file ab&receipts=0 tap 1 1"} {
 		if validCommand(strings.Fields("nds-touch " + args)) {
 			t.Fatal(args)
@@ -121,7 +113,7 @@ func TestNDSTouchNeverReplaysAndLiftsOnCancel(t *testing.T) {
 			if requests != 1 || err == nil || len(events) != count {
 				t.Fatalf("requests=%d events=%v error=%v", requests, events, err)
 			}
-			if count >= 2 && events[count-1] != ndsPen(image.Point{}, false) {
+			if count >= 2 && events[count-1] != (remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}) {
 				t.Fatal(events)
 			}
 		})

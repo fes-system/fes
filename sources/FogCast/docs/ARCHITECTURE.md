@@ -253,8 +253,8 @@ its GUID where it reports neither
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
-idle). The window closes as soon as a device has paired and connected
+`fes-bluetooth` on Linux kits, where bonded devices still connect by
+themselves when their button is pressed). The window closes as soon as a device has paired and connected
 (`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
 that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
@@ -690,12 +690,48 @@ stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
+The CLI rejects an invalid digest or unsupported capacity locally with
+`BAD_REQUEST` in the `nds-launch` phase. Its error omits the input values.
 The existing `POST /api/v1/session/launch` accepts this selection in
 `nds` as `package_id`, `card_sha256` and `save_bytes`. The session
 coordinator forwards the game, selection and target to
 `fogcast.Service.LaunchNDS` through the package lifecycle. The catalog
 has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
 or 1048576 bytes for the card. Generic launches remain disabled.
+
+The `nds` platform maps to the `Nintendo DS` share folder. Suggestions
+also match `NDS`. The usual folder watcher rescans configured roots,
+including raw cards added beside an indexed archive. Installation
+returns the player to card selection on Home. DS packages cannot
+create title-only library entries through generic core setup. Their
+launch identity comes from a scanned card and its explicit selection.
+The kit reports this package as unsupported for a standalone launch.
+Its core screen directs the player to the paired launcher. That launcher
+checks the installed package against the target before offering it.
+
+The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+offers explicit selection on the Details screen of an online raw card.
+Rooms carry the catalog's `kind` as `source_kind` on each game match.
+For a grouped DS release, paired Home and Game info also read the
+preferred edition's ordinary game detail. They include eligible raw
+siblings by ID, even when a ZIP is preferred. In paired Recents and
+Continue, an available raw DS card matching the filters keeps its
+played ID. A higher-ranked edition can have a different save. Grouping
+and core readiness for other systems stay unchanged.
+An archive or unknown source kind cannot start DS setup.
+Only the explicit setup action requests `GET /api/v1/games/{id}?nds_card=1` from the
+paired host. The server reads one raw file for the exact ID and returns
+`nds_card_sha256` in a non-cacheable response. Ordinary browsing does
+no extra file hashing. The launcher filters installed packages by the
+paired DE25's profile and advertised ABI and interfaces. It binds the
+chosen package, card digest and save size to the same stamped session
+request as the CLI. This operation creates no saved core entry.
+Closing Details cancels the lookup. Retry reads the same edition afresh
+and requires a new confirmation. After the host confirms an active game
+and the selected DS package, the paired launcher keeps up to 1024 recent
+card SHA-256 and capacity pairs in `tenfoot.json` under `nds_saves`.
+These local hints only set the initial highlight. The runtime still
+checks the actual save length on every launch.
 
 The service reopens the raw `.nds` under its catalog root, checks its scan
 fingerprint and hashes the same open file it streams. The usual target
@@ -756,6 +792,29 @@ The [paired DS stylus command](launcher-host.md#ds-stylus) sends one
 complete gesture to a running DS session. It converts native lower-screen
 pixels to the current stacked HDMI presentation and waits for a bridge
 receipt for every report, including release. The monitor remains read-only.
+
+Only the paired launcher exposes `GET /api/v1/launcher/nds-frame`.
+It uses the same paired target client to read one frame and then verify
+the runtime instance, package and generation. The host checks the input
+attachment before and after the read without acquiring an input source.
+The target request uses `source=auto&format=raw` so the runtime stacks the
+native LCD samples in display order. Only unscaled 256×384 RGB24 frames
+from raw FV56 capture qualify. The launcher rejects display fallback.
+
+[External SDL play](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+keeps one frame read in flight at a time. The FV56 sequence must advance
+to refresh the one-second input window. Older slots stay stale across
+reconnects. The sequence wraps from 0xffffffff to 1 and starts afresh
+when the runtime identity or target changes. A successful presentation of
+that frame binds the lower-screen mouse rectangle. The client discards
+input on a change of window geometry, lease, play or attachment. It sends
+the pen and player-one digital controls on one acknowledged input stream
+and releases the claim after idle. Games may sample inputs once per
+VBlank. The queue keeps 20 ms between confirmed changes on the same
+button and after a confirmed lift before a new contact. A stroke remains
+down for at least 50 ms after its last position unless canceled. Drag
+motion can replace pending motion, while presses and lifts keep their
+order. The kit's local controls stay on their existing socket.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
@@ -818,7 +877,10 @@ under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). Format-6 `[[media.slots]]` declare those
 extensions directly (projected to `CoreMediaCapability` roles including
 `cartridge`, `cd`, `hard-disk`, and `romset`); pre-format-6 packages fall back
-to `misterTypedFiles`. Tenfoot records the name when a file is picked, and the
+to `misterTypedFiles`. A port may declare a slot for each of its core's menu
+entries. They share the one stream, and slots that differ only in the types
+they take are one selection. A scanned cartridge goes in the slot that lists
+its type. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -2769,7 +2831,7 @@ theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
 `example.setup-update`, `example.setup-start`, `example.setup-systems`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -3387,7 +3449,7 @@ The only image variant is `native-dev`. Its base-image software supervisor
 starts the selected immutable runtime, agent and kit launcher group. It installs the locked splash/idle artifact
 and the closed FES package set selected by
 [the default profile](../../../profiles/native-integration-dev.toml): `fes.menu`,
-`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.spectrum`,
+`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.spectrum`,
 `fes.ramtest`, `fes.atari-st`. ST retains its sealed firmware ROM map; firmware
 is separately selected at launch. The selector also admits `fes.c64`, which has a frozen HIP
 seal but stays out of the factory image until it has image acceptance. The menu package is idle firmware,
@@ -4343,7 +4405,18 @@ games in library folders with their file sizes), `PUT /api/upload`
 (`system` and `name`, optional `replace=1`; or `game` and `name` to replace
 that game's file in place, same extension, so its id, favourite and play
 history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
-`POST /api/cleanup` (unused-media cleanup). On bare-metal FesOS with a
+`POST /api/cleanup` (unused-media cleanup). On a kit host, which mounts
+network shares itself, `GET /api/state` also carries `network_shares`
+(`supported` and the remembered shares, as `GET /api/v1/library/network-shares`),
+which shows the page's **Network share** tab, and the page drives the same host
+calls (`internal/hostapi/content_page_shares.go`): `GET /api/shares/servers`
+(servers found on the network), `POST /api/shares/list` (a server's shares for a
+name and password, not kept), `POST /api/shares` (mount and remember, password
+included) and `DELETE /api/shares/{id}`. They answer 501 on a host without
+shares. The tab reads `\\server\share`, `smb://server/share` or a bare server
+name (then lists its shares); the folder inside a share is chosen on the TV. With
+`supported: false` (a DE25 card made before FUSE was built in) the tab says a
+newer card is needed. On bare-metal FesOS with a
 writable `FESDATA3` ext4 volume, the same API routes stream uploads in 256 KiB
 chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active
@@ -6650,7 +6723,12 @@ An existing USB mount is reused only when its current block-device identity
 matches the discovered volume. A stale kit mount is unmounted before the
 reconnected volume is mounted read-only with `nosuid,nodev,noexec`; desktop
 users use `udisksctl` without interactive authorization. FAT, exFAT and ext4
-use the kit kernel; NTFS uses `ntfs-3g`. Desktop Linux hosts need `lsblk` and
+use the kit kernel; NTFS uses `ntfs-3g`. FAT mounts with `utf8`, since the
+kernel otherwise turns its names into iso8859-1. A format the kit can't read
+(NTFS without `/dev/fuse` and `ntfs-3g`, or a format still missing from
+`/proc/filesystems` after the mount, such as exFAT on DE25 cards so far) fails
+with a message that a newer SD card adds it, because kit software updates never
+change the kernel. Desktop Linux hosts need `lsblk` and
 an existing mount or desktop device permission.
 
 The host composes `storage.Manager` with `host-drives.json` beside its canonical
@@ -6974,7 +7052,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). `GET /api/v1/library/folder-plan?root=<folder>` (`PlanGamesFolder`, also host-local, `hostclient.PlanGamesFolder`) sorts one games folder holding many systems without changing anything (`systems.PlanFolder`): a folder itself named for a system (one of its folder aliases) is that system's folder; otherwise each system's folder by its folder aliases, as suggestions match them, then loose files by a file type only one system reads, which plan the root itself as that system's games folder (`loose`). Archives (`.zip`, `.7z`) and types several systems read count as `unplaced` unless a folder name places them; a `BIOS` folder, hidden entries and links are skipped, and the walk outside matched folders stops after 20,000 entries. Adding the planned folders is the caller's job, with the library settings route. File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`internal/smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's folder shares (not names ending in `$`, printers or pipes) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). `GET /api/v1/library/folder-plan?root=<folder>` (`PlanGamesFolder`, also host-local, `hostclient.PlanGamesFolder`) sorts one games folder holding many systems without changing anything (`systems.PlanFolder`): a folder itself named for a system (one of its folder aliases) is that system's folder; otherwise each system's folder by its folder aliases, as suggestions match them, then loose files by a file type only one system reads, which plan the root itself as that system's games folder (`loose`). Archives (`.zip`, `.7z`) and types several systems read count as `unplaced` unless a folder name places them; a `BIOS` folder, hidden entries and links are skipped, and the walk outside matched folders stops after 20,000 entries. Adding the planned folders is the caller's job, with the library settings route. File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`internal/smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's folder shares (not names ending in `$`, printers or pipes) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. USB games drives (`internal/usbgames`, `fogcast/usb_games.go`): a kit host remembers the USB volumes (by UUID) chosen for games in `/run/fogcast/fesdata3/usb-games/drives.json` and, looking every 5 s with the storage package's `lsblk` discovery, mounts each read-only at `/run/fogcast/usb/<uuid>` while it is plugged in (a volume the BIOS & media browser already mounted is bound there too, so games folders keep one path); a drive pulled out is unmounted lazily and its folder removed, so a scan marks its roots offline, and one plugged back in is mounted again and the library rescans. Host-local routes: `GET /api/v1/library/usb-drives` (plugged-in drives and games drives), `POST /api/v1/library/usb-drives/{id}` (mount and remember, 201; 404 when not plugged in), `DELETE /api/v1/library/usb-drives/{id}`, and `GET /api/v1/library/browse?path=<folder>`, which lists a folder's folders with how many folders and files each holds directly (hidden entries left out, counts stop at 5000) so the TV can walk to a games folder with a pad; it answers only inside the card's games folder, the share and USB mount folders and `/run/fogcast/drives` (400 elsewhere, links included). All answer 501 on a host that is not a kit. `hostclient.USBGameDrives`, `UseUSBGameDrive`, `ForgetUSBGameDrive`, `BrowseGamesFolder`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step
