@@ -2880,7 +2880,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 20)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 17)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()

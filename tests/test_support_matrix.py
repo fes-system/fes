@@ -332,7 +332,7 @@ class SupportMatrixTests(unittest.TestCase):
             with self.subTest(core_id=core_id):
                 self.assertEqual('Quartus', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
         rendered = SUPPORT_MATRIX.render(data, ids)
-        self.assertIn('| PC/XT | Current | Quartus | Quartus |', rendered)
+        self.assertIn('| PC/XT (FreeDOS) | Current | Quartus | Quartus |', rendered)
 
     def test_de25_ids_follow_registry_and_literal_machine_models(self):
         with tempfile.TemporaryDirectory() as tmp:
