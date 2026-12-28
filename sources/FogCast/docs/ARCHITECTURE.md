@@ -253,8 +253,8 @@ its GUID where it reports neither
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
-idle). The window closes as soon as a device has paired and connected
+`fes-bluetooth` on Linux kits, where bonded devices still connect by
+themselves when their button is pressed). The window closes as soon as a device has paired and connected
 (`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
 that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
