@@ -250,31 +250,36 @@ func TestSizesInBits(t *testing.T) {
 }
 
 func TestProtectedTracksHaveUnevenCells(t *testing.T) {
-	sector := func(word uint16) block {
-		body := [][]byte{sync(word)}
+	// Most Copylock sectors start with three bytes before the sync, the older
+	// ones with the sync.
+	sector := func(lead []byte, word uint16) block {
+		body := [][]byte{plain(lead...), sync(word)}
 		for range 4 {
 			body = append(body, plain(make([]byte, 128)...))
 		}
-		return block{cells: 16 + 4*128*16, gap: 1000, data: stream(body...)}
+		return block{cells: 16*len(lead) + 16 + 4*128*16, gap: 1000, data: stream(body...)}
 	}
 	for _, c := range []struct {
 		density uint32
+		lead    []byte
 		syncs   []uint16
 		want    []float64 // of each block
 	}{
-		{densityCopylock, []uint16{0x8a91, 0x8a44, 0x8a45, 0x8a51, 0x8912, 0x8911, 0x8914, 0x8915, 0x8944, 0x8945, 0x8951},
+		{densityCopylock, []byte{0xa0, 0, 0}, []uint16{0x8a91, 0x8a44, 0x8a45, 0x8a51, 0x8912, 0x8911, 0x8914, 0x8915, 0x8944, 0x8945, 0x8951},
 			[]float64{1, 1, 1, 1, 0.95, 1, 1.05, 1, 1, 1, 1}},
-		{densityCopylockNew, []uint16{0x8912, 0x8911, 0x8914, 0x8915, 0x8944, 0x8945, 0x8951, 0x8a91, 0x8a44, 0x8a45, 0x8a51},
+		{densityCopylock, nil, []uint16{0x64aa, 0x64a9, 0x64a4, 0x64a5, 0x6492, 0x6491, 0x6494, 0x6495, 0x644a, 0x6449, 0x6444},
+			[]float64{1, 1, 1, 1, 0.95, 1, 1.05, 1, 1, 1, 1}},
+		{densityCopylockNew, []byte{0xa0, 0, 0}, []uint16{0x8912, 0x8911, 0x8914, 0x8915, 0x8944, 0x8945, 0x8951, 0x8a91, 0x8a44, 0x8a45, 0x8a51},
 			[]float64{0.95, 1, 1.05, 1, 1, 1, 1, 1, 1, 1, 1}},
-		{densitySpeedlock, make([]uint16, 11), []float64{1, 1.1, 0.9, 1, 1, 1, 1, 1, 1, 1, 1}},
-		{densitySpeedlockOld, make([]uint16, 11), []float64{1, 1.05, 1, 1, 1, 1, 1, 1, 1, 1, 1}},
-		{2, []uint16{0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912},
+		{densitySpeedlock, nil, make([]uint16, 11), []float64{1, 1.1, 0.9, 1, 1, 1, 1, 1, 1, 1, 1}},
+		{densitySpeedlockOld, nil, make([]uint16, 11), []float64{1, 1.05, 1, 1, 1, 1, 1, 1, 1, 1, 1}},
+		{2, nil, []uint16{0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912, 0x8912},
 			[]float64{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}},
 	} {
 		tr := testTrack{density: c.density}
 		sum := 0.0
 		for i, s := range c.syncs {
-			tr.blocks = append(tr.blocks, sector(s))
+			tr.blocks = append(tr.blocks, sector(c.lead, s))
 			sum += c.want[i]
 		}
 		cells, _, clocks := slotOf(t, convert(t, ipfFile(encoderCAPS, platformAmiga, tr)), 0)

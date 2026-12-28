@@ -403,9 +403,9 @@ func (h ipfTrack) speed(block int, sync uint16) float32 {
 	switch h.density {
 	case densityCopylock, densityCopylockNew:
 		switch sync {
-		case 0x8912:
+		case 0x8912, 0x6492: // the older Copylock's syncs start with 64
 			return 0.95
-		case 0x8914:
+		case 0x8914, 0x6494:
 			return 1.05
 		}
 	case densitySpeedlock:
@@ -423,14 +423,30 @@ func (h ipfTrack) speed(block int, sync uint16) float32 {
 	return 1
 }
 
-// firstSync is the sync word that a block's stream starts with, or 0.
+// firstSync is the first sync word in a block's stream, or 0. A block may start
+// with some data before it.
 func firstSync(data []byte, at int, bits bool) uint16 {
-	kind, size, next, err := element(data, at)
-	if !bits {
-		size *= 8
+	for {
+		kind, size, next, err := element(data, at)
+		if err != nil || kind == 0 {
+			return 0
+		}
+		if !bits {
+			size *= 8
+		}
+		length := (size + 7) / 8
+		if kind == elementFuzzy {
+			length = 0
+		}
+		if length > len(data)-next {
+			return 0
+		}
+		if kind == elementSync {
+			if size < 16 {
+				return 0
+			}
+			return binary.BigEndian.Uint16(data[next:])
+		}
+		at = next + length
 	}
-	if err != nil || kind != elementSync || size < 16 || len(data)-next < 2 {
-		return 0
-	}
-	return binary.BigEndian.Uint16(data[next:])
 }
