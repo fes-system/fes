@@ -426,11 +426,14 @@ var (
 			// 0x00082C / 0x100A28: Sega's SetCROMBank encodes cmp with L=1 (ignored by 32-bit
 			// MPC603e hardware, trapped as illegal by ppc603e_decode); clear L to cmpw (L=0).
 			// 0x0D8C4C: standalone comm mode; 0x13FE38: game code loop increment fix.
+			// 0x145168: skip 93C46 EEPROM DO==0 busy-phase spin when writes complete immediately,
+			// preserving the subsequent DO==1 ready check and all EEPROM reads/writes.
 			Patches: []CromPatch{
 				{Offset: 0x00082C, Value: 0x7C051800},
 				{Offset: 0x0D8C4C, Value: 0x00000002},
 				{Offset: 0x100A28, Value: 0x7C083800},
 				{Offset: 0x13FE38, Value: 0x38840004},
+				{Offset: 0x145168, Value: 0x60000000},
 			},
 			FixedCrom: [4]ROM{{"epr-19890b.20", 512 << 10, 0x9c16c3cc}, {"epr-19889b.19", 512 << 10, 0xd1f7e44c}, {"epr-19888b.18", 512 << 10, 0x800d763d}, {"epr-19887b.17", 512 << 10, 0x2842bb87}},
 			BankedCrom: [][4]ROM{

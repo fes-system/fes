@@ -652,7 +652,7 @@ descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
 optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
-loop-increment fixes) and zero-pads sound program ROMs smaller than
+loop-increment / 93C46 busy-poll fixes) and zero-pads sound program ROMs smaller than
 `512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
