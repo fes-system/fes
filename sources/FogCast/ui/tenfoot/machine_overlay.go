@@ -38,6 +38,10 @@ func (a *App) machineArtLocked() string {
 			return "spectrum"
 		}
 	}
+	// PC and Amiga share a floppy interface. Prefer the actual model.
+	if id := desktopCase(p.CoreID); id != "" {
+		return id
+	}
 	family := a.overlayCoreLocked().FamilyID
 	if family == "" {
 		family = p.CoreID
@@ -46,7 +50,7 @@ func (a *App) machineArtLocked() string {
 	case "c64", "spectrum":
 		return key
 	}
-	return ""
+	return desktopCase(family)
 }
 
 // SetRunningMachineModel supplies the model applied at launch, including
@@ -170,7 +174,11 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 		return s
 	}
 	s.Machine = a.surroundCaseLocked()
-	s.Medium = mountedArt(a.session, s.Machine)
+	if _, ok := desktopProfiles[s.Machine]; ok {
+		s.Drives = desktopDrives(a.session, s.Machine)
+	} else {
+		s.Medium = mountedArt(a.session, s.Machine)
+	}
 	if a.nativeSessionPicture != nil {
 		s.Picture = a.nativeSessionPicture()
 	}
@@ -215,7 +223,11 @@ func (a *App) guestKeyboardMachineLocked() string {
 	if canonicalOverrideSystemKey(a.session.CorePackage.CoreID) == "zx81" && !a.programmingPictureLocked().Empty() {
 		return "zx81"
 	}
-	return a.machineArtLocked()
+	switch machine := a.machineArtLocked(); machine {
+	case "spectrum", "c64":
+		return machine
+	}
+	return ""
 }
 
 func (a *App) openGuestKeyboardLocked() {

@@ -26,10 +26,21 @@ func drawMachineMedia(dev gfx.Device, s Snapshot, p listPanel, labels map[string
 	focus := gfx.RGB(175, 231, 187)
 	title, device := "DISK DRIVE", "Commodore 1541"
 	switch m.Medium {
+	case "st-floppy":
+		device = "Atari ST"
+	case "amiga-floppy":
+		device = "Amiga"
+	case "pc-35", "pc-525":
+		device = "PC floppy drive"
+	case "cd-rom":
+		title, device = "CD-ROM", "Optical drive"
 	case "tape":
 		title, device = "CASSETTE", "ZX Spectrum"
 	case "disk":
 		device = "ZX Spectrum"
+	}
+	if m.DriveLabel != "" && m.Medium != "cd-rom" {
+		title += " " + m.DriveLabel
 	}
 	if m.Device != "" {
 		device = m.Device
