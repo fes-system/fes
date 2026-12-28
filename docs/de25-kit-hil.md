@@ -337,8 +337,14 @@ Each Stop must return idle and a second status read must confirm it.
    including 100 ms of silence before input. Read at least 700 ms after
    input. A and pen each start one frame of centered noise on channel 14.
    The 10-bit DAC rounds down to −1024 and +960. Require 797–803 contiguous
-   equal-channel pairs starting negative, 83 sign changes and at least
-   100 ms of trailing silence. B stays silent. Keep only the measurements
+   equal-channel pairs starting negative. Check all 83 sign changes against
+   the channel 14 noise sequence. Each bit lasts 2,048 guest bus ticks.
+   The first change falls 41 or 42 pairs after onset depending on the tap
+   phase. Require one tap phase consistent with the whole burst, including
+   its end after 544–547 DAC ticks. Allow two 100 MHz clocks for divider
+   rounding. Require at least 100 ms of silence after the burst. B stays
+   silent. A new stream can start on the last block of trailing silence
+   or later. Reject an earlier block. Keep only the measurements
    in `result.json`. This checks the captured stream. HDMI needs a separate
    test.
 2. The EEPROM diagnostic must turn both panels green after programming and

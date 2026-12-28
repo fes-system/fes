@@ -341,7 +341,7 @@ type beaconAudio struct {
 	Quiet, Observed, Start, Samples, Changes int
 }
 
-func (s *smoke) checkAudio(ctx context.Context, id protocol.RuntimeInputIdentity, action string, hit bool, press func() error) error {
+func (s *smoke) checkAudio(ctx context.Context, id protocol.RuntimeInputIdentity, action string, hit bool, lastBlock *uint32, press func() error) error {
 	stream, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	response, err := s.client.OpenAudioStream(stream, protocol.AudioStreamOptions{Format: protocol.AudioStreamFormatFESA})
@@ -360,20 +360,72 @@ func (s *smoke) checkAudio(ctx context.Context, id protocol.RuntimeInputIdentity
 		return errors.New("wrong PCM2 source, session or format")
 	}
 	var a beaconAudio
-	if err := a.measure(response.Body, headers.Get(protocol.AudioStreamSequenceHeader), hit, press); err != nil {
+	if err := a.measure(response.Body, headers.Get(protocol.AudioStreamSequenceHeader), *lastBlock, hit, press); err != nil {
 		return err
 	}
 	live, err := s.client.Status(ctx)
 	if err != nil || !session(live, s.in) || *live.RuntimeInput != id {
 		return fmt.Errorf("lost DS generation after PCM2 check: %v", err)
 	}
+	*lastBlock = a.LastBlock
 	s.report[action+"_audio"] = a
 	return nil
 }
 
-func (a *beaconAudio) measure(body io.Reader, sequence string, hit bool, press func() error) error {
+// Position of the first PCM2 tap after the noise starts, in units
+// of 1/beaconBusHz of a 48 kHz pair. Both dividers use the same
+// 100 MHz clock, so one phase must explain the entire burst.
+const beaconBusHz int64 = 33513982
+
+type tapPhase struct{ low, high int64 }
+
+// At a transition the preceding tap still has the old sign. The
+// next tap has the new sign. Allow two fabric clocks (0.00096 pair)
+// for rounding the guest and PCM2 dividers to rising edges.
+func (p tapPhase) intersect(busTicks int64, pair int) (tapPhase, bool) {
+	const jitter = (2*protocol.AudioSampleRate*beaconBusHz + 99999999) / 100000000
+	delta := busTicks*protocol.AudioSampleRate - int64(pair)*beaconBusHz
+	p.low = max(p.low, delta-jitter)
+	p.high = min(p.high, delta+beaconBusHz+jitter)
+	return p, p.low < p.high
+}
+
+// A frame spans 547 or 548 DAC ticks. Starting the noise costs two.
+// The guest poll and mixer may straddle a sample at either boundary.
+func (p tapPhase) canStop(pairs int) bool {
+	for ticks := int64(544); ticks <= 547; ticks++ {
+		if _, ok := p.intersect(ticks*1024, pairs); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ARM7 starts channel 14 with timer 0xfc00. One noise bit lasts
+// 2048 bus ticks. The first 15 signs are 14 negatives and a positive,
+// then b[n+15] = b[n] XOR b[n+1]. Count pairs from the first nonzero
+// sample so the wall time of the press has no effect on the check.
+func beaconEdges() []int64 {
+	var edges []int64
+	signs := uint16(0x3fff)
+	for bit := int64(1); ; bit++ {
+		ticks := bit * 2048
+		if ticks*protocol.AudioSampleRate >= 803*beaconBusHz {
+			return edges
+		}
+		change := (signs ^ (signs >> 1)) & 1
+		if change != 0 {
+			edges = append(edges, ticks)
+		}
+		signs = signs>>1 | change<<14
+	}
+}
+
+func (a *beaconAudio) measure(body io.Reader, sequence string, lastBlock uint32, hit bool, press func() error) error {
 	var last protocol.RawAudioStreamHeader
 	var previous int16
+	edges := beaconEdges()
+	phase := tapPhase{high: beaconBusHz}
 	const quietPairs = protocol.AudioSampleRate / 10
 	for a.Observed < 7*quietPairs {
 		var raw [protocol.RawAudioStreamHeaderBytes]byte
@@ -389,7 +441,9 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, hit bool, press f
 			return fmt.Errorf("invalid PCM2 batch %+v", h)
 		}
 		if last.Sequence == 0 {
-			if sequence != fmt.Sprint(h.Sequence) {
+			// The tap continues across inputs. Reopening on its newest
+			// silent block is valid, rewinding into the previous hit is not.
+			if h.FirstSequence < lastBlock || sequence != fmt.Sprint(h.Sequence) {
 				return errors.New("stale first PCM2 chunk")
 			}
 			a.FirstBlock = h.FirstSequence
@@ -433,6 +487,14 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, hit bool, press f
 			} else if a.Observed != a.Start+a.Samples {
 				return errors.New("interrupted or repeated hit")
 			} else if l != previous {
+				if a.Changes >= len(edges) {
+					return fmt.Errorf("extra noise transition at pair %d", a.Samples)
+				}
+				var ok bool
+				phase, ok = phase.intersect(edges[a.Changes], a.Samples)
+				if !ok {
+					return fmt.Errorf("unexpected noise transition %d at pair %d", a.Changes+1, a.Samples)
+				}
 				a.Changes++
 			}
 			a.Samples++
@@ -441,7 +503,7 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, hit bool, press f
 	}
 	// One guest frame yields about 800 pairs. The oscillator changes
 	// sign 83 times. Allow the mixer and 48 kHz tap to differ in phase.
-	if hit && (a.Samples < 797 || a.Samples > 803 || a.Changes != 83 || a.Observed-(a.Start+a.Samples-1) < quietPairs) {
+	if hit && (a.Samples < 797 || a.Samples > 803 || a.Changes != 83 || !phase.canStop(a.Samples) || a.Observed-(a.Start+a.Samples-1) < quietPairs) {
 		return fmt.Errorf("wrong hit duration, sign changes or trailing silence %+v", a)
 	}
 	return nil
@@ -472,6 +534,7 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 	up := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
 	down := up
 	down.Code, down.Value = 1, 760|600<<16
+	var lastBlock uint32
 	for _, step := range []struct {
 		name           string
 		press, release remoteinput.Event
@@ -481,7 +544,7 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 		{"pen-score", down, up, 2},
 		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 0},
 	} {
-		err = s.checkAudio(ctx, id, step.name, step.score != 0, func() error {
+		err = s.checkAudio(ctx, id, step.name, step.score != 0, &lastBlock, func() error {
 			if err := source.SendEvent(ctx, step.press, time.Now()); err != nil {
 				return err
 			}

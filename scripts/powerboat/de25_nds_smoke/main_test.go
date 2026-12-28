@@ -227,6 +227,31 @@ func (g *guest) SendEvent(_ context.Context, e remoteinput.Event, _ time.Time) e
 	return nil
 }
 
+// Clock the guest's channel 14 shift register at the DS timer rate
+// and hold each sign until the next edge. phase locates the first
+// 48 kHz pair within one tap period after the guest's first sample.
+func beaconTestBurst(phase int64) [800]int16 {
+	var pairs [800]int16
+	state := uint16(0x7fff)
+	for i := range pairs {
+		const period = 2048 * 48000
+		if phase >= period {
+			phase -= period
+			feedback := state & 1
+			state >>= 1
+			if feedback != 0 {
+				state ^= 0x6000
+			}
+		}
+		pairs[i] = 960
+		if state&1 != 0 {
+			pairs[i] = -1024
+		}
+		phase += 33513982
+	}
+	return pairs
+}
+
 // A PCM2 burst spans more than one batched payload. Split it across
 // chunks to exercise continuity at the press and within the noise.
 func (g *guest) audio(w *httptest.ResponseRecorder, r *http.Request) {
@@ -234,7 +259,23 @@ func (g *guest) audio(w *httptest.ResponseRecorder, r *http.Request) {
 		g.t.Fatal("audio outside Beacon input")
 	}
 	id := g.active.RuntimeInput
-	m := protocol.AudioChunkMetadata{Source: "pcm2", SampleRate: 48000, Channels: 2, SampleFormat: "s16le", CoreID: protocol.NDSCore, PackageID: id.PackageID, Generation: id.Generation, Sequence: 8}
+	// A ends on block 304. Pen opens on the same newest (silent)
+	// block. Before B the tap advances while the stream is closed.
+	offset := []uint32{0, 303, 700}[g.score]
+	if g.fault == "audio-reused-hit" && g.score == 1 {
+		offset = 0
+	}
+	if g.fault == "audio-stale-reset" && g.score == 2 {
+		offset = 302
+	}
+	burst := beaconTestBurst(int64(g.score) * 16756990)
+	// 545 native samples produce 800 pairs at phase zero and 799
+	// when the first tap arrives half a period after the onset.
+	duration := 800
+	if g.score == 1 && g.fault != "audio-off-grid-stop" {
+		duration = 799
+	}
+	m := protocol.AudioChunkMetadata{Source: "pcm2", SampleRate: 48000, Channels: 2, SampleFormat: "s16le", CoreID: protocol.NDSCore, PackageID: id.PackageID, Generation: id.Generation, Sequence: offset + 8}
 	switch g.fault {
 	case "audio-header":
 		m.Sequence++
@@ -259,7 +300,7 @@ func (g *guest) audio(w *httptest.ResponseRecorder, r *http.Request) {
 		if g.fault == "audio-truncated" && n == 7 {
 			return
 		}
-		h := protocol.RawAudioStreamHeader{SampleRate: 48000, Channels: 2, PayloadBytes: 4096, FirstSequence: uint32(8*n + 1), Sequence: uint32(8*n + 8), MonoNS: uint64(n + 1)}
+		h := protocol.RawAudioStreamHeader{SampleRate: 48000, Channels: 2, PayloadBytes: 4096, FirstSequence: offset + uint32(8*n+1), Sequence: offset + uint32(8*n+8), MonoNS: uint64(offset) + uint64(8*n+1)}
 		if n == 5 {
 			switch g.fault {
 			case "audio-time":
@@ -290,10 +331,27 @@ func (g *guest) audio(w *httptest.ResponseRecorder, r *http.Request) {
 				pos -= 31000
 			}
 			var level int16
-			if hit && pos >= 0 && pos < 800 && g.fault != "audio-muted" {
-				level = -1024
-				if (pos*84/800)%2 == 1 && g.fault != "audio-dc" {
-					level = 960
+			if hit && pos >= 0 && pos < duration && g.fault != "audio-muted" {
+				level = burst[pos]
+				switch g.fault {
+				case "audio-dc":
+					level = -1024
+				case "audio-square":
+					level = -1024
+					if (pos*84/800)%2 == 1 {
+						level = 960
+					}
+				case "audio-phase-jump":
+					// Change the second edge from 83 to 82. This is possible
+					// in isolation, but incompatible with a first edge at 42.
+					if pos == 82 {
+						level = -1024
+					}
+				case "audio-shifted-edge":
+					// Move one edge without changing the level or total count.
+					if pos == 41 || pos == 42 {
+						level = -1024
+					}
 				}
 				if g.fault == "audio-reversed" {
 					level = -64 - level
@@ -533,6 +591,8 @@ func TestRun(t *testing.T) {
 		beaconRGB[i] = digestOf(picture(i))
 	}
 	for _, fault := range []string{"ok", "foreign", "beacon-lost", "scaled", "stale", "restart", "dirty", "lift", "stop", "lease",
+		"audio-reused-hit", "audio-stale-reset", "audio-square", "audio-shifted-edge",
+		"audio-phase-jump", "audio-off-grid-stop",
 		"audio-header", "audio-tail", "audio-short", "audio-format", "audio-reversed", "audio-origin", "audio-package", "audio-generation", "audio-time", "audio-repeat", "audio-gap", "audio-rate",
 		"audio-length", "audio-early", "audio-muted", "audio-left-only", "audio-reset", "audio-no-pen", "audio-dc", "audio-gain", "audio-hole", "audio-truncated", "audio-late",
 		"save-write-red", "save-reload-unsaved", "save-reload-generation", "save-reload-restarted",
@@ -637,13 +697,11 @@ func TestRun(t *testing.T) {
 				t.Fatal("companion never observed the first card's save")
 			}
 			if fault == "ok" {
-				for _, action := range []string{"a-score", "pen-score", "b-reset"} {
+				for i, action := range []string{"a-score", "pen-score", "b-reset"} {
+					offset := []uint32{0, 303, 700}[i]
 					metric, ok := s.report[action+"_audio"].(beaconAudio)
-					want := 800
-					if action == "b-reset" {
-						want = 0
-					}
-					if !ok || metric.FirstBlock != 1 || metric.LastBlock != 304 || metric.Quiet != 5120 || metric.Observed != 33792 || metric.Samples != want {
+					want := []int{800, 799, 0}[i]
+					if !ok || metric.FirstBlock != offset+1 || metric.LastBlock != offset+304 || metric.Quiet != 5120 || metric.Observed != 33792 || metric.Samples != want {
 						t.Fatal("missing audio check", action)
 					}
 				}
