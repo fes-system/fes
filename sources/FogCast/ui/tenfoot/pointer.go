@@ -3,6 +3,8 @@ package tenfoot
 import (
 	"image"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // PointerKind is the sofa widget under a pointer coordinate.
@@ -14,6 +16,7 @@ const (
 	PointerCarousel
 	PointerOSK
 	PointerSettings
+	PointerTopBar
 	PointerAttract
 	PointerBackdrop
 	PointerRoom
@@ -29,6 +32,7 @@ const (
 	PointerDetailRemoveCancel
 	PointerGuestKeyboard
 	PointerKeyboardShortcut
+	PointerNDSChoice
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -40,6 +44,8 @@ type PointerHit struct {
 
 func (k PointerKind) String() string {
 	switch k {
+	case PointerNDSChoice:
+		return "nds-choice"
 	case PointerDetail:
 		return "detail"
 	case PointerDetailRemove:
@@ -52,6 +58,8 @@ func (k PointerKind) String() string {
 		return "osk"
 	case PointerSettings:
 		return "settings"
+	case PointerTopBar:
+		return "top-bar"
 	case PointerAttract:
 		return "attract"
 	case PointerBackdrop:
@@ -157,6 +165,11 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 					return PointerHit{Kind: PointerSettings, Index: tile.Index}
 				}
 			}
+			for _, item := range lay.TopBar {
+				if item.Rect.contains(x, y) {
+					return PointerHit{Kind: PointerTopBar, KeyID: item.Place}
+				}
+			}
 			if lay.Frame.contains(x, y) {
 				return PointerHit{}
 			}
@@ -180,7 +193,7 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if panel, ok := tapePickerPanel(snap); ok {
-		if machineMediaPanel(snap) && snap.TapePicker.Keyboard && keyboardShortcutRect(panel).contains(x, y) {
+		if machineMediaPanel(snap) && snap.TapePicker.KeyboardHint != "" && snap.keyboardShortcutRect(panel).contains(x, y) {
 			return PointerHit{Kind: PointerKeyboardShortcut}
 		}
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.TapePicker.Rows) {
@@ -208,6 +221,16 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerBackdrop}
 		}
 		if snap.Detail.Open {
+			if view := snap.Detail.nds; view != nil {
+				panel := view.panel(snap)
+				if i, ok := panel.rowAt(x, y); ok && i >= 0 && i < len(view.rows) {
+					return PointerHit{Kind: PointerNDSChoice, Index: i}
+				}
+				if panel.contains(x, y) {
+					return PointerHit{}
+				}
+				return PointerHit{Kind: PointerBackdrop}
+			}
 			if hit, ok := detailRemoveHit(snap, x, y); ok {
 				return hit
 			}
@@ -387,6 +410,7 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 				a.settingsConfirm = ""
 			}
 			a.settingsIndex = hit.Index
+			a.settingsScopeFocus = false
 		}
 	case PointerStorage:
 		if !a.driveSettings.Busy {
@@ -403,6 +427,10 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 	case PointerTapePicker:
 		if hit.Index >= 0 && hit.Index < len(a.tapePickerRows) {
 			a.tapePickerIndex = hit.Index
+		}
+	case PointerNDSChoice:
+		if p := a.ndsSetup; p != nil && hit.Index >= 0 && hit.Index < p.count() {
+			p.index = hit.Index
 		}
 	case PointerRoomChoice:
 		if hit.Index >= 0 && hit.Index < len(a.roomChoice) {
@@ -440,6 +468,10 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		}
 	case PointerSettings:
 		a.handleSettingsLocked(CmdSelect)
+	case PointerTopBar:
+		if hit.KeyID != rooms.PlaceSettings {
+			a.goToPlaceLocked(hit.KeyID)
+		}
 	case PointerStorage:
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
@@ -452,6 +484,8 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleTapePickerLocked(CmdSortCycle)
 	case PointerHardwareRoom:
 		a.openPlayingHardwareRoomLocked()
+	case PointerNDSChoice:
+		a.handleNDSSetupLocked(CmdSelect)
 	case PointerRoomChoice:
 		a.handleRoomChoiceLocked(CmdSelect)
 	case PointerLaunchOverlay:
@@ -493,6 +527,8 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleSettingsLocked(CmdBack)
 	case a.launchOverlayActiveLocked():
 		a.handleLaunchOverlayLocked(CmdBack)
+	case a.ndsSetup != nil:
+		a.handleNDSSetupLocked(CmdBack)
 	case a.roomChoiceOpen, a.detailOpen && a.room != nil:
 		a.closeRoomOverlaysLocked()
 	}

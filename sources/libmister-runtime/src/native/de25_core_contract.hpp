@@ -136,7 +136,8 @@ constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged
 constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
 // Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
 constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
-constexpr std::array<De25MachineInterface, 34> kDe25MachineInterfaces = {{
+constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
+constexpr std::array<De25MachineInterface, 35> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -190,6 +191,8 @@ constexpr std::array<De25MachineInterface, 34> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	// A record is bound to the disc in the drive at launch.
 	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
+	{{kDe25NdsLoaderInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
 	// Sega Model 3 Step 1.0 loader bridge and control registers.
 	{{kDe25Model3LoaderInterfaceID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
@@ -237,6 +240,15 @@ inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
 	return De25Declares(descriptor, kDe25AtaPagedLargeInterfaceID) ?
 		kAtaDiskLargeMaxBytes : generated::FesDe25AtaPagedMaxBytes;
 }
+inline bool DeclaresDe25NdsLoader(const CoreDescriptor& descriptor)
+{
+	if (descriptor.core.id != "fes.nds" || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
+		descriptor.target.programming_profile != "de25-linux-computer-v1") return false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25NdsLoaderInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
 // Whether a package uses the DE25 Model 3 host loader bridge.
 inline bool DeclaresDe25Model3Loader(const CoreDescriptor& descriptor)
 {
@@ -260,6 +272,14 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		for (std::size_t j = 0; j < i; ++j)
 			if (descriptor.interfaces[i].id == descriptor.interfaces[j].id) return differ();
 	const bool key_events = De25Declares(descriptor, FesComputerInterfaceKeyboardEventsID);
+	// The NDS loader owns the dedicated game-card and backup ports.
+	// Only the standard GP shell and its window are present alongside it.
+	const bool nds = DeclaresDe25NdsLoader(descriptor);
+	if ((descriptor.core.id == "fes.nds") != nds || De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
+		return differ();
+	// CPU HDMI needs the optional native capture declaration to present
+	// both DS panels and locate the pen. The DS has no direct video path.
+	if (nds && (key_events || !De25Declares(descriptor, kDe25RawCaptureInterfaceID))) return differ();
 	std::uint16_t abi_minor = key_events ? 1 : 0;
 	bool static_bus = false;
 	for (const auto& interface : descriptor.interfaces) {
@@ -299,6 +319,8 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 			if (interface.required) return differ();
 			continue;
 		}
+		if (nds && interface.id != kDe25NdsLoaderInterfaceID && interface.id != kDe25HpsWindowInterfaceID &&
+			interface.id != FesComputerInterfaceMemoryHpsDdrID) return differ();
 		if (!matches(machine->contract)) return differ();
 		for (const char* needed : machine->extends)
 			if (needed && !De25Declares(descriptor, needed)) return differ();

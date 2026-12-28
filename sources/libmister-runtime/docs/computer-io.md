@@ -96,8 +96,8 @@ unassigned bits outside the registered mask are ignored. Bit 20 identifies
 every declared media unit.
 `fes.media.apple2-floppy`, `fes.media.spectrum-tape`, `fes.media.zx81-tape`,
 `fes.media.c64-disk`, `fes.media.atari-st-floppy` and `fes.media.pcxt-floppy`
-are each unit 0, and a shell declares one of them; `fes.media.spectrum-disk`
-is unit 1. Each declared unit must be present
+are each unit 0. A shell declares one of them. A Spectrum uses unit 1 for
+`fes.media.spectrum-disk`, a C64 for `fes.media.c64-tape`. Each declared unit must be present
 and empty, with 512-byte chunks and 1 <= minimum <= maximum <=
 `FesComputerMediaMaxBytes` (32 MiB); otherwise activation fails as an identity
 mismatch. The runtime does not substitute interface sizes for live Info: an
@@ -373,9 +373,12 @@ The existing request shape is unchanged:
 {"protocol":2,"operation":"set_controller","package_id":"<64 lowercase hex>","expected_generation":3,"port":0,"buttons":17,"keypad":0}
 ```
 
-A `fes.computer` package that declares `fes.gamepad.ports` accepts it on
-ControllerButtons (opcode 4). There is no keypad on this ABI: a nonzero
-`keypad` is `unsupported_interface` and reaches no hardware.
+The usual `fes.computer` path for `fes.gamepad.ports` uses ControllerButtons
+(opcode 4). The DE25 Nintendo DS loader accepts all twelve digital buttons
+through its Keys register. On either port, bits 0 through 11 of `buttons`
+mean Up, Down, Left, Right, A, B, Select, Start, X, Y, L and R. Each update
+replaces that port's state. A held button stays down until both ports
+release it. A nonzero `keypad` is unsupported on this ABI.
 
 ### `insert_media`
 
@@ -444,8 +447,15 @@ A `fes.computer` shell that declares optional `fes.expansion.apple2-bus` 1.0
 is composed with one card per Apple II slot. `load_composed_core`,
 `load_rom_composed_core` and `load_initialized_composed_core` accept, instead
 of `expansion_path` and a single-socket tuple, an `expansions` array and a
-multi-slot `composition` tuple; all other fields of each operation are
-unchanged:
+multi-slot `composition` tuple. A single linked ROM on a slotted
+`fes.computer` 1.1 machine with `fes.machine.model` may also carry
+`data_root` and `game_id` together on `load_rom_composed_core`. The library
+launch uses them to restore the game's model and memory settings before
+execution, even with no disk inserted. An initial disk must name that same
+game. The runtime rejects incomplete bindings, and rejects these fields
+on single-socket, parts and two-ROM compositions.
+
+An example with two cards follows.
 
 ```json
 {"protocol":2,"operation":"load_rom_composed_core","package_path":"/pkg","package_id":"<P>","expansions":[{"slot":4,"path":"/cards/4"},{"slot":6,"path":"/cards/6"}],"payload_path":"/composition/linked.rbf","composition":{"composition_id":"<C>","package_id":"<P>","expansions":[{"slot":4,"expansion_id":"<E4>"},{"slot":6,"expansion_id":"<E6>"}],"shell_sha256":"<S>","payload_sha256":"<L>","payload_size":1816338},"programmed_path":"/programmed.rbf","rom_link":{...}}
@@ -483,8 +493,16 @@ object under `active_package.composition`:
 
 `fes.expansion.c64-bus` 1.0 uses the same composition operations. Its map
 `fes.c64-bus.sockets/1` admits only socket 1 (ROM window) and socket 2 (I/O
-window), at most two cards. `fes.media.c64-disk` 1.0 is media unit 0, an
-exact 174,848-byte read-only D64. `fes.expansion.spectrum-bus` 1.0 uses the
+window), at most two cards. `fes.media.c64-disk` 1.0 is unit 0, an exact
+174,848-byte D64. A package that also declares `fes.media.c64-disk-write`
+lets the guest write sectors. Only disks bound to library entries keep
+their changes between sessions. The save
+captures all 683 sectors, including the final 256-byte half chunk.
+`fes.media.c64-tape` adds independent TAP v0/v1 playback on unit 1, with
+limits of 21 and 16,777,216 bytes. Inserting or ejecting tape leaves the
+disk binding in place.
+
+`fes.expansion.spectrum-bus` 1.0 uses the
 same operations. Its map `fes.spectrum-bus.sockets/2` admits the one edge socket, 1.
 `fes.media.spectrum-tape` 2.0 is media unit 0, a 10..16,777,216-byte PZX
 stream; the host converts `.tzx`, `.tap`, `.csw` and `.pzx` images to it.
@@ -533,19 +551,20 @@ optional `initial_media` object. It has exactly these fields:
 {"path":"/media/fat/fogcast/staging/disk.st","size":737280,"unit":0,"data_root":"/media/fat/fogcast/core-data/media","game_id":"st-game","base_media_id":"<lowercase SHA-256 of the immutable base disk>"}
 ```
 
-This explicitly requests a library disk for a format-3 `fes.atari-st` firmware
-package declaring both ST floppy and writable-floppy 1.0. Other cores, formats,
-ROM roles, units and disk sizes reject it before programming. The local agent
-supplies its trusted media-data root and rejects initial media on development
-requests. The object's media-data root is separate from the optional core-data
-root of `load_rom_library_core`.
+This example requests a library disk for format-3 Atari ST firmware with
+the floppy and writable-floppy interfaces. For a C64 with both disk
+interfaces the same object names a 174,848-byte D64 on unit 0. The package
+determines the media type. Admission checks the firmware role, unit and
+geometry before programming. The local agent supplies its trusted media-data
+root and rejects initial media on development requests. The object's
+media-data root is separate from the top-level core-data root for settings.
 
 Admission snapshots and hashes the complete source, validates the durable
 record and checks namespace writability before retiring the previous session.
 After outgoing save, it refreshes the incoming record; the same namespace
 therefore restores the just-published bytes. Programming and identity discovery
 precede disk upload. Every upload chunk, commit and ready confirmation occurs
-while the fresh ST remains in reset. Binding metadata is published only after
+while the new machine remains in reset. Binding metadata is published only after
 ready; Start then releases execution. Load status reports a ready persistent
 unit with the requested game/base identities and the selected record revision.
 A failed upload never releases execution or replays its ambiguous command;

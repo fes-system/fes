@@ -35,8 +35,6 @@ selected_package_cores() {
       fes.pong) printf '%s\n' pong ;;
       fes.zx81) printf '%s\n' zx81 ;;
       fes.coleco) printf '%s\n' coleco ;;
-      fes.sms) printf '%s\n' sms ;;
-      fes.sg1000) printf '%s\n' sg1000 ;;
       fes.c64) printf '%s\n' c64 ;;
       fes.spectrum) printf '%s\n' spectrum ;;
       fes.ramtest) printf '%s\n' ramtest ;;
@@ -345,8 +343,6 @@ run_sdk_container() {
     -u FES_PONG_PACKAGE_DIR -u FES_PONG_PACKAGE_SELECTION \
     -u FES_ZX81_PACKAGE_DIR -u FES_ZX81_PACKAGE_SELECTION \
     -u FES_COLECO_PACKAGE_DIR -u FES_COLECO_PACKAGE_SELECTION \
-    -u FES_SMS_PACKAGE_DIR -u FES_SMS_PACKAGE_SELECTION \
-    -u FES_SG1000_PACKAGE_DIR -u FES_SG1000_PACKAGE_SELECTION \
     -u FES_C64_PACKAGE_DIR -u FES_C64_PACKAGE_SELECTION \
     -u FES_RAMTEST_PACKAGE_DIR -u FES_RAMTEST_PACKAGE_SELECTION \
     -u FES_ATARI_ST_PACKAGE_DIR -u FES_ATARI_ST_PACKAGE_SELECTION \

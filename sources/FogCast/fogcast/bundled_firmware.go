@@ -185,6 +185,20 @@ func (s *Service) bundledSoundFont(coreID string) (protocol.BundledSoundFont, bo
 	return protocol.BundledSoundFont{}, false
 }
 
+// bundledSoundFontFor returns the SoundFont matching coreID, or the host's
+// sole bundled GM SoundFont when a PC core does not carry a dedicated entry.
+func (s *Service) bundledSoundFontFor(coreID string) (protocol.BundledSoundFont, bool) {
+	if sf, ok := s.bundledSoundFont(coreID); ok {
+		return sf, true
+	}
+	s.bundledFirmwareMu.Lock()
+	defer s.bundledFirmwareMu.Unlock()
+	if len(s.bundledSoundFonts) == 1 {
+		return s.bundledSoundFonts[0], true
+	}
+	return protocol.BundledSoundFont{}, false
+}
+
 // bundledDisk is the disk this host ships for coreID, if any.
 func (s *Service) bundledDisk(coreID string) (protocol.BundledDisk, bool) {
 	s.bundledFirmwareMu.Lock()

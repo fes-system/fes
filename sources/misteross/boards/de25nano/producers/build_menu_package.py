@@ -89,7 +89,7 @@ def scanout(root):
 
 
 def authenticate_tools(builder, quartus_root):
-    board = builder.load(builder.HERE.parent / 'build.py', 'de25_menu_tool_locator')
+    board = builder.load(ROOT / 'boards/de25nano/build.py', 'de25_menu_tool_locator')
     try:
         with board.de25_quartus_tools():
             lock = quartus_tools.load_quartus_lock(ROOT, 'boards/de25nano/quartus.lock')
@@ -507,10 +507,29 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
                     basis = (dreamcast_audio_proof['policy'] if dreamcast_audio else async_inputs.vendor_reference.POLICY)
                 reviewed.append({'id': 'TMC-20012', 'violations': count, 'ports': ports, 'basis': basis})
     from boards.de25nano.scanout import machine_findings
-    if machine_findings.selected(directory):
+    nds = (parameters.get('core_id') == 'fes.nds' or record.get('recipe') == async_inputs.vendor_reference.NDS_RECIPE or
+           parameters.get('audio_clock_reference_policy') == async_inputs.vendor_reference.NDS_AUDIO_POLICY)
+    if nds and async_review is not None:
+        bank = (proof or {}).get('nds_bank_review')
+        bridge = (proof or {}).get('window_bridge_reset_review')
+        if (revision != 'golden_top' or not bank or not bridge or not audio_proof or
+                bridge['policy'] != async_inputs.bridge_reset.NDS_POLICY or
+                'video_output_timing' not in proof or 'vendor_hdmi_reference' not in proof or
+                not machine_findings.selected(directory) or not min_scanout_findings.selected(directory)):
+            raise BuildError('DE25 DS requires all clock, reset, memory and scanout reviews')
+        from boards.de25nano.scanout import nds_bank
+        nds_bank.require_timing(standard)
         reviewed.extend(machine_findings.findings(directory, drc))
-    if revision == 'golden_top' and min_scanout_findings.selected(directory):
-        reviewed.extend(min_scanout_findings.findings(directory, drc))
+        reviewed.extend(bank['findings'])
+        reviewed.extend(min_scanout_findings.findings(directory, drc, bank=bank, stereo=audio_proof))
+        for finding in reviewed:
+            if not any(r[0] == finding['id'] and r[2:] == (str(finding['violations']), '0') for r in rows):
+                raise BuildError('DE25 DS reviewed finding count/waivers changed: ' + finding['id'])
+    elif not nds:
+        if machine_findings.selected(directory):
+            reviewed.extend(machine_findings.findings(directory, drc))
+        if revision == 'golden_top' and min_scanout_findings.selected(directory):
+            reviewed.extend(min_scanout_findings.findings(directory, drc))
     unreviewed = unreviewed_rules(reviewed, rows)
     return {'signoff_rules': total, 'failed_rules': failed,
         'unreviewed_failed_rules': unreviewed, 'reviewed_findings': reviewed,
@@ -522,6 +541,7 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
             **({'corner': k} if k != 'not-reported' else {})} for t, c, s, n, k in checks],
         'all_reported_timing_pass': passing,
         'package_timing_admission': (passing and unreviewed == 0 and all(int(r[3]) == 0 for r in rows) and
+                                     (not nds or proof is not None) and
                                      (not dreamcast_audio or dreamcast_audio_proof is not None)),
         'reports_sha256': {name: sha(reports / name) for name in
                           (revision + '.sta.summary', revision + '.tq.drc.signoff.rpt')}}

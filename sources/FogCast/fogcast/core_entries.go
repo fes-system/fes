@@ -257,6 +257,15 @@ type coreEntryInputs struct {
 	newDisk     []byte // fresh shelf image, imported only after the kit accepts the package
 }
 
+// DS launches bind a raw library game, its digest and backup size at launch.
+// A saved core entry cannot represent that selection.
+func validateSavedCore(coreID string) error {
+	if coreID == protocol.NDSCore {
+		return directCDPackageError("select a DS card and its backup capacity")
+	}
+	return nil
+}
+
 // Caller holds lifecycle admission.
 func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, inputs coreEntryInputs, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
 	media, cartridgeMediaID := inputs.slots, inputs.cartridgeID
@@ -288,6 +297,9 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 	}
 	if !check.Compatible {
 		return catalog.CoreEntry{}, check.CompatibilityError
+	}
+	if err := validateSavedCore(check.Descriptor.Core.ID); err != nil {
+		return catalog.CoreEntry{}, err
 	}
 	// Format-4 requires all named sources even when the caller omits the flag.
 	if check.Descriptor.Format == 4 {

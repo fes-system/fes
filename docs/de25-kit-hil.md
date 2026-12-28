@@ -106,7 +106,7 @@ direct message.
 ## Select and claim
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
-`core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
+`core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
 the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
@@ -272,6 +272,187 @@ a full image or boot-path change, build the exact DE25 image and run the
 corresponding boot checks as well; a package run does not qualify an image
 change.
 
+#### CD-i
+
+A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
+`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
+it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
+`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
+the seal selection to build the CD-i.
+
+Nothing of Philips' or of a disc is in the repository or the package. The kit
+host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table
+(`~/lander-hilq/hil_rom.py`), and Ultra CD-i Soccer's CUE and BIN from the
+archive that `config/de25-hil-games.toml` names. The steps move the pointer with
+the mouse and the pad on the player's own screen, then insert the disc live,
+and check that the picture changes and that it plays sound.
+
+#### Nintendo DS
+
+Use the exact-package job for `fes.nds` on any free DE25 kit. The kit runs
+the DS-capable FogCast and runtime from the selected FES software revision.
+The FPGA package names two different revisions. `[source].revision` is the
+family pin, and `[build].revision` is the commit assembled from that pin and
+its `fes_ref`. Keep the prepared receipt and original archive. The worker
+stages an unchanged copy named `<package_id>.fcore` and records its SHA-256
+in `core-build.result`.
+
+For an exact-head FES check on Powerboat, use the integrated commit for
+`HEAD`, the PR number for `PR`, the staged package directory for `BUILD`,
+and a fresh absolute evidence directory for `RUN`. Use the checked-in
+runner from that same FES checkout. The nightly worker sets these values
+itself and can select a later policy and software revision.
+
+```sh
+export LW_REPO=fes-system/fes LW_PR="$PR" LW_HEAD="$HEAD" DE25_RUN_DIR="$RUN"
+export HILQ_DE25_RUNNER="$PWD/scripts/powerboat/hil-de25-core.sh"
+python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
+  --needs-video network --joined-kits --wait --run -- \
+  bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
+```
+
+Before activating software, the runner verifies sixteen source files at the
+package's family revision and the FES controller probe in
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds twelve cards with ARM
+bare-metal binutils and Python. If the runner lacks the binutils, prepare
+the cards on a build host in a new directory.
+
+```sh
+python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
+```
+
+Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
+on the runner. Both workflows require access to the pinned family source
+and check all source and card digests. A family revision that lacks any
+of the eleven family programs fails preflight.
+
+The runner derives a companion in memory from the verified `save.nds`.
+At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
+its 256-byte pattern. The runner verifies that instruction and changes
+the initial value to 0xA6. Every byte of the new record is different.
+Preflight checks the companion's pinned SHA-256 too. No extra file is
+needed on the runner.
+
+One target lease covers sixteen launches of the same archive and 51 raw
+captures. Each launch must confirm a newer generation in the same runtime.
+Each Stop must return idle and a second status read must confirm it.
+
+1. Beacon must show its initial picture, score once on A, score again on a
+   pen press at lower LCD (192,128), and return to the exact initial picture
+   on B. The generation-bound launcher source confirms presses and releases.
+   Each picture needs a newer raw FV56 frame with both complete LCDs. The
+   references come from the family machine simulator at frames 2, 4, 6 and
+   8, with `--at 3,1 --at 4,0 --at 5,0,192,128 --at 6,0 --at 7,2 --at 8,0`.
+   Use the inputs up to the requested frame. Recover RGB555 from its PPM
+   by shifting each component right three bits. Put the upper LCD on the
+   left, widen green as in `nds_display.sv`, and expand RGB565 by bit
+   replication as in `cpu_hdmi.cpp`. Review the source pins, card digests
+   and full RGB24 hashes together when changing a guest.
+   For each input, keep one FESA stream open from the same package and
+   generation. Require uninterrupted 128-pair PCM2 blocks at 48 kHz,
+   including 100 ms of silence before input. Read the pairs recorded
+   while waiting for the press receipt (`InFlight`, rounded up at 48 kHz)
+   plus at least 700 ms more. Beacon scores on an edge, so hold the press
+   until after the audio check and the raw picture. Release even if
+   either check fails. A and pen each start one frame of centered noise
+   on channel 14.
+   The 10-bit DAC rounds down to −1024 and +960. Require 797–803 contiguous
+   equal-channel pairs starting negative. Check all 83 sign changes against
+   the channel 14 noise sequence. Each bit lasts 2,048 guest bus ticks.
+   The first change falls 41 or 42 pairs after onset depending on the tap
+   phase. Require one tap phase consistent with the whole burst, including
+   its end after 544–547 DAC ticks. Allow two 100 MHz clocks for divider
+   rounding. Require at least 100 ms of silence after the burst. B stays
+   silent. A new stream can start on the last block of trailing silence
+   or later. Reject an earlier block. Keep only the measurements
+   in `result.json`. This checks the captured stream. HDMI needs a separate
+   test.
+2. The EEPROM diagnostic must turn both panels green after programming and
+   checking two pages in an erased 64 KiB backup. The runner generates a
+   fresh game ID so an earlier save cannot satisfy this check.
+3. Kites must show three bands of 3D geometry with different edge
+   treatments on the upper LCD and a fourfold enlargement on the lower.
+   Use simulator frame 7 as the reference.
+4. Launch the companion under the same game ID with the same 64 KiB
+   capacity. Both panels must turn green. A shared record or a swap
+   on either reload turns the panels red and leaves the record intact.
+5. Reload the original EEPROM card under that ID. It must still find
+   its own two pages and turn both panels blue.
+6. Launch the flash diagnostic under that ID with a 256 KiB backup.
+   The guest checks the chip ID, deep sleep and wake. Both panels must
+   turn green after it programs the final page.
+7. Reload the companion under the same ID. It must verify the two
+   restored pages and turn both panels blue.
+8. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
+   update the upper affine steps and the lower horizontal origin.
+9. Reload the flash diagnostic under the same ID. It must verify its
+   own page and turn both panels blue. Three separate test backups
+   remain under this ID, one per card digest.
+10. Loopback must turn both panels green after verifying the PCM16 and
+    PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
+    the output, so this checks internal capture only.
+11. Capacity must report the size of a trimmed 64 MiB image. The
+    fixture sets header offset 0x14 to 9 before checking the card digest.
+    ARM9 compares all four RAM IDs and the 0x90 and 0xB8 replies to
+    0x3FC2. The guest checks three plain reads at the end of the
+    4,194,815-byte upload. The last three bytes must survive, an
+    unaligned read must join them with the preceding byte, and a word
+    after the end must be all ones. The upper LCD must be RGB555
+    0x13E0 and the lower 0x7C04 by frame 2 in simulation. A mismatch
+    leaves both panels red.
+12. Regatta must show two successive wind phases with A released. The
+    upper LCD has 28 right-facing pennants. On the lower LCD the four
+    rows have 3, 2, 1 and 0 pennants. Match the first phase and then
+    the opposite phase at a higher capture sequence in the same
+    generation. The guest changes phase every eight VBlanks. The two
+    reference pictures differ at 1,008 upper and 216 lower pixels.
+13. Clock must show cyan above (RGB555 0x7FE0) and magenta below
+    (0x7C1F) by frame 2 in simulation. ARM7 sets a leap date, rolls
+    it back and checks the RTC interrupt gate. ARM9 checks both date
+    snapshots after the IPC reply. A mismatch or missing reply leaves
+    both panels red. Both processors use `clock9.S`. Assemble it with
+    `--defsym ARM7=1` for ARM7 and extract `.text` without linking.
+14. WDepth must show three 64-row bands on the upper LCD and a solid
+    green lower LCD by frame 6 in simulation. Each half of a Z band
+    starts with 85 red pixels followed by 43 green pixels. The middle
+    band uses W depth and reverses the colors. Both draw orders must
+    agree. The guest turns the lower LCD green only after checking the
+    crossings and the blue rear plane captured after an empty swap.
+15. Buttons uses a 512-byte backup. ARM7 sends changes in KEYINPUT,
+    EXTKEYIN and pen contact to ARM9 via the IPC FIFO. ARM9 writes the
+    same RGB555 backdrop to both LCDs. Bit 14 indicates a live report.
+    Bits 0–9 hold the pressed keys in DS order, bits 10 and 11 hold
+    X and Y, and bit 12 indicates pen contact. Both LCDs must agree
+    on a fresh raw frame for the initial state, each press and release
+    of all twelve buttons, and six changes combining the pen, L on
+    port 0 and Y on port 1. Releasing L must preserve Y and contact.
+    Lifting the pen must preserve Y. The last release returns to neutral.
+16. Parquet fills each polygon list with 2,048 polygons and 6,144 vertices.
+    The lower LCD holds a capture of the first list, with each 8×6 cell
+    split diagonally into two colored triangles. The upper LCD shows the
+    second list live. Each cell contains two 4×6 quads. Together they
+    exercise 6,144 stored triangles across the two banks. Check all 98,304
+    pixels again at least 30 FV56 sequences later in the same generation.
+    This tests the repeated front list and both panels down to the final
+    row. It does not measure guest speed or count dropped polygons.
+    To check either raw capture independently, use the package's family
+    revision and run `python3 cores/fes-nds/sim/parquet.py --fv56 frame.ppm`.
+
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock, WDepth and Parquet select a
+512-byte backup, give no input and use the same FV56 conversion as
+for Beacon. Keep `boot.ppm`,
+`a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
+`kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
+`companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
+`loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm`, `parquet.ppm`,
+`parquet-repeat.ppm` and the `key-*`, `release-*`
+and `chord-*` pictures as private 512×192 raw evidence.
+`result.json` records the software bundle, family and build revisions, card
+and archive digests, save ID, sessions, frames and lease release. Require
+the outer verdict, serial-bound restore verification and MENU checks too.
+Audio and physical HDMI need separate checks.
+
 The pc386 smoke uses the same private FogCast host, exact-head runtime digest
 check, and serial-bound restore. Powerboat needs the immutable `pmode.img`
 FreeDOS/Doom fixture for both CPU models and the `bench.img` FreeDOS/Quake
@@ -300,16 +481,23 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-Several MiSTer ports show and play nothing without a game: the Neo Geo,
-PlayStation, Nintendo 64, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time
-Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
-named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
-name other folders). An arcade game's MRA file comes from the port's fork at a
-fixed commit. The Game Boy shows its own boot logo without a game, but plays two
-of them too, one for each of its modes. The runner copies the game to a library that goes when the run
-ends, and does not start when a file is missing. The steps start the game, with
-coins where it needs them, and fail on a black or still picture, on silence,
-and when no sound could be recorded.
+Neo Geo, PlayStation, Nintendo 64, Mega Drive, SVI-328, Sega Model 3,
+CPS-1, CPS-1.5, CPS-2, Pac-Man, Pengo, Time Pilot and Arkanoid need a
+game to show a picture and play sound. Their conformance checks use the
+host's own files listed in `config/de25-hil-games.toml`. Set `FES_DE25_GAMES`
+and `FES_DE25_BIOS` to use other folders. Game Boy shows a boot logo on
+its own and runs two games, one for each mode.
+
+The runner checks the hash of each MRA against the pinned metadata.
+For *Final Fight*, *Cadillacs and Dinosaurs* and *Progear* it fetches
+the MRA from a fixed commit in `jotego/jtbin`. Other ports use their own
+forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
+containing `dl-1425.bin`.
+
+The runner copies each game to a temporary library and stops before
+launch if a file is missing. It starts the game, inserting coins where
+needed. A black or still picture, silence or a missing audio recording
+fails the check. The runner removes the library when the run ends.
 
 Mega-CD stages the Lunar BIN/CUE pair without the adjacent save, and
 extracts a single 128 KiB US BIOS from the kit host's ZIP outside the
@@ -322,6 +510,11 @@ The Mega Drive first runs two cartridges that the steps make themselves, one for
 each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compare
 every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM
 words too early fails there, although a game on it can look and sound right.
+
+The NES steps end with a cartridge that they make themselves too (`nes_data_rom`).
+It leaves most of its ROM unread for half a minute, then compares it. A core that
+does not refresh its SDRAM fails there. The other NES cartridges read all they
+hold at once, and pass on such a core.
 
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
@@ -509,14 +702,12 @@ records a fresh pre-state, then verifies after Stop:
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.
 
-## Main baseline promotion and recovery
+## Restore baseline and recovery
 
-DE25 main promotion is recorded in `current-restore-de25.json` independently
-from the Kit A/B promotion. The DE25 promotion runner serializes on
-`hilq-state/de25-baseline-promote.lock`; it builds from fetched main with the
-DE25 Quartus Pro 26.3 MENU and ZX81 producers, runs both exact packages on J8G,
-and publishes only `current-restore-de25.json` after both smokes and the final
-restore verifier pass. It never edits the Kit A/B baseline.
+Each DE25 kit's restore baseline is its own record, separate from the Kit A/B
+baseline. A daily pass moves the listed test kits and their records to the kit
+software of `main` ([DE25 test kits follow main](ops/kit-provisioning.md#de25-test-kits-follow-main)).
+Whoever changes a kit's software or image by hand also updates that kit's record.
 
 Before each exact-head package smoke, the Powerboat DE25 runner also builds and
 installs a managed DE25 kit-software bundle from that same full FES revision.
@@ -524,10 +715,6 @@ It checks that the active `mister-runtime` executable digest equals the
 bundle manifest, then reactivates the recorded baseline bundle before running
 the restore verifier. Bundle installation and activation use the ordinary
 managed software-release client; no image or boot configuration changes.
-
-The independent DE25 timer stays enabled only after the first promotion passes
-cleanly. A failed promotion leaves the timer disabled and the prior DE25
-baseline unchanged.
 
 ### J8G serial-checked recovery
 

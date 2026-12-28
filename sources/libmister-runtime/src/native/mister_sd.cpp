@@ -107,7 +107,8 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 		}
 		return backend.WriteSd(slot, lba, block, data);
 	}
-	backend.ReadSd(slot, lba, block, &data);
+	error = backend.ReadSd(slot, lba, block, &data);
+	if (!error.ok()) return error;
 	std::vector<std::uint16_t> words{std::uint16_t(kSectorRead | ack)};
 	const auto payload = MisterIoWords(data.data(), data.size(), wide);
 	words.insert(words.end(), payload.begin(), payload.end());
@@ -115,9 +116,9 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 		spi.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
 
-void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+Error MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
-	if (slot != 0) return;
+	if (slot != 0) return {};
 	read_bytes_ += data->size();
 	// Past the image is erased battery RAM.
 	std::fill(data->begin(), data->end(), 0xff);
@@ -125,6 +126,7 @@ void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block
 	if (offset < image_.size())
 		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
 			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+	return {};
 }
 
 Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)
@@ -139,12 +141,13 @@ Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t blo
 	return {};
 }
 
-void MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+Error MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
 	const std::uint64_t offset = std::uint64_t(lba) * block;
 	if (slot == slot_ && offset < image_.size())
 		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
 			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+	return {};
 }
 
 Error MisterDiskImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)

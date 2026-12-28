@@ -49,6 +49,42 @@ func (a *App) machineArtLocked() string {
 	return ""
 }
 
+// SetRunningMachineModel supplies the model applied at launch, including
+// media overrides. The provider runs under App.mu and must only read memory.
+func (a *App) SetRunningMachineModel(model func(coreID, packageID string, generation uint64) (uint16, bool)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.runningMachineModel = model
+}
+
+// Gameplay and the Programming dock share the running case. Input and
+// media controls retain their own capability checks and machine family.
+func (a *App) surroundCaseLocked() string {
+	p := a.session.CorePackage
+	if a.nativeSessionDisplay && a.runningMachineModel != nil && a.session.State == "active" &&
+		p != nil && p.PackageID != "" && p.Generation != 0 {
+		if model, ok := a.runningMachineModel(p.CoreID, p.PackageID, p.Generation); ok {
+			// Word 0 of each family's fes.machine.model layout.
+			switch p.CoreID {
+			case "fes.zx81":
+				names := [...]string{"zx81", "zx80", "ts1000", "ts1500"}
+				if int(model) < len(names) {
+					return names[model]
+				}
+			case "fes.spectrum":
+				if model == 2 {
+					return "spectrum-plus3"
+				}
+			case "fes.c64":
+				if model == 4 || model == 5 {
+					return "c64c"
+				}
+			}
+		}
+	}
+	return a.machineArtLocked()
+}
+
 func mediumArt(i protocol.RuntimeContract) string {
 	switch i {
 	case protocol.C64DiskInterface():
@@ -67,10 +103,22 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 	if machine == "" || s.CorePackage == nil {
 		return ""
 	}
+	// Normalize the case for unit checks without changing the controls.
+	switch machine {
+	case "spectrum-plus3":
+		machine = "spectrum"
+	case "c64c":
+		machine = "c64"
+	case "zx80", "ts1000", "ts1500":
+		machine = "zx81"
+	}
 	var disk, tape bool
 	for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
 		if u.State != protocol.MediaUnitReady {
 			continue
+		}
+		if machine == "zx81" && u.Interface == protocol.Zx81TapeInterface() {
+			return "zx81-tape"
 		}
 		switch mediumArt(u.Interface) {
 		case "d64":
@@ -87,6 +135,13 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 				continue
 			}
 			switch u.Format {
+			case "":
+				// FesOS omits format for ZX81 tapes. The file extension
+				// belongs to the picker, not the mounted unit.
+				iface := protocol.Zx81TapeInterface()
+				if machine == "zx81" && u.Unit == protocol.Zx81TapeUnit && sessionHasCoreInterface(s, iface.ID, iface.Major) {
+					return "zx81-tape"
+				}
 			case "c64-d64":
 				disk = machine == "c64" && u.Unit == protocol.C64DiskUnit
 			case "c64-tap":
@@ -116,7 +171,7 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
-	s.Machine = a.machineArtLocked()
+	s.Machine = a.surroundCaseLocked()
 	s.Medium = mountedArt(a.session, s.Machine)
 	if a.nativeSessionPicture != nil {
 		s.Picture = a.nativeSessionPicture()
@@ -140,19 +195,29 @@ func (a *App) GuestKeyboardAvailable() bool {
 	return a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != ""
 }
 
-func (a *App) guestKeyboardMachineLocked() string {
+func (a *App) guestHIDLocked() bool {
 	p := a.session.CorePackage
 	if !a.hasKitDisplayLocked() || !hostclient.SessionDisplayCapable(p) ||
 		!protocol.ComputerABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) ||
 		sessionHasCoreInterface(a.session, protocol.KeyboardEventsInterface().ID, 1) {
-		return ""
+		return false
 	}
 	for _, i := range p.ActiveInterfaces {
 		if (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) == protocol.KeyboardHIDInterface() {
-			return a.machineArtLocked()
+			return true
 		}
 	}
-	return ""
+	return false
+}
+
+func (a *App) guestKeyboardMachineLocked() string {
+	if !a.guestHIDLocked() {
+		return ""
+	}
+	if canonicalOverrideSystemKey(a.session.CorePackage.CoreID) == "zx81" && !a.programmingPictureLocked().Empty() {
+		return "zx81"
+	}
+	return a.machineArtLocked()
 }
 
 func (a *App) openGuestKeyboardLocked() {
@@ -211,6 +276,12 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 	if k.Busy || k.Machine == "" || k.Machine != a.guestKeyboardMachineLocked() ||
 		!a.roomDuringPlay || !a.roomOverlayLocked() || a.sessionDisplayBusy || a.displayShuttingDown ||
 		a.retryStopLock || a.stopPhase == "stopping" {
+		return
+	}
+	// FesOS sends the pad's north button as the Info key ("i"). Only
+	// reinterpret it here, while the guest keyboard owns focus.
+	if cmd == CmdSearch || cmd == CmdDetails {
+		a.toggleProgrammingLocked()
 		return
 	}
 	usage, mods := k.command(cmd)

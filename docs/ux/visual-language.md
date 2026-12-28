@@ -54,14 +54,16 @@ title. Existing generated machine titles are presented cleanly; genuine custom
 and game titles remain intact. Core, package, media and saved-selection IDs do
 not depend on these display names.
 
-Home has two tabs, switched with LB/RB. GAMES shows a Continue strip of
+Home has two tabs, GAMES and SYSTEMS, on the top bar with Get More and
+Settings; LB/RB step through all four. GAMES shows a Continue strip of
 recently played titles, a filter rail (All, Favourites, Recent and the core
 classes) and a cover shelf. A game that runs on exactly one Ready system plays
 on Confirm; any other opens Game info, whose Play on list pairs each release
 with the cores that run it. SYSTEMS shows a class rail with counts and a wall
 of machine tiles grouped by maker; Confirm opens that machine's system view.
-FES cores are the norm, so only a machine with a MiSTer port carries a PORT
-badge. Settings (and Get More with a catalog) are Home's header routes. The
+Every core is credited by name to the project it comes from (FES, MiSTer,
+JTCORES): on the band across the top of its tile, on its system view and beside
+it in Play on. Settings (and Get More with a catalog) are Home's header routes. The
 kit name sits at the footer's right end. At Home's root, Back keeps Home open;
 the built-in Home is the fallback when another Home room cannot open. System
 setup and Sinclair setup remain internal templates opened from a selected

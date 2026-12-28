@@ -19,6 +19,10 @@ func TestC64CaptureAll683SectorsIncludingShortChunk(t *testing.T) {
 		g.FesComputerC64DiskBytes, g.FesComputerC64DiskLayoutTag, g.FesComputerC64DiskLayoutMajor, g.FesComputerC64DiskLayoutMinor)
 }
 
+type droppedSnapshotBatch struct{ IO }
+
+func (droppedSnapshotBatch) WithC64SnapshotBatch(func(IO) error) error { return nil }
+
 func checkFloppySnapshot(t *testing.T, capability, size, layoutTag, major, minor uint32) {
 	t.Helper()
 	want := wanted()
@@ -100,6 +104,14 @@ func checkFloppySnapshot(t *testing.T, capability, size, layoutTag, major, minor
 	}
 	if err := c.MarkMediaSaved(context.Background(), 0); err != nil || !savedAck {
 		t.Fatalf("MarkMediaSaved failed: ack=%t err=%v", savedAck, err)
+	}
+	if capability&g.FesComputerCapabilityMediaC64DiskWrite != 0 {
+		flags |= uint16(g.FesComputerMediaSnapshotDirtyMask)
+		savedAck = false
+		c.io = droppedSnapshotBatch{f}
+		if data, dirty, err := c.CaptureWritableMedia(context.Background(), 0); err != ErrProtocol || data != nil || dirty || savedAck || !c.retired {
+			t.Fatalf("skipped batch returned data=%d dirty=%v ack=%v retired=%v err=%v", len(data), dirty, savedAck, c.retired, err)
+		}
 	}
 }
 

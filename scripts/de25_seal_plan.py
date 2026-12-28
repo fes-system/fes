@@ -81,11 +81,14 @@ _BROAD_COMPONENTS = frozenset({'core:ALL', 'core:de25-ALL', 'UNRECOGNISED'})
 # Board and core directories whose recipe id is not the directory name.
 _BOARD_DIR_ALIASES = {
     'pcxt': 'fes.pcxt-dos',
-    'zx81-hps': 'fes.zx81',
     'ramtest_managed': 'fes.ramtest',
 }
 _CORE_DIR_ALIASES = {
     'fes-pcxt': 'fes.pcxt-dos',
+}
+# A file outside those directories that is one core's own.
+_FILE_OWNERS = {
+    'boards/de25nano/shared-rtl/fes_cdi_core.sv': 'fes.cdi',
 }
 
 # Runs in a fresh interpreter with only one checkout's `sources/misteross` on
@@ -304,7 +307,7 @@ def _primary_id(recipes, core_id):
 
 
 def _owners(recipes):
-    """Map a core directory, board directory, and producer script to one core."""
+    """Map a core directory, a board directory, and a producer script or other own file to one core."""
     board, cores, producers = {}, {}, {}
     for group in _families(recipes).values():
         primary = _primary(group)
@@ -318,7 +321,8 @@ def _owners(recipes):
     for directory, core_id in _CORE_DIR_ALIASES.items():
         if core_id in recipes:
             cores[directory] = _primary_id(recipes, core_id)
-    return board, cores, producers
+    files = {path: _primary_id(recipes, core_id) for path, core_id in _FILE_OWNERS.items() if core_id in recipes}
+    return board, cores, {**producers, **files}
 
 
 def _explicit_broad(row):
@@ -340,10 +344,10 @@ def _path_role(path, recipes, owners):
     row = classify_path(path)
     if _explicit_broad(row):
         return 'broad', None
-    board, cores, producers = owners
+    board, cores, files = owners
     rel = _misteross_rel(path)
-    if rel in producers:
-        return 'direct', producers[rel]
+    if rel in files:
+        return 'direct', files[rel]
     parts = path.split('/')
     if len(parts) >= 4 and parts[:3] == ['sources', 'misteross', 'cores']:
         core_id = cores.get(parts[3])

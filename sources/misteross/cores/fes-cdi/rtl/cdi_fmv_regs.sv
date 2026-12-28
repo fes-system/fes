@@ -21,9 +21,13 @@
 //   h58/h5A   time code: s << 6 | picture; drop << 11 | h << 6 | m
 //   h5E       bit 13: the stream buffer has room
 //   h60       VIER: the VISR bits that interrupt
-//   h62       VISR, cleared by its read: bit 0 the first sequence header,
-//             bits 0-2 an I, P, B picture shown, bit 3 a period with none,
-//             bit 8 the VTIM timer
+//   h62       VISR, cleared by its read: bits 0-2 an I, P, B picture shown
+//             (nothing before one is: the driver takes any of them as the
+//             picture a step asked for), bit 3 a period with none, bit 8 the
+//             VTIM timer, bit 11 the start of a display field. CHOICE: every
+//             field, a film showing or not. The driver, releasing the board,
+//             polls bit 11 until it has read it set twice, and never lets it
+//             interrupt; what sets it in the chip is not known
 //   h64       VTIM: the timer, from its write: it runs out every VTIM + 1
 //             ticks of 5.625 kHz (90 kHz / 16); 0 stops it. The driver
 //             counts its waits in the system's ticks of 10 ms, four of them
@@ -33,7 +37,17 @@
 //   h98       the driver's clock (x32 ticks of 22.5 kHz), for the last pack
 //   hA8/hAA   the picture period in 90 kHz ticks
 //   hC0       bit 15 DMA to the video, bits 12 and 8 flush the stream (and
-//             stop the display), bit 4 stops the display, bit 3 starts it
+//             stop the display), bit 4 stops the display, bit 3 starts it,
+//             bit 6 steps it: one picture shown, and no more until asked;
+//             bit 13 takes the picture shown off the plane at the next
+//             field. CHOICE: the driver writes it at its start and when it
+//             releases the board, where it then waits for two fields
+//   h88       a write that sets bits 13 and 1 (one of them was clear) is a
+//             step too; the driver writes them back as they were when it
+//             ends a play, which is none. The driver steps a play of speed
+//             h7FFFFFFF this way when the step was asked before the first
+//             pictures were in, and by hC0 when they were there; it clears
+//             bit 13 again at the next play
 //   hC4       the video stream: hE0 | the low four bits
 //   hDA       GCR: its first write lets the board's RAM answer (ram_on)
 //   hDC       ICR: bits 10-3 the level 4 vector
@@ -112,8 +126,10 @@ module cdi_fmv_regs #(
     // The video decoder.
     output logic [7:0]  v_stream_id,
     output logic        v_flush,
+    output logic        v_clear_shown,
     output logic        v_display_on,
     output logic        v_display_off,
+    output logic        v_display_step,
     output logic        v_clock_given,
     output logic [14:0] v_clock_value,
     output logic        v_in_valid,
@@ -123,7 +139,7 @@ module cdi_fmv_regs #(
     input  logic        v_show,
     input  logic [2:0]  v_show_type,
     input  logic        v_empty,
-    input  logic        v_seq_event,
+    input  logic        field_start,        // a display field starts (one clock)
     input  logic [11:0] v_width,
     input  logic [11:0] v_height,
     input  logic [3:0]  v_aspect,
@@ -155,7 +171,7 @@ module cdi_fmv_regs #(
     localparam logic [12:0] W_WIDTH = 13'h29, W_HEIGHT = 13'h2A, W_ASPECT = 13'h2B, W_TC0 = 13'h2C, W_TC1 = 13'h2D,
                             W_ROOM = 13'h2F, W_VIER = 13'h30, W_VISR = 13'h31, W_VTIM = 13'h32, W_RUN = 13'h46,
                             W_CLOCK = 13'h4C, W_NEWEST = 13'h50, W_AFTER = 13'h52, W_PERIOD = 13'h54, W_PERIOD2 = 13'h55,
-                            W_VCMD = 13'h60, W_VSEL = 13'h62, W_GCR = 13'h6D, W_ICR = 13'h6E, W_VDATA = 13'h6F,
+                            W_VSTEP = 13'h44, W_VCMD = 13'h60, W_VSEL = 13'h62, W_GCR = 13'h6D, W_ICR = 13'h6E, W_VDATA = 13'h6F,
                             W_ADATA = 13'h8F, W_ACMD = 13'h100, W_ACURS = 13'h105, W_AVR_HI = 13'h108, W_AVR_LO = 13'h109,
                             W_AISR = 13'h10D, W_AIER = 13'h10E,
                             W_BORDER_R = 13'h33, W_BORDER_G = 13'h34, W_BORDER_B = 13'h35, W_WIN_Y = 13'h3A,
@@ -222,8 +238,8 @@ module cdi_fmv_regs #(
     logic ready_to_answer;
     // (drained: nothing in this queue, none being put in it, and nothing in the decoder still to settle)
     assign ready_to_answer = (!waits_stream || (v_drained && !v_in_valid && !vq_push)) &&
-                             !(c_we && c_w == W_VDATA && vq_free == '0) &&
-                             !(c_we && c_w == W_ADATA && aq_free == '0) &&
+                             !(c_we && !c_odd && c_w == W_VDATA && vq_free == '0) &&
+                             !(c_we && !c_odd && c_w == W_ADATA && aq_free == '0) &&
                              !(c_we && !c_odd && c_w == W_ACMD && !(a_drained && !a_in_valid && !aq_push));
 
     // The value a read gives (the word; the byte is chosen from it).
@@ -258,7 +274,7 @@ module cdi_fmv_regs #(
         logic [15:0] visr_set, visr_was, aisr_was;
         answer = 1'b0;
         ack <= 1'b0; st_we <= 1'b0;
-        v_flush <= 1'b0; v_display_on <= 1'b0; v_display_off <= 1'b0; v_clock_given <= 1'b0; v_run_req <= 1'b0;
+        v_flush <= 1'b0; v_clear_shown <= 1'b0; v_display_on <= 1'b0; v_display_off <= 1'b0; v_display_step <= 1'b0; v_clock_given <= 1'b0; v_run_req <= 1'b0;
         a_write <= 1'b0; vq_push <= 1'b0; aq_push <= 1'b0; vq_clear <= 1'b0;
 
         // The timer.
@@ -268,7 +284,7 @@ module cdi_fmv_regs #(
             else vtim_rem <= vtim_rem - 48'sd5625;
         end
         // What sets the status this clock.
-        visr_set = {7'd0, vtim_tick, 4'd0, v_empty, 3'd0} | {15'd0, v_seq_event};
+        visr_set = {4'd0, field_start, 2'd0, vtim_tick, 4'd0, v_empty, 3'd0};
         if (v_show && v_show_type >= 3'd1 && v_show_type <= 3'd3) visr_set = visr_set | (16'd1 << (v_show_type - 3'd1));
         visr_was = visr; aisr_was = aisr;
 
@@ -316,9 +332,12 @@ module cdi_fmv_regs #(
                     W_VCMD: begin
                         vdma <= merged[15];
                         if (is_flush) begin v_flush <= 1'b1; vq_clear <= 1'b1; end
+                        v_clear_shown <= merged[13];
                         v_display_off <= merged[4];  // (a flush stops the display in the decoder)
                         v_display_on <= merged[3];
+                        v_display_step <= merged[6];
                     end
+                    W_VSTEP: v_display_step <= (merged & 16'h2002) == 16'h2002 && (q & 16'h2002) != 16'h2002;
                     W_VSEL: v_stream_id <= {4'hE, merged[3:0]};
                     W_GCR: ram_on <= 1'b1;
                     W_ICR: vector <= merged[10:3];
@@ -358,7 +377,7 @@ module cdi_fmv_regs #(
             run_any <= 1'b0; run_a0 <= '0; run_a4 <= '0; avr_high <= '0;
             border_r <= '0; border_g <= '0; border_b <= '0; win_y <= '0; win_x <= '0; win_h <= '0; win_w <= '0;
             src_y <= '0; src_x <= '0;
-            v_flush <= 1'b0; v_display_on <= 1'b0; v_display_off <= 1'b0; v_clock_given <= 1'b0; v_run_req <= 1'b0;
+            v_flush <= 1'b0; v_clear_shown <= 1'b0; v_display_on <= 1'b0; v_display_off <= 1'b0; v_display_step <= 1'b0; v_clock_given <= 1'b0; v_run_req <= 1'b0;
             a_write <= 1'b0; vq_push <= 1'b0; aq_push <= 1'b0; vq_clear <= 1'b0;
         end
     end

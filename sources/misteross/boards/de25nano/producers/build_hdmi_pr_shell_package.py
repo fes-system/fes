@@ -120,7 +120,6 @@ STATIC_SOURCE_ROOTS = (
 PERSONA_TOOL_ROOTS = (
     'boards/de25nano/producers/hdmi_pr_shell_personas.py',
     'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py',
-    'boards/de25nano/producers/build_zx81_package.py',
     'scripts/build_pc386_firmware.py',
 )
 

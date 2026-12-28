@@ -12,6 +12,34 @@ import (
 	"testing"
 )
 
+func TestPceISORequiresConfinedWholeSectorsWithinLaunchLimit(t *testing.T) {
+	root := t.TempDir()
+	data := bytes.Repeat([]byte{74}, 4096)
+	for name, payload := range map[string][]byte{"disc.iso": data, "empty.iso": nil, "partial.iso": data[1:]} {
+		if err := os.WriteFile(filepath.Join(root, name), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, invalid := range []struct {
+		name string
+		max  int64
+	}{{"disc.iso", 4095}, {"empty.iso", 4096}, {"partial.iso", 4096}, {"../disc.iso", 4096}, {".", 4096}} {
+		if image, err := OpenPceISO(t.Context(), root, invalid.name, invalid.max); err == nil {
+			image.Close()
+			t.Errorf("opened invalid ISO %+v", invalid)
+		}
+	}
+	image, err := OpenPceISO(t.Context(), root, "disc.iso", 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	got, err := io.ReadAll(image)
+	if err != nil || !bytes.Equal(got, data) || image.Digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		t.Fatalf("ISO payload or digest mismatch: %v", err)
+	}
+}
+
 func TestPceCDMixedTracks(t *testing.T) {
 	root := t.TempDir()
 	write := func(name string, data []byte) {
@@ -20,7 +48,7 @@ func TestPceCDMixedTracks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("system.pce", bytes.Repeat([]byte{7}, pceSystemCardBytes))
+	write("system.pce", bytes.Repeat([]byte{7}, PceSystemCardBytes))
 	write("disc.cue", []byte(`FILE "track one.bin" BINARY
  TRACK 01 AUDIO
  INDEX 01 00:00:00
@@ -54,7 +82,7 @@ FILE "last.bin" BINARY
 			t.Errorf("TOC field %d = %d, want %d", i, got, want)
 		}
 	}
-	raw := body[16+3*12+pceSystemCardBytes:]
+	raw := body[16+3*12+PceSystemCardBytes:]
 	if !bytes.Equal(raw[:len(first)], first) ||
 		!bytes.Equal(raw[len(first):len(first)+pceSectorBytes], make([]byte, pceSectorBytes)) ||
 		!bytes.Equal(raw[len(raw)-pceSectorBytes:], last) {
@@ -69,10 +97,22 @@ FILE "last.bin" BINARY
 }
 
 func TestPceCueRejectsEscapingCompanion(t *testing.T) {
-	for _, name := range []string{"../outside.bin", "/outside.bin", `C:\outside.bin`} {
+	for _, name := range []string{"../outside.bin", "/outside.bin", `C:\outside.bin`, "../outside.img"} {
 		cue := "FILE \"" + name + "\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n"
 		if _, _, err := parsePceCue([]byte(cue)); err == nil || !strings.Contains(err.Error(), "outside") {
 			t.Errorf("accepted escaping companion %q: %v", name, err)
+		}
+	}
+}
+
+func TestPceCueIMGIsScopedToRawPCETracks(t *testing.T) {
+	cue := []byte("FILE \"data.IMG\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n")
+	if _, _, err := parsePceCue(cue); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []rawCDKind{psxRawCD, megaRawCD} {
+		if _, _, err := parseRawCue(cue, kind); err == nil {
+			t.Errorf("%s unexpectedly accepted IMG", kind.magic)
 		}
 	}
 }

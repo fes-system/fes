@@ -37,7 +37,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | Switch DE25 HDMI+PR personas on Linux or FesOS | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | Build the Zero-QSPI Linux + FesOS dual-boot card | [DE25 dual-boot](de25-dualboot.md) |
 | Coordinate PR lanes, review, merge gate and HIL | [Agent workflow](agent-workflow.md#github-delivery-workflow), [AGENTS.md](../AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops), [HIL plan](hil-plan.md), [DE25 kit HIL](de25-kit-hil.md), [kit sharing](kit-sharing.md) |
-| Run shared kits, GPUs, Quartus leases or timing recovery | [Ops runbooks](ops/README.md), [kit provisioning](ops/kit-provisioning.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md) |
+| Run shared kits, GPUs, Quartus leases, Verilator simulations or timing recovery | [Ops runbooks](ops/README.md), [kit provisioning](ops/kit-provisioning.md), [shared kits and Powerboat](ops/shared-kits-and-powerboat.md), [shared GPUs](ops/shared-gpus.md), [Quartus hosts](design/quartus-hosts.md), [Verilator hosts](design/verilator-hosts.md) |
 | Work in misteross | [misteross README](../sources/misteross/README.md): OSS place-and-route experiments, or a described core |
 
 The default image contains the locked idle RBF and `fes.menu` display firmware.
@@ -83,7 +83,7 @@ Use these when the start-here page names the job and you need the steps.
 | Core settings, progress and writable ST disks | [Core persistence](core-persistence.md) |
 | Blob versus blob-stream capacity | [Media capacity](core-media-evolution.md) |
 | Use or test the SoC DDR3 from a core | [HPS DDR](hps-ddr.md) |
-| Prepare DE25 DDR, scanout and bring-up diagnostics | [DE25 DDR](../sources/mister-packages/docs/de25-ddr.md), [DE25 scanout](../sources/mister-packages/docs/de25-scanout.md), [combined diagnostic](../sources/misteross/boards/de25nano/combined/README.md), [scanout diagnostic](../sources/misteross/boards/de25nano/scanout/README.md), [DE25 ZX81](../sources/misteross/boards/de25nano/zx81/README.md), [HPS-controlled ZX81](../sources/misteross/boards/de25nano/zx81-hps/README.md) |
+| Prepare DE25 DDR, scanout and bring-up diagnostics | [DE25 DDR](../sources/mister-packages/docs/de25-ddr.md), [DE25 scanout](../sources/mister-packages/docs/de25-scanout.md), [combined diagnostic](../sources/misteross/boards/de25nano/combined/README.md), [scanout diagnostic](../sources/misteross/boards/de25nano/scanout/README.md), [DE25 ZX81](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/README.md), [HPS-controlled ZX81](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/hps/README.md) |
 | Show launcher overlays or a surround over a running core | [Display pipeline](display-pipeline.md) |
 | ZX81 package, expansion cart, tape design | [FES ZX81](fes-zx81.md), [expansion bus](zx81-expansion-bus.md), [tape media](zx81-tape-media.md) |
 | Freeze-scaffold cartridge experiments | [FPGA expansion](fpga-expansion.md) |

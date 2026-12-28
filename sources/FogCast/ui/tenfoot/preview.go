@@ -15,8 +15,11 @@ const (
 	previewLabel    = "Preview"
 )
 
-// PreviewSnapshot is the optional now-playing MJPEG surface.
+// PreviewSnapshot is the optional now-playing surface.
 type PreviewSnapshot struct {
+	cursor      ndsCursor
+	nds         *ndsPreview
+	captured    time.Time
 	Label       string
 	Image       *image.RGBA
 	FrameSeq    int
@@ -55,13 +58,32 @@ func (a *App) previewWantedLocked() bool {
 }
 
 func (a *App) syncPreviewLocked() {
-	if !a.previewWantedLocked() {
+	ds := a.pairedDSLocked()
+	if ds && a.nds == nil && (a.previewLive || a.previewImage != nil || a.previewUnavailable) ||
+		a.nds != nil && (!ds || !a.nds.matches(a)) {
+		a.stopPreviewLocked()
+		a.previewUnavailable = false
+		a.previewNext = time.Time{}
+		a.previewFails = 0
+	}
+	if !a.previewWantedLocked() || (ds && !a.ndsFocusedLocked()) {
 		if a.previewCancel != nil || a.previewLive || a.previewImage != nil {
 			a.stopPreviewLocked()
 		}
 		a.previewUnavailable = false
 		a.previewFails = 0
 		a.previewNext = time.Time{}
+		return
+	}
+	// applySessionLocked updates the observation timestamps immediately
+	// after syncing the parked screen. Wait for the next tick to start.
+	if ds && a.sessionObservedAt.IsZero() {
+		return
+	}
+	if ds && !a.ndsReadyLocked(time.Now()) {
+		if a.nds != nil {
+			a.stopPreviewLocked()
+		}
 		return
 	}
 	if a.previewUnavailable {
@@ -87,10 +109,19 @@ func (a *App) startPreviewLocked() {
 	a.previewLive = true
 	a.previewUnavailable = false
 	gen := a.previewGen
+	if a.pairedDSLocked() {
+		a.nds = &ndsPreview{session: a.session, lease: a.kitLease.Generation}
+		go a.runNDSPreview(ctx, gen, a.nds)
+		return
+	}
 	go a.runPreview(ctx, gen)
 }
 
 func (a *App) stopPreviewLocked() {
+	if a.nds != nil {
+		a.nds.cancelPen()
+		a.nds = nil
+	}
 	a.previewGen++
 	if a.previewCancel != nil {
 		a.previewCancel()
@@ -173,13 +204,53 @@ func (a *App) notePreviewError(gen int, err error) {
 	a.previewNext = time.Now().Add(previewRetryDelay(a.previewFails))
 }
 
+// Player one can aim before the pointer has ever moved. DS play consumes
+// pad input directly, so the launcher's last input device can still be a mouse.
+func (a *App) ndsHintLocked() string {
+	const mouse = "Click or drag on the lower screen"
+	if p := a.nds.pen; p != nil && p.down && !p.pad {
+		return mouse
+	}
+	for id, pad := range a.pads {
+		if pad.Player != 1 {
+			continue
+		}
+		if !pad.NoGuide {
+			return "R stick aims. RT taps. Guide stops."
+		}
+		keys := a.padPrompts[id]
+		if padSettingsComboEnabled(pad, a.padProfilesLocked()[pad.GUID]) && keys["SELECT"] != "" && keys["START"] != "" {
+			return "R stick. RT taps. Select+Start stop"
+		}
+		return "Right stick aims. RT touches."
+	}
+	return mouse
+}
+
 func (a *App) previewSnapshotLocked() PreviewSnapshot {
 	wanted := a.previewWantedLocked()
 	if !wanted && a.previewImage == nil && !a.previewLive {
 		return PreviewSnapshot{}
 	}
+	label := previewLabel
+	var captured time.Time
+	var cursor ndsCursor
+	if a.nds != nil {
+		captured = a.nds.captured
+		label = a.ndsHintLocked()
+		if a.ndsPenReadyLocked(a.nds, time.Now()) {
+			cursor = a.nds.cursor
+		}
+		if a.nds.pen != nil && a.nds.pen.lidOnly {
+			label = "Lid closed. Release to open."
+		}
+		if a.nds.failed {
+			label = "Input unavailable"
+		}
+	}
 	return PreviewSnapshot{
-		Label:       previewLabel,
+		nds: a.nds, captured: captured, cursor: cursor,
+		Label:       label,
 		Image:       a.previewImage,
 		FrameSeq:    a.previewSeq,
 		Live:        a.previewLive,

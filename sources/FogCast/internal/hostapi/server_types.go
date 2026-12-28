@@ -17,6 +17,7 @@ type gameResult struct {
 	State              catalog.SourceState `json:"state"`
 	RootOnline         bool                `json:"root_online"`
 	ContentPrepared    bool                `json:"content_prepared"`
+	NDSCardSHA256      string              `json:"nds_card_sha256,omitempty"`
 	Execution          string              `json:"execution"`
 	Genre              string              `json:"genre,omitempty"`
 	Year               string              `json:"year,omitempty"`
@@ -76,6 +77,8 @@ type gameWindowResult struct {
 	Total         int            `json:"total"`
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
+	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
+	ArcadeSets []catalog.ArcadeSet `json:"arcade_sets,omitempty"`
 }
 
 type collectionResult struct {

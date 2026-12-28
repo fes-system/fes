@@ -115,6 +115,7 @@ type settingsControlLayout struct {
 	Frame       rectI
 	Scale       int
 	Header      rectI
+	TopBar      []topBarItem // only on the Control Panel itself
 	ScopeBar    rectI
 	ScopePill   rectI
 	OverridesBt rectI
@@ -192,6 +193,7 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 	lay.Body = rectI{fx + pad, bodyTop + 3*scale, fw - 2*pad, max(40, bodyBot-bodyTop-3*scale)}
 
 	if snap.Settings.Section == settingsSectionList {
+		lay.TopBar = settingsTopBar(snap.Settings.Places, lay.Header, scale, settingsPaletteFor(snap))
 		// Split rows into Group 0 (Hardware & Picture) and Group 1 (Library & System).
 		var g0, g1 []int
 		for i, r := range snap.Settings.Rows {
@@ -402,40 +404,9 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 		cache.CacheBackdrop()
 	}
 
-	// 1. Live Home-style top bar (#080810 + #96DCFF bottom rule)
-	dev.FillRect(gfx.Rect{X: float32(lay.Header.X), Y: float32(lay.Header.Y), W: float32(lay.Header.W), H: float32(lay.Header.H)}, pal.barBG)
-	dev.FillRect(gfx.Rect{X: float32(lay.Header.X), Y: float32(lay.Header.Y + lay.Header.H), W: float32(lay.Header.W), H: float32(s)}, pal.rule)
-
-	titleSize := 8 * s
-	bodySize := 8 * s
-	if !pal.isRetro {
-		titleSize = 18
-		bodySize = 16
-	}
-	hx := lay.Header.X + 8*s
-	hy := lay.Header.Y + (lay.Header.H-8*s)/2
-	if !pal.isRetro {
-		hy = lay.Header.Y + (lay.Header.H-titleSize)/2
-	}
-	drawRetroLine(dev, labels, used, "", hx, hy, 80*s, titleSize, pal.titleFace, pal.hiTop, "FES")
-	hx += retroMeasure("FES", titleSize, pal.titleFace) + 16*s
-	tabInk := pal.bevelLight
-	if !pal.isRetro {
-		tabInk = pal.textLight
-	}
-	drawRetroLine(dev, labels, used, "", hx, hy, 90*s, titleSize, pal.titleFace, tabInk, "GAMES")
-	hx += retroMeasure("GAMES", titleSize, pal.titleFace) + 16*s
-	drawRetroLine(dev, labels, used, "", hx, hy, 110*s, titleSize, pal.titleFace, tabInk, "SYSTEMS")
-
-	// Right-aligned [Settings] active tab pill
-	setW := retroMeasure("Settings", bodySize, pal.bodyFace) + 10*s
-	setX := lay.Header.X + lay.Header.W - 8*s - setW
-	setBar := rectI{setX, lay.Header.Y + 3*s, setW, max(8, lay.Header.H-6*s)}
-	drawRetroGradient(dev, setBar, pal.hiTop, pal.hiBot, 6)
-	drawRetroLine(dev, labels, used, "", setX+5*s, lay.Header.Y+3*s, setW-6*s, bodySize, pal.bodyFace, pal.textDark, "Settings")
-
-	gmW := retroMeasure("Get More", bodySize, pal.bodyFace)
-	drawRetroLine(dev, labels, used, "", setX-14*s-gmW, lay.Header.Y+3*s, gmW+8, bodySize, pal.bodyFace, tabInk, "Get More")
+	// 1. Top bar, or the page's title on a section
+	drawSettingsHeader(dev, lay, pal, labels, used)
+	titleSize, bodySize := settingsHeaderSizes(s, pal)
 
 	// 2. Scope bar (All Systems -> System -> Game + Overrides badge)
 	if lay.ScopeBar.H > 0 {
@@ -460,14 +431,24 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 			drawRetroBevel(dev, pillRect, pal.barBG, pal.hiTop, pal.hiBot, s, false)
 			drawRetroLine(dev, labels, used, "", pillRect.X+6*s, sy, pillW-8*s, bodySize, pal.bodyFace, pal.hiTop, scopeLabel)
 		}
+		if snap.Settings.ScopeFocus {
+			loungeOutline(dev, pillRect.X-s, pillRect.Y-s, pillRect.W+2*s, pillRect.H+2*s, 2*s, pal.textLight)
+		}
 		sx += pillW + 10*s
-		scopeHint := "LB/RB switch scope"
-		if snap.Settings.ScopeKind != SettingsScopeDefault {
+		var scopeHint string
+		switch {
+		case snap.Settings.ScopeFocus:
+			scopeHint = "Left/Right switch scope"
+		case snap.Settings.Section == settingsSectionList:
+			scopeHint = "Up, then Left/Right to switch scope"
+		case snap.Settings.ScopeKind != SettingsScopeDefault:
 			scopeHint = "Gold = custom override · X reset"
+		case settingsSectionOverridable(snap.Settings.Section):
+			scopeHint = "LB/RB switch scope"
 		}
 		availW := lay.OverridesBt.X - sx - 8*s
 		if availW > 40 {
-			drawRetroLine(dev, labels, used, "", sx, sy, availW, bodySize, pal.bodyFace, pal.textCyan, scopeHint)
+			drawRetroLine(dev, labels, used, "", sx, sy, availW, bodySize, pal.bodyFace, pal.textCyan, snap.padHint(scopeHint))
 		}
 
 		// Right-aligned Overrides button
@@ -509,7 +490,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	kitW := 0
 	if kitName != "" {
 		kitW = retroMeasure(kitName, titleSize, pal.titleFace) + 16*s
-		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, tabInk, kitName)
+		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, pal.headerInk(), kitName)
 	}
 	statusCol := pal.textLight
 	if strings.TrimSpace(snap.Settings.Status) != "" {
@@ -549,7 +530,7 @@ func drawSettingsControlGrid(dev gfx.Device, snap Snapshot, lay settingsControlL
 			continue
 		}
 		row := snap.Settings.Rows[t.Index]
-		focused := t.Index == snap.Settings.Index
+		focused := t.Index == snap.Settings.Index && !snap.Settings.ScopeFocus
 		dimmed := scoped && !row.Overridable
 		fill := pal.panel
 		light, dark := pal.bevelLight, pal.bevelDark
@@ -963,12 +944,17 @@ func drawGenericPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	if descH >= 24*s {
 		box := rectI{pane.X + pad, descY, pane.W - 2*pad, descH}
 		drawRetroBevel(dev, box, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
+		// The focused row's own words, where it has them, say what it is
+		// and what to do; otherwise the section's.
 		desc := settingsSectionDescription(snap.Settings.Section)
+		if i := snap.Settings.Index; snap.Settings.Section != settingsSectionList && i >= 0 && i < len(snap.Settings.Rows) && snap.Settings.Rows[i].Description != "" {
+			desc = snap.Settings.Rows[i].Description
+		}
 		wrapSize := bodySize
 		if pal.bodyFace == gfx.WeightTerminal {
 			wrapSize = bodySize * 2
 		}
-		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, 4, pal.bodyFace) {
+		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, max(4, (box.H-8*s)/(14*s)), pal.bodyFace) {
 			drawRetroLine(dev, labels, used, "", box.X+5*s, box.Y+4*s+i*14*s, box.W-10*s, bodySize, pal.bodyFace, pal.textLight, line)
 		}
 	}
@@ -987,6 +973,9 @@ func drawSettingsInspector(dev gfx.Device, snap Snapshot, lay settingsControlLay
 		return
 	}
 	row := snap.Settings.Rows[snap.Settings.Index]
+	if snap.Settings.ScopeFocus {
+		row = SettingsRow{Label: "Scope", Value: snap.Settings.ScopeLabel, Description: "All systems, one system or one game. Display and Screen FX changes apply to the scope shown."}
+	}
 	if snap.Settings.Section == settingsSectionCoreOptions {
 		var core, title, scope string
 		for _, selector := range snap.Settings.Rows {

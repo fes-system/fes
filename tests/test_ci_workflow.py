@@ -62,7 +62,7 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('nightly and manual runs cover the complete suite', changed)
         self.assertIn(f"Coleco's full tier has {len(full)} jobs", changed)
         self.assertIn(f'smoke tier runs {len(smoke)} of those jobs', changed)
-        self.assertIn('Outside Coleco, the smoke matrix reduces coverage for ZX81, C64, Atari ST, Spectrum, PC/XT and PC/386', changed)
+        self.assertIn('Outside Coleco, the smoke matrix reduces coverage for C64, PC/XT and PC/386', changed)
         self.assertIn(f"Coleco's full simulation tier runs {len(full)} jobs", development)
         self.assertIn(f'Its smoke tier runs {len(smoke)} jobs', development)
         self.assertNotIn('16 focused simulation jobs', development)

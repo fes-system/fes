@@ -37,19 +37,28 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if gameID == "" {
 		return SessionResult{}, fmt.Errorf("game id is empty")
 	}
+	return c.launchStamped(ctx, gameID, nil, stamp)
+}
+
+func (c *Client) directMediaHTTP() *http.Client {
+	client := *c.launchHTTP
+	client.Timeout = max(client.Timeout, 5*time.Minute)
+	return &client
+}
+
+func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, stamp ClientStamp) (SessionResult, error) {
 	payload, err := json.Marshal(struct {
-		GameID string `json:"game_id"`
-	}{GameID: gameID})
+		GameID string                 `json:"game_id"`
+		NDS    *protocol.NDSSelection `json:"nds,omitempty"`
+	}{GameID: gameID, NDS: nds})
 	if err != nil {
 		return SessionResult{}, err
 	}
 	client := c.launchHTTP
-	if strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
+	if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
-		discClient := *client
-		discClient.Timeout = max(discClient.Timeout, 5*time.Minute)
-		client = &discClient
+		client = c.directMediaHTTP()
 	} else if strings.HasPrefix(gameID, coreEntryIDPrefix) {
 		diskClient := *client
 		diskClient.Timeout = max(diskClient.Timeout, diskLaunchTimeout)
@@ -347,6 +356,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, d
 // doJSONStatuses is doJSON for a route whose success is 200 or another
 // explicit status. Callers list only the statuses that route documents.
 func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payload any, dest any, statuses ...int) error {
+	return c.doJSONWith(ctx, c.httpClient, method, path, payload, dest, statuses...)
+}
+
+// doJSONWith is doJSONStatuses through httpClient, for a route that answers
+// slower than the ordinary timeout allows.
+func (c *Client) doJSONWith(ctx context.Context, httpClient *http.Client, method, path string, payload any, dest any, statuses ...int) error {
 	var bodyReader io.Reader = http.NoBody
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -363,7 +378,7 @@ func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payloa
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}

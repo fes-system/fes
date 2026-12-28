@@ -30,6 +30,7 @@ struct Model3Region {
 struct Model3Header {
 	std::uint32_t version = 0;
 	std::uint32_t input_mode = 0;
+	std::uint32_t stepping = 0;
 	std::uint32_t init_sys_p1 = 0xFFFFFFFFu;
 	std::uint32_t init_sys_b1 = 0x000000FFu;
 	std::uint32_t init_adc_lo = 0x80808080u;
@@ -104,7 +105,7 @@ public:
 
 	// Runs while guest_hold == 1. Verifies M3H1/M3L1, clears guest RAM,
 	// streams every FESM3R1 region (and mirror), readback-verifies first/last
-	// words, restores optional Backup RAM, and applies initial input defaults.
+	// words, initializes Backup RAM, and applies initial input defaults.
 	Error LoadImage(const De25Model3Image& image, std::uint64_t deadline_ms,
 		const Model3Persistence* saved = nullptr);
 
@@ -136,8 +137,8 @@ private:
 		std::uint64_t file_offset, std::uint32_t byte_len, std::uint64_t deadline_ms);
 	Error ReadBankBytes(std::uint32_t bank_offset, std::uint8_t* out,
 		std::size_t length, std::uint64_t deadline_ms);
-	Error WriteBankBytes(std::uint32_t bank_offset, const std::uint8_t* data,
-		std::size_t length, std::uint64_t deadline_ms);
+	// A null data pointer writes zeroes throughout the Backup RAM window.
+	Error WriteBackupRam(const std::uint8_t* data, std::uint64_t deadline_ms);
 	Error FlushInputsLocked();
 	Error WaitBridgeIdle(std::uint64_t deadline_ms, std::uint32_t* status_out);
 

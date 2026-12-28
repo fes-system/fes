@@ -81,32 +81,41 @@ func (in *nativeInput) restoreYieldedDirections(app *App, directions []yieldedDi
 	}
 }
 
-// yieldingPad is the pad that gives up its controller port to arriving, or
-// nil. A pad that yields gives way to one that does not, when it holds a
-// lower port than arriving would take or arriving would take none. The
-// lowest such port goes first.
-func (ins *nativeInputs) yieldingPad(arriving *nativeInput) *nativeInput {
-	if arriving.kind != InputGamepad || arriving.yields {
-		return nil
+// mouseMotion gathers one mouse's reports while its buttons stay the same.
+type mouseMotion struct {
+	x, y    int32
+	buttons uint8
+	pending bool
+}
+
+func (m *mouseMotion) add(app *App, fd int, event remoteinput.Event) {
+	dx, dy, buttons, _ := remoteinput.MouseVector(event)
+	x, y := m.x+int32(dx), m.y+int32(dy)
+	if m.pending && (buttons != m.buttons || x != int32(int16(x)) || y != int32(int16(y))) {
+		m.flush(app, fd)
+		x, y = int32(dx), int32(dy)
 	}
-	var yielder *nativeInput
-	for _, in := range ins.devices {
-		if !in.yields || in.player == noLocalPlayer {
-			continue
-		}
-		if arriving.player != noLocalPlayer && in.player > arriving.player {
-			continue
-		}
-		if yielder == nil || in.player < yielder.player {
-			yielder = in
-		}
+	*m = mouseMotion{x: x, y: y, buttons: buttons, pending: true}
+}
+
+func (m *mouseMotion) flush(app *App, fd int) {
+	if m.pending {
+		app.HandlePlayMouseReport(fd, int16(m.x), int16(m.y), m.buttons)
 	}
-	return yielder
+	*m = mouseMotion{}
+}
+
+func (ins *nativeInputs) mouseKeysIOCTL() func(int, uintptr, []byte) (int, error) {
+	if ins.mouseKeys != nil {
+		return ins.mouseKeys
+	}
+	return nativeKeyboardBitmapIOCTL
 }
 
 func (ins *nativeInputs) poll(app *App, now time.Time) (bool, error) {
 	ins.maybeRescan(app, now)
 	ins.syncProfiles(app)
+	ins.applyPlayerPorts(app)
 	if ins.localKeyboardGate != nil {
 		// Snapshot queries touch only fds already owned by this poll loop.
 		// The App permit is false until a future reviewed activation grants it.
@@ -132,6 +141,9 @@ devices:
 		if in.info.GUID != "" {
 			ins.syncLearner(app, in)
 		}
+		// A machine needs where the mouse got to, not each step on the way, so
+		// one read's reports with the same buttons go out as one.
+		var motion mouseMotion
 		// Bound draining so a noisy device cannot starve rendering or cancellation.
 		for batch := 0; batch < 8; batch++ {
 			var b [nativeEventSize * 32]byte
@@ -170,6 +182,17 @@ devices:
 					ins.localKeyboardGate.fault(nativeFaultCapability)
 					continue
 				}
+				if typ == 0 && code == 3 && in.kind == InputMouse && in.mapper != nil {
+					// The kernel dropped reports. What was lost is only motion;
+					// the buttons are read again. That also takes the button
+					// events still queued, so the ones already read are older
+					// than the answer and go too.
+					if keys, err := nativeKeyboardBitmap(in.fd, true, ins.mouseKeysIOCTL()); err == nil {
+						in.pending = in.pending[:0]
+						motion.add(app, in.fd, in.mapper.ResyncMouse(nativeHasKey(keys, 272), nativeHasKey(keys, 273)))
+						continue
+					}
+				}
 				if typ == 0 && code == 3 {
 					if ins.automatic {
 						ins.drop(app, in)
@@ -189,8 +212,7 @@ devices:
 				}
 				if in.kind == InputMouse && in.mapper != nil {
 					if event, ok := in.mapper.Map(typ, code, value); ok {
-						x, y, buttons, _ := remoteinput.MouseVector(event)
-						app.HandlePlayMouseReport(in.fd, x, y, buttons)
+						motion.add(app, in.fd, event)
 					}
 					if in.mapper.MouseFault() {
 						if ins.automatic {
@@ -256,6 +278,7 @@ devices:
 				}
 			}
 		}
+		motion.flush(app, in.fd)
 	}
 	if app.coreOwnsPadInput() {
 		if !ins.menuSuppressed {

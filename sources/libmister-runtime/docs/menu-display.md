@@ -468,7 +468,9 @@ focus is invalid.
 
 Status carries `session: true`, `core_generation: 7`, `focus` and the machine picture
 rectangle `picture: [x, y, width, height]` in `menu_display`, alongside the
-active package ID and fixed geometry, while the plane is closed. Admission
+active package ID and fixed geometry, while the plane is closed. While an
+arcade game is paused by its own Pause button, `paused` names the pad button
+that ends the pause (`"l"`). Admission
 refuses a session display that does not declare the shared plane, such as ZX81
 1.5.0, before programming. Load then requires the plane to report pixel format
 2 and a picture inside the frame; idle MENU must report format 1.

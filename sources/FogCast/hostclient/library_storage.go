@@ -78,6 +78,9 @@ func (c *Client) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, err
 type ContentPage struct {
 	Port int    `json:"port"`
 	PIN  string `json:"pin"`
+	// PINRequired is false when the person turned the PIN off. A host that
+	// cannot turn it off leaves it out.
+	PINRequired *bool `json:"pin_required,omitempty"`
 }
 
 // ContentPage reads the kit's LAN games page. A host without one answers 404.
@@ -85,4 +88,27 @@ func (c *Client) ContentPage(ctx context.Context) (ContentPage, error) {
 	var result ContentPage
 	err := c.getJSON(ctx, "/api/v1/content-page", &result)
 	return result, err
+}
+
+// SetContentPagePIN turns the kit's LAN games page PIN on or off.
+func (c *Client) SetContentPagePIN(ctx context.Context, required bool) (ContentPage, error) {
+	var result ContentPage
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", map[string]bool{"pin_required": required}, &result)
+	return result, err
+}
+
+// SetContentPageSystems tells the kit's LAN games page which systems its
+// installed cores play, so the page offers only those, and the system each
+// installed core's catalog entry names (core id -> system), for its BIOS
+// part.
+func (c *Client) SetContentPageSystems(ctx context.Context, systems []string, coreSystems map[string]string) error {
+	if systems == nil {
+		systems = []string{}
+	}
+	body := struct {
+		Systems     []string          `json:"systems"`
+		CoreSystems map[string]string `json:"core_systems,omitempty"`
+	}{systems, coreSystems}
+	var result ContentPage
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", body, &result)
 }

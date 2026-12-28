@@ -2,12 +2,14 @@
 """Run pushed-commit Verilator simulations on local or cloud burst hosts.
 
     sim_jobs.py status
-        Show each host's available RAM, CPU load and held Quartus slots.
+        Show each host's available RAM, CPU load, held Quartus slots and
+        held Verilator slots. A host without `verilator` is marked.
 
     sim_jobs.py pick [--burst] [--json]
-        Choose a host for simulations: idle local hosts first. With --burst,
-        spill to the paid `fes-gcp-burst` when local hosts are loaded or
-        running Quartus.
+        Choose a host for simulations: idle local hosts first. A host
+        without `verilator` is skipped. fes-hetzner is chosen first when it
+        has Verilator and is clean. With --burst, spill to the paid
+        `fes-gcp-burst` when local hosts are loaded or running Quartus.
 
     sim_jobs.py remote [--host auto|HOST] [--commit REV] [--core CORE...]
                        [--tier smoke|full] [--jobs N] [--burst]
@@ -17,6 +19,8 @@
         5.054 is built under /data/fes-verilator, and run the targets in
         parallel under one shared time cap with periodic heartbeats and
         completion notifications ($FES_SIM_NOTIFY or $FES_QUARTUS_NOTIFY).
+        Each target holds a Verilator lease slot through
+        `verilator_jobs.py run --stay` when that checkout has the queue.
         With --burst, wakes `fes-gcp-burst` when local hosts are busy and
         ~/.config/fes/gcp-burst.toml (or /etc/fes/gcp-burst.toml) is present.
 """
@@ -46,6 +50,7 @@ from scripts import ci_simulations  # noqa: E402
 import gcp_burst  # noqa: E402
 
 LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
+PREFERRED_LOCAL_HOST = "fes-hetzner"
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 SIM_PROJECTS = "/data/projects/fes-sim"
@@ -72,7 +77,6 @@ TARGET_WEIGHTS: tuple[tuple[str, int, int], ...] = (
     ("sim-fes-pcxt", 4, 6),
     ("sim-fes-c64", 4, 6),
     ("sim-fes-z80", 4, 4),
-    ("sim-fes-riscv", 4, 4),
 )
 DEFAULT_TARGET_WEIGHT = (2, 3)
 
@@ -128,12 +132,25 @@ except OSError:
     pass
 locks = sorted(set(glob.glob("/tmp/fes-quartus-*.lock") + glob.glob("/tmp/lander-quartus-*.lock")))
 held_locks = [p for p in locks if key(p) in held]
+verilator_locks = sorted(glob.glob("/tmp/fes-verilator-slot-*.lock"))
+held_verilator = [p for p in verilator_locks if key(p) in held]
 mem = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+def which_verilator():
+    for candidate in ("/data/fes-verilator/bin/verilator", "/usr/local/bin/verilator", "/usr/bin/verilator"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(directory or ".", "verilator")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return ""
 print(json.dumps({
     "available_kib": mem["MemAvailable"],
     "load_1m": round(os.getloadavg()[0], 2),
     "cpus": os.cpu_count() or 1,
     "held_quartus_slots": len(held_locks),
+    "held_verilator_slots": len(held_verilator),
+    "verilator": which_verilator(),
     "home": os.path.expanduser("~"),
 }))
 """
@@ -162,9 +179,12 @@ def active_burst_hosts() -> tuple[str, ...]:
 
 
 def probe(host: str, timeout: float = 30) -> dict:
-    command = [sys.executable, "-"] if host == local_host() else [*SSH, host, "python3 -"]
+    # Pass the probe as -c so a process that imported quartus_tools can still
+    # launch it: that lease refuses an interpreter that reads its program from stdin.
+    command = [sys.executable, "-c", PROBE] if host == local_host() \
+        else [*SSH, host, shlex.join(["python3", "-c", PROBE])]
     try:
-        result = subprocess.run(command, input=PROBE, capture_output=True, text=True, timeout=max(timeout, 1))
+        result = subprocess.run(command, capture_output=True, text=True, timeout=max(timeout, 1))
         if result.returncode:
             return {"host": host, "error": (result.stderr or result.stdout).strip()[-300:] or f"exit {result.returncode}"}
         data = json.loads(result.stdout)
@@ -174,12 +194,16 @@ def probe(host: str, timeout: float = 30) -> dict:
     except (subprocess.TimeoutExpired, OSError, ValueError) as error:
         return {"host": host, "error": f"probe failed: {error}"[:300]}
     data["host"] = host
+    data.setdefault("verilator", "verilator")
+    data.setdefault("held_verilator_slots", 0)
     return data
 
 
 def is_clean_ready(p: dict) -> bool:
-    """True when host has ample RAM, moderate load, and (if local) no active Quartus job."""
+    """True when host has Verilator, ample RAM, moderate load, and (if local) no active Quartus job."""
     if "error" in p:
+        return False
+    if "verilator" in p and not p.get("verilator"):
         return False
     gib = 1024 ** 2
     if p["available_kib"] < MIN_SIM_RAM_GIB * gib:
@@ -192,7 +216,7 @@ def is_clean_ready(p: dict) -> bool:
 
 def can_share_local(p: dict) -> bool:
     """Fallback readiness on a local host when no burst host is available."""
-    if "error" in p:
+    if "error" in p or ("verilator" in p and not p.get("verilator")):
         return False
     gib = 1024 ** 2
     return p["available_kib"] >= MIN_SHARED_RAM_GIB * gib
@@ -201,9 +225,11 @@ def can_share_local(p: dict) -> bool:
 def _rank_sim_host(p: dict) -> tuple:
     is_local = p["host"] in LOCAL_HOSTS
     clean = is_clean_ready(p)
+    preferred = p["host"] == PREFERRED_LOCAL_HOST
     cpus = max(int(p.get("cpus", 1)), 1)
     headroom = cpus - float(p.get("load_1m", 0))
-    return (clean, is_local, headroom, p.get("available_kib", 0))
+    return (clean, is_local, preferred, headroom, p.get("available_kib", 0),
+            -int(p.get("held_verilator_slots", 0)), -int(p.get("held_quartus_slots", 0)))
 
 
 def pick(*, timeout: float = 30, allow_burst: bool = False) -> tuple[str | None, list[dict], bool]:
@@ -221,7 +247,7 @@ def pick(*, timeout: float = 30, allow_burst: bool = False) -> tuple[str | None,
             burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
             probes.extend(probe(host, timeout=burst_timeout) for host in burst)
 
-    usable = [p for p in probes if "error" not in p]
+    usable = [p for p in probes if "error" not in p and p.get("verilator", "verilator")]
     if not usable:
         return None, probes, False
 
@@ -459,8 +485,13 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
         '    exit 255',
         '  fi',
         '  echo ">>> starting $t (${rem}s remaining)" >&2',
+        '  if [ -f "$SIM_RUN_DIR/$t/sources/misteross/scripts/verilator_jobs.py" ]; then',
+        '    sim_cmd=(python3 "$SIM_RUN_DIR/$t/sources/misteross/scripts/verilator_jobs.py" run --stay --label "$t" -- make -C "$SIM_RUN_DIR/$t/sources/misteross" VERILATOR="$SIM_VERILATOR" "$t")',
+        '  else',
+        '    sim_cmd=(make -C "$SIM_RUN_DIR/$t/sources/misteross" VERILATOR="$SIM_VERILATOR" "$t")',
+        '  fi',
         f'  if timeout --signal=TERM --kill-after={KILL_GRACE_SECONDS} "$rem" '
-        'make -C "$SIM_RUN_DIR/$t/sources/misteross" VERILATOR="$SIM_VERILATOR" "$t" > "$SIM_RUN_DIR/$t.log" 2>&1; then',
+        '"${sim_cmd[@]}" > "$SIM_RUN_DIR/$t.log" 2>&1; then',
         '    touch "$SIM_RUN_DIR/.done/$t"',
         '    echo "<<< PASS $t" >&2',
         '  else',
@@ -524,7 +555,9 @@ def _select_host(asked: str, deadline: float, targets: list[str], commit: str, *
                 woke.add(asked)
                 if _wake_burst_host(asked, deadline):
                     probes = [probe(asked, timeout=min(30.0, max(deadline - time.monotonic(), 1.0)))]
-            if "error" not in probes[0] and probes[0]["available_kib"] >= MIN_SIM_RAM_GIB * 1024 ** 2:
+            if ("error" not in probes[0]
+                    and not ("verilator" in probes[0] and not probes[0].get("verilator"))
+                    and probes[0]["available_kib"] >= MIN_SIM_RAM_GIB * 1024 ** 2):
                 return asked, probes
 
         if all("error" in p for p in probes):
@@ -652,8 +685,10 @@ def status() -> int:
             continue
         gib = p["available_kib"] // (1024 ** 2)
         state = "ready" if is_clean_ready(p) else "busy"
+        verilator = "verilator" if p.get("verilator") else "no verilator"
         print(f"{host}: {state} ({gib} GiB free, load {p['load_1m']}/{p['cpus']} CPUs, "
-              f"{p['held_quartus_slots']} Quartus slot(s))")
+              f"{p['held_quartus_slots']} Quartus slot(s), "
+              f"{p.get('held_verilator_slots', 0)} Verilator slot(s), {verilator})")
     return 0
 
 

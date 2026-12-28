@@ -118,7 +118,7 @@ local function build_list()
         break
       end
     end
-    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
+    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, arcade = family.arcade, art = art }
   end
 end
 build_list()
@@ -165,7 +165,9 @@ local function model_state(core_id)
   end
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
-    if kit_row.launchable then return "ready" end
+    -- A core that boots a game file starts from the library, so all it can
+    -- lack here is a game.
+    if kit_row.launchable or (kit_row.cartridge and kit_row.needs == "unsupported") then return "ready" end
     if host_answered and M.host_starts(kit_row, built_in) then return "ready" end
     if kit_row.needs == "firmware" then return "firmware" end
     if kit_row.needs == "unavailable" then return "missing" end
@@ -328,7 +330,9 @@ function M.publish(f)
   elseif state == "ready" then
     availability = "ready"
     headline = M.games(f) or "Ready to open"
-    if headline == "No games yet" then
+    if f.arcade then
+      explain = headline == "No games yet" and "Open it to see which game file it needs." or "Open it to choose a game."
+    elseif headline == "No games yet" then
       explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
     else
       explain = "Open it to choose a model and a game."
@@ -599,11 +603,12 @@ end
 -- A kit core that boots a cartridge image (kit.cores `cartridge`) starts the
 -- scanned cartridges of the systems it plays. They are library rows of those
 -- systems, not core entries, so its family gets a second read, which holds up
--- no other. The core screen lists the same games.
+-- no other. The core screen lists the same games. Arcade cores share one
+-- system, so an arcade core's read names the core.
 local function query_cartridges(req, gen)
   req.due = nil
   -- Only the total is wanted: a title counts once, as above.
-  req.cancel = library.window({ platforms = req.systems, limit = 1 }, function(page, err, transient)
+  req.cancel = library.window({ platforms = req.systems, core_ids = req.ids, limit = 1 }, function(page, err, transient)
     if gen ~= library_generation then return end
     req.cancel = nil
     scanned[req.family.id] = not err and (page.total or 0)
@@ -622,7 +627,7 @@ local function scan_family(family, gen)
   end
   if not played[1] then return end
   scanned[family.id] = false
-  local req = { family = family, systems = played, retries = 0 }
+  local req = { family = family, systems = played, ids = family.arcade and { family.id } or nil, retries = 0 }
   requests[#requests + 1] = req
   query_cartridges(req, gen)
 end
@@ -657,9 +662,24 @@ function M.reload()
   start_reload(true)
 end
 
+-- An install started in Get More can end after the player is back on Home,
+-- which then gets no on_resume, so Home looks for new cores itself.
+local INSTALLED_EVERY = 3
+local installed_due = nil
+local function installed_changed()
+  if installed_due and room.time < installed_due then return false end
+  local first = installed_due == nil
+  installed_due = room.time + INSTALLED_EVERY
+  return not first and systems.stale()
+end
+
 -- Called only by Home while it is active; no timer or retry worker survives
 -- a closed or suspended room. A reload discards the previous schedule.
 function M.update()
+  if installed_changed() then
+    M.reload()
+    return
+  end
   if work_left then
     local sent = 0
     for _, req in ipairs(requests) do

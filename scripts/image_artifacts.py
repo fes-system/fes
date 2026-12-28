@@ -151,6 +151,7 @@ def check_notice(root, manifest, fogcast, revision):
 def stage(root, fogcast, *, board=BOARD, revision=None):
     """Copy validated inputs into the private assembly snapshot, then recheck."""
     from build import publish_file
+    from kit_software import record_revision
     manifest, packages = load(root, board=board)
     check_notice(root, manifest, fogcast, revision)
     architecture = target_architecture(board)
@@ -162,7 +163,7 @@ def stage(root, fogcast, *, board=BOARD, revision=None):
         path.chmod(0o555)
         if sha(path) != manifest['binaries'][name]:
             raise ValueError('bootstrap artifact changed while staging: ' + name)
-    (destination / 'kit-software.revision').write_text(manifest['provenance']['fogcast'] + '\n')
+    record_revision(destination, manifest['provenance']['fogcast'])
     return manifest, packages
 
 

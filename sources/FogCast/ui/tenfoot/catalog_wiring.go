@@ -353,6 +353,7 @@ func (a *App) configureCatalogService(opts Options) {
 		go updater.followChannel(kitSoftwareCtx)
 		a.mu.Lock()
 		a.kitSoftware = updater
+		a.noteRunningReleaseLocked(os.Getenv("FES_SOFTWARE_BUNDLE_ID"), os.Getenv("FES_SOFTWARE_BASE_IDENTITY"))
 		a.mu.Unlock()
 	}
 	stopOSImage := func() {}
@@ -363,11 +364,19 @@ func (a *App) configureCatalogService(opts Options) {
 		go follower.followChannel(osImageCtx)
 		a.SetOSImageService(follower)
 	}
+	stopContentSystems := func() {}
+	if a.managedKitSoftware && hc != nil {
+		// The games page offers only the systems the installed cores play.
+		var contentCtx context.Context
+		contentCtx, stopContentSystems = context.WithCancel(context.Background())
+		go a.followContentPageSystems(contentCtx, hc)
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
 		stopKitSoftware()
 		stopOSImage()
+		stopContentSystems()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
@@ -701,7 +710,15 @@ func isDefaultOfficialSource(s corecatalog.Source) bool {
 	return true
 }
 
+// loadCatalogSources reads the saved sources. The built-in sources are always
+// there: the file holds only whether each is on.
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {
+	experimental := corecatalog.ExperimentalSource()
+	sources, err := loadOtherCatalogSources(path, defaultChannel, &experimental)
+	return append(sources, experimental), err
+}
+
+func loadOtherCatalogSources(path, defaultChannel string, experimental *corecatalog.Source) ([]corecatalog.Source, error) {
 	chFallback := normalizeUpdateChannel(defaultChannel)
 	official := corecatalog.DefaultOfficialSource(chFallback)
 	if strings.TrimSpace(path) == "" {
@@ -723,6 +740,10 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 	parsed := make([]corecatalog.Source, 0, len(entries))
 	for _, entry := range entries {
 		entryID := strings.TrimSpace(entry.ID)
+		if entryID == corecatalog.ExperimentalSourceID {
+			experimental.Enabled = entry.Enabled
+			continue
+		}
 		if entryID == corecatalog.OfficialSourceID || entry.Official {
 			if strings.TrimSpace(entry.BaseURL) == "" && strings.TrimSpace(entry.PublicKeyHex) == "" && len(entry.ChannelURLs) == 0 {
 				official.Enabled = entry.Enabled
@@ -773,6 +794,10 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 				Official: true,
 				Enabled:  s.Enabled,
 			})
+			continue
+		}
+		if s.ID == corecatalog.ExperimentalSourceID {
+			entries = append(entries, catalogSourceFileEntry{ID: s.ID, Enabled: s.Enabled})
 			continue
 		}
 		entries = append(entries, catalogSourceFileEntry{
@@ -893,6 +918,7 @@ func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftw
 		RunningVersion: offer.RunningVersion,
 		Automatic:      offer.Automatic,
 		Reason:         offer.Reason,
+		Outcome:        offer.Outcome,
 	}, nil
 }
 

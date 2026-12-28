@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/host"
@@ -40,9 +41,22 @@ func runHostSessionCommand(ctx context.Context, origin string, args []string) co
 	case "status":
 	case "launch":
 		method, path = http.MethodPost, "/api/v1/session/launch"
+		var ds *protocol.NDSSelection
+		if len(args) == 6 {
+			size, err := strconv.ParseUint(args[5], 10, 32)
+			ds = &protocol.NDSSelection{PackageID: args[3], NDSCard: protocol.NDSCard{SHA256: args[4], SaveBytes: uint32(size)}}
+			if err != nil || !ds.Valid() {
+				message := "Use a 64-digit lowercase hexadecimal package ID and card SHA-256."
+				if err != nil || !protocol.ValidNDSSaveBytes(ds.SaveBytes) {
+					message = "Set the DS save size to 512, 8192, 65536, 262144, 524288 or 1048576 bytes."
+				}
+				return commandResult{err: &ndsCommandError{Code: protocol.CodeBadRequest, Phase: "nds-launch", Message: message}, exit: 2}
+			}
+		}
 		encoded, err := json.Marshal(struct {
-			GameID string `json:"game_id"`
-		}{GameID: args[1]})
+			GameID string                 `json:"game_id"`
+			NDS    *protocol.NDSSelection `json:"nds,omitempty"`
+		}{GameID: args[1], NDS: ds})
 		if err != nil {
 			return commandResult{err: err, exit: 1}
 		}

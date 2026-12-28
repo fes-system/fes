@@ -173,10 +173,16 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 	}
 	if len(query.CoreIDs) > 0 {
 		clause, coreArgs := idListSQL("core_id", query.CoreIDs, false)
-		builder.WriteString(" AND " + gameAlias + ".game_id IN (SELECT game_id FROM core_entries WHERE 1 = 1")
+		builder.WriteString(" AND (" + gameAlias + ".game_id IN (SELECT game_id FROM core_entries WHERE 1 = 1")
 		builder.WriteString(clause)
 		builder.WriteString(")")
 		args = append(args, coreArgs...)
+		if len(query.CoreGameIDs) > 0 {
+			clause, gameArgs := idListSQL(gameAlias+".game_id", query.CoreGameIDs, false)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, gameArgs...)
+		}
+		builder.WriteString(")")
 	}
 	if query.CoreEntryKind != "" {
 		// Imported remote titles may not have cached media yet; their origin

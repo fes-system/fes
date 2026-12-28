@@ -39,9 +39,10 @@ var (
 // BridgeSpec is the private identity handed to a per-session bridge. It is
 // intentionally not serializable as part of the host API response.
 type BridgeSpec struct {
-	Session uint64
-	Token   []byte
-	Core    string
+	NDSTouch *protocol.RuntimeInputIdentity
+	Session  uint64
+	Token    []byte
+	Core     string
 }
 
 // BridgeHandle represents a bridge process owned by one remote-input session.
@@ -149,6 +150,7 @@ type RemoteInput struct {
 	controllerPorts  bool
 	keypadPorts      bool
 	sticks           bool
+	ndsGeneration    uint64
 	mouse            bool
 	colecoOutput     map[remoteinput.Code]bool
 	source           string
@@ -236,6 +238,7 @@ func (r *RemoteInput) AttachWithControllerPorts(ctx context.Context, core string
 // RemoteInputAttachment is what the host session established about the
 // active package's input interfaces.
 type RemoteInputAttachment struct {
+	NDSTouch protocol.RuntimeInputIdentity
 	Core     string
 	Keyboard bool // fes.keyboard 1.0 is active
 	Ports    bool
@@ -261,6 +264,13 @@ func (r *RemoteInput) attach(ctx context.Context, core string, keyboard, ports, 
 
 func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAttachment) error {
 	core, keyboard, ports, keypad, mouse := attachment.Core, attachment.Keyboard, attachment.Ports, attachment.Keypad, attachment.Mouse
+	var nds *protocol.RuntimeInputIdentity
+	if id := attachment.NDSTouch; id != (protocol.RuntimeInputIdentity{}) {
+		if core != protocol.NDSCore || id.Kind != protocol.RuntimeInputDescribed || id.Validate() != nil {
+			return ErrRemoteInputInvalid
+		}
+		nds = &id
+	}
 	if err := validateBridgeCore(core); err != nil {
 		return ErrRemoteInputInvalid
 	}
@@ -297,8 +307,9 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	r.keypadPorts = keypad
 	r.sticks = attachment.Sticks
 	r.mouse = mouse
+	r.ndsGeneration = attachment.NDSTouch.Generation
 
-	bridge, err := r.starter.Start(ctx, BridgeSpec{Session: session, Token: append([]byte(nil), token...), Core: core})
+	bridge, err := r.starter.Start(ctx, BridgeSpec{Session: session, Token: append([]byte(nil), token...), Core: core, NDSTouch: nds})
 	if err != nil || bridge == nil {
 		r.failLocked("attach_failed")
 		return remoteInputStartError(err)

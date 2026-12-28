@@ -17,6 +17,7 @@ import datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ import tomllib
 import urllib.parse
 import urllib.request
 
+import bundled_firmware
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
 import cores
@@ -39,6 +41,8 @@ SPEC = cores.DISTRIBUTION / "config/catalog-v2/official.toml"
 SOURCE_ID = "org.fes.official"
 CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
+CORE_OPTIONS = "core-options.json"
+BLOB = r"blobs/sha256/[0-9a-f]{2}/[0-9a-f]{64}[a-z0-9.]*"
 PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
 ORIGIN_ROOT = "/srv/fes-catalog"
 LIVE = "https://catalog.fes-system.org/v2/nightly"
@@ -352,7 +356,7 @@ def qualified_cells(store):
                 or qualification["receipt"].get("hil_check_sha256") != request.get("hil", {}).get("sha256")):
             raise ValueError("DE10 pc386 object needs FreeDOS kit acceptance and verified restore: " + identity)
         provenance = {}
-        candidate_arguments(root / "prepared.json", provenance)
+        candidate_arguments(root / "prepared.json", provenance, native=request.get("native"))
         if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
                 board, core, provenance["package_id"], provenance["prepared_sha256"]):
             raise ValueError("qualification and package identities differ for " + name)
@@ -382,6 +386,19 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     return rows
 
 
+def check_live_options(live, staged, index):
+    """Refuse a feed that lacks the live core settings of a package it still lists.
+
+    live and staged are the parsed core-options.json files, or None where there is none.
+    """
+    listed = {row.get("artifact", {}).get("package_id") for row in index.get("cores") or []}
+    kept = {row["package_id"] for row in (staged or {}).get("packages", [])}
+    lost = sorted(row["core_id"] for row in (live or {}).get("packages", [])
+                  if row["package_id"] in listed - kept)
+    if lost:
+        raise ValueError(f"{CORE_OPTIONS} lacks settings the live nightly has for: " + ", ".join(lost))
+
+
 def native_options(root):
     """Discover declarations owned by in-tree families, even with an external distribution spec."""
     owners = tomllib.loads((root / "config/core-ownership.toml").read_text())["cores"]
@@ -398,14 +415,14 @@ def native_options(root):
     return paths
 
 
-def family_options(scratch, registry=cores.REGISTRY):
-    """Declarations of the pinned native families, copied from each repository at its pin into scratch.
+def family_options(scratch, natives=None):
+    """Declarations of the native families (by default the pinned ones), copied from each repository into scratch.
 
     The family's cores share the file in cores/fes-<family>, as an in-tree family's do.
     """
     import native_core
     paths = {}
-    for native in cores.natives(registry):
+    for native in cores.natives() if natives is None else natives:
         work = Path(scratch) / native.family
         family = cores.check_native(native, work)
         name = f"cores/fes-{native.family}/fes/options.json"
@@ -416,11 +433,91 @@ def family_options(scratch, registry=cores.REGISTRY):
     return paths
 
 
-def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
-    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
+def family_firmware(scratch, registry=cores.REGISTRY):
+    """The open ROMs the pinned native families declare: (native, entry) pairs, read at each pin."""
+    import native_core
+    found = []
+    for native in cores.natives(registry):
+        work = Path(scratch) / native.family
+        family = cores.check_native(native, work)
+        name = f"cores/fes-{native.family}/{bundled_firmware.FAMILY_FIRMWARE}"
+        if name in family["files"]:
+            text = native_core.blob(work, native.commit, name).decode()
+            found += [(native, entry) for entry in
+                      bundled_firmware.read_family_firmware(text, f"{native.repo} {name}", family["cores"])]
+    return found
+
+
+def official_spec(spec_path):
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
         raise ValueError("spec is not the official catalog")
+    firmware = spec.get("firmware", [])
+    if not isinstance(firmware, list):
+        raise ValueError("firmware must be an array of tables")
+    for number, item in enumerate(firmware):
+        directory = item.get("dir") if isinstance(item, dict) else None
+        if not isinstance(directory, str) or not directory.strip():
+            raise ValueError(f"firmware[{number}].dir must name a staged directory")
+        item["dir"] = str(Path(spec_path).resolve().parent / directory)
+    return spec
+
+
+def build_firmware(spec_path, spec, scratch):
+    """Build only generated-firmware/<id> entries, in private publisher scratch.
+
+    A pinned family's ROM is built in the tree assembled from its repository.
+    """
+    import native_core
+    catalog = Path(spec_path).resolve().parent
+    generated = catalog / "generated-firmware"
+    wanted = [item for item in spec.get("firmware", []) if Path(item["dir"]).is_relative_to(generated)]
+    if not wanted:
+        return []
+    scratch = Path(scratch).resolve()
+    pins = scratch / "firmware-pins"
+    pins.mkdir()
+    recipes = {}
+    for native, entry in [*((None, entry) for entry in bundled_firmware.catalog_firmware(ROOT)),
+                          *family_firmware(pins)]:
+        if entry["id"] in recipes:
+            raise ValueError(f"two declarations of generated firmware {entry['id']}")
+        recipes[entry["id"]] = (native, entry)
+    selected = {}
+    for item in wanted:
+        directory = Path(item["dir"])
+        name = directory.name
+        if directory.parent != generated or name not in recipes:
+            raise ValueError(f"unknown generated firmware directory: {directory}")
+        if name in selected:
+            raise ValueError(f"duplicate generated firmware: {name}")
+        selected[name] = item
+
+    pin = tomllib.loads((catalog.parent / "fes.toml").read_text()).get("commit")
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    if pin != head:
+        raise ValueError(f"generated firmware requires the pinned FES checkout {pin}, got {head}")
+    # One stage per source: this checkout, then each family's assembled tree.
+    sources = {}
+    for name in selected:
+        native, entry = recipes[name]
+        sources.setdefault(native, []).append(entry)
+    manifests = []
+    for native, entries in sources.items():
+        root, commit = ROOT, head
+        output = scratch / "generated-firmware" / (native.family if native else "fes")
+        if native:
+            root = scratch / "assembled" / native.family
+            commit = native_core.assemble(ROOT, native.repo, native.commit, root)["assembled_commit"]
+        manifests += bundled_firmware.stage_catalog(output, root=root, commit=commit, firmware=entries)
+        for entry in entries:
+            selected[entry["id"]]["dir"] = str(output / entry["id"])
+    return manifests
+
+
+def official_rows(spec_path, spec, pinned_options=None):
+    """The official spec's core rows, with the files they name made absolute."""
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
@@ -432,6 +529,13 @@ def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
                 row[field] = str(spec_dir / row[field])
         if "options_file" not in row and row["core_id"] in options:
             row["options_file"] = str(options[row["core_id"]])
+    return official
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
+    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
+    spec = official_spec(spec_path)
+    official = official_rows(spec_path, spec, pinned_options)
     rows, used = [], set()
     listed = {row["core_id"] for row in official}
     clash = sorted(listed & {row["core_id"] for row in extra_rows})
@@ -448,18 +552,9 @@ def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
     nightly = dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows)
-    # ADR 0014 lists staged objects independently of a core's platform
-    # rows. Pass each declaration once, with its path based at official.toml.
-    firmware = spec.get("firmware", [])
-    if not isinstance(firmware, list):
-        raise ValueError("firmware must be an array of tables")
-    for number, item in enumerate(firmware):
-        directory = item.get("dir") if isinstance(item, dict) else None
-        if not isinstance(directory, str) or not directory.strip():
-            raise ValueError(f"firmware[{number}].dir must name a staged directory")
-        item["dir"] = str(spec_dir / directory)
-    if firmware:
-        nightly["firmware"] = firmware
+    # ADR 0014 lists each object once, independent of the platform rows.
+    if spec.get("firmware"):
+        nightly["firmware"] = spec["firmware"]
     return nightly, unlisted
 
 
@@ -467,6 +562,19 @@ def publisher(args, publisher_bin):
     command = [publisher_bin] if publisher_bin else ["go", "run", "./cmd/fes-catalog-publish"]
     result = subprocess.run(command + args, cwd=FOGCAST, check=True, stdout=subprocess.PIPE, text=True)
     return json.loads(result.stdout)
+
+
+def sign_feed(spec, tmp, key, channel_key_dir, root_pubkey, output, publisher_bin=None):
+    """Publish spec to output and check it as a kit would. Returns the feed directory and the verified index."""
+    spec_file = Path(tmp) / "spec.json"
+    spec_file.write_text(json.dumps(spec, indent=2) + "\n")
+    # The publisher makes output a link to a fresh generation directory.
+    publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(output)], publisher_bin)
+    feed = Path(output).resolve()
+    for name in CHANNEL_KEY_FILES:
+        shutil.copyfile(Path(channel_key_dir) / name, feed / name)
+    return feed, publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
+                            "--channel", spec["channel"], "--check-blobs"], publisher_bin)
 
 
 def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, *, live=LIVE,
@@ -484,19 +592,12 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         # The spec names files in tmp until the publisher has read them.
         spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), family_options(tmp))
+        build_firmware(spec_path, spec, tmp)
         keep_live(live_index, live, history)
         drop_kept(history, drop)
         spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
         spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
-        spec_file = Path(tmp) / "nightly-spec.json"
-        spec_file.write_text(json.dumps(spec, indent=2) + "\n")
-        # The publisher makes output a link to a fresh generation directory.
-        publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(output)], publisher_bin)
-    feed = output.resolve()
-    for name in CHANNEL_KEY_FILES:
-        shutil.copyfile(Path(channel_key_dir) / name, feed / name)
-    verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
-                          "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+        feed, verified = sign_feed(spec, tmp, key, channel_key_dir, root_pubkey, output, publisher_bin)
     firmware = verified["index"].get("firmware", [])
     try:
         # check_live_rows cannot catch a missed first publication.
@@ -550,20 +651,44 @@ def mirror(remote, local):
                        check=True)
 
 
-def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
-    """Upload a staged feed as a new generation, then switch v2/nightly to it."""
+def index_blobs(value):
+    """Every blob path an index names."""
+    if isinstance(value, dict):
+        return set().union(*map(index_blobs, value.values()))
+    if isinstance(value, list):
+        return set().union(*map(index_blobs, value))
+    return {value} if isinstance(value, str) and re.fullmatch(BLOB, value) else set()
+
+
+def upload(feed, host, origin_root=ORIGIN_ROOT, drop=(), *, name=CHANNEL, keep=None):
+    """Upload a staged feed as a new generation, then switch v2/<name> to it.
+
+    With keep, the new generation carries only the blobs of the index it
+    replaces, and all but the newest keep generations of this feed are deleted.
+    """
     feed = Path(feed).resolve()
     index_sha = hashlib.sha256((feed / "index.json").read_bytes()).hexdigest()
-    for name in ("index.json.sig", *CHANNEL_KEY_FILES):
-        if not (feed / name).is_file():
-            raise FileNotFoundError(feed / name)
-    generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
-    live = f"{origin_root}/v2/{CHANNEL}"
+    for file in ("index.json.sig", *CHANNEL_KEY_FILES):
+        if not (feed / file).is_file():
+            raise FileNotFoundError(feed / file)
+    options = feed / CORE_OPTIONS
+    if options.is_file() and not (feed / (CORE_OPTIONS + ".sig")).is_file():
+        raise FileNotFoundError(feed / (CORE_OPTIONS + ".sig"))
+    generation = f"{name}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
+    live = f"{origin_root}/v2/{name}"
     previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
     if previous:
         # The channel may have moved since the feed was staged.
         current = subprocess.run(["ssh", host, "cat", f"{live}/index.json"], stdout=subprocess.PIPE, check=True).stdout
-        check_live_rows(json.loads(current), nq.read(feed / "index.json"), drop)
+        index = nq.read(feed / "index.json")
+        replaced = json.loads(current)
+        check_live_rows(replaced, index, drop)
+        # The settings are a file of their own, so no index row shows their loss.
+        names = subprocess.run(["ssh", host, "ls", f"{live}/"], stdout=subprocess.PIPE, check=True, text=True).stdout
+        if CORE_OPTIONS in names.split():
+            current = subprocess.run(["ssh", host, "cat", f"{live}/{CORE_OPTIONS}"], stdout=subprocess.PIPE,
+                                     check=True).stdout
+            check_live_options(json.loads(current), nq.read(options) if options.is_file() else None, index)
     # --checksum: link-dest must never reuse a previous index or signature
     # that only matches in size and mtime.
     link_dest = [f"--link-dest={origin_root}/generations/{Path(previous).name}"] if previous else []
@@ -574,15 +699,24 @@ def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
     # every earlier blob (hard links, never overwriting a new one).
     gen_dir = f"{origin_root}/generations/{generation}"
     carry = ""
-    if previous:
+    if previous and keep:
+        old = f"{origin_root}/generations/{Path(previous).name}"
+        for blob in sorted(index_blobs(replaced)):
+            carry += (f"test -e {gen_dir}/{blob} || {{ mkdir -p {gen_dir}/{Path(blob).parent}; "
+                      f"ln {old}/{blob} {gen_dir}/{blob}; }}; ")
+    elif previous:
         old = f"{origin_root}/generations/{Path(previous).name}/blobs"
         carry = (f"mkdir -p {gen_dir}/blobs; test -d {old} && "
                  f"rsync -a --ignore-existing --link-dest={old} {old}/ {gen_dir}/blobs/; ")
     # Every generation is world-readable whatever umask staged it (rsync -a
     # keeps source modes, and macOS rsync has no --chmod).
     carry += f"chmod -R u=rwX,go=rX {gen_dir}; "
-    switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
-              f"mv -T .{CHANNEL}.tmp {CHANNEL}; readlink {CHANNEL}")
+    switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{name}.tmp; "
+              f"mv -T .{name}.tmp {name}; readlink {name}")
+    if keep:
+        # The names carry no date, but a feed directory keeps the time it was staged.
+        switch += (f"; cd {origin_root}/generations; ls -1dt {name}-gen-* | grep -vx {generation} "
+                   f"| tail -n +{keep} | xargs -r rm -rf --")
     subprocess.run(["ssh", host, switch], check=True)
     return dict(generation=generation, previous=previous or None, index_sha256=index_sha)
 
@@ -593,6 +727,8 @@ def main():
     m = commands.add_parser("mirror", help="copy a remote store's current qualified objects")
     m.add_argument("--remote-store", required=True, metavar="HOST:PATH")
     m.add_argument("--store", type=Path, required=True)
+    f = commands.add_parser("check-firmware", help="build declared catalog objects without signing or publishing")
+    f.add_argument("--spec", type=Path, default=SPEC)
     s = commands.add_parser("stage", help="sign and verify a nightly feed from the qualification store")
     s.add_argument("--store", type=Path, required=True)
     s.add_argument("--spec", type=Path, default=SPEC)
@@ -628,7 +764,11 @@ def main():
     if args.command == "mirror":
         mirror(args.remote_store, args.store)
         return 0
-    if args.command == "kit-software":
+    if args.command == "check-firmware":
+        with tempfile.TemporaryDirectory() as tmp:
+            manifests = build_firmware(args.spec, official_spec(args.spec), tmp)
+            result = [{k: entry[k] for k in ("id", "kind", "version", "size", "sha256")} for entry in manifests]
+    elif args.command == "kit-software":
         history = args.history / KIT_SOFTWARE_HISTORY
         result = (add_tested_bundle(args.bundle, args.evidence, history) if args.bundle
                   else add_kit_software(args.baseline, history))

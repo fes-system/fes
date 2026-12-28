@@ -16,18 +16,25 @@ func (a *App) ForwardsCoreKeyboard() bool {
 	return a.forwardsCoreKeyboardLocked()
 }
 
-func (a *App) forwardsCoreKeyboardLocked() bool {
-	if !a.session.CoreKeyboard && !a.session.CoreKeyboardHID {
-		return false
+// On a paired DS, map the keyboard to DS buttons before combining it
+// with the pad. Only the four extra buttons need HID on the wire.
+// Keep the advertised interfaces intact for session identity checks.
+func (a *App) playKeyboardLocked() (hid, keyboard bool) {
+	if a.pairedDSLocked() {
+		return false, false
 	}
-	return a.forwardsPlayHIDLocked()
+	return a.session.CoreKeyboardHID, a.session.CoreKeyboard || a.session.CoreKeyboardHID
 }
 
-// forwardsKeyboardHIDLocked reports an attached fes.keyboard.hid session.
-// Every physical key, including Esc and Backspace, goes to the core; Stop
-// stays on the session chrome and the controller Select+Start chord.
+func (a *App) forwardsCoreKeyboardLocked() bool {
+	_, keyboard := a.playKeyboardLocked()
+	return keyboard && a.forwardsPlayHIDLocked()
+}
+
+// On a raw HID route, Esc and Backspace also go to the core.
 func (a *App) forwardsKeyboardHIDLocked() bool {
-	return a.session.CoreKeyboardHID && a.forwardsPlayHIDLocked()
+	hid, _ := a.playKeyboardLocked()
+	return hid && a.forwardsPlayHIDLocked()
 }
 
 // HandlePlayHIDScancode consumes one USB key with its HID usage (an SDL
@@ -219,7 +226,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 	if !strings.EqualFold(strings.TrimSpace(name), "escape") {
 		return false
 	}
-	return a.session.State == "active" && !(a.session.CoreKeyboardHID && a.forwardsKeyboardHIDLocked()) &&
+	return a.session.State == "active" && !a.forwardsKeyboardHIDLocked() &&
 		!a.roomDuringPlay && !a.sessionDisplayBusy && !a.sessionDisplayUncertain &&
 		!a.launcherDisplayFocusedLocked() && !a.tapePickerOpen && !a.firmwarePickerOpen &&
 		!a.retryStopLock && a.stopPhase != "stopping"
@@ -231,8 +238,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 func (a *App) releaseStoppedPlayKey(source int, name string, usage uint8) {
 	a.mu.Lock()
 	blocked := a.playHIDInputBlockedLocked()
-	hid := a.session.CoreKeyboardHID
-	keyboard := a.session.CoreKeyboard || hid
+	hid, keyboard := a.playKeyboardLocked()
 	a.mu.Unlock()
 	if !blocked {
 		return
@@ -272,6 +278,10 @@ func (a *App) handlePlayHIDKey(source int, name string, usage uint8, down bool, 
 		if open {
 			a.Press(CmdSearch, now)
 		}
+		return true
+	}
+	if event, ok := a.ndsKey(name, down); ok {
+		a.sendPhysicalPlayKey(source, name, usage, event)
 		return true
 	}
 	if event, ok := playhid.Event(name, down, a.ForwardsCoreKeyboard()); ok {
@@ -400,6 +410,9 @@ func (a *App) flushPendingPlayKeyReleasesLocked() {
 func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event remoteinput.Event) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.pairedDSLocked() && !a.ndsKeyboardReadyLocked(event) {
+		return false
+	}
 	physical := physicalPlayKey{source: source, key: playHeldKey(name, usage)}
 	if event.Action == remoteinput.ActionRelease {
 		if admitted, ok := a.playKeyAdmitted[physical]; ok {
@@ -409,6 +422,10 @@ func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event re
 				return true
 			}
 			event = remoteinput.Event{Player: admitted.player, Device: admitted.device, Kind: admitted.kind, Code: admitted.code, Action: remoteinput.ActionRelease}
+		} else if a.pairedDSLocked() {
+			// A held key from a previous stream cannot release a new
+			// contributor that happens to map to the same DS button.
+			return false
 		}
 	}
 	if event.Action == remoteinput.ActionPress {

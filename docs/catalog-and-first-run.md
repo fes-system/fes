@@ -22,6 +22,11 @@ The official catalog is publisher `org.fes.official`, served at
 root key; nightly uses a delegated channel key
 ([ADR 0010](adr/0010-signing-key-hierarchy.md)).
 
+Untested builds of single cores have their own publisher,
+`org.fes.experimental`, at `https://catalog.fes-system.org/v2/experimental-cores`
+([ADR 0017](adr/0017-experimental-cores-feed.md)). It is built into kits and
+off until **Settings › Updates › Experimental cores** turns it on.
+
 The current publisher spec is
 [`config/catalog-v2/official.toml` in fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
 This tree still has an older copy, which goes when
@@ -57,9 +62,7 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pc386` | PC 386 | v2 | experimental |
 | `fes.pong` | Pong | held-back | supported |
 | `fes.coleco` | ColecoVision | held-back | supported |
-| `fes.apple2` | Apple II | held-back | experimental |
 | `fes.ramtest` | RAM Tester | held-back | supported |
-| `fes.riscv` | RISC-V | held-back | experimental |
 | `fes.pc286` | PC 286 | held-back | experimental |
 
 DE25-Nano rows (`platform = "de25_nano"`, `fcore/de25_nano/…`) repeat a
@@ -73,8 +76,6 @@ Absent from `official.toml` today:
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
   [config/cores.toml](../config/cores.toml), never from this spec.
-- `fes.sms` and `fes.sg1000`. Their development recipes remain; they are
-  outside the first-party catalog.
 - `fes.menu`. MENU is factory display firmware, installed with the
   default image.
 
@@ -116,7 +117,7 @@ What is wired up:
 - A catalog object wins over a bundled one for the same core and ROM.
 - [`scripts/bundled_firmware.py --catalog`](../scripts/bundled_firmware.py)
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
-  [FES Open C64](../sources/misteross/firmware/c64/README.md) image.
+  [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
   selection uses it by default. A separate [Field Notes 64](bundled-firmware.md#field-notes-64)
   disk can accompany the C64. On a writable package its disk shelf makes
@@ -159,17 +160,16 @@ The steps, in the order `setup.go` walks them:
 | Network | `example.setup-network` | Shown only when the kit has no wired address. Continue appears once DHCP gives an address. Continue offline skips Update. When the host can set a static address, the step also offers **Set a static address**. |
 | Update | `example.setup-update` | Shown only when setup is not offline. Setup grows the data partition to fill the card, then updates kit software, the system image, and installed cores. The lane button on this step switches Stable or Nightly. Experimental stays in Settings. |
 | Start | `example.setup-start` | **Get me playing** walks the guided steps. **Set up myself** goes straight to Ready. |
-| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. Ticked rows install together with their starter games when the catalog lists those games. |
-| Games folders | `example.setup-folders` | Guided path. Choose or confirm a games folder for each computer family, then scan. FES only reads chosen folders; it never moves, renames or creates files. |
+| Games | `example.setup-folders` | Guided path. Three cards side by side, usable together. **From a computer or phone**: the games page as a QR code, its address and PIN, and the games that have arrived so far. **On a network share**: the file servers FES found and the shares already added; pick one, then a folder on it (a share that wants a name and password points at the games page's Network share tab, or Y opens on-screen keys). Shown only on a card that can open shares (`/dev/fuse`). **On a USB drive**: a plugged-in drive shows up by itself. One folder is picked even when it holds a folder per system: FES sorts it into systems (`library.plan_folder`), saves those folders and scans them. The Found screen lists games per system, with Ready, Needs the core, or a Not sorted row; **Get the missing systems** goes on to Pick your systems, **Not now** (`setup_skip_systems`) goes past it. FES only reads chosen folders; it never moves, renames or creates files. |
+| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. When the library scan found games, each row shows its count, the systems with games come first, and only those that need no ROM of the owner's are ticked (with no games found, every system that needs no ROM is ticked). Ticked rows install together with their starter games when the catalog lists those games. Opening it refreshes the catalog, which also brings installed systems any free files listed since; their rows name the free files they hold, and a system still missing one can be installed again. |
 | Ready | `example.setup-ready` | Summary of games, machines ready to start, machines that still need firmware files, and games per machine. Finish writes the first-run marker and opens Home. |
 
 Network is optional for play: Continue offline keeps Home working with
 what is on the card. Catalog systems need a network, so an offline kit
 skips **Pick your systems**.
 
-The Start room's own copy still talks about games folders. The live
-step order in `setup.go` is the one in the table: guided setup opens
-**Pick your systems** before Games folders when the kit is online.
+Games come before systems, so **Pick your systems** can tick the
+systems of the games the scan found.
 
 ### Controllers and Bluetooth pairing
 
@@ -210,7 +210,7 @@ More use the catalog table the launcher injects as the global
 
 | Call | Role |
 | --- | --- |
-| `catalog.snapshot([refresh,] fn)` | Sources, cores, rooms, themes, jobs and starter games. Each core row can carry `firmware_file` and the `firmware` objects the catalog serves for it. |
+| `catalog.snapshot([refresh,] fn)` | Sources, cores, rooms, themes, jobs and starter games. Each core row can carry `firmware_file` and the `firmware` objects the catalog serves for it, each with a `state` of `held` or `missing` after a refresh (empty when not known). |
 | `catalog.install_core(source_id, core_id, fn)` | Queue a core install. The catalog manager also installs that core's catalog firmware when entries exist. |
 | `catalog.install_starter_game(source_id, game_id, fn)` | Queue a starter-game install on kits that keep starter games in their own folders. |
 | `catalog.remove_core(core_id)` | Remove an installed core where the snapshot says removal is allowed. |

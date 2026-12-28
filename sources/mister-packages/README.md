@@ -126,12 +126,31 @@ defines the shared-window control page and ring layout for pc386 MPU-401 MIDI
 return (`0x02500000`–`0x0257FFFF`). It supplies matching Verilog, C++ and Go
 constants shared between the RTL bridge and the runtime transport.
 
+[`fes.fabric.pc386-serial`](packages/fabric/fes_fabric_pc386_serial.yaml)
+defines the shared-window control page and ring layout for DE25 pc386 COM1
+NS16550A UART (`3F8h`–`3FFh`, IRQ 4) TX/RX byte rings and modem control lines
+(`0x02580000`–`0x0258FFFF`). It supplies matching Verilog, C++ and Go constants
+shared between the DE25 RTL bridge and the runtime transport.
+
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
-defines the HPS LWH2F cursor bridge (`0x10440`), `M3L1` control/input/EEPROM
-registers, Bank B Backup RAM layout, and `FESM3R1` stream constants for Sega
-Model 3 Step 1.0 DE25-Nano cores. It supplies matching C++ and Go constants; a
-package declares it as a required manifest interface alongside
-`fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+(1.1, backward-compatible with 1.0 packages) defines the HPS LWH2F cursor bridge
+(`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM layout,
+and `FESM3R1` stream constants for Sega Model 3 Step 1.0 and Step 1.5 DE25-Nano
+cores. Minor version 1.1 adds `CFG` (`0xA8`, bit 0 `FesDe25Model3LoaderCfgStep15`),
+stepping values (`FesDe25Model3LoaderStepping10 = 0`, `FesDe25Model3LoaderStepping15 = 1`
+at header offset `36..40`), and `FesDe25Model3LoaderInputModeSoccer = 3`.
+Existing 1.0 packages remain valid for Step 1.0 streams (`stepping = 0`). It
+supplies matching C++ and Go constants; a package declares it as a required
+manifest interface alongside `fes.memory.hps-ddr` 1.0 and
+`fes.fabric.de25-hps-window` 1.0.
+
+[`fes.fabric.de25-nds-loader`](packages/fabric/fes_fabric_de25_nds_loader.yaml)
+defines the DS host port at `0x10800`, including the `NDS1` identity, input
+fields, and Bank B cursor ranges. Reads at `+0x08` return version 1.0
+(`0x00010000`). Writes at that offset issue LOAD, RUN! or STOP. It supplies
+matching Verilog, C++ and Go constants. A DS package would require this
+interface alongside `fes.memory.hps-ddr` 1.0 and `fes.fabric.de25-hps-window`
+1.0. The constants alone grant no capability or runtime admission.
 
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains

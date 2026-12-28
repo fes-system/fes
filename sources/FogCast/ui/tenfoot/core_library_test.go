@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func waitCoreLibrary(t *testing.T, a *App) {
@@ -455,4 +456,108 @@ func TestSystemsSettingsHint(t *testing.T) {
 		}
 	}
 	t.Fatal("systems settings row missing")
+}
+
+// An FES has no published core list of its own: it offers no page that
+// reads one, and points to Get More instead.
+func TestKitHostOffersNoPublishedSystems(t *testing.T) {
+	for _, kit := range []bool{false, true} {
+		a := newTestApp(nil, 1280, 720)
+		a.kitHost = kit
+		systems := false
+		for _, row := range a.settingsUpdatesRowsLocked() {
+			systems = systems || row.ID == "systems"
+		}
+		a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, FilterCoreID: "fes.atari-st"}
+		published := false
+		for _, row := range a.coreLibraryRowsLocked() {
+			published = published || row.Kind == "published"
+		}
+		if systems == kit || published == kit {
+			t.Errorf("kitHost %v: installed cores row %v, published systems row %v", kit, systems, published)
+		}
+	}
+}
+
+func TestCoreLibraryErrorsReadAsWords(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{hostclient.APIStatusError(400, []byte(`{"error":{"code":"UNSUPPORTED_OPERATION","message":"requested operation is unsupported"}}`)), "This isn't available here."},
+		{hostclient.APIStatusError(503, []byte(`{"error":{"code":"CORE_PACKAGE_STORE_UNAVAILABLE","message":"core package storage is unavailable"}}`)), "Core package storage is unavailable"},
+		{hostclient.APIStatusError(502, nil), "The library didn't answer. Please retry."},
+		{context.DeadlineExceeded, context.DeadlineExceeded.Error()},
+	} {
+		if got := coreLibraryErrorText(tc.err); got != tc.want {
+			t.Errorf("%v = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestNDSSystemsOpensHomeInsteadOfCreatingEmptyGame(t *testing.T) {
+	for _, mode := range []string{"install", "installed"} {
+		t.Run(mode, func(t *testing.T) {
+			var installs atomic.Int32
+			pkg := strings.Repeat("a", 64)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/core-catalog/install":
+					installs.Add(1)
+					json.NewEncoder(w).Encode(map[string]string{"package_id": pkg})
+				case "/api/v1/core-catalog/fes.nds/setup":
+					json.NewEncoder(w).Encode(map[string]string{"source_id": "pub", "library_source_id": "library", "core_id": "fes.nds", "package_id": pkg})
+				case "/api/v1/debug/ui-events":
+					w.WriteHeader(http.StatusNoContent)
+				case "/api/v1/games":
+					json.NewEncoder(w).Encode(map[string]any{"games": []any{}})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			client := NewClient(server.URL, server.Client())
+			client.paired = mode == "installed"
+			a := newTestApp(client, 1280, 720)
+			a.SetAllCores(true)
+			root := t.TempDir()
+			home := installedTestRoom(t, root, "ds-home", "DS home", "function draw() gfx.text('Home',1,1) end")
+			a.SetRooms(rooms.NewIndex([]rooms.Pack{home}), root)
+			a.SetHomeRoom("ds-home")
+			t.Cleanup(func() { a.mu.Lock(); defer a.mu.Unlock(); a.closeAllRoomsLocked() })
+			state := "installed"
+			if mode == "install" {
+				state = "available"
+			}
+			ref := hostclient.CoreReference{SourceID: "pub", LibrarySourceID: "library", CoreID: "fes.nds", PackageID: pkg}
+			a.mu.Lock()
+			a.coreLibrary = coreLibraryState{Open: true, Online: true, Index: 1,
+				Cores: []hostclient.AvailableCore{{CoreReference: ref, Label: "Nintendo DS", ArtifactState: state}}}
+			a.handleCoreLibraryLocked(CmdSelect)
+			if mode == "install" {
+				a.handleCoreLibraryLocked(CmdSelect)
+			}
+			a.mu.Unlock()
+			waitCoreLibrary(t, a)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			snap := a.coreLibrarySnapshotLocked()
+			hint := "paired launcher"
+			if client.paired {
+				hint = "Set up DS"
+			}
+			if len(snap.Rows) != 1 || snap.Rows[0].Name != "Go to Home" || !strings.Contains(snap.Status, hint) ||
+				!strings.Contains(snap.Status, ".nds") || a.coreLibrary.Cores[0].ArtifactState != "installed" {
+				t.Fatalf("DS setup after %s: %+v", mode, snap)
+			}
+			if (mode == "install" && installs.Load() != 1) || (mode == "installed" && installs.Load() != 0) {
+				t.Fatal("wrong number of installs", installs.Load())
+			}
+			a.handleCoreLibraryLocked(CmdSelect)
+			if a.coreLibrary.Open || a.coreLibrary.Busy || a.room == nil || a.room.ID() != "ds-home" {
+				t.Fatalf("expected Home after DS setup, got %q", a.status)
+			}
+		})
+	}
 }

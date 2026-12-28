@@ -1,4 +1,4 @@
-"""DE25 Atari ST, C64 and PC/XT derivation guards and standard-shell simulations."""
+"""DE25 PC/XT derivation guards and standard-shell simulations, and the shared helpers for both."""
 from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
@@ -27,8 +27,6 @@ def suite(name, directory):
     return result.Derivations
 
 
-AtariSTDerivations = suite("de25_atari_st_build_tests", "atari-st")
-C64Derivations = suite("de25_c64_build_tests", "c64")
 PCXTDerivations = suite("de25_pcxt_build_tests", "pcxt")
 
 
@@ -188,14 +186,6 @@ class MachineSimulationTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(TOOLS, "requires Verilator and C++")
-    def test_atari_st_on_the_standard_shell(self):
-        self.simulate("atari-st", 2400)
-
-    @unittest.skipUnless(TOOLS, "requires Verilator and C++")
-    def test_c64_diagnostic_on_the_standard_shell(self):
-        self.simulate("c64", 2400)
-
-    @unittest.skipUnless(TOOLS, "requires Verilator and C++")
     def test_pcxt_on_the_standard_shell(self):
         self.simulate("pcxt", 3600)
 
@@ -280,47 +270,50 @@ class SimulationCleanupTests(unittest.TestCase):
                     control.kill()
                     control.wait()
 
-    def test_c64_and_pcxt_run_phase_reports_timing_and_reaps_child_on_sigterm(self):
-        for subdir in ("c64", "pcxt"):
-            sim_path = BOARD / subdir / "sim.py"
-            with self.subTest(board=subdir), tempfile.TemporaryDirectory() as tmp:
-                tmp_path = Path(tmp)
-                spec = importlib.util.spec_from_file_location(f"de25_{subdir}_sim_test", sim_path)
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                mod.run_phase(f"{subdir}-ok", [sys.executable, "-c", "print('ok')"])
+    def check_run_phase(self, subdir):
+        """A board's sim.py times each phase and reaps its child when it is stopped."""
+        sim_path = BOARD / subdir / "sim.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            spec = importlib.util.spec_from_file_location(f"de25_{subdir}_sim_test", sim_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.run_phase(f"{subdir}-ok", [sys.executable, "-c", "print('ok')"])
 
-                pid_file = tmp_path / "child.pid"
-                runner = tmp_path / "run_child.py"
-                runner.write_text(
-                    "import importlib.util, pathlib, sys\n"
-                    f"spec = importlib.util.spec_from_file_location('sim', {str(sim_path)!r})\n"
-                    "mod = importlib.util.module_from_spec(spec)\n"
-                    "spec.loader.exec_module(mod)\n"
-                    "mod.install_signal_handlers()\n"
-                    "try:\n"
-                    "    mod.run_phase('mock-sim', [sys.executable, '-c', "
-                    f"\"import os, pathlib, time; pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)\"])\n"
-                    "except mod._Terminated as exc:\n"
-                    "    raise SystemExit(128 + exc.signum)\n"
-                )
-                # Leave start_new_session=False so runner is not its own group leader,
-                # exercising sim.py's isolated child process-group teardown directly.
-                proc = subprocess.Popen(
-                    [sys.executable, str(runner)],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                try:
-                    child_pid = self._wait_pid_file(pid_file)
-                    proc.terminate()
-                    stdout, stderr = proc.communicate(timeout=10)
-                    self.assertEqual(proc.returncode, 128 + signal.SIGTERM, stdout + stderr)
-                    self.assertIn("[phase] mock-sim: start", stdout)
-                    self.assertIn("[phase] mock-sim: aborted after", stderr)
-                    self._assert_terminated(child_pid)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait()
+            pid_file = tmp_path / "child.pid"
+            runner = tmp_path / "run_child.py"
+            runner.write_text(
+                "import importlib.util, pathlib, sys\n"
+                f"spec = importlib.util.spec_from_file_location('sim', {str(sim_path)!r})\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(mod)\n"
+                "mod.install_signal_handlers()\n"
+                "try:\n"
+                "    mod.run_phase('mock-sim', [sys.executable, '-c', "
+                f"\"import os, pathlib, time; pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)\"])\n"
+                "except mod._Terminated as exc:\n"
+                "    raise SystemExit(128 + exc.signum)\n"
+            )
+            # Leave start_new_session=False so runner is not its own group leader,
+            # exercising sim.py's isolated child process-group teardown directly.
+            proc = subprocess.Popen(
+                [sys.executable, str(runner)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                child_pid = SimulationCleanupTests._wait_pid_file(pid_file)
+                proc.terminate()
+                stdout, stderr = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 128 + signal.SIGTERM, stdout + stderr)
+                self.assertIn("[phase] mock-sim: start", stdout)
+                self.assertIn("[phase] mock-sim: aborted after", stderr)
+                SimulationCleanupTests._assert_terminated(self, child_pid)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+    def test_pcxt_run_phase_reports_timing_and_reaps_child_on_sigterm(self):
+        self.check_run_phase("pcxt")

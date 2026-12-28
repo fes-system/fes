@@ -14,27 +14,23 @@ FesOS is the intended primary DE25 OS
 ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 stays the backup and recovery path.
 
-## Build interlock
+## Build targets
 
-`platform/embedded/experiment.py` refuses a Linux-free DE25 build unless
-`FES_EXPERIMENTAL_DE25_EMBEDDED` is exactly `1`. Host `go test` runs need
-no opt-in and open no hardware.
+FesOS builds run directly with no experimental environment opt-in (the
+`FES_EXPERIMENTAL_DE25_EMBEDDED=1` interlock was removed once ADR 0004's
+Contract 5 and automated DE25 HIL exit gate went live). Host `go test`
+runs open no hardware.
 
-These Makefile targets call that check:
-
-| Target | Interlock |
+| Target | What it runs |
 | --- | --- |
-| `make embedded` | `experiment.py`, then `platform/embedded/fesos/run.py` |
-| `make de25-embedded-image` | `experiment.py`, then `launcher_image.py` |
-| `make de25-dualboot-image` | `experiment.py`, then `dualboot_image.py` |
-| `make verify-de25-dualboot-image` | `dualboot_image_verify.py` calls `require_experiment` |
-
-`make verify-de25-embedded-image` runs `launcher_image_verify.py` only.
-That verifier does not call `experiment.py`. `run.py` still refuses a
-QEMU or Nano build without the same environment value.
+| `make embedded` | `platform/embedded/fesos/run.py` |
+| `make de25-embedded-image` | `platform/embedded/nano/launcher_image.py` |
+| `make verify-de25-embedded-image` | `platform/embedded/nano/launcher_image_verify.py` |
+| `make de25-dualboot-image` | `platform/embedded/nano/dualboot_image.py` |
+| `make verify-de25-dualboot-image` | `platform/embedded/nano/dualboot_image_verify.py` |
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make embedded EMBEDDED_ARGS="--help"
+make embedded EMBEDDED_ARGS="--help"
 ```
 
 ## Building and booting
@@ -53,7 +49,7 @@ repository root, with mtools on `PATH`:
 export DE25_EMBEDDED_ARGS="--uboot-build /absolute/native-uboot \
   --entry-build /absolute/native-entry --native-build /absolute/native-sdk \
   --recovery-kit /absolute/recovery-kit --launcher-staging /absolute/new-launcher-staging"
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image
+make de25-embedded-image
 make verify-de25-embedded-image
 ```
 

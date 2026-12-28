@@ -2,6 +2,8 @@ package fogcast
 
 import (
 	"context"
+	"github.com/fes-system/fes/sources/software/internal/sharemount"
+	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"io"
 	"net"
 	"net/http"
@@ -118,6 +120,7 @@ func WithSuggestionRoots(roots ...string) ServiceOption {
 }
 
 type Service struct {
+	arcade            arcadeCores
 	targetReset       func(string)
 	connectionMu      sync.Mutex
 	connection        TargetConnection
@@ -292,6 +295,7 @@ type Service struct {
 	n64Boot           string
 	psxBIOS           string
 	dreamcastBIOS     string
+	ndsSystemDir      string
 	dreamcastFlash    string
 	misterBootROMs    map[string]string
 	// bundledDisks are the imported disks, at most one per core.
@@ -303,12 +307,20 @@ type Service struct {
 	// firmwareInstallMu one catalog install.
 	firmwareBundledDir string
 	firmwareCatalogDir string
-	firmwareInstallMu  sync.Mutex
-	firmwareLoadMu     sync.Mutex
-	midiMu             sync.Mutex
-	midiEnabled        bool
-	midiSoundFont      string
-	midiCache          midiDigestCache
+	// networkShares mounts the remembered network shares on a kit host;
+	// nil elsewhere.
+	networkShares *sharemount.Manager
+	// usbGames keeps the USB drives chosen for games mounted on a kit
+	// host; nil elsewhere.
+	usbGames          *usbgames.Manager
+	firmwareInstallMu sync.Mutex
+	firmwareLoadMu    sync.Mutex
+	midiMu            sync.Mutex
+	midiEnabled       bool
+	midiSoundFont     string
+	midiCache         midiDigestCache
+	serialMu          sync.Mutex
+	serial            protocol.SerialSettings
 	// kitHost is [core_packages] kit: this host drives only the kit's own
 	// agent at its loopback address. It never looks the agent up by mDNS
 	// and refuses settings edits to its target.

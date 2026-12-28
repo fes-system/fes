@@ -255,8 +255,28 @@ func (e *gpRejectionError) Unwrap() error {
 	return ErrProtocol
 }
 
+// The DE25 ZX81 board (zx81/hps/min_standard_tb.cpp) uses bit 1 for
+// crop and echoes the selected mode. Other boards use bit 2 and ACK zero.
+// Select the encoding before issuing the command. Never probe or replay it.
+func (o *operation) setCPUHDMIControl(arg uint16) error {
+	if !o.c.identity.ZX81Scanout {
+		return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+	}
+	switch arg {
+	case sessionDisplayControlCpuHdmiSuppress:
+		arg = 1
+	case sessionDisplayControlCpuHdmiCrop960:
+		arg = 3
+	}
+	reply, err := o.exchange(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+	if err == nil && reply != arg {
+		return fmt.Errorf("%w: ZX81 scanout mode %d echoed %d", ErrProtocol, arg, reply)
+	}
+	return err
+}
+
 // SetSessionDisplayPresenterSuppressed toggles FPGA presenter suppression for
-// CPU-driven HDMI scanout via MENU_CONTROL(index=1, arg=3|0).
+// CPU-driven HDMI scanout via MENU_CONTROL(index=1).
 func (c *Computer) SetSessionDisplayPresenterSuppressed(ctx context.Context, suppressed bool) (err error) {
 	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
 		return ErrArgument
@@ -275,12 +295,12 @@ func (c *Computer) setSessionDisplayPresenterSuppressedForced(ctx context.Contex
 		arg = sessionDisplayControlCpuHdmiSuppress
 	}
 	return o.withSessionDisplayBatch(func() error {
-		return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+		return o.setCPUHDMIControl(arg)
 	})
 }
 
 // SetSessionDisplayScanoutCrop requests 960x720 packed scanout cropping via
-// MENU_CONTROL(index=1, arg=7|3). If the active core rejects crop_960 with
+// MENU_CONTROL(index=1). If the active core rejects crop_960 with
 // invalid-argument (code 3), ErrSessionDisplayCropUnsupported is returned without
 // retiring the session so the caller can fall back cleanly to 1280-wide frames.
 func (c *Computer) SetSessionDisplayScanoutCrop(ctx context.Context, crop960 bool) error {
@@ -302,7 +322,7 @@ func (c *Computer) setSessionDisplayScanoutCropForced(ctx context.Context, crop9
 	var cropErr error
 	unsupported := false
 	err = o.withSessionDisplayBatch(func() error {
-		cropErr = o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+		cropErr = o.setCPUHDMIControl(arg)
 		if crop960 {
 			var rej *gpRejectionError
 			if errors.As(cropErr, &rej) && rej.code == uint16(g.FesComputerErrorInvalidArgument) {

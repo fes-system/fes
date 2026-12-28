@@ -141,13 +141,11 @@ class Pcp5PolicyTests(unittest.TestCase):
     def test_policy_selects_a_table_per_core(self):
         self.assertTrue(self.selected('fes.pc386'))
         self.assertTrue(self.selected('fes.pcp5'))
-        self.assertTrue(self.selected('fes.atari-st'))
         self.assertTrue(self.selected('fes.pcxt-dos'))
         with self.assertRaisesRegex(mf.BuildError, 'another core'):
             self.selected('fes.zx81')
         self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
         self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
-        self.assertIn('fes.atari-st', mf.TABLES)
         self.assertIn('fes.pcxt-dos', mf.TABLES)
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
             mf.bases('fes.zx81')
@@ -275,7 +273,7 @@ class Pcp5ProducerTests(unittest.TestCase):
             *(delegate.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             delegate.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
-            delegate.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            delegate.BOARD + "shared-rtl/generated/fes_de25_computer.vh",
             *(delegate.BOARD + "scanout/" + name
               for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
             spec.MAILBOX_SOURCE,

@@ -14,12 +14,57 @@ import de25_hil_games as hil_games  # noqa: E402
 
 
 class GamesTest(unittest.TestCase):
+    def test_cps_stages_pinned_jtbin_descriptions_with_local_sets(self):
+        spec = hil_games.load()
+        cores = {
+            "mister.jtcps1": ("ffight",),
+            "mister.jtcps15": ("dino", "qsound"),
+            "mister.jtcps2": ("progear", "qsound"),
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hil_games.urllib.request, "urlopen") as opened:
+            root = Path(tmp)
+            for core, sets in cores.items():
+                entry = spec["cores"][core]
+                for item in entry["files"]:
+                    path = root / "games" / item["from"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(path.stem.encode())
+                mra = entry["mra"]
+                data = b"<mra/>"
+                mra["sha256"] = hashlib.sha256(data).hexdigest()
+                opened.return_value.__enter__.return_value.read.return_value = data
+                cfg = hil_games.stage(spec, [core], root / "out", root / "games", root / "bios")
+                library = root / "out" / core
+                self.assertEqual(cfg["libraries"][0]["system"], "arcade")
+                self.assertEqual(cfg["libraries"][0]["root"], str(library))
+                self.assertEqual((library / Path(mra["path"]).name).read_bytes(), data)
+                self.assertEqual({p.name: p.read_bytes() for p in (library / "mame").iterdir()},
+                                 {name + ".zip": name.encode() for name in sets})
+                url = opened.call_args.args[0]
+                self.assertTrue(url.startswith("https://raw.githubusercontent.com/jotego/jtbin/"
+                                               + mra["commit"] + "/mra/"), url)
+
+    def test_model3_stages_vf3_zip_for_model3_system(self):
+        spec = hil_games.load()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "games" / spec["cores"]["fes.model3"]["files"][0]["from"]
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"vf3")
+            cfg = hil_games.stage(spec, ["fes.model3"], root / "out", root / "games", root / "bios")
+            library = root / "out" / "fes.model3"
+            self.assertEqual(cfg["libraries"], [{"id": "smoke-model3", "system": "model3", "root": str(library)}])
+            self.assertEqual((library / "vf3.zip").read_bytes(), b"vf3")
+
     def test_every_game_has_steps_and_a_step_finds_each_file(self):
         steps = json.loads((ROOT / "config/de25-conformance.json").read_text())["cores"]
         for core, entry in hil_games.load()["cores"].items():
             args = [a for s in steps[core]["steps"] for a in s.get("cli", [])]
             imported = [a[5:] for a in args if a.startswith("game:")]
-            self.assertEqual(imported, [] if "system" in entry else [f["to"] for f in entry["files"]], core)
+            # A disc's step names its CUE, which names its BIN.
+            named = [f["to"] for f in entry["files"]
+                     if not any(o["to"] == f["to"][:-4] + ".cue" and f["to"].endswith(".bin") for o in entry["files"])]
+            self.assertEqual(imported, [] if "system" in entry else named, core)
             self.assertEqual("scan" in args, "system" in entry, core)
 
     def test_megacd_stage_keeps_firmware_and_existing_saves_out_of_library(self):
@@ -54,6 +99,39 @@ class GamesTest(unittest.TestCase):
                         archive.writestr(str(i), data[:size])
                 with self.assertRaises(hil_games.GameError):
                     hil_games.stage(spec, [core], root / str(n), games, bios)
+
+    def test_cdi_stages_the_disc_from_its_archive(self):
+        spec = hil_games.load()
+        files = spec["cores"]["fes.cdi"]["files"]
+        cue, disc = (f["to"] for f in files)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pack = root / "games" / files[0]["from"]
+            pack.parent.mkdir(parents=True)
+            sheet = f'FILE "{disc}" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n'
+            with zipfile.ZipFile(pack, "w") as archive:
+                archive.writestr(disc, b"sectors")
+                archive.writestr(cue, sheet)
+            cfg = hil_games.stage(spec, ["fes.cdi"], root / "out", root / "games", root / "bios")
+            self.assertEqual(cfg, {"firmware": {}, "mister": {}, "libraries": []})
+            self.assertEqual({p.name: p.read_bytes() for p in (root / "out/fes.cdi").iterdir()},
+                             {cue: sheet.encode(), disc: b"sectors"})
+            with zipfile.ZipFile(pack, "w") as archive:
+                archive.writestr(cue, sheet)
+            with self.assertRaisesRegex(hil_games.GameError, "0 files named .*bin"):
+                hil_games.stage(spec, ["fes.cdi"], root / "none", root / "games", root / "bios")
+
+    def test_unzip_is_true_or_a_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "games.toml"
+            for value, good in (("true", True), ('"a.cue"', True), ("false", False), ('""', False), ("1", False)):
+                spec.write_text(f'[cores."fes.x"]\nfiles = [{{from="x.zip",to="x",unzip={value}}}]\n')
+                with self.subTest(value=value):
+                    if good:
+                        hil_games.load(spec)
+                    else:
+                        with self.assertRaises(ValueError):
+                            hil_games.load(spec)
 
     def test_firmware_archive_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

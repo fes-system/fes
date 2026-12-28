@@ -282,6 +282,10 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 				row.RawSetString("interface", lua.LString(u.Interface.ID))
 				row.RawSetString("state", lua.LString(u.State))
 				row.RawSetString("label", lua.LString(hostclient.LiveMediaUnitLabel(u)))
+				// The library disk in a drive that keeps its changes.
+				if u.Persistence != nil && u.Persistence.BaseMediaID != "" {
+					row.RawSetString("media_id", lua.LString(u.Persistence.BaseMediaID))
+				}
 				liveUnits.Append(row)
 			}
 			session.RawSetString("media_units", liveUnits)

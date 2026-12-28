@@ -151,7 +151,7 @@ def check_nano_builds(root, compiler, module_cache, env, output):
     root = Path(root)
     fesos_dir = root / 'platform/embedded/fesos'
     nano_out = Path(output) / 'nano-probe'
-    exp_env = dict(os.environ, FES_EXPERIMENTAL_DE25_EMBEDDED='1')
+    exp_env = dict(os.environ)
     steps = []
     try:
         steps.append(run_step(
@@ -228,7 +228,6 @@ def run_qemu_programs(root, compiler, module_cache, qemu, host, output, programs
     # require no separate download.
     exp_env = dict(
         os.environ,
-        FES_EXPERIMENTAL_DE25_EMBEDDED='1',
         GOMODCACHE=str(Path(module_cache).resolve()),
     )
     steps = []

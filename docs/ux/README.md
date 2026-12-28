@@ -346,8 +346,8 @@ The design package alone establishes none of the latter. See [acceptance](accept
 destination panel, which were removed. Captures are in the
 [references](references/README.md#home-game-info-and-the-system-view).
 
-- **Two tabs.** LB/RB switch between GAMES and SYSTEMS; the last tab used
-  opens next time. Home publishes its own destination
+- **Two tabs.** LB/RB step through the top bar: GAMES, SYSTEMS, Get More and
+  Settings, the same on all four. The last of the two tabs used opens next time. Home publishes its own destination
   (`destination_panel = "none"`), so the launcher draws no panel over it.
 - **GAMES.** A Continue strip (recently played, or a Finish setup banner
   while setup is unfinished), a filter rail and a cover shelf read a page at
@@ -359,12 +359,12 @@ destination panel, which were removed. Captures are in the
   first letter.
 - **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
   Utilities) with counts, and a wall of machine tiles grouped by maker under
-  headings. A tile names the machine and its game count. Only a machine with
-  a MiSTer port is badged (PORT, or +PORT beside FES models). Where the words
-  don't fit, as beside the badge, the count is the number alone; it is never
-  cut short. The wall turns whole pages as focus moves.
+  headings. A tile names the machine and its game count, and the band across
+  its top names the project its cores come from (FES, MiSTer, JTCORES; a "+"
+  after the name says there are more). Where the words don't fit, the count
+  is the number alone; it is never cut short. The wall turns whole pages as focus moves.
 - **System view.** Every machine opens the same screen: the model row
-  (LB/RB), a machine card with an FES or PORT badge, readiness and up to five
+  (LB/RB), a machine card badged with the project the core comes from, readiness and up to five
   facts over one Start button, the drive row, and every game for the model,
   read 50 at a time as the list scrolls, with X jumping by letter. Y opens the
   menu: About (facts, origin and catalog credits), Firmware, Expansions, Your
@@ -481,8 +481,8 @@ covers the legend; here it says the running cartridge is fixed. Capture in
 
 ## Get More: retro restyle
 
-`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
-THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+`example.catalog` uses the retro look (2026-12): the top bar, CORES / ROOMS /
+THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with
 a detail panel, and its own legend (A install/apply, Y remove or cancel, X
 refresh, B back). It publishes no destination, so Confirm and Y reach the
 room. Captures in [references/get-more](references/get-more/).

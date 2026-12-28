@@ -43,9 +43,9 @@ Verified against this repository on 26 December 2026.
 | Area | Current state |
 | --- | --- |
 | Organization | Live work is `fes-system/fes` ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). `LICENSE` is GPL-3.0-or-later. |
-| DE25 OS | FesOS lives in `platform/embedded/`. Image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Linux remains for recovery and HIL. Dual-boot images exist. |
+| DE25 OS | FesOS lives in `platform/embedded/`. Image builds run directly with no experimental opt-in. Linux remains for recovery and HIL. Dual-boot images exist. |
 | DE25 shells | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes still exist beside those shells. |
-| Native cores | Most families still live in this tree. The Spectrum has moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum), and the Amiga started in its own repository. The ZX81, Spectrum and C64 are one core per family, with the model as a setting. |
+| Native cores | Most families still live in this tree. The Spectrum, the Atari ST, the ZX81 and the C64 have moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum), [fes-atari-st](https://github.com/fes-system/fes-atari-st), [fes-zx81](https://github.com/fes-system/fes-zx81) and [fes-c64](https://github.com/fes-system/fes-c64), and the Amiga started in its own repository. The ZX81, Spectrum and C64 are one core per family, with the model as a setting. |
 | Core ABI | [ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md) is accepted and its pilot core is on `main`. The shipping cores still use the older native ABIs. |
 | Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) pins fes and the cores and runs its own nightly. This tree still has its own pins, catalog spec and qualification until the cut-over. |
 | MiSTer ports | Pinned forks on the DE25 MiSTer shell, ten of them in scope for v2 and the rest held back ([list](../what-fes-is-today.md#mister-ports)). |
@@ -127,8 +127,8 @@ A tier is a quality bar. Release scope is a separate choice: a release lists
 a named subset of the tier 1 cells, and nothing below tier 1.
 
 Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386. v1 ships the first four, as its plan says; PC/XT is tier 1 by quality
-and is scoped to the release after v1. Coleco,
-SMS, SG-1000 and Apple II are tier 2 once they meet the port; Pong, RAM Tester and RISC-V are utilities and demos, outside the ladder.
+and is scoped to the release after v1. Coleco
+is tier 2 once it meets the port; Pong and RAM Tester are utilities and demos, outside the ladder.
 
 On 20 November 2026, Deano judged the remaining #1494 pin-timing uncertainty
 non-blocking for DE10 pc386 tier 1. #1494 stays open; this disposition is not a

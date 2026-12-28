@@ -27,8 +27,6 @@ from run_args import parse_and_validate_args
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parents[2]
-sys.path.insert(0, str(APP.parent))
-from experiment import require_experiment
 
 
 def sha(path):
@@ -93,7 +91,7 @@ def stop(process):
 
 
 def main():
-    args, output, disk = parse_and_validate_args(ROOT, require_experiment, __doc__)
+    args, output, disk = parse_and_validate_args(ROOT, __doc__)
     if args is None:
         return 0
     from run_suites import PROGRAM_RUNNERS, RunContext

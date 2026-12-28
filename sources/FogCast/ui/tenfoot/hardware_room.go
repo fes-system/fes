@@ -19,6 +19,9 @@ const systemRoomID = "example.system"
 
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
+
+// catalogRoomID is Get More.
+const catalogRoomID = "example.catalog"
 const colecoArcadeRoomID = "example.coleco-arcade"
 
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
@@ -43,9 +46,12 @@ func sessionHasCoreInterface(session hostclient.SessionResult, id string, major 
 }
 
 func (a *App) colecoSessionLocked() bool {
-	return a.session.System == string(protocol.SystemColecoVision) ||
-		(a.session.CorePackage != nil && a.session.CorePackage.CoreID == colecoCoreID) ||
-		sessionHasCoreInterface(a.session, "fes.expansion.coleco-bus", 2)
+	// Another ColecoVision core, such as a MiSTer port, has no hardware room.
+	if a.session.CorePackage != nil {
+		return a.session.CorePackage.CoreID == colecoCoreID ||
+			sessionHasCoreInterface(a.session, "fes.expansion.coleco-bus", 2)
+	}
+	return a.session.System == string(protocol.SystemColecoVision)
 }
 
 func (a *App) playingRoomIDLocked() string {
@@ -498,6 +504,10 @@ func (a *App) queuePlayHIDBindingLocked(events []remoteinput.Event, binding *loc
 		events = filtered
 	}
 	if len(events) == 0 || a.client == nil {
+		return
+	}
+	if a.pairedDSLocked() {
+		a.ndsControlButtonsLocked(events, ndsKeyboard)
 		return
 	}
 	previous := a.playHIDTail

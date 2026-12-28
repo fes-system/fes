@@ -100,7 +100,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 				request.has_initial_media ? &request.initial_media : nullptr,
 				request.floppies.empty() ? nullptr : &request.floppies,
 				request.has_cd_image ? &request.cd_image : nullptr,
-				request.has_midi ? &request.midi : nullptr);
+				request.has_midi ? &request.midi : nullptr,
+				request.has_serial ? &request.serial : nullptr);
 		EmitFifoConsume("load_library_core", result.ok());
 		break;
 	case Operation::inspect_core_data:
@@ -134,6 +135,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		break;
 	case Operation::load_dreamcast_core:
 		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
+		break;
+	case Operation::load_nds_core:
+		result = runtime_.LoadNdsCore(request.package_path, request.package_id, request.nds);
 		break;
 	case Operation::load_model3_core:
 		result = runtime_.LoadModel3Core(request.package_path, request.package_id, request.model3);
@@ -188,7 +192,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_rom_composed_core:
 		result = request.rom_links.sources.empty() ?
 			runtime_.LoadROMComposedCore(request.package_path, request.package_id,
-				request.composition_request, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+				request.composition_request, request.programmed_path, request.rom_link,
+				request.has_initial_media ? &request.initial_media : nullptr, request.data_root, request.game_id) :
 			runtime_.LoadROMsComposedCore(request.package_path, request.package_id,
 				request.composition_request, request.programmed_path, request.rom_links);
 		break;
@@ -233,6 +238,10 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_media_stream:
 		result = runtime_.LoadComputerMediaStream(request.media_path,
 			request.expected_package_id, request.expected_generation, request.media_size, request.media_query);
+		break;
+	case Operation::set_nds_touch:
+		result = runtime_.SetNdsTouch(request.runtime_instance, request.package_id, request.expected_generation,
+			request.nds_x, request.nds_y, request.nds_down);
 		break;
 	case Operation::send_mouse_relative:
 		result = runtime_.SendMouseRelative(request.package_id, request.expected_generation,

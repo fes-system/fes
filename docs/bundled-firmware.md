@@ -144,9 +144,14 @@ never kit software. `--catalog` stages them instead of the bundled set:
 python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
 ```
 
-It assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the
-one 12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
-[`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
+It takes a core family's own ROMs from the family's
+[`fes/firmware.toml`](native-core-repos.md#fesfirmwaretoml), so a family in its
+own repository keeps its ROM there.
+
+For the ZX81, in [fes-zx81](https://github.com/fes-system/fes-zx81), it
+assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the one
+12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
+[`build_zx81_openrom.py`](https://github.com/fes-system/fes-zx81/blob/main/scripts/build_zx81_openrom.py),
 which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
 text beside the image; `origins` and `sources` are the commit's assembler
 files, font and build scripts on GitHub, each with its SHA-256. The commit
@@ -155,7 +160,9 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 
 ### FES Open C64
 
-`--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
+The C64 family declares [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
+in its `fes/firmware.toml`, and `--catalog` builds it with
+[`build_c64_openrom.py`](https://github.com/fes-system/fes-c64/blob/main/scripts/build_c64_openrom.py)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.
@@ -203,21 +210,21 @@ The publisher checks the sealed package for each board. A C64 shelf
 requires writable disk support. A cassette label or a `.tap` extension
 requires `fes.media.c64-tape`. If qualification keeps an older package
 without those interfaces, publishing the new profile fails.
-The [BASIC listing](../sources/misteross/firmware/c64/examples/NOTES.bas) and
-[builder](../sources/misteross/scripts/c64_basic_media.py) ship under
+The [BASIC listing](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/NOTES.bas) and
+[builder](https://github.com/fes-system/fes-c64/blob/main/scripts/c64_basic_media.py) ship under
 GPL-3.0-or-later. The catalog manifest pins both files and the licence
-to the source commit. Build your own media from the FES root with
+to the source commit. Build your own media from a checkout of the C64 family with
 Python 3.11 or later. Each command requires a new output file.
 
 ```sh
-listing=sources/misteross/firmware/c64/examples/NOTES.bas
-python3 sources/misteross/scripts/c64_basic_media.py NOTES.d64 "$listing" --label "FIELD NOTES 64"
-python3 sources/misteross/scripts/c64_basic_media.py NOTES.prg "$listing"
-python3 sources/misteross/scripts/c64_tape.py NOTES.prg NOTES.tap --name NOTES
+listing=cores/fes-c64/openrom/examples/NOTES.bas
+python3 scripts/c64_basic_media.py NOTES.d64 "$listing" --label "FIELD NOTES 64"
+python3 scripts/c64_basic_media.py NOTES.prg "$listing"
+python3 scripts/c64_tape.py NOTES.prg NOTES.tap --name NOTES
 ```
 
-For the [BASIC Lab menu and editable examples](../sources/misteross/firmware/c64/examples/README.md),
-run `python3 sources/misteross/scripts/c64_basic_media.py --lab basic-lab.d64`.
+For the [BASIC Lab menu and editable examples](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/README.md),
+run `python3 scripts/c64_basic_media.py --lab basic-lab.d64`.
 Start the disk with Shift+Escape and press **4** to open the notebook.
 
 The tape carries the BASIC program. Keep a writable disk in drive 8 to
@@ -275,6 +282,13 @@ dir = "staged-firmware/emutos-192us"
 `fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. FesOS has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
+
+For objects built from the pinned FES sources, the distribution can declare
+`dir = "generated-firmware/<id>"`. The [nightly publisher](nightly-qualification.md)
+builds those objects once per feed in private scratch. It ignores any old
+files in that location in the distribution checkout. The build uses the same
+source and licence checks as `--catalog`. A declaration is still required for
+each object and the first listing remains subject to ADR 0014.
 
 ### FES XT BIOS
 
@@ -334,6 +348,13 @@ notice, or which file each other model needs and that it is chosen in
 source and the full licence text) when anything is built in, or system setup
 when nothing is. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
+
+On an FES, a core that lacks only firmware the host supplies needs no setup:
+**Start** on its system view makes its library entry with the bundled image and
+starts it. **Y Menu › Set up system** adds an entry with a ROM of the player's
+own. The ROM's page there lists the built-in image, then the files in that
+system's library folders whose size fits, plain or as the only fitting file in
+a zip, then the folders. It has no path to type.
 
 Host and kit software ship separately. Tenfoot reads the list from the new
 route; a host without it answers 404, and tenfoot then claims no built-in

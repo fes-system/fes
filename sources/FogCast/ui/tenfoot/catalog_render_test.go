@@ -48,7 +48,7 @@ func catalogFrameText(s Snapshot) string {
 }
 
 // Get More in the retro look at both kit sizes: it draws its own legend
-// (no FES destination strip), LB/RB change tab, and Y reaches the room to
+// (no FES destination strip) under the top bar, and Y reaches the room to
 // remove an installed core. Set FES_ROOM_SCREENSHOT_DIR to keep the PNGs.
 func TestGetMoreRetroRender(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
@@ -80,11 +80,13 @@ func TestGetMoreRetroRender(t *testing.T) {
 				t.Fatalf("Get More should draw its own panel and publish nothing: nopanel=%v destination=%+v", s.Room.NoPanel, s.Room.Destination)
 			}
 			text := catalogFrameText(s)
-			for _, want := range []string{"GET MORE\n", "CORES\n", "Sinclair ZX81\n", "Installed\n", "A Reinstall   Y Remove   X Refresh   LB/RB Tab   B Back\n"} {
+			for _, want := range []string{"GAMES\n", "SYSTEMS\n", "Get More\n", "Settings\n", "CORES\n", "Sinclair ZX81\n", "Installed\n", "A Reinstall   Y Remove   X Refresh   LB/RB Menu   B Back\n"} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("Get More is missing %q:\n%s", want, text)
 				}
 			}
+			legend := usePlayStationPad(app).apply("A Reinstall   Y Remove   X Refresh   LB/RB Menu   B Back")
+			s = waitFor(t, app, "the pad's own glyphs", func(s Snapshot) bool { return roomTextHas(s, legend) })
 			for _, hit := range s.Room.Frame.Hits {
 				if hit.X < 0 || hit.Y < 0 || hit.X+hit.W > float32(s.Room.Width)+1 || hit.Y+hit.H > float32(s.Room.Height)+1 {
 					t.Fatalf("control %q outside the room: %+v", hit.ID, hit)
@@ -118,8 +120,10 @@ func TestGetMoreRetroRender(t *testing.T) {
 			if got := svc.removedCores(); got[0] != "fes.zx81" {
 				t.Fatalf("removed %v", got)
 			}
-			// RB moves to the next tab.
-			app.HandleCommand(CmdFilterNext, time.Now())
+			// Up reaches the tabs, where Right moves to the next one.
+			for _, cmd := range []Command{CmdUp, CmdUp, CmdRight} {
+				app.HandleCommand(cmd, time.Now())
+			}
 			waitFor(t, app, "rooms tab", func(s Snapshot) bool {
 				return strings.Contains(catalogFrameText(s), "Nothing listed here yet.\n")
 			})

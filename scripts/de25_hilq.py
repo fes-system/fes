@@ -7,11 +7,11 @@ import re
 
 
 _NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|_test\.(?:go|py|c|cc|cpp|sv|v)$|/test_)", re.I)
-# fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so its
-# core tree routes to D25 directly; dual-board cores keep A/B routing.
+# fes.pcp5 and fes.cdi are registered only for de25-nano in config/core-recipes.toml,
+# so their core trees route to D25 directly; dual-board cores keep A/B routing.
 _D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
-    r"^sources/misteross/cores/fes-pcp5/|"
+    r"^sources/misteross/cores/fes-(?:pcp5|cdi)/|^sources/misteross/cores/[^/]+/fes/|"
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
 )
@@ -20,9 +20,6 @@ _D25_PRODUCERS = (
     (re.compile(r"(?:^|/)boards/de25nano/.*/menu/|"
                 r"(?:^|/)boards/de25nano/.*/build_menu_package\.py$", re.I),
      "build_menu_package.py"),
-    (re.compile(r"(?:^|/)boards/de25nano/.*/zx81|"
-                r"(?:^|/)boards/de25nano/.*/build_zx81_package\.py$", re.I),
-     "build_zx81_package.py"),
 )
 
 
@@ -45,8 +42,7 @@ def kit_target(paths: list[str], labels: list[str] | None = None) -> str | None:
 def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | None:
     """Resolve a single DE25 Quartus producer; ambiguity fails closed."""
     labels = labels or []
-    labelled = {"core:de25-menu": "build_menu_package.py",
-                "core:de25-zx81": "build_zx81_package.py"}
+    labelled = {"core:de25-menu": "build_menu_package.py"}
     selected = {labelled[label] for label in labels if label in labelled}
     if len(selected) == 1:
         return next(iter(selected))

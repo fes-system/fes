@@ -286,7 +286,7 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	stopping.LastError = nil
 	c.set(stopping)
 	stopBudget := c.stopTimeout
-	if protocol.PersistentMediaBound(current.CorePackage) {
+	if protocol.SaveOnStop(current.CorePackage) {
 		stopBudget = max(stopBudget, 135*time.Second)
 	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile ||
 		protocol.MisterShellActive(current.CorePackage) {
@@ -412,7 +412,17 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 // PrepareKitReboot validates idle state and reboot readiness under the exclusive
 // transition lock, returning a finish function to invoke after flushing 202 Accepted.
 func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
-	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_reboot"})
+	return c.prepareKitPower(ctx, "reboot", c.kitRebootPrepare, c.kitRebootRun)
+}
+
+// PrepareKitShutdown is PrepareKitReboot for a shutdown that leaves the kit
+// halted until its power is switched off and on.
+func (c *Coordinator) PrepareKitShutdown(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	return c.prepareKitPower(ctx, "shutdown", c.kitShutdownPrepare, c.kitShutdownRun)
+}
+
+func (c *Coordinator) prepareKitPower(ctx context.Context, action string, prepare, run func(context.Context) error) (func(context.Context) error, *protocol.APIError) {
+	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_" + action})
 	if !c.beginContext(ctx) {
 		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
 	}
@@ -420,19 +430,19 @@ func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Contex
 	release := func() { releaseOnce.Do(c.end) }
 	if ctx != nil && ctx.Err() != nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot request was canceled"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " request was canceled"}
 	}
 	if c.Status().State != protocol.StateIdle {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit reboot requires an idle kit"}
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit " + action + " requires an idle kit"}
 	}
-	if c.kitRebootPrepare == nil || c.kitRebootRun == nil {
+	if prepare == nil || run == nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " is unavailable"}
 	}
-	if err := c.kitRebootPrepare(ctx); err != nil {
+	if err := prepare(ctx); err != nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " is unavailable"}
 	}
 	var finishOnce sync.Once
 	var finishErr error
@@ -443,11 +453,11 @@ func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Contex
 				release()
 				return
 			}
-			if finishErr = c.kitRebootRun(finishCtx); finishErr != nil {
+			if finishErr = run(finishCtx); finishErr != nil {
 				release()
 				return
 			}
-			// A successful reboot request retains the transition until process death.
+			// A successful request retains the transition until process death.
 		})
 		return finishErr
 	}

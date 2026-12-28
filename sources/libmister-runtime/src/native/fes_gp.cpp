@@ -2256,6 +2256,10 @@ Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descrip
 	if (!CheckDe25DeclaredInterfaces(descriptor, &needed_minor).ok() || descriptor.abi.id != FesComputerABIID ||
 		descriptor.abi.major != 1 || descriptor.abi.minor < needed_minor || descriptor.abi.minor > FesComputerABIMinor)
 		return {ErrorCode::unsupported_interface, "retained computer requires a supported media contract", "save"};
+	// The lost process owned the game ID and file lock. GP identity alone
+	// cannot establish whether the guest changed backup storage.
+	if (DeclaresDe25NdsLoader(descriptor))
+		return {ErrorCode::save_failed, "a retained DS session may contain unsaved backup data", "save"};
 	const bool tape = De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeWriteID);
 	const bool floppy = De25Declares(descriptor, FesComputerInterfaceMediaAtariStFloppyWriteID) ||
 		De25Declares(descriptor, FesComputerInterfaceMediaC64DiskWriteID) ||

@@ -37,8 +37,6 @@ CORE = 'fes.pc386'
 # is the DE25 AT motherboard with the P5 CPU: pc386's bases plus its own
 # (Deano, 7 Dec 2026, #38).
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
-          'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
-          'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
           'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py',
           'fes.core-pilot': 'boards/de25nano/core_pilot/signoff_bases.py',
@@ -307,6 +305,12 @@ def findings(directory, drc):
     table = bases(record['parameters']['core_id'])
     bound = sources(record, table)
     sdc, qsf = directory / SDC, directory / QSF
+    if record['parameters']['core_id'] == 'fes.nds':
+        from boards.de25nano.scanout import audio_reference, vendor_reference
+        sdc = sdc.with_name('nds-clocks.sdc')
+        require(vendor_reference.nds_audio(record) and sdc.is_file() and not sdc.is_symlink() and
+                hashlib.sha256(sdc.read_bytes()).hexdigest() == audio_reference.NDS_SDC,
+                'unreviewed DS clock constraints')
     require(all(p.is_file() and not p.is_symlink() for p in (sdc, qsf)), 'missing/linked compiled SDC or QSF')
     toggle = table.toggle_assignment(record) if hasattr(table, 'toggle_assignment') else table.TOGGLE_ASSIGNMENT
     selected_bases = table.select_bases(record) if hasattr(table, 'select_bases') else table.BASES
@@ -351,6 +355,6 @@ def port_findings(directory, drc, record):
             'the port table is not the one the record captured')
     sdc = directory / SDC
     require(sdc.is_file() and not sdc.is_symlink(), 'missing/linked compiled SDC')
-    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id, table_bytes)), PORT_POLICY)
+    entries = review(drc, sdc.read_text(), (*shell.select_bases(record), *port_bases(core_id, table_bytes)), PORT_POLICY)
     sdc_digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=sdc_digest, sources_sha256=bound, port_table_sha256=digest) for entry in entries]

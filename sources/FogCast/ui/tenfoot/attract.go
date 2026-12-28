@@ -7,6 +7,7 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -110,6 +111,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.ReducedMotion = a.reducedMotion
 	case "menu-sounds":
 		existing.MenuSounds = a.menuSounds
+	case "programming":
+		existing.Programming = a.programming.enabled
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
 	case "pc-midi-synth":
@@ -136,6 +139,7 @@ func (a *App) persistPrefsLocked(field string) error {
 				existing.Controllers[guid] = profile
 			}
 		}
+		existing.PadPlayers = maps.Clone(a.padPlayers)
 	case "all-cores":
 		existing.AllCores = a.allCores
 	case "kit-name":
@@ -149,9 +153,15 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Theme = strings.TrimSpace(a.themeSpec)
 	case "update-channel":
 		existing.UpdateChannel = normalizeUpdateChannel(a.updateChannel)
+	case "running-release":
+		existing.LastSoftware, existing.LastImage = a.runningSoftware, a.runningImage
 	default:
 		return nil
 	}
+	return a.writePreferencesLocked(path, existing)
+}
+
+func (a *App) writePreferencesLocked(path string, existing tenfootPrefs) error {
 	if a.preferenceStore != nil {
 		data, err := encodeTenfootPrefs(existing)
 		if err == nil {

@@ -56,8 +56,6 @@ PROBE = re.compile(r"^\s*(--version|-v|--help|-h)\b")
 # The DE25 archive consumers that declared the vendor requirement at the
 # reviewed PR head. Keep this set as a floor when the AST scanner evolves.
 DE25_VENDOR_DECLARATION_FLOOR = frozenset("""
-boards/de25nano/atari-st/build.py
-boards/de25nano/c64/build.py
 boards/de25nano/combined/build.py
 boards/de25nano/display/build.py
 boards/de25nano/hps/build.py
@@ -65,20 +63,15 @@ boards/de25nano/link-proof/build.py
 boards/de25nano/machine/board.py
 boards/de25nano/pc386/build.py
 boards/de25nano/pcxt/build.py
-boards/de25nano/producers/build_atari_st_package.py
-boards/de25nano/producers/build_c64_package.py
 boards/de25nano/producers/build_machine_package.py
 boards/de25nano/producers/build_menu_package.py
 boards/de25nano/producers/build_pc386_package.py
 boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
-boards/de25nano/producers/build_zx81_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
-boards/de25nano/zx81-hps/build.py
-boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
 """.split())
 
@@ -1338,6 +1331,17 @@ class LaunchGuardTests(unittest.TestCase):
                                         capture_output=True).returncode, 0)
         with self.assertRaises(qt.QuartusLeaseError):
             subprocess.run(["sh", "-c", "case x in x) $Q top ;; esac"], env={"Q": "true"})
+        # POSIX [ and bash [[ test commands are not glob expansions; commands in
+        # their branches are still checked.
+        self.assertEqual(qt.licensed_quartus_editions(["bash", "-c", 'if [ -n "$HOME" ]; then true; fi']), set())
+        self.assertEqual(subprocess.run(["sh", "-c", 'if [ -n "$HOME" ]; then true; fi'],
+                                        capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run(["bash", "-c", 'if [[ -n "$HOME" ]]; then true; fi'],
+                                        capture_output=True).returncode, 0)
+        for payload in ('if [ -n "$HOME" ]; then $Q top; fi',
+                        f'if [ -n "$HOME" ]; then {self.bin}/quartus_[f]it top; fi'):
+            with self.assertRaises(qt.QuartusLeaseError):
+                subprocess.run(["sh", "-c", payload], env={"Q": "true"})
         # Codex P1 at 3e1144c04: an assignment given to env as its own argument.
         with self.assertRaises(qt.QuartusLeaseError):
             subprocess.run(["env", f"Q={self.bin / 'quartus_sh'}", "sh", "-c", "$Q --flow compile top"])
@@ -2858,8 +2862,6 @@ class JobsTests(unittest.TestCase):
             "boards/de25nano/pcp5/fit_boot.py": "de25",
             "boards/de25nano/pcp5/fit_shell.py": "de25",
             "boards/de25nano/scanout/build.py": "de25",
-            "boards/de25nano/zx81-hps/build.py": "de25",
-            "boards/de25nano/zx81/build.py": "de25",
         }
         self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)
         with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": ""}):
@@ -2878,7 +2880,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 24)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 17)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()
@@ -2916,8 +2918,6 @@ class JobsTests(unittest.TestCase):
             self.assertEqual(
                 self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", path.name)
         self.assertTrue({
-            "build_atari_st_package.py",
-            "build_c64_package.py",
             "build_pc386_package.py",
             "build_pcxt_package.py",
             "build_ramtest_package.py",

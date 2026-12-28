@@ -71,6 +71,12 @@ func pcxtInitialResponse(t *testing.T) Protocol2Response {
 }
 
 func TestC64MachineAndInitialDiskShareGame(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { checkC64Game(t, false) })
+	t.Run("with card", func(t *testing.T) { checkC64Game(t, true) })
+}
+
+func checkC64Game(t *testing.T, slots bool) {
+	t.Helper()
 	response := func() Protocol2Response {
 		r, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-live-computer-statuses.jsonl")[4]))
 		if err != nil {
@@ -81,6 +87,20 @@ func TestC64MachineAndInitialDiskShareGame(t *testing.T) {
 		r.ActivePackage.Descriptor.Format = 3
 		r.ActivePackage.ROMLink = link.ROMLink
 		r.Capabilities.ROMLinking = 1
+		a := r.ActivePackage
+		for _, id := range []string{"fes.persistence.words", "fes.machine.model"} {
+			a.Descriptor.Interfaces = append(a.Descriptor.Interfaces, corepackage.Interface{ID: id, Major: 1, Required: true})
+			r.Capabilities.ActiveInterfaces = append(r.Capabilities.ActiveInterfaces, Protocol2Interface{ID: id, Major: 1})
+		}
+		active := r.Capabilities.ActiveInterfaces
+		sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+		if slots {
+			c := expansion.SlotComposition{PackageID: a.PackageID, ShellSHA256: a.Descriptor.Payload.SHA256,
+				Expansions:    []expansion.SlotExpansion{{Slot: 1, ExpansionID: strings.Repeat("c", 64)}},
+				PayloadSHA256: strings.Repeat("d", 64), PayloadSize: 40408}
+			c.ID, _ = expansion.SlotCompositionID(c.PackageID, c.Expansions, c.PayloadSHA256)
+			a.SlotComposition = &c
+		}
 		return r
 	}
 	before, reply := response(), response()
@@ -93,6 +113,13 @@ func TestC64MachineAndInitialDiskShareGame(t *testing.T) {
 		InitialMedia: &corepackage.StagedInitialMedia{Path: "/stage/initial-media.st", Size: protocol.C64DiskBytes,
 			InterfaceID: protocol.C64DiskInterface().ID, GameID: p.GameID, BaseMediaID: p.BaseMediaID},
 	}
+	operation := "load_rom_library_core"
+	if slots {
+		operation = "load_rom_composed_core"
+		staged.SlotComposition = before.ActivePackage.SlotComposition
+		staged.SlotDirectories = []corepackage.SlotDirectory{{Slot: 1, Directory: "/stage/card"}}
+		staged.PayloadPath = "/stage/overlay.rbf"
+	}
 	socket := newSequenceSocketFixture(t, []string{responseLine(t, before) + "\n", responseLine(t, reply) + "\n"})
 	r := &Runtime{control: NewClient(socket.path)}
 	if _, err := r.loadInitialROMCore(context.Background(), staged, "another-game"); err == nil {
@@ -103,10 +130,15 @@ func TestC64MachineAndInitialDiskShareGame(t *testing.T) {
 	}
 	requests := socket.wait(t)
 	var sent struct {
-		GameID string              `json:"game_id"`
-		Media  InitialMediaRequest `json:"initial_media"`
+		Operation string              `json:"operation"`
+		Root      string              `json:"data_root"`
+		Cards     []SlotExpansionPath `json:"expansions"`
+		GameID    string              `json:"game_id"`
+		Media     InitialMediaRequest `json:"initial_media"`
 	}
-	if len(requests) != 2 || json.Unmarshal([]byte(requests[1]), &sent) != nil || sent.GameID != p.GameID || sent.Media.GameID != sent.GameID || sent.Media.BaseMediaID != p.BaseMediaID || int64(sent.Media.Size) != protocol.C64DiskBytes {
+	if len(requests) != 2 || json.Unmarshal([]byte(requests[1]), &sent) != nil ||
+		sent.Operation != operation || sent.Root != CoreDataRoot || (len(sent.Cards) == 1) != slots ||
+		sent.GameID != p.GameID || sent.Media.GameID != sent.GameID || sent.Media.BaseMediaID != p.BaseMediaID || int64(sent.Media.Size) != protocol.C64DiskBytes {
 		t.Fatalf("model and D64 did not arrive together: %v", requests)
 	}
 }
@@ -166,7 +198,7 @@ func initialClientCall(ctx context.Context, c *Client, r Protocol2Response, kind
 	case "video":
 		return c.LoadROMPartsComposedCoreWithInitialMedia(ctx, "/stage/shell", a.PackageID, []PartPath{{Role: "expansion", Path: "/stage/card"}, {Role: "video", Path: "/stage/video"}}, "/stage/overlay.rbf", *a.PartsComposition, "/stage/programmed.rbf", *a.ROMLink, media)
 	case "slot":
-		return c.LoadROMSlotComposedCoreWithInitialMedia(ctx, "/stage/shell", a.PackageID, []SlotExpansionPath{{Slot: 1, Path: "/stage/card"}}, "/stage/overlay.rbf", *a.SlotComposition, "/stage/programmed.rbf", *a.ROMLink, media)
+		return c.LoadROMSlotComposedCore(ctx, "/stage/shell", a.PackageID, []SlotExpansionPath{{Slot: 1, Path: "/stage/card"}}, "/stage/overlay.rbf", *a.SlotComposition, "/stage/programmed.rbf", *a.ROMLink, "", media)
 	default:
 		return c.LoadROMLinkedCoreWithInitialMedia(ctx, "/stage/shell", a.PackageID, CoreDataRoot, "", "", nil, "/stage/programmed.rbf", *a.ROMLink, media)
 	}

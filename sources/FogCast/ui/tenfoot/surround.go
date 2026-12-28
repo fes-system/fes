@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"image"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -17,6 +18,8 @@ type SurroundSnapshot struct {
 	// It is empty until the runtime reports it, and the frame is then fully
 	// transparent.
 	Picture image.Rectangle
+	// Paused is the pad button that ends the game's own pause ("l"), or empty.
+	Paused string
 	// Machine selects case art. Medium identifies inserted media, not drive activity.
 	Machine string
 	Medium  string
@@ -56,17 +59,42 @@ func drawSurround(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture) {
 	dev.SetBlend(gfx.BlendNone)
 	// Every frame starts with a clear so FrameCache can reuse an unchanged one.
 	dev.Clear(gfx.RGBA(0, 0, 0, 0))
-	if !picture.Empty() && picture.In(frame) && picture != frame && !drawMachineSurround(dev, snap) {
+	if snap.Programming.Machine != "" {
+		drawProgrammingKeyboard(dev, snap, labels, used)
+	} else if !picture.Empty() && picture.In(frame) && picture != frame && !drawMachineSurround(dev, snap) {
 		drawSurroundCabinet(dev, frame, picture, drawTheme(snap).SofaBackground)
 		drawSurroundLabels(dev, snap, labels, used, frame, picture)
 	}
-	for key, item := range labels {
-		if _, ok := used[key]; !ok {
-			dev.Destroy(item.tex)
-			delete(labels, key)
-		}
+	if snap.Surround.Paused != "" {
+		drawGamePaused(dev, snap, labels, used, frame, picture)
 	}
+	dropUnusedLabels(labels, used)
 	dev.Present()
+}
+
+// pauseHint says how to leave a game's own pause, with the button as the pad
+// in use names it.
+func (s Snapshot) pauseHint() string {
+	word := strings.ToUpper(s.Surround.Paused)
+	if word == "L" || word == "R" {
+		word += "B"
+	}
+	return "Paused, press " + s.padHint(word) + " to continue"
+}
+
+// drawGamePaused covers the middle of a paused machine picture: an arcade
+// game's pause looks like a hang, because the game itself shows nothing.
+func drawGamePaused(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, frame, picture image.Rectangle) {
+	const size, padX, height = 28, 32, 80
+	if picture.Empty() || !picture.In(frame) {
+		picture = frame
+	}
+	text := snap.pauseHint()
+	width := gfx.MeasureText(text, size) + 2*padX
+	left, top := picture.Min.X+(picture.Dx()-width)/2, picture.Min.Y+(picture.Dy()-height)/2
+	dev.SetBlend(gfx.BlendNone)
+	fillRoundRect(dev, image.Rect(left, top, left+width, top+height), surroundCorner, gfx.RGB(16, 16, 20))
+	drawLabel(dev, labels, used, "game-paused", left+padX, top+(height-size)/2-4, width-2*padX+4, size, text)
 }
 
 // drawSurroundCabinet paints an opaque cabinet with a rounded bezel, then

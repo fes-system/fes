@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"slices"
+
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
@@ -226,7 +228,7 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 		} else if slot.Transport == "mister-ioctl" || slot.Transport == "mister-sd" {
 			iface = MediaStreamInterface()
 		}
-		result = append(result, CoreMediaCapability{
+		capability := CoreMediaCapability{
 			Role:       role,
 			Format:     format,
 			MinBytes:   slot.MinBytes,
@@ -235,7 +237,19 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 			Transport:  slot.Transport,
 			Unit:       unit,
 			Extensions: exts,
-		})
+		}
+		// A MiSTer core's menu has an entry for each type of file, but the
+		// player has one place to put a file. Slots that differ only in the
+		// types they take are one selection.
+		if same := slices.IndexFunc(result, func(c CoreMediaCapability) bool {
+			return unit == nil && c.Unit == nil && iface == MediaStreamInterface() && c.Interface == iface &&
+				c.Role == role && c.Format == format && c.Transport == slot.Transport &&
+				c.MinBytes == slot.MinBytes && c.MaxBytes == slot.MaxBytes && len(c.Extensions) > 0 && len(exts) > 0
+		}); same >= 0 {
+			result[same].Extensions = append(result[same].Extensions, exts...)
+			continue
+		}
+		result = append(result, capability)
 	}
 	return result
 }

@@ -17,6 +17,8 @@ local CORE_FILTERS = {
 local retro = require "retro"
 
 local ROW_H = 24
+-- Get More and Settings, at the right of the top bar.
+local ROUTES = { { id = "catalog", label = "Get More" }, { id = "settings", label = "Settings" } }
 
 local function th() return room.theme or {} end
 
@@ -29,12 +31,20 @@ local scroll_i = 1
 -- What an item shows, by item: kept for one snapshot (see prepared below).
 local shown_rows, shown_details = {}, {}
 local snap = { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
+-- What a row says first when its feed holds untested builds, by source id.
+local untested = {}
 local loading = true
 local load_err = nil
 local status_msg = ""
 local last_poll = 0
 local prev_job_phase = {}
 local initialized_jobs = false
+-- Installs started here whose end the status line still owes, by job id, and
+-- the one whose progress it shows.
+local followed = {}
+local shown_job = nil
+-- An install that failed stays on the status line until the next one starts.
+local failure = nil
 local ready_queue = {}
 local queued_ready_ids = {}
 local detecting_folders = false
@@ -60,6 +70,55 @@ local function has_active_jobs()
     end
   end
   return false
+end
+
+local function job_label(j)
+  return (j.label and j.label ~= "") and j.label or j.target_id
+end
+
+local function job_progress(j)
+  if j.phase == "queued" then return "waiting to start" end
+  if j.phase == "verifying" then return "checking the download" end
+  if j.phase ~= "downloading" then return "installing" end
+  if (j.total or 0) > 0 then
+    return string.format("downloading %d%%", math.floor((j.downloaded * 100) / j.total))
+  end
+  return "downloading"
+end
+
+-- follow_job puts an install started here on the status line until it ends.
+local function follow_job(job)
+  followed[job.id] = true
+  shown_job = job.id
+  failure = nil
+  status_msg = job_label(job) .. ": " .. job_progress(job)
+end
+
+-- report_jobs moves the status line on: progress of the shown install, then
+-- how each followed one ended. A failure stays over another's success.
+local function report_jobs()
+  for _, j in ipairs(snap.jobs or {}) do
+    if followed[j.id] then
+      if is_active_phase(j.phase) then
+        if shown_job == j.id then status_msg = job_label(j) .. ": " .. job_progress(j) end
+      else
+        followed[j.id] = nil
+        if shown_job == j.id then shown_job = nil end
+        if j.phase == "failed" then
+          local why = (j.error and j.error ~= "") and j.error or "no reason given"
+          failure = job_label(j) .. " didn't install: " .. why
+          status_msg = failure
+          shown_job = nil
+        elseif failure then
+          -- keep it
+        elseif j.phase == "canceled" then
+          status_msg = job_label(j) .. " canceled"
+        else
+          status_msg = job_label(j) .. " installed"
+        end
+      end
+    end
+  end
 end
 
 local function current_items()
@@ -174,6 +233,10 @@ local function refresh(force)
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
     shown_rows, shown_details = {}, {}
+    untested = {}
+    for _, s in ipairs(snap.sources or {}) do
+      if s.channel == "experimental" then untested[s.id] = "Experimental  ·  " end
+    end
     local next_phases = {}
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
@@ -183,6 +246,7 @@ local function refresh(force)
     end
     prev_job_phase = next_phases
     initialized_jobs = true
+    report_jobs()
     process_ready_queue()
     clamp_selection()
     publish_destination()
@@ -213,12 +277,10 @@ local function fmt_size(bytes)
   return string.format("%d B", bytes)
 end
 
-local function origin_badge(origin)
-  if origin == "fes-native" then return "FES" end
-  if origin == "mister-rbf" then return "MiSTer RBF" end
-  if origin == "mister-port" then return "MiSTer port" end
-  if origin == "community" then return "Community" end
-  return origin or ""
+-- origin_prefix names the project a core comes from, before its other facts.
+local function origin_prefix(item)
+  local name = item.origin_name or ""
+  return name ~= "" and name .. "  ·  " or ""
 end
 
 local function status_badge(c)
@@ -256,7 +318,7 @@ local function trigger_primary()
         if job and job.id and prev_job_phase[job.id] == nil then
           prev_job_phase[job.id] = is_active_phase(job.phase) and job.phase or "queued"
         end
-        status_msg = "Queued " .. (job.label or item.core_id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()
@@ -268,7 +330,7 @@ local function trigger_primary()
       if err ~= nil then
         status_msg = err
       else
-        status_msg = "Queued " .. (job.label or item.id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()
@@ -289,7 +351,7 @@ local function trigger_primary()
       if err ~= nil then
         status_msg = err
       else
-        status_msg = "Queued " .. (job.label or item.id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()
@@ -381,20 +443,8 @@ function on_input(cmd)
     rooms.back()
     return true
   end
-  if cmd == "filter_prev" then
-    tab_i = ((tab_i - 2) % #TABS) + 1
-    selected_i = 1
-    scroll_i = 1
-    if focus == "filters" and TABS[tab_i].id ~= "cores" then focus = "list" end
-    publish_destination()
-    return true
-  end
-  if cmd == "filter_next" then
-    tab_i = (tab_i % #TABS) + 1
-    selected_i = 1
-    scroll_i = 1
-    if focus == "filters" and TABS[tab_i].id ~= "cores" then focus = "list" end
-    publish_destination()
+  if cmd == "filter_prev" or cmd == "filter_next" then
+    rooms.place(retro.step_place("catalog", cmd == "filter_next" and 1 or -1))
     return true
   end
   if cmd == "sort" or cmd == "filter" then
@@ -486,7 +536,9 @@ local function pointer(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if not n then return end
-  if kind == "tab" and TABS[n] then
+  if kind == "place" or kind == "route" and n == 2 then
+    if activate then rooms.place(kind == "route" and "settings" or n == 2 and "systems" or "games") end
+  elseif kind == "tab" and TABS[n] then
     focus = "tabs"
     set_tab(n)
   elseif kind == "filter" and CORE_FILTERS[n] then
@@ -514,7 +566,7 @@ end
 -- The row's right-hand word and its second line.
 local function row_text(tab, item)
   if tab == "cores" then
-    return status_badge(item), origin_badge(item.origin) .. "  ·  v" .. (item.version or "")
+    return status_badge(item), (untested[item.source_id] or "") .. origin_prefix(item) .. "v" .. (item.version or "")
   elseif tab == "rooms" or tab == "themes" then
     return item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size)),
       "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")
@@ -546,7 +598,7 @@ local function legend(tab, sel)
   if a ~= "" then parts[#parts + 1] = a end
   if y ~= "" then parts[#parts + 1] = y end
   parts[#parts + 1] = "X Refresh"
-  parts[#parts + 1] = "LB/RB Tab"
+  parts[#parts + 1] = "LB/RB Menu"
   parts[#parts + 1] = "B Back"
   return table.concat(parts, "   ")
 end
@@ -665,7 +717,7 @@ local function detail_of(g, tab, sel, w, h)
   if not p or p.width ~= w or p.height ~= h or p.scale ~= g.scale then
     local meta
     if tab == "cores" then
-      meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
+      meta = origin_prefix(sel) .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
     elseif tab == "jobs" then
       meta = "Status: " .. (sel.phase or "")
     else
@@ -714,22 +766,22 @@ local function onboarding_box(g, t)
       ty = ty + 10
     end
   end
-  retro.text(g, onboarding.busy and "Adding folder and scanning…" or "A Scan now   B Dismiss", mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
+  retro.text(g, onboarding.busy and "Adding folder and scanning…" or room.hint("A Scan now   B Dismiss"), mx + 8, my + mh - 16, { face = "pixel", color = t.on_accent, on = "raised" })
+end
+
+local function top_bar(g)
+  retro.top_bar(g, "catalog", ROUTES, { tab = "place", route = "route" })
 end
 
 local function chrome(g, top, bottom, lw, dx, dw)
   local t = th()
   retro.background(g)
-  retro.rect(g, 0, 0, g.w, 20, t.header_bar)
-  retro.rect(g, 0, 20, g.w, 1, t.secondary)
-  retro.text(g, "FES", 8, 6, { face = "pixel", color = t.highlight, on = "header_bar" })
-  retro.text(g, "GET MORE", 8 + retro.measure(g, "FES", 8, "pixel") + 12, 6, { face = "pixel", color = t.secondary, on = "header_bar", dim = true })
   local ph = bottom - top
   retro.bevel(g, 8, top, lw, ph, { fill = t.surface, inset = true })
   retro.bevel(g, dx, top, dw, ph, { fill = t.surface, inset = true })
 end
 
--- Tabs: LB/RB move between them from anywhere.
+-- Tabs: Up from the list or the filters reaches them, then Left/Right.
 local function tab_width(g, tab)
   return retro.measure(g, string.upper(tab.label), 8, "pixel") + 16
 end
@@ -814,8 +866,12 @@ function draw()
   if room.presented and not ready(g, tab, items, last, rw, dw, ph) and gfx.reuse() then return end
   opened = not opening
 
-  gfx.clear(t.background)
+  -- As a paint, this keeps the picture even when the draw was too slow, so
+  -- the next draw copies it. Dropped, it would be drawn in full again, just as
+  -- slowly, until the room is closed.
+  gfx.paint({ { "c", t.background } })
   gfx.segment("chrome|" .. top, chrome, g, top, bottom, lw, dx, dw)
+  gfx.segment("top bar", top_bar, g)
   gfx.segment("tabs|" .. tab_i, draw_tabs, g)
   if focus == "tabs" then button_focus(g, TABS, tab_width, tab_i, 26, 14) end
   if tab == "cores" then

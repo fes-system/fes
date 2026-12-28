@@ -178,6 +178,10 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	if err != nil {
 		return err
 	}
+	if rootsChanged && patch.ScanInBackground {
+		_, err = s.StartLibraryScan(context.WithoutCancel(ctx))
+		return err
+	}
 	if rootsChanged {
 		_, err = s.scanLocked(ctx)
 	}

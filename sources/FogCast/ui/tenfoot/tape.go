@@ -57,22 +57,28 @@ type TapePickerRow struct {
 
 // TapePickerSnapshot is renderer-facing state for the running media selector.
 type TapePickerSnapshot struct {
-	Open     bool
-	Title    string
-	Current  string
-	Path     string
-	Index    int
-	Rows     []TapePickerRow
-	Status   string
-	Busy     bool
-	Hint     string
-	Medium   string // artwork for the particular drive under the cursor
-	Device   string // catalog model and optional drive name
-	Keyboard bool
+	Open         bool
+	Title        string
+	Current      string
+	Path         string
+	Index        int
+	Rows         []TapePickerRow
+	Status       string
+	Busy         bool
+	Hint         string
+	Medium       string // artwork for the particular drive under the cursor
+	Device       string // catalog model and optional drive name
+	KeyboardHint string
 }
 
 func tapePickerHint(kind InputKind) string {
 	return selectWord(kind) + " insert  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
+}
+
+// S is a menu command only while the picker owns input. Esc navigates back
+// through folders and slots without stopping the running machine.
+func mediaControlsHint(kind InputKind) string {
+	return selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back  S Stop → Tenfoot"
 }
 
 func appendTapePickerFilesystemRoot(rows []TapePickerRow, name, path string) []TapePickerRow {
@@ -268,7 +274,11 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		}
 	}
 	var medium, device string
-	keys := false
+	keys := ""
+	hint := tapePickerHint(a.affinity.current.Kind)
+	if a.mediaControlsDirect {
+		hint = mediaControlsHint(a.affinity.current.Kind)
+	}
 	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
@@ -284,21 +294,28 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 				}
 			}
 		}
-		keys = a.guestKeyboardMachineLocked() != ""
+		if a.guestKeyboardMachineLocked() != "" {
+			keys = "X Keyboard"
+			// F and pad Y still show media details here. The arrow makes
+			// clear that the toggle belongs to the keyboard opened with X.
+			if a.programmingAvailableLocked() {
+				keys += " → " + programmingShortcut(a.affinity.current.Kind, a.programming.enabled[a.session.CorePackage.CoreID])
+			}
+		}
 	}
 	return TapePickerSnapshot{
-		Medium:   medium,
-		Device:   device,
-		Keyboard: keys,
-		Open:     true,
-		Title:    title,
-		Current:  current,
-		Path:     a.pickerDisplayPathLocked(a.tapePickerPath),
-		Index:    a.tapePickerIndex,
-		Rows:     append([]TapePickerRow(nil), a.tapePickerRows...),
-		Status:   status,
-		Busy:     a.tapePickerBusy,
-		Hint:     tapePickerHint(a.affinity.current.Kind),
+		Medium:       medium,
+		Device:       device,
+		KeyboardHint: keys,
+		Open:         true,
+		Title:        title,
+		Current:      current,
+		Path:         a.pickerDisplayPathLocked(a.tapePickerPath),
+		Index:        a.tapePickerIndex,
+		Rows:         append([]TapePickerRow(nil), a.tapePickerRows...),
+		Status:       status,
+		Busy:         a.tapePickerBusy,
+		Hint:         hint,
 	}
 }
 

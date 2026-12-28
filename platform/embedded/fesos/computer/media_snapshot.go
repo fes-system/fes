@@ -204,40 +204,42 @@ func (c *Computer) captureWritableMedia(ctx context.Context, unit uint8, keepFro
 		return nil, false, false, err
 	}
 	o.timeout = budget
-	out := make([]byte, 0, info.Size)
+	// The DE25 C64 can observe bridge ownership once around a bounded
+	// read of one frozen chunk. Keep freeze, status, epoch and ACK outside
+	// that scope. Per-register secure calls over a D64 starve the watchdog.
+	var batch func(func(IO) error) error
+	if port, ok := c.io.(interface{ WithC64SnapshotBatch(func(IO) error) error }); c64 && ok {
+		batch = port.WithC64SnapshotBatch
+	}
+	out := make([]byte, info.Size)
 	headerBase := uint32(unit) * g.FesComputerMediaHeaderStride
 	for offset := uint32(0); offset < info.Size; {
 		length := min(g.FesComputerMediaChunkMaxBytes, info.Size-offset)
 		if length&1 != 0 && length != 1 {
 			length--
 		}
-		for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(length)} {
-			if err := o.mutate(g.FesComputerOpcodeMediaSnapshotChunk, headerBase+uint32(i), word); err != nil {
-				return nil, false, false, err
+		dst := out[offset : offset+length]
+		if batch == nil {
+			err = o.readSnapshotChunk(headerBase, offset, dst)
+		} else {
+			// A batch must actually finish its read before the bytes can
+			// become part of the durable image.
+			readErr := ErrProtocol
+			err = batch(func(port IO) error {
+				prev := o.io
+				o.io = port
+				defer func() { o.io = prev }()
+				readErr = o.readSnapshotChunk(headerBase, offset, dst)
+				return readErr
+			})
+			if err == nil {
+				err = readErr
 			}
 		}
-		words := length / 2
-		if length == 1 {
-			words = 1
-		}
-		for ordinal := uint32(0); ordinal < words; ordinal++ {
-			w, err := o.exchange(g.FesComputerOpcodeMediaSnapshotData, ordinal, 0)
-			if err != nil {
-				return nil, false, false, err
-			}
-			if length == 1 {
-				if w>>8 != 0 {
-					return nil, false, false, ErrProtocol
-				}
-				out = append(out, byte(w))
-			} else {
-				out = append(out, byte(w), byte(w>>8))
-			}
+		if err != nil {
+			return nil, false, false, err
 		}
 		offset += length
-	}
-	if uint32(len(out)) != info.Size {
-		return nil, false, false, ErrProtocol
 	}
 	base := uint32(unit) * g.FesComputerMediaSnapshotInfoStride
 	epoch, err := o.exchange(g.FesComputerOpcodeMediaSnapshotInfo, base+g.FesComputerMediaSnapshotEpochField, 0)
@@ -252,4 +254,25 @@ func (c *Computer) captureWritableMedia(ctx context.Context, unit uint8, keepFro
 		return nil, false, false, ErrProtocol
 	}
 	return out, true, true, nil
+}
+
+func (o *operation) readSnapshotChunk(base, offset uint32, dst []byte) error {
+	for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(len(dst))} {
+		if err := o.mutate(g.FesComputerOpcodeMediaSnapshotChunk, base+uint32(i), word); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < len(dst); i += 2 {
+		w, err := o.exchange(g.FesComputerOpcodeMediaSnapshotData, uint32(i/2), 0)
+		if err != nil {
+			return err
+		}
+		dst[i] = byte(w)
+		if i+1 < len(dst) {
+			dst[i+1] = byte(w >> 8)
+		} else if w>>8 != 0 {
+			return ErrProtocol
+		}
+	}
+	return nil
 }

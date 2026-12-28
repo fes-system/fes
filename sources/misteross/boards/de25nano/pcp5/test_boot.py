@@ -173,8 +173,9 @@ class BootTests(unittest.TestCase):
             sim_files = {path.name: path for path in sim.sources(directory / "simulation")}
             self.assertLess(list(sim_files).index("pcp5_fp.sv"), list(sim_files).index("pcp5_exec.sv"))
             pc = fit.pc
-            names = ("machine", "system", "at_core", "ata", "rtc", "vga", "vga_scanout")
+            names = ("machine", "system", "at_core", "ata", "rtc", "vga", "vga_scanout", "uart", "port2")
             keys = [pc.DERIVE, pc.BOARD + "pc386/pc386_de25_ata_paged.sv",
+                    pc.BOARD + "pc386/pc386_uart_bridge.sv",
                     pc.MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v",
                     *(pc.MISTEROSS + f"cores/fes-pc386/rtl/pc386_{name}.sv" for name in names)]
             sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
@@ -205,6 +206,7 @@ class BootTests(unittest.TestCase):
                               lean_configure=lean.configure, elaborate=elaborate, derivations=digests)
             self.assertEqual(set(digests), {"pc386_system.sv", "pc386_machine.sv", "pc386_rtc.sv",
                                             "pc386_at_core.sv", "pc386_ata.sv",
+                                            "pc386_uart.sv", "pc386_port2.sv", "pc386_uart_bridge.sv",
                                             "fes_computer_storage.v", "pc386_de25_ata_paged.sv",
                                             "pc386_vga.sv", "pc386_vga_scanout.sv"})
 
@@ -265,7 +267,7 @@ class BootTests(unittest.TestCase):
             *(board.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             board.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
-            board.BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+            board.BOARD + "shared-rtl/generated/fes_de25_computer.vh",
             *(board.BOARD + "scanout/" + name
               for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh")),
         }

@@ -271,6 +271,15 @@ struct Pc386MidiConfig {
     std::string soundfont_path;
 };
 
+// Optional DE25 pc386 COM1 serial bridge configuration (fes.fabric.pc386-serial).
+// mode: "off", "modem", "tcp_client", or "tcp_listen".
+struct Pc386SerialConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    bool turbo_baud = false;
+};
+
 // One removable-media unit of an active fes.computer generation. Limits and
 // state come from the unit's live MediaInfo, not from its declaration.
 struct MediaUnitCapability {
@@ -597,6 +606,8 @@ struct MenuDisplayStatus {
  // machine, as a surround does.
  MenuRect picture;
  bool launcher_focus=false;
+ // The pad button that ends an arcade game's own pause, empty when it runs.
+ std::string paused;
  std::uint32_t displayed_sequence=0,underflows=0;
  // The grant also covers the blitter's command lists and texture heap, and
  // blitter_minor is the menu-blitter minor the firmware declares, which says
@@ -771,6 +782,22 @@ struct DreamcastLaunchFiles {
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
+struct NdsLaunchFiles {
+    static bool ValidSaveBytes(std::uint32_t bytes)
+    {
+        return bytes == 512 || bytes == 8192 || bytes == 65536 || bytes == 262144 ||
+               bytes == 524288 || bytes == 1048576;
+    }
+
+    std::string image_path;
+    std::uint32_t save_bytes = 0;
+    std::string firmware_path;
+    std::string bios7_path;
+    std::string bios9_path;
+    std::string data_root;
+    std::string game_id;
+};
+
 struct Model3LaunchFiles {
     std::string image_path;
     std::string data_root;
@@ -889,6 +916,9 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The pad button that ends the active arcade game's pause ("a", "l",
+ // "start"), or empty while it is not paused. Any thread may ask.
+ virtual std::string PausedButton() const { return {}; }
  // The picture shape the active core asks for, as upstream's VIDEO_ARX and
  // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
  virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {
@@ -983,10 +1013,15 @@ public:
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
+	// Optional DE25 pc386 COM1 serial bridge configuration.
+	virtual Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 serial is unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
+    virtual Error PrepareNds(AdmittedCorePackage*, const NdsLaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "DS loader unavailable", "admission"}; }
     virtual Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Model 3 loader unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
@@ -1081,6 +1116,11 @@ public:
 	virtual Error SendMouseRelative(std::int16_t, std::int16_t, std::uint8_t)
 	{
 		return {ErrorCode::unsupported_interface, "relative mouse is unavailable", "input"};
+	}
+	// Native lower LCD coordinates, already mapped by the presenter.
+	virtual Error SetNdsTouch(unsigned, unsigned, bool)
+	{
+		return {ErrorCode::unsupported_interface, "DS stylus is unavailable", "input"};
 	}
 	virtual Error SetKeyboardHid(const KeyboardHidRows&)
 	{
@@ -1268,6 +1308,8 @@ public:
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
+    Error LoadNdsCore(const std::string& directory, const std::string& package_id,
+        const NdsLaunchFiles&);
     Error LoadModel3Core(const std::string& directory, const std::string& package_id,
         const Model3LaunchFiles&);
 	Error LoadCore(const std::string& directory,
@@ -1278,7 +1320,8 @@ public:
 		const InitialComputerMedia* initial_media = nullptr,
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr);
+		const Pc386MidiConfig* midi = nullptr,
+		const Pc386SerialConfig* serial = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);
@@ -1290,7 +1333,9 @@ public:
 	Error LoadROMCore(const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
 	// game_id keys the per-game record of a machine that keeps one.
 	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr, const std::string& game_id = "");
-	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
+	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&,
+		const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr,
+		const std::string& data_root = "", const std::string& game_id = "");
 	// Launch-time firmware upload: `firmware_path` is the ROM source the link
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,
@@ -1338,6 +1383,9 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
+	// Absolute stylus snapshot on the physical 1280x720 HDMI surface.
+	Error SetNdsTouch(const std::string& instance, const std::string& package_id,
+		std::uint64_t generation, unsigned x, unsigned y, bool down);
 	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.

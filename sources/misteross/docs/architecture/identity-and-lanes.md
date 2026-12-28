@@ -4,7 +4,7 @@ Part of [Current build architecture](../architecture.md).
 
 ## Functional input identity
 
-Pong, ZX81, Coleco, SMS and SG-1000 use functional
+Pong, ZX81 and Coleco use functional
 identity 2 exclusively. Both Python and CLI entrypoints default to 2 and reject
 other identity versions. Native oracle/diagnostic records without the design-v1
 policy retain their legacy identity semantics. Normal source-closed producers
@@ -12,7 +12,7 @@ and board firmware use design-v1 while retaining record format 2. pc386,
 fes.pcxt-dos and managed DE25 Dreamcast use design-v2 (below). Design-input
 changes receive new embedded IDs; packaging/toolchain-only changes retain the
 design ID. Existing artifacts and caches are never relabelled or deleted.
-ZX81, SMS, SG-1000, Apple II, C64, Spectrum and Atari ST use format 3 to seal
+ZX81, C64, Spectrum and Atari ST use format 3 to seal
 one ROM map. The factory Coleco package and its MegaCart development producer
 use format 4 for two ordered ROM sources and one sealed map. ROM-less producers
 keep format 2.
@@ -174,15 +174,13 @@ Both working-tree and historical Git-object validation apply the recorded
 policy. Existing format-1 and format-2 records without that parameter retain
 their original semantics, including documentation in declared roots.
 
-Factory producers, including RISC-V, select committed per-producer roots from
+Factory producers select committed per-producer roots from
 `scripts/source_closures.json`, setting `parameters.source_closure_mode` to
 `audited-v1`. Their provenance closure covers the declared import, HDL, recipe,
 ABI and toolchain-lock inputs rather than the entire scripts and shared-core trees.
 Python and traced compiler reads and directory listings enforce these roots;
 an uncovered source access fails the build. Other producers retain the broad
-roots. RISC-V's closure includes its firmware, CPU, board constraints and tool
-helpers while excluding unrelated DE25 producers; the canonical record retains
-its 64 KiB limit. The operator workflow and nightly broad-rebuild comparison are in the
+roots. The canonical record retains its 64 KiB limit. The operator workflow and nightly broad-rebuild comparison are in the
 FES [core-key guide](../../../../docs/core-key-narrowing.md).
 
 The functional producers trace synthesis and each route attempt with
@@ -229,15 +227,14 @@ capturing transient scheduler state; the actual grant is retained in route logs.
 Historical combined-key records retain their original hashing semantics.
 HIP and CUDA routes match each other and the CPU reference, so the bitstream
 does not depend on which physical GPU was granted. The route log line
-`FES-GPU-GRANT <id>` names the physical GPU that routed. SMS `build-summary.json`
-copies that grant, and the requested index, onto `route`; slot-card summaries
-copy them onto `gpu`. Neither copy enters `BUILD_ID`. The record also includes
+`FES-GPU-GRANT <id>` names the physical GPU that routed. Slot-card summaries
+copy that grant, and the requested index, onto `gpu`. The copy does not enter `BUILD_ID`. The record also includes
 KFD topology, kernel, executable bytes (including the Yosys ABC9 helper
 `yosys-abc`), dynamic-library bytes and installed tool support data. Missing
 ABC or required Intel ALM support files reject the functional lane.
 Only a single routing device is supported in this lane; use
 `--identity-version 2 --gpu-devices 0` for Coleco/ZX81, optionally with
-`--best-fmax`, or `--identity-version 2 --gpu-device 0` for Pong/SMS/SG-1000. Those
+`--best-fmax`, or `--identity-version 2 --gpu-device 0` for Pong. Those
 flags size or label the request. They do not pin the lease. Execution
 inputs are rechecked before sealing and their full description is retained in
 `build-summary.json`; the canonical record includes their digest. Installation
@@ -312,10 +309,9 @@ The `0a253257` schema review is recorded in the
 
 Each lock resolves to the shared installs of the tools it pins. Menu and ZX81 pin
 nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
-multipliers), Pong's lock pins `552ba246` (fes#887), RISC-V's `8f453ebc`
-(fes#945), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
+multipliers), Pong's lock pins `552ba246` (fes#887), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
 (current main includes #296 and #299, retaining #289, #290, #292); each
-of those nextpnr pins is its own install. Apple II and Atari ST (fes#910) pin nextpnr
+of those nextpnr pins is its own install. Atari ST (fes#910) pins nextpnr
 `5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum and C64 pin
 nextpnr main `bd7a1c0d`, which contains #276 as merged and keeps that map.
 Coleco keeps the F0/F1 map on `bec82e36`. The nine
@@ -586,7 +582,7 @@ and data byte; console address decoding stays in `coleco_machine.sv`. Three
 10-bit tone dividers and a TI 15-bit noise register feed a signed 16-bit mono
 mix with 2 dB attenuation steps, duplicated into stereo. The programmable
 interface follows the [TI SN76489AN data sheet](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf).
-The level table and latch/data approach reuse the earlier SMS implementation
+The level table and latch/data approach reuse an earlier Master System implementation
 from misteross commit `6f56a8f`; Coleco uses TI SN76489A noise feedback/output
 delay and a period-zero reload of 1024, following the hardware-verified
 [MAME chip implementation](https://github.com/mamedev/mame/blob/master/src/devices/sound/sn76496.cpp).
@@ -604,15 +600,14 @@ zero, while PLL unlock gates data immediately and resets framing. Transfer
 state survives lock loss to avoid interpreting a stale acknowledgement as a
 new sample. V11 reaches two qualified PLL sites, so Coleco uses a shared fractional
 417.792 MHz VCO for system 52.224 MHz (C8) and audio 12.288 MHz (C34), plus
-the separate video PLL. The shared `fes_z80_ce.sv` supplies Coleco, SG-1000
-and SMS with alternating CPU half-cycle enables at an exact average
+the separate video PLL. The shared `fes_z80_ce.sv` supplies Coleco
+with alternating CPU half-cycle enables at an exact average
 3,579,545 Hz, independently of the 52.224 MHz transport and reset. Its phase
 error stays below one system clock.
 The TMS9918 logical raster now uses its independent fractional 60 Hz enable.
 HDMI video timing stays 74.25 MHz and audio stays 48 kHz.
 The producer checks all three timing domains and each audio output pad before
-packaging. SG-1000 and SMS use the same shared 52.224/12.288 MHz
-system/audio PLL and coherent PCM-to-I2S crossing.
+packaging.
 
 `make sim-fes-coleco-audio` checks tone periods, attenuation, noise, coherent
 asynchronous stereo transfer, serial padding, hold and lock loss. The existing
@@ -668,8 +663,8 @@ Registered FES producers select compiler pins from their corresponding
 `cores/fes-<core>/toolchain.lock`. The shared cache holds one install per tool,
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
-(`552ba246`), RISC-V (`8f453ebc`), Apple II and Atari ST (`5fe55f3d`),
-Spectrum and C64 (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
+(`552ba246`), Atari ST (`5fe55f3d`),
+Spectrum (`bd7a1c0d`), C64 and RAM Tester (`219c260e`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
 `CACHE_ROOT=` variable. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not a policy
@@ -688,8 +683,8 @@ forms; Make clears `MAKEFLAGS`/`MFLAGS` for those producer recipes. Omitting
 producer's own `make toolchain-fes-<core>` target writes without a cache
 (`build/toolchain/fes-<core>`, or `build/toolchain/zx81-expansion` and
 `build/toolchain/fes-coleco-socket-v2`), so a core whose lock moves never reads
-another lock's tools. Quartus
-Coleco/SG-1000/SMS recipes are oracle-only. The ZX81 family's Quartus Lite
+another lock's tools. The
+Quartus Coleco recipe is oracle-only. The ZX81 family's Quartus Lite
 recipe is its registered producer, and its nextpnr build is advisory. No
 Quartus recipe is a nextpnr fallback.
 For a shared cache, the same `CACHE_ROOT=/absolute/cache` spelling selects
@@ -875,11 +870,12 @@ behavior and output remain unchanged.
 
 The Commodore 64 cartridge bus `fes.expansion.c64-bus` 1.0 uses
 `fes.c64-bus.sockets/1`: socket 1 is the ROM window and socket 2 is the I/O
-window, reusing the Apple II slot 2 and slot 4 placement rows and CRAM
+window, reusing the slot 2 and slot 4 placement rows and CRAM
 rectangles `(1769,32,2806,1722)` and `(1769,1722,2806,3442)`. The runtime
 admits only those two sockets.
 
-The Apple II slot bus `fes.expansion.apple2-bus` 1.0 uses the multi-socket
+The Apple II slot bus `fes.expansion.apple2-bus` 1.0, kept for the published
+package after its core left this tree, uses the multi-socket
 layout `fes.apple2-bus.slots/1`: physical sockets for slots 2, 4, 5 and 7,
 stacked in placement columns 24–28 at rows 1–18, 21–38, 41–58 and 61–78, with
 disjoint half-open CRAM rectangles `(1769,32,2806,1722)`,
@@ -926,7 +922,7 @@ FES factory package selection uses that native layout. Native physical
 linking requires fresh exact-shell placement, containment and timing evidence;
 the raster reservation has only 16 M10Ks and cannot hold native frame capture. The
 [native contract](../../../mister-packages/docs/video-parts.md#native-active-pixels)
-defines token validation and the initial geometry/encoding. Future RGB, SMS,
+defines token validation and the initial geometry/encoding. Future RGB,
 CRT and DDR profiles require separate implementation and evidence.
 
 The first video-parts layout is `fes.coleco-video.parts/1`. It reserves a

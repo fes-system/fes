@@ -58,15 +58,18 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		case u.UnusedObjects == 0:
 			unused = "nothing to remove"
 		case a.settingsConfirm == "storage-unused":
-			unused = fmt.Sprintf("%s  ·  A again to remove", formatStorageSize(u.UnusedBytes))
+			unused = a.padHintLocked(fmt.Sprintf("%s  ·  A again to remove", formatStorageSize(u.UnusedBytes)))
 		default:
 			unused = fmt.Sprintf("%s  ·  %s", storageItems(u.UnusedObjects), formatStorageSize(u.UnusedBytes))
 		}
 	}
 	rows := []SettingsRow{
-		{ID: "storage-space", Label: "Card space", Value: space},
-		{ID: "storage-media", Label: "Library media", Value: media},
-		{ID: "storage-unused", Label: "Unused media", Value: unused},
+		{ID: "storage-space", Label: "Card space", Value: space,
+			Description: "How much room is left on the SD card for games, saves and downloads."},
+		{ID: "storage-media", Label: "Files FES keeps", Value: media,
+			Description: "Copies FES keeps itself: ROMs and disks you chose in a system's Set up, and saved programs. Games in your games folders are not counted here."},
+		{ID: "storage-unused", Label: "Files nothing uses", Value: unused,
+			Description: "Copies FES keeps that no game or system uses any more. A removes them; your games folders are not touched."},
 	}
 	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
 		dp := st.usage.DataPartition
@@ -82,9 +85,9 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 			expandVal = "blocked (" + dp.BlockedReason + ")"
 		case a.settingsConfirm == "storage-expand":
 			if dp.Action == "create" {
-				expandVal = fmt.Sprintf("create %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+				expandVal = a.padHintLocked(fmt.Sprintf("create %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes)))
 			} else {
-				expandVal = fmt.Sprintf("expand to %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+				expandVal = a.padHintLocked(fmt.Sprintf("expand to %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes)))
 			}
 		default:
 			if dp.Action == "create" {
@@ -93,10 +96,20 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 				expandVal = fmt.Sprintf("%s -> %s", formatStorageUint64(dp.CurrentBytes), formatStorageUint64(dp.TargetBytes))
 			}
 		}
-		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal})
+		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal,
+			Description: "The part of the card where FES keeps saves and downloads. A grows it into empty space on the card."})
 	}
 	if st.page.Port != 0 {
-		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games from a computer", Value: a.contentPageValueLocked()})
+		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games page", Value: a.contentPageValueLocked(),
+			Description: "Open this address in a browser on your phone or computer to add or remove games and BIOS files."})
+		if st.page.PINRequired != nil {
+			pin := "On"
+			if !*st.page.PINRequired {
+				pin = "Off · anyone on your network can open it"
+			}
+			rows = append(rows, SettingsRow{ID: "storage-page-pin", Label: "Games page PIN", Value: pin,
+				Description: "Whether the games page asks for its PIN before it lets anyone add or remove files."})
+		}
 	}
 	return rows
 }
@@ -105,11 +118,59 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 // network and the PIN that page asks for.
 func (a *App) contentPageValueLocked() string {
 	page := a.storage.page
-	address := kitWiredAddressFrom(a.kitWiredStatusLocked())
-	if address == "" {
-		return fmt.Sprintf("no network  ·  PIN %s", page.PIN)
+	pin := "PIN " + page.PIN
+	if !contentPagePINRequired(page) {
+		pin = "no PIN"
 	}
-	return fmt.Sprintf("http://%s:%d  ·  PIN %s", address, page.Port, page.PIN)
+	address := contentPageURL(page, kitWiredAddressFrom(a.kitWiredStatusLocked()))
+	if address == "" {
+		return "no network  ·  " + pin
+	}
+	return address + "  ·  " + pin
+}
+
+func contentPagePINRequired(page hostclient.ContentPage) bool {
+	return page.PINRequired == nil || *page.PINRequired
+}
+
+// contentPageURL is the page's address for a browser on the same network, or
+// "" without a page or an address.
+func contentPageURL(page hostclient.ContentPage, address string) string {
+	if page.Port == 0 || address == "" {
+		return ""
+	}
+	return fmt.Sprintf("http://%s:%d", address, page.Port)
+}
+
+// toggleContentPagePINLocked turns the games page PIN off or back on.
+func (a *App) toggleContentPagePINLocked() {
+	st := &a.storage
+	if st.busy || st.page.PINRequired == nil || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	required := !*st.page.PINRequired
+	st.busy = true
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		page, err := client.SetContentPagePIN(ctx, required)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.busy = false
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't change the games page PIN."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.page = page
+		a.publishSetupStatusLocked(a.clockNowLocked())
+	}()
 }
 
 // kitWiredAddressFrom parses the kit's IPv4 address from a wired-link status string.

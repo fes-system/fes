@@ -101,6 +101,12 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 		app.Stop()
 		return err
 	}
+	inputs.usePlayerChoices(app.padPlayer)
+	if err := app.SetPlayerPortController(&inputs.ports); err != nil {
+		inputs.close()
+		app.Stop()
+		return err
+	}
 	inputs.seed(app)
 	if opts.Smoke {
 		var cancel context.CancelFunc
@@ -142,6 +148,9 @@ type directDisplay interface {
 	Config() gfx.FBConfig
 }
 
+// playInputInterval is how often a running machine's mouse and pads are read.
+const playInputInterval = 4 * time.Millisecond
+
 // framebufferLoop renders the shared App; it never programs an FPGA or
 // launches a title during smoke checks. Injected input/device keep it testable.
 func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device, poll func(*App, time.Time) (bool, error), label string) error {
@@ -150,6 +159,11 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 	defer destroyTextures(dev, textures)
 	ticker := time.NewTicker(time.Second / 30)
 	defer ticker.Stop()
+	// A machine reads its mouse and pads every video frame, so while one has
+	// them they are read far more often than the menu is drawn.
+	playInput := time.NewTicker(playInputInterval)
+	defer playInput.Stop()
+	var playInputDue <-chan time.Time
 	parked := false
 	frames := 0
 	defer app.reportSessionReady(false, 0)
@@ -177,6 +191,17 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 				return fmt.Errorf("%s smoke: %w", label, ctx.Err())
 			}
 			return nil
+		case due := <-playInputDue:
+			quit, err := poll(app, due)
+			if err != nil {
+				return err
+			}
+			if quit {
+				return nil
+			}
+			if !app.coreOwnsPadInput() {
+				playInputDue = nil
+			}
 		case scheduled := <-ticker.C:
 			app.mu.Lock()
 			ipcFailure := app.displayIPCFailure
@@ -205,12 +230,17 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			if quit {
 				return nil
 			}
+			playInputDue = nil
+			if !fenced && app.coreOwnsPadInput() {
+				playInputDue = playInput.C
+			}
 			polled := time.Now()
 			app.Tick(scheduled)
 			ticked := time.Now()
 			snap := app.Snapshot()
 			if display, ok := dev.(*gfx.MenuDisplay); ok && (snap.Surround.Active || snap.Surround.Machine != "") {
 				snap.Surround.Picture = display.SessionPicture()
+				snap.Surround.Paused = display.SessionPaused()
 			}
 			snapped := time.Now()
 			wasPaused := hold.paused

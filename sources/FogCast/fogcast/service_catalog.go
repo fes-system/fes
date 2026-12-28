@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,6 +103,7 @@ func (s *Service) scanLocked(ctx context.Context) (catalog.ScanReport, error) {
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	_ = s.ScanMedia(ctx)
 	return report, nil
 }
@@ -153,6 +155,7 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	return report, nil
 }
 
@@ -470,6 +473,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 	if !ok {
 		return catalog.WindowPage{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
+	if len(query.CoreIDs) != 0 && query.CoreEntryKind == "" &&
+		(len(query.Platforms) == 0 || slices.Contains(query.Platforms, protocol.ArcadePlatform)) {
+		ids, err := s.arcadeGameIDs(ctx, query.CoreIDs)
+		if err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		query.CoreGameIDs = ids
+	}
 	page, err := windower.QueryWindow(ctx, query)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -484,10 +495,21 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform || system == protocol.ArcadePlatform || system == protocol.Model3Platform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
-		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
-		(system == protocol.N64Platform && s.n64Boot != "") ||
-		(system == protocol.PsxPlatform && s.psxBIOS != "") || (system == protocol.DreamcastPlatform && s.dreamcastBIOS != "")
+	switch system {
+	case catalog.CorePlatform, protocol.ArcadePlatform, protocol.Model3Platform:
+		return true
+	case protocol.Sega32XPlatform:
+		return s.sega32xBootROMs() != ""
+	}
+	configured := map[protocol.System]string{protocol.DreamcastPlatform: s.dreamcastBIOS, protocol.PceCDPlatform: s.pceCDSystemCard, protocol.MegaCDPlatform: s.megaCDBIOS,
+		protocol.NeoGeoPlatform: s.neoGeoBIOS, protocol.N64Platform: s.n64Boot, protocol.PsxPlatform: s.psxBIOS}
+	path, ok := configured[system]
+	if !ok {
+		return false
+	}
+	// The BIOS folder of the system's games folder stands in for a setting;
+	// a launch names any file still missing from it.
+	return path != "" || len(s.SystemBIOSFolders(system)) > 0
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {
