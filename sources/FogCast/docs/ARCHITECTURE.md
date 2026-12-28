@@ -4479,7 +4479,8 @@ game's system and the port's systems are searched first, then any other
 BIOS folder for a file the slot names, or the only file there of its size.
 Such a system is launchable once it has a games folder (or its setting is
 set), with or without a BIOS folder: Play then always reaches the host, whose
-launch says which file is missing and where to put it, and reads the folder
+launch says which file is missing and where to put it (`SafeTargetDiagnostic`
+lets exactly these host-built texts through to the launch answer), and reads the folder
 again at each launch, so a file uploaded since needs no restart. Before, a
 system without a BIOS folder was browse-only, and the kit fell back to
 starting its scanned games as plain cartridges, without the BIOS and
