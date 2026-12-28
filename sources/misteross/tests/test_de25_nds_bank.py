@@ -350,6 +350,38 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                     with self.subTest(target=target, replacement=replacement), self.assertRaises(BuildError):
                         bank.review_reports(self.reports)
 
+    def test_single_c4_routes_all_three_address_decoders(self):
+        prefix = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+        c4 = prefix + 'C4_X67_Y42_N0_I11_dff'
+        files = {self.reports / name: (self.reports / name).read_text().splitlines(True)
+                 for name in ('topology.tsv', 'paths.tsv')}
+
+        def write(*targets):
+            for path, lines in files.items():
+                with path.open('w') as stream:
+                    for line in lines:
+                        if prefix not in line:
+                            stream.write(line)
+                        elif prefix + 'R6' in line:
+                            for node in targets:
+                                stream.write(line.replace(prefix + 'R6_X76_Y40_N0_I13_dff', node))
+
+        write(c4)
+        bank.review_reports(self.reports)
+        report = self.reports / 'paths.tsv'
+        text = report.read_text()
+        hold = next(line for line in text.splitlines(True) if c4 in line and '\thold\t' in line)
+        for replacement in ('', hold.replace(bank.BUS, bank.REF, 1), hold.replace('0.023', '-0.001')):
+            report.write_text(text.replace(hold, replacement, 1))
+            with self.subTest(replacement=replacement), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+        for routes in ((c4.replace('Y42', 'Y43'),), (c4.replace('I11', 'I12'),),
+                       (c4, bank.ROUTER_R6), (c4, bank.ROUTER_C4, bank.ROUTER_R6),
+                       (c4, *bank.ROUTER_SPLIT), (bank.ROUTER_C4,)):
+            write(*routes)
+            with self.subTest(routes=routes), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+
     def test_retimed_discard_and_router_require_the_complete_fitted_loads(self):
         discard = 'guest|backing|discard'
         endpoints = (discard + '~DUPLICATE', discard + '~C4_X89_Y11_N0_I10_dff',

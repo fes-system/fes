@@ -155,6 +155,9 @@ PORT_ROUTER = re.compile(
 # C4 and R6 both register reduce_nor_3~0 from cmd_address[13:16].
 # The C4 copy drives the two other address decoders on the same clock.
 ROUTER_DECODE = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+# At X67 Y42 one C4 registers the command address comparison and
+# feeds all three decoders. This placement has no companion route.
+ROUTER_SINGLE = ROUTER_DECODE + 'C4_X67_Y42_N0_I11_dff'
 ROUTER_C4 = ROUTER_DECODE + 'C4_X66_Y40_N0_I17_dff'
 ROUTER_R6 = ROUTER_DECODE + 'R6_X69_Y45_N0_I7_dff'
 # In the other split the same decoder feeds a block input and an R4.
@@ -220,13 +223,15 @@ def topology(directory):
             all(n.startswith(VIDEO) for n in hdmi), 'nonlocal or missing HDMI loads')
     require(PORT_PIPELINE | LOCK_CLEAR <= port and any(n.startswith(SESSION) for n in port) and
             all(n in PORT_PIPELINE or PORT_CLIENT.fullmatch(n) or PORT_ROUTER.fullmatch(n) or
-                n in (PORT_WAIT, ROUTER_C4) or n in ROUTER_SPLIT or PORT_BLOCK.fullmatch(n) or
+                n in (PORT_WAIT, ROUTER_C4, ROUTER_SINGLE) or n in ROUTER_SPLIT or PORT_BLOCK.fullmatch(n) or
                 n.startswith((SESSION, ARCH)) for n in port),
             'changed AXI reset consumers')
-    require(ROUTER_C4 not in port or ROUTER_R6 in port, 'missing companion Avalon router register')
-    if ROUTER_SPLIT & port:
-        require({n for n in port if n.startswith(ROUTER_DECODE)} == ROUTER_SPLIT,
-                'changed Avalon router block input or R4 companion')
+    routes = {n for n in port if n.startswith(ROUTER_DECODE)}
+    require(ROUTER_C4 not in routes or ROUTER_R6 in routes, 'missing companion Avalon router register')
+    if ROUTER_SINGLE in routes:
+        require(routes == {ROUTER_SINGLE}, 'changed standalone Avalon router register')
+    if ROUTER_SPLIT & routes:
+        require(routes == ROUTER_SPLIT, 'changed Avalon router block input or R4 companion')
     data = PORT_BRIDGE + 'wr_reg_writedata'
     direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
     require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
