@@ -20,8 +20,8 @@ func TestFirstRunFitsAtSupportedSizes(t *testing.T) {
 				{"example.setup-controllers", "PICK UP A CONTROLLER"},
 				{"example.setup-update", "YOUR FES IS UP TO DATE"},
 				{"example.setup-start", "HOW DO YOU WANT TO START?"},
-				{"example.setup-systems", "Can't reach the catalog"},
 				{"example.setup-folders", "WHERE ARE YOUR GAMES?"},
+				{"example.setup-systems", "Can't reach the catalog"},
 			} {
 				snap := waitFor(t, app, step.id, func(s Snapshot) bool { return s.Room.ID == step.id && roomTextHas(s, step.text) })
 				assertSetupTextClearOfButtons(t, snap)

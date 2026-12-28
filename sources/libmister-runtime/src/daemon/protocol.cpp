@@ -68,6 +68,47 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseNdsLoad(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"image_path", "save_bytes", "firmware_path", "bios7_path", "bios9_path", "data_root", "game_id"};
+	if (!HasOnly(root, fields, sizeof(fields)/sizeof(fields[0]), &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "image_path", &image, &error)) return error;
+	const auto* bytes = Find(root, "save_bytes");
+	if (!Path(*path) || !PackageID(*id) || !Path(*image) || !BoundedInteger(bytes, 512, 1048576) ||
+		!NdsLaunchFiles::ValidSaveBytes(static_cast<std::uint32_t>(bytes->integer_value)))
+		return Invalid("invalid DS launch request");
+	NdsLaunchFiles files;
+	files.image_path = *image;
+	files.save_bytes = static_cast<std::uint32_t>(bytes->integer_value);
+	const auto optional_path = [&](const char* name, std::string& out) {
+		if (!Find(root, name)) return true;
+		const std::string* value = nullptr;
+		if (!StringMember(root, name, &value, &error) || !Path(*value)) return false;
+		out = *value;
+		return true;
+	};
+	if (!optional_path("bios7_path", files.bios7_path) || !optional_path("bios9_path", files.bios9_path) ||
+		files.bios7_path.empty() != files.bios9_path.empty() ||
+		!optional_path("firmware_path", files.firmware_path) || !optional_path("data_root", files.data_root))
+		return Invalid("invalid DS system files or data root");
+	if (Find(root, "game_id") || !files.data_root.empty()) {
+		const std::string* game = nullptr;
+		if (files.data_root.empty() || !StringMember(root, "game_id", &game, &error) ||
+			!native::ValidLibraryGameID(*game)) return Invalid("DS backup needs data_root and game_id");
+		files.game_id = *game;
+	}
+	parsed->operation = Operation::load_nds_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->nds = std::move(files);
+	return {};
+}
+
 Error ParseModel3Load(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -389,6 +430,32 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 	parsed->media_path = *path;
 	parsed->expected_package_id = *package;
 	parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
+	return {};
+}
+
+Error ParseNdsTouch(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id",
+		"expected_generation", "x", "y", "down"};
+	if (!HasOnly(root, fields, sizeof(fields)/sizeof(fields[0]), &error)) return error;
+	const std::string *instance = nullptr, *package = nullptr;
+	if (!StringMember(root, "runtime_instance", &instance, &error) ||
+		!StringMember(root, "package_id", &package, &error)) return error;
+	const auto* x = Find(root, "x");
+	const auto* y = Find(root, "y");
+	const auto* down = Find(root, "down");
+	if (!HexID32(*instance) || !PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!BoundedInteger(x, 0, 1279) || !BoundedInteger(y, 0, 719) ||
+		!down || down->type != json::Type::boolean)
+		return Invalid("invalid DS stylus report");
+	parsed->operation = Operation::set_nds_touch;
+	parsed->runtime_instance = *instance;
+	parsed->package_id = *package;
+	parsed->nds_x = static_cast<unsigned>(x->integer_value);
+	parsed->nds_y = static_cast<unsigned>(y->integer_value);
+	parsed->nds_down = down->boolean_value;
 	return {};
 }
 
@@ -945,6 +1012,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		operation == "load_initialized_composed_core")
 		return detail::ParseInitializedCoreRequest(root, operation, parsed);
 	if (operation == "load_dreamcast_core") return ParseDreamcastLoad(root, parsed);
+	if (operation == "load_nds_core") return ParseNdsLoad(root, parsed);
 	if (operation == "load_model3_core") return ParseModel3Load(root, parsed);
 	if (operation == "inspect_core" || operation == "load_core")
 		return detail::ParseInspectOrLoadCoreRequest(root, operation, parsed);
@@ -957,6 +1025,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseSetKeyboard(root, parsed);
 	if (operation == "load_media_stream")
 		return ParseLoadMediaStream(root, parsed);
+	if (operation == "set_nds_touch") return ParseNdsTouch(root, parsed);
 	if (operation == "send_mouse_relative")
 		return ParseSendMouseRelative(root, parsed);
 	if (operation == "set_keyboard_hid")

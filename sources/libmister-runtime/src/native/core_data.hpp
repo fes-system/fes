@@ -28,6 +28,10 @@ public:
 	static Error OpenGame(const std::string& root, const std::string& core_id,
 		const std::string& game_id, std::unique_ptr<CoreDataFile>* output,
 		const std::string& layout_id = generated::FesComputerInterfacePc386MachineID);
+	// Return an owned directory descriptor for raw per-game backup files.
+	// Use the same no-follow walk and parent syncs as record namespaces.
+	static Error OpenBackupDirectory(const std::string& root, const std::string& core_id,
+		const std::string& game_id, int* directory);
 	Error Read(CoreData*) const;
 	Error CheckWritable() const;
 	CoreDataFile(const CoreDataFile&) = delete;

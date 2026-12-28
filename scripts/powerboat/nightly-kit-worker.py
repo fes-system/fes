@@ -399,7 +399,6 @@ def accept(binding):
                 subprocess.run(["rsync", "-a", "--no-links", FARM + ":" + STORE + "/candidates/" + slot + "/", copy], check=True)
                 copy.rename(build)
         provenance = {}
-        candidate_arguments(build / "prepared.json", provenance)
         prepared = json.loads((build / "prepared.json").read_bytes())
         # A native family's package is built in its assembled tree (ADR 0013);
         # the kit still runs host and kit software at the nightly main.
@@ -409,6 +408,10 @@ def accept(binding):
                                    not all(re.fullmatch("[a-f0-9]{40}", native[k])
                                            for k in ("commit", "fes_ref", "assembled"))):
             raise ValueError("invalid native build location")
+        if native is not None and core == "fes.nds":
+            candidate_arguments(build / "prepared.json", provenance, native=native)
+        else:
+            candidate_arguments(build / "prepared.json", provenance)
         built = native["assembled"] if native else head
         if (prepared["sources"]["misteross"] != built or
                 any(req[k] != provenance[k] for k in ("package_id", "prepared_sha256", "archive_sha256")) or

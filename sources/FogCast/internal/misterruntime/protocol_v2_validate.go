@@ -587,6 +587,9 @@ func descriptorMediaWrite(d corepackage.Descriptor) bool {
 }
 
 func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaUnitStatus) bool {
+	if d.Core.ID == protocol.NDSCore {
+		return protocol.DeclaresNDS(d) && len(units) == 0
+	}
 	// Every bound unit must be one the descriptor makes durable: pc386 can
 	// bind its hard disk and both floppy drives at once.
 	bound := false
@@ -642,7 +645,9 @@ func protocol2MediaStatus(active Protocol2ActivePackage, capabilities Protocol2C
 		interfaces[index] = protocol.RuntimeInterface{ID: value.ID, Major: value.Major, Minor: value.Minor}
 	}
 	return &protocol.CorePackageStatus{
-		ABI:              protocol.RuntimeContract{ID: active.Descriptor.ABI.ID, Major: uint16(active.Descriptor.ABI.Major), Minor: uint16(active.Descriptor.ABI.Minor)},
-		ActiveInterfaces: interfaces, MediaUnits: capabilities.MediaUnits, PersistenceMode: active.PersistenceMode,
+		CoreID:             active.Descriptor.Core.ID,
+		ProgrammingProfile: active.Descriptor.Target.ProgrammingProfile,
+		ABI:                protocol.RuntimeContract{ID: active.Descriptor.ABI.ID, Major: uint16(active.Descriptor.ABI.Major), Minor: uint16(active.Descriptor.ABI.Minor)},
+		ActiveInterfaces:   interfaces, MediaUnits: capabilities.MediaUnits, PersistenceMode: active.PersistenceMode,
 	}
 }

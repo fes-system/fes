@@ -14,6 +14,7 @@ const (
 	DeviceKeyboard Device = iota
 	DeviceGamepad
 	DeviceMouse
+	DeviceNDSTouch Device = Device(protocol.InputDeviceNDSTouch)
 )
 
 type Kind uint8
@@ -24,6 +25,7 @@ const (
 	KindAxis
 	KindSystem
 	KindRelative
+	KindNDSTouch Kind = Kind(protocol.InputKindNDSTouch)
 )
 
 type Action uint8
@@ -82,6 +84,15 @@ type Event struct {
 	Action Action
 	Code   Code
 	Value  int32
+}
+
+// ValidNDSTouch checks the launcher sample before it reaches the bridge.
+// A press carries x in Value bits 0..15 and y in 16..31, with Code 1.
+// A release has both Value and Code zero.
+func ValidNDSTouch(e Event) bool {
+	frame := protocol.InputFrame{Player: e.Player, Device: uint8(e.Device), Kind: uint8(e.Kind), Action: uint8(e.Action), Code: uint16(e.Code), Value: e.Value}
+	_, _, _, ok := frame.NDSTouch()
+	return ok
 }
 
 // MouseEvent carries one transient vector and a complete left/right snapshot.
