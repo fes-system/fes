@@ -247,7 +247,8 @@ func (m *Manager) Sources() []SourceState {
 	return m.copySourcesLocked()
 }
 
-// SetChannel updates the active release channel across configured catalog sources.
+// SetChannel updates the active release channel across configured catalog
+// sources. The experimental cores feed has one channel and keeps it.
 func (m *Manager) SetChannel(channel string) {
 	if m == nil {
 		return
@@ -256,6 +257,9 @@ func (m *Manager) SetChannel(channel string) {
 	m.mu.Lock()
 	m.sourceGen++
 	for i := range m.sources {
+		if m.sources[i].Source.ID == corecatalog.ExperimentalSourceID {
+			continue
+		}
 		m.sources[i].Source.Channel = ch
 		m.sources[i].Index = nil
 		m.sources[i].FromCache = false
@@ -307,8 +311,8 @@ func (m *Manager) AddSource(src corecatalog.Source) error {
 	if !validCustomSourceIDRE.MatchString(id) {
 		return fmt.Errorf("invalid catalog source ID %q", src.ID)
 	}
-	if id == corecatalog.OfficialSourceID {
-		return errors.New("cannot add or replace official catalog source")
+	if id == corecatalog.OfficialSourceID || id == corecatalog.ExperimentalSourceID {
+		return errors.New("cannot add or replace a built-in catalog source")
 	}
 	baseURL, err := validateSourceBaseURL(src.BaseURL)
 	if err != nil {
@@ -379,6 +383,9 @@ func (m *Manager) RemoveSource(id string) error {
 	id = strings.TrimSpace(id)
 	if id == corecatalog.OfficialSourceID {
 		return errors.New("official catalog source cannot be removed")
+	}
+	if id == corecatalog.ExperimentalSourceID {
+		return errors.New("built-in catalog source can be turned off, not removed")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -549,6 +556,41 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 	}
 	return errors.Join(errs...)
 }
+
+// followedSource is the source whose row of coreID stands for the installed
+// package, and whether that source's package is an update when it differs.
+// A core follows the source it was installed from while that source lists it.
+// Another source's build of the same core is a separate choice, not an update.
+// lists maps each loaded source, in order, to the package it lists.
+func (m *Manager) followedSource(coreID, packageID string, lists []listedPackage) (sourceID string, updates bool) {
+	if len(lists) == 0 {
+		return "", false
+	}
+	if m.coreInfo != nil {
+		if e, ok, err := m.coreInfo.Get(coreID); err == nil && ok && e.PackageID == packageID {
+			for _, l := range lists {
+				if l.sourceID == e.SourceID {
+					return l.sourceID, true
+				}
+			}
+			for _, st := range m.Sources() {
+				if st.Source.ID == e.SourceID && st.Source.Enabled && st.Index == nil {
+					// Its list could not be read now, so another source's
+					// package must not be offered over it.
+					return lists[0].sourceID, false
+				}
+			}
+		}
+	}
+	for _, l := range lists {
+		if l.packageID == packageID {
+			return l.sourceID, true
+		}
+	}
+	return lists[0].sourceID, true
+}
+
+type listedPackage struct{ sourceID, packageID string }
 
 // fetchCoreIcon downloads the icon a recorded core's catalog entry names
 // into the core info store, where the launcher draws it on Home. An icon is

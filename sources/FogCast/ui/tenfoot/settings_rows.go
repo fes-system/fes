@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -482,6 +483,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	rows = append(rows,
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
+	if src, ok := a.findCatalogSourceLocked(corecatalog.ExperimentalSourceID); ok {
+		value := "Off"
+		if src.Enabled {
+			value = "On  ·  untested builds, in Get More"
+		}
+		rows = append(rows, SettingsRow{ID: "experimental-cores", Label: "Experimental cores", Value: value})
+	}
 	if a.kitSoftware != nil {
 		rows = append(rows, SettingsRow{ID: "kit-software", Label: "FES software", Value: a.settingsKitSoftwareValueLocked()})
 	}

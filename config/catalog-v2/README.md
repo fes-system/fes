@@ -122,6 +122,11 @@ channel itself. Kits keep the highest serial they have accepted and refuse a
 lower one, so rotation is: make a new farm key, issue a certificate with the
 next serial, publish it with the next nightly. No kit update is needed.
 
+The experimental cores feed
+([ADR 0017](../../docs/adr/0017-experimental-cores-feed.md)) works the same way
+with its own key: its certificate names source `org.fes.experimental` and
+channel `experimental`.
+
 Issue the certificate with the root key, then publish and verify nightly:
 
 ```sh

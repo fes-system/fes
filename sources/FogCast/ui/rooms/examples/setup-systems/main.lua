@@ -72,7 +72,8 @@ local function megabytes(bytes)
 end
 
 -- build_rows makes one row per family from the snapshot's ready cores, an
--- official source's entry winning over a second source's same core.
+-- installed core's own source winning over another source's same core, then an
+-- official source.
 local function build_rows(snap)
   local official = {}
   for _, s in ipairs(snap.sources or {}) do official[s.id] = s.official end
@@ -80,7 +81,10 @@ local function build_rows(snap)
   for _, c in ipairs(snap.cores or {}) do
     if c.status == "ready" then
       local have = by_core[c.core_id]
-      if not have or (official[c.source_id] and not official[have.source_id]) then by_core[c.core_id] = c end
+      if not have or (c.installed and not have.installed)
+        or (c.installed == have.installed and official[c.source_id] and not official[have.source_id]) then
+        by_core[c.core_id] = c
+      end
     end
   end
   local by_family, list = {}, {}
