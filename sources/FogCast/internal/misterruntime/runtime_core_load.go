@@ -330,7 +330,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if apiErr != nil {
 			return CoreActivation{}, false, apiErr
 		}
-	} else if libraryID != "" && protocol.DeclaresDreamcast(staged.Descriptor) {
+	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.DreamcastCore {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Dreamcast needs a BIOS and optional disc", Phase: "admission"}
 	}
 	m3 := machine != nil && machine.Model3Image != ""

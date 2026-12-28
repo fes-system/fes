@@ -16,7 +16,7 @@ const (
 // scanout diagnostic shares its name but cannot present a library session.
 func DeclaresDreamcast(d corepackage.Descriptor) bool {
 	if d.Format != 2 || d.Target.ProgrammingProfile != DreamcastProfile ||
-		d.Target.Platform != "de25_nano" || d.Core.ID == "" || d.Core.System != "dc" ||
+		d.Target.Platform != "de25_nano" || d.Core.ID != DreamcastCore || d.Core.System != "dc" ||
 		d.ABI != (corepackage.Contract{ID: "fes.application", Major: 1}) {
 		return false
 	}

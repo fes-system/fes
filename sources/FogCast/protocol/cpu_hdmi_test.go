@@ -106,23 +106,6 @@ func TestCpuHdmiCapableRequiresExactDE25CaptureContracts(t *testing.T) {
 			t.Fatalf("expected missing %s to disable CPU HDMI", iface)
 		}
 	}
-	dc := &CorePackageStatus{
-		CoreID:             "org.dreamcast-alt",
-		ProgrammingProfile: DreamcastProfile,
-		ABI:                RuntimeContract{ID: "fes.application", Major: 1, Minor: 0},
-		ActiveInterfaces: []RuntimeInterface{
-			{ID: "fes.video.session-display", Major: 1, Minor: 0},
-			{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
-			{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
-		},
-	}
-	if !CpuHdmiCapable(dc) {
-		t.Fatal("expected arbitrary Dreamcast profile core ID with required interfaces to be CPU HDMI capable")
-	}
-	dc.CoreID = ""
-	if CpuHdmiCapable(dc) {
-		t.Fatal("expected empty core ID to be rejected for Dreamcast CPU HDMI")
-	}
 }
 
 func TestCpuHdmiRequestValidation(t *testing.T) {

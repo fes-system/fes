@@ -158,7 +158,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				activationBudget: max(5*time.Minute, CdImportBudget(nds.Size)),
 				machine:          &protocol.LibraryMachineBinding{GameID: entry.GameID, NDSCard: &card}}, nil
 		}
-		if protocol.DeclaresDreamcast(inspection.Descriptor) || inspection.Descriptor.Target.ProgrammingProfile == protocol.DreamcastProfile {
+		if entry.CoreID == protocol.DreamcastCore || inspection.Descriptor.Target.ProgrammingProfile == protocol.DreamcastProfile {
 			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
 				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
 			}

@@ -9,7 +9,7 @@ func CpuHdmiCapable(p *CorePackageStatus) bool {
 		!activeInterface(p, RuntimeContract{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3}) {
 		return false
 	}
-	if p.ProgrammingProfile == DreamcastProfile && p.CoreID != "" && applicationMachine(p) {
+	if p.ProgrammingProfile == DreamcastProfile && p.CoreID == DreamcastCore && applicationMachine(p) {
 		return activeInterface(p, RuntimeContract{ID: "fes.capture.de25-native", Major: 1})
 	}
 	if p.ABI.ID == ComputerABIID && p.ABI.Major == 1 && (p.ABI.Minor == 0 || p.ABI.Minor == 1) &&
