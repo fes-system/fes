@@ -348,7 +348,7 @@ def source_urls(root, commit):
     record = json.loads(record_path.read_text())
     if not record['repository'].startswith(GITHUB):
         raise ValueError(f"{record['repository']} is not on GitHub, so its sources have no public URL")
-    family = record['repository'].replace(GITHUB, 'https://raw.githubusercontent.com/', 1)
+    family = record['repository'].removesuffix('.git').replace(GITHUB, 'https://raw.githubusercontent.com/', 1)
     owned = {f'{MISTEROSS}/{path}': path for path in record['files']}
     return lambda path: (f"{family}/{record['commit']}/{owned[path]}" if path in owned
                          else f"{GITHUB_RAW}/{record['fes_ref']}/{path}")
