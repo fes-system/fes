@@ -816,7 +816,8 @@ function on_input(cmd)
     return true
   end
   if cmd == "details" or cmd == "search" then
-    if screen == "ways" or screen == "browse" then type_address() return true end
+    -- Typing a server address only helps where this card opens shares.
+    if (screen == "ways" or screen == "browse") and shares.supported and not shares.unavailable then type_address() return true end
     if screen == "shares" then type_login() return true end
     return false
   end
@@ -1330,7 +1331,7 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and (where .. "Check the list, then FES offers the systems these games need.") or "Add games from your phone, a network share or a USB drive, or carry on and add them later."
+    local sub = total > 0 and (where .. "Check the list, then FES offers the systems these games need.") or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
     y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do

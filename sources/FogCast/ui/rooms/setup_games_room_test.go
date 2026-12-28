@@ -279,6 +279,10 @@ func TestSetupGamesOpensAUSBDrive(t *testing.T) {
 	if !strings.Contains(text, "can't open network shares yet") {
 		t.Fatalf("a card without FUSE should say shares need a newer card:\n%s", text)
 	}
+	// Without shares there is no server address to type.
+	if r.Input("details") {
+		t.Fatal("Y opened the address keys on a card that can't open shares")
+	}
 	press(t, r, "up") // the share card has nothing to pick: straight to USB
 	press(t, r, "select")
 	waitText(t, r, "PICK A FOLDER ON SANDISK", "ON THIS DRIVE\n")
