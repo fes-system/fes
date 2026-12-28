@@ -4180,8 +4180,8 @@
             "fes.audio.pcm-s16-stereo-48k"
           ],
           "pad": [
-            "coin",
-            "coin",
+            "select",
+            "select",
             "start"
           ],
           "settle": 6,
