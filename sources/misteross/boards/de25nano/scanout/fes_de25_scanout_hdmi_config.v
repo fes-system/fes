@@ -72,9 +72,10 @@ module fes_de25_scanout_hdmi_config #(
     reg [26:0] shift;
     reg scl, sda;
     // The signoff review names every register the two input synchronizers feed.
-    // Here those are nacked and done.
-    (* preserve, dont_merge *) reg nacked;
-    (* preserve, dont_merge *) reg done;
+    // Here those are nacked and done. OFF keeps Quartus from counting them as
+    // part of those synchronizers, which end before the logic here.
+    (* preserve, dont_merge, altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION OFF" *) reg nacked;
+    (* preserve, dont_merge, altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION OFF" *) reg done;
     wire tick = divider == QUARTER - 11'd1;
     wire start_slot = slot == 5'd0;
     wire stop_slot = slot == 5'd28;
