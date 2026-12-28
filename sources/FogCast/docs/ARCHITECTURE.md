@@ -1630,7 +1630,16 @@ body, non-hostless kit lease ownership, no active appliance-update exclusion,
 and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
 before running the guarded reboot command. `targetclient.Client.RebootKit`
 automatically acquires the kit lease when the kit is idle and refuses if
-another session holds the lease. Bare-metal FesOS kits do not run SSH or the
+another session holds the lease. `POST /v1/kit/shutdown` is the same route for
+`/sbin/poweroff` and answers `{"shutting_down":true}`. It arms no reboot
+backstop, because the watchdog would start the kit again, and runs the command
+five seconds after the answer, so the menu can say when the power may go off.
+Neither board can switch off its own power: a kit that shut down stays halted until its power is
+switched off and on. A host on the kit offers both to its own menu
+(Settings > Power) as `POST /api/v1/kit/power` with `{"action":"restart"}` or
+`{"action":"shutdown"}`. It refuses while another host holds the lease, then
+stops the running game the way Stop does, so saves are written; when that stop
+fails the kit keeps running. Bare-metal FesOS kits do not run SSH or the
 full native agent; OS-switch reboots there use `POST /v1/boot/os`.
 
 ## FPGA product admission

@@ -49,6 +49,7 @@ type serverOptions struct {
 	input                   InputController
 	development             DevelopmentController
 	kitReboot               KitRebootController
+	kitShutdown             KitShutdownController
 	diagnostics             DiagnosticController
 	update                  *applianceupdate.Service
 }

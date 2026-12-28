@@ -114,6 +114,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsStorageRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
+	case settingsSectionPower:
+		return a.settingsPowerRowsLocked()
 	case settingsSectionDiagnostics:
 		return a.settingsDiagnosticRowsLocked()
 	case settingsSectionBrowse:
@@ -150,6 +152,9 @@ func (a *App) settingsSectionsLocked() []string {
 	ids = append(ids, settingsSectionUpdates, settingsSectionAbout)
 	if a.allCores {
 		ids = append(ids, settingsSectionBrowse)
+	}
+	if a.settingsPowerAvailableLocked() {
+		ids = append(ids, settingsSectionPower)
 	}
 	return ids
 }
@@ -228,6 +233,8 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		return "Name, setup, reset"
 	case settingsSectionBrowse:
 		return "Layout, Home, attract, regions"
+	case settingsSectionPower:
+		return "Restart, shut down"
 	}
 	return ""
 }
@@ -800,6 +807,15 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "erase settings", "Up/Down cancel", leave)
 		}
 		return settingsActionHint(kind, "reset", "", leave)
+	case settingsPowerRestart, settingsPowerShutDown:
+		action := "restart"
+		if id == settingsPowerShutDown {
+			action = "shut down"
+		}
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, action, "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, action, "", leave)
 	case "add-target":
 		return settingsActionHint(kind, "add target", "", leave)
 	case "save-targets":
