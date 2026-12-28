@@ -1175,10 +1175,11 @@ A title whose game comes on several disks or tapes holds them as a per-unit set.
 Each slot in `media` holds its primary medium (`media_id`), optional `name`, and
 `more` listing disks 2 to N in order, each with the basename it was imported
 under. All members go in that unit's drive, so every one takes that slot's role
-(`disk`, `cassette`, or `cd`) and must fit that drive as the installed package
+(`disk`, `cassette`, `floppy`, or `cd`) and must fit that drive as the installed package
 declares it: the same size and format checks as disk 1. The name must be a disk
 name for a disk drive and a tape name for a cassette deck, because a live change
-picks its path from the name. A set holds at most 16 media and no medium twice.
+picks its path from the name; a floppy drive takes the names its package reads,
+`.adf` for an Amiga and `.img`, `.ima` or `.vfd` for a PC. A set holds at most 16 media and no medium twice.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64 0

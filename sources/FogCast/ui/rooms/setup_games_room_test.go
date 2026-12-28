@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -25,6 +26,10 @@ type fakeGamesPlaces struct {
 	planned     []string
 	gotUsername string
 	gotPassword string
+	// slowPlan makes a plan wait until its request ends; planStopped
+	// is closed then.
+	slowPlan    bool
+	planStopped chan struct{}
 }
 
 func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
@@ -88,11 +93,17 @@ func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (hos
 	return listing, nil
 }
 
-func (f *fakeGamesPlaces) PlanGamesFolder(_ context.Context, root string) (hostclient.GamesFolderPlan, error) {
+func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.planned = append(f.planned, root)
-	return f.plans[root], nil
+	slow, plan := f.slowPlan, f.plans[root]
+	f.mu.Unlock()
+	if slow {
+		<-ctx.Done()
+		close(f.planStopped)
+		return hostclient.GamesFolderPlan{}, ctx.Err()
+	}
+	return plan, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -301,5 +312,43 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("destination = %+v, want setup_continue", d)
+	}
+}
+
+// Opening a folder while the one above it is still being sorted stops that
+// plan, and the folder opens: on a share the plan would hold it up.
+func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:      hostclient.NetworkShares{Supported: true},
+		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames:  map[string][]string{"192.168.10.5": {"Games"}},
+		slowPlan:    true,
+		planStopped: make(chan struct{}),
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
+			}},
+			"/run/fogcast/shares/Games/NES": {Path: "/run/fogcast/shares/Games/NES", Folders: []hostclient.GamesFolder{
+				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3},
+			}},
+		},
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "Games\n")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON NAS", "NES\n")
+	press(t, r, "down")
+	press(t, r, "select") // Use this folder: the plan waits
+	waitText(t, r, "Looking through")
+	press(t, r, "up")
+	press(t, r, "select") // open NES
+	waitText(t, r, "Hacks\n")
+	select {
+	case <-svc.planStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the plan of the folder above kept running")
 	}
 }

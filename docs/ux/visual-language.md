@@ -61,8 +61,9 @@ classes) and a cover shelf. A game that runs on exactly one Ready system plays
 on Confirm; any other opens Game info, whose Play on list pairs each release
 with the cores that run it. SYSTEMS shows a class rail with counts and a wall
 of machine tiles grouped by maker; Confirm opens that machine's system view.
-FES cores are the norm, so only a machine with a MiSTer port carries a PORT
-badge. Settings (and Get More with a catalog) are Home's header routes. The
+Every core is credited by name to the project it comes from (FES, MiSTer,
+JTCORES): on the band across the top of its tile, on its system view and beside
+it in Play on. Settings (and Get More with a catalog) are Home's header routes. The
 kit name sits at the footer's right end. At Home's root, Back keeps Home open;
 the built-in Home is the fallback when another Home room cannot open. System
 setup and Sinclair setup remain internal templates opened from a selected

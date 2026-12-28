@@ -387,5 +387,19 @@ func (m *Mapper) mapMouse(typ, code uint16, value int32) (remoteinput.Event, boo
 	return remoteinput.Event{}, false
 }
 
+// ResyncMouse carries on after the kernel dropped reports: the motion in them
+// is gone and the buttons are as given. The event it returns says so.
+func (m *Mapper) ResyncMouse(left, right bool) remoteinput.Event {
+	m.mouseX, m.mouseY, m.mouseButtons, m.mouseDirty = 0, 0, 0, false
+	for code, down := range map[uint16]bool{272: left, 273: right} {
+		if !down {
+			delete(m.suppressed, code)
+		} else if !m.suppressed[code] {
+			m.mouseButtons |= 1 << (code - 272)
+		}
+	}
+	return remoteinput.MouseEvent(0, 0, m.mouseButtons)
+}
+
 // MouseFault reports lost relative counts; reconnect instead of silently wrapping.
 func (m *Mapper) MouseFault() bool { return m != nil && m.mouseFault }
