@@ -684,6 +684,25 @@ def _note_keep_out(board: dict, reason: str) -> None:
             print(f"de25_pool: {short_name(board['serial'])} is not taking jobs: {reason}", file=sys.stderr, flush=True)
 
 
+def _renew_record(board: dict) -> None:
+    """Let the job that just got a joined kit find it as its person left it.
+
+    ``kit_join.py`` updates the record every few minutes. A kit released sooner after a
+    change would fail the job's own check, and then stay out of the pool. If the kit
+    cannot be read now, the old record stays and that check decides.
+    """
+    if not board.get("joined"):
+        return
+    try:
+        import kit_join  # It imports this module.
+        changed = kit_join.renew(board)
+    except Exception as error:  # noqa: BLE001 - the job must still run and release the kit
+        print(f"de25_pool: {board['kit_id']}: its record stays as it was: {error}", file=sys.stderr, flush=True)
+        return
+    if changed:
+        print(f"de25_pool: {board['kit_id']}: renewed its record: {changed}", file=sys.stderr, flush=True)
+
+
 def _show_user(board: dict, owner: str | None) -> None:
     """Name the job on the kit's Home screen, or clear the name."""
     if owner is None:
@@ -1893,6 +1912,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                      *, needs_serial: bool = False) -> int:
     name, board, fds = claim
     try:
+        _renew_record(board)
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         owner_tag = f"; requested_by={owner}" if owner else ""
         serial_tag = "; needs_serial=True" if needs_serial else ""
