@@ -44,6 +44,7 @@ def source_roots() -> set[str]:
     roots.update(("boards/de25nano/zx81", "cores/fes-zx81/openrom"))
     roots.update(_common.repo_rel(path) for path in zx81_firmware.INPUTS)
     roots.update((
+        zx81_pkg.RECIPE,
         "boards/de25nano/pc386/derive.py",
         "boards/de25nano/zx81/rtl/fes_zx81_min_core.v",
         "boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v",

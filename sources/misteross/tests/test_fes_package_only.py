@@ -11,6 +11,8 @@ from tests.producer_fixture import clean_module, EXECUTION
 ROOT = Path(__file__).resolve().parents[1]
 
 class PackageOnlyTests(unittest.TestCase):
+    producers = ('pong', 'coleco_oss', 'c64_oss')  # a core family runs these over its own
+
     @classmethod
     def setUpClass(cls):
         cls.fixture, cls.root = clean_module(ROOT)
@@ -18,7 +20,7 @@ class PackageOnlyTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.fixture.cleanup()
     def test_normal_producers_default_to_two_and_reject_one(self):
-        for name in ('pong', 'zx81_oss', 'coleco_oss', 'c64_oss'):
+        for name in self.producers:
             module = importlib.import_module('scripts.build_fes_' + name)
             with self.subTest(producer=name):
                 args = (self.root, 'https://example.invalid/fes', 'a' * 40, {'yosys': 'fixture'})
@@ -28,13 +30,11 @@ class PackageOnlyTests(unittest.TestCase):
                     module.create_build_record(*args, identity_version=1, execution=EXECUTION)
                 with self.assertRaisesRegex(ValueError, 'controlled execution'):
                     module.create_build_record(*args)
-    def test_cli_rejects_legacy_zx81_and_main_programming(self):
-        from scripts import build_fes_zx81_oss as zx81, program
-        for action, flags in ((zx81.main, ['--legacy']), (program.parse_args, ['--transport', 'mister'])):
-            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit) as raised:
-                    action(flags)
-                self.assertEqual(raised.exception.code, 2)
+    def test_cli_rejects_main_programming(self):
+        from scripts import program
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            program.parse_args(['--transport', 'mister'])
+        self.assertEqual(raised.exception.code, 2)
     def test_live_source_rejects_standalone_and_arbitrary_module(self):
         from scripts import fes_build_common as common
         repo = self.root.parent.parent

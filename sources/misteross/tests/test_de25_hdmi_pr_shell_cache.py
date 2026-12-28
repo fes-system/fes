@@ -592,16 +592,6 @@ print(json.dumps({
             for pid in after['personas']:
                 self.assertNotEqual(after['persona_keys'][pid], changed['persona_keys'][pid], pid)
 
-    def test_zx81_roots_cover_the_files_its_staging_copies(self):
-        roots = producer.persona_source_roots('zx81')
-        for path in ('boards/de25nano/pc386/derive.py',
-                     'boards/de25nano/zx81/rtl/fes_zx81_min_core.v',
-                     'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
-                     'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
-                     'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-                     'cores/fes-common/rtl/fes_hps_ddr_guard.v'):
-            self.assertTrue(producer._under(path, roots), path)
-
     def test_every_record_input_is_static_or_owned_by_a_persona(self):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()

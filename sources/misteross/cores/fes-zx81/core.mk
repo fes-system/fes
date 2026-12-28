@@ -299,7 +299,7 @@ sim-fes-zx81-clock:
 		cores/fes-zx81/rtl/zx81_machine_clock.v "$(CURDIR)/cores/fes-zx81/sim/clock_tb.cpp"
 	@build/sim/fes-zx81-clock/Vzx81_machine_clock
 sim-fes-zx81-ay:
-	@python3 -m unittest tests.test_zonx_ay tests.test_zonx_firmware -v
+	@python3 -m unittest tests.test_zonx_ay tests.test_zx81_zonx_firmware -v
 
 # The PR-tier smoke run (fes/core.toml): boot and a few frames.
 .PHONY: sim-fes-zx81-smoke
