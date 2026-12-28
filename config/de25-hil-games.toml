@@ -109,6 +109,16 @@ system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/arkanoid.zip", to = "mame/arkanoid.zip" }]
 mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7", path = "releases/Arkanoid (W).mra", sha256 = "47a13f2a00a53bbc512e711bb28aee0db08479c0f2a4cb4ae0dfc40316b8c78d" }
 
+[cores."mister.ladybug"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/ladybug.zip", to = "mame/ladybug.zip" }]
+mra = { repo = "Arcade-LadyBug_MiSTer", commit = "e59ccc75e5b13df86b0c7890cab559050d4a6878", path = "releases/Lady Bug.mra", sha256 = "bdb2c75382ebdaf555e7fea83e7d82d097abd1d1103a0f1174ab9ea85c0e9d74" }
+
+[cores."mister.taitosj"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/elevator.zip", to = "mame/elevator.zip" }]
+mra = { repo = "Arcade-TaitoSystemSJ_MiSTer", commit = "291ab995e2642a94aef3fb94d9b706b9bc2083ca", path = "releases/Elevator Action.mra", sha256 = "019efef7363dfdda3fe0b1e50e78335de0223b47d0cdd66ffb6379be274a8cb3" }
+
 # Native Step 1.0 arcade family; FogCast refuses bare core-entry launches
 # without a verified Step 1.0 ROM set.
 [cores."fes.model3"]
