@@ -137,8 +137,11 @@ type App struct {
 	// padProfiles is the saved profiles by GUID, read on first use.
 	// padProfilesUnread is a preferences file that could not be read, so a
 	// save would lose what it holds.
-	padProfiles          map[string]inputmap.Profile
-	padProfilesUnread    bool
+	padProfiles       map[string]inputmap.Profile
+	padProfilesUnread bool
+	// padPlayers is the player chosen for a pad by PadInfo.ID, read with
+	// padProfiles.
+	padPlayers           map[string]int
 	padProfileGen        uint64
 	padStateGen          uint64 // room.pads() changes: attach, leave, press, release, save
 	controllers          controllersState
@@ -607,6 +610,8 @@ type App struct {
 	bluetoothPairing map[string]bool
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
+	// padPortCount is how many players padPorts can assign.
+	padPortCount int
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string

@@ -1,11 +1,13 @@
 package hostapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -728,5 +730,125 @@ func TestContentPageOffersOnlyTheSystemsTheCoresPlay(t *testing.T) {
 	// Setting systems leaves the PIN alone.
 	if !page.pinRequired() {
 		t.Fatal("systems PUT turned the PIN off")
+	}
+}
+
+type contentBIOSFake struct {
+	*contentFake
+	packages []fogcast.InstalledCorePackage
+	bundled  protocol.BundledFirmwareList
+}
+
+func (f *contentBIOSFake) CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error) {
+	return f.packages, nil
+}
+
+func (f *contentBIOSFake) BundledFirmware(context.Context) (protocol.BundledFirmwareList, error) {
+	return f.bundled, nil
+}
+
+func zipHolding(t *testing.T, name string, size int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, err := w.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+	games := t.TempDir()
+	stDir := filepath.Join(games, "atari-st")
+	if err := os.MkdirAll(stDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkg := fogcast.InstalledCorePackage{}
+	pkg.Descriptor.Core = corepackage.Core{ID: "fes.atari-st", Name: "Atari ST"}
+	pkg.Descriptor.ROM = &corepackage.ROM{ID: "machine-rom", Role: protocol.FirmwareRole, SourceSize: 8192}
+	nes := fogcast.InstalledCorePackage{}
+	nes.Descriptor.Core = corepackage.Core{ID: "mister.nes", Name: "NES"}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "st", System: "atari-st", Path: stDir}}},
+		packages:    []fogcast.InstalledCorePackage{pkg, nes},
+		bundled: protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{
+			{Name: "EmuTOS", CoreID: "fes.atari-st", ROMID: "machine-rom", Size: 8192, FitsInstalled: true}}},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	body := `{"systems":["atari-st","nes"],"core_systems":{"fes.atari-st":"atari-st","mister.nes":"nes"}}`
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	readBIOS := func() []contentBIOS {
+		response := client.do(http.MethodGet, "/api/state", nil, true)
+		var state contentState
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+			t.Fatalf("state = %d", response.StatusCode)
+		}
+		return state.BIOS
+	}
+	bios := readBIOS()
+	if len(bios) != 1 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
+		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") {
+		t.Fatalf("bios = %+v", bios)
+	}
+	// Wrong size: refused, nothing kept.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos.img", make([]byte, 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong size = %d", response.StatusCode)
+	}
+	// A ZIP without a fitting file: refused after the upload, nothing kept.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=bad.zip", zipHolding(t, "x.img", 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad zip = %d", response.StatusCode)
+	}
+	// A zipped TOS and a plain one both land in BIOS.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos100.zip", zipHolding(t, "tos100.img", 8192), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("zip = %d", response.StatusCode)
+	}
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos206.img", make([]byte, 8192), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("plain = %d", response.StatusCode)
+	}
+	entries, _ := os.ReadDir(filepath.Join(stDir, "BIOS"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"tos100.zip", "tos206.img"}) {
+		t.Fatalf("BIOS folder = %v", names)
+	}
+	if bios := readBIOS(); !slices.Equal(bios[0].Files, []string{"tos100.zip", "tos206.img"}) {
+		t.Fatalf("files = %v", bios[0].Files)
+	}
+	// A core the page doesn't list is refused.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.nes&rom=machine-rom&name=a.img", make([]byte, 8192), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other core = %d", response.StatusCode)
+	}
+	// The upload starts no library scan: a BIOS is not a game.
+	fake.mu.Lock()
+	scans := fake.scans
+	fake.mu.Unlock()
+	if scans != 0 {
+		t.Fatalf("scans = %d", scans)
 	}
 }

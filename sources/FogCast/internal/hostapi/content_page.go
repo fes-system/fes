@@ -73,15 +73,18 @@ type ContentPage struct {
 	// choice in memory only.
 	settingsPath string
 
-	mu       sync.Mutex
-	pin      string
-	pinOff   bool
+	mu     sync.Mutex
+	pin    string
+	pinOff bool
 	// offered are the systems the kit's installed cores play, as the
 	// launcher last sent them; offeredKnown is false until it has.
 	offered      []protocol.System
 	offeredKnown bool
-	failures int
-	sessions map[string]time.Time
+	// coreSystems maps installed core ids to the system their catalog
+	// entry names, as the launcher sent them, for the BIOS part.
+	coreSystems map[string]protocol.System
+	failures    int
+	sessions    map[string]time.Time
 	// tries serializes wrong PINs, so the delay applies to all of them.
 	tries sync.Mutex
 
@@ -240,8 +243,9 @@ func (p *ContentPage) LoopbackHandler() http.Handler {
 		}
 		if r.Method == http.MethodPut {
 			var body struct {
-				PINRequired *bool              `json:"pin_required"`
-				Systems     *[]protocol.System `json:"systems"`
+				PINRequired *bool                      `json:"pin_required"`
+				Systems     *[]protocol.System         `json:"systems"`
+				CoreSystems map[string]protocol.System `json:"core_systems"`
 			}
 			if decodeSingleJSON(w, r, &body) != nil {
 				return
@@ -252,6 +256,9 @@ func (p *ContentPage) LoopbackHandler() http.Handler {
 			}
 			if body.Systems != nil {
 				p.SetSystems(*body.Systems)
+				p.mu.Lock()
+				p.coreSystems = body.CoreSystems
+				p.mu.Unlock()
 			}
 			if body.PINRequired != nil {
 				if err := p.SetPINRequired(*body.PINRequired); err != nil {
@@ -284,6 +291,7 @@ func (p *ContentPage) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", p.authorized(p.logout))
 	mux.HandleFunc("GET /api/state", p.authorized(p.state))
 	mux.HandleFunc("PUT /api/upload", p.authorized(p.upload))
+	mux.HandleFunc("PUT /api/bios", p.authorized(p.uploadBIOS))
 	mux.HandleFunc("DELETE /api/games/{id}", p.authorized(p.deleteGame))
 	mux.HandleFunc("POST /api/cleanup", p.authorized(p.cleanup))
 	return noStore(mux)
@@ -421,6 +429,8 @@ type contentState struct {
 	// PINOff is set when the page opens without the PIN, so it offers no
 	// Sign out.
 	PINOff bool `json:"pin_off,omitempty"`
+	// BIOS lists the firmware files the installed cores take.
+	BIOS []contentBIOS `json:"bios"`
 }
 
 func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
@@ -467,6 +477,10 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(state.Games[i].Title) < strings.ToLower(state.Games[j].Title)
 	})
+	if state.BIOS, err = p.biosState(r.Context()); err != nil {
+		writeSessionError(w, err)
+		return
+	}
 	p.scanMu.Lock()
 	state.Scanning = p.scanning || p.scanPending
 	p.scanMu.Unlock()
@@ -634,7 +648,14 @@ func (p *ContentPage) gameFile(ctx context.Context, gameID string) (string, stri
 // writeContentFile writes a hidden temporary file beside the target and
 // renames it into place only once every byte is on the card, so a broken
 // upload never leaves a half game where the scanner would read it.
-func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, length int64, replace bool) (err error) {
+func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, length int64, replace bool) error {
+	return p.writeContentFileChecked(folder, name, body, length, replace, func(string) error { return nil })
+}
+
+// writeContentFileChecked writes like writeContentFile, and runs check on the
+// finished temporary file before publishing it; an error from check keeps
+// nothing.
+func (p *ContentPage) writeContentFileChecked(folder, name string, body io.Reader, length int64, replace bool, check func(string) error) (err error) {
 	temp, err := os.CreateTemp(folder, ".fes-upload-*.part")
 	if err != nil {
 		return err
@@ -656,6 +677,9 @@ func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, leng
 		err = closeErr
 	}
 	if err != nil {
+		return err
+	}
+	if err := check(tempName); err != nil {
 		return err
 	}
 	if err := os.Chmod(tempName, 0o644); err != nil {
