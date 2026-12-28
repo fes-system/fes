@@ -348,7 +348,7 @@ $(BUILD_DIR)/tests/unit/pc386_net_test: tests/unit/pc386_net_test.cpp src/native
 
 $(BUILD_DIR)/tests/unit/pc386_net_service_test: tests/unit/pc386_net_service_test.cpp src/native/pc386_net_service.cpp src/native/pc386_net.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp
 	@mkdir -p "$(dir $@)"
-	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/pc386_net_service_test.cpp src/native/pc386_net_service.cpp src/native/pc386_net.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp -pthread -o "$@" 
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/pc386_net_service_test.cpp src/native/pc386_net_service.cpp src/native/pc386_net.cpp src/native/linux/menu_window.cpp src/native/diagnostic.cpp src/native/artifacts.cpp -pthread -o "$@"
 
 $(BUILD_DIR)/tests/unit/core_data_test: tests/unit/core_data_test.cpp src/native/core_data.cpp src/native/sha256.cpp
 	@mkdir -p "$(dir $@)"
@@ -480,7 +480,7 @@ $(BUILD_DIR)/tests/unit/protocol_test: tests/unit/protocol_test.cpp \
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/protocol_test.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
-		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@" 
+		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@"
 
 $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		tests/integration/daemon_server_test.cpp \
@@ -497,7 +497,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
-		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@" 
+		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@"
 
 $(TEST_BINS): $(TEST_HEADERS)
 
