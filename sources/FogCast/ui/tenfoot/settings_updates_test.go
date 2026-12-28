@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -358,7 +359,10 @@ func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, force bool) (rooms.C
 		f.mu.Lock()
 	}
 	defer f.mu.Unlock()
-	return f.snap, nil
+	// Setup tests advance jobs while the UI still reads the last snapshot.
+	snap := f.snap
+	snap.Jobs = slices.Clone(snap.Jobs)
+	return snap, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {

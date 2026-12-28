@@ -187,6 +187,9 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		if err := service.openNetworkShares(context.Background()); err != nil {
 			return fail("open network shares", err)
 		}
+		if err := service.openUSBGameDrives(context.Background()); err != nil {
+			return fail("open USB games drives", err)
+		}
 		service.corePackages = kitpackages.NewView(openKitCorePackages, kitpackages.NewFactory(kitpackages.FactoryRoot))
 	} else {
 		packageRoot := paths.CorePackages
@@ -284,6 +287,9 @@ func (s *Service) Close() error {
 		}
 		if s.networkShares != nil {
 			_ = s.networkShares.Close()
+		}
+		if s.usbGames != nil {
+			_ = s.usbGames.Close()
 		}
 		if s.monitorCancel != nil {
 			s.monitorCancel()

@@ -127,11 +127,11 @@ def browse(seconds: float = BROWSE_SECONDS) -> dict[str, str]:
     return {target: addresses.pop() for target, addresses in found.items() if len(addresses) == 1}
 
 
-def probe(address: str) -> dict[str, str]:
+def probe(address: str, script: str = PROBE) -> dict[str, str]:
     """Read one kit over SSH, without changing it."""
     kssh = os.environ.get("DE25_KSSH") or str(pool.DEFAULT_KSSH)
     try:
-        result = subprocess.run([kssh, address, PROBE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        result = subprocess.run([kssh, address, script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=KIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Unusable("it does not answer over SSH") from error

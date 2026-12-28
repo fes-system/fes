@@ -84,7 +84,7 @@ It is the registered producer for all four models. Until archive DeanoC/fes#1875
 the 16K RAM and Zon X carts into the shell, the registered packages have no
 expansion socket and those carts are unavailable.
 `make build-fes-zx81` is the advisory Yosys/nextpnr-mistral producer
-(`config/advisory-pnr-recipes.toml`) for the 2.0.0 socketed format-3 package. The package seals `rom-map.json` alongside
+(`advisory_recipes` in `cores/fes-zx81/fes/core.toml`) for the 2.0.0 socketed format-3 package. The package seals `rom-map.json` alongside
 the blank ROM RBF. The host sends the selected binary and optional expansion;
 the target Go linker composes the expansion and patches ROM INIT before loading.
 Python and Mistral remain producer/oracle tools, not kit dependencies. OSS uses the first-party NMOS Z80 (`fes_z80_nmos`), a 52.224 MHz system clock, registered M10K and

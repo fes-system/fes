@@ -323,7 +323,7 @@
       "paths": [],
       "recipe": true,
       "optional": false,
-      "quartus_role": "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
+      "quartus_role": "primary ZX81 package producer; nextpnr is advisory (advisory_recipes in this file)",
       "recipe_gpu_router": null,
       "producer_script": "scripts/build_fes_zx81_quartus.py",
       "library_standing": "supported",
@@ -335,7 +335,7 @@
         "nextpnr": "1eecf877"
       },
       "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
+      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `advisory_recipes` in its family file and accepts `--gpu-router HIP` or `CUDA`.",
       "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
       "features": "Settings: model (ZX81, ZX80, TS1000 or TS1500) and memory (16K or as sold), `fes.machine.model`. Media: format-3 `machine-rom` (the 8 KiB ZX81 ROM, then the 4 KiB ZX80 ROM) plus `fes.media.zx81-tape` and tape-write (`.p`, `.o` as a ZX80). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. Not in the bootstrap image. One core for the ZX81, ZX80, TS1000 and TS1500.",
@@ -353,7 +353,7 @@
         "sources/misteross/scripts/build_fes_zx81_oss.py",
         "sources/misteross/scripts/build_fes_zx81_quartus.py",
         "sources/misteross/cores/fes-zx81/quartus.lock",
-        "config/advisory-pnr-recipes.toml"
+        "sources/misteross/cores/fes-zx81/fes/core.toml"
       ],
       "tier_role": "play",
       "family": "zx81",
