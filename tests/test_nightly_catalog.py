@@ -341,14 +341,14 @@ class LiveChannelTest(unittest.TestCase):
         pin = "b" * 40
         (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
         # A previous build in the distribution checkout must never be signed.
-        folder = self.work / "generated-firmware/fes-open-c64"
+        folder = self.work / "generated-firmware/fes-xt-bios"
         folder.mkdir(parents=True)
         (folder / "manifest.json").write_text("stale")
-        record = dict(id="fes-open-c64", core_id="fes.c64", version="1.2", sha256="d" * 64)
+        record = dict(id="fes-xt-bios", core_id="fes.pcxt-dos", version="1.00", sha256="d" * 64)
 
         def build(output, *, root, commit, firmware):
             self.assertEqual((root, commit), (nightly_catalog.ROOT, pin))
-            self.assertEqual([f["id"] for f in firmware], ["fes-open-c64"])
+            self.assertEqual([f["id"] for f in firmware], ["fes-xt-bios"])
             self.assertFalse(output.is_relative_to(self.work / "generated-firmware"))
             directory = output / record["id"]
             directory.mkdir(parents=True)
@@ -356,10 +356,10 @@ class LiveChannelTest(unittest.TestCase):
             return [record]
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
-                 ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
+                 ("de10_nano", "fes.pcxt-dos"), ("de25_nano", "fes.pcxt-dos")]
         with patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
-            result = self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+            result = self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         builder.assert_called_once()
         self.assertEqual(result["firmware"], [record])
         self.assertFalse(builder.call_args.args[0].exists())
@@ -385,9 +385,9 @@ class LiveChannelTest(unittest.TestCase):
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         import native_core
-        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-open-c64"))]), \
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-xt-bios"))]), \
                 self.assertRaisesRegex(ValueError, "two declarations"):
-            self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+            self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
                 patch.object(native_core, "assemble", side_effect=assemble), \
                 patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build), \
@@ -398,7 +398,7 @@ class LiveChannelTest(unittest.TestCase):
     def test_reject_bad_generated_firmware_before_signing(self):
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         (self.work.parent / "fes.toml").write_text('commit = "wrong"\n')
-        known = "generated-firmware/fes-open-c64"
+        known = "generated-firmware/fes-xt-bios"
         for paths, problem in (([known], "pinned FES checkout"), ([known, known], "duplicate"),
                                (["generated-firmware/unknown"], "unknown"), ([known+"/other"], "unknown")):
             with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, problem):

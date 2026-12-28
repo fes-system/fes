@@ -35,8 +35,6 @@ def load_sibling(module_name, package=None):
 # these are the others. Match the rule so that a more specific exclusion
 # (e.g. documentation) always takes priority.
 SHARED_CONSUMERS = {
-    'sources/misteross/cores/fes-c64/openrom/**': ('core:de25-c64',),
-    'sources/misteross/scripts/build_c64_openrom.py': ('core:de25-c64',),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast'),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast',),
 }
@@ -260,9 +258,6 @@ RULES = [
     # kit_software.py stages bundled objects for the host. Its catalog
     # objects can also be installed separately on an existing system.
     ('scripts/bundled_firmware.py', 'overlay', 'kit-go+host'),
-    # The replaceable C64 firmware is linked or uploaded on launch.
-    ('sources/misteross/cores/fes-c64/openrom/**', 'overlay', 'core:c64'),
-    ('sources/misteross/scripts/build_c64_openrom.py', 'overlay', 'core:c64'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
