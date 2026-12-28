@@ -67,6 +67,7 @@ test-target-boundary-host-prefix:
 vet:
 	cd appliance && $(NATIVE_GO_ENV) go vet ./...
 	$(NATIVE_GO_ENV) go vet ./...
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/fogcast
 
 check: fmt test vet
 
