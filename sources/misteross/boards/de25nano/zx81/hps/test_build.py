@@ -5,6 +5,7 @@ import io
 import json
 from contextlib import redirect_stderr
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -22,6 +23,36 @@ HPS = B.load(HERE.parents[1] / "hps/build.py", "de25_hps_zx81_test_helpers")
 
 # Where these files were when the 2026-10-29 records were made.
 RECORDED = B.BOARD + "zx81-hps/"
+
+
+def mif_bytes(source):
+    text = re.sub(r"--[^\n]*", "", source)
+    text = re.sub(r"%.*?%", "", text, flags=re.S)
+    if not re.search(r"WIDTH\s*=\s*8\s*;", text, re.I):
+        raise ValueError("firmware MIF width is not 8")
+    radices = {"HEX": 16, "UNS": 10, "DEC": 10, "BIN": 2}
+    address_radix = radices[re.search(r"ADDRESS_RADIX\s*=\s*(\w+)\s*;", text, re.I)[1].upper()]
+    data_radix = radices[re.search(r"DATA_RADIX\s*=\s*(\w+)\s*;", text, re.I)[1].upper()]
+    content = re.search(r"CONTENT\s+BEGIN(.*?)END\s*;", text, re.S | re.I)
+    if content is None:
+        raise ValueError("firmware MIF content is missing")
+    words = {}
+    for record in content[1].split(';'):
+        if not record.strip(): continue
+        target, data = record.split(':')
+        values = [int(word, data_radix) for word in data.split()]
+        interval = re.fullmatch(r"\s*\[([0-9a-fA-F]+)\.\.([0-9a-fA-F]+)\]\s*", target)
+        if interval:
+            if len(values) != 1: raise ValueError("unsupported MIF range")
+            addresses = range(int(interval[1], address_radix), int(interval[2], address_radix) + 1)
+            values = values * len(addresses)
+        else:
+            start = int(target, address_radix)
+            addresses = range(start, start + len(values))
+        for address, value in zip(addresses, values):
+            if address in words or not 0 <= value <= 255: raise ValueError("duplicate or invalid firmware byte")
+            words[address] = value
+    return bytes(words[address] for address in range(8192))
 
 
 class HpsZX81BuildTests(unittest.TestCase):
@@ -47,11 +78,10 @@ class HpsZX81BuildTests(unittest.TestCase):
 
     def test_standard_firmware_uses_captured_openrom_and_guards_reachable_window(self):
         output = MB.prepare_standard_component(self.root / "component")
-        audit = B.load(B.HERE.parents[1] / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
         mif = (output / "zx8x.mif").read_bytes()
         assembled = output.parent / "firmware/assembled"
         zx81 = (assembled / "zx81-openrom.bin").read_bytes()
-        self.assertEqual(audit.mif_bytes(mif.decode()), zx81)
+        self.assertEqual(mif_bytes(mif.decode()), zx81)
         # A ZX80 runs the bank above the ZX81's.
         rows = mif.decode().partition("CONTENT BEGIN\n")[2].splitlines()[8192:12288]
         self.assertEqual(bytes(int(row.split(":")[1].strip(" ;"), 16) for row in rows),
