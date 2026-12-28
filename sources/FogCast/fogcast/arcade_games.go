@@ -2,23 +2,79 @@ package fogcast
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // arcadeCores remembers which core each arcade game's MRA names, so the
-// library's MRA files are read once, and again only when one changes.
+// library's MRA files are read once, and again only when one changes. path
+// keeps that over a restart, for a library that is offline then; "" keeps it
+// in memory only.
 type arcadeCores struct {
-	mu    sync.Mutex
-	games map[string]arcadeCore // by game ID
+	path   string
+	mu     sync.Mutex
+	loaded bool
+	games  map[string]arcadeCore // by game ID
 }
 
 type arcadeCore struct {
-	size, modified int64
-	core           string
+	Size     int64  `json:"size"`
+	Modified int64  `json:"modified"`
+	Core     string `json:"core"`
+}
+
+func arcadeCoresPath(paths Paths) string {
+	settings := libraryOverlayPath(paths)
+	if settings == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(settings), "arcade-cores.json")
+}
+
+// loadLocked reads the saved cores once. A missing or damaged file only means
+// that the MRAs are read again.
+func (a *arcadeCores) loadLocked() {
+	if a.loaded {
+		return
+	}
+	a.loaded = true
+	if a.path == "" {
+		return
+	}
+	if data, err := os.ReadFile(a.path); err == nil {
+		var games map[string]arcadeCore
+		if json.Unmarshal(data, &games) == nil {
+			a.games = games
+		}
+	}
+}
+
+func (a *arcadeCores) replaceLocked(games map[string]arcadeCore) {
+	if maps.Equal(a.games, games) {
+		return
+	}
+	a.games = games
+	if a.path == "" {
+		return
+	}
+	if data, err := json.Marshal(games); err == nil {
+		// The lists are right without the file until the next restart.
+		_ = atomicwrite.WriteFile(a.path, append(data, '\n'), 0o600)
+	}
+}
+
+// rememberArcadeCores reads the MRAs a scan found, while their library is
+// online.
+func (s *Service) rememberArcadeCores(ctx context.Context) {
+	_, _ = s.arcadeGameIDs(ctx, nil)
 }
 
 // arcadeGameIDs lists the arcade games that run on any of coreIDs. A game
@@ -39,6 +95,7 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 	}
 	s.arcade.mu.Lock()
 	defer s.arcade.mu.Unlock()
+	s.arcade.loadLocked()
 	known := make(map[string]arcadeCore, len(games))
 	var ids []string
 	for _, game := range games {
@@ -47,7 +104,8 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 		}
 		size, modified := game.Fingerprint.SourceSize, game.Fingerprint.ModifiedNS
 		got, ok := s.arcade.games[game.ID]
-		if (!ok || got.size != size || got.modified != modified) && game.RootOnline {
+		if (!ok || got.Size != size || got.Modified != modified) &&
+			(game.RootOnline || catalog.IsBuiltinArcadeGame(game.RelativePath)) {
 			root, found := s.libraryRoot(game.LibraryID)
 			if !found {
 				continue
@@ -56,16 +114,16 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 			if err != nil {
 				continue // Unreadable now; a launch says why.
 			}
-			got, ok = arcadeCore{size: size, modified: modified, core: core}, true
+			got, ok = arcadeCore{Size: size, Modified: modified, Core: core}, true
 		}
 		if !ok {
 			continue
 		}
 		known[game.ID] = got
-		if slices.Contains(coreIDs, got.core) {
+		if slices.Contains(coreIDs, got.Core) {
 			ids = append(ids, game.ID)
 		}
 	}
-	s.arcade.games = known
+	s.arcade.replaceLocked(known)
 	return ids, nil
 }

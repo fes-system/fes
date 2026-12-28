@@ -103,6 +103,7 @@ func (s *Service) scanLocked(ctx context.Context) (catalog.ScanReport, error) {
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	_ = s.ScanMedia(ctx)
 	return report, nil
 }
@@ -154,6 +155,7 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	return report, nil
 }
 

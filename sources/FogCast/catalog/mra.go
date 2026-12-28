@@ -41,14 +41,21 @@ const (
 // IsArcadeGame identifies the files an arcade library lists: MRAs, and the
 // MAME zips that a built-in MRA reads.
 func IsArcadeGame(name string) bool {
-	return strings.EqualFold(path.Ext(name), ".mra") || builtinArcade(name) != nil
+	return strings.EqualFold(path.Ext(name), ".mra") || IsBuiltinArcadeGame(name)
 }
+
+// IsBuiltinArcadeGame identifies the MAME zips that a built-in MRA reads.
+// Their core is known without the file.
+func IsBuiltinArcadeGame(name string) bool { return builtinArcade(name) != nil }
 
 var arcadeCoreName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,80}$`)
 
 // ArcadeCoreID is the MiSTer port an MRA runs on: mister.<rbf>, with the
 // MRA's core file name in lower case.
 func ArcadeCoreID(libraryRoot, mraPath string) (string, error) {
+	if game := builtinArcade(mraPath); game != nil {
+		return mraCoreID(decodeMRA(game.mra))
+	}
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return "", err

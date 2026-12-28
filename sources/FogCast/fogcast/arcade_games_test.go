@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,4 +72,71 @@ func TestWindowListsAnArcadeCoresOwnGames(t *testing.T) {
 	scan()
 	expect(arcade, "mister.arkanoid")
 	expect(arcade, "mister.pengo", "Arkanoid")
+}
+
+// The host starts while an arcade library is offline: its games stay with
+// their cores, from the saved file or, for a built-in game's zip, by name.
+func TestWindowKeepsAnOfflineArcadeLibrarysCoresOverARestart(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	paths := Paths{LibrarySettings: filepath.Join(t.TempDir(), "library-settings.json")}
+	library := filepath.Join(t.TempDir(), "arcade")
+	if err := os.Mkdir(library, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"Arkanoid.mra": `<x><rbf>Arkanoid</rbf><rom index="0"><part>01 02</part></rom></x>`,
+		"timeplt.zip":  "PK",
+	} {
+		if err := os.WriteFile(filepath.Join(library, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: library}
+	start := func() *Service {
+		s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, paths, store,
+			&catalog.Scanner{Store: store}, &fakeServicePreparer{}, &fakeServiceClient{})
+		s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+		return s
+	}
+	if _, err := start().Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(library, library+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(s *Service, core string, titles ...string) {
+		t.Helper()
+		page, err := s.QueryWindow(ctx, catalog.WindowQuery{Query: catalog.Query{Platforms: []protocol.System{protocol.ArcadePlatform}, CoreIDs: []string{core}, Limit: 10}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, game := range page.Games {
+			if game.RootOnline {
+				t.Errorf("%s is online", game.Title)
+			}
+			got = append(got, game.Title)
+		}
+		if !slices.Equal(got, titles) {
+			t.Errorf("%s lists %q, want %q", core, got, titles)
+		}
+	}
+	restarted := start()
+	if _, err := restarted.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	expect(restarted, "mister.arkanoid", "Arkanoid")
+	expect(restarted, "mister.timepilot", "Time Pilot")
+
+	// Without the file only the built-in game's core is known.
+	if err := os.Remove(filepath.Join(filepath.Dir(paths.LibrarySettings), "arcade-cores.json")); err != nil {
+		t.Fatal(err)
+	}
+	expect(start(), "mister.arkanoid")
+	expect(start(), "mister.timepilot", "Time Pilot")
 }
