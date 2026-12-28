@@ -133,6 +133,14 @@ tests place an immediate consumer, interrupt or reset after a multiply
 or block load. They check the first vector instruction and banked values
 on return.
 
+Reset tests start ARM at a word boundary and Thumb in either half
+of a word, including an entry with bit 1 set in each mode. The
+[halfword load tests](https://mgba-emu.github.io/gbatek/#mis-aligned-ldrhldrsh-does-or-does-not-do-strange-things)
+check all four byte offsets with positive and negative values. On odd
+addresses ARM7 rotates the zero-extended halfword right by eight bits
+for `LDRH` and sign-extends the addressed byte for `LDRSH`. ARM9 reads
+the aligned halfword for both instructions.
+
 Hardware references include the
 [Arm instruction set tables](https://support.arm.com/documentation/ddi0406/b/Appendices/ARMv4-and-ARMv5-Differences/Instruction-set-support/ARM-instruction-set-support),
 [ARM946E-S Technical Reference Manual](https://documentation-service.arm.com/static/5e8e3ee588295d1e18d3aa82)
