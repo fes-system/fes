@@ -126,12 +126,26 @@ module fes_sh4_icache_validity_tb;
         reset = 1; tick(); reset = 0;
         expect_valid(8'h88, 0, "post_soft_reset");
 
-        // Epoch wrap sweep clears stale entries (specifically epoch=1)
-        dut.epoch = 20'd1;
+        // Exercise real 20-bit epoch wrap-around sweep through invalidate_all.
+        // Set line 0x99 valid at epoch 1 (after a fresh reset), then wrap to 1 again.
+        reset = 1; tick(); reset = 0;
+        // Advance through full 20-bit cycle back to epoch 1 via wrap sweep.
+        for (int i = 0; i < (1 << 20); i++) begin
+            invalidate_all = 1; tick(); invalidate_all = 0;
+            if (dut.epoch == 20'd1) break;
+        end
+        // Finish the wrap sweep that brought us to epoch 1.
+        for (int i = 0; i < 260; i++) tick();
+        if (dut.epoch !== 20'd1)
+            $fatal(1, "FAIL wrap_did_not_reach_epoch_1 got=%0h", dut.epoch);
         update = 1; update_value = 1; update_index = 8'h99; tick(); update = 0;
         expect_valid(8'h99, 1, "pre_wrap_99");
-        dut.epoch = 20'hfffff;
-        invalidate_all = 1; tick(); invalidate_all = 0;
+        // Advance until epoch wraps back to 1 (2^20 - 2 pulses).
+        for (int i = 0; i < ((1 << 20) - 2); i++) begin
+            invalidate_all = 1; tick(); invalidate_all = 0;
+        end
+        if (dut.epoch !== 20'd1 || !dut.wrap_clearing)
+            $fatal(1, "FAIL wrap_not_started epoch=%0h clearing=%0b", dut.epoch, dut.wrap_clearing);
         // During sweep lookups report invalid
         expect_valid(8'h99, 0, "during_wrap_99");
         for (int i = 0; i < 260; i++) tick();
