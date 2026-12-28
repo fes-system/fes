@@ -267,11 +267,10 @@ def prepare_project(archive, output=None, revision=None):
         raise ValueError("vendor GHRD device differs from the selected board")
     constraints = correct_stale_constraints(project)
     led_pins = check_led_pins(project)
-    (project / "golden_top.v").write_bytes(sources["golden_top.v"])
     local = project / "fes_mailbox"
     local.mkdir()
     for name, data in sources.items():
-        target = local / name
+        target = (project if name == "golden_top.v" else local) / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     integration = (local / "integrate.tcl").read_text().replace("@MAILBOX_BASE@", hex(offset))
@@ -290,7 +289,7 @@ def prepare_project(archive, output=None, revision=None):
               **identity,
               "quartus_version": quartus_lock["release"],
               "vendor_archive_sha256": selected["archive"]["sha256"],
-              "source_sha256": {name: digest(local / name) for name in sources},
+              "source_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in sources.items()},
               "mailbox_peripheral_offset": offset,
               "probe_peripheral_offset": probe_offset,
               "peripheral_slave_map": "pending elaborated Platform Designer handoff validation",

@@ -237,7 +237,8 @@ class HpsBuildTests(unittest.TestCase):
         with mock.patch.object(BUILD, "ROOT", repository), mock.patch.object(BUILD, "HERE", hps):
             BUILD.prepare_project(archive, output, revision)
         for name, data in original.items():
-            self.assertEqual((output / "project/fes_mailbox" / name).read_bytes(), data, name)
+            folder = output / "project" / ("" if name == "golden_top.v" else "fes_mailbox")
+            self.assertEqual((folder / name).read_bytes(), data, name)
         inputs = json.loads((output / "inputs.json").read_text())
         self.assertEqual(inputs["fes_revision"], revision)
         self.assertEqual(inputs["source_classification"], "committed")
