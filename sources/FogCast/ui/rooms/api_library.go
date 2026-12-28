@@ -37,6 +37,8 @@ type GameWindowPage struct {
 	Total         int
 	Offset        int
 	LetterOffsets map[string]int
+	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
+	ArcadeSets []hostclient.ArcadeSet
 }
 
 // FavoriteServices marks or clears a game as a favourite.
@@ -75,6 +77,7 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"set_favorite": r.librarySetFavorite,
 	})
 	r.installFolderLibraryAPI(t)
+	r.installGamesPlacesAPI(t)
 	return t
 }
 
@@ -392,6 +395,16 @@ func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
 		letters.RawSetString(k, lua.LNumber(v))
 	}
 	t.RawSetString("letter_offsets", letters)
+	if len(page.ArcadeSets) != 0 {
+		sets := L.NewTable()
+		for _, set := range page.ArcadeSets {
+			row := L.NewTable()
+			row.RawSetString("title", lua.LString(set.Title))
+			row.RawSetString("file", lua.LString(set.File))
+			sets.Append(row)
+		}
+		t.RawSetString("arcade_sets", sets)
+	}
 	return t
 }
 
@@ -524,7 +537,14 @@ func (r *Instance) libraryReleases(L *lua.LState) int {
 		if games == nil && err == nil {
 			games = []hostclient.Game{}
 		}
-		r.deliver(asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)})
+		res := asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)}
+		if label := r.opts.ReleaseLabel; label != nil && err == nil {
+			res.releaseLabels = make([]string, len(games))
+			for i, g := range games {
+				res.releaseLabels[i] = label(r.ctx, g)
+			}
+		}
+		r.deliver(res)
 	}()
 	return 0
 }
@@ -549,10 +569,18 @@ func (r *Instance) librarySetFavorite(L *lua.LState) int {
 }
 
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
+	return r.labeledGamesTable(games, nil)
+}
+
+func (r *Instance) labeledGamesTable(games []hostclient.Game, labels []string) *lua.LTable {
 	t := r.L.NewTable()
-	for _, g := range games {
+	for i, g := range games {
 		r.cacheGame(g.ID, g)
-		t.Append(r.gameTable(g))
+		row := r.gameTable(g)
+		if i < len(labels) && labels[i] != "" {
+			row.RawSetString("setup_label", lua.LString(labels[i]))
+		}
+		t.Append(row)
 	}
 	return t
 }
@@ -565,6 +593,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	t.RawSetString("id", lua.LString(g.ID))
+	if g.Kind != "" {
+		t.RawSetString("source_kind", lua.LString(g.Kind))
+	}
 	t.RawSetString("core_entry_kind", lua.LString(g.CoreEntryKind))
 	t.RawSetString("title", lua.LString(g.Title))
 	t.RawSetString("system", lua.LString(g.System))

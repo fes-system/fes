@@ -20,7 +20,7 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
-	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
+	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy || a.powerAction != ""
 	wasAttract := a.attractActive
 	wasMenuActive := a.menuAudioActiveLocked()
 	a.applyCommandLocked(cmd, now)
@@ -33,7 +33,7 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 
 func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	a.lastTickAt = now
-	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
+	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) || a.powerAction != "" {
 		return
 	}
 	a.traceInputLocked(cmd, now)
@@ -301,6 +301,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickThemeRevertLocked(now)
 	a.tickDisplayRefreshLocked(now)
 	a.tickSetupLocked(now)
+	a.tickUpdatesLocked(now)
 	a.followBluetoothPairingLocked()
 	a.tickDevModeLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()

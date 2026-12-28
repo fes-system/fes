@@ -115,8 +115,6 @@ def capture(revision=None):
         BOARD + "clktest/clktest_pll2.ip",
         BOARD + "display/build.py",
         BOARD + "ramtest_managed/build.py",
-        BOARD + "zx81-hps/build.py",
-        BOARD + "zx81/build.py",
     })
     for path in sorted(paths):
         sources.setdefault(path, read(path))

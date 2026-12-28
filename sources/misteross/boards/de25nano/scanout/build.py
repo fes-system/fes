@@ -104,15 +104,11 @@ def needs_shared_fifo_resets(inputs):
     return "gdrom_integration_sha256" in inputs.get("dreamcast", {})
 
 
-def timed_vendor_reset_sdc(original, *, timed_instances=TIMED_RESET_INSTANCES):
+def timed_vendor_reset_sdc(original):
     if sha(original) != RESET_SDC_SHA256:
         raise ValueError("generated reset SDC differs from reviewed Quartus 26.3 source")
-    # MENU has a third system receiver for its scanout bridge. BRAM ZX81
-    # shares only the original top/peripheral pair; no other scope is reviewed.
-    if timed_instances not in (TIMED_RESET_INSTANCES, TIMED_RESET_INSTANCES[:2]):
-        raise ValueError("unreviewed same-clock reset receiver selection")
     source = original.decode()
-    guard = "[lsearch -exact {" + " ".join(timed_instances) + "} [get_current_instance]] < 0"
+    guard = "[lsearch -exact {" + " ".join(TIMED_RESET_INSTANCES) + "} [get_current_instance]] < 0"
     for pin in ("aclr", "clrn"):
         source = replace_once(source, "if {$" + pin + "_counter > 0} {",
                               "if {$" + pin + "_counter > 0 && " + guard + "} {")
@@ -730,24 +726,23 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=(), wet_audi
     return artifact
 
 
-def verify_hdmi_inputs(project, inputs, hps, *, profile="scanout", board_file="fes_de25_scanout_board.v"):
-    expected = inputs[profile]["hdmi_inputs"]
+def verify_hdmi_inputs(project, inputs, hps):
+    expected = inputs["scanout"]["hdmi_inputs"]
     names = {"fes_de25_scanout_hdmi_config.v", "fes_de25_scanout_i2c_controller.v"}
     if set(expected["derived_source_sha256"]) != names:
         raise ValueError("HDMI derived source inventory differs")
     for name, digest in expected["derived_source_sha256"].items():
         if hps.digest(project / "fes_mailbox" / name) != digest:
             raise ValueError("HDMI derived source changed: " + name)
-    board = (project / "fes_mailbox" / board_file).read_text()
+    board = (project / "fes_mailbox/fes_de25_scanout_board.v").read_text()
     board = re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", board))
     if "always@(posedgeCLOCK0_50ornegedgeconfig_reset_n)beginif(!config_reset_n)beginhdmi_sda_sync<=2'b11;hdmi_int_sync<=2'b11;endelsebegin" not in board:
         raise ValueError("HDMI input synchronizers require the 50 MHz reset/clock domain")
     for name, pin in (("hdmi_sda_sync", "HDMI_I2C_SDA"), ("hdmi_int_sync", "HDMI_TX_INT")):
         if name + "<={" + name + "[0]," + pin + "};" not in board:
             raise ValueError("HDMI input first-stage binding changed")
-    # Only the scanout board has the EDID reader, which holds off HDMI setup while it reads.
-    hold = "||edid_busy" if board_file == "fes_de25_scanout_board.v" else ""
-    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]" + hold + ")"):
+    # The EDID reader holds off HDMI setup while it reads.
+    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]||edid_busy)"):
         if binding not in board:
             raise ValueError("HDMI input controller bypassed synchronizer")
     return {**expected, "input_clock_hz": 50000000, "input_stages": 2,

@@ -357,8 +357,7 @@ in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
   (`DE25_BASELINES_DIR`, default `/home/deano/fes-hil/baselines`)
 
 J8G still accepts the legacy name `current-restore-de25.json` when the
-serial-bound file is absent. Do not reuse another kit's baseline. J8G's
-promotion runner does not update other kits' records.
+serial-bound file is absent. Do not reuse another kit's baseline.
 
 ### Kits that join by themselves
 
@@ -453,6 +452,40 @@ go run ./cmd/fes-software --config /absolute/path/config.toml --action activate 
 A core-only run that does not change the bundle does not install one.
 After use, restore the baseline image and bundle named in the status
 file. Bundle install-then-restore is pre-approved.
+
+### DE25 test kits follow main
+
+[`scripts/powerboat/de25_kit_update.py`](../../scripts/powerboat/de25_kit_update.py)
+moves the DE25 test kits to the kit software of `main` once a day. It tests that
+software on one kit first, then updates each kit in turn and moves its restore
+record. All of it goes through the kit queue. It names a kit only for that kit's
+own update, and its test never uses a kit that joined by itself. It never
+changes an image, a boot file or the flash.
+
+It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
+
+| Path | Content |
+| --- | --- |
+| `kits` | Short names of the kits to update, one per line. A kit that is not listed is left alone, also when it is in the pool. |
+| `fes/` | Its own clone of this repository. |
+| `test-core/` | A sealed DE25 package that the test runs: the `.fcore`, `core-build.result` (`DONE <fcore> <sha256> <slug>`) and `commit`, the full commit that the package names. |
+| `releases/<commit>/` | Tested bundles. The restore records point here, so do not delete one by hand. The script deletes those that no record names. |
+| `runs/` | Logs of the last 30 days, and older ones that a record, a status file or a release names. |
+
+- A kit that is off its restore record is not touched. A kit on which the new
+  software does not start goes back to its recorded bundle.
+- A commit that fails its test is not tried again; the next day takes a newer
+  one. To try it again, delete `failed-commit`.
+- While updates fail, one GitHub issue is open. A pass that succeeds closes it.
+- Replace the test core when the software no longer accepts its shell version.
+  Take one that a nightly has passed with network capture, such as the ZX81: the
+  test may land on any registered DE25 kit, and only J8G has HDMI capture.
+
+Install `de25_kit_update.py` in `~/lander-hilq` next to `de25_pool.py` and
+`kit_join.py`, with the systemd user service `lander-de25-kit-update.service`
+(`Type=oneshot`, `TimeoutStartSec=infinity`, `UMask=0077`,
+`ExecStart=/usr/bin/python3 -u /home/deano/lander-hilq/de25_kit_update.py run`)
+and a daily timer with `Persistent=true`.
 
 ### Linux image update and rollback
 
@@ -569,19 +602,8 @@ DE10 / shared host baseline ([AGENTS.md](../../AGENTS.md#kit-hil-baseline-tracki
   A failed candidate is latched and reported rather than retried
   automatically.
 
-DE25 baseline
-([`scripts/powerboat/de25-baseline-auto.sh`](../../scripts/powerboat/de25-baseline-auto.sh)):
-
-- Serializes on `~/fes-hil/hilq-state/de25-baseline-promote.lock`.
-- Requires J8G `FREE` (`KIT D25 FREE (baseline verified)`).
-- Builds exact-main MENU and ZX81 with Quartus Pro 26.3, runs both
-  packages on J8G, and publishes `current-restore-de25.json` only after
-  both smokes and the restore verifier pass.
-- Does not update CBL or any other serial's
-  `current-restore-de25-<SERIAL>.json`.
-- The independent DE25 timer stays enabled only after the first
-  promotion passes cleanly. A failed promotion leaves the prior DE25
-  baseline unchanged.
+DE25 kits have no shared baseline. The daily update moves each listed kit's own
+record ([DE25 test kits follow main](#de25-test-kits-follow-main)).
 
 ## Roll back
 

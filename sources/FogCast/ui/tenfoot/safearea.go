@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/fes-system/fes/sources/software/coreoptions"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -136,6 +137,8 @@ type tenfootPrefs struct {
 	Overrides SettingsOverrides `json:"overrides,omitempty"`
 	// CoreOptions stores only explicit choices. Packages own all defaults and labels.
 	CoreOptions coreoptions.Profiles `json:"core_options,omitempty"`
+	// NDSSaves holds save size hints for exact card images, most recent first.
+	NDSSaves []protocol.NDSCard `json:"nds_saves,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
 	// KitName is the kit's own name, shown quietly in Home's header so
@@ -146,6 +149,9 @@ type tenfootPrefs struct {
 	// Controllers holds kit pads' saved profiles, keyed by the GUID tenfoot
 	// logs when a pad attaches.
 	Controllers map[string]inputmap.Profile `json:"controllers,omitempty"`
+	// PadPlayers holds the player chosen for a pad in Settings ›
+	// Controllers, keyed by PadInfo.ID.
+	PadPlayers map[string]int `json:"pad_players,omitempty"`
 	// FirmwareInfoSeen lists the families whose first-use firmware card
 	// was continued past.
 	FirmwareInfoSeen []string `json:"firmware_info_seen,omitempty"`
@@ -158,6 +164,10 @@ type tenfootPrefs struct {
 	// path Start picked.
 	SetupStep   string `json:"setup_step,omitempty"`
 	SetupGuided bool   `json:"setup_guided,omitempty"`
+	// LastSoftware and LastImage name the FES software and base image the
+	// launcher last ran on. A change means an update went in.
+	LastSoftware string `json:"last_software,omitempty"`
+	LastImage    string `json:"last_image,omitempty"`
 }
 
 func defaultPrefsPath() string {

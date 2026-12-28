@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,71 @@ type fakeKitRebootController struct {
 
 func (f *fakeKitRebootController) PrepareKitReboot(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
 	return f.prepare(ctx)
+}
+
+func (f *fakeKitRebootController) PrepareKitShutdown(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	return f.prepare(ctx)
+}
+
+func TestKitShutdownEndpoint(t *testing.T) {
+	finishCalls := 0
+	shutdown := &fakeKitRebootController{prepare: func(context.Context) (func(context.Context) error, *protocol.APIError) {
+		return func(context.Context) error { finishCalls++; return nil }, nil
+	}}
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager), httpapi.WithKitShutdown(shutdown))
+	post := func(handler http.Handler, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/kit/shutdown", nil)
+		req.Header.Set("Authorization", "Bearer bearer")
+		req.Header.Set(httpapi.KitLeaseHeader, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+	if resp := post(handler, "someone-else"); resp.Code != http.StatusForbidden || finishCalls != 0 {
+		t.Fatalf("without the lease: %d, finish calls %d", resp.Code, finishCalls)
+	}
+	if resp := post(handler, grant.Token); resp.Code != http.StatusAccepted || !resp.Flushed || finishCalls != 1 || resp.Body.String() != "{\"shutting_down\":true}\n" {
+		t.Fatalf("shutdown: %d %q, finish calls %d", resp.Code, resp.Body, finishCalls)
+	}
+	guarded, _, _, token, _ := updateFixture(t, true, nil, httpapi.WithKitShutdown(shutdown))
+	if resp := post(guarded, token); resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), `"UPDATE_CONFLICT"`) {
+		t.Fatalf("during an update: %d %q", resp.Code, resp.Body)
+	}
+}
+
+// The caller has the whole answer while the shutdown still waits for the menu
+// to be read.
+func TestKitShutdownAnswersBeforeItFinishes(t *testing.T) {
+	finish := make(chan struct{})
+	shutdown := &fakeKitRebootController{prepare: func(context.Context) (func(context.Context) error, *protocol.APIError) {
+		return func(context.Context) error { <-finish; return nil }, nil
+	}}
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	server := httptest.NewServer(httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager), httpapi.WithKitShutdown(shutdown)))
+	defer server.Close()
+	defer close(finish)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/kit/shutdown", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer bearer")
+	req.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusAccepted || string(body) != "{\"shutting_down\":true}\n" {
+		t.Fatalf("shutdown: %d %q, %v", resp.StatusCode, body, err)
+	}
 }
 
 func TestKitRebootEndpoint(t *testing.T) {

@@ -70,7 +70,7 @@ one of these holds (`scripts/core_ownership.py`):
   an interface neither place offers fails its cell before any kit run, because
   it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
-  `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
+  `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
 whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
@@ -110,6 +110,13 @@ and that package records the earlier main as its build revision. Its request
 names that revision as `package_revision` (an ancestor of `main`), and the
 smoke checks the package against it.
 
+A native family package records the assembled tree as its producer.
+Its kit request takes both the FES main revision and the distribution
+commit from the simulation receipt staged with the package. A pending
+request keeps its identity across unrelated nightly updates. A change
+to the kit checks can select a newer `policy_main` while keeping the
+same package and simulation evidence.
+
 A DE25 kit runs the host and kit software of `policy_main` (`main` when the
 request names none), not those of the package's own commit. That is what a user
 runs the package with, and a fault fixed in newer kit software cannot fail an
@@ -135,7 +142,6 @@ the receipt reports the newest run with the inputs of tonight's SHA:
 
 | Simulation | Holds back |
 | --- | --- |
-| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
 | `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
 
 A result that is missing, unfinished or failed holds its cells back. Rerun the
@@ -431,6 +437,55 @@ first upload, widen the origin's Caddy `@index` matcher to
 `^/v2/[^/]+/(index|channel-key)\.json(\.sig)?$` so the certificate is served
 `no-cache` like the index. Upload only from a host that already trusts the
 origin's SSH host key.
+
+### Experimental cores
+
+The experimental cores feed (ADR 0017) is a second catalog, publisher
+`org.fes.experimental`, at `v2/experimental-cores`. A core reaches it as soon
+as a commit on its published branch builds and passes timing and seal: no pin
+PR, nightly run or kit test. It lists DE25 cores only.
+
+[`scripts/experimental_cores.py`](../scripts/experimental_cores.py) runs on
+Powerboat from a systemd user timer. Each pass reads the head of every
+repository in `config/cores.toml` (a port's `fes` branch, a family's `main`)
+and the files each core still in fes owns. It builds up to two moved cores at a
+time with the nightly's own build step, and publishes each as it finishes. A
+commit that nightly already lists is not built again. A fresh push goes first.
+Cores that were waiting when the job was installed, and another try at a failed
+commit, start only while a second local Quartus slot is free, so they never
+take the last one from other work. A core that fails keeps
+its last build in the feed. The same commit is tried at most three times, an
+hour apart. A row takes `release_scope = "v2"`, so an installed core shows on
+Home even when nightly holds it back.
+
+The feed carries no firmware entries. A core installed only from here needs its
+firmware file added by hand.
+
+Everything lives in `~/.local/share/fes-catalog/experimental`: `state.json`
+(what is built, what failed and why), `builds/`, `logs/<core>.log`, and clones
+of fes and fes-distribution that follow `main`. Don't clean it up: without
+`state.json` an upload refuses to drop the rows that are live. The origin keeps
+the newest three generations of this feed.
+
+```sh
+job=~/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh
+$job --dry-run               # what the next pass would build
+$job --retry mister.nes      # try a core again after three failures
+journalctl --user -u fes-experimental-cores
+systemctl --user stop fes-experimental-cores.timer   # pause it
+```
+
+To install it:
+
+1. Make `~/.config/fes-catalog/experimental` with the feed's own key as
+   `signing.pem`, and `channel-key.json` with its `.sig` from
+   `fes-catalog-publish channel-key --source-id org.fes.experimental --channel experimental`.
+2. Clone fes to `~/.local/share/fes-catalog/experimental/fes` and put an
+   `OWNER` file beside the clone.
+3. Run the script once with `--dry-run`.
+4. Copy the two units from
+   [`scripts/powerboat/systemd`](../scripts/powerboat/systemd) to
+   `~/.config/systemd/user` and enable `fes-experimental-cores.timer`.
 
 ### Powerboat and chip deployment
 

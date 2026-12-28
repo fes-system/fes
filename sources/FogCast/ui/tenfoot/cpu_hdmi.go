@@ -109,7 +109,7 @@ func (a *App) setCpuHdmiModeLocked(mode string, persist bool) {
 	a.cpuHdmiFailed = false
 	if persist {
 		a.persistPrefsLocked("cpu-hdmi-mode")
-		a.status = "CPU HDMI " + cpuHdmiModeLabel(norm)
+		a.status = "Latency " + cpuHdmiModeLabel(norm)
 	}
 	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
@@ -121,7 +121,7 @@ func (a *App) setCpuHdmiCRTLocked(crt string, persist bool) {
 	a.cpuHdmiFailed = false
 	if persist {
 		a.persistPrefsLocked("cpu-hdmi-crt")
-		a.status = "CPU HDMI CRT " + cpuHdmiCRTLabel(norm)
+		a.status = "Picture filter " + cpuHdmiCRTLabel(norm)
 	}
 	a.syncCpuHdmiLocked()
 }
@@ -132,7 +132,7 @@ func (a *App) setCpuHdmiScaleLocked(scale string, persist bool) {
 	a.cpuHdmiFailed = false
 	if persist {
 		a.persistPrefsLocked("cpu-hdmi-scale")
-		a.status = "CPU HDMI scale " + cpuHdmiScaleLabel(norm)
+		a.status = "Scaling " + cpuHdmiScaleLabel(norm)
 	}
 	a.syncCpuHdmiLocked()
 }
@@ -211,7 +211,7 @@ func (a *App) syncCpuHdmiLocked() {
 			a.cpuHdmiFailed = true
 			a.cpuHdmiAppliedKey = ""
 			a.cpuHdmiResync = false
-			a.status = fmt.Sprintf("CPU HDMI unavailable: %s", err)
+			a.status = fmt.Sprintf("Picture effects unavailable: %s", err)
 			return
 		}
 		a.cpuHdmiAppliedKey = desiredKey

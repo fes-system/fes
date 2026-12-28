@@ -37,7 +37,7 @@ def family_persona_files(pattern):
     return sorted({found for path in family_persona_modules() for found in path.parent.glob(pattern)})
 
 
-def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
+def _fake_revisions(personas=('idle', 'pong', '486sx'), *, pof_hash='a' * 64):
     revs = {
         'pr_base_b2': {
             'status': 'pass',
@@ -69,19 +69,6 @@ def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
     return revs
 
 
-def mailbox_reset_config(work):
-    # Seed the registers that actually drive the slot, even when Verilator
-    # eliminates the corresponding top-level wires.
-    config = work / 'mailbox-reset.vlt'
-    config.write_text(
-        '`verilator_config\n'
-        'public_flat_rw -module "fes_computer_mailbox_core_resettable" -var "exec_reset"\n'
-        'public_flat_rw -module "fes_computer_mailbox_core_resettable" -var "unit0_state"\n',
-        encoding='utf-8',
-    )
-    return str(config)
-
-
 class ProducerUnitTests(unittest.TestCase):
     def test_cache_keys_bind_installation_contents_not_path(self):
         identities = {name: 'Version 26.3.0 sha256:' + 'b' * 64
@@ -94,7 +81,7 @@ class ProducerUnitTests(unittest.TestCase):
             fingerprint = producer.quartus_cache_fingerprint(identities, execution, paths)
             static_key = producer.static_cache_key(static_shell, fingerprint)
             personas = [producer.persona_cache_key(producer.persona_cache_material(
-                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'zx81')]
+                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'pong')]
             return static_key, personas
 
         original = keys('/host-a/quartus', 'a' * 64)
@@ -105,13 +92,12 @@ class ProducerUnitTests(unittest.TestCase):
             self.assertNotEqual(before, after)
 
     def test_selected_personas_and_control_build_id(self):
-        self.assertEqual(
-            producer.selected_personas('coleco,pc286,c64,pcxt,486sx,idle,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'c64', 'pcxt', 'pc286', 'coleco'),
-        )
+        self.assertEqual(producer.selected_personas(','.join(reversed(producer.PERSONA_ORDER))),
+                         producer.PERSONA_ORDER)
+        self.assertEqual(producer.selected_personas('coleco,pc286,pcxt,486sx,idle,pong'),
+                         ('idle', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'))
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'pcxt']), ('idle', 'pong', 'pcxt'))
-        self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
-        for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
+        for bad in ([], ['pong'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
                 producer.selected_personas(bad)
 
@@ -124,8 +110,8 @@ class ProducerUnitTests(unittest.TestCase):
             producer.VENDOR_LOCK: '4' * 64,
             'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
             'boards/de25nano/hdmi_pr_shell/pr_audio_mux.v': '6' * 64,
-            'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
-            'cores/fes-zx81/rtl/zx81.v': '8' * 64,
+            'boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v': '7' * 64,
+            'cores/fes-demo/rtl/demo.v': '8' * 64,
             'boards/de25nano/mister_shell/machine_pll.ip': 'a' * 64,
             'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
             'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
@@ -135,7 +121,7 @@ class ProducerUnitTests(unittest.TestCase):
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
-        params.update(personas='idle,zx81', execution_sha256='9' * 64, identity_policy='design-v1')
+        params.update(personas='idle,pong', execution_sha256='9' * 64, identity_policy='design-v1')
 
         def cid(inputs=source_inputs, tools=tools, params=params):
             return producer.control_build_id_for(
@@ -144,20 +130,20 @@ class ProducerUnitTests(unittest.TestCase):
         base = cid()
         self.assertIsNotNone(producer.HEX32_RE.fullmatch(base))
         static = producer.static_shell_projection(source_inputs, tools, params, roots)
-        self.assertNotIn('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', static['source_inputs'])
-        self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
+        self.assertNotIn('boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v', static['source_inputs'])
+        self.assertNotIn('cores/fes-demo/rtl/demo.v', static['source_inputs'])
         self.assertIn('boards/de25nano/hdmi_pr_shell/pr_audio_mux.v', static['source_inputs'])
         self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
 
         # Persona-only changes keep the id: persona RTL, persona shell wrapper,
         # persona selection, and host-bound execution identity.
-        for path in ('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
+        for path in ('boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v', 'cores/fes-demo/rtl/demo.v'):
             with self.subTest(persona_input=path):
                 self.assertEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
-        without_zx81 = {k: v for k, v in source_inputs.items()
-                        if k not in ('cores/fes-zx81/rtl/zx81.v',
-                                     'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v')}
-        self.assertEqual(cid(inputs=without_zx81), base)
+        without_persona = {k: v for k, v in source_inputs.items()
+                        if k not in ('cores/fes-demo/rtl/demo.v',
+                                     'boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v')}
+        self.assertEqual(cid(inputs=without_persona), base)
         self.assertEqual(cid(params={**params, 'personas': 'idle'}), base)
         self.assertEqual(cid(params={**params, 'execution_sha256': 'e' * 64}), base)
 
@@ -191,7 +177,7 @@ class ProducerUnitTests(unittest.TestCase):
         execution = {'version': 2, 'toolchain': 'quartus'}
         repo = 'https://github.com/fes-system/fes.git'
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'zx81'))
+        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'pong'))
         full = producer.create_build_record(MISTEROSS, repo, '1' * 40, identities, execution)
         self.assertNotEqual(build_identity(small), build_identity(full))
         static_small = producer.static_shell_for_record(MISTEROSS, small)
@@ -203,14 +189,14 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', *sorted(family_persona_ids()), 'c64', 'pc286', 'coleco', 'fes_pr_')
+        persona_words = ('pc386', '486', 'pong', *sorted(family_persona_ids()), 'pc286', 'coleco', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
-        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'zx81'))
+        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'pong'))
         self.assertEqual(producer.static_shell_for_record(MISTEROSS, moved), static_small)
         other_tools = dict(identities, quartus='Version 26.4.0 sha256:' + 'c' * 64)
-        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'zx81'))
+        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'pong'))
         self.assertNotEqual(producer.control_build_id_for(producer.static_shell_for_record(MISTEROSS, retooled)),
                             producer.control_build_id_for(static_small))
 
@@ -228,17 +214,13 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
+                         ['idle', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
-        from boards.de25nano.zx81 import firmware as zx81_firmware
         from scripts import pc386_quartus
         for src in pc386_quartus.MACHINE_SOURCES:
             self.assertIn(src, closure)
         for src in pc386_build.SOURCES:
-            rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
-            self.assertIn(rel, closure)
-        for src in zx81_firmware.INPUTS:
             rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
             self.assertIn(rel, closure)
         for required in (
@@ -258,17 +240,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
             'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-            'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
-            'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
-            'boards/de25nano/c64/hdmi_pr_persona/c64_pr_disk_store.v',
-            'boards/de25nano/c64/hdmi_pr_persona/persona_c64_wrapper.v',
-            'boards/de25nano/c64/derive.py',
-            'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
-            'cores/fes-c64/rtl/c64_machine.sv',
-            'cores/fes-c64/rtl/c64_vic.v',
-            'cores/fes-c64/rtl/c64_d64_medium.sv',
-            'cores/fes-common/rtl/cpu6502/cpu6502.v',
             'boards/de25nano/hdmi_pr_shell/pcxt_pr_window_memory.v',
             'boards/de25nano/hdmi_pr_shell/persona_pcxt_wrapper.v',
             'boards/de25nano/pcxt/derive.py',
@@ -276,7 +248,6 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/fes-pcxt/rtl/pcxt_machine.sv',
             'cores/fes-pcxt/vendor/mcl86/i8088.sv',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
-            'cores/fes-common/rtl/cpu6502/cpu6502.v',
             'boards/de25nano/hdmi_pr_shell/persona_pc286_wrapper.v',
             'boards/de25nano/producers/hdmi_pr_personas/persona_pc286.py',
             'cores/fes-pc286/rtl/pc286_system.sv',
@@ -296,13 +267,13 @@ class ProducerUnitTests(unittest.TestCase):
             producer.create_build_record(MISTEROSS, repo, rev, identities, execution, placement='bad-region')
 
     def test_signoff_check_enforces_timing_reuse_pof0_and_integrity(self):
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         ok = producer.signoff_check(_fake_revisions(personas), personas)
         self.assertTrue(ok['package_timing_admission'])
 
         neg = _fake_revisions(personas)
-        neg['persona_zx81_b2']['sta_worst_slack'] = -0.05
-        neg['persona_zx81_b2']['sta_negative_rows'] = [{'slack': '-0.050'}]
+        neg['persona_pong_b2']['sta_worst_slack'] = -0.05
+        neg['persona_pong_b2']['sta_negative_rows'] = [{'slack': '-0.050'}]
         with self.assertRaisesRegex(BuildError, 'STA timing'):
             producer.signoff_check(neg, personas)
 
@@ -312,7 +283,7 @@ class ProducerUnitTests(unittest.TestCase):
             producer.signoff_check(no_reuse, personas)
 
         bad_pof = _fake_revisions(personas)
-        bad_pof['persona_zx81_b2']['pfg']['slot0_rbf']['hash'] = 'c' * 64
+        bad_pof['persona_pong_b2']['pfg']['slot0_rbf']['hash'] = 'c' * 64
         with self.assertRaisesRegex(BuildError, 'POF0'):
             producer.signoff_check(bad_pof, personas)
 
@@ -320,7 +291,7 @@ class ProducerUnitTests(unittest.TestCase):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         execution = {'version': 2, 'toolchain': 'quartus'}
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
         static_shell = producer.static_shell_for_record(MISTEROSS, record)
@@ -388,19 +359,19 @@ class ProducerUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'static_shell source input differs'):
                 producer.verify_bundle(rewrite_manifest('forged-static-input', forge_input))
             def forge_param(body):
-                body['static_shell']['parameters']['personas'] = 'idle,zx81'
+                body['static_shell']['parameters']['personas'] = 'idle,pong'
             with self.assertRaisesRegex(BuildError, 'static_shell parameter set differs'):
                 producer.verify_bundle(rewrite_manifest('persona-param', forge_param))
             def drop_static(body):
                 del body['static_shell']
             with self.assertRaisesRegex(BuildError, 'static_shell keys differ'):
                 producer.verify_bundle(rewrite_manifest('no-static', drop_static))
-            self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'zx81'])
+            self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'pong'])
 
             # Tamper with a copy -> must fail closed.
             bad = root / 'tampered'
             shutil.copytree(dest, bad)
-            target = bad / 'persona_zx81.rbf'
+            target = bad / 'persona_pong.rbf'
             os.chmod(target, 0o644)
             target.write_bytes(b'corrupted')
             os.chmod(target, 0o444)
@@ -432,22 +403,22 @@ class ProducerUnitTests(unittest.TestCase):
 
             def empty_capture(body):
                 for entry in body['personas']:
-                    if entry['id'] == 'zx81':
+                    if entry['id'] == 'pong':
                         entry['capture'] = ''
             with self.assertRaisesRegex(BuildError, 'omitted or non-empty'):
                 producer.verify_bundle(rewrite_manifest('empty-capture', empty_capture))
 
             def wrong_capture(body):
                 for entry in body['personas']:
-                    if entry['id'] == 'zx81':
-                        entry['capture'] = 'pc386-native' if producer.PERSONAS['zx81'].get('capture') != 'pc386-native' else 'de25-native'
+                    if entry['id'] == 'pong':
+                        entry['capture'] = 'pc386-native' if producer.PERSONAS['pong'].get('capture') != 'pc386-native' else 'de25-native'
             with self.assertRaisesRegex(BuildError, 'capture mode differs'):
                 producer.verify_bundle(rewrite_manifest('wrong-capture', wrong_capture))
 
             # Export with capture in SPEC emits it in manifest.json and verifies.
             cap_dest = root / 'sealed-capture-bundle'
             cap_personas = dict(producer.PERSONAS)
-            cap_personas['zx81'] = dict(cap_personas['zx81'], capture='de25-native')
+            cap_personas['pong'] = dict(cap_personas['pong'], capture='de25-native')
             from unittest import mock
             with mock.patch.object(producer, 'PERSONAS', cap_personas):
                 producer.export_bundle(
@@ -464,7 +435,7 @@ class ProducerUnitTests(unittest.TestCase):
                 cap_manifest = producer.verify_bundle(cap_dest)
             by_id = {entry['id']: entry for entry in cap_manifest['personas']}
             self.assertNotIn('capture', by_id['idle'])
-            self.assertEqual(by_id['zx81']['capture'], 'de25-native')
+            self.assertEqual(by_id['pong']['capture'], 'de25-native')
 
     def test_sign_and_pack_archive_roundtrip_and_refusals(self):
         if shutil.which('openssl') is None:
@@ -472,7 +443,7 @@ class ProducerUnitTests(unittest.TestCase):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         execution = {'version': 2, 'toolchain': 'quartus'}
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
         static_shell = producer.static_shell_for_record(MISTEROSS, record)
@@ -634,42 +605,6 @@ class ProducerUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
-        with self.subTest(file='persona_c64_wrapper.v'):
-            explore = producer._load_explore(MISTEROSS)
-            with tempfile.TemporaryDirectory() as temp:
-                stage_root = Path(temp)
-                explore.stage_c64_sources(stage_root, stage_root / 'out')
-                c64_dir = stage_root / 'fes_c64'
-                res = subprocess.run(
-                    [
-                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
-                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
-                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
-                        f'-I{c64_dir}',
-                        '-DQUARTUS=1',
-                        '-DFES_HPS_DDR_GUARD_RESET=1',
-                        '--top-module', 'hdmi_pr_realcore_slot_c64',
-                        *(str(c64_dir / name) for name in (
-                            'cpu6502.v', 'cpu6502_alu.v',
-                            'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
-                            'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                            'c64_vic.v',
-                            'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
-                            'c64_sid_svf.sv', 'c64_sid.v',
-                            'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v', 'c64_gcr_write.sv', 'c64_tape.sv',
-                            'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
-                            'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                            'c64_machine.sv', 'c64_pr_disk_store.v',
-                            'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
-                            'fes_de25_hps_window_capture.v',
-                            'persona_c64_wrapper.v',
-                        )),
-                    ],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
-
         with self.subTest(file='persona_pong_wrapper.v'):
             explore = producer._load_explore(MISTEROSS)
             with tempfile.TemporaryDirectory() as temp:
@@ -723,42 +658,6 @@ class ProducerUnitTests(unittest.TestCase):
                         '-DFES_HPS_DDR_GUARD_RESET=1',
                         '--top-module', 'hdmi_pr_realcore_slot_pcxt',
                         *rtl_files,
-                    ],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
-
-        with self.subTest(file='persona_c64_wrapper.v'):
-            explore = producer._load_explore(MISTEROSS)
-            with tempfile.TemporaryDirectory() as temp:
-                stage_root = Path(temp)
-                explore.stage_c64_sources(stage_root, stage_root / 'out')
-                c64_dir = stage_root / 'fes_c64'
-                res = subprocess.run(
-                    [
-                        'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
-                        '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                        '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
-                        '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
-                        f'-I{c64_dir}',
-                        '-DQUARTUS=1',
-                        '-DFES_HPS_DDR_GUARD_RESET=1',
-                        '--top-module', 'hdmi_pr_realcore_slot_c64',
-                        *(str(c64_dir / name) for name in (
-                            'cpu6502.v', 'cpu6502_alu.v',
-                            'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
-                            'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                            'c64_vic.v',
-                            'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
-                            'c64_sid_svf.sv', 'c64_sid.v',
-                            'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v', 'c64_gcr_write.sv', 'c64_tape.sv',
-                            'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
-                            'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                            'c64_machine.sv', 'c64_pr_disk_store.v',
-                            'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
-                            'fes_de25_hps_window_capture.v',
-                            'persona_c64_wrapper.v',
-                        )),
                     ],
                     capture_output=True, text=True, check=False,
                 )
@@ -1413,290 +1312,6 @@ int main(int argc, char** argv) {
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertIn('PASS[pcxt-pr]:', res.stdout)
 
-    def test_c64_pr_persona_firmware_video_and_disk_sim(self):
-        if shutil.which('verilator') is None:
-            self.skipTest('verilator unavailable')
-        explore = producer._load_explore(MISTEROSS)
-        c64_tb = r'''
-#include "Vhdmi_pr_realcore_slot_c64.h"
-#include "Vhdmi_pr_realcore_slot_c64___024root.h"
-#include "verilated.h"
-#include <algorithm>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <iterator>
-#include <vector>
-
-[[noreturn]] static void fail(const char* msg, uint64_t tick) {
-    std::fprintf(stderr, "FAIL[c64] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
-    std::exit(1);
-}
-
-static uint32_t crc32(const std::vector<uint8_t>& bytes) {
-    uint32_t c = 0xffffffffu;
-    for (uint8_t b : bytes) {
-        c ^= b;
-        for (int i = 0; i < 8; ++i) c = (c & 1u) ? (c >> 1) ^ 0xedb88320u : (c >> 1);
-    }
-    return c ^ 0xffffffffu;
-}
-
-static std::vector<uint8_t> read_bin(const char* path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
-}
-
-int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
-    if (argc != 2) return 2;
-    const auto firmware = read_bin(argv[1]);
-    if (firmware.size() != 36864) fail("missing 36 KiB diagnostic C64 firmware", 0);
-
-    std::vector<uint8_t> disk(174848u, 0u);
-    disk[91554u] = 'F';
-    disk[91555u] = 'E';
-
-    auto* top = new Vhdmi_pr_realcore_slot_c64;
-    auto& root = *top->rootp;
-    top->clk = 0;
-    top->reset = 1;
-    top->pr_req = 0;
-    top->pr_address = 0;
-    top->gpo = 0;
-    top->win_grant_valid = 0;
-    top->win_waitrequest = 0;
-    top->win_readdata = {};
-    top->win_grant_valid = 1;
-    top->win_waitrequest = 0;
-    top->win_readdatavalid = 0;
-    top->win_writeresponsevalid = 0;
-    top->eval();
-
-    uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    uint32_t cap_writes = 0;
-    uint32_t wburst_rem = 0, wburst_addr = 0;
-    bool cap_magic_seen = false;
-    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
-    auto step_tick = [&]() {
-        next_sys += 5000;
-        if (!top->clk) {
-            top->win_writeresponsevalid = 0;
-            if (top->win_write) {
-                const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-                const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
-                if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
-                ++cap_writes;
-                for (int w = 0; w < 4; ++w) {
-                    const uint32_t val = top->win_writedata[w];
-                    for (int b = 0; b < 4; ++b) {
-                        if ((top->win_byteenable >> (w * 4 + b)) & 1u)
-                            ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
-                    }
-                }
-                if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-                wburst_addr = addr + 16u;
-                if (wburst_rem == 0) top->win_writeresponsevalid = 1;
-                for (uint32_t slot = 0; slot < 3u; ++slot) {
-                    const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
-                    const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
-                                           (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
-                    if (magic == 0x31495646u) cap_magic_seen = true;
-                }
-            }
-        }
-        top->clk = !top->clk;
-        top->eval();
-        ++tick;
-    };
-    auto run_sys_cycles = [&](uint64_t cycles) {
-        int prev = top->clk;
-        for (uint64_t i = 0; i < cycles;) {
-            step_tick();
-            if (top->clk && !prev) ++i;
-            prev = top->clk;
-        }
-    };
-
-    // Simulate dirty Agilex 5 PR flip-flop power-up state + stale GP toggle before slot reset.
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__state = 2u;
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__armed = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__begin_next = 3u;
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__received = 0x40d00004u;
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__acknowledged = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__firmware__DOT__forwarded = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__exec_reset = 0u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__unit0_state = 3u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__begin_next = 2u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__active = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__media_frozen = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__acknowledged_toggle = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_error = 1u;
-    root.hdmi_pr_realcore_slot_c64__DOT__gp_mailbox__DOT__response_data = 0x40d0u;
-    top->gpo = 0x82000000u;
-    run_sys_cycles(24);
-    top->gpo = 0;
-    top->reset = 0;
-    run_sys_cycles(16);
-
-    // 1. Check PR slot register ID 0xc0030007.
-    top->pr_address = 0;
-    top->pr_req = 1;
-    bool got_id = false;
-    for (int i = 0; i < 16; ++i) {
-        run_sys_cycles(1);
-        if (top->pr_rsp_valid) {
-            if (top->pr_rsp_data != 0xc0030007u) fail("PR ID mismatch", tick);
-            got_id = true;
-            break;
-        }
-    }
-    top->pr_req = 0;
-    if (!got_id) fail("PR ID response missing", tick);
-
-    // 2. GP exchange helper.
-    bool toggle = false;
-    auto gp = [&](uint32_t op, uint32_t idx, uint32_t arg, bool expect_err = false, uint32_t err_code = 0) -> uint16_t {
-        toggle = !toggle;
-        top->gpo = (toggle ? 0x80000000u : 0u) | (op << 24) | (idx << 16) | (arg & 0xffffu);
-        for (int i = 0; i < 8192; ++i) {
-            run_sys_cycles(1);
-            const uint32_t w = top->gpi;
-            if ((w >> 24) == 0xf5 && (((w >> 23) & 1u) == static_cast<uint32_t>(toggle))) {
-                const bool is_err = (w & 0x400000u) != 0;
-                if (expect_err) {
-                    if (!is_err || (w & 0xffffu) != err_code) fail("expected GP error missing or mismatched", tick);
-                    return static_cast<uint16_t>(w);
-                }
-                if (is_err) {
-                    std::fprintf(stderr, "GP op=%u idx=%u err=%u\n", op, idx, w & 0xffffu);
-                    fail("GP command rejected", tick);
-                }
-                return static_cast<uint16_t>(w);
-            }
-        }
-        fail("GP exchange timed out", tick);
-    };
-
-    if (gp(1, 0, 0) != 0x4546) fail("identity magic mismatch", tick);
-    if (gp(1, 4, 0) != 4) fail("ABI tag mismatch", tick);
-    if (gp(1, 7, 0) != 0x304fu) fail("capabilities mismatch (expected 0x304f)", tick);
-    if (gp(1, 8, 0) != 0x0000u || gp(1, 14, 0) != 0x03c0u || gp(1, 15, 0) != 0x0700u)
-        fail("build_id words mismatch", tick);
-
-    // 3. Execution release refused before firmware upload.
-    gp(2, 0, 1, true, 4);
-
-    // 4. Firmware upload (36 KiB) + commit + release.
-    if (gp(29, 0, 0) != 36864u) fail("firmware bytes low mismatch", tick);
-    if (gp(29, 1, 0) != 0u) fail("firmware bytes high mismatch", tick);
-    if (gp(29, 2, 0) != 0u) fail("firmware initial state not empty", tick);
-    if (gp(29, 3, 0) != 0u || gp(29, 4, 0) != 0u) fail("firmware received not reset", tick);
-    const uint32_t fw_crc = crc32(firmware);
-    gp(30, 0, firmware.size() & 0xffffu);
-    gp(30, 1, firmware.size() >> 16);
-    gp(30, 2, fw_crc & 0xffffu);
-    gp(30, 3, fw_crc >> 16);
-    for (size_t i = 0; i < firmware.size(); i += 2) {
-        const uint16_t word = static_cast<uint16_t>(firmware[i]) |
-            (static_cast<uint16_t>(firmware[i + 1]) << 8);
-        gp(31, static_cast<uint32_t>((i / 2) & 0xffu), word);
-    }
-    gp(32, 0, 0);
-    if (gp(29, 2, 0) != 2u) fail("firmware state not ready after commit", tick);
-    gp(2, 0, 1);
-
-    // 5. Upload 174,848-byte D64 disk into BRAM unit 0 (using unaligned 7 + tail chunks).
-    const uint32_t disk_crc = crc32(disk);
-    gp(6, 0, disk.size() & 0xffffu);
-    gp(6, 1, disk.size() >> 16);
-    gp(6, 2, disk_crc & 0xffffu);
-    gp(6, 3, disk_crc >> 16);
-    for (size_t offset = 0, len = 7; offset < disk.size();
-         offset += len, len = std::min<size_t>(512, disk.size() - offset)) {
-        gp(7, 0, offset & 0xffffu);
-        gp(7, 1, offset >> 16);
-        gp(7, 2, len);
-        for (size_t i = 0; i < len; i += 2) {
-            const uint16_t lo = disk[offset + i];
-            const uint16_t hi = (i + 1 < len) ? disk[offset + i + 1] : 0u;
-            gp(8, static_cast<uint32_t>(i / 2), lo | (hi << 8));
-        }
-    }
-    gp(9, 0, 0);
-    if (gp(5, 5, 0) != 3u) fail("C64 disk state did not reach ready", tick);
-
-    // 6. Wait for GCR track build from c64_pr_disk_store + FVI1 raw capture writes.
-    bool medium_ready = false;
-    for (uint64_t step_n = 0; step_n < 10000000ull; step_n += 10000ull) {
-        run_sys_cycles(10000ull);
-        if (root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__valid &&
-            root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__id1 == 'F' &&
-            root.hdmi_pr_realcore_slot_c64__DOT__machine__DOT__disk_medium__DOT__id2 == 'E') {
-            medium_ready = true;
-        }
-        if (medium_ready && cap_magic_seen && cap_writes > 0) {
-            break;
-        }
-    }
-    if (!medium_ready || !cap_magic_seen || cap_writes == 0)
-        fail("C64 PR capture checks incomplete", tick);
-
-    std::printf("PASS c64_pr_slot cap_writes=%u FVI1=1 disk_medium=1\n", cap_writes);
-    delete top;
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory() as temp:
-            work = Path(temp)
-            explore.stage_c64_sources(work, work / 'out')
-            c64_dir = work / 'fes_c64'
-            diag_dir = work / 'diag'
-            subprocess.run(
-                [sys.executable, str(MISTEROSS / 'cores/fes-c64/diagnostic/firmware.py'),
-                 '--without-cartridges', '--output-dir', str(diag_dir)],
-                check=True,
-            )
-            tb_path = work / 'c64_tb.cpp'
-            tb_path.write_text(c64_tb, encoding='utf-8')
-            subprocess.run(
-                [
-                    'verilator', *lint_config(), mailbox_reset_config(work), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
-                    '-Wno-PINCONNECTEMPTY', '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM',
-                    '-Wno-WIDTHTRUNC', '-Wno-WIDTHEXPAND', '-Wno-BLKSEQ',
-                    '-Wno-CASEINCOMPLETE', '-Wno-CASEX', '-Wno-CASEOVERLAP', '-Wno-SYNCASYNCNET',
-                    f'-I{c64_dir}',
-                    '-DFES_HPS_DDR_GUARD_RESET=1',
-                    '--top-module', 'hdmi_pr_realcore_slot_c64',
-                    '--Mdir', str(work / 'obj-c64'),
-                    *(str(c64_dir / name) for name in (
-                        'cpu6502.v', 'cpu6502_alu.v',
-                        'c64_vic_graphics_pixels.sv', 'c64_vic_sprite_pixels.sv',
-                        'c64_vic_collisions.sv', 'c64_vic_fetch.sv', 'c64_vic_sprite_fetch.sv',
-                        'c64_vic.v',
-                        'c64_sid_envelope.sv', 'c64_sid_oscillator.sv', 'c64_sid_wave_tables.sv',
-                        'c64_sid_svf.sv', 'c64_sid.v',
-                        'c64_cia.v', 'c64_via.v', 'c64_drive1541.sv', 'c64_gcr_read.v', 'c64_gcr_write.sv', 'c64_tape.sv',
-                        'c64_d64_medium.sv', 'c64_keyboard.v', 'c64_ram.v', 'c64_color_ram.v',
-                        'fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_c64_firmware_rom.v',
-                        'c64_machine.sv', 'c64_pr_disk_store.v',
-                        'fes_de25_raw_capture.v', 'fes_hps_ddr_guard.v',
-                        'fes_de25_hps_window_capture.v',
-                        'persona_c64_wrapper.v',
-                    )),
-                    str(tb_path),
-                ],
-                check=True, capture_output=True, text=True,
-            )
-            res = subprocess.run(
-                [str(work / 'obj-c64' / 'Vhdmi_pr_realcore_slot_c64'),
-                 str(diag_dir / 'firmware.bin')],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
-            self.assertIn('PASS c64_pr_slot', res.stdout)
-
     @staticmethod
     def _prepare_pc286_behavioral(work: Path):
         import importlib.util
@@ -2258,8 +1873,6 @@ int main(int argc, char** argv) {{
             return module
 
         persona_paths = {
-            'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
-            'c64': MISTEROSS / 'boards/de25nano/c64/hdmi_pr_persona/persona_c64.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
         }
         for pid, ppath in persona_paths.items():
@@ -2401,7 +2014,6 @@ int main(int argc, char** argv) {
 
         wrappers = [
             shell_dir / 'personas_realcore.v',
-            shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),
@@ -2475,7 +2087,6 @@ int main(int argc, char** argv) {
 
         wrappers = [
             shell_dir / 'personas_realcore.v',
-            shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),

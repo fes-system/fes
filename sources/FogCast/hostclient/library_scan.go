@@ -92,3 +92,38 @@ func (c *Client) LibrarySuggestions(ctx context.Context, system string) ([]Libra
 	}
 	return result.Suggestions, nil
 }
+
+// GamesFolderPlan is GET /api/v1/library/folder-plan: the systems one games
+// folder holds.
+type GamesFolderPlan struct {
+	Root     string               `json:"root"`
+	Systems  []GamesFolderPlanned `json:"systems"`
+	Unplaced int                  `json:"unplaced"`
+	TimedOut bool                 `json:"timed_out,omitempty"`
+}
+
+// GamesFolderPlanned is one system's folder in a GamesFolderPlan.
+type GamesFolderPlanned struct {
+	System       string `json:"system"`
+	Path         string `json:"path"`
+	RelPath      string `json:"rel_path"`
+	GameCount    int    `json:"game_count"`
+	Loose        bool   `json:"loose"`
+	AlreadyAdded bool   `json:"already_added"`
+}
+
+// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder. The
+// host lists the folders of a share to plan it, which can take longer than
+// an ordinary request, so this waits as long as a launch does.
+func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
+	values := url.Values{}
+	values.Set("root", root)
+	var result GamesFolderPlan
+	if err := c.doJSONWith(ctx, c.launchHTTP, http.MethodGet, "/api/v1/library/folder-plan?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
+		return GamesFolderPlan{}, err
+	}
+	if result.Systems == nil {
+		result.Systems = []GamesFolderPlanned{}
+	}
+	return result, nil
+}

@@ -56,7 +56,7 @@ class RepositoryTests(unittest.TestCase):
 
     def test_all_oss_and_oracle_guards_return_equivalent_origin_without_mutation(self):
         oss = [importlib.import_module('scripts.build_fes_' + name)
-               for name in ('pong', 'zx81_oss', 'coleco_oss', 'c64_oss')]
+               for name in ('pong', 'coleco_oss')]
         for producer in [*fixtures.PRODUCERS, *oss]:
             with self.subTest(producer=producer.__name__):
                 repo, module = self.fixture(producer, True)

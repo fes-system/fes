@@ -21,6 +21,8 @@ require (
 
 require github.com/hanwen/go-fuse/v2 v2.11.0
 
+require rsc.io/qr v0.2.0
+
 replace github.com/fes-system/fes/sources/software/appliance => ./appliance
 
 replace github.com/fes-system/fes/sources/fpga/expansion => ../misteross/expansion

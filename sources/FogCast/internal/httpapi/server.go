@@ -129,6 +129,9 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 	if settings.kitReboot != nil {
 		registerKitRebootRoutes(mux, token, settings.kitReboot)
 	}
+	if settings.kitShutdown != nil {
+		registerKitShutdownRoutes(mux, token, settings.kitShutdown)
+	}
 	if settings.diagnostics != nil {
 		registerDiagnosticRoutes(mux, token, settings.diagnostics, settings.kitLease)
 	}
@@ -237,9 +240,10 @@ func inputAttachHandler(controller InputController) http.Handler {
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		var request struct {
-			Session uint64 `json:"session"`
-			Token   string `json:"token"`
-			Core    string `json:"core"`
+			Session  uint64                         `json:"session"`
+			Token    string                         `json:"token"`
+			Core     string                         `json:"core"`
+			NDSTouch *protocol.RuntimeInputIdentity `json:"nds_touch,omitempty"`
 		}
 		if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
 			writeBadRequest(w, r, "input attach requires one valid lease object")
@@ -250,7 +254,7 @@ func inputAttachHandler(controller InputController) http.Handler {
 			writeBadRequest(w, r, "input lease is invalid")
 			return
 		}
-		if err := controller.Attach(r.Context(), input.Spec{Session: request.Session, Token: leaseToken, Core: request.Core}); err != nil {
+		if err := controller.Attach(r.Context(), input.Spec{Session: request.Session, Token: leaseToken, Core: request.Core, NDSTouch: request.NDSTouch}); err != nil {
 			writeInputError(w, r)
 			return
 		}

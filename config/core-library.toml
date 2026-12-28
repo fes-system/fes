@@ -8,22 +8,10 @@ system = "pong"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.zx81"
-label = "Sinclair ZX81"
-system = "zx81"
-standing = "supported"
-
-[[cores]]
 core_id = "fes.coleco"
 label = "ColecoVision"
 system = "coleco"
 standing = "supported"
-
-[[cores]]
-core_id = "fes.c64"
-label = "Commodore 64"
-system = "c64"
-standing = "experimental"
 
 [[cores]]
 core_id = "fes.ramtest"

@@ -187,6 +187,13 @@ local function ready_rows(rows)
   return out
 end
 
+local function unavailable_word(rows)
+  for _, r in ipairs(rows) do
+    if r.game.setup_label then return r.word end
+  end
+  return "Unavailable"
+end
+
 local function publish_game(game)
   if not game then
     destination.set{ kind = "unresolved", label = "No games here yet" }
@@ -203,7 +210,7 @@ local function publish_game(game)
     destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system }
     return
   end
-  local status = #ready == 0 and "Unavailable" or (#ready .. " ways to play")
+  local status = #ready == 0 and unavailable_word(rows) or (#ready .. " ways to play")
   destination.set{ kind = "unresolved", label = game.title, status = status, explain = "Confirm to choose where it plays." }
 end
 
@@ -384,33 +391,41 @@ end
 
 local counts = {}      -- class id -> number of tiles
 
+-- add_origin adds the project a core comes from to a tile's list, once each,
+-- other projects before FES.
+local function add_origin(list, name)
+  if not name or name == "" then return end
+  for _, n in ipairs(list) do if n == name then return end end
+  if name ~= "FES" and list[#list] == "FES" then table.insert(list, #list, name) else list[#list + 1] = name end
+end
+
 local function rebuild_tiles()
   tiles = {}
   for _, f in ipairs(F.list) do
     local ids = {}
-    local port, native = false, false
+    local origins = {}
     for _, v in ipairs(f.variants) do
       ids[#ids + 1] = v.id
       local row = systems.by_id[v.id]
-      if row and row.origin == "mister-port" then port = true else native = true end
+      add_origin(origins, row and row.origin_name)
     end
     local maker, class = maker_of(ids)
     -- Every listed family shows, as on the cover Home: the default
     -- families stay on the wall (Unavailable) until a model is installed.
-    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants, key = tile_key(maker, f.label) }
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", origins = origins, models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
     local maker, class = maker_of({ c.core_id })
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", native = true, models = 1, key = tile_key(maker, c.label) }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", models = 1, key = tile_key(maker, c.label) }
   end
   for _, c in ipairs(arcades) do
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1, key = tile_key("", c.label) }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", models = 1, key = tile_key("", c.label) }
   end
   if room.has_local_shell then
     tiles[#tiles + 1] = {
       action = "local_shell", label = "FesOS Workbench", mark = ">_", maker = "FES",
-      class = "utility", native = true, models = 1,
+      class = "utility", models = 1,
       status = "Local desktop & shell", explain = "Open the Workbench desktop, file manager, shell, and tools.",
       key = tile_key("FES", "FesOS Workbench"),
     }
@@ -553,7 +568,7 @@ end
 -- y is relative to the top of the wall. The wall turns a page when focus
 -- leaves the view: the focused row lands at the top going down and at the
 -- bottom going up, so a long wall redraws once a page, not once a row.
-local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 70, 8, 12
+local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 73, 8, 12
 
 -- The layout is cached until the class or the grid width changes, so a
 -- draw or a move does not lay out the whole wall again.
@@ -1007,13 +1022,13 @@ local function readiness(game)
   local ready = ready_rows(rows)
   local systems_line = {}
   for _, r in ipairs(rows) do
-    local tag = r.label .. (r.port and " PORT" or "")
+    local tag = r.label .. (r.origin_name ~= "" and " " .. r.origin_name or "")
     local seen = false
     for _, s in ipairs(systems_line) do if s == tag then seen = true end end
     if not seen then systems_line[#systems_line + 1] = tag end
   end
   if #ready > 0 then return "Ready", systems_line end
-  return "Unavailable", systems_line
+  return unavailable_word(rows), systems_line
 end
 
 local function draw_cover(grid, game, i, x, y, w, h)
@@ -1127,33 +1142,32 @@ end
 local function tile_body(grid, L, i, y, accent, games)
   local t, tile, x, tw, s = th(), shown[i], L.items[i].x, L.tw, grid.scale
   retro.bevel(grid, x, y, tw, TILE_H)
-  retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
-  if tile.family then
-    F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
-  elseif tile.mark then
-    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-    retro.text(grid, tile.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
-  else
-    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-    retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
-  end
+  -- The band names the project each core comes from. Where the names don't
+  -- all fit, "+" says there are more; the system view names each model's.
+  retro.rect(grid, x + 2, y + 2, tw - 4, 10, accent)
   if tile.lines_w ~= tw then
     tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
+    tile.from = tile.origins and table.concat(tile.origins, "+") or ""
+    if tile.from ~= "" and tile.origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = tile.origins[1] .. "+" end
+  end
+  if tile.from ~= "" then
+    retro.text(grid, tile.from, x + 4, y + 3, { face = "pixel", color = t.text, on = accent, max_w = tw - 8 })
+  end
+  if tile.family then
+    F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 13) * s, (tw - 12) * s, 26 * s, 10)
+  elseif tile.mark then
+    retro.rect(grid, x + 6, y + 13, tw - 12, 26, t.label_bar)
+    retro.text(grid, tile.mark, x + 6, y + 21, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
+  else
+    retro.rect(grid, x + 6, y + 13, tw - 12, 26, t.label_bar)
+    retro.text(grid, tile.core.art.mark, x + 6, y + 21, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
   end
   local lines = tile.lines
   for n, line in ipairs(lines) do
-    retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
+    retro.text(grid, line, x + 4, y + 39 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
   end
-  -- FES cores are the norm; only a family with a MiSTer port is badged. The
-  -- badge gives way to a number too long to stand beside it.
-  local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
   local w = tw - 8
-  local beside = badge ~= "" and w - 4 - retro.measure(grid, badge, 8, "pixel") or w
-  local sub = count_in(grid, games, beside)
-  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = w })
-  if badge ~= "" and retro.measure(grid, sub, 8, "pixel") <= beside then
-    retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, on = "raised", dim = true, align = "right" })
-  end
+  retro.text(grid, count_in(grid, games, w), x + 4, y + 63, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = w })
   hit(grid, "tile:" .. i, x, y, tw, TILE_H)
 end
 

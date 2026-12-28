@@ -89,7 +89,7 @@ def scanout(root):
 
 
 def authenticate_tools(builder, quartus_root):
-    board = builder.load(builder.HERE.parent / 'build.py', 'de25_menu_tool_locator')
+    board = builder.load(ROOT / 'boards/de25nano/build.py', 'de25_menu_tool_locator')
     try:
         with board.de25_quartus_tools():
             lock = quartus_tools.load_quartus_lock(ROOT, 'boards/de25nano/quartus.lock')

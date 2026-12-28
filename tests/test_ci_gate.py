@@ -63,9 +63,9 @@ class TierTests(unittest.TestCase):
                 self.assertNotEqual(smoke, full)
             else:
                 self.assertEqual(smoke, full)
-        self.assertEqual(simulation_matrix(['c64']), simulation_matrix(['c64'], 'full'))
+        self.assertEqual(simulation_matrix(['coleco']), simulation_matrix(['coleco'], 'full'))
         with self.assertRaises(ValueError):
-            simulation_matrix(['c64'], 'quick')
+            simulation_matrix(['coleco'], 'quick')
 
     def test_a_pcxt_evidence_change_runs_the_full_pcxt_suite(self):
         # #2096: an evidence-only change under cores/fes-pcxt/sim leaves the
@@ -75,18 +75,18 @@ class TierTests(unittest.TestCase):
         for path in ('sources/misteross/cores/fes-pcxt/sim/dos_tb.cpp',
                      'sources/misteross/cores/fes-pcxt/sim/cpu.vlt'):
             with self.subTest(path=path):
-                full = full_tier_cores(['c64', 'pcxt'], [path])
+                full = full_tier_cores(['coleco', 'pcxt'], [path])
                 self.assertEqual(full, ['pcxt'])
-                targets = [r['target'] for r in simulation_matrix(['c64', 'pcxt'], 'smoke', full)['include']]
+                targets = [r['target'] for r in simulation_matrix(['coleco', 'pcxt'], 'smoke', full)['include']]
                 self.assertIn('sim-fes-pcxt-dos', targets)
                 self.assertTrue(set(TARGETS['pcxt']) <= set(targets))
-                self.assertNotIn('sim-fes-c64-system-group', targets)
+                self.assertNotIn('sim-fes-coleco-sgm-probe', targets)
         self.assertEqual(full_tier_cores(['pcxt'], ['sources/misteross/cores/fes-pcxt/rtl/pcxt_system.sv']), [])
-        self.assertEqual(full_tier_cores(['c64'], ['sources/misteross/cores/fes-pcxt/sim/cpu.vlt']), [])
+        self.assertEqual(full_tier_cores(['coleco'], ['sources/misteross/cores/fes-pcxt/sim/cpu.vlt']), [])
         self.assertNotIn('sim-fes-pcxt-dos',
                          [r['target'] for r in simulation_matrix(['pcxt'], 'smoke')['include']])
         with self.assertRaises(ValueError):
-            simulation_matrix(['c64'], 'smoke', ['pcxt'])
+            simulation_matrix(['coleco'], 'smoke', ['pcxt'])
 
     def test_gate_checks_the_full_tier_cores(self):
         results = results_for(('parent', 'fpga'), ('pcxt',), tier='smoke', full=('pcxt',))
@@ -96,12 +96,12 @@ class TierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Simulation matrix'):
             require_success(dropped, 'pull_request')
         unselected = copy.deepcopy(results)
-        unselected['plan']['outputs']['full_tier_cores'] = json.dumps(['pcxt', 'c64'])
+        unselected['plan']['outputs']['full_tier_cores'] = json.dumps(['pcxt', 'coleco'])
         with self.assertRaisesRegex(ValueError, 'Full-tier cores'):
             require_success(unselected, 'pull_request')
 
     def test_gate_ties_the_tier_to_the_event(self):
-        results = results_for(('parent', 'fpga'), ('c64',))
+        results = results_for(('parent', 'fpga'), ('coleco',))
         require_success(results, 'schedule')
         require_success(results, 'workflow_dispatch')
         for event in ('pull_request', 'merge_group', 'push'):
@@ -109,7 +109,7 @@ class TierTests(unittest.TestCase):
                 require_success(results, event)
         outputs = results['plan']['outputs']
         outputs['sim_tier'] = 'smoke'
-        outputs['simulations'] = json.dumps(simulation_matrix(['c64'], 'smoke'))
+        outputs['simulations'] = json.dumps(simulation_matrix(['coleco'], 'smoke'))
         require_success(results, 'pull_request')
         require_success(results, 'merge_group')
         require_success(results, 'push')
@@ -237,7 +237,7 @@ class GateTests(unittest.TestCase):
         validate_plan(lanes, ['de25-combined'])
         require_success(results_for(('parent', 'host', 'runtime'), ('de25-combined',),
                                     tier='smoke'), 'pull_request')
-        for cores in (['zx81'], ['de25-combined', 'zx81']):
+        for cores in (['pong'], ['de25-combined', 'pong']):
             with self.subTest(cores=cores), self.assertRaises(ValueError):
                 validate_plan(lanes, cores)
 

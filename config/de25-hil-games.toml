@@ -10,7 +10,8 @@ bios = "/mnt/emuhd/BIOS"
 # [cores."<core id>"]
 # system    FogCast library system; left out when a step imports the file itself
 # files     from (under games), to (in the library); a zip with unzip = true
-#           holds exactly one file, which is copied as "to"
+#           holds exactly one file, which is copied as "to"; unzip = "<name>"
+#           copies that file of a zip with several
 # mra       an arcade game's description, pinned in its FES fork or Jotego's jtbin
 # firmware  FogCast [firmware] entries under bios. A zip holds one image of the specified byte size.
 # mister    FogCast [firmware.mister] entries, likewise
@@ -59,12 +60,26 @@ files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md
 files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo).zip", to = "super-cross-force.bin", unzip = true }]
 mister = { svi328_basic = "Spectravideo/svi110.rom" }
 
+# The BIOS shows its title for some seconds, then the game asks for a skill
+# level: the pad's X is 1 on the controller's keypad.
+[cores."mister.colecovision"]
+files = [{ from = "ColecoVision/Donkey Kong (1982).col", to = "donkey-kong.col" }]
+mister = { coleco_bios = "ColecoVision/colecovision.rom" }
+
 # Jotego publishes the game descriptions in jtbin separately from jtcores.
 # The sets and QSound data come only from the host's private library.
 [cores."mister.jtcps1"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/ffight.zip", to = "mame/ffight.zip" }]
 mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Final Fight (World, set 1).mra", sha256 = "96ed7888a78ab4a9e862f56ead610a68564528cdd6f4cfe1ac0b714884fb85bf" }
+
+[cores."mister.jtcps15"]
+system = "arcade"
+files = [
+  { from = "Arcade/MAME/0.256/roms/dino.zip", to = "mame/dino.zip" },
+  { from = "Arcade/MAME/0.202/bios-devices/qsound.zip", to = "mame/qsound.zip" },
+]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Cadillacs and Dinosaurs (World 930201).mra", sha256 = "a29e4513fd8e1c335d41cd2bc8b4df695d624bbfb0ef7a26048089e432fe81f6" }
 
 [cores."mister.jtcps2"]
 system = "arcade"
@@ -99,3 +114,11 @@ mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0
 [cores."fes.model3"]
 system = "model3"
 files = [{ from = "Arcade/MAME/0.256/roms/vf3.zip", to = "vf3.zip" }]
+
+# The CUE names its BIN, so both keep the archive's names. The smallest of the
+# discs that start by themselves with sound.
+[cores."fes.cdi"]
+files = [
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).cue", unzip = "Ultra CD-i Soccer (Europe).cue" },
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).bin", unzip = "Ultra CD-i Soccer (Europe).bin" },
+]

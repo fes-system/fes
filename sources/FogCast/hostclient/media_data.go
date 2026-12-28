@@ -67,7 +67,11 @@ func diskPackage(p *SessionCorePackage) *protocol.CorePackageStatus {
 	if p == nil {
 		return nil
 	}
-	out := &protocol.CorePackageStatus{PackageID: p.PackageID, Generation: p.Generation, ABI: protocol.RuntimeContract{ID: p.ABI.ID, Major: p.ABI.Major, Minor: p.ABI.Minor}, MediaUnits: p.MediaUnits, PersistenceMode: p.PersistenceMode}
+	out := &protocol.CorePackageStatus{
+		CoreID: p.CoreID, ProgrammingProfile: p.ProgrammingProfile, PackageID: p.PackageID, Generation: p.Generation,
+		ABI:        protocol.RuntimeContract{ID: p.ABI.ID, Major: p.ABI.Major, Minor: p.ABI.Minor},
+		MediaUnits: p.MediaUnits, PersistenceMode: p.PersistenceMode,
+	}
 	for _, i := range p.ActiveInterfaces {
 		out.ActiveInterfaces = append(out.ActiveInterfaces, protocol.RuntimeInterface{ID: i.ID, Major: i.Major, Minor: i.Minor})
 	}

@@ -44,9 +44,128 @@ void TestAdmission() {
     Reject([&] { Image alias(card, 512); });
 }
 
+void TestCardCapacity() {
+    // The guest occupies just the header and two words. Exercise large
+    // file extents without allocating or reading unused ROM padding.
+    auto check = [](uint8_t exponent, size_t size, uint32_t expected) {
+        Card card;
+        card.bytes[0x14] = exponent;
+        nds::BootImage image(size, [&](size_t at, uint8_t* out, size_t n) {
+            assert(card.ReadExact(at, out, n).ok());
+        });
+        for (auto at : {0x3ff800, 0x3ff804, 0x3ffc00, 0x3ffc04})
+            assert(Get(image.ram, at) == expected);
+        assert(image.ram[0x3ffe14] == exponent);
+    };
+    constexpr uint32_t ids[] = {0x07c2, 0x0fc2, 0x1fc2, 0x3fc2, 0x7fc2, 0xffc2, 0xfec2};
+    for (unsigned i = 0; i < 7; ++i) {
+        const size_t size = (8u << 20) << i;
+        check(6+i, 1025, ids[i]); // trimmed card
+        check(0, size, ids[i]);  // capacity omitted
+        if (i) check(6, (size >> 1)+1, ids[i]); // file outgrew its header
+    }
+    check(0, 1025, ids[0]);
+    check(255, 0x800001, ids[1]);
+}
+
+void TestTouchCalibration() {
+    Card card;
+    nds::BootImage image(card.file_size(), [&](size_t offset, uint8_t* out, size_t count) {
+        assert(card.ReadExact(offset, out, count).ok());
+    });
+    for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 256u + 14*x);
+    for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 256u + 18*y);
+
+    // Invert the ADC table using only the guest's one-based settings.
+    auto round_trip = [&] {
+        for (int axis : {0, 1}) {
+            const size_t base = 0x3ffcd8;
+            const int a1 = nds::word(image.ram, base+2*axis) & 4095;
+            const int a2 = nds::word(image.ram, base+6+2*axis) & 4095;
+            const int p1 = image.ram[base+4+axis], p2 = image.ram[base+10+axis];
+            assert(a2 != a1);
+            for (int p = 0; p < (axis ? 192 : 256); ++p) {
+                const int raw = image.adc(axis, p);
+                assert((raw-a1)*(p2-p1)/(a2-a1) + p1-1 == p);
+            }
+        }
+    };
+    round_trip();
+    Put(image.ram, 0x3ffcd8, 0);
+    assert(image.adc(0, 0) == 256 && image.adc(1, 0) == 256);
+
+    // Counter wrap selects the second slot. Its one-based screen points
+    // (33,25) and (225,169) correspond to LCD pixels (32,24) and (224,168).
+    Bytes firmware(0x40000);
+    Put(firmware, 0x20, 0x7fc0);
+    // Two full records. CRCs here are fixed test vectors.
+    Put(firmware, 0x3fe70, 0xf0eb007f);
+    Put(firmware, 0x3ff58, 736 | (824 << 16));
+    Put(firmware, 0x3ff5c, 33 | (25 << 8) | (3232 << 16));
+    Put(firmware, 0x3ff60, 3272 | (225 << 16) | (169u << 24));
+    Put(firmware, 0x3ff70, 0x8a560000);
+    image.profile(firmware);
+    assert(nds::word(image.ram, 0x3ff864) == 0);
+    assert(std::equal(firmware.begin()+0x3ff00, firmware.begin()+0x3ff70, image.ram.begin()+0x3ffc80));
+    round_trip();
+    auto verify = [&] {
+        for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 320u + 13*x);
+        for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 416u + 17*y);
+    };
+    verify();
+    std::fill_n(image.ram.begin()+0x3ffcd8, 12, 0);
+    verify();
+
+    // An interrupted write can leave a newer counter next to a
+    // corrupted record. Neither the name nor the ADC table may leak.
+    firmware[0x3ff06] ^= 1;
+    image.profile(firmware);
+    assert(std::equal(firmware.begin()+0x3fe00, firmware.begin()+0x3fe70, image.ram.begin()+0x3ffc80));
+    assert(nds::word(image.ram, 0x3ff864) == 0 && image.adc(0, 0) == 256);
+    firmware[0x3ff06] ^= 1;
+    firmware[0x3fe70] = 1;
+    firmware[0x3fe72] ^= 1;
+    image.profile(firmware);
+    verify();
+
+    // A high counter byte is invalid, even if the data CRC matches.
+    firmware[0x3ff71] = 1;
+    image.profile(firmware);
+    assert(nds::word(image.ram, 0x3ff864) == 1);
+    assert(nds::word(image.ram, 0x3ffc80) == 0x01000005);
+    assert(image.adc(0, 255) == 3826 && image.adc(1, 191) == 3694);
+    firmware[0x3ff71] = 0;
+    firmware[0x3fe72] ^= 1;
+    image.profile(firmware);
+    assert(nds::word(image.ram, 0x3ff864) == 0 && image.adc(0, 0) == 256);
+
+    // Only the next generation wins, including 127 -> 0.
+    for (unsigned first = 0; first < 128; ++first) {
+        firmware[0x3fe70] = first;
+        for (unsigned second = 0; second < 128; ++second) {
+            firmware[0x3ff70] = second;
+            image.profile(firmware);
+            const bool newer = (second+128-first) % 128 == 1;
+            assert(image.adc(0, 0) == (newer ? 320u : 256u));
+        }
+    }
+    firmware[0x3fe72] ^= 1;
+    firmware[0x3ff70] = 128;
+    image.profile(firmware);
+    assert(nds::word(image.ram, 0x3ff864) == 1);
+    firmware[0x3fe72] ^= 1;
+
+    // A missing span keeps the synthetic fallback on that axis only.
+    firmware[0x3ff62] = firmware[0x3ff5c];
+    Put(firmware, 0x3ff70, 0x4a960000);
+    image.profile(firmware);
+    assert(image.adc(0, 32) == 704 && image.adc(1, 24) == 824);
+}
+
 void TestStream(unsigned tail) {
     Card card;
     card.bytes.resize(16384 + tail, 0xa5);
+    card.bytes[0x14] = 12; // trimmed 512 MiB image
     TestClock clock;
     LoaderPort io(clock);
     io.card.resize(16388, 0x71);
@@ -72,6 +191,8 @@ void TestStream(unsigned tail) {
     assert(io.reg[4] == 1 && io.progress() == card.bytes.size());
     assert(std::equal(card.bytes.begin(), card.bytes.end(), io.card.begin()));
     assert(io.card.at(card.bytes.size()) == 0x71);
+    for (auto at : {0x3ff800, 0x3ff804, 0x3ffc00, 0x3ffc04})
+        assert(Get(io.ram, at) == 0xfec2);
     assert(std::equal(save.begin(), save.end(), io.ram.begin()+0x800000));
     assert(Get(io.ram, 0) == 0xeafffffe && Get(io.ram, 0x400000) == 0xeafffffe);
     assert(io.ram.at(0x430000) == 0x17 && io.ram.at(0x434fff) == 0x19);
@@ -89,6 +210,8 @@ void TestStream(unsigned tail) {
 
 int main() {
     TestAdmission();
+    TestCardCapacity();
+    TestTouchCalibration();
     for (unsigned tail = 0; tail < 4; ++tail) TestStream(tail);
     std::puts("PASS DS direct entry, version check, staged transfer, readback and card tails");
 }

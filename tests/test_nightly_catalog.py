@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import subprocess
@@ -140,7 +141,8 @@ dir = "/store/extra"
         receipt = {"verdict": "PASS", "kit": "N/A", "restored": False, "hil_check_sha256": "f" * 64}
         (obj / "prepared.json").write_text(json.dumps({"archive": {"path": "core.fcore", "sha256": "s"}}))
 
-        def candidate(_path, provenance):
+        def candidate(_path, provenance, *, native=None):
+            self.assertEqual(native, request.get("native"))
             provenance.update(package_id="p", prepared_sha256="d")
 
         with patch.object(nightly_catalog.nq, "tree_identity", return_value=identity), \
@@ -340,14 +342,14 @@ class LiveChannelTest(unittest.TestCase):
         pin = "b" * 40
         (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
         # A previous build in the distribution checkout must never be signed.
-        folder = self.work / "generated-firmware/fes-open-c64"
+        folder = self.work / "generated-firmware/fes-xt-bios"
         folder.mkdir(parents=True)
         (folder / "manifest.json").write_text("stale")
-        record = dict(id="fes-open-c64", core_id="fes.c64", version="1.2", sha256="d" * 64)
+        record = dict(id="fes-xt-bios", core_id="fes.pcxt-dos", version="1.00", sha256="d" * 64)
 
         def build(output, *, root, commit, firmware):
             self.assertEqual((root, commit), (nightly_catalog.ROOT, pin))
-            self.assertEqual([f["id"] for f in firmware], ["fes-open-c64"])
+            self.assertEqual([f["id"] for f in firmware], ["fes-xt-bios"])
             self.assertFalse(output.is_relative_to(self.work / "generated-firmware"))
             directory = output / record["id"]
             directory.mkdir(parents=True)
@@ -355,19 +357,49 @@ class LiveChannelTest(unittest.TestCase):
             return [record]
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
-                 ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
+                 ("de10_nano", "fes.pcxt-dos"), ("de25_nano", "fes.pcxt-dos")]
         with patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
-            result = self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+            result = self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         builder.assert_called_once()
         self.assertEqual(result["firmware"], [record])
         self.assertFalse(builder.call_args.args[0].exists())
         self.assertEqual((folder / "manifest.json").read_text(), "stale")
 
+    def test_builds_a_pinned_familys_firmware_in_its_assembled_tree(self):
+        pin = "b" * 40
+        (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
+        record = dict(id="fes-open-demo", core_id="fes.zx81", version="1.0", sha256="d" * 64)
+        native = nightly_catalog.cores.Native("demo", "https://github.com/fes-system/fes-demo", "a" * 40)
+        roots = []
+
+        def assemble(fes, repo, commit, output):
+            self.assertEqual((fes, repo, commit), (nightly_catalog.ROOT, native.repo, native.commit))
+            roots.append(output)
+            return dict(assembled_commit="c" * 40)
+
+        def build(output, *, root, commit, firmware):
+            self.assertEqual(([root], commit, firmware), (roots, "c" * 40, [record]))
+            (output / record["id"]).mkdir(parents=True)
+            (output / record["id"] / "manifest.json").write_text(json.dumps(record))
+            return [record]
+
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
+        import native_core
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-xt-bios"))]), \
+                self.assertRaisesRegex(ValueError, "two declarations"):
+            self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
+                patch.object(native_core, "assemble", side_effect=assemble), \
+                patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
+            result = self.stage(cells, firmware=["generated-firmware/fes-open-demo"])
+        self.assertEqual(result["firmware"], [record])
+
     def test_reject_bad_generated_firmware_before_signing(self):
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         (self.work.parent / "fes.toml").write_text('commit = "wrong"\n')
-        known = "generated-firmware/fes-open-c64"
+        known = "generated-firmware/fes-xt-bios"
         for paths, problem in (([known], "pinned FES checkout"), ([known, known], "duplicate"),
                                (["generated-firmware/unknown"], "unknown"), ([known+"/other"], "unknown")):
             with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, problem):
@@ -596,6 +628,29 @@ class UploadTest(unittest.TestCase):
         self.assertTrue((live / "core-options.json.sig").is_file())
         # A new package of the core brings its own settings, or none.
         upload(feed("new package", "p2", settings=False))
+
+    def test_a_feed_with_a_limit_deletes_its_own_oldest_generations(self):
+        def blob(digit):
+            return f"blobs/sha256/{digit * 2}/{digit * 64}.fcore"
+
+        def upload(number):
+            feed = self.feed(f"feed {number}", {})
+            (feed / blob(str(number))).parent.mkdir(parents=True)
+            (feed / blob(str(number))).write_text(str(number))
+            (feed / "index.json").write_text(json.dumps(dict(
+                cores=[dict(core_id="fes.pong", artifact=dict(url=blob(str(number))))], feed=number)))
+            os.utime(feed, (number, number))
+            return nightly_catalog.upload(feed, "origin-host", str(self.origin), name="experimental-cores",
+                                          keep=3)["generation"]
+
+        nightly = nightly_catalog.upload(self.feed("nightly", {}), "origin-host", str(self.origin))["generation"]
+        made = [upload(number) for number in range(1, 6)]
+        self.assertEqual({p.name for p in (self.origin / "generations").iterdir()}, {nightly, *made[-3:]})
+        live = self.origin / "v2/experimental-cores"
+        self.assertEqual(live.resolve().name, made[-1])
+        self.assertEqual((self.origin / "v2/nightly").resolve().name, nightly)
+        # A kit that still holds the replaced index finds its archives; older ones are gone.
+        self.assertEqual({p.read_text() for p in live.rglob("*.fcore")}, {"4", "5"})
 
 
 if __name__ == "__main__":

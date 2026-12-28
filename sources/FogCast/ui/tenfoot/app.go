@@ -137,8 +137,11 @@ type App struct {
 	// padProfiles is the saved profiles by GUID, read on first use.
 	// padProfilesUnread is a preferences file that could not be read, so a
 	// save would lose what it holds.
-	padProfiles          map[string]inputmap.Profile
-	padProfilesUnread    bool
+	padProfiles       map[string]inputmap.Profile
+	padProfilesUnread bool
+	// padPlayers is the player chosen for a pad by PadInfo.ID, read with
+	// padProfiles.
+	padPlayers           map[string]int
 	padProfileGen        uint64
 	padStateGen          uint64 // room.pads() changes: attach, leave, press, release, save
 	controllers          controllersState
@@ -165,6 +168,17 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
+	// kitSoftwareLine and osImageLine are those rows' updates as last put on
+	// the status line. The Updated flags say this launcher started on newer
+	// FES software or a newer system image than the one before it;
+	// runningSoftware and runningImage name what it runs on.
+	kitSoftwareLine                    string
+	osImageLine                        string
+	kitSoftwareUpdated, osImageUpdated bool
+	// systemUpdateGen counts finished installs of either, so an answer asked
+	// for before one does not undo what it left.
+	systemUpdateGen               int
+	runningSoftware, runningImage string
 	// osImage and the fields beside it back the Settings row for the OS
 	// image from the catalog and the idle rule that applies it.
 	osImage          OSImageService
@@ -214,14 +228,14 @@ type App struct {
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
-	settingsSuggestions       []hostclient.LibraryFolderSuggestion
 	settingsScan              hostclient.LibraryScanStatus
 	settingsScanReqSeq        uint64
 	settingsScanAppliedSeq    uint64
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
-	settingsFamilyOSKSystem   string
+	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
+	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
 	settingsRegionIndex       int
 	settingsOSKKind           settingsOSKKind
 	settingsOSKIndex          int
@@ -421,6 +435,7 @@ type App struct {
 	playHIDPending           int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
+	ndsSetup                 *ndsSetup
 	roomChoiceOpen           bool
 	roomChoiceIndex          int
 	roomChoice               []hostclient.Game
@@ -499,6 +514,9 @@ type App struct {
 	attractClosed      bool
 	attractMediaCancel context.CancelFunc
 
+	nds                *ndsPreview
+	lastNDSCapture     ndsCapture
+	ndsUnfocused       bool
 	previewGen         int
 	previewCancel      context.CancelFunc
 	previewLive        bool
@@ -515,6 +533,8 @@ type App struct {
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
+	// powerAction is the restart or shutdown under way, "" for none.
+	powerAction        string
 	kitV2InputDisabled bool
 	// SDL cannot obtain authoritative held-key state per physical keyboard.
 	// This gates only the kit-local delegated HID keyboard route.
@@ -571,6 +591,7 @@ type App struct {
 	localInstalled                    map[string]string // core id -> selected package id
 	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
 	localInstalledAt                  time.Time         // when localInstalled was read
+	localUses                         localCoreUses     // what installed cores use, for Settings rows only some need
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
@@ -598,6 +619,8 @@ type App struct {
 	updatesErr              string
 	updatesGen              int
 	updatesBulkBusy         bool
+	updatesFollowedAt       time.Time
+	updateRun               updateRun
 	catalogSourceDraftLabel string
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
@@ -607,6 +630,8 @@ type App struct {
 	bluetoothPairing map[string]bool
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
+	// padPortCount is how many players padPorts can assign.
+	padPortCount int
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string

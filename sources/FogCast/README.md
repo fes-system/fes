@@ -35,7 +35,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   receipts for the embedded model;
   physical runtime admission remains separate.
 
-- **Settings → BIOS & media drives** remembers USB volumes and SMB shares on
+- **Settings → BIOS & media drives** (on a computer) remembers USB volumes and SMB shares on
   either the kit/launcher device or the FogCast host, with separate BIOS and
   media folders. Saved drives appear in BIOS, core setup and live-media
   pickers and reconnect when opened. Tenfoot Settings manages drives, and
@@ -296,8 +296,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   local core while the menu is suppressed. Automatic gamepad discovery requires
   a readable physical bus and device name; it rejects unknown and virtual
   gamepad identities. A paired Bluetooth HID or HoG pad is an evdev node on
-  that bus: the base-image `fes-bluetooth` daemon auto-reconnects bonded pads and
-  serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
+  that bus: the base-image `fes-bluetooth` daemon lets bonded pads connect
+  when their button is pressed, never calls one that is merely disconnected (it
+  may be in use on another console), and serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
   open a bounded 30-second discovery/pairing window and forget paired devices
   while the adapter stays non-pairable and non-discoverable when idle. Switch 2
   Pro Controllers (`057e:2069`) are also recognized via BlueZ Nintendo
@@ -312,7 +313,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   [Linux framebuffer guide](docs/native-tenfoot-launcher/LINUX.md#framebuffer-without-sdl).
   `fogcast-tenfoot -gfx menu-display` runs that same app and evdev input through
   the runtime menu socket (`-menu-socket`, default `/run/mister-runtime.sock`).
-  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
+  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. While a machine has the controls, its mouse and pads are read every 4 ms. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
   second after a successful present, that skip still reads menu status. A new
   menu generation is submitted in full; the same generation presents nothing.
   The first frame is submitted because nothing has been queued yet. Status
@@ -361,7 +362,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 - A separate reproducible `native-dev` image that packages the native runtime,
   native agent backend, one locked idle RBF and a selected set of validated
   format-2, format-3, or format-4 packages (`fes.menu`, `fes.pong`,
-  `fes.zx81`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.spectrum`, and
+  `fes.zx81`, `fes.coleco`, `fes.spectrum`, and
   `fes.ramtest`, `fes.atari-st`) through the closed package selection described
   in [the development guide](docs/DEVELOPMENT.md). The factory `fes.coleco`
   package uses format 4. The earlier Mega Drive image lane
@@ -498,7 +499,8 @@ second requests Stop. Each kit pad applies the profile `tenfoot.json` saves
 under its GUID (`ui/inputmap`: the `swap-ab` preset, single-control bindings,
 and step-by-step `mapping` configured through **Settings › Controllers** or the
 first-run Controllers step). On the Linux kit, evdev gamepads allocate the two
-local controller ports (`P1..P2`, leaving additional pads menu-only) and
+local controller ports (`P1..P2`, leaving additional pads menu-only; **Settings
+› Controllers › Player** chooses which pad is which and is remembered) and
 synchronize kernel sysfs player LEDs (`:player-1..5`, `:rgb:indicator`,
 `:red/:green/:blue`, and `xpad<N>`) with their assigned port (off when
 unassigned) across attach, detach, and yielding-fixture handoffs; desktop SDL3

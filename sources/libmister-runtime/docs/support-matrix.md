@@ -180,6 +180,7 @@ waived only as an ordinary development-milestone blocker.
 | `fes.media.pc-floppy-adf` 1.0 beside `fes.media.pc-floppy` on DE25: both drives take a 901,120-byte ADF and no PC disk, status reports that size as minimum and maximum, and a disk writable in one drive is refused in the other | `core_package_test` (admission, DE25 only, needs the floppy interface) and `native_hardware_test` (live insertion, geometry, refused PC sizes, save before eject, one writable copy) | None: no package that declares it has run on a kit |
 | DE25 uploaded ROM with disks: `load_rom_library_core` with `firmware_path` plus `ata_disk`, `floppies` and `cd_image`, for a format-3 firmware-upload package with `fes.media.ata-disk` or `fes.media.atapi-cd` | `protocol_test` (request shape, no `initial_media` beside them), `runtime_test` (refusals before programming) and `native_hardware_test` (ROM uploaded, then hard disk and an ADF, and an ADF alone, before the release; no CD) | Exact-head kit acceptance pending; an uploaded ROM without disks and disks without an uploaded ROM have their own rows |
 | DE25 admission of `fes.media.atapi-cd` 1.0 (unit 3, required, `fes.computer` 1.1, needs `fes.fabric.de25-hps-window`) in `kDe25MachineInterfaces`, matching the bare-metal table, so `fes.pc386` and `fes.pcp5` packages that declare the CD after their floppies are admitted | host test `core_package_test` (`TestDe25StandardProfileAdmitsPc386Contract`: pc386 and pcp5 lists with the CD admitted; wrong major/minor, optional, no window and ABI 1.0 refused) | DE25 kit admission on a bundle with this table pending; CD media service is covered by its own rows |
+| `fes.fabric.pc386-serial` 1.0 (optional, DE25 `pc386` COM1 NS16550A bridge at `0x02580000..0x0258FFFF`): `Pc386SerialWindow`, `HayesModem`, and `Pc386SerialService` (`off`, `modem`, `tcp_client`, `tcp_listen`) via optional `load_library_core` `"serial"` object and `PreparePc386Serial`; off-mutex async DNS resolution, pending-call disconnect detection, next-launch semantics, and refusal of active modes on cores lacking the interface | host and ASan/UBSan tests (`pc386_serial_test`, `pc386_serial_service_test`, `protocol_test`, `production_hardware_test`) | DE25 `core+sw` smoke HIL passed on `724dd0565`; DE25 live COM1 serial/modem acceptance (`COM1TEST.COM`) pending |
 | `fes.fabric.de25-save-memory` 1.0 ([save memory](computer-io.md#save-memory)): a CD core's battery RAM or EEPROM restored at launch and saved at Stop, per library game and disc | host tests `native_hardware_test` (`TestDe25SaveMemory`: restore, first save, unchanged image, another game and disc, an image that changes while it is read, failed publication and retry, a save just before the hold, its failed publication kept for `recover_idle` after Stop and after a replacement, a launch without a library game, another size, a silent core), `core_package_test` (admission), `media_data_test` (record), `protocol_test` (`data_root`) | None: no core with it has been run on a kit |
 | `fes.media.atapi-cd` [read-ahead and delay events](computer-io.md#atapi-cd-read-ahead-and-delay-events) for sequential READ CD from a file-backed disc | host tests `atapi_cd_test` (gated slow reader, data identical to an in-memory disc, FESCD01) and `atapi_cd_service_test` (delay thresholds and rate limit) | None: not yet run on a kit |
 | `CDI/2352` tracks (a CD-i disc) in a `.cue` that `fes.media.atapi-cd` opens, read as `MODE2/2352` | host test `atapi_cd_test` (`TestCueCdiTrack`: raw sector and user data) | None: this path has not been run on a kit |
@@ -399,11 +400,40 @@ the library game and ROM digest.
 
 ### DE25 Nintendo DS (`fes.fabric.de25-nds-loader` 1.0)
 
-The shared image library and `de25_nds_stream_test` cover direct entry and
-stopped upload through a simulated loader. The DS loader has its own
-64-byte register range at peripheral offset `0x10800`. The GP mailbox
-ABI stays unchanged. Package admission, runtime launch and hardware
-qualification are pending. No firmware or game is bundled.
+The standalone Linux runtime admits a DS computer package with the
+dedicated 64-byte loader at peripheral offset `0x10800`, HPS DDR,
+the HPS window and native capture. The GP mailbox ABI stays unchanged.
+Local Protocol 2 `load_nds_core` supports direct entry with explicit
+backup capacity and optional game-bound saves. Admission creates missing
+per-title save directories under the supplied data root. CPU HDMI stacks the
+two screens. `set_nds_touch` addresses the lower screen in physical
+HDMI coordinates and checks the active generation.
+
+With required `fes.gamepad.ports` 1.0, [`set_controller`](computer-io.md#set_controller)
+combines both ports on one handheld. The directional pad, A, B, Select,
+Start, X, Y, L and R use the loader's 12-bit key field. Host tests check
+the mapping, simultaneous holds, launcher focus and session replacement.
+Physical confirmation of the extended controls is pending.
+
+Direct entry stages a plain card ID for 8 to 512 MiB ROMs, including
+trimmed images. Matching card reads require a DS package that samples the
+staged ID. Host tests cover the boot records and loader readback.
+
+The native loader and simulator take touchscreen calibration from the
+selected user settings at launch. Both profiles store screen points
+starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-emu.github.io/gbatek/#touchscreen-position).
+The built-in profile maps LCD pixels to the same raw coordinates as
+before, X = 256 + 14x and Y = 256 + 18y. Its second stored point is
+(255,191), so the last column and row extrapolate by one pixel.
+The loader uses the newest valid firmware settings record for boot RAM.
+If both CRC or counter checks fail it marks the settings bad and uses the
+built-in calibration. SPI reads always return the supplied flash bytes
+when firmware is present.
+Later writes to the guest RAM copy leave the host calibration unchanged.
+
+Host tests use synthetic media, mock registers and simulated display
+devices. No firmware or game is bundled. Timing, sealing and a DE25
+run with verified restore remain open for the DS package.
 
 ### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
 
@@ -420,7 +450,10 @@ packages continue to accept Step 1.0 streams). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves/restores 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. Host unit coverage is in `de25_model3_test`; hardware
+header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
+on clean stop. The loader clears the entire Backup RAM window before loading
+the image if the game has no RAM save, including when only an EEPROM save
+exists. A RAM save is restored after the image while the guest is stopped.
+Host unit coverage is in `de25_model3_test`; hardware
 qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
 on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.

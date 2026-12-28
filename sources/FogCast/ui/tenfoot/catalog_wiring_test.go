@@ -30,7 +30,8 @@ func TestLoadCatalogSourcesSeedsOfficialAndMergesCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadCatalogSources(missing): %v", err)
 	}
-	if len(sources) != 1 || sources[0].ID != corecatalog.OfficialSourceID || !sources[0].Official || sources[0].Channel != "experimental" {
+	if len(sources) != 2 || sources[0].ID != corecatalog.OfficialSourceID || !sources[0].Official || sources[0].Channel != "experimental" ||
+		sources[1].ID != corecatalog.ExperimentalSourceID || sources[1].Enabled || sources[1].Official {
 		t.Fatalf("unexpected seeded sources: %+v", sources)
 	}
 
@@ -50,7 +51,7 @@ func TestLoadCatalogSourcesSeedsOfficialAndMergesCustom(t *testing.T) {
 		t.Fatal(err)
 	}
 	sources, err = loadCatalogSources(customPath, "nightly")
-	if err != nil || len(sources) != 2 || sources[0].ID != corecatalog.OfficialSourceID || sources[1].ID != "community.arcade" {
+	if err != nil || len(sources) != 3 || sources[0].ID != corecatalog.OfficialSourceID || sources[1].ID != "community.arcade" {
 		t.Fatalf("expected official preserved ahead of custom source, got %+v (err=%v)", sources, err)
 	}
 }

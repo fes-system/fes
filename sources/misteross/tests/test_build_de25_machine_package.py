@@ -1,4 +1,4 @@
-"""DE25 C64, PC/XT and pc386 producer identity, manifest and firmware binding.
+"""DE25 PC/XT, pc386 and CD-i producer identity, manifest and firmware binding.
 
 The temporary Git tree and payload below exercise source and manifest
 boundaries; they are deliberately unqualified and never stand in for a
@@ -17,7 +17,6 @@ from unittest import mock
 from boards.de25nano.package.core_package import PackageError, encode_manifest, read_package, validate_rom_map
 from boards.de25nano.package.export_core_package import (
     build_identity, export_package, verify_record_source_at_revision)
-from boards.de25nano.producers import build_c64_package as c64
 from boards.de25nano.producers import build_cdi_package as cdi
 from boards.de25nano.producers import build_machine_package as shared
 from boards.de25nano.producers import build_pcxt_package as pcxt
@@ -29,19 +28,16 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
-     {'fes.media.c64-disk', 'fes.media.c64-disk-write', 'fes.media.c64-tape',
-      'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
-PRODUCERS = (c64, pcxt, pc386, cdi)
+PRODUCERS = (pcxt, pc386, cdi)
 # Machines whose guest memory is the HPS DDR window.
-WINDOW = (c64, pcxt)
+WINDOW = (pcxt,)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
-MACHINE_CLOCK = {c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {c64: 1, pcxt: 1}
+MACHINE_CLOCK = {pcxt: 100000000}
+ABI_MINOR = {pcxt: 1}
 
 
 class MachineProducerFixture(unittest.TestCase):
@@ -199,12 +195,12 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(len(identities), len(CASES))
         with self.assertRaisesRegex(shared.BuildError, 'no model'):
             self.record(pcxt, 'at')
-        changed = dict(self.captured[c64])
-        rtl = next(name for name in sorted(changed) if name.startswith('sources/misteross/cores/fes-c64/rtl/'))
+        changed = dict(self.captured[pcxt])
+        rtl = next(name for name in sorted(changed) if name.startswith('sources/misteross/cores/fes-pcxt/rtl/'))
         changed[rtl] = b'changed'
         with self.assertRaisesRegex(shared.BuildError, 'differs from canonical closure'):
-            c64.create_build_record(self.root, REPOSITORY, self.revision,
-                                    self.tools, self.execution, changed)
+            pcxt.create_build_record(self.root, REPOSITORY, self.revision,
+                                     self.tools, self.execution, changed, model='xt')
 
     def test_manifest_is_the_runtime_contract_and_the_map_patches_nothing(self):
         for producer, model, size, core_id, rom_id, media in CASES:
@@ -326,9 +322,10 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(versions, {**{name: (1, 0) for name in shared_interfaces},
                                     'fes.fabric.de25-ata-paged': (1, 0),
                                     'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3),
-                                    'fes.capture.pc386-native': (1, 0)})
+                                    'fes.capture.pc386-native': (1, 0),
+                                    'fes.fabric.pc386-serial': (1, 0)})
         self.assertEqual([i['id'] for i in manifest['interfaces'] if not i['required']],
-                         ['fes.capture.pc386-native'])
+                         ['fes.capture.pc386-native', 'fes.fabric.pc386-serial'])
         # Format 2: no ROM map, and no ROM metadata.
         store = Path(tempfile.mkdtemp(prefix='de25-pc386-store-'))
         def discard():
@@ -433,7 +430,8 @@ class MachineProducerTests(MachineProducerFixture):
         (work / 'build-inputs.json').write_bytes(dx_record)
         manifest = tomllib.loads(pc386.manifest(dx_record, payload).decode())
         self.assertEqual([i for i in manifest['interfaces'] if not i['required']],
-                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False}])
+                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False},
+                          {'id': 'fes.fabric.pc386-serial', 'major': 1, 'minor': 0, 'required': False}])
         rates = json.loads(dx['guest_rates'])
         audio = clock['audio']
         self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), (audio.numerator, audio.denominator))
@@ -478,83 +476,16 @@ class MachineProducerTests(MachineProducerFixture):
         import inspect
         self.assertEqual(inspect.signature(shared.Machine.build).parameters['seed'].default, 1)
 
-    def test_c64_package_carries_source_notices_and_provenance(self):
-        record, payload = check_source_notice(self, c64, 'c64', (
-            'FES NMOS 6502 (GPL-2.0-or-later)',
-            'reSID-derived SID RTL',
-            'VICE 3.10-derived CIA RTL',
-        ))
-        self.assertTrue(set(c64.SOURCE_NOTICE.verified_paths()) <= set(json.loads(record)['source_inputs']))
-        # Sibling isolation: one machine's provenance does not enter another's record.
-        sibling = self.record(pcxt, 'xt')
-        for path in c64.SOURCE_NOTICE.verified_paths():
-            self.assertNotIn(path, json.loads(sibling)['source_inputs'])
-        self.assertNotIn('source', tomllib.loads(pcxt.manifest(sibling, payload).decode()))
-
-    def test_an_assembled_native_core_names_its_two_published_sources(self):
-        """The commit that native_core.py makes of a family repository and fes is on no server."""
-        repository, commit, fes_ref = 'https://github.com/fes-system/fes-example', 'a' * 40, 'b' * 40
-        outer = self.root.parents[1] / shared.ASSEMBLY_RECORD
-        self.assertFalse(outer.exists())
-        self.addCleanup(outer.unlink, missing_ok=True)
-        assembled = {'repository': repository, 'commit': commit, 'family': 'example',
-                     'fes_ref': fes_ref, 'files': [c64.RECIPE]}
-        outer.write_text(json.dumps(assembled))
-        fields = json.loads(self.record(c64, 'c64'))
-        with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
-            c64.MACHINE._source_table(fields, self.root)
-        source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
-        self.assertEqual((source['repository'], source['revision']), (repository, commit))
-        notice = source['notice']
-        for link in (f'{repository}/tree/{commit}', f'{repository}/archive/{commit}.tar.gz',
-                     f'{REPOSITORY}/tree/{fes_ref}', f'{REPOSITORY}/archive/{fes_ref}.tar.gz',
-                     f'{REPOSITORY}/blob/{fes_ref}/LICENSE', f'{repository}/blob/{commit}/{c64.RECIPE}',
-                     f'commit {self.revision}.'):
-            self.assertIn(link, notice)
-        self.assertNotIn(f'/{self.revision}', notice)
-        for _, path in (*c64.SOURCE_NOTICE.licences, *c64.SOURCE_NOTICE.provenance_links):
-            self.assertIn(f'{REPOSITORY}/blob/{fes_ref}/sources/misteross/{path}', notice)
-        # The build record has the HTTPS form of an SSH origin. The assembled commit's message has
-        # the origin as given, so the command that makes it again must too.
-        ssh = 'git@github.com:fes-system/fes-example.git'
-        outer.write_text(json.dumps({**assembled, 'repository': ssh}))
-        source = c64.MACHINE._source_table({**fields, 'repository': f'{repository}.git'}, self.root)
-        self.assertEqual(source['repository'], repository)
-        self.assertEqual(source['notice'], notice.replace(f'--repo {repository} ', f'--repo {ssh} '))
-
-    def test_source_notice_rejects_tampered_input_and_oversized_notice(self):
-        import copy
-
-        work = self.root / 'build/notices-errors'
+    def test_a_two_argument_manifest_override_still_builds(self):
+        """Subclasses with a 2-arg manifest override (like Pc386Machine) must keep working in Machine.build()."""
+        work = self.root / 'build/two-argument-manifest'
         work.mkdir(parents=True)
         self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
         payload = work / 'core.rbf'
         payload.write_bytes(b'unqualified payload fixture')
-        record = self.record(c64, 'c64')
-
-        with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
-            tampered = Path(temp) / 'sources/misteross'
-            shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / c64.SOURCE_NOTICE.licences[0][1]
-            licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
-            with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
-                c64.manifest(record, payload, root=tampered)
-            with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
-                c64.MACHINE._build_manifest(record, payload, tampered)
-
-        # Subclasses with a 2-arg manifest override (like Pc386Machine) must keep working in Machine.build().
         pc386_record = self.record(pc386, '486sx', {**self.tools, 'yosys': 'explicit fixture yosys'})
         pc386_manifest = tomllib.loads(pc386.MACHINE._build_manifest(pc386_record, payload, self.root).decode())
         self.assertEqual(pc386_manifest['source']['license'], 'GPL-3.0-only')
-
-        oversized = copy.copy(c64.MACHINE)
-        oversized.source_notice = shared.SourceNotice(
-            license='GPL-3.0-or-later',
-            summary=('Oversized test notice',),
-            inline_notices=('\\' * (shared.MAX_RUNTIME_NOTICE_BYTES // 2 + 1),),
-        )
-        with self.assertRaisesRegex(shared.BuildError, 'exceeds the runtime limit'):
-            oversized.manifest(record, payload, root=self.root)
 
     def test_record_excludes_sibling_machine_producers_and_unrelated_generated_files(self):
         """Each machine record binds its own recipe and shared helpers, not sibling producers or test fixtures."""

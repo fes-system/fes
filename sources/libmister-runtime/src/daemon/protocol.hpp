@@ -22,6 +22,7 @@ enum class Operation {
 	inspect_core,
 	load_core,
 	load_dreamcast_core,
+	load_nds_core,
 	load_model3_core,
 	dreamcast_framebuffer,
 	capture_frame,
@@ -49,6 +50,7 @@ enum class Operation {
 	clear_media,
 	load_media_stream,
 	set_keyboard_hid,
+	set_nds_touch,
 	send_mouse_relative,
 	insert_media,
 	insert_library_media,
@@ -90,6 +92,8 @@ struct Request {
 	Pc386CdImage cd_image;
 	bool has_midi = false;
 	Pc386MidiConfig midi;
+	bool has_serial = false;
+	Pc386SerialConfig serial;
 	std::uint64_t keyboard_matrix = 0;
 	std::uint8_t controller_port = 0;
 	std::uint16_t controller_buttons = 0;
@@ -113,6 +117,8 @@ struct Request {
 	// inspect_media_data and discard_media_data name a saved record directly.
 	MediaDataQuery media_query;
 	KeyboardHidRows keyboard_rows{};
+	unsigned nds_x = 0, nds_y = 0;
+	bool nds_down = false;
 	std::int16_t mouse_dx = 0, mouse_dy = 0;
 	std::uint8_t mouse_buttons = 0;
 	CoreCompositionRequest composition_request;
@@ -121,6 +127,7 @@ struct Request {
 	// bitstream; exactly one of the two paths is set on a ROM load.
 	std::string firmware_path;
 	DreamcastLaunchFiles dreamcast;
+	NdsLaunchFiles nds;
 	Model3LaunchFiles model3;
 	std::string programmed_sha256;
 	CoreROMLink rom_link;

@@ -3,8 +3,8 @@
 This is the current described-core matrix. It is taken from
 `config/core-recipes.toml`,
 `profiles/native-integration-dev.toml`, and the misteross producers that emit
-format-2 manifests, except ZX81 and
-C64 format-3 manifests, and Coleco format-4 manifests with sealed ROM
+format-2 manifests, except C64
+format-3 manifests, and Coleco format-4 manifests with sealed ROM
 maps. MiSTer port pins live in `config/cores.toml`; they are not native
 `fes.*` recipes.
 Boards, OSS versus Quartus toolchains and support tiers are the
@@ -51,15 +51,14 @@ skip flags, and does not rewrite `unavailable-cores.json`.
 `FES_REQUIRE_ALL_CORES=1` on verify rejects an image that left an optional core
 out.
 
-The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
-`fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. The Spectrum and Atari ST recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum) and [fes-atari-st](https://github.com/fes-system/fes-atari-st). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
-`fes.sms` and `fes.sg1000` no longer have a recipe or source here, so no image can
-be built with them. Spectrum and Atari ST have sealed packages for independent installation.
+The image selector supports eight IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
+`fes.coleco`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
+`fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. The Spectrum, Atari ST and ZX81 recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum), [fes-atari-st](https://github.com/fes-system/fes-atari-st) and [fes-zx81](https://github.com/fes-system/fes-zx81). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+Spectrum, Atari ST and ZX81 have sealed packages for independent installation.
 The MiSTer ports and their release scopes are listed in
 [What FES is today](what-fes-is-today.md#mister-ports).
 C64 remains registered and package-only. The separately built
-[FES Open C64 firmware](../sources/misteross/firmware/c64/README.md)
+[FES Open C64 firmware](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 uses the existing 36 KiB ROM input. The 1.2.0 core sources add writable
 35-track D64 media and a separate C64 TAP player on the two standalone
 boards. The [disk and cassette guide](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
@@ -77,8 +76,7 @@ acceptance or promotion remains open. Keyboard transposition
 (archive issue 750) is unrelated. The factory
 packages seal with HIP/nextpnr. The accepted policy allows
 labelled Quartus product variants alongside OSS builds; current registered
-DE10 playable recipes use HIP/nextpnr, except the ZX81 (`fes.zx81`), which selects its Quartus Lite package producer
-`build_fes_zx81_quartus.py`, `fes.pcxt-dos`, which selects its sole Quartus
+DE10 playable recipes use HIP/nextpnr, except `fes.pcxt-dos`, which selects its sole Quartus
 DOS producer (`build_fes_pcxt_quartus.py`, Yosys front end), the experimental
 `fes.pc286` (`build_fes_pc286_quartus.py`), and `fes.pc386`,
 which selects its registered Quartus Lite producer (`build_pc386_product.py`,

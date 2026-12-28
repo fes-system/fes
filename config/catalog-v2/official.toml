@@ -194,31 +194,6 @@ archive = "fcore/de10_nano/fes.coleco.fcore"
   room = "example.coleco-arcade"
 
 [[cores]]
-core_id = "fes.apple2"
-label = "Apple II"
-system = "apple2"
-family_id = "fes.apple2"
-core_class = "computer"
-standing = "experimental"
-release_scope = "held-back"
-license = "GPL-3.0-or-later"
-archive = "fcore/de10_nano/fes.apple2.fcore"
-
-  [cores.media_profile]
-  extensions = []
-  requires_media = false
-  supports_saves = false
-
-  [cores.presentation]
-  maker = "Apple"
-  year = "1977"
-  family_label = "Apple II"
-  order = 180
-  mark = "APPLE II"
-  media = "Disk .dsk / .do"
-  hint = "Drive  ·  Disk II  ·  unit 0"
-
-[[cores]]
 core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"
@@ -694,30 +669,6 @@ archive = "fcore/de10_nano/fes.ramtest.fcore"
   mark = "RAM"
   media = "No media required"
   hint = "Memory testing utility."
-
-[[cores]]
-core_id = "fes.riscv"
-label = "RISC-V"
-system = "riscv"
-family_id = "fes.riscv"
-core_class = "utility"
-standing = "experimental"
-release_scope = "held-back"
-license = "GPL-3.0-or-later"
-archive = "fcore/de10_nano/fes.riscv.fcore"
-
-  [cores.media_profile]
-  extensions = []
-  requires_media = false
-  supports_saves = false
-
-  [cores.presentation]
-  maker = "FES"
-  family_label = "RISC-V"
-  order = 240
-  mark = "RISC-V"
-  media = "No media required"
-  hint = "Start the installed demonstration."
 
 [[cores]]
 core_id = "fes.atari-st"

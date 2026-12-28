@@ -21,6 +21,11 @@ tables keyed by core id (ADR 0015: fes names no core it does not hold):
 input review profile its packages use (``computer`` or ``scanout``); and
 ``signoff_bases`` (optional), its reviewed Design Assistant basis table. They
 apply to every core the family lists.
+
+``advisory_recipes`` (optional) holds nextpnr rows for cores whose DE10
+producer is Quartus. They have the shape of an OSS ``recipes`` row and keep the
+nextpnr producer runnable as an advisory lane. Only scripts/pnr_recipe.py reads
+them, so no package or image is built from one.
 """
 from pathlib import Path, PurePosixPath
 import re
@@ -28,7 +33,7 @@ import tomllib
 
 _LISTED = re.compile(r"sources/misteross/cores/fes-([a-z0-9][a-z0-9-]*)/fes/core\.toml")
 FIELDS = {"version", "family", "cores", "recipes", "simulations"}
-OPTIONAL = {"hdmi_pr_personas", "fes_ref", "de25"}
+OPTIONAL = {"hdmi_pr_personas", "fes_ref", "de25", "advisory_recipes"}
 REGISTRY = "config/core-recipes.toml"
 INPUT_PROFILES = ("computer", "scanout")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -105,8 +110,23 @@ def load(path, data=None):
         raise FamilyError(f"{path}: hdmi_pr_personas must list distinct "
                           f"boards/de25nano/{family}/hdmi_pr_persona/persona_<id>.py modules")
     return {"family": family, "cores": tuple(cores), "recipes": recipes, "simulations": sims,
+            "advisory_recipes": _advisory(document.get("advisory_recipes", []), recipes, path),
             "hdmi_pr_personas": tuple(personas), "fes_ref": document.get("fes_ref"),
             "de25": _de25(document.get("de25"), family, path)}
+
+
+def _advisory(rows, recipes, path):
+    quartus = {row["core_id"] for row in recipes
+               if row.get("toolchain", "oss") == "quartus" and row.get("board", "de10-nano") == "de10-nano"}
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise FamilyError(f"{path}: advisory_recipes must be an array of tables")
+    named = [row.get("core_id") for row in rows]
+    if len(set(map(str, named))) != len(named) or any(
+            row.get("toolchain", "oss") != "oss" or "board" in row for row in rows):
+        raise FamilyError(f"{path}: advisory_recipes must be nextpnr rows without a board, one for each core")
+    if not set(map(str, named)) <= quartus:
+        raise FamilyError(f"{path}: advisory_recipes need a DE10 Quartus recipe for the same core")
+    return rows
 
 
 def _de25(table, family, path):
@@ -139,6 +159,12 @@ def recipes(registry, fes_root, reader=None):
     for path in paths(registry, fes_root):
         rows.extend(load(path, None if reader is None else reader(path))["recipes"])
     return rows
+
+
+def advisory_recipes(registry, fes_root, reader=None):
+    """{core id: its advisory nextpnr row} across the listed family files."""
+    return {row["core_id"]: row for path in paths(registry, fes_root)
+            for row in load(path, None if reader is None else reader(path))["advisory_recipes"]}
 
 
 def simulations(registry, fes_root):

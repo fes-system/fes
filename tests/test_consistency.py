@@ -88,7 +88,7 @@ class ConsistencyTest(unittest.TestCase):
 
     def test_selected_sources_and_validation_coverage(self):
         self.assertEqual(self.module.check(self.root, self.sources), {
-            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 49})
+            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 48})
         self.assertIn(
             ('testdata/core-bundle-v5', 'misteross', 'tests/fixtures/core-bundle-v5'),
             self.module.COPIED_TREES)
@@ -116,6 +116,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/fabric/fes_fabric_pc386_atapi_cd.yaml',
             'packages/fabric/fes_fabric_de25_save_memory.yaml',
             'packages/fabric/fes_fabric_pc386_mpu401.yaml',
+            'packages/fabric/fes_fabric_pc386_serial.yaml',
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ramtest.yaml',
             'packages/fabric/fes_fabric_de25_pr_control.yaml',

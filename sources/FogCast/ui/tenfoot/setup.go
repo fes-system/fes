@@ -23,8 +23,10 @@ var setupSteps = []setupStep{
 	{id: "update", room: "example.setup-update"},
 	{id: "start", room: "example.setup-start"},
 	// The guided path's steps; Set up myself goes from Start to Ready.
-	{id: "systems", room: "example.setup-systems"},
+	// Games come first, so Pick your systems can tick the systems of the
+	// games it found.
 	{id: "folders", room: "example.setup-folders"},
+	{id: "systems", room: "example.setup-systems"},
 	{id: "ready", room: "example.setup-ready"},
 }
 
@@ -44,10 +46,6 @@ const (
 	setupPairingAskEvery   = 10 * time.Second
 )
 
-// setupUpdatesEvery is how often the Update step asks the catalog again
-// while downloads run.
-const setupUpdatesEvery = 3 * time.Second
-
 // setupState is first-run setup. done is the first-run marker; skipped
 // lists the steps Skip setup left, which Home's banner offers to finish.
 // step is the open setup room's index, or -1. resume is the step id an
@@ -65,7 +63,7 @@ type setupState struct {
 	// the data partition once per run; updateNoted shows the update
 	// action's outcome in room.setup_status().
 	storageAsked, growTried, updateNoted bool
-	statusAt, updatesAt                  time.Time
+	statusAt                             time.Time
 	// pairing is set while setup holds a Bluetooth pairing window open and
 	// pairingAt is when it last asked (App.setupPairingBusy is set while
 	// that ask runs off the frame).
@@ -310,6 +308,17 @@ func (a *App) runSetupActionLocked(id string) {
 			left = append(left, s.id)
 		}
 		a.endSetupLocked(left)
+	case "setup_skip_systems":
+		// The games step's "Not now": go on past Pick your systems (Get More
+		// adds systems later).
+		if !open || setupSteps[i].id != "folders" || a.setupBlockedLocked() {
+			return
+		}
+		a.setup.skipped = slices.DeleteFunc(a.setup.skipped, func(s string) bool { return s == "folders" })
+		if next := i + 1; next < len(setupSteps) && setupSteps[next].id == "systems" {
+			i = next
+		}
+		a.setupMoveLocked(i, 1)
 	case "setup_finish":
 		a.endSetupLocked(nil)
 	case "setup_resume":

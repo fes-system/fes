@@ -37,33 +37,39 @@ class OwnershipTest(unittest.TestCase):
 
     def test_a_port_owns_only_the_board_lock(self):
         # The generic producer is shared by every port, so it reaches each at its next build.
-        port = replace(recipes.recipe_for('fes.c64', board='de25-nano'), core_id='mister.demo',
+        port = replace(recipes.recipe_for('fes.pcxt-dos', board='de25-nano'), core_id='mister.demo',
                        producer_module=core_ownership.PORT_PRODUCER)
         self.assertEqual(core_ownership.owned_paths(port), ['sources/misteross/' + port.lock_path])
 
     def test_review_tables_docs_and_benches_rebuild_nothing(self):
-        kept = ('boards/de25nano/c64/signoff_bases.py', 'boards/de25nano/pcxt/README.md',
+        kept = ('boards/de25nano/pcxt/signoff_bases.py', 'boards/de25nano/pcxt/README.md',
                 'boards/de25nano/pcxt/sim.py', 'boards/de25nano/pcxt/standard_tb.cpp',
-                'boards/de25nano/c64/test_build.py', 'cores/fes-pcxt/sim/machine_top.sv')
-        built = ('boards/de25nano/c64/build.py', 'cores/fes-pc386/rtl/pc386_ata.sv',
+                'boards/de25nano/pcxt/test_build.py', 'cores/fes-pcxt/sim/machine_top.sv')
+        built = ('boards/de25nano/pcxt/build.py', 'cores/fes-pc386/rtl/pc386_ata.sv',
                  'cores/fes-pc286/sim/bootstrap.S', 'cores/fes-pcxt/sim/freedos.lock',
                  'boards/de25nano/quartus.lock')
         for path in kept:
             self.assertTrue(core_ownership.not_built('sources/misteross/' + path), path)
         for path in built:
             self.assertFalse(core_ownership.not_built('sources/misteross/' + path), path)
-        # PR 829 deepened the shared scanout FIFO; of the C64's own files only its table moved.
-        changed = 'sources/misteross/boards/de25nano/c64/signoff_bases.py\nsources/misteross/cores/fes-c64/rtl/x.sv\n'
+        # A change to a machine's signoff table alone (as in PR 829) rebuilds nothing of it.
+        changed = 'sources/misteross/boards/de25nano/pcxt/signoff_bases.py\nsources/misteross/cores/fes-pcxt/rtl/x.sv\n'
         with patch.object(core_ownership.subprocess, 'run',
                           return_value=subprocess.CompletedProcess([], 0, stdout=changed)):
-            self.assertEqual(core_ownership.owned_changes(recipes.recipe_for('fes.c64', board='de25-nano'), 'a', 'b'),
-                             ['sources/misteross/cores/fes-c64/rtl/x.sv'])
+            self.assertEqual(core_ownership.owned_changes(recipes.recipe_for('fes.pcxt-dos', board='de25-nano'), 'a', 'b'),
+                             ['sources/misteross/cores/fes-pcxt/rtl/x.sv'])
 
     def test_pcp5_owns_the_pc386_firmware_it_links(self):
         paths = core_ownership.owned_paths(recipes.recipe_for('fes.pcp5', board='de25-nano'))
         self.assertIn('sources/misteross/cores/fes-pc386/firmware', paths)
         self.assertIn('sources/misteross/cores/fes-pcp5', paths)
         self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
+
+    def test_cdi_owns_its_core_board_directory_and_shell(self):
+        paths = core_ownership.owned_paths(recipes.recipe_for('fes.cdi', board='de25-nano'))
+        self.assertEqual(paths, ['sources/misteross/' + path for path in (
+            'boards/de25nano/cdi', 'boards/de25nano/producers/build_cdi_package.py',
+            'boards/de25nano/quartus.lock', 'boards/de25nano/shared-rtl/fes_cdi_core.sv', 'cores/fes-cdi')])
 
     def test_board_paths_add_to_the_core(self):
         de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))
@@ -89,7 +95,7 @@ class OwnershipTest(unittest.TestCase):
         digest = core_ownership.recipe_digest
         for board in recipes.BOARDS:
             with self.subTest(board=board):
-                recipe = replace(recipes.recipe_for('fes.c64', board=board), video_part=None)
+                recipe = replace(recipes.recipe_for('fes.pcxt-dos', board=board), video_part=None)
                 previous = asdict(recipe)
                 del previous['video_part']
                 old = make_dataclass('PreviousRecipe', previous)(**previous)

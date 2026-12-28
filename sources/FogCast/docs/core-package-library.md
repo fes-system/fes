@@ -1010,6 +1010,7 @@ gba_bios = "/path/to/gba_bios.bin"
 | --- | --- | --- | --- |
 | `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
 | `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
+| `mister.colecovision` (DE25-Nano) | `coleco_bios` | 8 KiB | nothing: a ColecoVision cartridge does not launch; an SG-1000 one (`.sg`) needs none |
 | `mister.svi328` (DE25-Nano) | `svi328_basic` | 32 KiB | nothing: no file launches |
 | `mister.svi328` (DE25-Nano) | `svi328_sv806_font` | 4 KiB | the SV-806 80-column card is left out |
 
@@ -1025,7 +1026,9 @@ On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
 at your `.neo` cartridges or MAME Neo Geo set zips, and at the folder holding your own Neo Geo BIOS
 files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
 (AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
-`neogeo.zip` serve, unpacked into one folder:
+`neogeo.zip` serve, unpacked into one folder. On a kit, put them in the `BIOS`
+folder of your Neo Geo games folder; the games page's BIOS part takes
+`neogeo.zip` as it is and unpacks them there. Elsewhere, name the folder:
 
 ```toml
 [[libraries]]
@@ -1212,10 +1215,11 @@ A title whose game comes on several disks or tapes holds them as a per-unit set.
 Each slot in `media` holds its primary medium (`media_id`), optional `name`, and
 `more` listing disks 2 to N in order, each with the basename it was imported
 under. All members go in that unit's drive, so every one takes that slot's role
-(`disk`, `cassette`, or `cd`) and must fit that drive as the installed package
+(`disk`, `cassette`, `floppy`, or `cd`) and must fit that drive as the installed package
 declares it: the same size and format checks as disk 1. The name must be a disk
 name for a disk drive and a tape name for a cassette deck, because a live change
-picks its path from the name. A set holds at most 16 media and no medium twice.
+picks its path from the name; a floppy drive takes the names its package reads,
+`.adf` for an Amiga and `.img`, `.ima` or `.vfd` for a PC. A set holds at most 16 media and no medium twice.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64 0
@@ -1298,7 +1302,7 @@ restore the partition table's geometry, and fails unless the host answers
 with exactly that entry, image and geometry.
 
 The response is the stored media (`media_id`, `size`) plus the `geometry` the
-host infers from its master boot record, which the library panel also shows.
+host infers from its partition table, which the library panel also shows.
 Every filled start or end CHS of a filled partition entry must decode to that
 entry's LBA (start, or start + count − 1) under the geometry, so a partition
 that does not end on a cylinder still names the heads and sectors per track it
@@ -1306,7 +1310,9 @@ was written with. When several geometries fit, the first entry's end CHS read
 as the last head and sector of a cylinder picks one. A table with no filled
 CHS takes 16 heads and 63 sectors. Cylinders follow from the size, capped at
 16383, or at 65535 for a core that takes large images. An override goes up to
-16383 cylinders. A table that fits no geometry, fits only geometries with more than 16
+16383 cylinders. An Amiga's disk, one with a rigid disk block (`RDSK`) in its first 16
+sectors, gets the heads and sectors that cover every sector of the image, or as many as
+they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits no geometry, fits only geometries with more than 16
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is

@@ -305,6 +305,93 @@ class PreparedAcceptanceTest(unittest.TestCase):
         self.assertEqual(recorded["prepared_sha256"], expected)
         self.assertEqual(recorded["package_id"], self.package)
 
+    def test_family_packages_in_plain_fes(self):
+        # Qualification, the kit worker and the catalog have only the ordinary FES
+        # checkout and a prepared receipt. No family's recipe is in it.
+        for core, family, board, sourced in (
+                ("fes.nds", "nds", "de25-nano", True), ("fes.demo-1200", "demo", "de25-nano", True),
+                ("fes.demo", "demo", "de10-nano", False)):
+            with self.subTest(core=core):
+                self.setUp()
+                self.check_family_package(core, "https://github.com/fes-system/fes-" + family, board, sourced)
+
+    def check_family_package(self, core, repo, board, sourced):
+        native = dict(repo=repo, commit="9" * 40, assembled=self.revision, fes_ref="8" * 40)
+        self.data["core_id"] = core
+        sidecar = self.make_v2()
+        self.data["sources"]["misteross"] = self.revision
+        sidecar.update(selected_repository=repo, original_repository=repo, selected_revision=self.revision)
+        self.write_v2_sidecar(sidecar)
+        selected = self.file("fes-pong.package-selection.toml", self.selection.replace("fes.pong", core).encode())
+        self.data["selection"]["sha256"] = selected["sha256"]
+        platform = board.replace("-", "_")
+        source = f'[source]\nrepository = "{repo}"\nrevision = "{native["commit"]}"\n'
+        manifest = (f'format = 2\n[core]\nid = "{core}"\n[target]\nplatform = "{platform}"\n'
+                    f'programming_profile = "de25-linux-computer-v1"\n'
+                    f'[build]\nrepository = "{repo}"\nrevision = "{native["assembled"]}"\n')
+
+        def archive(text):
+            body = text.encode()
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as stream:
+                info = tarfile.TarInfo("manifest.toml")
+                info.size = len(body)
+                stream.addfile(info, io.BytesIO(body))
+            self.data["archive"] = self.file("core.fcore", buf.getvalue())
+            self.data["selection"]["manifest_sha256"] = hashlib.sha256(body).hexdigest()
+            self.write()
+
+        # A producer that writes no [source] table is fine, except for the DS,
+        # whose kit smoke reads it. A table that is there must match the pin.
+        archive(manifest)
+        if core == "fes.nds":
+            with self.assertRaisesRegex(ValueError, "native pin"):
+                accept.candidate_arguments(self.receipt, native=native)
+        else:
+            accept.candidate_arguments(self.receipt, native=native)
+        archive(manifest + source.replace(native["commit"], "7" * 40))
+        with self.assertRaisesRegex(ValueError, "native pin"):
+            accept.candidate_arguments(self.receipt, native=native)
+        if sourced:
+            manifest += source
+        archive(manifest)
+        for selected_board in (None, board):
+            provenance = {}
+            args = accept.candidate_arguments(self.receipt, provenance, board=selected_board, native=native)
+            self.assertEqual(args[args.index("--expected-core-id") + 1], core)
+            self.assertEqual(provenance["source_selection_sha256"], self.data["source_selection"]["sha256"])
+        with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
+            accept.candidate_arguments(self.receipt)
+        with self.assertRaisesRegex(ValueError, "differs from selected board"):
+            accept.candidate_arguments(self.receipt, native=native,
+                                       board="de10-nano" if board == "de25-nano" else "de25-nano")
+        for key in ("repo", "commit", "assembled", "fes_ref"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "native pin"):
+                accept.candidate_arguments(self.receipt, native={**native, key: "foreign"})
+        for old in (repo, f'"{core}"', native["assembled"], platform,
+                    *([native["commit"]] if sourced else []),
+                    *(["de25-linux-computer-v1"] if core == "fes.nds" else [])):
+            archive(manifest.replace(old, '"foreign"' if old.startswith('"') else "foreign"))
+            with self.subTest(field=old), self.assertRaisesRegex(ValueError, "native pin"):
+                accept.candidate_arguments(self.receipt, board=board, native=native)
+        archive(manifest + '[[interfaces]]\nid="fes.fabric.video.native-pixels"\n')
+        with self.assertRaisesRegex(ValueError, "factory video"):
+            accept.candidate_arguments(self.receipt, native=native)
+        archive(manifest)
+        self.data["video_parts"] = {}
+        self.write()
+        with self.assertRaisesRegex(ValueError, "video parts"):
+            accept.candidate_arguments(self.receipt, native=native)
+        self.data.pop("video_parts")
+        self.write_v2_sidecar(dict(sidecar, original_repository="https://example.invalid"))
+        with self.assertRaisesRegex(ValueError, "source selection differs from the native assembly"):
+            accept.candidate_arguments(self.receipt, native=native)
+        self.data["format"] = 1
+        self.data.pop("source_selection")
+        self.write()
+        with self.assertRaisesRegex(ValueError, "source-bound"):
+            accept.candidate_arguments(self.receipt, native=native)
+
     def test_v2_de25_only_core_resolves_board_from_archive_and_rejects_mismatch(self):
         self.make_v2()
         self.data["core_id"] = "fes.pcp5"

@@ -27,6 +27,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/de25_hps_window.hpp"
+#include "de25_nds_endpoint.hpp"
 #include "native/de25_model3_loader.hpp"
 #include "native/generated/fes_de25_model3_loader.hpp"
 #include "native/generated/fes_de25_hps_window.hpp"
@@ -9429,6 +9430,266 @@ void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 	assert(!hw.menu_display().available && !hw.menu_display().session);
 }
 
+void TestNdsSession()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const char* tmp = std::getenv("TMPDIR");
+	TempDirectory workspace(tmp ? tmp : "/tmp");
+	workspace.File("OWNER", "owner: fes-nds / lifecycle test\npurpose: synthetic MENU and DS images\nwhen: after test\n");
+	TempDirectory package(workspace.path), menu(workspace.path);
+	const std::string rbf = ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
+	const auto rbf_hash = mister::native::Sha256Hex([&] {
+		mister::native::Sha256 h; h.Update(rbf.data(), rbf.size()); return h.Final();
+	}());
+	std::string manifest =
+		"format = 2\n\n[core]\nid = \"fes.nds\"\nname = \"DS\"\n"
+		"description = \"Synthetic DS test fixture; never deploy.\"\nversion = \"0.1.0\"\n\n"
+		"[target]\nplatform = \"de25_nano\"\ndevice = \"A5EB013BB23BE4SCS\"\n"
+		"programming_profile = \"de25-linux-computer-v1\"\n\n"
+		"[payload]\nfile = \"core.rbf\"\nsize = " + std::to_string(rbf.size()) + "\nsha256 = \"" + rbf_hash + "\"\n\n"
+		"[abi]\nid = \"fes.computer\"\nmajor = 1\nminor = 0\n\n";
+	for (const char* id : {"fes.video.fixed-720p60", "fes.keyboard.hid", "fes.gamepad.ports",
+		"fes.audio.pcm-s16-stereo-48k", "fes.video.session-display", "fes.fabric.video.display-plane",
+		"fes.memory.hps-ddr", "fes.fabric.de25-hps-window", "fes.fabric.de25-nds-loader"})
+		manifest += "[[interfaces]]\nid = \"" + std::string(id) + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	manifest += "[[interfaces]]\nid = \"fes.fabric.de25-scanout\"\nmajor = 1\nminor = 3\nrequired = true\n";
+	manifest += "[[interfaces]]\nid = \"fes.capture.de25-native\"\nmajor = 1\nminor = 0\nrequired = false\n";
+	manifest += "\n[build]\nid = \"0123456789abcdeffedcba9876543210\"\nrepository = \"https://github.com/fes-system/fes-nds\"\n"
+		"revision = \"a17e1f472e650d38057e29b4a4ec6232dbe7d8bd\"\nrecipe_sha256 = \"" + std::string(64, 'a') + "\"\n"
+		"toolchain = \"Quartus\"\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", rbf);
+	OpenedCorePackage opened;
+	const auto open_err = OpenCorePackage(package.path, "", &opened);
+	if (!open_err.ok()) fprintf(stderr, "nds open_err: %s\n", open_err.message.c_str());
+	assert(open_err.ok());
+
+	assert(DeclaresDe25NdsLoader(opened.descriptor));
+	assert(CheckDe25StandardComputerContract(opened.descriptor).ok());
+	auto bad = opened.descriptor;
+	bad.core.id = "fes.other";
+	assert(!CheckDe25StandardComputerContract(bad).ok());
+	bad = opened.descriptor;
+	bad.interfaces.push_back({kDe25Model3LoaderInterfaceID, 1, 0, true});
+	assert(!CheckDe25StandardComputerContract(bad).ok());
+	for (const char* id : {kDe25NdsLoaderInterfaceID, kDe25HpsWindowInterfaceID, FesComputerInterfaceMemoryHpsDdrID}) {
+		bad = opened.descriptor;
+		auto it = std::find_if(bad.interfaces.begin(), bad.interfaces.end(),
+			[id](const auto& entry) { return entry.id == id; });
+		assert(it != bad.interfaces.end());
+		it->minor = 1;
+		assert(!CheckDe25StandardComputerContract(bad).ok());
+		bad.interfaces.erase(it);
+		assert(!CheckDe25StandardComputerContract(bad).ok());
+	}
+	bad = opened.descriptor;
+	auto capture = std::find_if(bad.interfaces.begin(), bad.interfaces.end(),
+		[](const auto& entry) { return entry.id == kDe25RawCaptureInterfaceID; });
+	assert(capture != bad.interfaces.end());
+	capture->required = true;
+	assert(!CheckDe25StandardComputerContract(bad).ok());
+	bad.interfaces.erase(capture);
+	assert(!CheckDe25StandardComputerContract(bad).ok());
+
+	// Exercise the real DE25 idle replacement path, including a failed
+	// save followed by another attempt at the configured MENU.
+	auto menu_manifest = manifest.substr(0, manifest.find("[[interfaces]]"));
+	ReplaceAll(&menu_manifest, "fes.nds", "fes.menu");
+	ReplaceAll(&menu_manifest, "fes.computer", "fes.application");
+	ReplaceAll(&menu_manifest, "de25-linux-computer-v1", "de25-linux-menu-v1");
+	for (const char* id : {"fes.video.fixed-720p60", "fes.video.menu-display"})
+		menu_manifest += "[[interfaces]]\nid = \"" + std::string(id) + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	menu_manifest += "[[interfaces]]\nid = \"fes.fabric.de25-scanout\"\nmajor = 1\nminor = 3\nrequired = true\n";
+	menu_manifest += manifest.substr(manifest.find("[build]"));
+	menu.File("manifest.toml", menu_manifest);
+	menu.File("core.rbf", rbf);
+	OpenedCorePackage menu_package;
+	assert(OpenCorePackage(menu.path, "", &menu_package).ok());
+
+	TempDirectory media(workspace.path);
+	const auto guest = mister_test::nds::Guest(1);
+	const auto card = media.File("guest.nds", std::string(guest.begin(), guest.end()));
+	const auto parent = media.path + "/fes.nds";
+	const auto dir = parent + "/" + GameDataNamespace("fes.nds", "guest");
+	const auto path = mister_test::nds::BackupFile(dir, guest);
+	// An installed agent provides the data root, even on a title's first boot.
+	assert(access(parent.c_str(), F_OK) != 0 && errno == ENOENT);
+	const mister::NdsLaunchFiles files{card, 512, "", "", "", media.path, "guest"};
+	std::vector<std::string> events;
+	RecordingOpener opener(events);
+	RecordingFpga fpga(events);
+	fpga.boot_hps_ddr_layout = false;
+	mister_test::nds::TestClock clock;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityVideoSessionDisplay;
+	mister_test::AtomicComputerBridge bridge(caps, opened.descriptor.build.id, {0, 0});
+	bridge.display = [](unsigned op, unsigned index, unsigned) -> std::pair<unsigned, std::uint16_t> {
+		if (op == FesApplicationOpcodeMenuInfo && index == FesApplicationMenuInfoStateIndex)
+			return {0, static_cast<std::uint16_t>(FesApplicationMenuStateConfigured | FesApplicationMenuStateQuiesced)};
+		return {0, 0};
+	};
+	De25ComputerMmio registers(bridge);
+	FesGp gp(registers, clock, FesGpTransport::de25_computer);
+	FesGpCoreDriver driver(gp);
+	mister_test::de25_menu::Operations operations;
+	mister_test::de25_menu::SessionControl control(operations);
+	LinuxDe25Menu presenter(clock, operations, control, 5);
+	De25MenuCoreDriver menu_driver(presenter);
+	fpga.on_program = [&] { control.enabled = false; control.quiesced = true; };
+	RecordingVideo idle_video(events);
+	LedgerLog log(events);
+	UnitDe25CoreVideo video;
+	RecordingInput input(events, clock);
+	TempDirectory splash(workspace.path);
+	const auto idle = splash.File("idle.rbf", "idle");
+	const InputDeviceIdentity identity = {"test", 0, 0, 0, 0};
+
+	WindowOwner owner(events, opened.descriptor.build.id);
+	De25HpsWindow window(owner);
+	mister_test::nds::LoaderPort port(clock);
+	port.grant = true;
+	De25NdsLoader loader(port, clock);
+	NativeHardware hardware(opener, fpga, idle_video, video, input, identity, clock, log,
+		idle, {30000, 10000, 10000, 10000}, &driver, {workspace.path},
+		SplashIdle(), &presenter, &presenter, nullptr, NativePlatform::de25_nano, nullptr, &menu_driver);
+	hardware.SetHpsWindow(&window);
+	auto admit = [&] {
+		std::unique_ptr<mister::AdmittedCorePackage> pkg;
+		assert(hardware.AdmitCorePackage(package.path, opened.package_id, &pkg).ok());
+		return pkg;
+	};
+	auto next = admit();
+	assert(!hardware.PrepareNds(next.get(), files).ok());
+	hardware.SetNdsLoader(&loader);
+	assert(!hardware.LoadCore(std::move(next), 1).error.ok());
+	assert(!port.writes && !window.IsOpen());
+	auto launch = [&](unsigned generation) {
+		auto pkg = admit();
+		const auto prepared = hardware.PrepareNds(pkg.get(), files);
+		if (!prepared.ok()) fprintf(stderr, "DS preflight: %s\\n", prepared.message.c_str());
+		assert(prepared.ok());
+		return hardware.LoadCore(std::move(pkg), generation).error;
+	};
+	assert(hardware.ConfigureMenuPackage(menu.path, menu_package.package_id).error.ok());
+	const auto first = launch(2);
+	if (!first.ok()) fprintf(stderr, "DS load: %s\\n", first.message.c_str());
+	assert(first.ok());
+	assert(hardware.SetNdsTouch(64, 64, true).ok() && port.reg[9] == 0x85800480);
+	mister::KeyboardHidRows hid{};
+	hid[0] = 0x10; // USB A independently holds the DS X button.
+	assert(hardware.SetKeyboardHid(hid).ok());
+	const auto gp_writes = bridge.writes;
+	// Each pad alone can reach all twelve DS buttons. Exercise single-bit
+	// replacement snapshots so a swapped direction or retained bit is visible.
+	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x01,0x02,0x04,0x08,0x400,0x800,0x200,0x100};
+	for (unsigned pad : {0, 1}) {
+		unsigned button = 1;
+		for (auto keys : expected) {
+			const auto writes = port.writes;
+			assert(hardware.SetController(pad, button, 0).ok());
+			assert(port.writes == writes + 1 && port.reg[8] == keys && port.reg[9] == 0x85800480);
+			button <<= 1;
+		}
+		assert(hardware.SetController(pad, 0, 0).ok() && !port.reg[8]);
+	}
+	assert(bridge.writes == gp_writes && bridge.endpoint.rows[0] == 0x10);
+	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x401); // A + X
+	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x501); // X + R
+	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x500);
+	const auto pad_writes = port.writes;
+	assert(hardware.SetController(1, 0, 1).code == mister::ErrorCode::unsupported_interface);
+	assert(hardware.SetController(2, 0, 0).code == mister::ErrorCode::invalid_request);
+	assert(hardware.SetController(1, 0x1000, 0).code == mister::ErrorCode::invalid_request);
+	assert(port.writes == pad_writes && port.reg[8] == 0x500 && port.reg[9] == 0x85800480);
+	assert(hardware.SetController(0, 0xfff, 0).ok() && port.reg[8] == 0xfff);
+	assert(hardware.SetSessionDisplay(true, true).ok() && !port.reg[8] && !port.reg[9]);
+	assert(!bridge.endpoint.rows[0]);
+	assert(hardware.SetController(1, 0xfff, 0).ok() && !port.reg[8]);
+	assert(hardware.SetNdsTouch(64, 64, true).ok() && !port.reg[9]);
+	assert(hardware.SetSessionDisplay(true, false).ok());
+	assert(hardware.SetController(0, 0x400, 0).ok() && port.reg[8] == 0x200);
+	assert(hardware.SetNdsTouch(255, 191, true).ok() && port.reg[9] == 0x8e6e0ef2);
+	assert(hardware.SetNdsTouch(0, 0, false).ok() && !port.reg[9] && port.reg[8] == 0x200);
+	assert(loader.active() && port.running && window.IsOpen());
+	assert(port.ram.at(0x800000) == 0xff);
+	port.ram.at(0x800000) = 0xa5;
+	// Unprepared replacement must leave both the old game and its save intact.
+	assert(!hardware.LoadCore(admit(), 3).error.ok());
+	assert(port.running && port.starts == 1 && window.IsOpen() && port.reg[8] == 0x200);
+	// An invalid destination must not stop the old guest or follow a link.
+	auto rejected = files;
+	rejected.game_id = "second";
+	const auto link = parent + "/" + GameDataNamespace("fes.nds", rejected.game_id);
+	assert(!symlink(dir.c_str(), link.c_str()));
+	auto blocked = admit();
+	assert(hardware.PrepareNds(blocked.get(), rejected).code == mister::ErrorCode::save_failed);
+	assert(!unlink(link.c_str()) && port.running && port.starts == 1 && window.IsOpen());
+#if defined(__linux__)
+	// Probe the destination before allowing a replacement. A failed
+	// directory sync must leave this guest running with no new backup.
+	fail_media_directory_sync = true;
+	auto unwritable = admit();
+	assert(hardware.PrepareNds(unwritable.get(), files).code == mister::ErrorCode::save_failed);
+	assert(!fail_media_directory_sync && port.running && port.starts == 1 && window.IsOpen());
+	assert(access(path.c_str(), F_OK) != 0 && errno == ENOENT);
+#endif
+	port.fail_stop = true;
+	assert(!launch(4).ok() && loader.active() && port.starts == 1 && window.IsOpen());
+	port.fail_stop = false;
+	assert(launch(5).ok());
+	assert(port.starts == 2 && port.running && port.ram.at(0x800000) == 0xa5);
+	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x800);
+	port.ram.at(0x800001) = 0x64;
+	// Direct process handoff requires idle MENU. A failed snapshot and
+	// then a conflicting writer must retain the grant and the MENU target.
+	assert(hardware.Shutdown().code == mister::ErrorCode::busy);
+	const int programs = fpga.calls;
+	port.fail_addr = 0x40800020;
+	assert(hardware.LoadIdle().error.code == mister::ErrorCode::io_failed);
+	assert(loader.active() && !port.running && window.IsOpen() && fpga.calls == programs);
+	port.fail_addr = 0;
+	const auto before = mister_test::nds::ReadFile(path);
+	const mister_test::nds::Bytes conflict(512, 0x77);
+	mister_test::nds::WriteFile(path, conflict);
+	assert(hardware.LoadIdle().error.code == mister::ErrorCode::stale_revision);
+	assert(mister_test::nds::ReadFile(path) == conflict && loader.active() && window.IsOpen());
+	assert(fpga.calls == programs);
+	mister_test::nds::WriteFile(path, before);
+	// Once captured, a retry publishes the original snapshot without
+	// reading the device again.
+	port.block_mmio = true;
+	assert(hardware.LoadIdle().error.ok() && hardware.menu_display().available);
+	assert(!window.IsOpen() && !loader.active() && fpga.calls == programs + 1);
+	port.block_mmio = false;
+	// A loader alone does not advertise controller ports.
+	TempDirectory no_pads(workspace.path);
+	auto no_pads_manifest = manifest;
+	ReplaceAll(&no_pads_manifest, "[[interfaces]]\nid = \"fes.gamepad.ports\"\nmajor = 1\nminor = 0\nrequired = true\n", "");
+	no_pads.File("manifest.toml", no_pads_manifest);
+	no_pads.File("core.rbf", rbf);
+	OpenedCorePackage no_pads_package;
+	assert(OpenCorePackage(no_pads.path, "", &no_pads_package).ok());
+	bridge.endpoint.set_capabilities(caps & ~FesComputerCapabilityGamepadPorts);
+	assert(hardware.AdmitCorePackage(no_pads.path, no_pads_package.package_id, &next).ok());
+	assert(hardware.PrepareNds(next.get(), files).ok() && hardware.LoadCore(std::move(next), 6).error.ok());
+	assert(hardware.SetController(0, 0x100, 0).code == mister::ErrorCode::unsupported_interface && !port.reg[8]);
+	assert(hardware.LoadIdle().error.ok());
+	bridge.endpoint.set_capabilities(caps);
+	assert(launch(7).ok() && port.ram.at(0x800001) == 0x64);
+	// The outgoing game saves even when its replacement fails to program.
+	port.ram.at(0x800002) = 0x35;
+	fpga.fail_call = fpga.calls + 1;
+	assert(!launch(8).ok() && fpga.calls == fpga.fail_call);
+	assert(!window.IsOpen() && !port.running && !loader.active());
+	auto backup = mister_test::nds::ReadFile(path);
+	assert(backup.size() == 512 && backup[0] == 0xa5 && backup[1] == 0x64 && backup[2] == 0x35);
+	assert(unlink(path.c_str()) == 0);
+	assert(rmdir(dir.c_str()) == 0 && rmdir(parent.c_str()) == 0);
+}
+
 void TestModel3PersistenceRetryAndReloadRefresh()
 {
 	using namespace mister::native;
@@ -9711,6 +9972,7 @@ void TestModel3PersistenceRetryAndReloadRefresh()
 
 int main(int argc,char** argv)
 {
+ if(argc==2&&std::strcmp(argv[1],"--nds")==0) { TestNdsSession(); puts("PASS DS session replacement and save");return 0; }
  if(argc==2&&std::strcmp(argv[1],"--dreamcast-input")==0) {
   TestDreamcastControllerWord();return 0;
  }
@@ -9853,6 +10115,7 @@ int main(int argc,char** argv)
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();
 	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();
+	TestNdsSession();
 	TestModel3PersistenceRetryAndReloadRefresh();
 	puts("native_hardware_test: passed");
 	return 0;

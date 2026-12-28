@@ -42,15 +42,17 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
 
-- [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
-  [fes-atari-st](https://github.com/fes-system/fes-atari-st) have moved. fes no
-  longer has a copy of either. Their pins in fes-distribution wait for the
-  fes pin there to pass each removal.
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum),
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st),
+  [fes-zx81](https://github.com/fes-system/fes-zx81) and
+  [fes-c64](https://github.com/fes-system/fes-c64) have moved. fes no longer
+  has a copy of any of them. fes-distribution pins the first two; the ZX81's
+  and the C64's pins wait for the fes pin there to pass their removals.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -100,9 +102,9 @@ so it waits for the DE25-Nano to reach tier 1.
 
 | Core | Machine | Boards | State |
 | --- | --- | --- | --- |
-| `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
+| `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog; built from fes-zx81 |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
-| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
+| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog; built from fes-c64 |
 | `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
@@ -111,6 +113,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -118,9 +121,9 @@ the core only under Show all cores.
 
 The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
 System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
-2026. Commit `031009ae` is the last one with the source of all four. The
-published DE10 RISC-V and Apple II packages stay in the catalogs until those are
-changed; the other two were never in one.
+2026. Commit `031009ae` still has the source of all four. The DE10 RISC-V and
+Apple II packages left both catalogs on 28 December; the other two were never in
+one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -128,8 +131,6 @@ packages, one per model.
 
 In development, with no registered recipe and in no published catalog:
 
-- **CD-i 490** (`sources/misteross/cores/fes-cdi`) has a DE25 development
-  package that has run on kits.
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
   development package that plays GDI discs; compatibility testing is under way.
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
@@ -142,14 +143,15 @@ In development, with no registered recipe and in no published catalog:
   says what is untried.
 - **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
-  DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
-  one ARM program reads the buttons and pen state. The other receives the
-  sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
-  [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. The family runs original
-  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
-  tests upload and readback with execution held. DE25 board builds are
-  diagnostic. There is no qualified DS package yet.
+  DE25 first. Both guest processors run on the
+  [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
+  A [sealed development package on DE25](https://github.com/fes-system/fes/pull/1388#issuecomment-8125630309)
+  ran two original cards. Beacon responded to buttons and pen input.
+  The EEPROM test reloaded a 64 KiB save after Stop. All six raw
+  captures matched simulation. The [paired SDL launcher](../sources/FogCast/docs/launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+  can select an installed core and a raw card, display both screens
+  and send stylus input. The DS core remains outside the catalog.
+  Commercial game compatibility is unqualified.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -169,10 +171,11 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The DE25 Linux catalog lists the two experimental Capcom ports by default
-once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
-its own package and uses matching JTCPS1 or JTCPS2 MRA metadata with the
-user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
+The three experimental Capcom ports share one JTFRAME revision. On DE25
+Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
+Each has its own package and uses matching JTCPS1,
+JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
+CPS-2 also need the QSound data named by the MRA.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -192,7 +195,9 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
+| `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
@@ -226,10 +231,14 @@ list per board, read the
 A merge to fes or fes-distribution never changes stable. Moving something
 there is a separate step.
 
+Kits also know a second catalog, Experimental cores, which is off until someone
+turns it on under **Settings › Updates**. It is for untested builds, one core
+at a time ([ADR 0017](adr/0017-experimental-cores-feed.md)).
+
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.
-[FES Open C64](../sources/misteross/firmware/c64/README.md) builds a free
+[FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
 

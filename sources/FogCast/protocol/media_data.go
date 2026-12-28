@@ -86,12 +86,21 @@ func PersistentMediaBound(p *CorePackageStatus) bool {
 	return false
 }
 
+// SaveOnStop selects the longer deadline for a bound disk or DS cartridge
+// backup. DS readback uses the loader and has no removable media unit.
+func SaveOnStop(p *CorePackageStatus) bool {
+	return PersistentMediaBound(p) || (NDSActive(p) && p.PersistenceMode == "persistent")
+}
+
 // PersistentMediaStatusValid accepts a bound persistent unit, the empty
 // fixed ATA unit reported before a library disk is loaded, or a pc386,
 // PC/XT or family core package whose machine record alone makes it persistent.
 func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !activeComputer(p) {
 		return false
+	}
+	if p.CoreID == NDSCore {
+		return NDSActive(p)
 	}
 	if PersistentMediaBound(p) {
 		return true

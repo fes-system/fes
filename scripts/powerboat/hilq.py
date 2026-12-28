@@ -148,12 +148,11 @@ def baseline_rollback_scope(proc=Path('/proc')):
         return {'A', 'B'}
     return kits if found else None
 
-def baseline_hold_scope(de10_held, de25_held, transactions):
-    """Return blocked dispatch slots for the operation locks."""
-    blocked = {"D25"} if de25_held else set()
-    if not de10_held: return blocked
+def baseline_hold_scope(de10_held, transactions):
+    """Return blocked dispatch slots for the DE10 baseline lock."""
+    if not de10_held: return set()
     rollback = baseline_rollback_scope()
-    if rollback is not None: return blocked | rollback
+    if rollback is not None: return rollback
     try:
         directories = sorted((p for p in transactions.iterdir() if p.is_dir()), reverse=True)
         if directories:
@@ -163,10 +162,10 @@ def baseline_hold_scope(de10_held, de25_held, transactions):
             state = tx['state']
             if (isinstance(state, str) and state and state not in {'PROMOTED', 'ROLLED_BACK', 'ROLLBACK_FAIL'}
                     and 0 <= age <= 24 * 60 * 60):
-                return blocked | baseline_transaction_kits(path)
+                return baseline_transaction_kits(path)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         pass
-    return blocked | {'A', 'B'}
+    return {'A', 'B'}
 
 def baseline_change(old, new):
     """Called at publication/rollback, and by tick for externally changed baselines."""
@@ -434,7 +433,7 @@ def release_hold(n):
         gate(f"#{n} HIL hold released (targeted hold fields only)")
         return True
 
-SEAL_PRODUCERS = (("zx81", "build_fes_zx81_oss.py"), ("coleco", "build_fes_coleco_oss.py"),
+SEAL_PRODUCERS = (("coleco", "build_fes_coleco_oss.py"),
                   ("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
 # A DE25 selection may seal several packages (one per registered recipe and model);
 # each producer is capped inside de25-seal-auto.sh and the whole seal by de25-seal-remote.sh.
@@ -895,19 +894,15 @@ def main():
         gate(f"#{n} HIL FAIL x{len(fails)} @ {e['head'][:8]}: stopped re-running, Codex fix {e['autofix']}")
     # Dispatch remains one run at a time overall, including DE25's private host.
     running = active_units("hilq-run-")
-    held = []
-    promote_lock = d25_promote_lock = None
+    promote_lock = None
     try:
         if DRY:
-            held = [lock_held(baseline_hstate("baseline-promote.lock")),
-                    lock_held(Path.home() / "fes-hil/hilq-state/de25-baseline-promote.lock")]
+            held = lock_held(baseline_hstate("baseline-promote.lock"))
         else:
             promote_lock = open(baseline_hstate("baseline-promote.lock"), "a")
-            d25_promote_lock = open(Path.home() / "fes-hil/hilq-state/de25-baseline-promote.lock", "a")
-            for lock in (promote_lock, d25_promote_lock):
-                try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); held.append(False)
-                except BlockingIOError: held.append(True)
-        blocked = baseline_hold_scope(*held, Q / "baseline-transactions")
+            try: fcntl.flock(promote_lock, fcntl.LOCK_EX | fcntl.LOCK_NB); held = False
+            except BlockingIOError: held = True
+        blocked = baseline_hold_scope(held, Q / "baseline-transactions")
     except OSError:
         blocked = None
     if blocked is None: print("baseline promote/rollback active; dispatch waits")
@@ -988,7 +983,6 @@ def main():
             e.update(run="running", kit=k, unit=u, run_dir=str(rd), started=now(), baseline=baseline, baseline_id="unrecorded" if untied else baseline_id(baseline))
             gate(f"#{n} HIL {'waiting for any free DE25 kit' if untied else f'running on kit {k}'} @ {e['head'][:8]} baseline={e['baseline_id']} ({rd})")
             break
-    if d25_promote_lock: d25_promote_lock.close()
     if promote_lock: promote_lock.close()
     # board
     rows, board = [], {}

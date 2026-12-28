@@ -366,7 +366,7 @@ are not open product picks.
 | [`sources/FogCast/docs/launch-composition.md`](../sources/FogCast/docs/launch-composition.md) | Phase 3 removable media vocabulary |
 | [`docs/core-media-evolution.md`](core-media-evolution.md) | Blob vs blob-stream; capacity |
 | [`docs/idle-menu-rooms.md`](idle-menu-rooms.md) | One sofa renderer; no kit catalog growth |
-| [`sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv`](../sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv) | ZX81 `$0347` LOAD intercept; ZX80 `$0207` stores at `tape_addr` with no +8 |
+| [`cores/fes-zx81/rtl/zx81_machine.sv`](https://github.com/fes-system/fes-zx81/blob/main/cores/fes-zx81/rtl/zx81_machine.sv) | ZX81 `$0347` LOAD intercept; ZX80 `$0207` stores at `tape_addr` with no +8 |
 | [`sources/libmister-runtime/src/native/fes_gp.cpp`](../sources/libmister-runtime/src/native/fes_gp.cpp) | Today’s hold-reset `LoadMedia` |
 | [`sources/FogCast/fogcast/zx81_rom.go`](../sources/FogCast/fogcast/zx81_rom.go) | Launch-time ROM splice (not tape) |
 

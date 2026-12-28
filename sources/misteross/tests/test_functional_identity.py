@@ -8,13 +8,81 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import build_fes_coleco_oss as coleco
+from scripts import build_fes_coleco_oss as coleco, build_fes_pong
 from scripts.export_core_package import MAX_BUILD_RECORD_SIZE, PackageExportError, build_identity
 from scripts.input_identity import input_role
 from scripts.functional_execution import _gpu_machine_files, execution_environment, execution_digest
 from scripts.fes_build_common import _run_tool
 from scripts.search_placer_qor import route_after_synth, SearchError
 from tests.producer_fixture import de10_copy_ignore
+
+
+class ModuleRootIdentityTests(unittest.TestCase):
+    """A core family runs this over its own producer."""
+    # Producer -> inputs of its own that must move its build identity.
+    producers = {
+        build_fes_pong: (),
+        coleco: ("cores/fes-common/rtl/z80/fes_z80_engine.sv", "cores/fes-coleco/toolchain.lock"),
+    }
+
+    def test_all_producers_support_real_module_root_without_relabeling(self):
+        producers = self.producers
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = Path(__file__).resolve().parents[1]
+            for relative in ("scripts", "cores", "boards", "toolchains"):
+                source_path = source / relative
+                # The private-lock directory is absent once the last dedicated lock is deleted.
+                if source_path.is_dir():
+                    shutil.copytree(source_path, root / relative, ignore=de10_copy_ignore(source))
+            shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("remote", "add", "origin", "https://example.invalid/fes")
+            git("add", ".")
+            git("commit", "-qm", "standalone")
+            execution = {"gpu_device": 0, "version": 1}
+            old = {producer: producer.create_build_record(root, "https://example.invalid/fes", git("rev-parse", "HEAD"),
+                   {"yosys": "test"}, identity_version=2, execution=execution) for producer in producers}
+            module = root / "sources/misteross"
+            module.mkdir(parents=True)
+            for name in ("scripts", "cores", "boards", "toolchains", "toolchain.lock"):
+                path = root / name
+                if path.exists():
+                    path.rename(module / name)
+            (root / "config").mkdir()
+            for path in (source.parents[1] / "config").glob("*recipes.toml"):
+                shutil.copy2(path, root / "config" / path.name)
+            git("add", "-A")
+            git("commit", "-qm", "import")
+            (root / "unrelated-user-work").write_text("preserve")
+            for producer in producers:
+                with self.subTest(producer=producer.__name__):
+                    repository, revision = producer._require_clean_source(module, identity_version=2)
+                    self.assertEqual(repository, "https://example.invalid/fes")
+                    self.assertEqual(revision, git("rev-parse", "HEAD"))
+                    record = producer.create_build_record(module, repository, revision, {"yosys": "test"},
+                                                         identity_version=2, execution=execution)
+                    self.assertEqual(json.loads(record)["source_path"], "sources/misteross")
+                    self.assertEqual(build_identity(old[producer]), build_identity(record))
+                    self.assertEqual(producer._require_clean_source(module), (repository, revision))
+                    for relative in ("scripts/fes_build_common.py", *producers[producer]):
+                        path = module / relative
+                        original = path.read_bytes()
+                        try:
+                            path.write_bytes(original + b"\n")
+                            changed = producer.create_build_record(module, repository, revision,
+                                {"yosys": "test"}, identity_version=2, execution=execution)
+                            if input_role(relative) == 'design':
+                                self.assertNotEqual(build_identity(record), build_identity(changed))
+                            else:
+                                self.assertEqual(build_identity(record), build_identity(changed))
+                                self.assertNotEqual(json.loads(record)['identities']['toolchain'], json.loads(changed)['identities']['toolchain'])
+                        finally:
+                            path.write_bytes(original)
 
 
 class FunctionalColecoTests(unittest.TestCase):
@@ -72,74 +140,6 @@ class FunctionalColecoTests(unittest.TestCase):
             (root / "scripts/untracked_helper.py").write_text("unexpected")
             with self.assertRaisesRegex(PackageExportError, "untracked"):
                 record()
-
-    def test_all_producers_support_real_module_root_without_relabeling(self):
-        from scripts import build_fes_pong, build_fes_zx81_oss, build_fes_c64_oss
-        producers = (build_fes_pong, build_fes_zx81_oss, coleco, build_fes_c64_oss)
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = Path(__file__).resolve().parents[1]
-            for relative in ("scripts", "cores", "boards", "toolchains"):
-                source_path = source / relative
-                # The private-lock directory is absent once the last dedicated lock is deleted.
-                if source_path.is_dir():
-                    shutil.copytree(source_path, root / relative, ignore=de10_copy_ignore(source))
-            shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in build_fes_zx81_oss.PARENT_CONFIG:
-                (root / relative).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source.parents[1] / relative, root / relative)
-            def git(*args):
-                return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
-            git("init", "-q")
-            git("config", "user.name", "Test")
-            git("config", "user.email", "test@example.invalid")
-            git("remote", "add", "origin", "https://example.invalid/fes")
-            git("add", ".")
-            git("commit", "-qm", "standalone")
-            execution = {"gpu_device": 0, "version": 1}
-            old = {producer: producer.create_build_record(root, "https://example.invalid/fes", git("rev-parse", "HEAD"),
-                   {"yosys": "test"}, identity_version=2, execution=execution) for producer in producers}
-            module = root / "sources/misteross"
-            module.mkdir(parents=True)
-            for name in ("scripts", "cores", "boards", "toolchains", "toolchain.lock"):
-                path = root / name
-                if path.exists():
-                    path.rename(module / name)
-            git("add", "-A")
-            git("commit", "-qm", "import")
-            (root / "unrelated-user-work").write_text("preserve")
-            for producer in producers:
-                with self.subTest(producer=producer.__name__):
-                    repository, revision = producer._require_clean_source(module, identity_version=2)
-                    self.assertEqual(repository, "https://example.invalid/fes")
-                    self.assertEqual(revision, git("rev-parse", "HEAD"))
-                    record = producer.create_build_record(module, repository, revision, {"yosys": "test"},
-                                                         identity_version=2, execution=execution)
-                    self.assertEqual(json.loads(record)["source_path"], "sources/misteross")
-                    self.assertEqual(build_identity(old[producer]), build_identity(record))
-                    self.assertEqual(producer._require_clean_source(module), (repository, revision))
-                    if producer is build_fes_c64_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-c64/toolchain.lock")
-                    elif producer is coleco:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
-                                     "cores/fes-coleco/toolchain.lock")
-                    else:
-                        relatives = ("scripts/fes_build_common.py",)
-                    for relative in relatives:
-                        path = module / relative
-                        original = path.read_bytes()
-                        try:
-                            path.write_bytes(original + b"\n")
-                            changed = producer.create_build_record(module, repository, revision,
-                                {"yosys": "test"}, identity_version=2, execution=execution)
-                            if input_role(relative) == 'design':
-                                self.assertNotEqual(build_identity(record), build_identity(changed))
-                            else:
-                                self.assertEqual(build_identity(record), build_identity(changed))
-                                self.assertNotEqual(json.loads(record)['identities']['toolchain'], json.loads(changed)['identities']['toolchain'])
-                        finally:
-                            path.write_bytes(original)
-
 
     def test_execution_hashes_compiler_abc_and_required_support_bytes(self):
         from scripts.functional_execution import execution_inputs, _REQUIRED_YOSYS_SUPPORT

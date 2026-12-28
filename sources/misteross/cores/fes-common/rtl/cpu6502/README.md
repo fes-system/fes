@@ -1,6 +1,8 @@
 # FES NMOS 6502
 
 First-party FES RTL for the C64 motherboard and its 1541.
+The C64 lives in [fes-c64](https://github.com/fes-system/fes-c64); the
+`make sim-fes-c64-*` checks below run in that repository's assembled tree.
 The motherboard supplies the 6510 port separately. The shared CPU uses
 a synchronous bus sequencer and a combinational binary/decimal ALU.
 Each enabled edge issues a bus access and consumes the previous response.

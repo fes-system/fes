@@ -74,7 +74,7 @@ class BuildLogTest(unittest.TestCase):
 class RemoteBuildTest(unittest.TestCase):
     """A DE25 cell is prepared on a Quartus host through quartus_jobs remote."""
 
-    def command(self, core="fes.zx81", native=None):
+    def command(self, core="fes.pcxt-dos", native=None):
         recipe = nightly.recipes.recipe_for(core, board="de25-nano")
         argv = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200, native)
         split = argv.index("--")
@@ -90,7 +90,7 @@ class RemoteBuildTest(unittest.TestCase):
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
-        self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
+        self.assertIn("core_dev.py prepare --board de25-nano --core fes.pcxt-dos --output '{run}/package'", script)
         # Keep the authenticated toolchain and downloads shared.
         run = "/data/projects/fes-quartus/runs/one"
         shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
@@ -127,6 +127,13 @@ class RemoteBuildTest(unittest.TestCase):
         _, script = self.command(native=dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40))
         self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
                       + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
+
+    def test_a_pin_is_moved_on_the_host_before_the_build(self):
+        recipe = nightly.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        script = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200,
+                                      pin=("https://github.com/fes-system/NES_MiSTer", "c" * 40))[-1]
+        self.assertIn("cores.py pin --repo https://github.com/fes-system/NES_MiSTer --commit " + "c" * 40
+                      + "\nexec python3 scripts/core_dev.py prepare", script)
 
     def test_a_distribution_is_checked_out_at_its_own_commit(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -187,14 +194,39 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, sha, recipe, output, log, seconds, native=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]
         try:
-            return self.build(recipe.core_id, output, recipe.board)
+            receipt = self.build(recipe.core_id, output, recipe.board)
+            return self.bind_native(output, receipt, recipe, native) if native else receipt
         finally:
             self.sha = main
+
+    def bind_native(self, folder, receipt, recipe, native):
+        """Make a prepared package say what a family's own tree records, as core_dev does there."""
+        manifest = (f'[core]\nid = "{recipe.core_id}"\n'
+                    f'[target]\nplatform = "{recipe.board.replace("-", "_")}"\n'
+                    f'[build]\nrepository = "{native["repo"]}"\nrevision = "{native["assembled"]}"\n').encode()
+        with tarfile.open(folder / "core.fcore", "w") as stream:
+            for name, data in {"manifest.toml": manifest, "core.rbf": self.keys[recipe.core_id].encode()}.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                stream.addfile(info, io.BytesIO(data))
+        archive = (folder / "core.fcore").read_bytes()
+        receipt["archive"].update(size=len(archive), sha256=nightly.digest(archive))
+        receipt["selection"]["manifest_sha256"] = nightly.digest(manifest)
+        sidecar = nightly.encoded(dict(
+            format=1, selected_repository=native["repo"], selected_revision=native["assembled"],
+            selected_source_path="sources/misteross", original_repository=native["repo"],
+            original_revision=native["assembled"], original_source_path="sources/misteross",
+            functional_inputs_sha256="f" * 64, original_record_sha256="1" * 64, selected_record_sha256="2" * 64,
+            package_id=receipt["package_id"], core_rbf_sha256=receipt["selection"]["payload_sha256"]))
+        (folder / "selection.provenance.json").write_bytes(sidecar)
+        receipt.update(format=2, source_selection=dict(path="selection.provenance.json", sha256=nightly.digest(sidecar)))
+        (folder / "prepared.json").write_bytes(nightly.encoded(receipt))
+        return receipt
 
     def prepare(self, core, folder, board):
         self.built.append((self.sha, core))
@@ -371,6 +403,65 @@ class NightlyTest(unittest.TestCase):
         cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]
         self.assertEqual((cell["pending"]["base"]["built"], cell["pending"]["base"]["native"]["commit"]),
                          ("a" * 40, "c" * 40))
+
+    def test_native_retry_keeps_the_receipts_main_and_distribution(self):
+        self.pin_family()
+        self.receipt_extra = dict(
+            run_url="https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1",
+            fes_run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1", distribution="d" * 40)
+        self.assertEqual(self.run_batch(), 1)
+        ((binding, request),) = self.demo_requests()
+        builds = list(self.built)
+        # Another night moved both pins while the same package was in the kit queue.
+        self.sha = "2" * 40
+        self.receipt_extra["distribution"] = "e" * 40
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built, builds)
+        self.assertEqual(self.demo_requests(), [(binding, request)])
+        self.answer(binding)
+        self.run_batch()
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]
+        self.assertEqual(cell["main"], self.sha)
+        self.assertNotIn("pending", cell)
+
+    def test_native_retry_uses_the_new_hil_policy_on_the_original_simulation(self):
+        demo = self.pin_family()
+        self.seed()
+        ((binding, request),) = self.demo_requests()
+        builds = list(self.built)
+        changed = replace(demo, hil_kits=("A",))
+        self.patch(nightly, "native_recipes", side_effect=lambda tree, board: {
+            "fes.demo": changed} if board == "de10-nano" else {})
+        policy, self.sha = "2" * 40, "3" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older <= newer)
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built, builds)
+        ((_, retry),) = [(b, r) for b, r in self.demo_requests() if b != binding]
+        self.assertEqual(retry["hil"]["kits"], ["A"])
+        self.assertEqual((retry["main"], retry.get("policy_main")), (request["main"], policy))
+        self.assertEqual(retry["simulations_sha256"], request["simulations_sha256"])
+        self.assertEqual(retry["native"], request["native"])
+
+    def test_native_retry_rejects_an_invalid_simulation_main_before_spooling(self):
+        recipe = self.pin_family()
+        self.assertEqual(self.run_batch(), 1)
+        ((binding, request),) = self.demo_requests()
+        native = request["native"]
+        candidate = nightly.candidate_path(self.store, recipe, request["build"], native)
+        path = candidate / "simulations.json"
+        original = nightly.read(path)
+        # A retained receipt must have run on the nightly lineage, at or
+        # after the family's FES pin and no later than the current main.
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older <= newer)
+        for main, producer in [(None, None), ("bad", "bad"), (self.sha, "2" * 40),
+                               ("0" * 40, "0" * 40), ("3" * 40, "3" * 40)]:
+            with self.subTest(main=main, producer=producer):
+                path.write_bytes(nightly.encoded(dict(original, main=main, producers_sha=producer)))
+                with self.assertRaisesRegex(ValueError, "invalid simulation main"):
+                    nightly.stage(self.store, "2" * 40, recipe, request["build"], request["inputs"], None,
+                                  native=native)
+        self.assertEqual(self.demo_requests(), [(binding, request)])
 
     def test_native_cell_rebuilds_when_its_pin_moves_not_when_main_moves(self):
         self.pin_family()
@@ -927,6 +1018,42 @@ class NightlyTest(unittest.TestCase):
                 self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
                 target.write_text("old")
 
+    def test_nds_smoke_sources_are_in_the_kit_request(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        recipe = replace(menu, core_id="fes.nds")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_NDS_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            hil = nightly.hil_requirements(recipe)
+            self.assertEqual(hil["kits"], ["DE25"])
+            self.assertIsNone(hil["check"])
+            self.assertEqual(set(hil["smoke_adapters"]), set(paths) - {
+                nightly.HIL_WORKER_PATH, nightly.DE25_MENU_SMOKE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            other = SOURCE_KEY(self.store, menu)
+            for path in nightly.DE25_NDS_SMOKE_INPUTS:
+                (self.store / path).write_text("new")
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
+    def test_nds_smoke_uses_the_pinned_family_source(self):
+        repo = "https://github.com/fes-system/fes-nds"
+        native = dict(repo=repo, commit="c" * 40, assembled="a" * 40)
+        manifest = dict(core=dict(id="fes.nds"), source=dict(repository=repo, revision=native["commit"]),
+                        build=dict(repository=repo, revision=native["assembled"]))
+        self.assertEqual(nightly.check_package_revision(manifest, self.sha, native), native["assembled"])
+        for section in ("source", "build"):
+            for bad in ({}, dict(manifest[section], revision="b" * 40),
+                        dict(manifest[section], repository=repo + "-other")):
+                with self.subTest(section=section, bad=bad), self.assertRaises(ValueError):
+                    nightly.check_package_revision({**manifest, section: bad}, self.sha, native)
+
     def test_de25_cells_bind_the_d25_adapter_and_runner(self):
         recipe = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
         paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
@@ -942,7 +1069,7 @@ class NightlyTest(unittest.TestCase):
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH})
             core_requirements = nightly.hil_requirements(
-                nightly.recipes.recipe_for("fes.c64", board="de25-nano"))
+                nightly.recipes.recipe_for("fes.pc386", board="de25-nano"))
             self.assertEqual(set(core_requirements["smoke_adapters"]),
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH})

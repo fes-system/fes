@@ -65,6 +65,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sp.parse_selection('fes.pcp5', recipes), [('fes.pcp5', None)])
         self.assertEqual(sp.slug('fes.pcp5', None), 'fes.pcp5')
 
+    def test_cdi_recipe_builds_its_one_model_with_quartus_alone(self):
+        recipes = sp.registered()
+        self.assertEqual(recipes['fes.cdi'].front_end, 'quartus-pro')
+        self.assertEqual(recipes['fes.cdi'].quartus['seeds'], [1])  # the producer's default, which the sealer uses
+        self.assertEqual(sp.parse_selection('fes.cdi@cdi490', recipes), [('fes.cdi', 'cdi490')])
+
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']
         for bad in (
@@ -101,15 +107,15 @@ class SelectionTests(unittest.TestCase):
                 sp.parse_selection(bad, self.recipes)
 
     def test_auto_selects_only_moved_models(self):
-        base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
+        base = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.pcxt-dos': {'xt': ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
-            ('fes.zx81', 'toolchain selection changed'),
+            ('fes.ramtest', 'toolchain selection changed'),
             ('fes.example-48', 'design identity changed'),
             ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertEqual(jobs[1]['model'], '48')
@@ -123,7 +129,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.pcxt-dos-xt'])
 
     def test_no_moved_input_falls_back_to_menu(self):
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, head)
         self.assertEqual([j['slug'] for j in jobs], ['fes.menu'])
@@ -142,7 +148,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_broken_head_producer_fails_closed(self):
         head = probed(**{'fes.menu': {None: ids()}})
-        head['fes.zx81'] = {'models': None, 'identities': {}, 'error': 'BuildError: boom'}
+        head['fes.ramtest'] = {'models': None, 'identities': {}, 'error': 'BuildError: boom'}
         recipes = {k: self.recipes[k] for k in head}
         with self.assertRaisesRegex(sp.PlanError, 'cannot describe this head'):
             sp.plan(recipes, head, None, head)
@@ -158,13 +164,13 @@ class SelectionTests(unittest.TestCase):
             sp.plan(recipes, head, [('fes.example', 'pentagon')])
 
     def test_plan_carries_the_per_model_package_core_id(self):
-        head = probed(**{'fes.zx81': {None: ids()},
+        head = probed(**{'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
         head['fes.example']['package_core_ids'] = {'48': 'fes.example', '128': 'fes.example128'}
         recipes = {k: self.recipes[k] for k in head}
-        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.example', '128'), ('fes.menu', None)])
+        jobs = sp.plan(recipes, head, [('fes.ramtest', None), ('fes.example', '128'), ('fes.menu', None)])
         self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
-            ('fes.zx81', 'fes.zx81', 'fes.zx81'),
+            ('fes.ramtest', 'fes.ramtest', 'fes.ramtest'),
             ('fes.example-128', 'fes.example', 'fes.example128'),
             ('fes.menu', 'fes.menu', 'fes.menu')])
 
@@ -174,12 +180,12 @@ import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from boards.de25nano.producers import build_zx81_package as zx81
+from boards.de25nano.producers import build_ramtest_package as ramtest
 from boards.de25nano.producers import build_menu_package as menu
 from scripts import de25_seal_plan as sp
 
 print(json.dumps([
-    sp.package_core_id(zx81, 'fes.zx81', None),
+    sp.package_core_id(ramtest, 'fes.ramtest', None),
     sp.package_core_id(menu, 'fes.menu', None),
 ]))
 '''
@@ -187,7 +193,7 @@ print(json.dumps([
             [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), [
-            'fes.zx81', 'fes.menu'])
+            'fes.ramtest', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
@@ -195,9 +201,9 @@ print(json.dumps([
             sp.plan({'fes.menu': self.recipes['fes.menu']}, head, None, None)
 
     def test_auto_uses_the_base_registry_when_a_producer_already_exists(self):
-        head_recipes = {core_id: self.recipes[core_id] for core_id in ('fes.menu', 'fes.zx81')}
+        head_recipes = {core_id: self.recipes[core_id] for core_id in ('fes.menu', 'fes.ramtest')}
         base_recipes = {'fes.menu': self.recipes['fes.menu']}
-        same_identities = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
+        same_identities = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()}})
 
         with tempfile.TemporaryDirectory() as directory:
             base_root = Path(directory) / 'base'
@@ -206,7 +212,7 @@ print(json.dumps([
             base_registry.parent.mkdir(parents=True)
             base_registry.write_text('base recipe registry fixture\n')
             # Model an existing producer file that was not registered at the base.
-            base_producer = base_root / 'sources/misteross' / self.recipes['fes.zx81'].producer_script
+            base_producer = base_root / 'sources/misteross' / self.recipes['fes.ramtest'].producer_script
             base_producer.parent.mkdir(parents=True)
             base_producer.write_text('# producer already exists at base\n')
 
@@ -233,7 +239,7 @@ print(json.dumps([
             plan_record = json.loads((output_dir / 'de25-plan.json').read_text())
             self.assertEqual(
                 [(job['core_id'], job['reason']) for job in plan_record['jobs']],
-                [('fes.zx81', 'new or undescribed at the merge base')])
+                [('fes.ramtest', 'new or undescribed at the merge base')])
             self.assertEqual(set(plan_record['base']), {'fes.menu'})
 
 
@@ -392,7 +398,9 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-pcxt']), 'de25:pr')
+        cdi = ['sources/misteross/cores/fes-cdi/rtl/cdi_core.sv']
+        self.assertEqual((hilq.kit_target(cdi), hilq.de25_producer(cdi)), ('D25', 'de25:pr'))
+        self.assertEqual(hilq.de25_producer([], ['core:de25-pc386', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
@@ -411,7 +419,7 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
             build.mkdir()
             (build / 'seal.result').write_text('FAIL CANCELLED by Lander operator stop\n')
             entry = {'pr': pr, 'head': head, 'seal_producer': 'de25:auto',
-                     'paths': ['sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'],
+                     'paths': ['sources/misteross/boards/de25nano/pcxt/fes_de25_pcxt_standard.v'],
                      'labels': ['core:de25-ALL']}
             hilq.arm_seal(entry, root)
             self.assertNotIn('seal_producer', entry)
@@ -429,8 +437,6 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
             self.assertTrue(hilq.needs_seal(root, pr, head))
             (build / 'seal.result').write_text('DONE /tmp/a.fcore ' + 'a' * 64 + ' fes.menu\n')
             self.assertFalse(hilq.needs_seal(root, pr, head))
-        promoter = (self.dir / 'de25-baseline-auto.sh').read_text()
-        self.assertIn('menu:fes.menu zx81:fes.zx81', promoter)
 
     def test_running_marker_does_not_block_the_license_fallback(self):
         """de25-seal-remote.sh writes RUNNING, then re-invokes the sealer locally."""
@@ -666,11 +672,11 @@ return 0
 def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
-        'fes.zx81': {None: ids()},
-        'fes.c64': {'c64': ids()},
+        'fes.ramtest': {None: ids()},
         'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
+        'fes.cdi': {'cdi490': ids()},
     })
 
 
@@ -683,28 +689,28 @@ class PrScopeTests(unittest.TestCase):
         jobs, scope = sp.plan_pr(self.recipes, self.head, paths, **kwargs)
         return jobs, scope
 
-    def test_zx81_producer_plans_its_one_package(self):
+    def test_ramtest_producer_plans_its_one_package(self):
         jobs, scope = self.jobs([
-            'sources/misteross/boards/de25nano/producers/build_zx81_package.py',
-            'sources/misteross/tests/test_build_de25_zx81_package.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.zx81', None)])
-        self.assertEqual(jobs[0]['slug'], 'fes.zx81')
+            'sources/misteross/boards/de25nano/producers/build_ramtest_package.py',
+            'sources/misteross/tests/test_build_de25_ramtest_package.py'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.ramtest', None)])
+        self.assertEqual(jobs[0]['slug'], 'fes.ramtest')
         self.assertFalse(scope['capped'])
         self.assertEqual(len(scope['selection']), 1)
 
-    def test_c64_cpu_change_plans_only_that_core(self):
-        cpu = 'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'
+    def test_machine_cpu_change_plans_only_that_core(self):
+        cpu = 'sources/misteross/boards/de25nano/pcxt/fes_de25_pcxt_standard.v'
         jobs, _ = self.jobs([cpu])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'c64')])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.pcxt-dos', 'xt')])
         # Shared scanout and fes-common ride along on the same PR and must not add cores.
         mixed, scope = self.jobs([
             cpu,
-            'sources/misteross/boards/de25nano/producers/build_c64_package.py',
+            'sources/misteross/boards/de25nano/producers/build_pcxt_package.py',
             'sources/misteross/boards/de25nano/scanout/machine_findings.py',
-            'sources/misteross/boards/de25nano/shared-rtl/fes_c64_core.v',
+            'sources/misteross/cores/fes-pcxt/rtl/pcxt_cpu.sv',
             'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
             'sources/misteross/boards/de25nano/machine/board.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'c64')])
+        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.pcxt-dos', 'xt')])
         self.assertFalse(scope['capped'])
 
     def test_pcp5_core_rtl_only_plans_only_fes_pcp5(self):
@@ -716,6 +722,18 @@ class PrScopeTests(unittest.TestCase):
         self.assertEqual(jobs[0]['producer_script'], 'boards/de25nano/producers/build_pcp5_package.py')
         self.assertEqual(scope['selection'], [('fes.pcp5', None)])
         self.assertFalse(scope['capped'])
+
+    def test_a_cdi_change_plans_the_cdi_package(self):
+        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/build.py',
+                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
+            path = 'sources/misteross/' + path
+            self.assertEqual(sp.pr_probe_ids([path], self.recipes, 'fes.menu'), {'fes.cdi'}, path)
+            jobs, scope = self.jobs([path])
+            self.assertEqual([(j['core_id'], j['model'], j['slug'], j['package_core_id'], j['producer_script'])
+                              for j in jobs],
+                             [('fes.cdi', 'cdi490', 'fes.cdi-cdi490', 'fes.cdi',
+                               'boards/de25nano/producers/build_cdi_package.py')], path)
+            self.assertFalse(scope['capped'])
 
     def test_a_named_model_is_the_only_model(self):
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])
@@ -740,37 +758,37 @@ class PrScopeTests(unittest.TestCase):
     def test_cap_truncates_and_records_the_drop(self):
         paths = [
             'sources/misteross/boards/de25nano/pcxt/build.py',
-            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv',
             'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
-                         [('fes.c64', 'c64'), ('fes.pc386', '486sx')])
+                         [('fes.pc386', '486sx'), ('fes.pcp5', None)])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
         self.assertEqual(scope['dropped'], ['fes.pcxt-dos@xt'])
         self.assertIn(sp.CAP_BANNER, scope['note'])
         self.assertIn('nightly', scope['note'])
         jobs, scope = self.jobs(paths, cap=4)
-        self.assertEqual([j['core_id'] for j in jobs], ['fes.c64', 'fes.pc386', 'fes.pcxt-dos'])
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.pc386', 'fes.pcp5', 'fes.pcxt-dos'])
         self.assertFalse(scope['capped'])
         with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
             scoped = sp.pr_selection(paths, self.recipes,
                                      {core: self.head[core]['models'] for core in self.head})
         self.assertEqual(scoped['cap'], 1)
-        self.assertEqual(scoped['jobs'], ['fes.c64@c64'])
+        self.assertEqual(scoped['jobs'], ['fes.pc386@486sx'])
         self.assertTrue(scoped['capped'])
 
     def test_nightly_full_plan_is_unchanged(self):
-        base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
+        base = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.pcxt-dos': {'xt': ids()}})
         recipes = {core: self.recipes[core] for core in head if core != 'fes.example'}
         recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
-            ('fes.zx81', 'toolchain selection changed'),
+            ('fes.ramtest', 'toolchain selection changed'),
             ('fes.example-48', 'design identity changed'),
             ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertIsNone(sp.parse_selection('auto', self.recipes))
@@ -784,7 +802,7 @@ class PrScopeTests(unittest.TestCase):
     def test_scope_record_is_not_a_package_line(self):
         _, scope = self.jobs([
             'sources/misteross/boards/de25nano/pcxt/build.py',
-            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv',
             'sources/misteross/cores/fes-pc386/rtl/cpu.v'])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

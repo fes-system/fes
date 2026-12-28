@@ -64,9 +64,12 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		}
 	}
 	rows := []SettingsRow{
-		{ID: "storage-space", Label: "Card space", Value: space},
-		{ID: "storage-media", Label: "Library media", Value: media},
-		{ID: "storage-unused", Label: "Unused media", Value: unused},
+		{ID: "storage-space", Label: "Card space", Value: space,
+			Description: "How much room is left on the SD card for games, saves and downloads."},
+		{ID: "storage-media", Label: "Files FES keeps", Value: media,
+			Description: "Copies FES keeps itself: ROMs and disks you chose in a system's Set up, and saved programs. Games in your games folders are not counted here."},
+		{ID: "storage-unused", Label: "Files nothing uses", Value: unused,
+			Description: "Copies FES keeps that no game or system uses any more. A removes them; your games folders are not touched."},
 	}
 	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
 		dp := st.usage.DataPartition
@@ -93,16 +96,19 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 				expandVal = fmt.Sprintf("%s -> %s", formatStorageUint64(dp.CurrentBytes), formatStorageUint64(dp.TargetBytes))
 			}
 		}
-		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal})
+		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal,
+			Description: "The part of the card where FES keeps saves and downloads. A grows it into empty space on the card."})
 	}
 	if st.page.Port != 0 {
-		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games from a computer", Value: a.contentPageValueLocked()})
+		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games page", Value: a.contentPageValueLocked(),
+			Description: "Open this address in a browser on your phone or computer to add or remove games and BIOS files."})
 		if st.page.PINRequired != nil {
 			pin := "On"
 			if !*st.page.PINRequired {
 				pin = "Off · anyone on your network can open it"
 			}
-			rows = append(rows, SettingsRow{ID: "storage-page-pin", Label: "Games page PIN", Value: pin})
+			rows = append(rows, SettingsRow{ID: "storage-page-pin", Label: "Games page PIN", Value: pin,
+				Description: "Whether the games page asks for its PIN before it lets anyone add or remove files."})
 		}
 	}
 	return rows

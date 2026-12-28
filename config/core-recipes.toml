@@ -1,10 +1,9 @@
-# FES package producers (format 2: ROM-less cores; format 3: ZX81,
-# C64, Spectrum; format 4: Coleco). Paths are
-# relative to the selected misteross source.
+# FES package producers (format 2: ROM-less cores; format 3: C64, Spectrum;
+# format 4: Coleco). Paths are relative to the selected misteross source.
 version = 1
 # In-tree native family files (ADR 0013): their recipe rows live beside the
 # family's cores and are read as part of this registry.
-families = ["sources/misteross/cores/fes-c64/fes/core.toml"]
+families = []
 
 [[recipes]]
 core_id = "fes.menu"
@@ -206,27 +205,6 @@ mistral_dsp_signed_lanes = false
 set = []
 gpu_required = false
 router2_profile = "unset"
-
-[[recipes]]
-core_id = "fes.zx81"
-identity_version = 2
-toolchain = "quartus"
-front_end = "quartus-lite"
-producer_script = "scripts/build_fes_zx81_quartus.py"
-producer_module = "scripts.build_fes_zx81_quartus"
-authenticate = "authenticate_tools"
-lock_path = "cores/fes-zx81/quartus.lock"
-selection_filename = "fes-zx81.package-selection.toml"
-package_dir_env = "FES_ZX81_PACKAGE_DIR"
-package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
-quartus_role = "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
-
-[recipes.quartus]
-version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
-edition = "lite"
-device_family = "cyclonev"
-seeds = [1, 2, 3]
-threads = 4
 
 [[recipes]]
 core_id = "fes.coleco"
@@ -468,28 +446,6 @@ seeds = [1]
 threads = 2
 
 [[recipes]]
-core_id = "fes.zx81"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_zx81_package.py"
-producer_module = "boards.de25nano.producers.build_zx81_package"
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-zx81.package-selection.toml"
-package_dir_env = "FES_ZX81_PACKAGE_DIR"
-package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
-quartus_role = "primary DE25 BRAM ZX81 package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
-threads = 2
-
-[[recipes]]
 core_id = "fes.pc286"
 identity_version = 2
 toolchain = "quartus"
@@ -621,4 +577,28 @@ version = "26.3.0"
 edition = "pro"
 device_family = "agilex5"
 seeds = [2]
+threads = 2
+
+# No Philips ROM or disc is in the package or the repository: the user supplies
+# the 490's firmware at launch.
+[[recipes]]
+core_id = "fes.cdi"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_cdi_package.py"
+producer_module = "boards.de25nano.producers.build_cdi_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-cdi.package-selection.toml"
+package_dir_env = "FES_CDI_PACKAGE_DIR"
+package_selection_env = "FES_CDI_PACKAGE_SELECTION"
+quartus_role = "DE25 CD-i 490 package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
 threads = 2

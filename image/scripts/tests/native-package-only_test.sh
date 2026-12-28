@@ -82,7 +82,7 @@ chmod +x "$selector"
 
 # The corruption and multi-package tests below need these explicit fixtures;
 # they must not depend on which cores the bootstrap image happens to ship.
-package_ids=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.sms,fes.sg1000,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
+package_ids=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
 package_words=$(printf '%s' "$package_ids" | tr ',' ' ')
 package_count=$(printf '%s' "$package_ids" | awk -F, '{print NF}')
 package_id_for() {
@@ -93,8 +93,6 @@ package_id_for() {
     fes.pong) package_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
     fes.zx81) package_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
     fes.coleco) package_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
-    fes.sms) package_id=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd ;;
-    fes.sg1000) package_id=1111111111111111111111111111111111111111111111111111111111111111 ;;
     fes.c64) package_id=2222222222222222222222222222222222222222222222222222222222222222 ;;
     fes.spectrum) package_id=3333333333333333333333333333333333333333333333333333333333333333 ;;
     *) return 1 ;;
@@ -145,10 +143,6 @@ EOF
       export FES_ZX81_PACKAGE_DIR=$package FES_ZX81_PACKAGE_SELECTION=$selection ;;
     fes.coleco)
       export FES_COLECO_PACKAGE_DIR=$package FES_COLECO_PACKAGE_SELECTION=$selection ;;
-    fes.sms)
-      export FES_SMS_PACKAGE_DIR=$package FES_SMS_PACKAGE_SELECTION=$selection ;;
-    fes.sg1000)
-      export FES_SG1000_PACKAGE_DIR=$package FES_SG1000_PACKAGE_SELECTION=$selection ;;
     fes.c64)
       export FES_C64_PACKAGE_DIR=$package FES_C64_PACKAGE_SELECTION=$selection ;;
     fes.spectrum)
@@ -344,8 +338,6 @@ for variable in FES_MENU_PACKAGE_DIR FES_MENU_PACKAGE_SELECTION \
   FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION \
   FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION \
   FES_COLECO_PACKAGE_DIR FES_COLECO_PACKAGE_SELECTION \
-  FES_SMS_PACKAGE_DIR FES_SMS_PACKAGE_SELECTION \
-  FES_SG1000_PACKAGE_DIR FES_SG1000_PACKAGE_SELECTION \
   FES_C64_PACKAGE_DIR FES_C64_PACKAGE_SELECTION \
   FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION \
   FES_ATARI_ST_PACKAGE_DIR FES_ATARI_ST_PACKAGE_SELECTION \
@@ -363,10 +355,6 @@ make -s -C "$repo" -n NATIVE_RUNTIME_MODE=package-only \
   FES_ZX81_PACKAGE_SELECTION="$fixture/zx81.package-selection.toml" \
   FES_COLECO_PACKAGE_DIR="$fixture/coleco-package" \
   FES_COLECO_PACKAGE_SELECTION="$fixture/coleco.package-selection.toml" \
-  FES_SMS_PACKAGE_DIR="$fixture/sms-package" \
-  FES_SMS_PACKAGE_SELECTION="$fixture/sms.package-selection.toml" \
-  FES_SG1000_PACKAGE_DIR="$fixture/sg1000-package" \
-  FES_SG1000_PACKAGE_SELECTION="$fixture/sg1000.package-selection.toml" \
   FES_C64_PACKAGE_DIR="$fixture/c64-package" \
   FES_C64_PACKAGE_SELECTION="$fixture/c64.package-selection.toml" \
   FES_SPECTRUM_PACKAGE_DIR="$fixture/spectrum-package" \

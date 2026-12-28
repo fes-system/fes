@@ -96,7 +96,7 @@ func TestRoomLaunchSelectsRequestedPackageBeforeOrdinaryLaunch(t *testing.T) {
 	}))
 	defer server.Close()
 	app := &App{client: NewClient(server.URL, server.Client()), launch: LaunchSnapshot{GameID: gameID, Phase: "launching"}}
-	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if len(calls) != 2 || calls[0] != "select" || calls[1] != "launch" {
 		t.Fatalf("launch order %v", calls)
 	}
@@ -329,7 +329,7 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 		launch:          LaunchSnapshot{GameID: gameID, Phase: "launching"},
 		launchPackageID: nextPackage, launchExpectedPackageID: oldPackage,
 	}
-	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if app.launch.Phase != "error" || !strings.Contains(app.launch.Message, "saved package selection changed") {
 		t.Fatalf("changed package was not reported as a conflict: %+v", app.launch)
 	}
@@ -370,6 +370,9 @@ type roomHost struct {
 	inputs int
 	// contentPage, when set, is the kit's games page reply.
 	contentPage string
+	// replies are fixed JSON answers to GET paths the cases above don't
+	// cover.
+	replies map[string]string
 }
 
 func newRoomHost(t *testing.T) *roomHost {
@@ -624,6 +627,8 @@ func newRoomHost(t *testing.T) *roomHost {
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
 			_, _ = io.WriteString(w, h.contentPage)
+		case r.Method == http.MethodGet && h.replies[r.URL.Path] != "":
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
 		default:
 			http.NotFound(w, r)
 		}

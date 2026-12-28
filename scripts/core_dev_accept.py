@@ -156,7 +156,31 @@ def _archive_board(archive_path):
     return board if board in BOARDS else None
 
 
-def candidate_arguments(receipt_path, provenance=None, *, board=None):
+def _native_candidate(descriptor, core, board, native, assembled):
+    """Match a family repository's package to the kit request, without its recipe."""
+    from cores import NATIVE_REPOSITORY
+    source, build = descriptor.get("source"), descriptor.get("build")
+    declared, target = descriptor.get("core"), descriptor.get("target")
+    if (not isinstance(native, dict) or native.get("assembled") != assembled
+            or not isinstance(native.get("repo"), str)
+            or not re.fullmatch(re.escape(NATIVE_REPOSITORY.format(family="")) + r"[a-z0-9][a-z0-9-]*", native["repo"])
+            or not all(isinstance(native.get(k), str) and re.fullmatch(r"[a-f0-9]{40}", native[k])
+                       for k in ("commit", "fes_ref"))
+            or not isinstance(declared, dict) or declared.get("id") != core
+            or not isinstance(target, dict) or target.get("platform") != board.replace("-", "_")
+            or (core == "fes.nds" and target.get("programming_profile") != "de25-linux-computer-v1")
+            or not isinstance(build, dict)
+            or build.get("repository") != native["repo"] or build.get("revision") != assembled):
+        raise ValueError("package differs from the native pin or assembled tree")
+    # Only some producers write [source]. The DS kit smoke fetches its guest from there.
+    if source is None and core != "fes.nds":
+        return
+    if (not isinstance(source, dict) or source.get("repository") != native["repo"]
+            or source.get("revision") != native["commit"]):
+        raise ValueError("package source differs from the native pin")
+
+
+def candidate_arguments(receipt_path, provenance=None, *, board=None, native=None):
     path = Path(receipt_path).absolute()
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -179,6 +203,10 @@ def candidate_arguments(receipt_path, provenance=None, *, board=None):
         raise ValueError("invalid prepared source revisions")
     archive = _object(data["archive"], {"path", "sha256", "size"})
     archive_path = _file(path.parent, archive, "archive", 65 * 1024 * 1024, fixed="core.fcore")
+    # The producer runs in the assembled tree. Qualification, the kit worker
+    # and catalog run from FES, where a native family's recipes do not exist.
+    if native is not None and data["format"] != 2:
+        raise ValueError("a native package requires a source-bound preparation")
     if data['format'] == 2:
         from recipes import DEFAULT_BOARD, recipe_for
         archive_board = _archive_board(archive_path)
@@ -188,7 +216,7 @@ def candidate_arguments(receipt_path, provenance=None, *, board=None):
             selected_board = board
         else:
             selected_board = archive_board or DEFAULT_BOARD
-        if recipe_for(core, board=selected_board).video_profiles:
+        if native is not None or recipe_for(core, board=selected_board).video_profiles:
             try:
                 with tarfile.open(archive_path, 'r:') as package_archive:
                     member = package_archive.getmember('manifest.toml')
@@ -196,6 +224,8 @@ def candidate_arguments(receipt_path, provenance=None, *, board=None):
                         raise ValueError('invalid prepared package manifest')
                     with package_archive.extractfile(member) as stream:
                         descriptor = tomllib.loads(stream.read(65537).decode('utf-8'))
+                if native is not None:
+                    _native_candidate(descriptor, core, selected_board, native, sources["misteross"])
                 from factory_video_parts import video_shell_profile
                 marked = video_shell_profile(descriptor) is not None
             except (tarfile.TarError, KeyError, OSError, UnicodeDecodeError) as error:
@@ -217,8 +247,12 @@ def candidate_arguments(receipt_path, provenance=None, *, board=None):
             or selected.get("payload_sha256") != selection["payload_sha256"]):
         raise ValueError("prepared selection differs from receipt")
     if data["format"] == 2:
-        source_selection(path.parent, data["source_selection"], sources,
-                         {**selected, "path": selection["path"]}, package, selection["payload_sha256"])
+        bound = source_selection(path.parent, data["source_selection"], sources,
+                                 {**selected, "path": selection["path"]}, package, selection["payload_sha256"])
+        if native is not None and (bound["selected_repository"] != native["repo"] or
+                                   bound["original_repository"] != native["repo"] or
+                                   bound["original_revision"] != native["assembled"]):
+            raise ValueError("source selection differs from the native assembly")
     if 'video_parts' in data:
         if data['format'] != 2:
             raise ValueError('video parts require a source-bound preparation')

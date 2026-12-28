@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1288,5 +1289,33 @@ func TestScannerScanWithProgress(t *testing.T) {
 	}
 	if !sawScanning1 || !sawScanning16 || !sawDone || !sawOffline {
 		t.Fatalf("missing expected progress transitions in %+v", events)
+	}
+}
+
+func TestScannerSkipsTheBIOSFolder(t *testing.T) {
+	ctx := context.Background()
+	rootPath := t.TempDir()
+	mustWriteScannerFile(t, filepath.Join(rootPath, "Game.st"), []byte("game"))
+	mustWriteScannerFile(t, filepath.Join(rootPath, "bios", "tos100.st"), []byte("tos"))
+	mustWriteScannerFile(t, filepath.Join(rootPath, "BIOS", "tos.zip"), []byte("not a game"))
+	mustWriteScannerFile(t, filepath.Join(rootPath, "Demos", "BIOS", "Deep.st"), []byte("deep"))
+	store := openScannerStore(t)
+	root := Root{ID: "st-main", System: "atari-st", Path: rootPath}
+	scanner := Scanner{Store: store, Platforms: DefaultPlatforms()}
+	if _, err := scanner.Scan(ctx, []Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, g := range games {
+		paths = append(paths, g.RelativePath)
+	}
+	slices.Sort(paths)
+	// Only the root's own BIOS folder is skipped.
+	if want := []string{"Demos/BIOS/Deep.st", "Game.st"}; !slices.Equal(paths, want) {
+		t.Fatalf("games = %v, want %v", paths, want)
 	}
 }

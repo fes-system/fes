@@ -187,6 +187,9 @@ type Options struct {
 	// Released reports whether a core's catalog entry puts it in a planned
 	// release. Nil releases nothing.
 	Released func(coreID string) bool
+	// ReleaseLabel supplies an optional setup hint on the releases worker.
+	// Its display text has no effect on a game's launch eligibility.
+	ReleaseLabel func(context.Context, hostclient.Game) string
 	// CoreName names a core from its catalog entry, falling back to the
 	// package's own name. Nil uses the package name.
 	CoreName func(coreID, fallback string) string
@@ -240,6 +243,9 @@ type Instance struct {
 	L         *lua.LState
 	ctx       context.Context
 	cancel    context.CancelFunc
+	// planCancel stops the folder plan under way (library.plan_folder);
+	// set and called on the launcher thread only.
+	planCancel context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:
@@ -325,6 +331,7 @@ type asyncResult struct {
 	transient      bool
 	more           bool
 	games          []hostclient.Game
+	releaseLabels  []string
 	homeFamily     bool
 	titleCount     *int
 	cancelled      *atomic.Bool
@@ -351,8 +358,12 @@ type asyncResult struct {
 	foldersState   *foldersStatePayload
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
-	hardwareRead   bool
-	hardwareSave   bool
+	// plain is a result already in JSON shape (maps, slices, strings,
+	// numbers, bools), turned into Lua tables as it is.
+	plain        any
+	hasPlain     bool
+	hardwareRead bool
+	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string

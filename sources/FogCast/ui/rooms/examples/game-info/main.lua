@@ -25,7 +25,8 @@ local function publish()
   end
   local r = rows and rows[sel]
   if r then
-    destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system, kicker = r.label }
+    local title = r.game.setup_label and r.game.title or game.title
+    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label }
     return
   end
   local status = rows == nil and "Checking where it plays…" or "Unavailable"
@@ -162,16 +163,36 @@ function draw()
       if i == sel then retro.select_bar(grid, tx - 2, ry - 2, rw, 18) end
       local label = r.label
       if r.model ~= "" and r.model ~= r.label then label = label .. " · " .. r.model end
+      if r.game.system == "nds" then
+        if label == "nds" then label = "Nintendo DS" end
+        if (r.game.variant_count or 0) > 1 then
+          local region = r.game.region or ""
+          if region ~= "" then
+            local name = region == "usa" and "USA" or region:gsub("^%l", string.upper)
+            label = label .. " · " .. name
+          end
+          for _, other in ipairs(rows) do
+            if other.game.setup_label and other.game.id ~= r.game.id and other.game.region == region and r.game.setup_label then
+              label = label .. " · " .. r.game.id:sub(-6)
+              break
+            end
+          end
+        end
+        if r.game.source_kind == "zip" then label = label .. " · ZIP" end
+      end
       local under = i == sel and "highlight" or "raised"
-      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = rw - 110 })
-      local badge = r.port and "PORT" or "FES"
-      retro.text(grid, badge, tx + rw - 92, ry + 4, { face = "pixel", color = r.port and t.classes.handhelds or t.classes.computers, on = under, dim = true })
-      local mark = r.ready and "● " or "○ "
-      retro.text(grid, mark .. r.word, tx + rw - 4, ry, { color = t.on_accent, on = under, align = "right" })
+      local word = (r.ready and "● " or "○ ") .. r.word
+      local from_x = tx + rw - 12 - retro.measure(grid, word, 8)
+      retro.text(grid, r.origin_name, from_x, ry + 4, { face = "pixel", color = r.origin_name == "FES" and t.classes.computers or t.classes.handhelds, on = under, dim = true, align = "right" })
+      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = from_x - retro.measure(grid, r.origin_name, 8, "pixel") - 6 - tx })
+      retro.text(grid, word, tx + rw - 4, ry, { color = t.on_accent, on = under, align = "right" })
       retro.hit(grid, "playon:" .. i, tx - 2, ry - 2, rw, 18)
       if i == sel then retro.focus(grid, tx - 2, ry - 2, rw, 18) end
       ry = ry + 20
     end
   end
-  retro.footer(grid, game.favorite and "A Play   X Unfavourite   Y Details   B Back" or "A Play   X Favourite   Y Details   B Back")
+  local setup = rows and rows[sel] and rows[sel].game.setup_label
+  local action = setup and "A Details" or "A Play"
+  local favourite = game.favorite and "X Unfavourite" or "X Favourite"
+  retro.footer(grid, action .. "   " .. favourite .. (setup and "   B Back" or "   Y Details   B Back"))
 end
