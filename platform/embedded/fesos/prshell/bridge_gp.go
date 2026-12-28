@@ -746,6 +746,8 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 			{cg.FesComputerCapabilityAudioPcmS16Stereo48k, cg.FesComputerInterfaceAudioPcmS16Stereo48kID, cg.FesComputerInterfaceAudioPcmS16Stereo48kMajor, cg.FesComputerInterfaceAudioPcmS16Stereo48kMinor},
 			{cg.FesComputerCapabilityMediaApple2Floppy, cg.FesComputerInterfaceMediaApple2FloppyID, cg.FesComputerInterfaceMediaApple2FloppyMajor, cg.FesComputerInterfaceMediaApple2FloppyMinor},
 			{cg.FesComputerCapabilityMediaSpectrumTape, cg.FesComputerInterfaceMediaSpectrumTapeID, cg.FesComputerInterfaceMediaSpectrumTapeMajor, cg.FesComputerInterfaceMediaSpectrumTapeMinor},
+			{cg.FesComputerCapabilityMediaC64DiskWrite, cg.FesComputerInterfaceMediaC64DiskWriteID, cg.FesComputerInterfaceMediaC64DiskWriteMajor, cg.FesComputerInterfaceMediaC64DiskWriteMinor},
+			{cg.FesComputerCapabilityMediaC64Tape, cg.FesComputerInterfaceMediaC64TapeID, cg.FesComputerInterfaceMediaC64TapeMajor, cg.FesComputerInterfaceMediaC64TapeMinor},
 			{cg.FesComputerCapabilityMediaC64Disk, cg.FesComputerInterfaceMediaC64DiskID, cg.FesComputerInterfaceMediaC64DiskMajor, cg.FesComputerInterfaceMediaC64DiskMinor},
 			{cg.FesComputerCapabilityMediaAtariStFloppy, cg.FesComputerInterfaceMediaAtariStFloppyID, cg.FesComputerInterfaceMediaAtariStFloppyMajor, cg.FesComputerInterfaceMediaAtariStFloppyMinor},
 			{cg.FesComputerCapabilityMouseRelative, cg.FesComputerInterfaceMouseRelativeID, cg.FesComputerInterfaceMouseRelativeMajor, cg.FesComputerInterfaceMouseRelativeMinor},

@@ -46,15 +46,15 @@ type fesData3SelectionFile struct {
 
 var de25CoreTitles = map[string]string{
 	protocol.DreamcastCore: "Dreamcast",
-	"fes.zx81":           "ZX81",
-	"fes.spectrum":       "ZX Spectrum",
-	"fes.atari-st":       "Atari ST",
-	"fes.c64":            "Commodore 64",
-	"fes.pcxt-dos":       "PC/XT",
-	"fes.ramtest":        "RAM Tester",
-	"fes.pc286":          "PC 286",
-	"fes.pc386":          "PC 386",
-	"fes.pcp5":           "PC P5",
+	"fes.zx81":             "ZX81",
+	"fes.spectrum":         "ZX Spectrum",
+	"fes.atari-st":         "Atari ST",
+	"fes.c64":              "Commodore 64",
+	"fes.pcxt-dos":         "PC/XT",
+	"fes.ramtest":          "RAM Tester",
+	"fes.pc286":            "PC 286",
+	"fes.pc386":            "PC 386",
+	"fes.pcp5":             "PC P5",
 }
 
 func isSelectableDE25StandardCore(coreID string) bool {
@@ -208,6 +208,7 @@ type fesData3MediaSlot uint8
 const (
 	fesMediaSlotTape fesData3MediaSlot = iota + 1
 	fesMediaSlotAtaDisk
+	fesMediaSlotC64Tape
 )
 
 type fesData3MediaRule struct {
@@ -254,7 +255,10 @@ var fesData3SystemScans = []fesData3SystemScan{
 	{
 		system: "c64",
 		dirs:   []string{FESData3GamesRoot + "/c64"},
-		rules:  []fesData3MediaRule{{ext: ".d64", format: packagestore.C64DiskFormat, exact: int64(cg.FesComputerC64DiskBytes), slot: fesMediaSlotTape}},
+		rules: []fesData3MediaRule{
+			{ext: ".d64", format: packagestore.C64DiskFormat, exact: int64(cg.FesComputerC64DiskBytes), slot: fesMediaSlotTape},
+			{ext: ".tap", format: packagestore.C64TapeFormat, minBytes: int64(cg.FesComputerC64TapeMinBytes), maxBytes: int64(cg.FesComputerC64TapeMaxBytes), slot: fesMediaSlotC64Tape},
+		},
 	},
 	{
 		system: "atari-st",
@@ -651,7 +655,7 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 			SHA256: item.digest,
 			Size:   item.userGame.SizeBytes,
 		}
-		if item.rule.slot == fesMediaSlotAtaDisk {
+		if item.rule.slot == fesMediaSlotAtaDisk || item.rule.slot == fesMediaSlotC64Tape {
 			req.Disk = mediaReq
 		} else {
 			req.Tape = mediaReq

@@ -323,12 +323,23 @@ func buildMediaUnitStatuses(
 		}}
 	case cg.FesComputerInterfaceMediaC64DiskID:
 		return []protocol.MediaUnitStatus{{
-			Unit:       protocol.C64DiskUnit,
-			Interface:  contract,
-			MinBytes:   uint32(protocol.C64DiskBytes),
-			MaxBytes:   uint32(protocol.C64DiskBytes),
-			ChunkBytes: protocol.ComputerMediaChunkBytes,
-			State:      unitState(protocol.C64DiskUnit),
+			Unit:        protocol.C64DiskUnit,
+			Interface:   contract,
+			MinBytes:    uint32(protocol.C64DiskBytes),
+			MaxBytes:    uint32(protocol.C64DiskBytes),
+			ChunkBytes:  protocol.ComputerMediaChunkBytes,
+			State:       unitState(protocol.C64DiskUnit),
+			Persistence: persistentMediaStatus(states[protocol.C64DiskUnit]),
+		}}
+	case cg.FesComputerInterfaceMediaC64TapeID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return nil
+		}
+		saveable := false
+		return []protocol.MediaUnitStatus{{
+			Unit: protocol.C64TapeUnit, Interface: contract, Saveable: &saveable,
+			MinBytes: uint32(protocol.C64TapeMinBytes), MaxBytes: uint32(protocol.C64TapeMaxBytes),
+			ChunkBytes: protocol.ComputerMediaChunkBytes, State: unitState(protocol.C64TapeUnit),
 		}}
 	case cg.FesComputerInterfaceMediaAtariStFloppyID:
 		minB, maxB := uint32(protocol.AtariStFloppyBytes), uint32(protocol.AtariStFloppyBytes)
@@ -1124,6 +1135,8 @@ func mediaFormatForInterface(ifaceID string, data []byte) string {
 		return packagestore.SpectrumDiskFormat
 	case cg.FesComputerInterfaceMediaC64DiskID:
 		return packagestore.C64DiskFormat
+	case cg.FesComputerInterfaceMediaC64TapeID:
+		return packagestore.C64TapeFormat
 	case cg.FesComputerInterfaceMediaAtariStFloppyID:
 		return packagestore.AtariStFloppyFormat
 	case cg.FesComputerInterfaceMediaPcxtFloppyID:

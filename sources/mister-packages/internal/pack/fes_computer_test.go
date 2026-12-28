@@ -43,6 +43,8 @@ func TestFesComputerContract(t *testing.T) {
 		"FesComputerSpectrumTapeUnit": 0, "FesComputerSpectrumTapeMinBytes": 10,
 		"FesComputerSpectrumTapeMaxBytes": 16777216,
 		"FesComputerC64DiskUnit":          0, "FesComputerC64DiskBytes": 174848,
+		"FesComputerC64DiskLayoutTag": 5, "FesComputerC64DiskLayoutMajor": 1, "FesComputerC64DiskLayoutMinor": 0,
+		"FesComputerC64TapeUnit": 1, "FesComputerC64TapeMinBytes": 21, "FesComputerC64TapeMaxBytes": 16777216,
 		"FesComputerPcxtFloppyUnit": 0, "FesComputerPcxtFloppyBytes": 368640,
 		"FesComputerPcxtFloppyLayoutTag": 4, "FesComputerPcxtFloppyLayoutMajor": 1, "FesComputerPcxtFloppyLayoutMinor": 0,
 		"FesComputerAtariStFloppyUnit": 0, "FesComputerAtariStFloppyBytes": 737280,
@@ -136,6 +138,7 @@ func TestFesComputerContract(t *testing.T) {
 		{"fes.media.pc-floppy", 22, 1}, {"fes.pcxt.machine", 23, 1},
 		{"fes.keyboard.events", 24, 1}, {"fes.media.atapi-cd", 25, 1},
 		{"fes.machine.model", 26, 1},
+		{"fes.media.c64-disk-write", 27, 1}, {"fes.media.c64-tape", 28, 1},
 	}
 	if len(abi.Interfaces) != len(want) {
 		t.Fatalf("interfaces = %+v", abi.Interfaces)

@@ -977,7 +977,15 @@ public:
 				(DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtaDiskID) ||
 				DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtapiCdID)) &&
 				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
-			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
+			const bool slot_game = composition && !game_id.empty();
+			Error prepared;
+			if (slot_game && (descriptor.abi.major != 1 || descriptor.abi.minor != 1 ||
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID) ||
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMachineModelID))) {
+				prepared = {ErrorCode::unsupported_interface, "slotted game requires a machine model record", "admission"};
+			} else {
+				prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
+			}
 			if (prepared.ok() && disk != nullptr)
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
@@ -1682,7 +1690,8 @@ public:
 			!ValidPackageId(binding.base_media_id) || generation == 0 || binding.unit != unit ||
 			(unit == native::generated::FesComputerPcFloppyUnitA || unit == native::generated::FesComputerPcFloppyUnitB ?
 				!native::PcFloppySizeAdmitted(size) :
-				unit != 0 || (size != native::generated::FesComputerPcxtFloppyBytes && !native::InferAtariStGeometry(size))) ||
+				unit != 0 || (size != native::generated::FesComputerC64DiskBytes &&
+					size != native::generated::FesComputerPcxtFloppyBytes && !native::InferAtariStGeometry(size))) ||
 			!ValidLibraryGameId(binding.game_id))
 			return Invalid("invalid library media request");
 		std::string system, core;
@@ -3535,8 +3544,19 @@ Error Runtime::LoadROMLibraryCore(const std::string& directory, const std::strin
 	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media, game_id);
 }
 Error Runtime::LoadROMComposedCore(const std::string& directory, const std::string& id,
-	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
-{ return impl_->LoadCore(directory, id, "", &request, path, "", &link, nullptr, initial_media); }
+	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link,
+	const InitialComputerMedia* initial_media, const std::string& root, const std::string& game_id)
+{
+	if (!root.empty() || !game_id.empty()) {
+		if (!ValidAbsolutePath(root) || !native::ValidLibraryGameID(game_id) ||
+			request.expansions.empty() || request.composition.expansions.empty() ||
+			!request.expansion_path.empty() || !request.parts.empty() || request.has_static_selection)
+			return Invalid("slotted game requires a core-data root, game ID and indexed cards");
+		if (initial_media && initial_media->binding.game_id != game_id)
+			return Invalid("initial_media game_id must match request game_id");
+	}
+	return impl_->LoadCore(directory, id, root, &request, path, "", &link, nullptr, initial_media, game_id);
+}
 
 Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& path, const CoreROMLink& link,

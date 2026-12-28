@@ -268,12 +268,12 @@ func (client *Client) LoadROMLinkedCore(ctx context.Context, path, packageID, ro
 }
 
 // LoadROMLinkedMachineCore launches a linked-ROM package bound to gameID's
-// per-game machine record.
-func (client *Client) LoadROMLinkedMachineCore(ctx context.Context, path, packageID, root, gameID, programmedPath string, identity corepackage.ROMLinkIdentity) (Protocol2Response, error) {
+// per-game machine record. Any initial disk belongs to that same game.
+func (client *Client) LoadROMLinkedMachineCore(ctx context.Context, path, packageID, root, gameID, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
 	if !protocol.ValidMediaGameID(gameID) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, programmedPath, "", identity, nil, nil, nil, nil)
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, programmedPath, "", identity, initial, nil, nil, nil)
 }
 
 func (client *Client) LoadROMLinkedCoreWithInitialMedia(ctx context.Context, path, packageID, root, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
@@ -329,7 +329,7 @@ func romDeliverySupported(capabilities Protocol2Capabilities, descriptor corepac
 // loadROMCore sends one single-ROM load: a linked bitstream at programmedPath,
 // or a ROM source at firmwarePath, never both.
 func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, gameID, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath, firmwarePath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest, disk *ataDiskRequest, floppies []floppyRequest, cd *cdImageRequest) (Protocol2Response, error) {
-	if !validInitialMediaRequest(initial) {
+	if !validInitialMediaRequest(initial) || (initial != nil && gameID != "" && initial.GameID != gameID) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	if !validRuntimePath(path) || (firmwarePath == "") == (programmedPath == "") || (firmwarePath == "" && !validRuntimePath(programmedPath)) || !protocol2Hex64.MatchString(packageID) || !protocol2Identifier.MatchString(identity.ROMID) || !identity.ValidFor(corepackage.Descriptor{Format: 3, ROM: &corepackage.ROM{ID: identity.ROMID, Role: identity.Role, SHA256: identity.MapSHA256, SourceSize: identity.SourceSize}}) {

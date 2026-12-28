@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "core_id": "fes.c64",
+  "game_id": "basic-lab",
+  "base_media_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "unit": 0,
+  "layout_id": "fes.c64-disk.image",
+  "layout_major": 1,
+  "layout_minor": 0,
+  "payload_size": 174848,
+  "payload_pattern": "(offset * 17 + (offset >> 9)) & 255",
+  "payload_sha256": "34fc118e71e008dfdf99d2765848d87ebc6ae273eaaf41297d389a13c013d2c1",
+  "header_hex": "4645534436343130c1bb28842eb2309ce24d9f4b03e997eb895a0ac7e627305daa79c948df063ad5e4be33131c37406573f86242dc0e3f5330c48b39662930c15dadd08d2f720d0baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000001000000120000ab02006665732e6336342d6469736b2e696d616765",
+  "checksum_hex": "74b45b6295bb3f8d4df7337ddc0f72e7bd64f94fc90316dcad3dfb1362eeb027",
+  "record_size": 175014,
+  "revision": "e9a241ce74997b60aaa8f7a1e6f3402120721324e133261689309f2ff9a51526",
+  "namespace": "9c41e609a7502163f92eac38f97c3093970556e8098a350ed94ceac422345434"
+}

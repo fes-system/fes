@@ -30,6 +30,12 @@ func (FabricCPUTransport) WithLiveMediaBatch(base uint64, send func(computer.IO)
 	return withMailboxDataBatch(base, g.FesComputerOpcodeMediaData, send)
 }
 
+// WithC64SnapshotBatch reads one frozen D64 chunk on unit zero. This
+// mapping cannot change the freeze state, acknowledge a save or load media.
+func (FabricCPUTransport) WithC64SnapshotBatch(base uint64, read func(computer.IO) error) error {
+	return withMailboxDataBatch(base, g.FesComputerOpcodeMediaSnapshotData, read)
+}
+
 // WithMediaInfoBatch permits the six read-only queries for one fes.computer
 // media unit. Eject and the subsequent state check use the ordinary mailbox.
 func (FabricCPUTransport) WithMediaInfoBatch(base uint64, send func(computer.IO) error) error {
@@ -175,6 +181,9 @@ func withMailboxDataBatch(base uint64, opcode uint32, send func(computer.IO) err
 			if err := send(&port); err != nil {
 				return err
 			}
+			if opcode == g.FesComputerOpcodeMediaSnapshotData && !port.snapshot.complete(port.writes) {
+				return errors.New("DE25: incomplete C64 snapshot chunk")
+			}
 			if (opcode == g.FesComputerOpcodeMediaData || opcode == g.FesCoreOpcodeMediaData) && (port.mediaWords == 0 || port.writes != 3+port.mediaWords) {
 				return errors.New("DE25: held media scope did not complete its chunk")
 			}
@@ -188,6 +197,7 @@ type spectrumROMPort struct {
 	opcode     uint32
 	mediaWords uint32
 	chunkBase  uint32
+	snapshot   c64SnapshotChunk
 }
 
 func (p *spectrumROMPort) Read32(offset uint32) (uint32, error) {
@@ -214,6 +224,8 @@ func (p *spectrumROMPort) admitWrite(value uint32) bool {
 	opcode, index := (value>>24)&0x7f, (value>>16)&0xff
 	var chunkOp uint32
 	switch p.opcode {
+	case g.FesComputerOpcodeMediaSnapshotData:
+		return p.snapshot.admit(p.writes, value)
 	case g.FesComputerOpcodeMediaData:
 		chunkOp = g.FesComputerOpcodeMediaChunk
 	case g.FesCoreOpcodeMediaData:

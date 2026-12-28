@@ -23,7 +23,7 @@ import (
 
 // familyCorePackage is a format-3 ZX81-, Spectrum- or C64-family package. A retired core has its
 // own ROM requirement; the family core takes the whole image and the model.
-func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family bool) []byte {
+func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family bool, extra ...protocol.RuntimeContract) []byte {
 	t.Helper()
 	payload := misterossROMFixture(t, "blank.rbf")
 	mapping := familyROMMap(t, payload, romSize)
@@ -50,6 +50,7 @@ func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family b
 		text = strings.Replace(text, "id = \"fes.computer\"\nmajor = 1\nminor = 0", "id = \"fes.computer\"\nmajor = 1\nminor = 1", 1)
 		interfaces = append(interfaces, protocol.PersistenceWordsInterface(), protocol.MachineModelInterface())
 	}
+	interfaces = append(interfaces, extra...)
 	for _, i := range interfaces {
 		text += fmt.Sprintf("\n[[interfaces]]\nid = %q\nmajor = %d\nminor = %d\nrequired = true\n", i.ID, i.Major, i.Minor)
 	}

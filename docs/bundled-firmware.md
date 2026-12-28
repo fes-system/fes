@@ -167,9 +167,12 @@ as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.
 Version 1.2 adds disk writes and standard-speed program tapes to the
-firmware. Saving needs a writable drive or a recording transport. The
-existing read-only packages stay write-protected and have no cassette
-input. A user can select original firmware for ROM-specific loaders.
+firmware. On standalone FES packages, `fes.media.c64-disk-write` enables
+the [writable disk shelf](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+and `fes.media.c64-tape` enables TAP playback. Recording to device 1 needs
+a recording transport. Older packages with only the disk interface stay
+write-protected. A user can select original firmware for ROM-specific
+loaders.
 
 The object includes the GPL v3 and MIT texts and notices for the FES code,
 the FES font and assembler, and the port of

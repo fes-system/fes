@@ -137,13 +137,17 @@ func TestC64RoomColdOpenStaysOnTheOpeningFrame(t *testing.T) {
 	}
 }
 
-func TestC64RoomShowsSavedSocketsAndDiskThenLaunches(t *testing.T) {
+func TestC64RoomShowsSavedSocketsDiskAndTapeThenLaunches(t *testing.T) {
 	slot := strings.Repeat("cd", 32)
 	disk := strings.Repeat("ef", 32)
+	tape := strings.Repeat("ab", 32)
 	pkg := strings.Repeat("12", 32)
 	base := preparedComputer("fpga-c64-game", "Impossible Mission", "fes.c64")
 	base.PackageID = pkg
-	base.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: disk}}
+	base.Media = []hostclient.SlotMedia{
+		{Unit: 0, Role: "disk", MediaID: disk},
+		{Unit: 1, Role: "cassette", MediaID: tape},
+	}
 	base.SlotExpansions = []hostclient.SlotExpansion{{Slot: 1, ExpansionID: slot, Ready: true}}
 	base.VariantCount = 2
 	japan := preparedComputer("fpga-c64-jp", "Impossible Mission", "fes.c64")
@@ -158,17 +162,17 @@ func TestC64RoomShowsSavedSocketsAndDiskThenLaunches(t *testing.T) {
 	text := frameText(frame)
 	for _, want := range []string{
 		"Socket 1", "SELECTED EXPANSION CARDS", shortID(slot), "ready",
-		"Disk .d64", shortID(disk),
-		"1541", "unit 0",
-		"Tape .tap and .t64: not on this core",
-		"Cartridge file .crt: not on this core",
+		"Disk .d64", shortID(disk), "Tape .tap", shortID(tape),
+		"1541", "Datassette", "Change media",
+		"Tape .tap  ·  LOAD then RUN",
+		"Unsupported files  ·  .crt and .t64",
 		"Saved for next start",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("frame missing %q\n%s", want, text)
 		}
 	}
-	for _, absent := range []string{slot, disk, pkg, shortID(pkg), "FES Pong", "REU", ".crt "} {
+	for _, absent := range []string{slot, disk, tape, pkg, shortID(pkg), "FES Pong", "REU", "Tape .tap and .t64"} {
 		if strings.Contains(text, absent) {
 			t.Fatalf("frame includes %q\n%s", absent, text)
 		}
@@ -404,7 +408,7 @@ func TestC64RoomEmptyLibraryDoesNotLaunch(t *testing.T) {
 	})
 	assertRowContrast(t, frame)
 	text := frameText(frame)
-	if !strings.Contains(text, "not on this core") {
+	if !strings.Contains(text, "Unsupported files") {
 		t.Fatalf("frame\n%s", text)
 	}
 	r.Activate("start")

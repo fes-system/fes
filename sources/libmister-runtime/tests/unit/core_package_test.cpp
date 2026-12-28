@@ -1181,6 +1181,19 @@ void TestComputerCompatibilityComposesRecognizedInterfaces()
 	assert(check(minor).ok());
 	minor.abi.minor = 2;
 	assert(check(minor).code == mister::ErrorCode::unsupported_abi);
+	auto c64 = video;
+	c64.abi.minor = 1;
+	c64.interfaces.push_back({"fes.media.c64-disk-write", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.media.c64-disk", 1, 0, true});
+	assert(check(c64).ok());
+	c64.interfaces.push_back({"fes.media.c64-tape", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+	assert(check(c64).ok());
+	c64.abi.minor = 0;
+	assert(check(c64).code == mister::ErrorCode::unsupported_abi);
+
 	auto pcxt = video;
 	pcxt.abi.minor = 1;
 	pcxt.interfaces.push_back({"fes.media.pcxt-floppy", 1, 0, true});

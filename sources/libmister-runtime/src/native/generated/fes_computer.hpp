@@ -157,6 +157,12 @@ constexpr std::uint32_t FesComputerZx81TapeLayoutMajor = 0x1u;
 constexpr std::uint32_t FesComputerZx81TapeLayoutMinor = 0x0u;
 constexpr std::uint32_t FesComputerC64DiskUnit = 0x0u;
 constexpr std::uint32_t FesComputerC64DiskBytes = 0x2ab00u;
+constexpr std::uint32_t FesComputerC64DiskLayoutTag = 0x5u;
+constexpr std::uint32_t FesComputerC64DiskLayoutMajor = 0x1u;
+constexpr std::uint32_t FesComputerC64DiskLayoutMinor = 0x0u;
+constexpr std::uint32_t FesComputerC64TapeUnit = 0x1u;
+constexpr std::uint32_t FesComputerC64TapeMinBytes = 0x15u;
+constexpr std::uint32_t FesComputerC64TapeMaxBytes = 0x1000000u;
 constexpr std::uint32_t FesComputerPcxtFloppyUnit = 0x0u;
 constexpr std::uint32_t FesComputerPcxtFloppyBytes = 0x5a000u;
 constexpr std::uint32_t FesComputerPcxtFloppyLayoutTag = 0x4u;
@@ -413,6 +419,14 @@ constexpr const char* FesComputerInterfaceMachineModelID = "fes.machine.model";
 constexpr std::uint16_t FesComputerInterfaceMachineModelMajor = 1u;
 constexpr std::uint16_t FesComputerInterfaceMachineModelMinor = 0u;
 constexpr std::uint32_t FesComputerCapabilityMachineModel = 0x4000000u;
+constexpr const char* FesComputerInterfaceMediaC64DiskWriteID = "fes.media.c64-disk-write";
+constexpr std::uint16_t FesComputerInterfaceMediaC64DiskWriteMajor = 1u;
+constexpr std::uint16_t FesComputerInterfaceMediaC64DiskWriteMinor = 0u;
+constexpr std::uint32_t FesComputerCapabilityMediaC64DiskWrite = 0x8000000u;
+constexpr const char* FesComputerInterfaceMediaC64TapeID = "fes.media.c64-tape";
+constexpr std::uint16_t FesComputerInterfaceMediaC64TapeMajor = 1u;
+constexpr std::uint16_t FesComputerInterfaceMediaC64TapeMinor = 0u;
+constexpr std::uint32_t FesComputerCapabilityMediaC64Tape = 0x10000000u;
 
 } // namespace generated
 } // namespace native
