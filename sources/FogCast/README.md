@@ -35,7 +35,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   receipts for the embedded model;
   physical runtime admission remains separate.
 
-- **Settings → BIOS & media drives** remembers USB volumes and SMB shares on
+- **Settings → BIOS & media drives** (on a computer) remembers USB volumes and SMB shares on
   either the kit/launcher device or the FogCast host, with separate BIOS and
   media folders. Saved drives appear in BIOS, core setup and live-media
   pickers and reconnect when opened. Tenfoot Settings manages drives, and

@@ -569,7 +569,8 @@ func (a *App) openSettingsSectionLocked(id string) {
 	} else if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
 		a.refreshCoreOptionsLocked()
 	}
-	if id == settingsSectionStorage {
+	if id == settingsSectionStorage || id == settingsSectionFirmware {
+		// Firmware names the games page for the BIOS files it lists.
 		a.refreshSettingsStorageLocked()
 	}
 }
