@@ -67,7 +67,7 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 
 The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. Show all cores adds held-back cores for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
-- **v1:** 
+- **v1:** none in fes; the v1 families are in their own repositories
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
 - **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.pc286`
 

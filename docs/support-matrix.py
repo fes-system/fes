@@ -536,7 +536,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
     ]
     for scope, title in RELEASE_SCOPES.items():
         names = [row['label'] for row in data['cores'] if row.get('release') == scope]
-        lines.append(f"- **{title}:** {', '.join(names)}")
+        lines.append(f"- **{title}:** {', '.join(names) or 'none in fes; the v1 families are in their own repositories'}")
     lines += render_de25_progress(data)
     lines += render_quality_policy(data)
     lines += [
