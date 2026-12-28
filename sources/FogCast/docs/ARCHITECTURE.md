@@ -253,8 +253,8 @@ its GUID where it reports neither
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
-`fes-bluetooth` on Linux kits, where bonded devices still auto-reconnect when
-idle). The window closes as soon as a device has paired and connected
+`fes-bluetooth` on Linux kits, where bonded devices still connect by
+themselves when their button is pressed). The window closes as soon as a device has paired and connected
 (`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
 that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
@@ -818,7 +818,10 @@ under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). Format-6 `[[media.slots]]` declare those
 extensions directly (projected to `CoreMediaCapability` roles including
 `cartridge`, `cd`, `hard-disk`, and `romset`); pre-format-6 packages fall back
-to `misterTypedFiles`. Tenfoot records the name when a file is picked, and the
+to `misterTypedFiles`. A port may declare a slot for each of its core's menu
+entries. They share the one stream, and slots that differ only in the types
+they take are one selection. A scanned cartridge goes in the slot that lists
+its type. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first

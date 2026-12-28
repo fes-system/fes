@@ -294,8 +294,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   local core while the menu is suppressed. Automatic gamepad discovery requires
   a readable physical bus and device name; it rejects unknown and virtual
   gamepad identities. A paired Bluetooth HID or HoG pad is an evdev node on
-  that bus: the base-image `fes-bluetooth` daemon auto-reconnects bonded pads and
-  serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
+  that bus: the base-image `fes-bluetooth` daemon lets bonded pads connect
+  when their button is pressed, never calls one that is merely disconnected (it
+  may be in use on another console), and serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
   open a bounded 30-second discovery/pairing window and forget paired devices
   while the adapter stays non-pairable and non-discoverable when idle. Switch 2
   Pro Controllers (`057e:2069`) are also recognized via BlueZ Nintendo
