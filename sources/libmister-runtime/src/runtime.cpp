@@ -1555,9 +1555,11 @@ public:
 			return Invalid("invalid relative mouse input");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || !started_ || pending_fault_generation_ != 0 || status_.state != State::running_development)
+			if (busy_ || !started_ || pending_fault_generation_ != 0)
 				return Busy("mouse session is not available");
-			if (generation != active_generation_ || generation != status_.generation || package_id != status_.active_package.package_id)
+			// With no core running the caller's generation is over for good. Busy
+			// would tell it to try again.
+			if (status_.state != State::running_development || generation != active_generation_ || generation != status_.generation || package_id != status_.active_package.package_id)
 				return Invalid("mouse package or generation changed");
 			if (!DeclaresComputerInterface(status_.active_package.descriptor, FesComputerInterfaceMouseRelativeID) &&
 				!(status_.active_package.descriptor.abi.id == "fes.core" &&
