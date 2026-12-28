@@ -370,6 +370,9 @@ type roomHost struct {
 	inputs int
 	// contentPage, when set, is the kit's games page reply.
 	contentPage string
+	// replies are fixed JSON answers to GET paths the cases above don't
+	// cover.
+	replies map[string]string
 }
 
 func newRoomHost(t *testing.T) *roomHost {
@@ -624,6 +627,8 @@ func newRoomHost(t *testing.T) *roomHost {
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
 			_, _ = io.WriteString(w, h.contentPage)
+		case r.Method == http.MethodGet && h.replies[r.URL.Path] != "":
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
 		default:
 			http.NotFound(w, r)
 		}
