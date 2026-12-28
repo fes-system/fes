@@ -81,8 +81,11 @@ func (a *App) changeSettingsFolderLocked(index int) {
 }
 
 func (a *App) openGamesPlacesRoomLocked() {
-	if a.room != nil && a.room.ID() == gamesPlacesRoomID {
+	if a.room != nil && a.room.ID() == gamesPlacesRoomID && a.gamesPlacesReplace == nil {
 		// Settings over that very screen: going back is the way there.
+		// Changing a folder opens the screen again on top of it (setup's
+		// Found screen opens Settings for that), and leaving that one comes
+		// back here.
 		a.closeSettingsLocked()
 		return
 	}
