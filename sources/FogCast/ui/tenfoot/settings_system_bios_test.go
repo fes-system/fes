@@ -21,7 +21,7 @@ func TestSettingsFirmwareNamesTheNeoGeoBIOSAndWhereItGoes(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "kit", "targets": []map[string]any{{"name": "kit"}}})
 		case "/api/v1/library/storage":
 			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 3, "media_bytes": 5 << 20, "unused_objects": 1, "unused_bytes": 1 << 20,
-				"disk_total_bytes": 58 << 30, "disk_free_bytes": 51 << 30})
+				"disk_total_bytes": int64(58) << 30, "disk_free_bytes": int64(51) << 30})
 		case "/api/v1/content-page":
 			_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": "123456", "pin_required": true})
 		case "/api/v1/library/firmware/bundled":
