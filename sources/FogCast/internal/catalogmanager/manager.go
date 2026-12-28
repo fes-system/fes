@@ -515,10 +515,10 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // were not installed through this manager, such as factory cores or cores
 // installed before entries were kept. installed maps core id to package id.
 // ctx bounds the icon downloads that recording starts.
-// platform is the target's platform. A source that lists the exact installed
-// package wins. Otherwise a recorded entry is only refreshed from its own
-// source, and an unrecorded core takes the first loaded index with a matching
-// entry (see corecatalog.InstalledEntry).
+// platform is the target's platform. A record of the installed package is only
+// refreshed from its own source. For another package, or an unrecorded core, a
+// source that lists the exact package wins, then the recorded source, then the
+// first loaded index with a matching entry (see corecatalog.InstalledEntry).
 func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
@@ -537,8 +537,10 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		if have {
 			from = existing.SourceID
 		}
-		if exact := sourceListing(states, coreID, packageID, from); exact != "" {
-			from = exact
+		if !have || existing.PackageID != packageID {
+			if exact := sourceListing(states, coreID, packageID, from); exact != "" {
+				from = exact
+			}
 		}
 		for _, st := range states {
 			if st.Index == nil || (from != "" && from != st.Source.ID) {

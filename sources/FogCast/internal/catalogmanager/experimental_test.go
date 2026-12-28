@@ -45,6 +45,7 @@ func TestCoreFollowsTheSourceItWasInstalledFrom(t *testing.T) {
 			experimental: func(s *SourceState) { s.Index, s.Error = nil, "offline" }},
 		{name: "no longer in the feed", from: experimental, installed: pushedPkg, wantSource: official, wantUpdate: true,
 			experimental: func(s *SourceState) { s.Index.Cores = nil }},
+		{name: "nightly still lists what experimental moved past", from: experimental, installed: nightlyPkg, wantSource: experimental, wantUpdate: true},
 		{name: "unrecorded core is matched by its package", installed: pushedPkg, wantSource: experimental},
 		{name: "nightly package put over an experimental one", from: experimental, over: pushedPkg, installed: nightlyPkg, wantSource: official},
 	} {
