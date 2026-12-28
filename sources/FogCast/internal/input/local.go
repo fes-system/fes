@@ -367,6 +367,7 @@ func (c *TargetController) readLocal(ctx context.Context, conn net.Conn, recover
 			if accepted, _ := tracker.ObserveTransient(frame.Seq); !accepted {
 				continue
 			}
+			frame = mergeWaitingMouse(reader, &tracker, frame)
 		} else {
 			tracker.Observe(frame.Seq)
 		}

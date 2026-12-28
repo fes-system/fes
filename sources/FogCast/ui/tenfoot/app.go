@@ -236,28 +236,34 @@ type App struct {
 	settingsScanPollAt        time.Time
 	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
 	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
-	settingsRegionIndex       int
-	settingsOSKKind           settingsOSKKind
-	settingsOSKIndex          int
-	settingsOSKIsAdd          bool
-	settingsOSKField          shared.TextField
-	hostSettings              hostclient.LibrarySettings
-	attractPrefEnabled        bool
-	attractForcedOff          bool
-	hold                      HoldGate
-	session                   hostclient.SessionResult
-	playingSetupSession       hostclient.SessionResult
-	playingSetupCoreID        string
-	playingSetupPending       bool
-	playingSetupRequest       uint64
-	playingSetupCancel        context.CancelFunc
-	playingSetupRoom          *rooms.Instance
-	sessionTitle              string
-	resolvedSessionTitle      string
-	resolvedSessionGameID     string
-	sessionTitlePending       bool
-	sessionTitleRequest       uint64
-	sessionTitleNext          time.Time
+	// settingsFolderOpen is the games folder whose choices (Change folder,
+	// System, Remove) show under it in Settings › Games folders: its index
+	// plus one, 0 for none. gamesPlacesReplace is the folder the games
+	// screen is picking a new place for (Change folder), or nil.
+	settingsFolderOpen    int
+	gamesPlacesReplace    *hostclient.LibraryRoot
+	settingsRegionIndex   int
+	settingsOSKKind       settingsOSKKind
+	settingsOSKIndex      int
+	settingsOSKIsAdd      bool
+	settingsOSKField      shared.TextField
+	hostSettings          hostclient.LibrarySettings
+	attractPrefEnabled    bool
+	attractForcedOff      bool
+	hold                  HoldGate
+	session               hostclient.SessionResult
+	playingSetupSession   hostclient.SessionResult
+	playingSetupCoreID    string
+	playingSetupPending   bool
+	playingSetupRequest   uint64
+	playingSetupCancel    context.CancelFunc
+	playingSetupRoom      *rooms.Instance
+	sessionTitle          string
+	resolvedSessionTitle  string
+	resolvedSessionGameID string
+	sessionTitlePending   bool
+	sessionTitleRequest   uint64
+	sessionTitleNext      time.Time
 	// retainedIdleLease is set when this shell's Soft-stop kept an idle kit
 	// grant, and when a kit Select+Start release failed while that grant may
 	// still be renewing. A later active or relaunched play does not clear it:
@@ -559,6 +565,7 @@ type App struct {
 	nativePadDeviceBlocked            map[localhid.DeviceID]bool
 	nativePadMappingFenced            bool
 	nativeGuestSnapshotAllowed        bool
+	nativeGuestSnapshotDeclined       bool // this generation has no usable keyboard; pads and mice keep the connection
 	nativeGuestBeginRequest           *localhid.Request
 	nativeKeyboardGeneration          uint64
 	nativeKeyboardGenerationExhausted bool

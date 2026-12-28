@@ -5338,7 +5338,14 @@ disconnect or detach for the same execution lease and core; Stop, replacement
 and lease loss end it. Revocation
 cancels and drains admitted writes before neutralization; a queued event never
 advances to a replacement. Raw pad and mouse events share the connection and
-retain their state across keyboard binding changes. A keyboard reset retires
+retain their state across keyboard binding changes. They keep that connection
+also while no keyboard is plugged in, or one whose capabilities fail the
+snapshot check: the launcher then gives the snapshot permit back
+(`declineNativeKeyboardSnapshot`), leaves the guest keyboard quarantined and
+connects again only when a keyboard comes, goes or resynchronises. The agent
+adds up mouse reports that arrived while an earlier one was on its way to the
+core and have the same buttons (`mergeWaitingMouse`), so a slow runtime reply
+does not make them queue. A keyboard reset retires
 only the local keyboard contribution; failed neutral posts are reported and
 retried on the original binding until confirmed, replaced or revoked. Focus
 and Stop fences still apply. Frames are delivered only
@@ -7084,8 +7091,10 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
 rewrites fail with `409 STALE_REVISION` (including across host restarts).
-`catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
-and `firmware` (the catalog's firmware entries for that core), and the snapshot
+`catalog.snapshot` core rows carry `family_label` (the catalog's name for the
+core's family, left out when it names none, so the games step calls the ZX81
+family "Sinclair ZX81" before any of its cores is installed), `firmware_file`
+(the file a person brings) and `firmware` (the catalog's firmware entries for that core), and the snapshot
 lists the catalog's `starter_games` where the kit installs them
 (`can_install_starter_games`, managed kits only). Its opening refresh also
 installs catalog firmware listed after a system's core was installed, and each
@@ -7167,8 +7176,14 @@ publish no destination; Done and B both close the room and reopen Settings ›
 Games folders on Add games. Below Add games, one row per folder FES reads,
 named by its place (this FES's card under `/media/fat/games`, a network share
 under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
-scan's word on that folder (matched by root id), `X` to stop reading it at
-once, Left/Right then A to file it under another system, and `Rescan all
+scan's word on that folder (matched by root id). A on a folder shows its
+choices under it: **Change folder** opens the same room with
+`room.setup_status()` naming the folder (`replace_id`, `replace_system`,
+`replace_root`); its drive card then offers this FES's card too, Use this
+folder saves the picked folder in that folder's place for the same system
+with no plan, and Cancel or B leave it as it was. **System** takes
+Left/Right then A to file it under another system, and **Remove** (or `X`
+on the folder) stops reading it at once. Then `Rescan all
 folders` with `Tick` polling while a scan runs (left out on paired kit
 launchers where `client.paired` is true). Each folder row's words, shown
 in the left pane, name its place and, for a system in `protocol.SystemBIOSes`,

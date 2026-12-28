@@ -410,6 +410,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
+		} else if index, choice, ok := parseSettingsFolderChoiceID(id); ok {
+			a.handleSettingsFolderChoiceLocked(cmd, index, choice)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
