@@ -62,6 +62,21 @@ class SourcesArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'BLUEZ5_UTILS, GLIBC'):
             sources.check_packages(self.root, configuration)
 
+    def test_replaces_a_dangling_recipe_link_with_the_real_patch(self):
+        recipes, legal_info = self.root / 'package', self.root / 'legal-info'
+        for path in (recipes / 'python-setuptools', recipes / 'python3-setuptools', legal_info / 'python3-setuptools-44'):
+            path.mkdir(parents=True)
+        (recipes / 'python-setuptools/0001-fix.patch').write_text('patch')
+        copied = legal_info / 'python3-setuptools-44/0001-fix.patch'
+        for link in (recipes / 'python3-setuptools/0001-fix.patch', copied):
+            link.symlink_to('../python-setuptools/0001-fix.patch')
+        sources.resolve_links(legal_info, recipes)
+        self.assertFalse(copied.is_symlink())
+        self.assertEqual(copied.read_text(), 'patch')
+        (legal_info / 'other.patch').symlink_to('../nowhere.patch')
+        with self.assertRaisesRegex(ValueError, 'cannot find the file behind other.patch'):
+            sources.resolve_links(legal_info, recipes)
+
     def test_snapshot_bytes_depend_only_on_the_commit(self):
         repository = self.root / 'work'
         identity = {'GIT_AUTHOR_NAME': 'x', 'GIT_AUTHOR_EMAIL': 'x', 'GIT_COMMITTER_NAME': 'x', 'GIT_COMMITTER_EMAIL': 'x'}

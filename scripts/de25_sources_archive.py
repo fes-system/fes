@@ -6,8 +6,8 @@
 DIR of --factory is a `build.py managed-factory` output. The archive holds the
 sources and licence texts of every Buildroot package and of the compiler, the
 Linux, U-Boot and Trusted Firmware-A sources, the sources of the free firmware
-in the kit software, and FES at every commit the image's own programs came from. It downloads what the caches lack. It uploads
-nothing.
+in the kit software, and FES at every commit the image's own programs came from.
+It downloads what the caches lack. It uploads nothing.
 """
 import argparse
 import gzip
@@ -42,7 +42,8 @@ This archive belongs to the image built from FES commit `{image}`
 - `buildroot/legal-info/` has the licence texts, exact source archives and
   patches of every package in the image, and `manifest.csv` lists them. It also
   has the compiler that built the image: gcc, glibc, binutils and the Linux
-  headers. gcc's licence texts are inside its source archive.
+  headers. gcc's licence texts are inside its source archive, which is also the
+  source of the image's libgcc, libstdc++ and libatomic.
 - `buildroot/{buildroot}` is Buildroot itself, and
   `buildroot/config` is the configuration that built the image.
 - `linux/` is the kernel source, {kernel_url} at
@@ -59,6 +60,11 @@ This archive belongs to the image built from FES commit `{image}`
 - `fes/` is FES, {fes_url}, at every commit the
   image's own programs, drivers and FPGA design were built from:
 {fes}
+
+The licences of the Go modules and other libraries built into the kit software
+are in `share/licenses/THIRD_PARTY_NOTICES.txt` of that software. The Realtek
+Bluetooth firmware exists only as a binary. Its licence allows passing it on and
+is beside it in the image.
 '''
 
 
@@ -107,7 +113,26 @@ def inside(action, jobs):
             raise ValueError('Buildroot dropped a selection: ' + line)
     image.run([*command, 'source' if action == 'fetch' else 'legal-info', f'-j{jobs}'], env=environment)
     if action == 'collect':
+        resolve_links(work / 'legal-info', source / 'package')
         shutil.copytree(work / 'legal-info', '/export/legal-info')
+
+
+def resolve_links(legal_info, recipes):
+    """Put the real file in place of each link that Buildroot copied from a recipe.
+
+    A recipe may link to another recipe's patch. legal-info copies the link,
+    which then points nowhere.
+    """
+    for path in sorted(legal_info.rglob('*')):
+        if not path.is_symlink() or path.exists():
+            continue
+        target = os.readlink(path)
+        real = {link.resolve(strict=True) for link in recipes.glob(f'*/{path.name}')
+                if link.is_symlink() and os.readlink(link) == target}
+        if len(real) != 1:
+            raise ValueError(f'cannot find the file behind {path.relative_to(legal_info)}')
+        path.unlink()
+        shutil.copyfile(real.pop(), path)
 
 
 def packages(manifest):
@@ -124,7 +149,7 @@ def check_packages(legal_info, configuration):
     # Only a package's own switch has the package's name. Options of a package
     # and Buildroot's internal switches do not, so ask for the known main ones.
     needed = {'BUSYBOX', 'BLUEZ5_UTILS', 'DBUS', 'DROPBEAR', 'UTIL_LINUX', 'NTFS_3G', 'LIBCURL', 'LIBGLIB2',
-              'IMLIB2', 'FREETYPE', 'LIBPNG', 'BZIP2', 'ZLIB'} & set(chosen)
+              'IMLIB2', 'FREETYPE', 'LIBPNG', 'BZIP2', 'LIBZLIB'} & set(chosen)
     missing = sorted((needed | {'GLIBC', 'LINUX_HEADERS', 'HOST_GCC_FINAL', 'HOST_BINUTILS'})
                      - names - {'HOST_' + name for name in names})
     if missing:
@@ -218,11 +243,11 @@ def collect(source, factory, cache, tree, runtime, jobs):
                 base.image.run([
                     runtime, 'run', '--rm', '--platform', 'linux/amd64', '--network', network,
                     '--user', f'{os.getuid()}:{os.getgid()}', '--ulimit', 'core=0:0', '--ulimit', 'nofile=65536:65536',
-                    '--volume', f'{source}:/src:ro', '--volume', f'{Path(__file__).resolve()}:/tool.py:ro',
+                    '--volume', f'{source}:/src:ro', '--volume', f'{Path(__file__).resolve()}:/tool/de25_sources_archive.py:ro',
                     '--mount', f'type=volume,src={volume},dst=/build,volume-nocopy',
                     '--volume', f'{cache}:/cache', '--volume', f'{tree / "buildroot"}:/export',
-                    '--env', 'LC_ALL=C', '--env', 'TZ=UTC', builder, 'python3', '/tool.py', '--inside', action,
-                    '--jobs', jobs])
+                    '--env', 'LC_ALL=C', '--env', 'TZ=UTC', builder, 'python3',
+                    '/tool/de25_sources_archive.py', '--inside', action, '--jobs', jobs])
             lock = base.image.lock()
             shutil.copyfile(cache / lock['buildroot']['file'], tree / 'buildroot' / lock['buildroot']['file'])
     finally:
