@@ -1212,8 +1212,17 @@ downloaded, on its own or from Settings. A factory release without the time
 is of unknown age, so its update is offered in Settings but not automatic.
 After an automatic download the bundle's own commit time is checked the same way before
 it is queued. It never retries a release whose switch was recovered
-or cancelled. Settings > Kit software shows the offer and installs it on
-request (requester `catalog-updater`).
+or cancelled. Settings > Updates > FES software shows the offer and installs
+it on request (requester `catalog-updater`).
+
+While Settings or setup's Update step is on screen and an update runs or
+waits, Tenfoot asks the catalog and the kit again every two seconds
+(`tickUpdatesLocked`). Update all, FES software and System image each show the
+download, then what a switch waits for (the kit going idle, a game ending or
+a restart), then the result or the reason it failed. A switch restarts
+Tenfoot, so it stores the bundle and base image it last ran on in
+`tenfoot.json` (`last_software`, `last_image`) and says at the next start that
+the update went in.
 
 The host forwards the kit's appliance release store the same way, so a Linux
 kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-images-follow-update-channels.md)).
