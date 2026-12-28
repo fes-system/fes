@@ -77,8 +77,6 @@ type settingsOSKKind int
 
 const (
 	settingsOSKNone settingsOSKKind = iota
-	settingsOSKLibraryPath
-	settingsOSKFamilyFolder
 	settingsOSKTargetName
 	settingsOSKKitName
 	settingsOSKTargetAddress
@@ -360,9 +358,6 @@ func (a *App) revertSettingsPatchDraftsLocked(patch hostclient.LibrarySettingsPa
 	if patch.Libraries != nil {
 		a.settingsLibrariesDirty = false
 		a.settingsDraftLibraries = cloneLibraryRoots(a.hostSettings.Libraries)
-		if a.settingsOSKKind == settingsOSKLibraryPath || a.settingsOSKKind == settingsOSKFamilyFolder {
-			a.closeSettingsOSKLocked()
-		}
 	}
 }
 
@@ -521,10 +516,7 @@ func settingsGridDown(rows []SettingsRow, idx int) int {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit", "local-shell":
-		return true
-	}
-	if _, ok := parseSettingsFamilyFolderRowID(id); ok {
+		"rescan-folders", "development-rbf", "systems", "release-kit", "local-shell":
 		return true
 	}
 	if _, _, ok := parseSettingsTargetRowID(id); ok {
