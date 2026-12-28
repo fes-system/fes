@@ -186,15 +186,15 @@ func (s *Service) stopLocked(ctx, parent context.Context, timeout time.Duration,
 		// Reuse discovery admission's existing Status. Legacy address-only
 		// Stop never acquires a new status dependency; a remembered package
 		// may be observed directly while lifecycle admission is held.
-		boundDisk := discoveryAdmission && s.TargetConnection().persistentMediaBound
+		saveOnStop := discoveryAdmission && s.TargetConnection().saveOnStop
 		saving, canSave := client.(interface {
 			StopWithMediaSave(context.Context) (protocol.Status, error)
 		})
 		if describedPackage && !discoveryAdmission {
 			observed, observeErr := client.Status(ctx)
-			boundDisk = observeErr == nil && protocol.PersistentMediaBound(observed.CorePackage)
+			saveOnStop = observeErr == nil && protocol.SaveOnStop(observed.CorePackage)
 		}
-		if boundDisk {
+		if saveOnStop {
 			if timeout < 150*time.Second {
 				timeout = 150 * time.Second
 			}
@@ -205,7 +205,7 @@ func (s *Service) stopLocked(ctx, parent context.Context, timeout time.Duration,
 		if saveErr := s.rememberZX81Program(ctx, client, kitPlay); saveErr != nil {
 			return protocol.Status{}, saveErr
 		}
-		if canSave && boundDisk {
+		if canSave && saveOnStop {
 			status, err = saving.StopWithMediaSave(ctx)
 		} else {
 			status, err = client.Stop(ctx)
