@@ -3,6 +3,7 @@ package model3
 import (
 	"archive/zip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,13 @@ import (
 	"sort"
 	"strings"
 )
+
+// CromPatch writes a 32-bit big-endian word inside the 2 MiB fixed CROM region
+// (fixed[0x600000 + Offset]) after byte-swapped interleaving.
+type CromPatch struct {
+	Offset uint32
+	Value  uint32
+}
 
 // ROM describes a single MAME ROM entry required by a Model 3 set.
 type ROM struct {
@@ -30,8 +38,9 @@ type Set struct {
 	FixedCrom    [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
 	BankedCrom   [][4]ROM
 	VROM         [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
-	SoundPrg     ROM     // raw .21 (512 KiB)
-	SoundSamples [2]ROM  // raw .22 + .24 (2 x 4 MiB)
+	SoundPrg     ROM         // raw .21 (up to 512 KiB, zero-padded)
+	SoundSamples [2]ROM      // raw .22 + .24 (2 x 4 MiB)
+	Patches      []CromPatch // optional 32-bit fixed CROM patches
 }
 
 // BuiltStream holds the encoded FESM3R1 header and its ordered payload sections.
@@ -178,6 +187,48 @@ var (
 	vs2SoundPrg     = ROM{"epr-19807.21", 512 << 10, 0x9641cbaf}
 	vs2SoundSamples = [2]ROM{{"mpr-19785.22", 4 << 20, 0xe7d190e3}, {"mpr-19786.24", 4 << 20, 0xb08d889b}}
 
+	scudVROM = [16]ROM{
+		{"mpr-19672.26", 2 << 20, 0x588c29fd}, {"mpr-19673.27", 2 << 20, 0x156abaa9},
+		{"mpr-19674.28", 2 << 20, 0xc7b0f98c}, {"mpr-19675.29", 2 << 20, 0xff113396},
+		{"mpr-19676.30", 2 << 20, 0xfd852ead}, {"mpr-19677.31", 2 << 20, 0xc6ac0347},
+		{"mpr-19678.32", 2 << 20, 0xb8819cfe}, {"mpr-19679.33", 2 << 20, 0xe126c3e3},
+		{"mpr-19680.34", 2 << 20, 0x00ea5cef}, {"mpr-19681.35", 2 << 20, 0xc949325f},
+		{"mpr-19682.36", 2 << 20, 0xce5ca065}, {"mpr-19683.37", 2 << 20, 0xe5856419},
+		{"mpr-19684.38", 2 << 20, 0x56f6ec97}, {"mpr-19685.39", 2 << 20, 0x42b49304},
+		{"mpr-19686.40", 2 << 20, 0x84eed592}, {"mpr-19687.41", 2 << 20, 0x776ce694},
+	}
+	scudBanks = [][4]ROM{
+		{{"mpr-19661.04", 4 << 20, 0x8e3fd241}, {"mpr-19660.03", 4 << 20, 0xd999c935}, {"mpr-19659.02", 4 << 20, 0xc47e7002}, {"mpr-19658.01", 4 << 20, 0xd523235c}},
+		{{"mpr-19665.08", 4 << 20, 0xf97c78f9}, {"mpr-19664.07", 4 << 20, 0xb9d11294}, {"mpr-19663.06", 4 << 20, 0xf6af1ca4}, {"mpr-19662.05", 4 << 20, 0x3c700eff}},
+		{{"mpr-19669.12", 4 << 20, 0xcdc43c61}, {"mpr-19668.11", 4 << 20, 0x0b4dd8d5}, {"mpr-19667.10", 4 << 20, 0xa8676799}, {"mpr-19666.09", 4 << 20, 0xb53dc97f}},
+	}
+	scudSoundPrg     = ROM{"epr-19692.21", 512 << 10, 0xa94f5521}
+	scudSoundSamples = [2]ROM{{"mpr-19670.22", 4 << 20, 0xbd31cc06}, {"mpr-19671.24", 4 << 20, 0x8e8526ab}}
+
+	scuddxVROM = [16]ROM{
+		{"mpr-19574.26", 2 << 20, 0x9be8f314}, {"mpr-19573.27", 2 << 20, 0x57b61d65},
+		{"mpr-19576.28", 2 << 20, 0x85f9b587}, {"mpr-19575.29", 2 << 20, 0xdab11c34},
+		{"mpr-19578.30", 2 << 20, 0xae882c42}, {"mpr-19577.31", 2 << 20, 0x36a1fe5d},
+		{"mpr-19580.32", 2 << 20, 0x62503cee}, {"mpr-19579.33", 2 << 20, 0xaf9698d0},
+		{"mpr-19582.34", 2 << 20, 0xc8b9cf1a}, {"mpr-19581.35", 2 << 20, 0x8863c2d7},
+		{"mpr-19584.36", 2 << 20, 0x256b056c}, {"mpr-19583.37", 2 << 20, 0xc22cb5aa},
+		{"mpr-19586.38", 2 << 20, 0xac37163e}, {"mpr-19585.39", 2 << 20, 0xe2598012},
+		{"mpr-19588.40", 2 << 20, 0x42e20ae9}, {"mpr-19587.41", 2 << 20, 0xc288c910},
+	}
+	scuddxBanks = [][4]ROM{
+		{{"mpr-19589.4", 4 << 20, 0x5482238f}, {"mpr-19590.3", 4 << 20, 0xa5cd4718}, {"mpr-19591.2", 4 << 20, 0x48e1aaff}, {"mpr-19592.1", 4 << 20, 0xd9003b6f}},
+		{{"mpr-19593.8", 4 << 20, 0x21e48ff8}, {"mpr-19594.7", 4 << 20, 0x654c26b0}, {"mpr-19595.6", 4 << 20, 0xd06fd9d6}, {"mpr-19596.5", 4 << 20, 0x5672e3f4}},
+		{{"mpr-19597.12", 4 << 20, 0x4d0ffe60}, {"mpr-19598.11", 4 << 20, 0xa081592e}, {"mpr-19599.10", 4 << 20, 0x65c1d33c}, {"mpr-19600.9", 4 << 20, 0xa25da127}},
+	}
+	scuddxSoundSamples = [2]ROM{{"mpr-19601.22", 4 << 20, 0xba350fcc}, {"mpr-19602.24", 4 << 20, 0xa92231c1}}
+
+	scudplusBanks = [][4]ROM{
+		scudBanks[0], scudBanks[1], scudBanks[2],
+		{{"mpr-20100.16", 4 << 20, 0xc99e2c01}, {"mpr-20099.15", 4 << 20, 0xfc9bd7d9}, {"mpr-20098.14", 4 << 20, 0x8355fa41}, {"mpr-20097.13", 4 << 20, 0x269a9dbe}},
+	}
+	scudplusSoundPrg     = ROM{"epr-20096a.21", 512 << 10, 0x0fef288b}
+	scudplusSoundSamples = [2]ROM{scudSoundSamples[0], {"mpr-20101.24", 4 << 20, 0x66d1e31f}}
+
 	setsByName = map[string]*Set{
 		"vf3": {
 			Name: "vf3", Title: "Virtua Fighter 3 (Revision D)",
@@ -309,6 +360,110 @@ var (
 			SoundPrg:     ROM{"epr-21539a.21", 512 << 10, 0xa1d3e00e},
 			SoundSamples: [2]ROM{{"mpr-21513.22", 4 << 20, 0xcca1cc00}, {"mpr-21514.24", 4 << 20, 0x6cedd292}},
 		},
+		"scud": {
+			Name: "scud", Title: "Scud Race (Export, Twin/DX)",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00)
+			// so standalone cabinets do not warm-reboot when no NetBoard is present.
+			Patches:      []CromPatch{{Offset: 0x187B54, Value: 0x00000000}},
+			FixedCrom:    [4]ROM{{"epr-19691.20", 512 << 10, 0x83523b89}, {"epr-19690.19", 512 << 10, 0x25f007fe}, {"epr-19689.18", 512 << 10, 0xcbce6d62}, {"epr-19688.17", 512 << 10, 0xa4c85103}},
+			BankedCrom:   scudBanks,
+			VROM:         scudVROM,
+			SoundPrg:     scudSoundPrg,
+			SoundSamples: scudSoundSamples,
+		},
+		"scudau": {
+			Name: "scudau", Title: "Scud Race (Australia, Twin/DX)", Parent: "scud",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x187B34, Value: 0x00000000}},
+			FixedCrom:    [4]ROM{{"epr-19734.20", 512 << 10, 0xbe897336}, {"epr-19733.19", 512 << 10, 0x6565e29a}, {"epr-19732.18", 512 << 10, 0x23e864bb}, {"epr-19731.17", 512 << 10, 0x3ee6447e}},
+			BankedCrom:   scudBanks,
+			VROM:         scudVROM,
+			SoundPrg:     scudSoundPrg,
+			SoundSamples: scudSoundSamples,
+		},
+		"scuddx": {
+			Name: "scuddx", Title: "Scud Race (Export, Deluxe, Revision A)", Parent: "scud",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"epr-19607a.20", 512 << 10, 0x24301a12}, {"epr-19608a.19", 512 << 10, 0x1426160e}, {"epr-19609a.18", 512 << 10, 0xec418b68}, {"epr-19610a.17", 512 << 10, 0x53f5cd94}},
+			BankedCrom:   scuddxBanks,
+			VROM:         scuddxVROM,
+			SoundPrg:     ROM{"epr-19611a.21", 256 << 10, 0x9d4a34f6},
+			SoundSamples: scuddxSoundSamples,
+		},
+		"scuddxo": {
+			Name: "scuddxo", Title: "Scud Race (Export, Deluxe)", Parent: "scud",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"epr-19607.20", 512 << 10, 0x365ce059}, {"epr-19608.19", 512 << 10, 0x56b46d26}, {"epr-19609.18", 512 << 10, 0x75d2675c}, {"epr-19610.17", 512 << 10, 0x3632870a}},
+			BankedCrom:   scuddxBanks,
+			VROM:         scuddxVROM,
+			SoundPrg:     ROM{"epr-19611.21", 256 << 10, 0x8888bf36},
+			SoundSamples: scuddxSoundSamples,
+		},
+		"scudplus": {
+			Name: "scudplus", Title: "Scud Race Plus (Export, Twin/DX, Revision A)", Parent: "scud",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x1C62B0, Value: 0x00000000}},
+			FixedCrom:    [4]ROM{{"epr-20095a.20", 512 << 10, 0x58c7e393}, {"epr-20094a.19", 512 << 10, 0xdbf17a43}, {"epr-20093a.18", 512 << 10, 0x4ed2e35d}, {"epr-20092a.17", 512 << 10, 0xa94ec57e}},
+			BankedCrom:   scudplusBanks,
+			VROM:         scudVROM,
+			SoundPrg:     scudplusSoundPrg,
+			SoundSamples: scudplusSoundSamples,
+		},
+		"scudplusa": {
+			Name: "scudplusa", Title: "Scud Race Plus (Export, Twin/DX)", Parent: "scud",
+			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x1C62A0, Value: 0x00000000}},
+			FixedCrom:    [4]ROM{{"epr-20095.20", 512 << 10, 0x44467bc1}, {"epr-20094.19", 512 << 10, 0x299b6257}, {"epr-20093.18", 512 << 10, 0x9a85c611}, {"epr-20092.17", 512 << 10, 0x6f9161c1}},
+			BankedCrom:   scudplusBanks,
+			VROM:         scudVROM,
+			SoundPrg:     scudplusSoundPrg,
+			SoundSamples: scudplusSoundSamples,
+		},
+		"lemans24": {
+			Name: "lemans24", Title: "Le Mans 24 (Japan, Revision B)",
+			Stepping: Stepping15, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// 0x00082C / 0x100A28: Sega's SetCROMBank encodes cmp with L=1 (ignored by 32-bit
+			// MPC603e hardware, trapped as illegal by ppc603e_decode); clear L to cmpw (L=0).
+			// 0x0D8C4C: standalone comm mode; 0x13FE38: game code loop increment fix.
+			// 0x13F210 / 0x13F238 / 0x13F2C0 / 0x13F418: clear 8251 cmd_reg RxE (bit 2) so
+			// Sound Board MIDI RX replies do not hold mainboard TxRDY-only IRQ 0x40 asserted.
+			// 0x1403E8: skip NetBoard 0xC0000000 RAM probe so it does not clobber 53C810A SCNTL0..3.
+			// 0x145168: skip 93C46 EEPROM DO==0 busy-phase spin when writes complete immediately,
+			// preserving the subsequent DO==1 ready check and all EEPROM reads/writes.
+			// 0x145C04: skip boot JTAG ASIC-ID halt check before Tilegen display enable unblanks.
+			Patches: []CromPatch{
+				{Offset: 0x00082C, Value: 0x7C051800},
+				{Offset: 0x0D8C4C, Value: 0x00000002},
+				{Offset: 0x100A28, Value: 0x7C083800},
+				{Offset: 0x13F210, Value: 0x39400033},
+				{Offset: 0x13F238, Value: 0x39400023},
+				{Offset: 0x13F2C0, Value: 0x38C00023},
+				{Offset: 0x13F418, Value: 0x39000002},
+				{Offset: 0x13FE38, Value: 0x38840004},
+				{Offset: 0x1403E8, Value: 0x4E800020},
+				{Offset: 0x145168, Value: 0x60000000},
+				{Offset: 0x145C04, Value: 0x60000000},
+			},
+			FixedCrom: [4]ROM{{"epr-19890b.20", 512 << 10, 0x9c16c3cc}, {"epr-19889b.19", 512 << 10, 0xd1f7e44c}, {"epr-19888b.18", 512 << 10, 0x800d763d}, {"epr-19887b.17", 512 << 10, 0x2842bb87}},
+			BankedCrom: [][4]ROM{
+				{{"mpr-19860.04", 4 << 20, 0x19a1ddc7}, {"mpr-19859.03", 4 << 20, 0x15906869}, {"mpr-19858.02", 4 << 20, 0x993fa656}, {"mpr-19857.01", 4 << 20, 0x82c9fcfc}},
+				{{"mpr-19864.08", 4 << 20, 0xc7baab2b}, {"mpr-19863.07", 4 << 20, 0x2b2619d0}, {"mpr-19862.06", 4 << 20, 0xb0f69ae4}, {"mpr-19861.05", 4 << 20, 0x6ddf21b3}},
+				{{"mpr-19868.12", 4 << 20, 0x3c43d64f}, {"mpr-19867.11", 4 << 20, 0xae610fc5}, {"mpr-19866.10", 4 << 20, 0xede5fc78}, {"mpr-19865.09", 4 << 20, 0xb2749d2b}},
+			},
+			VROM: [16]ROM{
+				{"mpr-19871.26", 2 << 20, 0x5168e02b}, {"mpr-19872.27", 2 << 20, 0x9e65fc06},
+				{"mpr-19873.28", 2 << 20, 0x0b15d7ab}, {"mpr-19874.29", 2 << 20, 0x6a28ec89},
+				{"mpr-19875.30", 2 << 20, 0xa03e1173}, {"mpr-19876.31", 2 << 20, 0xc93bb036},
+				{"mpr-19877.32", 2 << 20, 0xb1e3df56}, {"mpr-19878.33", 2 << 20, 0xa2acc111},
+				{"mpr-19879.34", 2 << 20, 0x90c1553f}, {"mpr-19880.35", 2 << 20, 0x42504e63},
+				{"mpr-19881.36", 2 << 20, 0xd06985cf}, {"mpr-19882.37", 2 << 20, 0xa86f2e2f},
+				{"mpr-19883.38", 2 << 20, 0x12895d6e}, {"mpr-19884.39", 2 << 20, 0x711eebfb},
+				{"mpr-19885.40", 2 << 20, 0xd1ae5473}, {"mpr-19886.41", 2 << 20, 0x278aae0b},
+			},
+			SoundPrg:     ROM{"epr-19891.21", 512 << 10, 0xc3ecd448},
+			SoundSamples: [2]ROM{{"mpr-19869.22", 4 << 20, 0xea1ef1cc}, {"mpr-19870.24", 4 << 20, 0x49c70296}},
+		},
 	}
 )
 
@@ -415,6 +570,12 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 			fixed[off+1] = data[i]
 		}
 	}
+	for _, p := range s.Patches {
+		if p.Offset%4 != 0 || uint64(p.Offset)+4 > 0x200000 {
+			return nil, fmt.Errorf("model3 set %s has invalid CROM patch offset 0x%x", s.Name, p.Offset)
+		}
+		binary.BigEndian.PutUint32(fixed[0x600000+p.Offset:0x600000+p.Offset+4], p.Value)
+	}
 
 	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).
 	vrom := make([]byte, BankBVromSize)
@@ -430,11 +591,16 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		}
 	}
 
-	// Sound program (512 KiB raw) and samples (8 MiB raw concat).
-	sndPrg, err := readROM(s.SoundPrg)
+	// Sound program (up to 512 KiB raw, zero-padded to BankBSoundPrgSize) and samples (8 MiB raw concat).
+	if s.SoundPrg.Size <= 0 || s.SoundPrg.Size > int64(BankBSoundPrgSize) {
+		return nil, fmt.Errorf("model3 set %s has invalid sound program size %d", s.Name, s.SoundPrg.Size)
+	}
+	rawSndPrg, err := readROM(s.SoundPrg)
 	if err != nil {
 		return nil, err
 	}
+	sndPrg := make([]byte, BankBSoundPrgSize)
+	copy(sndPrg, rawSndPrg)
 	sndSamples := make([]byte, BankBSoundSamplesSize)
 	s0, err := readROM(s.SoundSamples[0])
 	if err != nil {

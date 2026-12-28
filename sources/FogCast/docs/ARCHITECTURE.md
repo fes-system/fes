@@ -644,11 +644,18 @@ Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under t
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
 `vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
-Step 1.5 *Virtua Striker 2* sets (`vs215`, `vs215o`, `vs29815`, `vs29915`), and
+Step 1.5 *Virtua Striker 2* (`vs215`, `vs215o`, `vs29815`, `vs29915`),
+*Scud Race* / *Scud Race Plus* (`scud`, `scudau`, `scuddx`, `scuddxo`,
+`scudplus`, `scudplusa`), and *Le Mans 24* (`lemans24`) sets, and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
 initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region
-descriptors with optional mirror offsets). At scan time `scanner.go` recognizes
+descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
+optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
+`fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
+defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
+`8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
+`512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported Step 2.0
@@ -678,17 +685,20 @@ persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
 (programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 and failing admission if
 readback does not latch it), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
-`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Bass Deluxe/Standard
-with active-high Cast/Select from `0x01FFCFFF`, and Bass Upright `getbassur` via
-`InputModeBassUpright` with active-low Cast/Select from `0x01FFFFFF`, idle ADC
-`0x00008080`, Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick
-Y/X ch4/ch5, and D-pad fallback when the analog stick is centered), and
-executes `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup
-RAM write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
+`InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
+sticky 4-speed shifting, Racing `InputModeVehicleShiftUpDown` with momentary
+sequential shifting, Bass Deluxe/Standard with active-high Cast/Select from
+`0x01FFCFFF`, and Bass Upright `getbassur` via `InputModeBassUpright` with
+active-low Cast/Select from `0x01FFFFFF`, idle ADC `0x00008080`,
+Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick Y/X ch4/ch5,
+and D-pad fallback when the analog stick is centered), and executes
+`StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM
+write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
 verified native FogCast launch, `source=raw` video progression, live 48 kHz
 stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
-`vf3`, `vf3tb`, `bassdx`, `getbass`, and `getbassur` on DE25-Nano; Step 1.5
-*Virtua Striker 2* RTL support follows in `fes-model3`.
+Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5
+(`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
