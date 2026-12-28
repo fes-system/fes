@@ -714,8 +714,10 @@ offers explicit selection on the Details screen of an online raw card.
 Rooms carry the catalog's `kind` as `source_kind` on each game match.
 For a grouped DS release, paired Home and Game info also read the
 preferred edition's ordinary game detail. They include eligible raw
-siblings by ID, even when a ZIP is preferred. Grouping and core
-readiness for other systems stay unchanged.
+siblings by ID, even when a ZIP is preferred. In paired Recents and
+Continue, an available raw DS card matching the filters keeps its
+played ID. A higher-ranked edition can have a different save. Grouping
+and core readiness for other systems stay unchanged.
 An archive or unknown source kind cannot start DS setup.
 Only the explicit setup action requests `GET /api/v1/games/{id}?nds_card=1` from the
 paired host. The server reads one raw file for the exact ID and returns

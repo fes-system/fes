@@ -208,8 +208,13 @@ func TestNDSGroupedReleases(t *testing.T) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	paths := fogcast.Paths{Config: filepath.Join(dir, "config.toml"), Index: filepath.Join(dir, "catalog.sqlite3"), Staging: filepath.Join(dir, "staging")}
-	cfg := fmt.Sprintf("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='test'\n[[libraries]]\nid='cards'\nsystem='nds'\nroot=%q\n", root)
+	target := httptest.NewServer(http.NotFoundHandler())
+	defer target.Close()
+	paths := fogcast.Paths{
+		Config: filepath.Join(dir, "config.toml"), Index: filepath.Join(dir, "catalog.sqlite3"),
+		Staging: filepath.Join(dir, "staging"), UserLibrary: filepath.Join(dir, "user.sqlite3"),
+	}
+	cfg := fmt.Sprintf("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=true\naddress=%q\ntarget_id=%q\nagent='test'\n[[libraries]]\nid='cards'\nsystem='nds'\nroot=%q\n", target.URL, launcherID, root)
 	if err := os.WriteFile(paths.Config, []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -295,4 +300,36 @@ func TestNDSGroupedReleases(t *testing.T) {
 			t.Errorf("unexpected raw editions %v", counts)
 		}
 	}
+
+	// Home's Continue row publishes the grouped recent ID directly. Neither
+	// the preferred archive nor a different raw card owns this game's save.
+	handler, err := hostapi.NewLauncherHandler(hostapi.New(svc), distinctKitConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	paired := pairedExpansionClient(server, launcherToken, launcherID)
+	check := func(c *hostclient.Client, collection, region, title string, count int) {
+		t.Helper()
+		list, _, err := c.ListGames(ctx, hostclient.GameListQuery{Collection: collection, Region: region, Availability: "all", Limit: 6})
+		if err != nil || len(list) == 0 {
+			t.Fatalf("%s region %q: no recent cards, %v", collection, region, err)
+		}
+		g := list[0]
+		if g.ID != cardID(title) || g.VariantCount != count || !g.CanSetUpNDS() {
+			t.Errorf("%s region %q: got %s (%s) with %d variants, want %s with %d", collection, region, g.Title, g.Kind, g.VariantCount, title, count)
+		}
+	}
+	if err := svc.RecordPlay(ctx, cardID("Beacon (Japan)")); err != nil {
+		t.Fatal(err)
+	}
+	check(paired, "recents", "", "Beacon (Japan)", 3)
+	check(paired, "continue", "", "Beacon (Japan)", 3)
+	check(paired, "recents", "europe", "Beacon (Europe)", 1)
+	if err := svc.RecordPlay(ctx, cardID("Ribbons (Europe)")); err != nil {
+		t.Fatal(err)
+	}
+	check(paired, "recents", "", "Ribbons (Europe)", 2)
+	check(client, "recents", "", "Ribbons (USA)", 2)
 }
