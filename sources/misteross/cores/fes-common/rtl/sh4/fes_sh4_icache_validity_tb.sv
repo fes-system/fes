@@ -140,8 +140,8 @@ module fes_sh4_icache_validity_tb;
             $fatal(1, "FAIL wrap_did_not_reach_epoch_1 got=%0h", dut.epoch);
         update = 1; update_value = 1; update_index = 8'h99; tick(); update = 0;
         expect_valid(8'h99, 1, "pre_wrap_99");
-        // Advance until epoch wraps back to 1 (2^20 - 2 pulses).
-        for (int i = 0; i < ((1 << 20) - 2); i++) begin
+        // Advance until epoch wraps back to 1 (2^20 - 1 pulses for 1..0xfffff).
+        for (int i = 0; i < ((1 << 20) - 1); i++) begin
             invalidate_all = 1; tick(); invalidate_all = 0;
         end
         if (dut.epoch !== 20'd1 || !dut.wrap_clearing)
