@@ -364,6 +364,36 @@ class LiveChannelTest(unittest.TestCase):
         self.assertFalse(builder.call_args.args[0].exists())
         self.assertEqual((folder / "manifest.json").read_text(), "stale")
 
+    def test_builds_a_pinned_familys_firmware_in_its_assembled_tree(self):
+        pin = "b" * 40
+        (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
+        record = dict(id="fes-open-demo", core_id="fes.zx81", version="1.0", sha256="d" * 64)
+        native = nightly_catalog.cores.Native("demo", "https://github.com/fes-system/fes-demo", "a" * 40)
+        roots = []
+
+        def assemble(fes, repo, commit, output):
+            self.assertEqual((fes, repo, commit), (nightly_catalog.ROOT, native.repo, native.commit))
+            roots.append(output)
+            return dict(assembled_commit="c" * 40)
+
+        def build(output, *, root, commit, firmware):
+            self.assertEqual(([root], commit, firmware), (roots, "c" * 40, [record]))
+            (output / record["id"]).mkdir(parents=True)
+            (output / record["id"] / "manifest.json").write_text(json.dumps(record))
+            return [record]
+
+        cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
+        import native_core
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-open-zx81"))]), \
+                self.assertRaisesRegex(ValueError, "two declarations"):
+            self.stage(cells, firmware=["generated-firmware/fes-open-zx81"])
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
+                patch.object(native_core, "assemble", side_effect=assemble), \
+                patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
+            result = self.stage(cells, firmware=["generated-firmware/fes-open-demo"])
+        self.assertEqual(result["firmware"], [record])
+
     def test_reject_bad_generated_firmware_before_signing(self):
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         (self.work.parent / "fes.toml").write_text('commit = "wrong"\n')
