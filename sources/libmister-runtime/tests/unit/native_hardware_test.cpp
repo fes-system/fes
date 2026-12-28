@@ -7782,8 +7782,9 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
 
 // With adf the machine declares fes.media.pc-floppy-adf: both drives take an
 // ADF image and no PC disk, and one drive at a time may write a disk. Its hard
-// disk is a fes.fabric.de25-ata-paged-large one.
-void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
+// disk is a fes.fabric.de25-ata-paged-large one. With tracks it declares
+// fes.media.pc-floppy-tracks as well, and only then takes an image of raw tracks.
+void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false, bool tracks = false) {
 	using namespace mister;
 	using namespace mister::native;
 	using namespace mister::native::generated;
@@ -7803,6 +7804,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 			return i.id == FesComputerInterfacePersistenceWordsID || i.id == FesComputerInterfacePc386MachineID;
 		}), d.interfaces.end());
 		d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
+		if (tracks) d.interfaces.push_back({"fes.media.pc-floppy-tracks", 1, 0, false});
 		d.interfaces.push_back({"fes.fabric.firmware-upload", 1, 0, true});
 		d.interfaces.push_back({"fes.fabric.de25-ata-paged-large", 1, 0, false});
 	}
@@ -7820,6 +7822,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	bridge.endpoint.abi_minor = 1;
 	bridge.endpoint.verify_reads = 0;
 	bridge.endpoint.floppy_adf = adf;
+	bridge.endpoint.floppy_tracks = tracks;
 	base.disk_operations.region.assign(4u << 20, 0xee);
 	base.disk_operations.floppy.assign(2 * FesComputerPcFloppyWindowStride, 0xee);
 	bridge.endpoint.window = &base.disk_operations.region;
@@ -8034,6 +8037,26 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 		assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 2, 901120, media.path, df1).ok());
 		assert(std::equal(written.begin(), written.end(),
 			base.disk_operations.floppy.begin() + FesComputerPcFloppyWindowStride));
+		// Raw tracks, with a record like any other disk's: the core's drive never writes them.
+		MediaDataBinding protected_disk;
+		const std::string tracks_path = MakeFloppy("protected.ipf", 2752512, &protected_disk);
+		protected_disk.unit = 1;
+		std::size_t active = 0;
+		for (const auto& interface : runtime.status().capabilities.active_interfaces)
+			active += interface.id == "fes.media.pc-floppy-tracks";
+		assert(active == (tracks ? 1u : 0u));
+		if (tracks) {
+			const auto inserted = runtime.InsertLibraryMedia(tracks_path, game_package.package_id, gen, 1, 2752512,
+				media.path, protected_disk);
+			if (!inserted.ok())
+				std::fprintf(stderr, "%s: %s\n", inserted.phase.c_str(), inserted.message.c_str());
+			assert(inserted.ok());
+			assert(bridge.endpoint.floppies[0].state == 3 &&
+				bridge.endpoint.floppies[0].geometry == std::vector<unsigned>({5376, 0, 84, 2, 32}));
+			assert(runtime.EjectMedia(game_package.package_id, gen, 1).ok());
+		} else {
+			assert(refused(tracks_path, 2752512, protected_disk));
+		}
 		assert(runtime.Stop().ok());
 		// From its floppy alone, with the saved changes and the ROM, before release.
 		std::fill(base.disk_operations.floppy.begin(), base.disk_operations.floppy.end(), 0xee);
@@ -8046,6 +8069,10 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 			bridge.endpoint.firmware_state == FesFirmwareUploadStateReady && bridge.endpoint.floppies[0].state == 3 &&
 			std::equal(written.begin(), written.end(), base.disk_operations.floppy.begin()));
 		assert(runtime.Stop().ok());
+		const std::vector<InitialComputerMedia> boot_tracks{{tracks_path, media.path, 2752512, protected_disk}};
+		assert(load(nullptr, &boot_tracks).ok() == tracks);
+		if (tracks) assert(runtime.Stop().ok());
+		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", protected_disk.game_id, protected_disk.base_media_id, kPc386FloppyNamespaceUnit}));
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", df0.game_id, df0.base_media_id, kPc386FloppyNamespaceUnit}));
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", "ultima-vi", disk.base_media_id, 0}));
 		rm_dir(data.path + "/" + CoreDataNamespace("fes.pc386"));
@@ -9946,6 +9973,7 @@ int main(int argc,char** argv)
  TestDe25FirmwareMachines();
  TestDe25Pc386PagedAtaAndFloppyLifecycle();
  TestDe25Pc386PagedAtaAndFloppyLifecycle(true);
+ TestDe25Pc386PagedAtaAndFloppyLifecycle(true,true);
  TestDe25SaveMemory();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer();

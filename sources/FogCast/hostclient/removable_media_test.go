@@ -261,6 +261,14 @@ func TestLiveMediaUnitsAndAdmissionForMultiSlotCores(t *testing.T) {
 			t.Fatal(LiveMediaUnitLabel(u))
 		}
 	}
+	if AdmitUnitMedia(&amiga, protocol.PcFloppyUnitA, "game.ipf", 1000000) {
+		t.Fatal("a drive for ADF images admitted an IPF file")
+	}
+	amiga.ActiveInterfaces = append(slices.Clone(amiga.ActiveInterfaces), SessionCoreInterface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1})
+	if !AdmitUnitMedia(&amiga, protocol.PcFloppyUnitA, "game.ipf", 1000000) || !AdmitUnitMedia(&amiga, protocol.PcFloppyUnitB, "game.ipf", protocol.TrackImageBytes) ||
+		!AdmitUnitMedia(&amiga, protocol.PcFloppyUnitA, "workbench.adf", protocol.AdfBytes) {
+		t.Fatal("a drive for raw tracks refused a disk")
+	}
 	if !AdmitUnitMedia(pc386, protocol.PcFloppyUnitB, "data.ima", 1228800) || AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "data.ima", 1228800) {
 		t.Fatal("1.2M floppy should fit B: only")
 	}

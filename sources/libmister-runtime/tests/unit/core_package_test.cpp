@@ -1639,6 +1639,16 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==3)bad.interfaces.erase(bad.interfaces.begin()+floppy);       // no floppy drives
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
+ // fes.media.pc-floppy-tracks lets those drives take raw tracks too.
+ auto tracks=adf;tracks.interfaces.push_back({"fes.media.pc-floppy-tracks",1,0,false});
+ assert(CheckDe25StandardComputerContract(tracks).ok()&&CheckCoreCompatibility(tracks,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=tracks;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=true;                       // older runtimes ignore it
+  if(fault==2)bad.interfaces.erase(bad.interfaces.begin()+floppy+1);     // a PC's drives
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  // fes.fabric.de25-ata-paged-large raises the paged drive's size limit.
  assert(De25AtaDiskMaxBytes(d)==generated::FesDe25AtaPagedMaxBytes);
  auto large=d;large.interfaces.push_back({"fes.fabric.de25-ata-paged-large",1,0,false});

@@ -75,7 +75,7 @@ func LiveMediaUnitLabel(u protocol.MediaUnitStatus) string {
 		protocol.PcxtFloppyInterface():
 		return "Disk"
 	case protocol.PcFloppyInterface():
-		return "Floppy " + protocol.PcFloppyDriveName(u.Unit, protocol.PcFloppyUnitAdf(u))
+		return "Floppy " + protocol.PcFloppyDriveName(u.Unit, protocol.LiveFloppyDisks(nil, u))
 	case protocol.AtapiCdInterface():
 		return "CD-ROM"
 	default:
@@ -198,8 +198,7 @@ func AdmitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) 
 	case protocol.PcxtFloppyInterface():
 		return protocol.AdmitPcxtFloppyName(name) && size == protocol.PcxtFloppyBytes
 	case protocol.PcFloppyInterface():
-		adf := protocol.PcFloppyUnitAdf(u)
-		return protocol.AdmitPcFloppyName(name, adf) && protocol.PcFloppyDriveReads(unit, size, adf)
+		return protocol.AdmitPcFloppyFile(unit, name, size, protocol.LiveFloppyDisks(sessionPackageStatus(p), u))
 	case protocol.AtapiCdInterface():
 		return name != "" && !strings.ContainsAny(name, `/\`) &&
 			strings.EqualFold(filepath.Ext(name), ".iso") && protocol.AdmitAtapiCdSize(size)
@@ -222,7 +221,7 @@ func UnitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError
 			case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
 				err = protocol.DiskMediaRequestError()
 			case protocol.PcFloppyInterface():
-				err = protocol.PcFloppySizeError(unit, 0, protocol.PcFloppyUnitAdf(u))
+				err = protocol.PcFloppySizeError(unit, 0, protocol.LiveFloppyDisks(sessionPackageStatus(p), u))
 			case protocol.AtapiCdInterface():
 				err = protocol.CdImageRequestError()
 			case protocol.Zx81TapeInterface():

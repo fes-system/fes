@@ -2881,6 +2881,8 @@ void NativeHardware::ReportPc386Floppies(std::vector<MediaUnitCapability>* units
 		unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
 			generated::FesComputerInterfaceMediaPcFloppyMajor,
 			generated::FesComputerInterfaceMediaPcFloppyMinor};
+		// Raw tracks are the declared interface's business: the limits stay an
+		// ADF's, which older software knows.
 		unit.min_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMinBytes;
 		unit.max_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMaxBytes;
 		unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
@@ -3025,16 +3027,18 @@ namespace {
 // The formats fes.media.pc-floppy admits, and which of pc386's drives reads
 // each: A: is a 3.5" 1.44M drive, B: a 5.25" 1.2M one (docs/design/
 // pc386-removable-media.md, D11). A machine that declares
-// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else.
+// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else,
+// and with fes.media.pc-floppy-tracks images of raw tracks too.
 struct Pc386FloppyFormat { std::uint32_t bytes; std::uint16_t cylinders, heads, sectors; std::uint8_t drives; };
-constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4;
+constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4, kDrivesTracks = 8;
 const Pc386FloppyFormat kPc386FloppyFormats[] = {
 	{163840, 40, 1, 8, kDriveB}, {184320, 40, 1, 9, kDriveB}, {327680, 40, 2, 8, kDriveB},
 	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {901120, 80, 2, 11, kDrivesAdf}, {1228800, 80, 2, 15, kDriveB},
-	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2949120, 80, 2, 36, 0}};
+	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2752512, 84, 2, 32, kDrivesTracks},
+	{2949120, 80, 2, 36, 0}};
 // The format of an image this machine's drive reads, or none.
-const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf) {
-	const std::uint8_t drive = adf ? kDrivesAdf :
+const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf, bool tracks) {
+	const std::uint8_t drive = adf ? kDrivesAdf | (tracks ? kDrivesTracks : 0) :
 		unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB;
 	for (const auto& format : kPc386FloppyFormats)
 		if (format.bytes == bytes && (format.drives & drive)) return &format;
@@ -3074,7 +3078,7 @@ Error NativeHardware::InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::st
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -3135,7 +3139,8 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 	for (const auto& floppy : floppies) {
 		const std::uint8_t unit = floppy.binding.unit;
 		if ((unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB) ||
-			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID)))
+			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID),
+				De25Declares(descriptor, kDe25PcFloppyTracksInterfaceID)))
 			return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "admission"};
 		const MediaDataIdentity identity{descriptor.core.id, floppy.binding.game_id, floppy.binding.base_media_id,
 			kPc386FloppyNamespaceUnit};
@@ -3189,7 +3194,7 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	MediaDataIdentity identity{active_context_.descriptor->core.id, binding.game_id, binding.base_media_id,

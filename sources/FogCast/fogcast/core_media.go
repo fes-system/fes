@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/amigatracks"
 	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
 	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
 	"github.com/fes-system/fes/sources/software/internal/spectrumtapes"
@@ -34,8 +36,33 @@ func (s *Service) ImportCoreMedia(parent context.Context, size int64, body io.Re
 	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
+	size, body, err := importedImage(size, body)
+	if err != nil {
+		return catalog.CoreMedia{}, false, err
+	}
 	value, created, storeErr := store.ImportCoreMediaStream(ctx, size, body)
 	return value, created, mapCoreMediaError(storeErr)
+}
+
+// importedImage is what the library keeps of a file: its bytes, or the raw
+// tracks of a disk in an IPF file, which an Amiga's drive plays.
+func importedImage(size int64, body io.Reader) (int64, io.Reader, error) {
+	if size > amigatracks.MaxIPFBytes {
+		return size, body, nil
+	}
+	file := bufio.NewReader(body)
+	if head, _ := file.Peek(amigatracks.HeadBytes); !amigatracks.IsIPF(head) {
+		return size, file, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, size+1))
+	if err != nil || int64(len(data)) != size {
+		return 0, nil, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	image, err := amigatracks.FromIPF(data)
+	if err != nil {
+		return 0, nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request", Message: err.Error()}
+	}
+	return int64(len(image)), bytes.NewReader(image), nil
 }
 
 func (s *Service) CoreMedia(ctx context.Context, id string) (catalog.CoreMedia, error) {
@@ -161,7 +188,7 @@ func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedP
 // takes: a disk name for a disk drive, a tape name for a cassette deck.
 func setMediaNameFitsRole(descriptor corepackage.Descriptor, role, name string) bool {
 	if role == protocol.FloppyRole {
-		return protocol.AdmitPcFloppyName(name, protocol.DeclaresPcFloppyAdf(descriptor))
+		return protocol.AdmitPcFloppyName(name, protocol.DeclaredFloppyDisks(descriptor))
 	}
 	if role == protocol.CDRole {
 		return protocol.AdmitAtapiCdName(name)
@@ -355,7 +382,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	if capability.Interface == protocol.PcFloppyInterface() {
 		// Each floppy drive (A: unit 1, B: unit 2) validates its own size geometry.
-		if err := validatePcFloppyUnitSize(unit, media.Size, protocol.DeclaresPcFloppyAdf(descriptor)); err != nil {
+		if err := validatePcFloppyUnitSize(unit, media.Size, protocol.DeclaredFloppyDisks(descriptor)); err != nil {
 			return nil, err
 		}
 		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), mediaID: id, size: media.Size, unit: capability.Unit}, nil

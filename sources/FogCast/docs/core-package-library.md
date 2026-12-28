@@ -1179,7 +1179,8 @@ under. All members go in that unit's drive, so every one takes that slot's role
 declares it: the same size and format checks as disk 1. The name must be a disk
 name for a disk drive and a tape name for a cassette deck, because a live change
 picks its path from the name; a floppy drive takes the names its package reads,
-`.adf` for an Amiga and `.img`, `.ima` or `.vfd` for a PC. A set holds at most 16 media and no medium twice.
+`.adf` for an Amiga (and `.ipf` when it plays raw tracks) and `.img`, `.ima` or
+`.vfd` for a PC. A set holds at most 16 media and no medium twice.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64 0
@@ -1359,6 +1360,14 @@ image.
 A package that also declares `fes.media.pc-floppy-adf` has an Amiga's drives,
 DF0: and DF1: on the same units. Both take an `.adf` of exactly 901,120 bytes
 and no PC image, and a PC's drives take no ADF.
+
+With the optional `fes.media.pc-floppy-tracks` they take an `.ipf` too, the
+format of copy-protected originals. The host converts the file to an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#images-of-raw-tracks-fesmediapc-floppy-tracks-10)
+as it is imported, and the library holds that image: its digest is the medium's
+ID, and the name keeps `.ipf`. An IPF of another computer's disk is refused. Such
+a disk is always write-protected. A package without the interface, or a kit
+whose software doesn't know it, takes ADFs alone.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-entry 'MS-DOS 6.22 setup' PACKAGE_ID floppy DISK1_MEDIA_ID

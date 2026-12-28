@@ -203,7 +203,7 @@ func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMedia
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		disks, err := a.importDiskFiles(ctx, manager, role, []FirmwarePickerRow{{Path: path}}, func(name string, size int64) error {
 			if !admitSetupMedia(capability, name, size) {
-				return fmt.Errorf("choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
+				return fmt.Errorf("choose %s", setupMediaText(capability))
 			}
 			if !protocol.AdmitLiveMediaName(name) {
 				return fmt.Errorf("choose a file named as a disk or tape")

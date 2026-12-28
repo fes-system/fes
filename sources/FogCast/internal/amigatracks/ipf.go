@@ -37,6 +37,9 @@ var signature = []byte("CAPS\x00\x00\x00\x0c")
 // ErrNotAmiga reports a disk of another computer.
 var ErrNotAmiga = errors.New("this IPF is not an Amiga disk")
 
+// HeadBytes is how much of a file IsIPF needs.
+const HeadBytes = 8
+
 // IsIPF recognises a file by its first bytes.
 func IsIPF(head []byte) bool { return bytes.HasPrefix(head, signature) }
 

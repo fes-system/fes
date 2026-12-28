@@ -95,7 +95,7 @@ func (s *Service) insertBoundMediaUnitWithInterface(ctx context.Context, size in
 	unit, _ := protocol.MediaUnit(prior.CorePackage, b.Unit)
 	if unit.Interface == protocol.PcFloppyInterface() {
 		// Which formats a floppy drive reads is the running machine's.
-		if err := validatePcFloppyUnitSize(b.Unit, size, protocol.PcFloppyUnitAdf(unit)); err != nil {
+		if err := validatePcFloppyUnitSize(b.Unit, size, protocol.LiveFloppyDisks(prior.CorePackage, unit)); err != nil {
 			return prior, mediaUnchanged(err)
 		}
 	}

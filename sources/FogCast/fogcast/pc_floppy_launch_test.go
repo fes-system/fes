@@ -3,9 +3,13 @@ package fogcast
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"github.com/fes-system/fes/sources/software/internal/amigatracks"
+	"hash/crc32"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,5 +288,74 @@ func TestAmigaFloppyEntryHoldsADiskSet(t *testing.T) {
 	}
 	if slot, _ := set.Slot(protocol.PcFloppyUnitA); slot.Name != "Game (Disk 1 of 2).adf" || len(slot.More) != 1 || slot.More[0].MediaID != ids[1] {
 		t.Fatalf("set %+v", slot)
+	}
+}
+
+// ipfFixture is an IPF file of a disk with nothing on it but one empty track.
+func ipfFixture(platform, track uint32) []byte {
+	record := func(kind string, values ...uint32) []byte {
+		out := append([]byte(kind), 0, 0, 0, byte(12+4*len(values)), 0, 0, 0, 0)
+		for _, v := range values {
+			out = binary.BigEndian.AppendUint32(out, v)
+		}
+		binary.BigEndian.PutUint32(out[8:], crc32.ChecksumIEEE(out))
+		return out
+	}
+	info := make([]uint32, 21)
+	info[0], info[1], info[12] = 1, 1, platform
+	image := make([]uint32, 17)
+	image[0], image[2], image[13] = track, 1, 1
+	return slices.Concat(record("CAPS"), record("INFO", info...), record("IMGE", image...))
+}
+
+// An IPF file goes into the library as raw tracks, which a drive with
+// fes.media.pc-floppy-tracks takes under the file's name, in a set too.
+func TestIPFFileBecomesRawTracks(t *testing.T) {
+	ctx := context.Background()
+	if amigatracks.ImageBytes != protocol.TrackImageBytes || amigatracks.MaxIPFBytes != protocol.IpfMaxBytes {
+		t.Fatal("sizes differ")
+	}
+	s, _, entry, _ := newCoreEntryLaunchFixture(t, pc386FloppyPackage(t, protocol.PcFloppyAdfInterfaceID, protocol.PcFloppyTracksInterfaceID), "Protected game", time.Minute)
+	file := ipfFixture(1, 0)
+	media, created, err := s.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file))
+	if err != nil || !created || media.Size != protocol.TrackImageBytes {
+		t.Fatalf("%+v %v %v", media, created, err)
+	}
+	if again, created, err := s.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file)); err != nil || created || again.MediaID != media.MediaID {
+		t.Fatalf("the same file again: %+v %v %v", again, created, err)
+	}
+	disk := bytes.Repeat([]byte{7}, int(protocol.AdfBytes))
+	adf, _, err := s.ImportCoreMedia(ctx, int64(len(disk)), bytes.NewReader(disk))
+	if err != nil || adf.Size != protocol.AdfBytes {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, media.MediaID, "Game (Disk 1 of 2).ipf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, media.MediaID, nil, []catalog.SetMedia{{MediaID: adf.MediaID, MediaName: "Game (Disk 2 of 2).adf"}}); err != nil {
+		t.Fatal(err)
+	}
+	damaged := bytes.Clone(file)
+	damaged[30] ^= 1
+	for want, bad := range map[string][]byte{"damaged": damaged, "not an Amiga disk": ipfFixture(2, 0)} {
+		if _, _, err := s.ImportCoreMedia(ctx, int64(len(bad)), bytes.NewReader(bad)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", want, err)
+		}
+	}
+	if _, _, err := s.ImportCoreMedia(ctx, int64(len(file))+1, bytes.NewReader(file)); err == nil {
+		t.Fatal("a short upload was imported")
+	}
+
+	// A core without the interface refuses the image.
+	old, _, oldEntry, _ := newCoreEntryLaunchFixture(t, pc386FloppyPackage(t, protocol.PcFloppyAdfInterfaceID), "Older core", time.Minute)
+	media, _, err = old.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.SelectCoreEntryMedia(ctx, oldEntry.GameID, oldEntry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID); err == nil {
+		t.Fatal("a drive for ADF images took raw tracks")
 	}
 }
