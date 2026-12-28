@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ import (
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
+	"github.com/fes-system/fes/sources/software/internal/sharemount"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -29,7 +32,9 @@ import (
 // The content page is a small web page a kit serves on the LAN so a person
 // can add, replace and delete games on the kit's card from a browser. It is
 // for a game console on a home network: a six-digit PIN that the TV shows
-// opens a session cookie, and that is all the protection it has.
+// opens a session cookie, and that is all the protection it has. The person
+// can turn the PIN off on the kit's screen; the page then opens for anyone
+// on the network. That choice is saved on the card.
 
 const (
 	contentSessionCookie = contentpage.SessionCookie
@@ -65,10 +70,22 @@ type ContentPage struct {
 	gamesRoot string
 	port      int
 
-	mu       sync.Mutex
-	pin      string
-	failures int
-	sessions map[string]time.Time
+	// settingsPath saves whether the page asks for the PIN; "" keeps the
+	// choice in memory only.
+	settingsPath string
+
+	mu     sync.Mutex
+	pin    string
+	pinOff bool
+	// offered are the systems the kit's installed cores play, as the
+	// launcher last sent them; offeredKnown is false until it has.
+	offered      []protocol.System
+	offeredKnown bool
+	// coreSystems maps installed core ids to the system their catalog
+	// entry names, as the launcher sent them, for the BIOS part.
+	coreSystems map[string]protocol.System
+	failures    int
+	sessions    map[string]time.Time
 	// tries serializes wrong PINs, so the delay applies to all of them.
 	tries sync.Mutex
 
@@ -85,8 +102,10 @@ type ContentPage struct {
 }
 
 // NewContentPage makes a content page with a fresh PIN. ctx bounds the
-// library scans it starts after uploads.
-func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot string) (*ContentPage, error) {
+// library scans it starts after uploads. settingsPath is where the PIN
+// choice is saved ("" for none); a missing or unreadable file asks for the
+// PIN.
+func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot, settingsPath string) (*ContentPage, error) {
 	if service == nil || !filepath.IsAbs(gamesRoot) {
 		return nil, errors.New("content page needs the host service and an absolute games folder")
 	}
@@ -94,8 +113,99 @@ func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot s
 	if err != nil {
 		return nil, err
 	}
-	return &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
-		sessions: map[string]time.Time{}, scanCtx: ctx}, nil
+	p := &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
+		settingsPath: settingsPath, sessions: map[string]time.Time{}, scanCtx: ctx}
+	if settings, err := readContentPageSettings(settingsPath); err == nil {
+		p.pinOff = !settings.PINRequired
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "fogcast-api: content page settings: %v; asking for the PIN\n", err)
+	}
+	return p, nil
+}
+
+// ContentPageSettings is the saved choice: whether the page asks for the PIN.
+type ContentPageSettings struct {
+	PINRequired bool `json:"pin_required"`
+}
+
+func readContentPageSettings(path string) (ContentPageSettings, error) {
+	if path == "" {
+		return ContentPageSettings{}, fs.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ContentPageSettings{}, err
+	}
+	defer f.Close()
+	var settings ContentPageSettings
+	if err := json.NewDecoder(io.LimitReader(f, 4096)).Decode(&settings); err != nil {
+		return ContentPageSettings{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	return settings, nil
+}
+
+// SetPINRequired saves and applies whether the page asks for the PIN.
+// Turning the PIN back on ends every open session, so a browser that came in
+// without it has to enter it.
+func (p *ContentPage) SetPINRequired(required bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.settingsPath != "" {
+		data, err := json.Marshal(ContentPageSettings{PINRequired: required})
+		if err != nil {
+			return err
+		}
+		if err := atomicwrite.WriteFile(p.settingsPath, append(data, '\n'), 0o600); err != nil {
+			return fmt.Errorf("save the games page PIN choice: %w", err)
+		}
+	}
+	if required && p.pinOff {
+		p.sessions = map[string]time.Time{}
+	}
+	p.pinOff = !required
+	return nil
+}
+
+// SetSystems sets the systems the page offers games for: those the kit's
+// installed cores play. Systems the library cannot scan are left out, and
+// the page lists them in label order.
+func (p *ContentPage) SetSystems(ids []protocol.System) {
+	want := map[protocol.System]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	offered := []protocol.System{}
+	for _, system := range contentSystems() {
+		if want[system] {
+			offered = append(offered, system)
+		}
+	}
+	p.mu.Lock()
+	p.offered, p.offeredKnown = offered, true
+	p.mu.Unlock()
+}
+
+// pageSystems are the systems the page offers. Until the launcher has said
+// which systems its cores play, those are the systems that already have a
+// games folder.
+func (p *ContentPage) pageSystems() []protocol.System {
+	p.mu.Lock()
+	offered, known := p.offered, p.offeredKnown
+	p.mu.Unlock()
+	if known {
+		return offered
+	}
+	folders := map[protocol.System]bool{}
+	for _, root := range p.service.LibrarySettings().Libraries {
+		folders[root.System] = true
+	}
+	var result []protocol.System
+	for _, system := range contentSystems() {
+		if folders[system] {
+			result = append(result, system)
+		}
+	}
+	return result
 }
 
 func newContentPIN() (string, error) {
@@ -118,18 +228,48 @@ func (p *ContentPage) SetPort(port int) {
 type ContentPageInfo struct {
 	Port int    `json:"port"`
 	PIN  string `json:"pin"`
+	// PINRequired is false when the person turned the PIN off.
+	PINRequired bool `json:"pin_required"`
 }
 
-// LoopbackHandler serves the PIN to the kit's own screen. Mount it only on
-// the loopback API.
+// LoopbackHandler serves the PIN to the kit's own screen. PUT
+// {"pin_required": bool} turns the PIN on or off, and PUT {"systems": [...]}
+// sets the systems the page offers (the launcher sends those its installed
+// cores play). Mount it only on the loopback API.
 func (p *ContentPage) LoopbackHandler() http.Handler {
 	return noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodPut {
 			writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 			return
 		}
+		if r.Method == http.MethodPut {
+			var body struct {
+				PINRequired *bool                      `json:"pin_required"`
+				Systems     *[]protocol.System         `json:"systems"`
+				CoreSystems map[string]protocol.System `json:"core_systems"`
+			}
+			if decodeSingleJSON(w, r, &body) != nil {
+				return
+			}
+			if body.PINRequired == nil && body.Systems == nil {
+				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "pin_required or systems is needed")
+				return
+			}
+			if body.Systems != nil {
+				p.SetSystems(*body.Systems)
+				p.mu.Lock()
+				p.coreSystems = body.CoreSystems
+				p.mu.Unlock()
+			}
+			if body.PINRequired != nil {
+				if err := p.SetPINRequired(*body.PINRequired); err != nil {
+					writeError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+					return
+				}
+			}
+		}
 		p.mu.Lock()
-		info := ContentPageInfo{Port: p.port, PIN: p.pin}
+		info := ContentPageInfo{Port: p.port, PIN: p.pin, PINRequired: !p.pinOff}
 		p.mu.Unlock()
 		if info.Port == 0 {
 			writeError(w, http.StatusNotFound, "CONTENT_PAGE_UNAVAILABLE", "the content page is not running")
@@ -152,8 +292,13 @@ func (p *ContentPage) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", p.authorized(p.logout))
 	mux.HandleFunc("GET /api/state", p.authorized(p.state))
 	mux.HandleFunc("PUT /api/upload", p.authorized(p.upload))
+	mux.HandleFunc("PUT /api/bios", p.authorized(p.uploadBIOS))
 	mux.HandleFunc("DELETE /api/games/{id}", p.authorized(p.deleteGame))
 	mux.HandleFunc("POST /api/cleanup", p.authorized(p.cleanup))
+	mux.HandleFunc("GET /api/shares/servers", p.authorized(p.findShareServers))
+	mux.HandleFunc("POST /api/shares/list", p.authorized(p.listShares))
+	mux.HandleFunc("POST /api/shares", p.authorized(p.addShare))
+	mux.HandleFunc("DELETE /api/shares/{id}", p.authorized(p.removeShare))
 	return noStore(mux)
 }
 
@@ -165,13 +310,21 @@ func (p *ContentPage) authorized(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
 			return
 		}
-		cookie, err := r.Cookie(contentSessionCookie)
-		if err != nil || !p.validSession(cookie.Value) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
-			return
+		if p.pinRequired() {
+			cookie, err := r.Cookie(contentSessionCookie)
+			if err != nil || !p.validSession(cookie.Value) {
+				writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
+				return
+			}
 		}
 		next(w, r)
 	}
+}
+
+func (p *ContentPage) pinRequired() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.pinOff
 }
 
 func (p *ContentPage) validSession(token string) bool {
@@ -278,6 +431,14 @@ type contentState struct {
 	Systems  []contentSystem        `json:"systems"`
 	Games    []contentGame          `json:"games"`
 	Scanning bool                   `json:"scanning"`
+	// PINOff is set when the page opens without the PIN, so it offers no
+	// Sign out.
+	PINOff bool `json:"pin_off,omitempty"`
+	// NetworkShares is set on a kit host, which mounts shares itself: the
+	// page then has a Network share tab.
+	NetworkShares *fogcast.NetworkShares `json:"network_shares,omitempty"`
+	// BIOS lists the firmware files the installed cores take.
+	BIOS []contentBIOS `json:"bios"`
 }
 
 func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
@@ -299,9 +460,9 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 			folders[root.System] = root.Path
 		}
 	}
-	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}}
+	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}, PINOff: !p.pinRequired()}
 	platforms := catalog.DefaultPlatforms()
-	for _, system := range contentSystems() {
+	for _, system := range p.pageSystems() {
 		platform, _ := platforms.Lookup(system)
 		state.Systems = append(state.Systems, contentSystem{ID: system, Label: platform.Label,
 			Extensions: contentExtensions(platform), Folder: folders[system]})
@@ -324,14 +485,27 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(state.Games[i].Title) < strings.ToLower(state.Games[j].Title)
 	})
+	if shares, ok := p.service.(networkShareService); ok {
+		if list, err := shares.ListNetworkShares(); err == nil {
+			if list.Shares == nil {
+				list.Shares = []sharemount.Status{}
+			}
+			state.NetworkShares = &list
+		}
+	}
+	if state.BIOS, err = p.biosState(r.Context()); err != nil {
+		writeSessionError(w, err)
+		return
+	}
 	p.scanMu.Lock()
 	state.Scanning = p.scanning || p.scanPending
 	p.scanMu.Unlock()
 	writeJSON(w, http.StatusOK, state)
 }
 
-// contentSystems are the systems a game file can be added for: every row of
-// the system table with file extensions, in label order.
+// contentSystems are the systems the library can scan game files for: every
+// row of the system table with file extensions, in label order. The page
+// offers those of them the kit's cores play (pageSystems).
 func contentSystems() []protocol.System {
 	rows := systems.Rows()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Label < rows[j].Label })
@@ -407,7 +581,7 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 	} else {
 		system := protocol.System(query.Get("system"))
 		allowed := false
-		for _, candidate := range contentSystems() {
+		for _, candidate := range p.pageSystems() {
 			allowed = allowed || candidate == system
 		}
 		platform, ok := catalog.DefaultPlatforms().Lookup(system)
@@ -456,7 +630,12 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.requestScan()
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "replaced": replace})
+	result := map[string]any{"name": name, "replaced": replace}
+	if query.Get("system") == string(protocol.ArcadePlatform) && !catalog.IsArcadeGame(name) {
+		result["note"] = name + " is not a game FES knows, so it will not be listed on its own. " +
+			"Add the .mra file of a game that uses it."
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // gameFile is the folder and file name of a scanned game in a library
@@ -485,7 +664,14 @@ func (p *ContentPage) gameFile(ctx context.Context, gameID string) (string, stri
 // writeContentFile writes a hidden temporary file beside the target and
 // renames it into place only once every byte is on the card, so a broken
 // upload never leaves a half game where the scanner would read it.
-func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, length int64, replace bool) (err error) {
+func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, length int64, replace bool) error {
+	return p.writeContentFileChecked(folder, name, body, length, replace, func(string) error { return nil })
+}
+
+// writeContentFileChecked writes like writeContentFile, and runs check on the
+// finished temporary file before publishing it; an error from check keeps
+// nothing.
+func (p *ContentPage) writeContentFileChecked(folder, name string, body io.Reader, length int64, replace bool, check func(string) error) (err error) {
 	temp, err := os.CreateTemp(folder, ".fes-upload-*.part")
 	if err != nil {
 		return err
@@ -507,6 +693,9 @@ func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, leng
 		err = closeErr
 	}
 	if err != nil {
+		return err
+	}
+	if err := check(tempName); err != nil {
 		return err
 	}
 	if err := os.Chmod(tempName, 0o644); err != nil {

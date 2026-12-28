@@ -70,6 +70,7 @@ type Config struct {
 	Media               MediaConfig
 	Firmware            FirmwareConfig
 	Midi                MidiConfig
+	Serial              protocol.SerialSettings
 	CorePackages        CorePackagesConfig
 	FolderWatch         FolderWatchConfig
 	Metadata            MetadataConfig
@@ -193,6 +194,7 @@ type FirmwareConfig struct {
 	N64Boot        string
 	PsxBIOS        string
 	DreamcastBIOS  string
+	NDSSystemDir   string
 	DreamcastFlash string
 	// Mister is the user's own boot ROM files for MiSTer ports
 	// ([firmware.mister], keyed as misterBootROMs declares), each a clean
@@ -257,6 +259,7 @@ type fileConfig struct {
 	Media              fileMedia             `toml:"media"`
 	Firmware           *fileFirmware         `toml:"firmware"`
 	Midi               *fileMidi             `toml:"midi"`
+	Serial             *fileSerial           `toml:"serial"`
 	CorePackages       *fileCorePackages     `toml:"core_packages"`
 	Metadata           *fileMetadata         `toml:"metadata"`
 	LibraryMedia       []fileLibraryMedia    `toml:"library_media"`
@@ -272,6 +275,7 @@ type fileFirmware struct {
 	NeoGeoBIOS      string            `toml:"neogeo_bios"`
 	N64Boot         string            `toml:"n64_boot"`
 	PsxBIOS         string            `toml:"psx_bios"`
+	NDSSystemDir    string            `toml:"nds_system_dir"`
 	DreamcastBIOS   string            `toml:"dreamcast_bios"`
 	DreamcastFlash  string            `toml:"dreamcast_flash"`
 	Mister          map[string]string `toml:"mister"`
@@ -288,6 +292,13 @@ type MidiConfig struct {
 type fileMidi struct {
 	SoundFont string `toml:"soundfont"`
 	Enabled   *bool  `toml:"enabled"`
+}
+
+type fileSerial struct {
+	Mode       string `toml:"mode"`
+	Remote     string `toml:"remote"`
+	ListenPort uint16 `toml:"listen_port"`
+	TurboBaud  bool   `toml:"turbo_baud"`
 }
 
 type fileCorePackages struct {
@@ -415,6 +426,10 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	serial, err := normalizeSerial(raw.Serial)
+	if err != nil {
+		return Config{}, err
+	}
 	if (raw.RemoteInput.Enabled || media.Enabled) && !selected.Enabled {
 		return Config{}, fmt.Errorf("selected target %q must be enabled when remote input or media is enabled", selectedTarget)
 	}
@@ -474,6 +489,7 @@ func LoadConfig(path string) (Config, error) {
 		Media:               media,
 		Firmware:            firmware,
 		Midi:                midi,
+		Serial:              serial,
 		CorePackages:        corePackagesFrom(raw.CorePackages),
 		FolderWatch:         folderWatch,
 		Metadata:            metadata,

@@ -1,724 +1,1376 @@
--- First-run setup, guided path (under the Start tab, #1346): choose or
--- confirm a games folder for each computer family, then scan what is there.
--- FES only reads chosen folders; it never moves, renames or creates files.
--- Selecting "Choose folders" or a family row opens Tenfoot Settings › Games
--- folders over this room and resumes here.
+-- First-run setup, guided path: where are your games? Three ways in, side
+-- by side, all usable together (#1346 library redesign):
+--
+--   * From a computer or phone: the FES's games page, as a QR code, its
+--     address and PIN, with the games that have arrived so far.
+--   * On a network share: the file servers FES found by itself and the
+--     shares already added. Pick one, then a folder on it.
+--   * On a USB drive: a plugged-in drive shows up by itself.
+--
+-- A folder is picked once, even when it holds a folder per system: FES
+-- sorts it into systems (library.plan_folder), saves those folders and
+-- scans them. The Found screen then lists what it found, system by system,
+-- with what each system still needs; Pick your systems comes next with
+-- those systems ticked. FES only reads these folders; it never moves,
+-- renames or creates files.
+--
+-- Typing is for phones: a share that wants a name and password says so and
+-- points at the games page's Network share tab. Y opens on-screen keys for
+-- those with no phone or computer to hand.
 
 local F = require "families"
 local S = require "setup"
 local retro = require "retro"
-local C = F.colors
-
-local SUGGESTED_BG = "#EFD48D"
-
--- One row per library system that an installed machine plays (a
--- catalog presentation's system), in maker then name order, so the step
--- grows with the kit. A kit with no presentations lists the systems the
--- host already has folders or suggestions for. specs is rebuilt on load,
--- on resume and when the host's state arrives; KNOWN marks its systems.
 local systems = require "systems"
-local SPECS = {}
-local configured_by_sys = {}
-local suggestions_by_sys = {}
-local KNOWN = {}
 
-local function family_art(family_id, label, sys)
-  for _, fam in ipairs(F.list) do
-    if fam.id == family_id then return fam end
-  end
-  return { id = family_id, label = label, variants = {}, art = { mark = string.upper(sys), ground = F.ground(nil, sys) } }
-end
+local POLL_EVERY = 2.5   -- seconds between host reads on the cards and Found
+local FIND_EVERY = 20    -- seconds between looks for file servers
+local ROW_H, ROW_GAP = 26, 4
 
-local function build_specs(extra_systems)
-  extra_systems = extra_systems or {}
-  systems.refresh()
-  local by_sys, list = {}, {}
-  for _, row in ipairs(systems.rows) do
-    local sys = row.system or ""
-    -- Machines that take no media (Pong, the RAM test) need no folder.
-    local media = row.media or ""
-    if sys ~= "" and row.core_class ~= "utility" and media ~= "" and not string.find(media, "^No media") then
-      local fam_id = row.family_id or row.id
-      local label = row.family_label or row.label or sys
-      local spec = by_sys[sys]
-      if not spec then
-        spec = { id = sys, family_id = fam_id, labels = {}, seen = {}, maker = row.maker or "" }
-        by_sys[sys] = spec
-        list[#list + 1] = spec
-      end
-      if not spec.seen[label] then
-        spec.seen[label] = true
-        spec.labels[#spec.labels + 1] = label
-      end
-    end
-  end
-  if #list == 0 then
-    for _, sys in ipairs(extra_systems or {}) do
-      if not by_sys[sys] then
-        local spec = { id = sys, family_id = sys, labels = { string.upper(sys) }, maker = "" }
-        by_sys[sys] = spec
-        list[#list + 1] = spec
-      end
-    end
-  end
-  for _, spec in ipairs(list) do
-    spec.label = table.concat(spec.labels, ", ")
-    -- Systems with a folder set or suggested come first: they are what
-    -- Scan works on. The rest follow by maker and name.
-    local found = configured_by_sys[spec.id] or suggestions_by_sys[spec.id]
-    spec.key = (found and "0" or "1") .. (spec.maker ~= "" and spec.maker or "\255") .. "\0" .. spec.label
-    spec.fam = family_art(spec.family_id, spec.label, spec.id)
-  end
-  table.sort(list, function(a, b) return a.key < b.key end)
-  SPECS, KNOWN = list, {}
-  for _, spec in ipairs(SPECS) do KNOWN[spec.id] = true end
-end
-build_specs()
-
-local phase = "configure" -- "configure" | "scanning" | "results"
-local section = "buttons" -- "rows" | "buttons"
-local row_focus = 1
--- While scanning and on the results, Up and Down scroll the list (there is
--- no row focus then). list_top is the first row shown; fits is how many rows
--- the last draw had room for.
-local list_top, fits = 1, 1
-local btn_focus = 1
-local user_moved = false
+-- What the screen shows: "ways" (the three cards), "shares" (a server's
+-- shares), "browse" (folders on a share or drive), "keys" (on-screen
+-- keys), "scanning" and "found".
+local screen = "ways"
 local generation = 0
-local poll_elapsed = 0
-local polling = false
-local busy = false
-local err_note = ""
+local note = ""          -- an error or notice in place of the subtitle
+local busy = false       -- a save, plan or mount is under way
 
+local function changed() generation = generation + 1 end
+
+-- Host facts, refreshed while the screen is open.
 local libraries = {}
-local skipped = {}
-local scan = { running = false, roots = {}, by_system = {} }
-local awaiting_resume_scan = false
-local resume_scan_stamp = nil
-local refresh_seq = 0
+local scan = { running = false, by_system = {} }
+local shares = { known = false, supported = true, unavailable = false, list = {} }
+local servers, finding, found_once, find_wait = {}, false, false, 0
+local drives = { known = false, unavailable = false, list = {} }
+local reading = {}       -- which polls are in flight
+local poll_wait = 0
 
-local function scan_stamp(sc)
-  if not sc then return nil end
-  local gen = sc.generation or 0
-  if gen <= 0 then return nil end
-  return tostring(gen) .. "|" .. (sc.started_at or "") .. "|" .. (sc.completed_at or "")
+-- Catalog facts for the Found screen: system -> {label, installable}.
+local catalog_systems, catalog_read = {}, false
+
+-- Focus on the cards: col 1 is the computer-or-phone card, 2 the network
+-- share card, 3 the USB card, 4 the button row; at is the item or button.
+-- Focus opens on the button row, so A carries on as on every setup step;
+-- Up reaches the cards.
+local col, at = 4, 1
+
+-- The open server (shares screen), folder (browse) and keys.
+local srv = nil
+local br = nil
+local keys = nil
+local found_at = 1        -- Found's focus: a row, or past the rows a button
+local scan_wait = 0
+local polling_scan = false
+
+local function plural(n, one, many)
+  if n == 1 then return "1 " .. one end
+  return n .. " " .. (many or (one .. "s"))
 end
 
-local function plural(n, singular, plural_word)
-  if n == 1 then return "1 " .. singular end
-  return n .. " " .. (plural_word or (singular .. "s"))
+-- 1422 -> "1,422".
+local function thousands(n)
+  local s = tostring(math.floor(n or 0))
+  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  return (out:gsub("^,", ""))
 end
 
-local function unrecognised_phrase(n)
-  if n == 1 then return "1 file not recognised" end
-  return n .. " files not recognised"
+-- A host error in words: "host API 502 SOURCE_UNAVAILABLE: no answer"
+-- reads "no answer".
+local function said(err)
+  local s = tostring(err or "")
+  s = s:gsub("^host API %d+ [%u_]+: ", ""):gsub("^host API status %d+$", "The FES didn't answer.")
+  return s
 end
 
-local function active_folders_count()
-  local count = 0
-  for _, spec in ipairs(SPECS) do
-    if configured_by_sys[spec.id] or (not skipped[spec.id] and suggestions_by_sys[spec.id]) then
-      count = count + 1
+local function server_name(address)
+  for _, s in ipairs(servers) do
+    if s.address == address and (s.name or "") ~= "" then return s.name end
+  end
+  return address or ""
+end
+
+-- Where a path is, in words: a share's server and name, a drive's label,
+-- or this FES's card, then the folders below it.
+local FAT_GAMES = "/media/fat/games"
+local function place_name(path)
+  path = path or ""
+  local function below(base, name)
+    if path == base then return name end
+    if path:sub(1, #base + 1) == base .. "/" then
+      return name .. " › " .. path:sub(#base + 2):gsub("/", " › ")
     end
   end
-  return count
-end
-
-local function build_roots_to_save()
-  local out = {}
-  local has_sys = {}
-  for _, lib in ipairs(libraries) do
-    out[#out + 1] = { id = lib.id, system = lib.system, root = lib.root }
-    if KNOWN[lib.system] then
-      has_sys[lib.system] = true
+  for _, sh in ipairs(shares.list) do
+    if (sh.path or "") ~= "" then
+      local name = below(sh.path, server_name(sh.server) .. " › " .. (sh.share or ""))
+      if name then return name end
     end
   end
-  for _, spec in ipairs(SPECS) do
-    if not skipped[spec.id] and not has_sys[spec.id] then
-      local sug = suggestions_by_sys[spec.id]
-      if sug and sug.path ~= "" then
-        out[#out + 1] = { system = spec.id, root = sug.path }
+  for _, d in ipairs(drives.list) do
+    if (d.path or "") ~= "" then
+      local name = below(d.path, (d.label ~= "" and d.label) or "USB drive")
+      if name then return name end
+    end
+  end
+  local name = below(FAT_GAMES, "this FES's card")
+  if name then return name end
+  return path
+end
+
+local function system_label(sys)
+  for _, row in ipairs(systems.rows) do
+    if row.system == sys then return row.family_label or row.label or sys end
+  end
+  local c = catalog_systems[sys]
+  if c and c.label ~= "" then return c.label end
+  return string.upper(sys)
+end
+
+local function system_installed(sys)
+  for _, row in ipairs(systems.rows) do
+    if row.system == sys then return true end
+  end
+  return false
+end
+
+-- A system's mark: its family's art, or its name on the system's colour.
+local function system_art(sys)
+  for _, row in ipairs(systems.rows) do
+    if row.system == sys then
+      local fam = systems.family_by_core[row.id]
+      for _, f in ipairs(F.list) do
+        if fam and f.id == fam.id then return f end
       end
     end
   end
-  return out
+  return { id = sys, label = sys, variants = {}, art = { mark = string.upper(sys:sub(1, 3)), ground = F.ground(nil, sys) } }
 end
 
-local start_scan_flow
+-- The systems with games, most games first.
+local function games_by_system()
+  local list, total = {}, 0
+  for sys, st in pairs(scan.by_system or {}) do
+    local n = st.games or 0
+    if n > 0 then
+      list[#list + 1] = { system = sys, games = n, unrecognised = st.unrecognised or 0 }
+      total = total + n
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.games ~= b.games then return a.games > b.games end
+    return a.system < b.system
+  end)
+  return list, total
+end
 
-local function buttons()
-  if phase == "scanning" then
-    return {
-      { label = "Scanning…", op = "noop" },
-      { label = "Skip for now", action = "setup_continue" },
-    }
+local function unsorted_count()
+  local n = 0
+  for _, st in pairs(scan.by_system or {}) do n = n + (st.unrecognised or 0) end
+  return n
+end
+
+------------------------------------------------------------------------
+-- The cards' items and buttons.
+
+local function share_items()
+  local items, known = {}, {}
+  for _, sh in ipairs(shares.list) do
+    items[#items + 1] = { kind = "share", share = sh }
+    known[sh.server or ""] = true
   end
-  if phase == "results" then
-    return {
-      { label = "Continue", action = "setup_continue" },
-      { label = "Change a folder", action = "games_folders" },
-      { label = "Scan again", op = "rescan" },
-    }
+  for _, s in ipairs(servers) do
+    items[#items + 1] = { kind = "server", server = s }
   end
-  local n = active_folders_count()
-  if n > 0 then
+  return items
+end
+
+local function drive_items()
+  local items = {}
+  for _, d in ipairs(drives.list) do
+    if d.present ~= false then items[#items + 1] = { kind = "drive", drive = d } end
+  end
+  return items
+end
+
+-- Outside setup this is Settings › Games folders: Done hands back to
+-- Settings instead of going on to the next step.
+local function in_setup()
+  return ((room.setup or {}).id or "") ~= ""
+end
+
+local DONE = { label = "Done", action = "games_places_done" }
+
+local function have_games()
+  local _, total = games_by_system()
+  return total > 0 or #libraries > 0
+end
+
+local function way_buttons()
+  local list = {}
+  if have_games() then list[#list + 1] = { label = in_setup() and "Continue" or "See what FES found", op = "found" } end
+  list[#list + 1] = in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE
+  return list
+end
+
+local function column(c)
+  if c == 2 then return share_items() end
+  if c == 3 then return drive_items() end
+  if c == 4 then return way_buttons() end
+  return { { kind = "page" } }
+end
+
+local function found_buttons()
+  if not in_setup() then
+    return { DONE, { label = "Add more games", op = "ways" } }
+  end
+  local need = false
+  for _, row in ipairs((games_by_system())) do
+    if not system_installed(row.system) then need = true end
+  end
+  if need then
     return {
-      { label = "Scan " .. plural(n, "folder"), op = "scan" },
-      { label = "Choose folders", action = "games_folders" },
-      { label = "Skip for now", action = "setup_continue" },
-      { label = "Back", action = "setup_back" },
+      { label = "Get the missing systems", action = "setup_continue" },
+      { label = "Not now", action = "setup_skip_systems" },
+      { label = "Add more games", op = "ways" },
     }
   end
   return {
     { label = "Continue", action = "setup_continue" },
-    { label = "Choose folders", action = "games_folders" },
-    { label = "Back", action = "setup_back" },
+    { label = "Add more games", op = "ways" },
   }
 end
 
-local function publish()
-  if section == "rows" and #SPECS == 0 then section = "buttons" end
-  if phase == "configure" and section == "rows" then
-    row_focus = math.max(1, math.min(row_focus, #SPECS))
-    local spec = SPECS[row_focus]
-    destination.set{ kind = "action", action = "games_folders", system = spec.id, label = "Choose folder", status = spec.label }
-    return
+local function found_rows()
+  local rows = {}
+  for _, g in ipairs((games_by_system())) do rows[#rows + 1] = g end
+  local loose = unsorted_count()
+  if loose > 0 then rows[#rows + 1] = { system = "", unsorted = loose } end
+  return rows
+end
+
+local function list_rows()
+  if screen == "shares" and srv then
+    local rows = {}
+    for _, name in ipairs(srv.shares or {}) do rows[#rows + 1] = { name = name } end
+    return rows
   end
-  local list = buttons()
-  btn_focus = math.max(1, math.min(btn_focus, #list))
-  local b = list[btn_focus]
-  if b.action then
+  if screen == "browse" and br then
+    local rows = {}
+    if br.path ~= br.base then rows[#rows + 1] = { up = true } end
+    for _, f in ipairs((br.listing and br.listing.folders) or {}) do rows[#rows + 1] = { folder = f } end
+    return rows
+  end
+  return {}
+end
+
+local function screen_buttons()
+  if screen == "ways" then return way_buttons() end
+  if screen == "found" then return found_buttons() end
+  if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
+  if screen == "browse" then
+    return { { label = "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+  end
+  if screen == "shares" then return { { label = "Back", op = "back" } } end
+  return {}
+end
+
+-- list_at is the focus on the shares and browse screens: a row, or past the
+-- rows a button.
+local list_at = 1
+
+------------------------------------------------------------------------
+-- Publishing what A does.
+
+local function publish()
+  room.modal(screen ~= "ways")
+  local b
+  if screen == "ways" then
+    col = math.max(1, math.min(col, 4))
+    local items = column(col)
+    if #items == 0 then
+      col = (col == 3 or col == 2) and 4 or col
+      items = column(col)
+    end
+    at = math.max(1, math.min(at, #items))
+    if col == 4 then b = items[at] end
+  elseif screen == "found" then
+    local rows, list = found_rows(), found_buttons()
+    found_at = math.max(1, math.min(found_at, #rows + #list))
+    if found_at <= #rows and in_setup() then
+      local row = rows[found_at]
+      destination.set{ kind = "action", action = "games_folders", system = row.system, label = "Change folder", status = row.system ~= "" and system_label(row.system) or "Not sorted" }
+      return
+    end
+    b = list[found_at - #rows]
+  elseif screen == "scanning" then
+    b = screen_buttons()[1]
+  elseif screen == "shares" or screen == "browse" then
+    local n = #list_rows() + #screen_buttons()
+    list_at = math.max(1, math.min(list_at, n))
+  end
+  if b and b.action then
     destination.set{ kind = "action", action = b.action, label = b.label, status = b.label }
   else
     destination.clear()
   end
 end
 
-local function apply_state(state)
-  libraries = state.libraries or {}
-  local host_systems, seen = {}, {}
-  for _, lib in ipairs(libraries) do
-    if lib.system and lib.system ~= "" and not seen[lib.system] then seen[lib.system] = true; host_systems[#host_systems + 1] = lib.system end
-  end
-  for _, sug in ipairs(state.suggestions or {}) do
-    if sug.system and sug.system ~= "" and not seen[sug.system] then seen[sug.system] = true; host_systems[#host_systems + 1] = sug.system end
-  end
-  configured_by_sys = {}
-  for _, lib in ipairs(libraries) do
-    if lib.system and lib.system ~= "" then
-      if not configured_by_sys[lib.system] then
-        configured_by_sys[lib.system] = lib.root
-      end
-      skipped[lib.system] = nil
-    end
-  end
-  suggestions_by_sys = {}
-  for _, sug in ipairs(state.suggestions or {}) do
-    if sug.system and sug.system ~= "" and not suggestions_by_sys[sug.system] then
-      suggestions_by_sys[sug.system] = sug
-    end
-  end
-  build_specs(host_systems)
-  scan = state.scan or { running = false, roots = {}, by_system = {} }
-  local was_resuming = awaiting_resume_scan
-  local prev_stamp = resume_scan_stamp
-  awaiting_resume_scan = false
-  resume_scan_stamp = nil
-  local cur_stamp = scan_stamp(scan)
-  if scan.running then
-    phase = "scanning"
-    section = "buttons"
-    btn_focus = 1
-  elseif was_resuming and cur_stamp ~= nil and cur_stamp ~= prev_stamp then
-    phase = "results"
-    if scan.error and scan.error ~= "" then err_note = scan.error end
-    section = "buttons"
-    btn_focus = 1
-  end
-  if not user_moved then
-    section = "buttons"
-    btn_focus = 1
-  end
-  generation = generation + 1
-  publish()
-end
+------------------------------------------------------------------------
+-- Host reads.
 
-local function refresh_state()
-  refresh_seq = refresh_seq + 1
-  local seq = refresh_seq
-  library.folders_state(function(state, err)
-    if seq ~= refresh_seq then return end
+local function read_shares()
+  if reading.shares then return end
+  reading.shares = true
+  library.network_shares(function(res, err)
+    reading.shares = false
     if err then
-      -- Older or paired hosts may not serve folders_state; keep Continue
-      -- focused and say so in words rather than the transport error.
-      err_note = "Can't read the games folders on this FES right now. Continue, and add them later in Settings."
-      generation = generation + 1
-      publish()
-      return
+      shares.known, shares.unavailable = true, true
+    else
+      shares.known, shares.unavailable = true, false
+      shares.supported = res.supported == true
+      shares.list = res.shares or {}
     end
-    err_note = ""
-    apply_state(state)
+    changed(); publish()
   end)
 end
 
-local function roots_differ(current, next_roots)
-  if #current ~= #next_roots then return true end
-  for i = 1, #current do
-    if current[i].system ~= next_roots[i].system or current[i].root ~= next_roots[i].root then
-      return true
+local function read_drives()
+  if reading.drives then return end
+  reading.drives = true
+  library.usb_drives(function(list, err)
+    reading.drives = false
+    if err then
+      drives.known, drives.unavailable = true, true
+    else
+      drives.known, drives.unavailable, drives.list = true, false, list or {}
     end
-  end
-  return false
+    changed(); publish()
+  end)
 end
 
-start_scan_flow = function(save_first)
+local function read_scan()
+  if reading.scan then return end
+  reading.scan = true
+  library.scan_status(function(sc, err)
+    reading.scan = false
+    if not err and sc then scan = sc end
+    changed(); publish()
+  end)
+end
+
+local function find_servers()
+  if finding or not shares.supported or shares.unavailable then return end
+  finding = true
+  changed()
+  library.find_servers(function(list, err)
+    finding, found_once = false, true
+    if not err then servers = list or {} end
+    changed(); publish()
+  end)
+end
+
+local function read_folders(after)
+  library.folders_state(function(state, err)
+    if not err and state then
+      libraries = state.libraries or {}
+      if state.scan then scan = state.scan end
+    end
+    changed(); publish()
+    if after then after() end
+  end)
+end
+
+local function read_catalog()
+  if catalog_read then return end
+  catalog_read = true
+  catalog.snapshot(false, function(snap, err)
+    if err or not snap then return end
+    for _, c in ipairs(snap.cores or {}) do
+      local sys = c.system or ""
+      if sys ~= "" and not catalog_systems[sys] then
+        catalog_systems[sys] = { label = (c.family_label ~= "" and c.family_label) or c.label or sys }
+      end
+    end
+    changed(); publish()
+  end)
+end
+
+------------------------------------------------------------------------
+-- Moving between screens.
+
+local function go(to)
+  screen = to
+  note = ""
+  list_at = 1
+  if to == "found" then
+    found_at = 1
+    systems.refresh()
+    read_catalog()
+  end
+  changed(); publish()
+end
+
+local function open_folder(title, base, path, signed_in)
+  br = { title = title, base = base, path = path or base, signed_in = signed_in, loading = true }
+  go("browse")
+  local want = br
+  library.browse(br.path, function(listing, err)
+    if br ~= want then return end
+    br.loading = false
+    if err then
+      br.err = said(err)
+    else
+      br.listing = listing
+    end
+    changed(); publish()
+  end)
+end
+
+local function browse_to(path)
+  open_folder(br.title, br.base, path, br.signed_in)
+end
+
+-- After folders are saved the host has often scanned already; follow that
+-- scan, or start one.
+local function follow_scan(prev)
+  library.scan_status(function(sc, err)
+    if not err and sc and (sc.running or (sc.generation or 0) ~= (prev or 0)) then
+      scan = sc
+      busy = false
+      go(sc.running and "scanning" or "found")
+      return
+    end
+    library.start_scan(function(sc2, err2)
+      busy = false
+      if err2 then
+        note = said(err2)
+        changed(); publish()
+        return
+      end
+      scan = sc2 or scan
+      go(scan.running and "scanning" or "found")
+    end)
+  end)
+end
+
+-- Use this folder: sort it into systems and add those folders.
+local function use_folder(path)
   if busy then return end
   busy = true
-  refresh_seq = refresh_seq + 1
-  err_note = ""
-  local function finish_scan_status(sc)
-    scan = sc or { running = true, roots = {}, by_system = {} }
-    if scan.running then
-      phase = "scanning"
-      poll_elapsed = 0
-    else
-      phase = "results"
-      if scan.error and scan.error ~= "" then err_note = scan.error end
-    end
-    section = "buttons"
-    btn_focus = 1
-    generation = generation + 1
-    publish()
-  end
-  local function kick_scan()
-    library.start_scan(function(sc, scan_err)
-      busy = false
-      if scan_err then
-        err_note = scan_err
-        if phase == "scanning" then
-          phase = "results"
-          section = "buttons"
-          btn_focus = 1
-        end
-        generation = generation + 1
-        publish()
-        return
-      end
-      finish_scan_status(sc)
-    end)
-  end
-  if not save_first then
-    kick_scan()
-    return
-  end
-  local to_save = build_roots_to_save()
-  if #to_save == 0 then
-    busy = false
-    phase = "results"
-    section = "buttons"
-    btn_focus = 1
-    generation = generation + 1
-    publish()
-    return
-  end
-  if not roots_differ(libraries, to_save) then
-    kick_scan()
-    return
-  end
-  local prev_stamp = scan_stamp(scan)
-  scan = { running = true, roots = {}, by_system = {} }
-  phase = "scanning"
-  poll_elapsed = 0
-  section = "buttons"
-  btn_focus = 1
-  generation = generation + 1
-  publish()
-  library.save_folders(to_save, function(saved, save_err)
-    if save_err then
-      busy = false
-      phase = "configure"
-      section = "buttons"
-      btn_focus = 1
-      err_note = save_err
-      generation = generation + 1
-      publish()
-      refresh_seq = refresh_seq + 1
-      local seq = refresh_seq
-      library.folders_state(function(state, state_err)
-        if seq ~= refresh_seq then return end
-        if not state_err and state then
-          apply_state(state)
-          err_note = save_err
-          generation = generation + 1
-          publish()
-        end
-      end)
-      return
-    end
-    if saved and saved.libraries then
-      libraries = saved.libraries
-      configured_by_sys = {}
-      for _, lib in ipairs(libraries) do
-        if lib.system and lib.system ~= "" then
-          if not configured_by_sys[lib.system] then
-            configured_by_sys[lib.system] = lib.root
-          end
-          skipped[lib.system] = nil
-        end
-      end
-    end
-    -- PatchLibrarySettings already scans synchronously when roots change;
-    -- reuse its completed scan generation instead of traversing a second time.
-    library.scan_status(function(sc, status_err)
-      local sc_stamp = scan_stamp(sc)
-      if not status_err and sc and (sc.running or (sc_stamp ~= nil and sc_stamp ~= prev_stamp)) then
-        busy = false
-        finish_scan_status(sc)
-        return
-      end
-      kick_scan()
-    end)
-  end)
-end
-
-local function activate_local_button(b)
-  if not b or not b.op then return false end
-  if b.op == "scan" then
-    start_scan_flow(true)
-    return true
-  end
-  if b.op == "rescan" then
-    start_scan_flow(false)
-    return true
-  end
-  return false
-end
-
-function load()
-  publish()
-  refresh_state()
-end
-
-function on_resume()
-  awaiting_resume_scan = true
-  resume_scan_stamp = scan_stamp(scan)
-  refresh_state()
-end
-
-function update(dt)
-  if phase ~= "scanning" or polling then return end
-  poll_elapsed = poll_elapsed + (dt or 0)
-  if poll_elapsed < 0.25 then return end
-  poll_elapsed = 0
-  polling = true
-  library.scan_status(function(sc, err)
-    polling = false
-    if phase ~= "scanning" then
-      return
-    end
+  note = "Looking through " .. place_name(path) .. "…"
+  changed(); publish()
+  library.plan_folder(path, function(plan, err)
     if err then
-      if busy then
+      busy = false
+      note = said(err)
+      changed(); publish()
+      return
+    end
+    if #(plan.systems or {}) == 0 then
+      busy = false
+      note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      changed(); publish()
+      return
+    end
+    -- Save on top of the folders as they are now: the games page may have
+    -- added some since this screen last read them.
+    library.folders_state(function(state, state_err)
+      if state_err or not state then
+        busy = false
+        note = said(state_err or "Can't read the games folders right now.")
+        changed(); publish()
         return
       end
-      err_note = err
-      phase = "results"
-      section = "buttons"
-      btn_focus = 1
-      generation = generation + 1
-      publish()
-      return
-    end
-    if busy then
-      if sc and sc.running then
-        scan = sc
-        generation = generation + 1
-        publish()
+      libraries = state.libraries or {}
+      local roots, have = {}, {}
+      for _, lib in ipairs(libraries) do
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
+        have[(lib.system or "") .. "\0" .. (lib.root or "")] = true
       end
-      return
-    end
-    scan = sc or { running = false, roots = {}, by_system = {} }
-    if not scan.running then
-      phase = "results"
-      if scan.error and scan.error ~= "" then err_note = scan.error end
-      section = "buttons"
-      btn_focus = 1
-    end
-    generation = generation + 1
-    publish()
+      local added = 0
+      for _, p in ipairs(plan.systems) do
+        if not p.already_added and not have[p.system .. "\0" .. p.path] then
+          roots[#roots + 1] = { system = p.system, root = p.path }
+          added = added + 1
+        end
+      end
+      if added == 0 then
+        busy = false
+        go("found")
+        return
+      end
+      local prev = scan.generation or 0
+      library.save_folders(roots, function(saved, save_err)
+        if save_err then
+          busy = false
+          note = said(save_err)
+          changed(); publish()
+          return
+        end
+        libraries = (saved and saved.libraries) or libraries
+        follow_scan(prev)
+      end)
+    end)
   end)
 end
 
-function on_input(cmd)
-  if phase == "configure" then
-    if section == "rows" then
-      if cmd == "up" then
-        user_moved = true
-        row_focus = math.max(1, row_focus - 1)
-        publish()
-        return true
-      elseif cmd == "down" then
-        user_moved = true
-        if row_focus < #SPECS then
-          row_focus = row_focus + 1
-        else
-          section = "buttons"
-          btn_focus = 1
-        end
-        publish()
-        return true
-      elseif cmd == "sort" then
-        local sys = SPECS[row_focus].id
-        if configured_by_sys[sys] then
-          return false
-        end
-        skipped[sys] = not skipped[sys]
-        generation = generation + 1
-        publish()
-        return true
-      end
-      return false
+-- A share was picked: mount it (FES remembers it) and open its folders.
+local function pick_share(name)
+  if busy or not srv then return end
+  busy = true
+  note = "Opening " .. name .. "…"
+  changed(); publish()
+  library.add_share({ server = srv.address, share = name, username = srv.username, password = srv.password, domain = srv.domain }, function(sh, err)
+    busy = false
+    if err or not sh or not sh.mounted or (sh.path or "") == "" then
+      note = said(err or (sh and sh.error) or "That share didn't open.")
+      changed(); publish()
+      return
     end
-    local list = buttons()
-    if cmd == "up" and #SPECS > 0 then
-      user_moved = true
-      section = "rows"
-      row_focus = #SPECS
-      publish()
+    read_shares()
+    open_folder(srv.name .. " › " .. name, sh.path, sh.path, srv.username ~= "" and srv.username or "guest")
+  end)
+end
+
+local function list_server_shares()
+  local want = srv
+  srv.loading, srv.err, srv.login_needed = true, nil, false
+  changed(); publish()
+  library.list_shares({ address = srv.address, username = srv.username, password = srv.password, domain = srv.domain }, function(res, err)
+    if srv ~= want then return end
+    srv.loading = false
+    if err then
+      srv.err = said(err)
+    else
+      srv.shares = res.shares or {}
+      srv.login_needed = res.login_needed == true
+      if srv.want_share then
+        for _, name in ipairs(srv.shares) do
+          if string.lower(name) == string.lower(srv.want_share) then
+            srv.want_share = nil
+            pick_share(name)
+            return
+          end
+        end
+      end
+    end
+    changed(); publish()
+  end)
+end
+
+local function open_server(address, name, share)
+  srv = { address = address, name = (name ~= "" and name) or address, username = "", password = "", domain = "", want_share = share }
+  go("shares")
+  list_server_shares()
+end
+
+local function pick_drive(d)
+  if busy then return end
+  local label = (d.label ~= "" and d.label) or "USB drive"
+  if d.mounted and (d.path or "") ~= "" then
+    open_folder(label, d.path, d.path, nil)
+    return
+  end
+  busy = true
+  note = "Opening " .. label .. "…"
+  changed(); publish()
+  library.use_usb(d.id, function(drive, err)
+    busy = false
+    if err or not drive or (drive.path or "") == "" then
+      note = said(err or (drive and drive.error) or "That drive didn't open.")
+      changed(); publish()
+      return
+    end
+    read_drives()
+    open_folder(label, drive.path, drive.path, nil)
+  end)
+end
+
+------------------------------------------------------------------------
+-- On-screen keys, for those with no phone or computer to hand. A
+-- keyboard's typing reaches on_text while the keys are up.
+
+local KEY_ROWS = { "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._@", "!#$%&*+=?~" }
+local KEYS = {}
+for r, row in ipairs(KEY_ROWS) do
+  for c = 1, #row do
+    KEYS[#KEYS + 1] = { text = row:sub(c, c), row = r, col = c - 1, span = 1 }
+  end
+end
+KEYS[#KEYS + 1] = { label = "SHIFT", action = "shift", row = 6, col = 0, span = 2 }
+KEYS[#KEYS + 1] = { text = "\\", row = 6, col = 2, span = 1 }
+KEYS[#KEYS + 1] = { text = "/", row = 6, col = 3, span = 1 }
+KEYS[#KEYS + 1] = { label = "SPACE", text = " ", row = 6, col = 4, span = 2 }
+KEYS[#KEYS + 1] = { label = "DEL", action = "delete", row = 6, col = 6, span = 2 }
+KEYS[#KEYS + 1] = { label = "DONE", action = "done", row = 6, col = 8, span = 2 }
+local MAX_TYPED = 128
+
+local function key_label(k)
+  if k.label then return k.label end
+  if keys and keys.shift then return string.upper(k.text) end
+  return k.text
+end
+
+-- ask opens the keys: heading and hint say what to type, secret hides it,
+-- done(value) runs on DONE, and B on an empty field goes back to back_to.
+local function ask(heading, hint, value, secret, done)
+  keys = { heading = heading, hint = hint, value = value or "", secret = secret, done = done, back_to = screen, at = 1, shift = false }
+  room.text_input(true)
+  go("keys")
+end
+
+local function close_keys()
+  room.text_input(false)
+  local back = keys and keys.back_to or "ways"
+  keys = nil
+  go(back)
+end
+
+local function delete_char()
+  local v = keys.value
+  local cut = #v
+  while cut > 1 and v:byte(cut) >= 0x80 and v:byte(cut) < 0xC0 do cut = cut - 1 end
+  keys.value = v:sub(1, cut - 1)
+end
+
+local function press_key(k)
+  if k.action == "shift" then
+    keys.shift = not keys.shift
+  elseif k.action == "delete" then
+    delete_char()
+  elseif k.action == "done" then
+    local done, value = keys.done, keys.value
+    room.text_input(false)
+    screen = keys.back_to
+    keys = nil
+    done(value)
+    return
+  elseif #keys.value < MAX_TYPED then
+    keys.value = keys.value .. (keys.shift and string.upper(k.text) or k.text)
+  end
+  changed()
+end
+
+local function key_move(dx, dy)
+  local k = KEYS[keys.at]
+  if dx ~= 0 then
+    for i, o in ipairs(KEYS) do
+      if o.row == k.row and (dx > 0 and o.col == k.col + k.span or dx < 0 and o.col + o.span == k.col) then
+        keys.at = i
+        return
+      end
+    end
+    return
+  end
+  for i, o in ipairs(KEYS) do
+    if o.row == k.row + dy and k.col >= o.col and k.col < o.col + o.span then
+      keys.at = i
+      return
+    end
+  end
+end
+
+function on_text(text)
+  if screen ~= "keys" or not keys then return end
+  local left = MAX_TYPED - #keys.value
+  if left <= 0 then return end
+  keys.value = keys.value .. text:sub(1, left)
+  changed()
+end
+
+-- \\NAS\Games\NES, smb://nas/games, //nas/games or a bare name: the
+-- server and, when given, the share.
+local function parse_address(text)
+  local s = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  s = s:gsub("^[Ss][Mm][Bb]:", ""):gsub("\\", "/"):gsub("^/+", "")
+  local server, share = s:match("^([^/]+)/*([^/]*)")
+  return server or "", share or ""
+end
+
+local function type_address()
+  ask("TYPE THE SERVER'S ADDRESS", "Like \\\\NAS\\Games or 192.168.1.5. FES asks for a name and password if the server wants one.", "", false, function(value)
+    local server, share = parse_address(value)
+    if server == "" then go(keys and keys.back_to or "ways") return end
+    open_server(server, server_name(server), share ~= "" and share or nil)
+  end)
+end
+
+local function type_login()
+  if not srv then return end
+  local shown = srv.username
+  if srv.domain ~= "" then shown = srv.domain .. "\\" .. shown end
+  ask("NAME FOR " .. string.upper(srv.name), "The name you sign in to " .. srv.name .. " with. DOMAIN\\name works too.", shown, false, function(name)
+    local domain, user = name:match("^([^\\]+)\\(.+)$")
+    srv.domain, srv.username = domain or "", user or name
+    ask("PASSWORD FOR " .. string.upper(srv.name), "Typed letters show as dots.", "", true, function(password)
+      srv.password = password
+      go("shares")
+      list_server_shares()
+    end)
+  end)
+end
+
+------------------------------------------------------------------------
+-- Input.
+
+local function activate_ways()
+  local items = column(col)
+  local item = items[at]
+  if not item then return false end
+  if col == 4 then
+    if item.op == "found" then
+      read_scan()
+      go(scan.running and "scanning" or "found")
       return true
-    elseif cmd == "left" then
-      user_moved = true
-      btn_focus = math.max(1, btn_focus - 1)
-      publish()
-      return true
-    elseif cmd == "right" then
-      user_moved = true
-      btn_focus = math.min(#list, btn_focus + 1)
-      publish()
-      return true
-    elseif cmd == "select" then
-      return activate_local_button(list[btn_focus])
     end
     return false
   end
-
-  local list = buttons()
-  if cmd == "up" or cmd == "down" then
-    local top = math.max(1, #SPECS - fits + 1)
-    list_top = math.max(1, math.min(top, list_top + (cmd == "up" and -1 or 1)))
+  if item.kind == "share" then
+    local sh = item.share
+    if sh.mounted and (sh.path or "") ~= "" then
+      open_folder(server_name(sh.server) .. " › " .. (sh.share or ""), sh.path, sh.path, (sh.username or "") ~= "" and sh.username or "guest")
+    else
+      note = said(sh.error ~= "" and sh.error or "That share isn't open right now.")
+      changed()
+    end
     return true
-  elseif cmd == "left" then
-    btn_focus = math.max(1, btn_focus - 1)
-    publish()
+  elseif item.kind == "server" then
+    open_server(item.server.address, item.server.name or "", nil)
     return true
-  elseif cmd == "right" then
-    btn_focus = math.min(#list, btn_focus + 1)
-    publish()
+  elseif item.kind == "drive" then
+    pick_drive(item.drive)
     return true
-  elseif cmd == "select" then
-    return activate_local_button(list[btn_focus])
   end
   return false
 end
 
-local function focus_hit(id, run_local)
-  local rn = tonumber(string.match(id or "", "^row:(%d+)$"))
-  if rn and SPECS[rn] and phase == "configure" then
-    user_moved = true
-    section = "rows"
-    row_focus = rn
-    publish()
+local function activate_list()
+  local rows, list = list_rows(), screen_buttons()
+  if list_at <= #rows then
+    local row = rows[list_at]
+    if screen == "shares" then
+      pick_share(row.name)
+    elseif row.up then
+      browse_to(br.path:match("^(.*)/[^/]+$") or br.base)
+    else
+      browse_to(row.folder.path)
+    end
+    return true
+  end
+  local b = list[list_at - #rows]
+  if not b then return false end
+  if b.op == "use" then
+    use_folder(br.path)
+  elseif b.op == "back" then
+    go("ways")
+  end
+  return true
+end
+
+local function back()
+  if screen == "keys" then
+    if keys.value == "" then close_keys() else delete_char(); changed() end
+  elseif screen == "browse" and br and br.path ~= br.base then
+    browse_to(br.path:match("^(.*)/[^/]+$") or br.base)
+  elseif screen ~= "scanning" then
+    go("ways")
+  end
+  return true
+end
+
+local function move_ways(cmd)
+  if cmd == "left" or cmd == "right" then
+    if col == 4 then
+      local n = #way_buttons()
+      at = math.max(1, math.min(n, at + (cmd == "left" and -1 or 1)))
+    else
+      local step = cmd == "left" and -1 or 1
+      local c = col + step
+      while c >= 1 and c <= 3 and #column(c) == 0 do c = c + step end
+      if c >= 1 and c <= 3 then col, at = c, 1 end
+    end
+  elseif cmd == "up" then
+    if col == 4 then
+      col, at = 1, 1
+      for c = 2, 3 do
+        if #column(c) > 0 then col = c break end
+      end
+    else
+      at = math.max(1, at - 1)
+    end
+  elseif cmd == "down" then
+    if col ~= 4 and at < #column(col) then
+      at = at + 1
+    elseif col ~= 4 then
+      col, at = 4, 1
+    end
+  else
+    return false
+  end
+  changed(); publish()
+  return true
+end
+
+function on_input(cmd)
+  if cmd == "back" then return back() end
+  if screen == "keys" then
+    if cmd == "left" then key_move(-1, 0)
+    elseif cmd == "right" then key_move(1, 0)
+    elseif cmd == "up" then key_move(0, -1)
+    elseif cmd == "down" then key_move(0, 1)
+    elseif cmd == "select" then press_key(KEYS[keys.at]) return true
+    elseif cmd == "text_done" then press_key({ action = "done" }) return true
+    elseif cmd == "backspace" then delete_char()
+    else return false end
+    changed()
+    return true
+  end
+  if cmd == "details" or cmd == "search" then
+    -- Typing a server address only helps where this card opens shares.
+    if (screen == "ways" or screen == "browse") and shares.supported and not shares.unavailable then type_address() return true end
+    if screen == "shares" then type_login() return true end
+    return false
+  end
+  if screen == "ways" then
+    if cmd == "select" then return activate_ways() end
+    return move_ways(cmd)
+  end
+  if screen == "shares" or screen == "browse" then
+    local nrows, n = #list_rows(), #list_rows() + #screen_buttons()
+    if cmd == "up" then
+      list_at = list_at > nrows and math.max(1, nrows) or math.max(1, list_at - 1)
+    elseif cmd == "down" then
+      list_at = list_at < nrows and list_at + 1 or (list_at <= nrows and nrows + 1 or list_at)
+    elseif cmd == "left" and list_at > nrows then
+      list_at = math.max(nrows + 1, list_at - 1)
+    elseif cmd == "right" and list_at > nrows then
+      list_at = math.min(n, list_at + 1)
+    elseif cmd == "select" then
+      return activate_list()
+    else
+      return false
+    end
+    changed(); publish()
+    return true
+  end
+  if screen == "found" then
+    local nrows, n = #found_rows(), #found_rows() + #found_buttons()
+    if cmd == "up" then
+      found_at = found_at > nrows and math.max(1, nrows) or math.max(1, found_at - 1)
+    elseif cmd == "down" then
+      found_at = found_at < nrows and found_at + 1 or (found_at <= nrows and nrows + 1 or found_at)
+    elseif cmd == "left" and found_at > nrows then
+      found_at = math.max(nrows + 1, found_at - 1)
+    elseif cmd == "right" and found_at > nrows then
+      found_at = math.min(n, found_at + 1)
+    elseif cmd == "select" then
+      local b = found_buttons()[found_at - nrows]
+      if b and b.op == "ways" then go("ways") return true end
+      return false
+    else
+      return false
+    end
+    changed(); publish()
+    return true
+  end
+  return false
+end
+
+local function hit(id, run)
+  local c, i = string.match(id or "", "^item:(%d):(%d+)$")
+  if c and screen == "ways" then
+    col, at = tonumber(c), tonumber(i)
+    changed(); publish()
+    if run then activate_ways() end
     return
   end
-  local bn = tonumber(string.match(id or "", "^button:(%d+)$"))
-  local list = buttons()
-  if bn and list[bn] then
-    user_moved = true
-    section = "buttons"
-    btn_focus = bn
-    publish()
-    if run_local then activate_local_button(list[bn]) end
+  local n = tonumber(string.match(id or "", "^button:(%d+)$"))
+  if n then
+    if screen == "ways" then
+      col, at = 4, n
+      changed(); publish()
+      if run then activate_ways() end
+    elseif screen == "shares" or screen == "browse" then
+      list_at = #list_rows() + n
+      changed(); publish()
+      if run then activate_list() end
+    elseif screen == "found" then
+      found_at = #found_rows() + n
+      changed(); publish()
+      if run then on_input("select") end
+    end
+    return
+  end
+  local r = tonumber(string.match(id or "", "^row:(%d+)$"))
+  if r then
+    if screen == "found" then
+      found_at = r
+    else
+      list_at = r
+    end
+    changed(); publish()
+    if run and screen ~= "found" then activate_list() end
+    return
+  end
+  local k = tonumber(string.match(id or "", "^key:(%d+)$"))
+  if k and screen == "keys" and KEYS[k] then
+    keys.at = k
+    changed()
+    if run then press_key(KEYS[k]) end
   end
 end
 
-function on_hover(id) focus_hit(id, false) end
-function on_activate(id) focus_hit(id, true) end
+function on_hover(id) hit(id, false) end
+function on_activate(id) hit(id, true) end
 
-local function row_info(spec)
-  local sys = spec.id
-  local conf = configured_by_sys[sys]
-  local sug = suggestions_by_sys[sys]
-  local is_skipped = skipped[sys]
-  local sc = scan.by_system and scan.by_system[sys]
+------------------------------------------------------------------------
+-- Life cycle.
 
-  if phase == "scanning" then
-    if is_skipped or (not conf and not sug) then
-      return "Skipped", "Skipped", C.raised, C.secondary
-    end
-    local state = sc and sc.state or "waiting"
-    if state == "done" then
-      local detail = plural(sc.games or 0, "game")
-      if (sc.unrecognised or 0) > 0 then
-        detail = detail .. "  ·  " .. unrecognised_phrase(sc.unrecognised)
-      end
-      return detail, "Done", C.accent, C.on_accent
-    elseif state == "scanning" then
-      local checked = sc and sc.checked or 0
-      return plural(checked, "file") .. " checked", "Scanning", SUGGESTED_BG, C.text
-    elseif (sc and sc.offline) or state == "offline" then
-      local msg = (sc and sc.reason ~= "" and sc.reason) or "Folder unavailable"
-      return msg, "Offline", C.raised, C.text
-    elseif state == "error" or (sc and sc.reason ~= "") then
-      return (sc and sc.reason ~= "" and sc.reason) or "Scan error", "Error", C.raised, C.text
-    end
-    return "Waiting", "Waiting", C.raised, C.secondary
-  end
-
-  if phase == "results" then
-    if is_skipped or (not conf and not sc) then
-      return "No folder chosen", "Skipped", C.raised, C.secondary
-    end
-    if sc and (sc.offline or sc.state == "offline") then
-      local msg = (sc.reason ~= "" and sc.reason) or "Folder unavailable"
-      local detail = conf and (conf .. "  ·  " .. msg) or msg
-      return detail, "Offline", C.raised, C.text
-    end
-    if sc and (sc.state == "error" or sc.reason ~= "") then
-      local msg = (sc.reason ~= "" and sc.reason) or "Scan error"
-      local detail = conf and (conf .. "  ·  " .. msg) or msg
-      return detail, "Error", C.raised, C.text
-    end
-    if not sc then
-      if scan.error and scan.error ~= "" then
-        local detail = conf and (conf .. "  ·  " .. scan.error) or scan.error
-        return detail, "Error", C.raised, C.text
-      end
-      if conf then
-        return "No games found in " .. conf, "No games yet", C.raised, C.secondary
-      end
-      return "No folder chosen", "Skipped", C.raised, C.secondary
-    end
-    local chip = (sc.games or 0) > 0 and plural(sc.games, "game") or "No games yet"
-    local detail = conf or ""
-    if (sc.games or 0) == 0 and conf then
-      detail = "No games found in " .. conf
-    end
-    if (sc.unrecognised or 0) > 0 then
-      local u = unrecognised_phrase(sc.unrecognised)
-      detail = detail ~= "" and (detail .. "  ·  " .. u) or u
-    end
-    if detail == "" then
-      detail = (scan.error and scan.error ~= "") and scan.error or "No games found"
-    end
-    return detail, chip, C.raised, C.text
-  end
-
-  -- configure phase
-  if is_skipped then
-    return "Skipped: add a folder any time in Settings", "Skipped", C.raised, C.secondary
-  end
-  if conf then
-    return conf, "Set", C.accent, C.on_accent
-  end
-  if sug then
-    local name = (sug.label ~= "" and sug.label) or (sug.rel_path ~= "" and sug.rel_path) or sug.path
-    local detail = name
-    if (sug.game_count or 0) > 0 then
-      detail = detail .. "  ·  " .. plural(sug.game_count, "game")
-    end
-    return detail, "Suggested", SUGGESTED_BG, C.text
-  end
-  return "No likely folder found", "Unset", C.raised, C.secondary
+function load()
+  systems.refresh()
+  publish()
+  read_folders()
+  read_shares()
+  read_drives()
 end
 
--- The retro chip colours for row_info's state colours.
-local function chip_fill(t, bg)
-  if bg == C.accent then return t.secondary end
-  if bg == SUGGESTED_BG then return t.highlight end
-  return t.bevel_light
+function on_resume()
+  -- Back from Settings › Games folders: the folders may have changed.
+  read_folders(function() if screen == "found" then read_scan() end end)
+end
+
+function update(dt)
+  dt = dt or 0
+  if screen == "scanning" then
+    scan_wait = scan_wait + dt
+    if scan_wait >= 0.5 and not polling_scan then
+      scan_wait = 0
+      polling_scan = true
+      library.scan_status(function(sc, err)
+        polling_scan = false
+        if screen ~= "scanning" then return end
+        if err then note = said(err) go("found") return end
+        scan = sc or scan
+        if not scan.running then go("found") return end
+        changed()
+      end)
+    end
+    return
+  end
+  if screen ~= "ways" and screen ~= "found" then return end
+  poll_wait = poll_wait + dt
+  if poll_wait >= POLL_EVERY then
+    poll_wait = 0
+    read_scan()
+    if screen == "ways" then
+      read_shares()
+      read_drives()
+    end
+  end
+  if screen == "ways" and shares.known and shares.supported and not shares.unavailable then
+    find_wait = find_wait - dt
+    if find_wait <= 0 and not finding then
+      find_wait = FIND_EVERY
+      find_servers()
+    end
+  end
+end
+
+------------------------------------------------------------------------
+-- Drawing.
+
+local function th() return room.theme end
+
+-- A plate of two lines: name over a dimmer detail. Returns nothing.
+local function plate(g, x, y, w, h, name, detail, focused, opts)
+  opts = opts or {}
+  local t = th()
+  local under = "raised"
+  if focused then
+    retro.select_bar(g, x, y, w, h)
+    under = "highlight"
+  else
+    retro.bevel(g, x, y, w, h)
+  end
+  local tx = x + 6
+  if opts.fam then
+    local mw = math.floor((h - 6) * 1.4)
+    S.mark(g, F, opts.fam, x + 3, y + 3, mw, h - 6)
+    tx = x + mw + 10
+  elseif opts.tag then
+    local tw = 30
+    retro.rect(g, x + 3, y + 3, tw, h - 6, t.bevel_dark)
+    retro.text(g, retro.fit(g, opts.tag, tw - 4), x + 3 + math.floor(tw / 2), y + math.floor((h - 8) / 2), { title = true, color = t.bevel_light, on = t.bevel_dark, align = "center" })
+    tx = x + tw + 10
+  end
+  local right = x + w - 6
+  if opts.chip then
+    local cw = retro.measure(g, opts.chip, 8, t.title_face)
+    retro.text(g, opts.chip, right, y + math.floor((h - 8) / 2), { title = true, color = t.on_accent, on = under, align = "right" })
+    right = right - cw - 10
+  end
+  local avail = math.max(20, right - tx)
+  if detail and detail ~= "" then
+    retro.text(g, retro.fit(g, name or "", avail), tx, y + 2, { color = t.on_accent, on = under })
+    retro.text(g, retro.fit(g, detail, avail), tx, y + 13, { color = t.on_accent, on = under, dim = true })
+  else
+    retro.text(g, retro.fit(g, name or "", avail), tx, y + math.floor((h - 10) / 2), { color = t.on_accent, on = under })
+  end
+  if focused then retro.focus(g, x, y, w, h) end
+end
+
+-- Wrapped text inside a card. Returns the y below it.
+local function card_text(g, str, x, y, w, opts)
+  return S.text(g, str, x, y, w, opts)
+end
+
+local function draw_qr(g, x, y, size, text)
+  local code = room.qr(text)
+  if not code then return false end
+  local quiet = 2
+  local n = code.size + quiet * 2
+  local m = math.max(1, math.floor(size / n))
+  local side = m * n
+  retro.rect(g, x, y, side, side, "#FFFFFF")
+  for r, row in ipairs(code.rows) do
+    local c = 1
+    while c <= #row do
+      if row:sub(c, c) == "1" then
+        local e = c
+        while e < #row and row:sub(e + 1, e + 1) == "1" do e = e + 1 end
+        retro.rect(g, x + (quiet + c - 1) * m, y + (quiet + r - 1) * m, (e - c + 1) * m, m, "#000000")
+        c = e + 1
+      else
+        c = c + 1
+      end
+    end
+  end
+  return side
+end
+
+local function arrived_line()
+  local list, total = games_by_system()
+  if total == 0 then return "No games yet" end
+  local parts = { plural(total, "game") }
+  for i = 1, math.min(3, #list) do
+    parts[#parts + 1] = system_label(list[i].system) .. " " .. list[i].games
+  end
+  return table.concat(parts, "  ·  ")
+end
+
+local function card_focus(c, i)
+  return screen == "ways" and col == c and at == i
+end
+
+local function draw_page_card(g, x, y, w, h)
+  local t = th()
+  local cy = S.panel(g, x, y, w, h, "FROM A COMPUTER OR PHONE")
+  local st = room.setup_status()
+  local page = st.games_page or ""
+  local ix, iw = x + 8, w - 16
+  if page == "" then
+    cy = card_text(g, "Turn on this FES's games page in Settings › Storage to drop games in from a browser.", ix, cy + 4, iw, { on = "raised" })
+  else
+    local side = draw_qr(g, ix, cy + 2, math.min(72, math.floor(iw * 0.42)), page) or 0
+    local tx = ix + side + 8
+    local tw = x + w - 8 - tx
+    retro.text(g, "Scan, or open", tx, cy + 4, { color = t.on_accent, on = "raised", dim = true })
+    retro.text(g, "the address below", tx, cy + 15, { color = t.on_accent, on = "raised", dim = true })
+    if (st.games_page_pin or "") ~= "" then
+      retro.text(g, "PIN", tx, cy + 32, { color = t.on_accent, on = "raised", dim = true })
+      retro.text(g, retro.fit(g, st.games_page_pin, tw), tx, cy + 44, { title = true, size = 16, color = t.on_accent, on = "raised" })
+    end
+    cy = cy + math.max(side, 64) + 6
+    retro.text(g, retro.fit(g, (page:gsub("^https?://", "")), iw), ix, cy, { title = true, color = t.on_accent, on = "raised" })
+    cy = card_text(g, "Drop game files into the page. They land on this FES's card, sorted by system.", ix, cy + 14, iw, { on = "raised", dim = true, max_lines = 4 })
+  end
+  local ay = math.max(cy + 4, y + h - 44)
+  retro.text(g, "Arrived so far", ix, ay, { color = t.on_accent, on = "raised", dim = true })
+  card_text(g, arrived_line(), ix, ay + 13, iw, { on = "raised", max_lines = 2 })
+  if card_focus(1, 1) then retro.focus(g, x, y, w, h) end
+end
+
+local function items_window(items, c, room_for)
+  local first = 1
+  if col == c and #items > room_for then
+    first = math.max(1, math.min(at - room_for + 1, #items - room_for + 1))
+  end
+  return first, math.min(#items, first + room_for - 1)
+end
+
+local function draw_share_card(g, x, y, w, h)
+  local cy = S.panel(g, x, y, w, h, "ON A NETWORK SHARE")
+  local ix, iw = x + 8, w - 16
+  if shares.unavailable then
+    card_text(g, "Network shares open on a kit. This FES can't reach them.", ix, cy + 4, iw, { on = "raised" })
+    return
+  end
+  if shares.known and not shares.supported then
+    card_text(g, "This FES's card can't open network shares yet. A newer SD card adds them; until then use the games page or a USB drive.", ix, cy + 4, iw, { on = "raised" })
+    return
+  end
+  local items = share_items()
+  cy = card_text(g, #items > 0 and "Found on your network:" or "", ix, cy + 2, iw, { on = "raised", max_lines = 1 })
+  local tail = 84
+  local room_for = math.max(1, math.floor((y + h - tail - cy) / (ROW_H + ROW_GAP)))
+  local first, last = items_window(items, 2, room_for - ((finding or not found_once) and 1 or 0))
+  for i = first, last do
+    local item = items[i]
+    local name, detail
+    if item.kind == "share" then
+      name = server_name(item.share.server) .. " › " .. (item.share.share or "")
+      detail = item.share.mounted and "Added" or ((item.share.error or "") ~= "" and said(item.share.error) or "Not open right now")
+    else
+      name = string.upper(item.server.name ~= "" and item.server.name or item.server.address)
+      detail = item.server.address
+    end
+    plate(g, ix, cy, iw, ROW_H, name, detail, card_focus(2, i))
+    retro.hit(g, "item:2:" .. i, ix, cy, iw, ROW_H)
+    cy = cy + ROW_H + ROW_GAP
+  end
+  if finding or not found_once then
+    plate(g, ix, cy, iw, ROW_H, "Looking…", "", false)
+    cy = cy + ROW_H + ROW_GAP
+  elseif #items == 0 then
+    cy = card_text(g, "FES found no file servers. They show up here once they are on.", ix, cy, iw, { on = "raised", dim = true, max_lines = 2 })
+  end
+  cy = card_text(g, "Pick one, then a folder. Nothing is copied.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 3 })
+  card_text(g, "Not listed? Type its address on your phone, or press Y here.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 3 })
+end
+
+local function draw_usb_card(g, x, y, w, h)
+  local cy = S.panel(g, x, y, w, h, "ON A USB DRIVE")
+  local ix, iw = x + 8, w - 16
+  if drives.unavailable then
+    card_text(g, "USB drives for games work on a kit.", ix, cy + 4, iw, { on = "raised" })
+    return
+  end
+  local items = drive_items()
+  local room_for = math.max(1, math.floor((y + h - 60 - cy) / (ROW_H + ROW_GAP)))
+  local first, last = items_window(items, 3, room_for)
+  cy = cy + 2
+  for i = first, last do
+    local d = items[i].drive
+    local detail = (d.error or "") ~= "" and said(d.error) or (d.games and "Has games" or "No games found yet")
+    plate(g, ix, cy, iw, ROW_H, string.upper((d.label ~= "" and d.label) or "USB drive"), detail, card_focus(3, i))
+    retro.hit(g, "item:3:" .. i, ix, cy, iw, ROW_H)
+    cy = cy + ROW_H + ROW_GAP
+  end
+  card_text(g, "Plug a drive into the FES and it shows up here. Nothing is copied; keep the drive plugged in to play.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 6 })
+end
+
+local function draw_list(g, x, y, w, bottom, rows, focus_at)
+  local room_for = math.max(1, math.floor((bottom - y + ROW_GAP) / (ROW_H + ROW_GAP)))
+  local first = 1
+  if focus_at <= #rows and #rows > room_for then
+    first = math.max(1, math.min(focus_at - room_for + 1, #rows - room_for + 1))
+  end
+  for i = first, math.min(#rows, first + room_for - 1) do
+    local row = rows[i]
+    local ry = y + (i - first) * (ROW_H + ROW_GAP)
+    plate(g, x, ry, w, ROW_H, row.name, row.detail, focus_at == i, { tag = row.tag, fam = row.fam, chip = row.chip })
+    retro.hit(g, "row:" .. i, x, ry, w, ROW_H)
+  end
+  if first + room_for - 1 < #rows then
+    retro.text(g, (#rows - (first + room_for - 1)) .. " more ▼", x + w, bottom + 2, { face = "pixel", color = th().highlight, on = "background", align = "right" })
+  end
+end
+
+local function folder_detail(f)
+  if (f.files or 0) > 0 then return plural(f.files, "file") end
+  if (f.folders or 0) > 0 then return plural(f.folders, "folder") end
+  return "empty"
+end
+
+local function draw_side(g, x, y, w, h, heading, paragraphs)
+  local cy = S.panel(g, x, y, w, h, heading)
+  for _, p in ipairs(paragraphs) do
+    cy = card_text(g, p, x + 8, cy + 4, w - 16, { on = "raised", dim = true }) + 6
+  end
+end
+
+local function games_page_words()
+  local st = room.setup_status()
+  local page = (st.games_page or ""):gsub("^https?://", "")
+  if page == "" then return "the FES's games page" end
+  return page
+end
+
+local function draw_keys(g, x, y, w)
+  local t = th()
+  retro.bevel(g, x, y, w, 20)
+  local shown = keys.secret and string.rep("•", #keys.value) or keys.value
+  retro.text(g, retro.fit(g, shown .. (retro.cursor_on() and "_" or ""), w - 12), x + 6, y + 6, { color = t.on_accent, on = "raised" })
+  y = y + 28
+  local cols = 10
+  local kw = math.floor((w - (cols - 1) * 4) / cols)
+  local kh = 18
+  for i, k in ipairs(KEYS) do
+    local kx = x + k.col * (kw + 4)
+    local ky = y + (k.row - 1) * (kh + 4)
+    local width = k.span * kw + (k.span - 1) * 4
+    local under = "raised"
+    if keys.at == i then
+      retro.select_bar(g, kx, ky, width, kh)
+      under = "highlight"
+    else
+      retro.bevel(g, kx, ky, width, kh)
+    end
+    retro.text(g, key_label(k), kx + math.floor(width / 2), ky + 5, { title = true, color = t.on_accent, on = under, align = "center" })
+    retro.hit(g, "key:" .. i, kx, ky, width, kh)
+    if keys.at == i then retro.focus(g, kx, ky, width, kh) end
+  end
+end
+
+local function legend()
+  if screen == "keys" then return "A Type   B Delete   D-pad Move" end
+  if screen == "browse" then return "A Open   Y Type an address   B Back" end
+  if screen == "shares" then return "A Open   Y Sign in   B Back" end
+  if screen == "found" then return "A Choose   B Back   D-pad Move" end
+  if screen == "scanning" then return "Looking through your games…" end
+  if col ~= 4 then return "A Choose   Y Type an address   B Back   D-pad Move" end
+  return "A Choose   B Back   D-pad Move"
+end
+
+local function reuse_key()
+  local st = room.setup_status()
+  return table.concat({ screen, generation, col, at, list_at, found_at, st.games_page or "", st.games_page_pin or "" }, "|")
 end
 
 function draw()
+  if S.reuse(reuse_key()) then return end
   local g = S.grid()
-  local t = room.theme
-  local list = buttons()
-
-  local legend = "A Choose   B Back   D-pad Move"
-  if phase == "configure" and section == "rows" then
-    local spec = SPECS[row_focus]
-    if spec and configured_by_sys[spec.id] then
-      legend = "A Change folder   B Back   D-pad Move"
-    else
-      legend = "A Choose folder   X Skip system   B Back"
-    end
-  elseif phase == "scanning" then
-    legend = #SPECS > fits and "Up/Down Scroll   Scanning configured folders…" or "Scanning configured folders…"
-  elseif phase == "results" then
-    legend = #SPECS > fits and "A Choose   B Back   Up/Down Scroll" or "A Choose   B Back   D-pad Move"
-  end
-  S.frame(g, room.title, legend)
-
+  local t = th()
+  S.frame(g, room.title, legend())
   local x, y = g.left, g.top
   local w = g.right - g.left
-  local headline = "WHERE ARE YOUR GAMES?"
-  if phase == "scanning" then
-    headline = "SCANNING YOUR FOLDERS"
-  elseif phase == "results" then
-    headline = "SCAN RESULTS"
-  end
-  y = S.title(g, headline, x, y, w)
-  local sub = "Choose a folder for each computer, on a USB drive, the SD card or a network share. FES only reads these folders; it never moves, renames or creates files."
-  if err_note ~= "" then sub = err_note end
-  y = S.text(g, sub, x, y, w, { color = err_note ~= "" and t.highlight or t.secondary, dim = err_note == "", max_lines = 2 })
-  y = y + 4
-
   local buttons_y = g.bottom - S.BUTTON_H
-  local gap, row_h = 4, 30
-  fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
-  local single = false
-  if #SPECS == 0 then
-    S.text(g, "No machine on this FES reads games from a folder yet.", x, y, w)
-  end
-  -- The list scrolls to keep the focused row in view.
-  local first = 1
-  if #SPECS > fits then
-    if phase == "configure" then
-      local anchor = section == "rows" and row_focus or 1
-      first = math.max(1, math.min(anchor - math.floor(fits / 2), #SPECS - fits + 1))
-    else
-      first = math.max(1, math.min(list_top, #SPECS - fits + 1))
-    end
-    if first > 1 then retro.text(g, "▲", g.right - 8, y - 10, { face = "pixel", color = t.highlight, on = "background" }) end
-    if first + fits - 1 < #SPECS then
-      local more = #SPECS - (first + fits - 1)
-      retro.text(g, more .. " more ▼", g.right, buttons_y + 4, { face = "pixel", color = t.highlight, on = "background", align = "right" })
-    end
-  end
-  for i = first, math.min(#SPECS, first + fits - 1) do
-    local spec = SPECS[i]
-    local ry = y + (i - first) * (row_h + gap)
-    local focused = phase == "configure" and section == "rows" and row_focus == i
-    local under = "raised"
-    if focused then
-      retro.select_bar(g, x, ry, w, row_h)
-      under = "highlight"
-    else
-      retro.bevel(g, x, ry, w, row_h)
-    end
-    retro.hit(g, "row:" .. i, x, ry, w, row_h)
-    local detail, chip_label, chip_bg = row_info(spec)
-    local cw = S.chip(g, chip_label, x + w - 6, ry + math.floor((row_h - 12) / 2), chip_fill(t, chip_bg))
-    local mh = row_h - 6
-    local mw = single and 0 or math.floor(mh * 1.4)
-    if not single then S.mark(g, F, spec.fam, x + 3, ry + 3, mw, mh) end
-    local tx = x + 3 + mw + 8
-    local name_w = math.floor(w * 0.26)
-    local dx = tx + name_w + 8
-    local davail = math.max(40, x + w - 12 - cw - dx)
-    local ty = ry + math.floor((row_h - 14) / 2)
-    retro.text(g, retro.fit(g, spec.label, name_w), tx, ty, { color = t.on_accent, on = under })
-    retro.text(g, retro.fit(g, detail, davail), dx, ty, { color = t.on_accent, on = under, dim = true })
-    if focused then retro.focus(g, x, ry, w, row_h) end
-  end
+  local list = screen_buttons()
 
-  S.buttons(g, x, buttons_y, list, (section == "buttons") and btn_focus or 0)
+  if screen == "ways" then
+    y = S.title(g, "WHERE ARE YOUR GAMES?", x, y, w)
+    y = S.text(g, note ~= "" and note or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local gap = 8
+    local cw = math.floor((w - 2 * gap) / 3)
+    local ch = buttons_y - 10 - y
+    draw_page_card(g, x, y, cw, ch)
+    draw_share_card(g, x + cw + gap, y, cw, ch)
+    draw_usb_card(g, x + 2 * (cw + gap), y, w - 2 * (cw + gap), ch)
+    S.buttons(g, x, buttons_y, list, col == 4 and at or 0)
+  elseif screen == "shares" then
+    y = S.title(g, "SHARES ON " .. string.upper(srv.name), x, y, w)
+    y = S.text(g, note ~= "" and note or "Pick the share that holds your games.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local lw = math.floor(w * 0.62)
+    local rows = {}
+    for _, r in ipairs(list_rows()) do rows[#rows + 1] = { name = r.name } end
+    if srv.loading then
+      S.text(g, "Asking " .. srv.name .. " for its shares…", x, y, lw)
+    elseif srv.err then
+      S.text(g, srv.err, x, y, lw, { color = t.highlight })
+    elseif srv.login_needed then
+      S.text(g, srv.name .. " wants a name and password before it lists its shares.", x, y, lw)
+    elseif #rows == 0 then
+      S.text(g, srv.name .. " listed no shares for this account.", x, y, lw)
+    end
+    draw_list(g, x, y, lw, buttons_y - 12, rows, list_at)
+    local who = srv.username ~= "" and srv.username or "guest"
+    local words = {}
+    if srv.login_needed then
+      words[1] = "Type the name and password on your phone or computer at " .. games_page_words() .. " › Network share."
+    else
+      words[1] = "FES asks the server as " .. who .. ". To sign in as someone else, use " .. games_page_words() .. " › Network share."
+    end
+    words[2] = "Only if you have no phone or computer: Y opens the on-screen keys here."
+    draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "SIGNED IN AS " .. who, words)
+    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
+  elseif screen == "browse" then
+    y = S.title(g, retro.fit(g, "PICK A FOLDER ON " .. string.upper((br.title:match("^[^›]+") or br.title):gsub("%s+$", "")), w), x, y, w)
+    y = S.text(g, note ~= "" and note or "Pick the folder that holds your games, even if they are split into a folder per system. FES looks inside for you.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 })
+    local crumb = br.title
+    if br.path ~= br.base then crumb = crumb .. " › " .. br.path:sub(#br.base + 2):gsub("/", " › ") end
+    retro.text(g, retro.fit(g, crumb, w), x, y, { title = true, color = t.text, on = "background" })
+    y = y + 14
+    local lw = math.floor(w * 0.66)
+    local rows = {}
+    for _, r in ipairs(list_rows()) do
+      if r.up then
+        rows[#rows + 1] = { name = "Up one level", tag = "▲" }
+      else
+        rows[#rows + 1] = { name = r.folder.name, detail = folder_detail(r.folder), tag = "DIR" }
+      end
+    end
+    if br.loading then
+      S.text(g, "Opening…", x, y, lw)
+    elseif br.err then
+      S.text(g, br.err, x, y, lw, { color = t.highlight })
+    elseif #rows == 0 or (#rows == 1 and rows[1].tag == "▲") then
+      local files = br.listing and br.listing.files or 0
+      S.text(g, files > 0 and ("No folders here, " .. plural(files, "file") .. ". Use this folder if your games are these files.") or "This folder is empty.", x, y + ((#rows == 1) and (ROW_H + ROW_GAP) or 0), lw)
+    end
+    draw_list(g, x, y, lw, buttons_y - 12, rows, list_at)
+    local side = {}
+    if br.signed_in then
+      side[1] = br.signed_in == "guest" and "FES opened this share without a name or password." or ("FES signed in to this share as " .. br.signed_in .. ".")
+      side[2] = "Use this folder adds the folders it holds per system. Nothing is copied: keep the share on to play."
+      draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "SIGNED IN AS " .. br.signed_in, side)
+    else
+      side[1] = "Use this folder adds the folders it holds per system. Nothing is copied: keep the drive plugged in to play."
+      draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "ON THIS DRIVE", side)
+    end
+    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
+  elseif screen == "keys" then
+    y = S.title(g, keys.heading, x, y, w)
+    y = S.text(g, keys.hint, x, y, w, { color = t.secondary, max_lines = 2 }) + 6
+    draw_keys(g, x + math.floor(w * 0.1), y, math.floor(w * 0.8))
+  elseif screen == "scanning" then
+    y = S.title(g, "LOOKING THROUGH YOUR GAMES", x, y, w)
+    y = S.text(g, note ~= "" and note or "FES is reading the folders you picked. This can take a minute for a big collection.", x, y, w, { color = t.secondary, max_lines = 2 }) + 6
+    local rows = {}
+    for _, row in ipairs((games_by_system())) do
+      rows[#rows + 1] = { name = system_label(row.system), detail = plural(row.games, "game") .. " so far", fam = system_art(row.system) }
+    end
+    draw_list(g, x, y, w, buttons_y - 12, rows, 0)
+    S.buttons(g, x, buttons_y, list, 1)
+  elseif screen == "found" then
+    local rows_data, total = games_by_system()
+    local places, seen = {}, {}
+    for _, lib in ipairs(libraries) do
+      local base = place_name(lib.root):match("^(.-) › ") or place_name(lib.root)
+      if not seen[base] then seen[base] = true; places[#places + 1] = base end
+    end
+    y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
+    local where = ""
+    if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
+    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local rows = {}
+    for _, row in ipairs(found_rows()) do
+      if row.unsorted then
+        rows[#rows + 1] = { name = "Not sorted", detail = plural(row.unsorted, "file") .. " FES couldn't place", tag = "?", chip = "Choose system" }
+      else
+        local srcs, sseen = {}, {}
+        for _, lib in ipairs(libraries) do
+          if lib.system == row.system then
+            local p = place_name(lib.root)
+            if not sseen[p] then sseen[p] = true; srcs[#srcs + 1] = p end
+          end
+        end
+        local chip = "Ready"
+        if not system_installed(row.system) then
+          chip = catalog_systems[row.system] and "Needs the core" or "No core yet"
+        end
+        rows[#rows + 1] = {
+          name = system_label(row.system),
+          detail = plural(row.games, "game") .. (#srcs > 0 and ("  ·  " .. table.concat(srcs, ", ")) or ""),
+          fam = system_art(row.system),
+          chip = chip,
+        }
+      end
+    end
+    local _ = rows_data
+    draw_list(g, x, y, w, buttons_y - 12, rows, found_at)
+    S.buttons(g, x, buttons_y, list, found_at > #rows and (found_at - #rows) or 0)
+  end
+  S.painted()
 end

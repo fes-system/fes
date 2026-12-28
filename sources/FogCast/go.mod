@@ -3,9 +3,9 @@ module github.com/fes-system/fes/sources/software
 go 1.26.5
 
 require (
-	github.com/fes-system/fes/sources/software/appliance v0.0.0
-	github.com/fes-system/fes/sources/fpga/expansion v0.0.0
 	github.com/brutella/dnssd v1.2.14
+	github.com/fes-system/fes/sources/fpga/expansion v0.0.0
+	github.com/fes-system/fes/sources/software/appliance v0.0.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/mdns v1.0.6
 	github.com/hirochachacha/go-smb2 v1.1.0
@@ -18,6 +18,10 @@ require (
 	gosqlite.org v0.14.0
 	modernc.org/sqlite v1.55.0
 )
+
+require github.com/hanwen/go-fuse/v2 v2.11.0
+
+require rsc.io/qr v0.2.0
 
 replace github.com/fes-system/fes/sources/software/appliance => ./appliance
 

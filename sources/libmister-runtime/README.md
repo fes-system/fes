@@ -8,6 +8,11 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
+The [DE25 Model 3 loader](docs/support-matrix.md#de25-sega-model-3-fesfabricde25-model3-loader-10--11)
+initializes the 128 KiB Backup RAM on every launch. With no RAM save it
+starts from zero before applying image data. A saved RAM image takes
+precedence over image data. The 93C46 EEPROM has its own save file.
+
 The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCast/docs/core-package-library.md#dreamcast-gdi)
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
@@ -155,6 +160,15 @@ whose configuration string names SNES, `MisterSnesImage` first does what Main's
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
 mirrored up to a power of two. Like Main, it leaves the block empty for a
 Sufami Turbo cartridge loaded on its own at offset zero.
+
+The experimental DE25 Linux PC Engine port (`mister.fes-pce`) accepts
+a library disc and the user's headerless 256 KiB System Card. An ISO uses
+a single Mode 1 data track. BIN/CUE and CHD use a port with `S0,ISOPCD`
+and can contain both Mode 1 and audio tracks. The 900 MiB stream limit
+includes the card and disc metadata. The runtime keeps the disc read-only
+and serves sectors on demand. This launch path does not export backup RAM.
+Cartridges still use the ordinary file path.
+
 The experimental DE25 Linux Sega CD port (`mister.megacd`) uses the same
 bound `FESMCD1` stream as DE10. Supply a local 128 KiB BIOS and a BIN/CUE
 or CHD game through FogCast. The runtime services the drive through the
@@ -217,8 +231,10 @@ declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
 the MRA names, and the presenter uses it in place of the core's rotation until
 the next game or session. The picture's shape stays the core's.
 
-The experimental JTFRAME CPS ports use that file path for every download
-and require a nonempty ROM at index 0.
+The experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports use that file path
+for every download and require a nonempty ROM at index 0.
+For `mister.jtcps15`, the runtime sends the MRA's EEPROM defaults at
+index 2 and restores any saved settings before releasing reset.
 For `mister.jtcps2` a library-bound FESMRA1 stream can reach 64 MiB.
 The runtime checks the staged file's size, download table and full library
 digest before transfer. Unbound media and other arcade streams keep their
@@ -267,9 +283,9 @@ an interface without the ones it extends, or any other format or version is
 refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
-`misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
-DE25 transport against the Verilated RTL of all three machines. Host software
-coverage only; DE25 hardware acceptance of these machines does not exist.
+The Atari ST family's `boards/de25nano/atari-st/driver_proof.py` runs this
+driver and its DE25 transport against that machine's Verilated RTL. Host
+software coverage only; no hardware is involved.
 
 The static format5 variant additionally requires the optional
 `fes.expansion.zx81-bus` 2.0 declaration. It retains all nine required standard
@@ -646,7 +662,7 @@ optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016
 `OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
 contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
 admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
-declared slots. For MiSTer shell cores other than PSX, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
+declared slots. For MiSTer shell cores other than PSX, PC Engine, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
 also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
 payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
 `ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the
@@ -776,3 +792,20 @@ lexicographical `*.sf2`), logging and falling back to a silent sink if absent
 or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
+
+For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
+interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
+`Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`
+(pure AT command state machine with guard-time `+++` escape and incomplete-escape
+flush), and `Pc386SerialService` (dedicated non-blocking POSIX TCP worker with
+off-mutex async hostname resolution and pending-call disconnect monitoring) bridge
+COM1 (NS16550A at `0x3F8`) in four modes: `off`, `modem`, `tcp_client`, and
+`tcp_listen`. `load_library_core` accepts an optional `"serial"` object
+(`{"mode": string, "remote": string, "listen_port": uint16, "turbo_baud": bool}`)
+validated and bound in `PreparePc386Serial`; cores that do not declare
+`fes.fabric.pc386-serial` reject any mode other than `off` before quiescing or
+reprogramming a running core. Changes take effect on the next core launch.
+Host unit and ASan/UBSan tests (`pc386_serial_test`, `pc386_serial_service_test`,
+`protocol_test`, `production_hardware_test`) pass and DE25 `core+sw` smoke HIL
+passed on `724dd0565`; live COM1 `COM1TEST.COM` end-to-end modem/TCP hardware
+acceptance remains pending.

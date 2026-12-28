@@ -75,6 +75,10 @@ type SetupStatus struct {
 	Next, NextLabel string
 	// Note is the last update action's outcome.
 	Note string
+	// GamesPage is the address of the kit's web page for adding games from
+	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
+	// off); GamesPage is "" without a page or a network address.
+	GamesPage, GamesPagePIN string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -183,6 +187,9 @@ type Options struct {
 	// Released reports whether a core's catalog entry puts it in a planned
 	// release. Nil releases nothing.
 	Released func(coreID string) bool
+	// ReleaseLabel supplies an optional setup hint on the releases worker.
+	// Its display text has no effect on a game's launch eligibility.
+	ReleaseLabel func(context.Context, hostclient.Game) string
 	// CoreName names a core from its catalog entry, falling back to the
 	// package's own name. Nil uses the package name.
 	CoreName func(coreID, fallback string) string
@@ -252,6 +259,8 @@ type Instance struct {
 	// pads is room.pads(); padsGen changes with every SetPads.
 	pads    []Pad
 	padsGen uint64
+	// prompts are the glyphs room.hint draws, by button word.
+	prompts map[string]string
 
 	frame         Frame
 	building      *Frame
@@ -319,6 +328,7 @@ type asyncResult struct {
 	transient      bool
 	more           bool
 	games          []hostclient.Game
+	releaseLabels  []string
 	homeFamily     bool
 	titleCount     *int
 	cancelled      *atomic.Bool
@@ -345,8 +355,12 @@ type asyncResult struct {
 	foldersState   *foldersStatePayload
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
-	hardwareRead   bool
-	hardwareSave   bool
+	// plain is a result already in JSON shape (maps, slices, strings,
+	// numbers, bools), turned into Lua tables as it is.
+	plain        any
+	hasPlain     bool
+	hardwareRead bool
+	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string

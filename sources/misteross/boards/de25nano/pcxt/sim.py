@@ -56,7 +56,7 @@ def sources(output):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     build = load(HERE / "build.py", "de25_pcxt_build")
     derive = load(HERE / "derive.py", "de25_pcxt_derive")
-    st = load(BOARD / "atari-st/derive.py", "de25_pcxt_st_derive")
+    shared_sdram = load(BOARD / "machine/sdram.py", "de25_pcxt_sdram")
     (output / "generated").mkdir(exist_ok=True)
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
         (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes()
@@ -64,12 +64,10 @@ def sources(output):
     for name, data in derive.control_rom((ROOT.parent.parent / build.UCODE).read_bytes()).items():
         (output / name).write_bytes(data)
     sdram = output / "sdram_addon_port_de25.v"
-    sdram.write_bytes(st.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
+    sdram.write_bytes(shared_sdram.retarget_sdram((ROOT / "cores/fes-ramtest/rtl/sdram_addon_port.v").read_bytes())[0])
     pcxt_sys = output / "pcxt_system_de25.sv"
     pcxt_sys.write_bytes(derive.strip_unused_video((PCXT / "rtl/pcxt_system.sv").read_bytes())[0])
-    transport = output / "fes_de25_computer_transport.v"
-    transport.write_bytes(st.transport((BOARD / "zx81-hps/fes_de25_computer.v").read_bytes())[0])
-    return [HERE / "fes_de25_pcxt_standard.v", transport, sdram, pcxt_sys,
+    return [HERE / "fes_de25_pcxt_standard.v", SHARED / "fes_de25_computer_transport.v", sdram, pcxt_sys,
             ROOT / "cores/fes-ramtest/rtl/sdram_cas3_capture.v",
             SHARED / "fes_pcxt_core.v", SHARED / "fes_pcxt_firmware.v", SHARED / "fes_gp_crossing.v",
             SHARED / "fes_firmware_upload.v", SHARED / "fes_computer_mailbox.v",
@@ -86,7 +84,7 @@ def sources(output):
 
 
 def includes(output):
-    return [output, COMMON / "generated", COMMON / "rtl", SHARED / "generated", BOARD / "zx81-hps",
+    return [output, COMMON / "generated", COMMON / "rtl", SHARED, SHARED / "generated",
             BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386",
             PCXT / "vendor/kf8255", COMMON / "vendor/kf8253", COMMON / "vendor/kf8259"]
 

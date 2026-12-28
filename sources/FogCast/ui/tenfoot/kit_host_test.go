@@ -780,7 +780,10 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			}
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			defer app.Stop()
-			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			app.SetCoreRecords([]corecatalog.CoreRecord{
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.sms", System: "sms", Origin: corecatalog.OriginFESNative}},
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}},
+			})
 			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID, Cartridge: true}, {CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}, {CoreID: "fes.zx81", PackageID: zxPackage}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
 			app.HandleCommand(CmdSelect, time.Now())
@@ -792,6 +795,91 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 					}
 				case <-time.After(testwait.Timeout):
 					t.Fatalf("waiting for %s; status=%q destination=%+v", want, app.Snapshot().Status, app.Snapshot().Room.Destination)
+				}
+			}
+		})
+	}
+}
+
+// A system installed after the launcher read its inventory (first-run setup,
+// Get More) starts a cartridge from the system view on the first press. A
+// refused start says why on that view.
+func TestSystemViewStartsACartridgeOnACoreInstalledSinceTheInventoryRead(t *testing.T) {
+	nesPackage := strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		name    string
+		now     []localcores.Core
+		listErr error
+		want    string // the refusal, empty when the game starts
+	}{
+		{"installed since", []localcores.Core{{CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}}, nil, ""},
+		{"still missing", nil, nil, "No NES core is installed."},
+		{"unreadable", nil, localcores.ErrUnavailable, "Could not check the installed cores. Press Start again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan string, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/library/local-core-entry":
+					var req struct {
+						PackageID string `json:"package_id"`
+						GameID    string `json:"game_id"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					requests <- "prepare " + req.GameID + " " + req.PackageID
+					_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "mister.nes", PackageID: nesPackage})
+				case "/api/v1/games/prepared":
+					_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Game", State: "available", RootOnline: true, Launchable: true})
+				case "/api/v1/session/launch":
+					requests <- "launch"
+					_, _ = w.Write([]byte(`{"state":"active"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			pack := testRoomPack(t, coreRoomID, `
+function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="nes",state="available",launchable=false}}} end
+function on_input(cmd) if cmd == "select" then session.launch_cartridge("cartridge", "mister.nes") return true end end
+function draw() end`)
+			room, err := rooms.New(pack, rooms.Options{Width: 1280, Height: 720})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer room.Close()
+			if err := room.Load(); err != nil {
+				t.Fatal(err)
+			}
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+			defer app.Stop()
+			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			local := &fakeLocalCores{}
+			app.SetKitLocal(local, &fakePadFeed{})
+			app.kitHost, app.room = true, room
+			local.mu.Lock()
+			local.cores, local.listErr = tc.now, tc.listErr
+			local.mu.Unlock()
+			room.Input("select")
+			app.mu.Lock()
+			app.applyRoomActionsLocked()
+			app.mu.Unlock()
+			if tc.want != "" {
+				waitFor(t, app, "the refusal in the footer", func(s Snapshot) bool { return roomFooterStatus(s) == tc.want })
+				select {
+				case got := <-requests:
+					t.Fatalf("refused start sent %q", got)
+				default:
+				}
+				return
+			}
+			for _, want := range []string{"prepare cartridge " + nesPackage, "launch"} {
+				select {
+				case got := <-requests:
+					if got != want {
+						t.Fatalf("got %s, want %s", got, want)
+					}
+				case <-time.After(testwait.Timeout):
+					t.Fatalf("waiting for %s; status=%q", want, app.Snapshot().Status)
 				}
 			}
 		})

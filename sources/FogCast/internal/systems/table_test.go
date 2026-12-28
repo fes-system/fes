@@ -31,6 +31,7 @@ func TestSMBFolderUsesMappedAlias(t *testing.T) {
 	}{
 		{protocol.SystemGameBoy, "gb"},
 		{protocol.SystemGBA, "gba"},
+		{protocol.NDSPlatform, "Nintendo DS"},
 		{protocol.SystemPCE, "pce"},
 		{protocol.SystemGameGear, "gg"},
 		{protocol.SystemGameBoyColor, "Game Boy Color"},

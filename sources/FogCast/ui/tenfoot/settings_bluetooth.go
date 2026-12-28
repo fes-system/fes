@@ -30,8 +30,11 @@ type BluetoothStatus struct {
 	PairingRemaining time.Duration
 	ConnectedCount   int
 	Devices          []BluetoothDevice
-	BondsPending     bool
-	BondsSaveFailed  bool
+	// PairedAddress is the device that paired in the last pairing window,
+	// where the adapter says so.
+	PairedAddress   string
+	BondsPending    bool
+	BondsSaveFailed bool
 }
 
 // BluetoothController connects Settings › Bluetooth to a local Bluetooth stack.
@@ -125,15 +128,15 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 	switch {
 	case st.PairingActive:
 		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
-			pairValue = fmt.Sprintf("Pairing (%ds)  ·  A stop", sec)
+			pairValue = a.padHintLocked(fmt.Sprintf("Pairing (%ds)  ·  A stop", sec))
 		} else {
-			pairValue = "Pairing  ·  A stop"
+			pairValue = a.padHintLocked("Pairing  ·  A stop")
 		}
 	case st.DongleConnected:
 		if a.settingsConfirm == "bt-pair" {
-			pairValue = "A again to pair a nearby pad or keyboard"
+			pairValue = a.padHintLocked("A again to pair a nearby pad or keyboard")
 		} else {
-			pairValue = "A pair (30s)"
+			pairValue = a.padHintLocked("A pair (30s)")
 		}
 	}
 	rows := []SettingsRow{
@@ -160,7 +163,7 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 		var value string
 		switch {
 		case a.settingsConfirm == id:
-			value = "A again to forget"
+			value = a.padHintLocked("A again to forget")
 		case dev.Connected:
 			if dev.Slot > 0 {
 				value = fmt.Sprintf("Connected  ·  P%d", dev.Slot)
@@ -206,7 +209,52 @@ func (a *App) toggleSettingsBluetoothPairingLocked() {
 	if err := a.bluetooth.StartBluetoothPairing(defaultBluetoothPairingDuration); err != nil {
 		a.settingsStatus = settingsStatusError(err)
 	} else {
-		a.settingsStatus = "Put the pad or keyboard in pairing mode (30s)"
+		a.settingsStatus = bluetoothPairPrompt
+		a.bluetoothPairing = map[string]bool{}
+		for _, dev := range st.Devices {
+			a.bluetoothPairing[dev.Address] = true
+		}
+	}
+	a.status = a.settingsStatus
+}
+
+// bluetoothPairPrompt stands on the status line while the pairing window is
+// open; followBluetoothPairingLocked then puts the result there.
+const bluetoothPairPrompt = "Put the pad or keyboard in pairing mode"
+
+// followBluetoothPairingLocked says how a pairing window opened in Settings
+// ended: with the device that paired, or without one. An adapter that does not
+// name that device has added it to the list; a known one that reconnected was
+// there already.
+func (a *App) followBluetoothPairingLocked() {
+	if a.bluetoothPairing == nil {
+		return
+	}
+	st := a.bluetoothStatusLocked()
+	if st.PairingActive {
+		return
+	}
+	before := a.bluetoothPairing
+	a.bluetoothPairing = nil
+	if a.settingsStatus != bluetoothPairPrompt {
+		return
+	}
+	a.settingsStatus = "No new device paired. Select Pair a device to try again."
+	if !st.DongleConnected {
+		a.settingsStatus = "The Bluetooth adapter was unplugged"
+	}
+	for _, dev := range st.Devices {
+		if dev.Address == st.PairedAddress || st.PairedAddress == "" && !before[dev.Address] {
+			name := strings.TrimSpace(dev.Name)
+			if name == "" {
+				name = "Device"
+			}
+			a.settingsStatus = name + " is paired"
+			if dev.Connected {
+				a.settingsStatus += " and connected"
+			}
+			break
+		}
 	}
 	a.status = a.settingsStatus
 }

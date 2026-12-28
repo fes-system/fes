@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/pelletier/go-toml/v2"
@@ -41,7 +42,14 @@ type Core struct {
 	Inputs     []string `json:"inputs,omitempty"`
 	// Cartridge is true when the package boots one cartridge image a kit
 	// host can prepare from a scanned folder game (corepackage.TakesCartridge).
-	Cartridge   bool `json:"cartridge,omitempty"`
+	Cartridge bool `json:"cartridge,omitempty"`
+	// Settings shows a setting only while an installed core uses it:
+	// VideoParts is a linked video part socket (Video preference),
+	// CPUPicture a picture the CPU draws through HDMI (Picture effects), and
+	// MIDI the PC's General MIDI synth (PC MIDI synth).
+	VideoParts  bool `json:"video_parts,omitempty"`
+	CPUPicture  bool `json:"cpu_picture,omitempty"`
+	MIDI        bool `json:"midi,omitempty"`
 	installPath string
 }
 
@@ -329,7 +337,22 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 	needs, block, launchable := descriptorNeeds(d)
 	return Core{CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d), installPath: path}
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d),
+		VideoParts: descriptorHas(d, expansion.VideoSlot, expansion.NativeVideoSlot),
+		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
+		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}
+}
+
+// descriptorHas reports that the package declares any of the interfaces.
+func descriptorHas(d corepackage.Descriptor, ids ...string) bool {
+	for _, iface := range d.Interfaces {
+		for _, id := range ids {
+			if iface.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // descriptorInputs names the input devices a package requires: "keyboard"
@@ -396,6 +419,11 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 		if iface.ID == "fes.fabric.video.native-pixels" {
 			return "parts", "Needs a video part", false
 		}
+	}
+	// The package alone cannot start a DS session. The paired launcher
+	// supplies both a scanned card and its backup capacity.
+	if d.Core.ID == protocol.NDSCore {
+		return "unsupported", "Choose a DS game in the paired launcher", false
 	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
 	// library path splices the machine ROM after package identity is fixed, but

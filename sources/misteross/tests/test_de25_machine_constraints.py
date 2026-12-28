@@ -9,8 +9,6 @@ import unittest
 
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano"
 SDCS = (
-    BOARD / "atari-st/atari-st-clocks.sdc",
-    BOARD / "c64/c64-clocks.sdc",
     BOARD / "pcxt/pcxt-clocks.sdc",
 )
 

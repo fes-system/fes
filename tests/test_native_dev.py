@@ -327,7 +327,7 @@ class NativeDevTest(unittest.TestCase):
             packages = []
             for index, (core_id, selection_name, package_id) in enumerate((
                     ('fes.pong', 'fes-pong.package-selection.toml', 'a' * 64),
-                    ('fes.zx81', 'fes-zx81.package-selection.toml', 'b' * 64))):
+                    ('fes.pc286', 'fes-pc286.package-selection.toml', 'b' * 64))):
                 package_source = root / core_id
                 package_source.mkdir()
                 (package_source / 'manifest.toml').write_bytes(f'manifest-{index}'.encode())
@@ -371,22 +371,22 @@ class NativeDevTest(unittest.TestCase):
                     packages)
 
             flattened = [' '.join(str(value) for value in args) for args, _ in calls]
-            self.assertTrue(any('FES_PACKAGE_IDS=fes.pong,fes.zx81' in call for call in flattened))
+            self.assertTrue(any('FES_PACKAGE_IDS=fes.pong,fes.pc286' in call for call in flattened))
             self.assertTrue(any('FES_PONG_PACKAGE_DIR=' + str(root / 'fes.pong') in call
                                 for call in flattened))
-            self.assertTrue(any('FES_ZX81_PACKAGE_DIR=' + str(root / 'fes.zx81') in call
+            self.assertTrue(any('FES_PC286_PACKAGE_DIR=' + str(root / 'fes.pc286') in call
                                 for call in flattened))
             self.assertGreaterEqual(len(native_container_envs), 2)
             for env in native_container_envs:
-                self.assertEqual(env['FES_PACKAGE_IDS'], 'fes.pong,fes.zx81')
+                self.assertEqual(env['FES_PACKAGE_IDS'], 'fes.pong,fes.pc286')
                 self.assertEqual(env['FES_PONG_PACKAGE_DIR'], str(root / 'fes.pong'))
-                self.assertEqual(env['FES_ZX81_PACKAGE_DIR'], str(root / 'fes.zx81'))
+                self.assertEqual(env['FES_PC286_PACKAGE_DIR'], str(root / 'fes.pc286'))
             output = root / 'out/native-integration-dev/development'
             self.assertEqual(build.verify_package_outputs(output, packages), [
                 'fes-pong.package-selection.toml',
                 'core-packages/' + 'a' * 64 + '/manifest.toml',
                 'core-packages/' + 'a' * 64 + '/core.rbf',
-                'fes-zx81.package-selection.toml',
+                'fes-pc286.package-selection.toml',
                 'core-packages/' + 'b' * 64 + '/manifest.toml',
                 'core-packages/' + 'b' * 64 + '/core.rbf',
             ])

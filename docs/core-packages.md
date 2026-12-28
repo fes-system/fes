@@ -18,16 +18,15 @@ The locked idle core is the in-tree misteross seal
 bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
-(`fes.menu`, `fes.pong`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`,
-`fes.c64`, `fes.spectrum`, `fes.riscv`, `fes.ramtest` and
+(`fes.menu`, `fes.pong`, `fes.coleco`,
+`fes.c64`, `fes.spectrum`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
 `fes.pc386`). The default
 target-image selector installs the closed package set containing only
 `fes.menu` display firmware. All playable systems are installed
-independently. The first-party catalog excludes SMS and SG-1000; their recipes
-remain available for development. Coleco and Atari ST installations need
+independently. Coleco and Atari ST installations need
 their matching Direct/Scanlines video parts; firmware remains user-supplied.
 Their package builds and timing results no longer gate the default OS image.
 `fes.pcxt-dos` is the sole installable PC/XT package, built with Quartus. Its producer gates reported
@@ -38,8 +37,7 @@ For a deliberately expanded image selection, optional-core omission still uses
 See [core status](core-status.md) for package evidence.
 
 Package IDs and payload digests are recorded in generated per-core selection
-files, including `fes-sms.package-selection.toml`,
-`fes-sg1000.package-selection.toml` and `fes-spectrum.package-selection.toml`.
+files, such as `fes-spectrum.package-selection.toml`.
 A successful package-only C64 preparation would use
 `fes-c64.package-selection.toml`.
 The selected FPGA sources are the tracked
@@ -51,8 +49,7 @@ The locks currently contain the same Mistral commit and the same Yosys
 `config/core-recipes.toml` for each registered producer's current lock and HIP
 settings. Freeze-scaffold
 compose is documented in [FPGA cartridge expansion](fpga-expansion.md).
-An older sealed SMS package does not accept a bitstream built from a later
-tree. See [FES ZX81](fes-zx81.md) for the ZX81 machine contract.
+See [FES ZX81](fes-zx81.md) for the ZX81 machine contract.
 
 The default `native-integration-dev` profile installs the locked idle RBF and
 `fes.menu`. Playable cores are separate installations.
@@ -105,20 +102,16 @@ This path needs no Python on the kit and requires runtime capability
 `rom_linking: 1`. Status records the map, source ROM and programmed RBF digests;
 restart adoption independently reconstructs the retained programmed bytes.
 
-The ZX81, SMS, SG-1000, Apple II, Commodore 64, ZX Spectrum 48K and Atari ST
+The ZX81, Commodore 64, ZX Spectrum 48K and Atari ST
 producers export format 3 when sealed. The factory Coleco and development
 MegaCart producers export format 4.
 Other core producers retain format 2 and their current media/firmware paths
-until explicitly converted. SMS requires an exact 32 KiB `cartridge-rom`;
-SG-1000 requires an exact 16 KiB `cartridge-rom`; factory Coleco requires an
+until explicitly converted. The factory Coleco requires an
 exact 8 KiB `coleco-bios` and 16 KiB `coleco-cart`. Pad a shorter fixed-map
-cartridge with `0xff` before import. Apple II requires an exact 16 KiB
-`apple2-firmware` image covering `$C000–$FFFF`; its slot cards and floppy
-media are separate inputs (see the
-[core README](../sources/misteross/cores/fes-apple2/README.md)).
+cartridge with `0xff` before import.
 All C64 and C64C models on DE10 and DE25 use one 36 KiB `c64-firmware`
 image with 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541
-ROM in that order. [FES Open C64](../sources/misteross/firmware/c64/README.md)
+ROM in that order. [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md)
 builds that input from free sources. The disk interface is `fes.media.c64-disk` 1.0, an exact
 174,848-byte `.d64` on media unit 0, read only. Its two cartridge sockets are
 the optional `fes.expansion.c64-bus` 1.0.
@@ -289,8 +282,6 @@ fes-menu.package-selection.toml
 fes-pong.package-selection.toml
 fes-zx81.package-selection.toml
 fes-coleco.package-selection.toml
-fes-sms.package-selection.toml
-fes-sg1000.package-selection.toml
 fes-spectrum.package-selection.toml
 fes-ramtest.package-selection.toml
 core-packages/<package-id>/manifest.toml
@@ -409,9 +400,8 @@ The legacy `fes.media.blob` 1.0 target transport accepts 1 through 16,384 bytes
 (16 KiB), with either `fes.simple-computer` 1.0 or `fes.application` 1.0.
 That limit is unchanged. The
 implemented `fes.media.blob-stream` 1.0 transport is a distinct interface, not
-a widening of legacy blob 1.0. Stream-enabled SMS supports 1 through 32,768
-bytes (32 KiB) on its fixed `0x0000–0x7fff` map. The selected Coleco application
-package also supports streamed media up to 32 KiB, mapped at `0x8000–0xffff`.
+a widening of legacy blob 1.0. The selected Coleco application
+package supports streamed media up to 32 KiB, mapped at `0x8000–0xffff`.
 Coleco images of at most 16 KiB retain the existing mirroring; larger images
 return `0xff` beyond the committed length. Both transports use the library
 media role `blob`; the role alone does not identify the transport or capacity.

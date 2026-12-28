@@ -131,7 +131,7 @@ local function stat_box(g, x, y, w, h, number, label, sub)
   retro.text(g, retro.fit(g, sub, w - 16), x + 8, y + 36, { color = t.on_accent, on = "raised", dim = true })
 end
 
-function draw()
+local function draw_screen(sum)
   local g = S.grid()
   local t = room.theme
   S.frame(g, room.title, "A Choose   B Back   D-pad Move")
@@ -141,10 +141,6 @@ function draw()
   y = S.text(g, "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
   y = y + 4
 
-  local sum = summary()
-  -- The library total also counts games no machine here plays, and a game
-  -- that two machines play once.
-  if all_games then sum.games, sum.known, sum.more = all_games, true, false end
   local bw = math.floor((w - 16) / 3)
   local bh = 54
   -- No count from any machine is an unreachable library only when the
@@ -168,7 +164,7 @@ function draw()
   if #sum.firmware > 0 then
     retro.text(g, "NEEDS YOUR FIRMWARE FILES", x, y, { title = true, color = t.secondary, on = "background" })
     y = y + 12
-    local hint = "Open it on SYSTEMS, then Y Menu › Firmware says which files and where they go."
+    local hint = "Open it on SYSTEMS, then " .. room.hint("Y Menu") .. " › Firmware says which files and where they go."
     for _, f in ipairs(sum.firmware) do
       if y + 22 > buttons_y - 30 then break end
       retro.bevel(g, x, y, w, 18)
@@ -197,4 +193,30 @@ function draw()
   end
 
   S.buttons(g, x, buttons_y, BUTTONS, focus)
+end
+
+-- The summary with the library total, which also counts games no machine
+-- here plays, and a game that two machines play once.
+local function full_summary()
+  local sum = summary()
+  if all_games then sum.games, sum.known, sum.more = all_games, true, false end
+  return sum
+end
+
+-- An unchanged screen keeps the frame already presented. The key holds
+-- everything the page shows, so a slow draw on a busy DE25 costs one
+-- frame, not every frame.
+function draw()
+  local sum = full_summary()
+  local parts = { focus, tostring(skipped_any()), tostring(sum.checking), sum.games, tostring(sum.more), tostring(sum.known),
+    sum.ready, sum.on_kit, tostring(F.library_failed()) }
+  for _, f in ipairs(sum.firmware) do
+    parts[#parts + 1] = table.concat({ "fw", f.label, detail(f) or "", tostring(F.icon(f) ~= nil) }, "\2")
+  end
+  for _, item in ipairs(sum.by_system) do
+    parts[#parts + 1] = table.concat({ "sys", item.fam.label, item.line or "", tostring(F.icon(item.fam) ~= nil) }, "\2")
+  end
+  if S.reuse(table.concat(parts, "\1")) then return end
+  draw_screen(sum)
+  S.painted()
 end

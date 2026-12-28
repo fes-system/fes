@@ -89,14 +89,6 @@ class Derivations(unittest.TestCase):
         with self.assertRaises(ValueError):
             derive.retarget_vic(source.replace(derive.VIC_SCANOUT_MARKER, b""))
 
-    def test_transport_slice_is_the_shared_module(self):
-        source = (HERE.parent / "zx81-hps/fes_de25_computer.v").read_bytes()
-        result, _ = derive.transport(source)
-        self.assertEqual(result.count(b"\nmodule "), 1)
-        self.assertIn(b"module fes_de25_computer_transport (", result)
-        with self.assertRaises(ValueError):
-            derive.transport(source.replace(derive.TRANSPORT_MARKER, b""))
-
     def test_no_cyclone_primitive_is_staged(self):
         build = load("build")
         files, _, _ = build.board.component_files(build, build.board.capture(build))
@@ -123,8 +115,7 @@ class Derivations(unittest.TestCase):
                 for included in includes:
                     self.assertIn(Path(included.decode()).name, staged, name)
         self.assertEqual(set(derived), {"c64_machine_de25.sv", "c64_ram_de25.v", "c64_color_ram_de25.v",
-            "c64_d64_medium_de25.sv", "c64_vic_de25.v", "c64_sid_8580_lookup_de25.sv",
-            "fes_de25_computer_transport.v"})
+            "c64_d64_medium_de25.sv", "c64_vic_de25.v", "c64_sid_8580_lookup_de25.sv"})
         self.assertEqual(build.FIRMWARE_BYTES, {"c64": 36864})
 
     def test_signoff_bases_match_c64_sdc_and_sources(self):

@@ -40,21 +40,22 @@ NATIVE_COMPUTER_CONTRACT_INPUTS = frozenset({
 })
 
 
-# One declaration of what the DE25 combined client proof reads.
-# boards/de25nano/link-proof/zx81-computer/proof.py snapshots and hashes these
-# files, and affected.plan runs the proof for a change to one of them, so a
-# file cannot reach the proof without a pull request that changes it running it
-# (DeanoC/fes#1842).
+# One declaration of what the DE25 combined client proof reads: the reference
+# computer's own directory, the shared RTL it exercises and the runtime sources
+# of its client. affected.plan runs the proof for a change to one of them, so a
+# pull request cannot change such a file without running it (DeanoC/fes#1842).
+# The shared Z80 and the RAM test's font have benches of their own; the nightly
+# covers them here.
 DE25_COMBINED_PROOF_TREES = (
     # (directory, patterns, recursive)
-    ('sources/misteross/boards/de25nano/link-proof/zx81-computer', ('*.cpp', '*.hpp'), False),
-    ('sources/misteross/boards/de25nano/zx81-hps/cosim', ('*.hpp',), False),
+    ('sources/misteross/boards/de25nano/reference-computer',
+     ('*.sv', '*.v', '*.vh', '*.asm', '*.py', '*.cpp', '*.hpp'), True),
 )
 # The runtime headers the proof's client actually compiles: the include
 # closure of client.cpp, de25_computer.cpp and de25_pr_control.cpp. This used
 # to be every *.hpp under src/native, so every MegaCD, PCE CD or pc386 header
-# ran the ZX81 proof.
-# boards/de25nano/link-proof/build_test.py compares this list with the
+# ran the proof.
+# tests/test_de25nano_reference_computer.py compares this list with the
 # compiler's own dependency output, so it cannot drift from what is built.
 DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
     'sources/libmister-runtime/src/native/artifacts.hpp',
@@ -82,12 +83,15 @@ DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
     'sources/libmister-runtime/src/native/platform.hpp',
 )
 DE25_COMBINED_PROOF_FILES = (
-    'sources/misteross/boards/de25nano/link-proof/zx81-computer/sim_top.v',
-    'sources/misteross/boards/de25nano/link-proof/zx81-computer/proof.py',
+    'sources/misteross/boards/de25nano/link-proof/fpga/shell.v',
+    'sources/misteross/boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
+    'sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+    'sources/misteross/boards/de25nano/shared-rtl/fes_de25_computer_transport.v',
+    'sources/misteross/boards/de25nano/shared-rtl/generated/fes_de25_computer.vh',
+    'sources/misteross/cores/fes-common/generated/fes_computer.vh',
     'sources/libmister-runtime/include/libmister-runtime/runtime.h',
     'sources/libmister-runtime/src/native/de25_computer.cpp',
     'sources/libmister-runtime/src/native/de25_pr_control.cpp',
-    'sources/misteross/boards/de25nano/zx81-hps/client_proof.py',
 ) + DE25_COMBINED_PROOF_RUNTIME_HEADERS
 
 
@@ -137,17 +141,18 @@ VIDEO_FILES = frozenset({
     'scripts/native_dev.py', 'scripts/environment.py',
     'config/core-recipes.toml', 'config/cores.toml', 'config/mister-port-producer.toml',
     'scripts/cores.py',
+    'tests/factory_video_evidence.py',
     'tests/test_factory_video_parts.py',
     'tests/test_factory_video_publication.py',
 })
 # misteross is narrowed to the producer software, toolchain pins and the core
-# trees the Coleco/ST video-part recipes hash; its tests, docs, Makefile,
+# trees the Coleco video-part recipes hash; its tests, docs, Makefile,
 # experiments and unrelated cores stay routine. Scheduled runs remain full.
 VIDEO_ROOTS = ('sources/misteross/scripts', 'sources/misteross/expansion',
                'sources/misteross/toolchain.lock', 'sources/misteross/toolchains',
                'sources/misteross/cores/fes-common', 'sources/misteross/cores/fes-coleco',
-               'sources/misteross/cores/fes-atari-st', 'sources/misteross/cores/fes-c64',
-               'sources/misteross/cores/fes-ramtest', 'sources/misteross/cores/fes-zx81',
+               'sources/misteross/cores/fes-c64',
+               'sources/misteross/cores/fes-ramtest',
                'sources/FogCast/corepackage', 'sources/FogCast/corecatalog')
 # Host consumers of package/video admission; their *_test.go files stay routine.
 VIDEO_CONSUMER_ROOTS = ('sources/FogCast/catalog', 'sources/FogCast/fogcast')
@@ -249,7 +254,7 @@ def _classify(path):
 def video_producer_input(path):
     """A video-mode input that the Python video-part producers can read.
 
-    The producer evidence suites build Coleco/ST parts from misteross and parent
+    The producer evidence suites build Coleco parts from misteross and parent
     scripts only. FogCast paths select video mode for the publication suites,
     which build a FogCast consumer, not for the producer evidence.
     """

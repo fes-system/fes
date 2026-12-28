@@ -373,9 +373,12 @@ The existing request shape is unchanged:
 {"protocol":2,"operation":"set_controller","package_id":"<64 lowercase hex>","expected_generation":3,"port":0,"buttons":17,"keypad":0}
 ```
 
-A `fes.computer` package that declares `fes.gamepad.ports` accepts it on
-ControllerButtons (opcode 4). There is no keypad on this ABI: a nonzero
-`keypad` is `unsupported_interface` and reaches no hardware.
+The usual `fes.computer` path for `fes.gamepad.ports` uses ControllerButtons
+(opcode 4). The DE25 Nintendo DS loader accepts all twelve digital buttons
+through its Keys register. On either port, bits 0 through 11 of `buttons`
+mean Up, Down, Left, Right, A, B, Select, Start, X, Y, L and R. Each update
+replaces that port's state. A held button stays down until both ports
+release it. A nonzero `keypad` is unsupported on this ABI.
 
 ### `insert_media`
 

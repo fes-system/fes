@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from boards.de25nano.producers import build_menu_package as menu, build_zx81_package as zx81
+from boards.de25nano.producers import build_menu_package as menu
 from boards.de25nano.package.export_core_package import build_identity, verify_record_source_at_revision
 from scripts.source_closure import imports
 
@@ -18,17 +18,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProductionIdentityTests(unittest.TestCase):
+    """A core family runs these over its own producer by overriding these three."""
+    producers = (menu,)
+    core = 'cores/fes-menu'
+
+    def capture(self, producer):
+        return producer.scanout(ROOT).capture(minimal_scanout=True)
+
     def repository(self, producer, directory):
         root = directory / 'sources/misteross'
-        captured = (menu.scanout(ROOT).capture(minimal_scanout=True) if producer is menu else
-                    zx81.computer(ROOT).capture_standard_board())
+        captured = self.capture(producer)
         files = {Path(name).relative_to('sources/misteross').as_posix(): data
                  for name, data in captured.items()}
         # Keep actual producer imports and fitted qualification inputs, rather
         # than stubbing the source-closure function under test.
-        helpers = {getattr(producer, 'RECIPE', zx81.RECIPE), 'boards/de25nano/build.py', 'boards/de25nano/quartus.lock',
+        helpers = {producer.RECIPE, 'boards/de25nano/build.py', 'boards/de25nano/quartus.lock',
                    'boards/de25nano/producers/build_menu_package.py',
-                   'boards/de25nano/producers/build_zx81_package.py',
                    'boards/de25nano/package/core_package.py',
                    'boards/de25nano/package/export_core_package.py'}
         for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
@@ -38,7 +43,7 @@ class ProductionIdentityTests(unittest.TestCase):
         helpers |= {path.relative_to(ROOT).as_posix()
                     for directory in ('producers', 'package')
                     for path in (ROOT / 'boards/de25nano' / directory).glob('*.py')}
-        helpers.update(menu.REVIEW_INPUTS)
+        helpers.update(producer.REVIEW_INPUTS)
         helpers |= {'boards/de25nano/scanout/' + name for name in (
             'async_inputs.py', 'async_inputs.tcl', 'vendor_reference.py',
             'audio_reference.py', 'audio_clocks.tcl')}
@@ -66,7 +71,7 @@ class ProductionIdentityTests(unittest.TestCase):
             {'toolchain': 'quartus', 'identity_fixture': True}, captured)
 
     def test_registered_producer_records_eight_quartus_threads(self):
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -75,7 +80,7 @@ class ProductionIdentityTests(unittest.TestCase):
                 self.assertEqual(fields['parameters']['threads'], 8)
 
     def test_diagnostics_simulations_and_documentation_do_not_mint_core_identities(self):
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -86,8 +91,8 @@ class ProductionIdentityTests(unittest.TestCase):
                              'boards/de25nano/scanout/identity_harness.v',
                              'boards/de25nano/scanout/sim.py',
                              'scripts/sim_identity_diagnostic.py',
-                             'cores/fes-menu/sim/identity.cpp',
-                             'cores/fes-zx81/rtl/identity.md'):
+                             self.core + '/sim/identity.cpp',
+                             self.core + '/rtl/identity.md'):
                     path = root / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text('non-deployed identity test input\n')
@@ -100,7 +105,7 @@ class ProductionIdentityTests(unittest.TestCase):
                 self.assertNotIn('scripts', fields['source_roots'])
 
     def test_captured_rtl_changes_identity_and_stale_capture_is_refused(self):
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -117,7 +122,7 @@ class ProductionIdentityTests(unittest.TestCase):
                 verify_record_source_at_revision(root, changed)
 
     def test_provenance_helper_changes_record_without_moving_design(self):
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -135,7 +140,7 @@ class ProductionIdentityTests(unittest.TestCase):
         # bound its import closure, so every PC/XT producer edit moved five DE25
         # BUILD_IDs. tree_digest now lives in quartus_tools.
         pcxt = 'scripts/build_fes_pcxt_quartus.py'
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -153,25 +158,13 @@ class ProductionIdentityTests(unittest.TestCase):
                 for kind in ('design', 'toolchain'):
                     self.assertEqual(json.loads(original)['identities'][kind], json.loads(changed)['identities'][kind])
 
-    def test_relocated_common_helper_changes_zx81_identity(self):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            root, captured = self.repository(zx81, directory)
-            original = self.record(zx81, root, captured)
-            self.assertIn(menu.RECIPE, verify_record_source_at_revision(root, original)['source_inputs'])
-            helper = root / menu.RECIPE
-            helper.write_bytes(helper.read_bytes() + b'\n# Changed authentication/timing helper.\n')
-            self.commit(directory)
-            changed = self.record(zx81, root, captured)
-            self.assertNotEqual(build_identity(original), build_identity(changed))
-
     def test_sibling_producers_and_unrelated_generated_files_move_no_de25_identity(self):
         sibling_producer = 'boards/de25nano/producers/build_pcxt_package.py'
         unrelated_generated = (
             'cores/fes-common/generated/computer-exchanges-1.1.json',
             'cores/fes-common/generated/fes_pcxt_isa.vh',
         )
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -194,7 +187,7 @@ class ProductionIdentityTests(unittest.TestCase):
                     self.assertEqual(json.loads(original)['identities'][kind], json.loads(changed)['identities'][kind])
 
     def test_every_fitted_qualification_input_is_bound(self):
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 root, captured = self.repository(producer, directory)
@@ -214,7 +207,7 @@ class ProductionIdentityTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('de25_identity_hil_plan', path)
         planner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planner)
-        for producer in (menu, zx81):
+        for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 root, captured = self.repository(producer, Path(temp))
                 fields = verify_record_source_at_revision(root, self.record(producer, root, captured))

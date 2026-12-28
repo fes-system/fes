@@ -17,6 +17,7 @@ require (
 	github.com/brutella/dnssd v1.2.14 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/btree v1.1.2 // indirect
+	github.com/hanwen/go-fuse/v2 v2.11.0 // indirect
 	github.com/hashicorp/mdns v1.0.6 // indirect
 	github.com/miekg/dns v1.1.61 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -31,11 +32,12 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.55.0 // indirect
+	rsc.io/qr v0.2.0 // indirect
 )
 
 require (
+	github.com/fes-system/fes/sources/fpga/expansion v0.0.0
 	github.com/fes-system/fes/sources/software/appliance v0.0.0 // indirect
-	github.com/fes-system/fes/sources/fpga/expansion v0.0.0 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/usbarmory/go-net v0.0.0-20260924083839-356cbf14db9e

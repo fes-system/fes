@@ -310,6 +310,13 @@ int main(int argc, char** argv)
 		serving = watch.start_error().ok() ? server.Serve() : watch.start_error();
 		const mister::Error waited = watch.Stop();
 		if (serving.ok() && !waited.ok()) serving = waited;
+		if (clean_shutdown) {
+			const auto stopped = mister::daemon::StopNdsForShutdown(runtime);
+			if (!stopped.ok()) {
+				log.Write({"nds_shutdown", "", "", "failure", stopped});
+				if (serving.ok()) serving = stopped;
+			}
+		}
 	}
 	// All socket workers and Runtime frame peers have ended before retiring
 	// the owned FPGA context. An uncertain context remains for recovery.

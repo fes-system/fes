@@ -350,6 +350,47 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(output.split(), [str(Path(tmp) / "config/cores.toml"), "['mister.nes']",
                                               str(Path(tmp) / "config/catalog-v2/official.toml")])
 
+    def test_check_validates_format_6_slots_in_a_fresh_interpreter(self):
+        # A previous producer import in this process can mask a missing package
+        # when CI invokes scripts/cores.py directly.
+        metadata = PORT_TOML + """
+[[media.slots]]
+id = "cart"
+kind = "cartridge"
+transport = "mister-ioctl"
+target_index = 64
+required = true
+hot_swap = false
+writable = false
+min_bytes = 1
+max_bytes = 4194304
+
+[[firmware.slots]]
+id = "boot"
+required = false
+delivery = "mister-ioctl"
+files = [{role = "bios", target_index = 6, sizes = [2048]}]
+"""
+        for field, text in (("", metadata),
+                            ("media", metadata.replace("target_index = 64", "target_index = 256")),
+                            ("firmware", metadata.replace("target_index = 6,", "target_index = 256,"))):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+                commit, _ = forks.make("NES_MiSTer", port_files(**{"fes/port.toml": text}))
+                target = Path(tmp) / "config"
+                target.mkdir()
+                self.registry(target, self.ROW.replace("a" * 40, commit))
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/cores.py"), "check"],
+                                        env=dict(os.environ, FES_DISTRIBUTION=tmp, PYTHONPATH=""),
+                                        cwd=tmp, capture_output=True, text=True)
+                if field:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"{field}.slots[0]", result.stderr)
+                    self.assertIn("target_index", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"mister.nes: {commit} ok", result.stdout)
+
     def test_registry_no_longer_carries_producer_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = self.registry(tmp).with_name("old.toml")
@@ -401,8 +442,8 @@ class RegistryTest(unittest.TestCase):
     def test_hand_written_recipe_cannot_take_a_mister_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             registry = Path(tmp) / "core-recipes.toml"
-            text = recipes.REGISTRY_PATH.read_text().replace('core_id = "fes.zx81"\nboard = "de25-nano"',
-                                                             'core_id = "mister.zx81"\nboard = "de25-nano"', 1)
+            text = recipes.REGISTRY_PATH.read_text().replace('core_id = "fes.ramtest"\nboard = "de25-nano"',
+                                                             'core_id = "mister.ramtest"\nboard = "de25-nano"', 1)
             registry.write_text(text)
             with self.assertRaisesRegex(ValueError, "core_id"):
                 recipes.load_recipes(registry, board="de25-nano", cores_path=self.registry(tmp))
@@ -437,6 +478,20 @@ class ForkTest(unittest.TestCase):
             tree = mister_port.export(bare, commit, Path(tmp) / "tree")
             self.assertFalse((tree / "sys").exists())
             self.assertTrue((tree / "rtl/t65/T65.vhd").is_file())
+
+    def test_rewritten_mirror_names_the_real_upstream_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q", "-b", "master")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.invalid")
+            real = "c" * 40
+            for message, expected in ((f"Add a pad\n\nFES-Upstream-Commit: {real}", real),
+                                      (f"FES-Upstream-Commit: {real}\n\nQuoted, not the last line", None)):
+                git(tmp, "commit", "-q", "--allow-empty", "-m", message)
+                base = git(tmp, "rev-parse", "HEAD")
+                git(tmp, "update-ref", "refs/fork/master", base)
+                git(tmp, "commit", "-q", "--allow-empty", "-m", "port work")
+                self.assertEqual(mister_port.upstream_commit(tmp, "HEAD", "master"), expected or base)
 
     def test_pin_must_be_on_the_fes_branch(self):
         with tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
@@ -649,8 +704,8 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
             self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
             self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-            ci = self.init.ci_workflow("port-workflows-v4")
-            self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v8")
+            self.assertIn("port-ci.yml@port-workflows-v8\n    with:\n      fes_ref: port-workflows-v8\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")

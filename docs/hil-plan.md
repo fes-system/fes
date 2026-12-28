@@ -1,6 +1,6 @@
 # HIL plan
 
-DE25 is part of the normal development and HIL process. Discovered DE25 kits (e.g. J8G, CBL, and any newly added `de25-<SERIAL>-STATUS.md` kits) use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on the DE25 pool (`kit_target() == "D25"`, the legacy DE25-pool wire token) and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Promotion and per-kit restore are in [the DE25 kit HIL guide](de25-kit-hil.md).
+DE25 is part of the normal development and HIL process. Discovered DE25 kits (e.g. J8G, CBL, and any newly added `de25-<SERIAL>-STATUS.md` kits) use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on the DE25 pool (`kit_target() == "D25"`, the legacy DE25-pool wire token) and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Per-kit restore is in [the DE25 kit HIL guide](de25-kit-hil.md).
 
 The planner's `kit_types` is `DE10`, `DE25`, or both. `kit_targets` lists those types and the historical individual names (`A`, `B`, `D25`) so older readers that match those strings still see them. Any kit of the named type can run the job.
 
@@ -31,13 +31,13 @@ Each changed path gets a class and a component:
   (`host:fogcast-api`, `host:fogcast`) or a core package (`core:<name>`,
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
   `bin/fogcast-kit`, the kit's FogCast host.
-- [FES Open C64](../sources/misteross/firmware/c64/README.md) runs on
+- [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md) runs on
   both `core:c64` and `core:de25-c64`. Test the exact 36 KiB firmware through
   each package's normal launch path with no saved ROM choice. A smoke with
   private firmware cannot verify this artifact. The shared firmware staging
   recipe also selects the kit software check since it produces bundled
   objects. Compare the staged bundle when a catalog-only entry changes.
-- DE25 packages use `core:de25-menu`, `core:de25-zx81` and
+- DE25 packages use classes such as `core:de25-menu`, `core:de25-ramtest` and
   `core:de25-ALL` in `scripts/hil_plan.py`. Those classes describe the diff.
   They do not choose how many packages a pull request seals. Powerboat's PR
   poller always requests `de25:pr` (see [DE25 kit HIL](de25-kit-hil.md#which-packages-a-head-seals)).
@@ -53,15 +53,13 @@ Each changed path gets a class and a component:
   test cannot satisfy them; an executor without a DE25 kit must stop for that
   hardware check. Bare-metal FesOS (`platform/embedded/`) needs the same
   exact-head DE25 kit HIL. Host tests, QEMU and cross-builds are the CI lane,
-  not a waiver. A flaky kit result is investigated and rerun. The classifier
-  can still label shared DE25 board code as both MENU and ZX81, and
-  computer-specific code as ZX81. Those labels are not the PR seal.
-  The captured ZX81 firmware generator also selects the ZX81 hardware check.
+  not a waiver. A flaky kit result is investigated and rerun. Shared DE25 board
+  code is labelled `core:de25-ALL`.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
   DE25 HIL is a normal exact-head merge gate. Physical HDMI jobs default to
   J8G; CBL has no usable HDMI capture. Claim and capture routing:
   [kit provisioning](ops/kit-provisioning.md).
-  MENU uses volatile `fogcast core-load`; ZX81 and other DE25 machines use
+  MENU uses volatile `fogcast core-load`; DE25 machines use
   package import and launch.
   PASS requires visible capture from
   `/dev/v4l/by-id/fes-ms2109-hil`, input, Stop to idle, and a verified restore
@@ -69,8 +67,8 @@ Each changed path gets a class and a component:
   replace PASS.
   Package changes alone remain `overlay` and do not require rebuilding Linux.
   Standalone LED, RAM-test and link-proof diagnostics remain separate from
-  deployed-package testing. The regression checks the actual MENU and standard
-  ZX81 board-source closures so deployed inputs cannot silently become `none`.
+  deployed-package testing. The regression checks the actual MENU
+  board-source closure so deployed inputs cannot silently become `none`.
 - The DE25 permanent-owner kernel includes `image/kernel/de25-dma/` in native
   builds as well as QEMU tests. Driver changes and its native kernel/image
   recipe helpers require `FULL_IMAGE` and a DE25 boot test. Their original
@@ -144,8 +142,7 @@ names it, the plan requires `core:ALL`. The splash (`cores/fes-splash/**`,
 `build_fes_splash*`, `sealed/**`), the video part producers
 (`scripts/*video_part*`) and any core file they read force `FULL_IMAGE`.
 Expansion archive producers (`scripts/*slot_card*`,
-`scripts/build_coleco_bus_diagnostic.py`, `scripts/build_coleco_sgm.py` and
-`scripts/build_zx81_bus_validation_cart.py`) and their inputs also force
+`scripts/build_coleco_bus_diagnostic.py` and `scripts/build_coleco_sgm.py`) and their inputs also force
 `FULL_IMAGE`. This is an escalation, not archive attestation: the default image
 does not contain these archives. Identify and build the changed archive, record
 its identity, and validate that artifact through its applicable hardware path;

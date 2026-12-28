@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"image"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -144,6 +145,7 @@ func (a *App) Snapshot() Snapshot {
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),
 		HostLateAdopt:       (a.kitHost && (a.hostAwaitStatus || a.session.State == "active" || a.session.State == "launching" || a.session.State == "stopping")),
 	}
+	a.programmingSnapshotLocked(&snap, time.Now())
 	return snap
 }
 
@@ -157,14 +159,6 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 			if a.driveSettings.Status == "password" {
 				snap.Masked = true
 				snap.Buffer = shared.MaskSecret(a.settingsOSKField.Buffer)
-			}
-		case settingsOSKLibraryPath:
-			snap.Prompt = "Library path"
-		case settingsOSKFamilyFolder:
-			if label := a.settingsFolderLabelLocked(a.settingsFamilyOSKSystem); label != "" {
-				snap.Prompt = label + " games folder"
-			} else {
-				snap.Prompt = "Games folder path"
 			}
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
@@ -342,6 +336,11 @@ func (a *App) detailPlayLocked() rooms.Destination {
 		// Details for one chosen edition describes that edition.
 		game = a.roomDetail
 		d := a.gamePlayDestinationLocked(game)
+		if a.canSetUpNDSLocked() && !a.pairedKitStatusUnavailableLocked() && !a.foreignKitLeaseLocked() {
+			d.Availability = rooms.AvailNeedsChoice
+			d.Status = "Set up Nintendo DS"
+			d.Action = "Choose an installed core and the card's save size."
+		}
 		if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() && d.Confirm() == rooms.ConfirmLaunch {
 			d.Status = colecoRunningDestinationStatus
 			d.Action = colecoRunningDestinationAction

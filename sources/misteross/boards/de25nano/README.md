@@ -11,6 +11,9 @@ Quartus-built fixed shell with two interchangeable PR personas and a static
 AArch64 offline bundle composer. It is diagnostic-only; production expansion
 admission and physical PR loading remain closed.
 
+The [reference computer](reference-computer/README.md) is the small machine that
+the runtime's DE25 clients are tested against. It is simulation-only.
+
 The [Dreamcast VRAM diagnostic](dreamcast/README.md) connects the combined
 SH-4 and Holly RTL to the FPGA-side LPDDR4 B user port and targets a 200 MHz
 fabric clock. Other diagnostic endpoints use virtual pins.
@@ -25,7 +28,7 @@ The [dual fractional-clock test](clktest/README.md) demonstrates both Agilex 5
 fractional synthesis techniques (cascaded integer IOPLLs and HVIO `core_avl_*`
 Dynamic Phase Shifting) side-by-side on the managed 720p HDMI shell.
 
-The [HPS-controlled ZX81 diagnostic](zx81-hps/README.md) connects the preserved
+The [HPS-controlled ZX81 diagnostic](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/hps/README.md) connects the preserved
 GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
@@ -33,7 +36,7 @@ of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
 The [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md) (now in its family repository) reuses the DE10 machine sources
 behind a DE25 shell, apart from the derivations its `derive.py` records:
 launch-time firmware upload, the tape in board SDRAM and its own machine
-clock. It and the [Atari ST](atari-st/README.md)
+clock. It and the [Atari ST](https://github.com/fes-system/fes-atari-st/blob/main/boards/de25nano/atari-st/README.md) (also moved)
 have producers (`producers/build_spectrum_package.py`,
 `producers/build_atari_st_package.py`) that export a format-3 package whose
 ROM map names only the uploaded firmware size. Both pass the producer's
@@ -72,13 +75,13 @@ the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
 its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
 HPS window. It has no recipe in the release catalog.
 
-DE25-only menu and ZX81 adaptations live under `shared-rtl/`; the DE10 core
+DE25-only menu adaptations live under `shared-rtl/`; the DE10 core
 sources remain byte-identical to `origin/main`. The three HDMI board shells
 register D/DE/HS/VS at the pixel clock and constrain the ADV7513's documented
 video setup/hold requirements. Board flight time, I2C timing and physical
 acceptance remain open.
 
-The [ZX81 diagnostic](zx81/README.md) builds the real NMOS Z80/ZX81 machine
+The [ZX81 diagnostic](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/README.md) builds the real NMOS Z80/ZX81 machine
 with internal RAM and 720p HDMI, local reset and an ENTER button. It is a
 standalone FPGA diagnostic; HPS input, tape delivery and runtime launch are
 not implemented by this lane.

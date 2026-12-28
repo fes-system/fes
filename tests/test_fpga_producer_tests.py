@@ -7,24 +7,23 @@ from pathlib import Path
 from scripts import fpga_producer_tests as runner
 from scripts.affected import CORES, plan, producer_tests
 
-ZX81 = 'sources/misteross/cores/fes-zx81/rtl/fes_zx81_top.v'
+PC286 = 'sources/misteross/cores/fes-pc286/rtl/top.sv'
 COLECO = 'sources/misteross/cores/fes-coleco/rtl/coleco_top.v'
 SHARED = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
 
 
 class PlannerTests(unittest.TestCase):
     def test_core_owned_changes_select_their_consumers(self):
-        self.assertEqual(producer_tests([ZX81]), {'families': ['zx81'], 'modules': []})
-        # Coleco's directory is also compiled by SG-1000 and SMS.
-        self.assertEqual(producer_tests([COLECO])['families'], ['coleco', 'sg1000', 'sms'])
-        self.assertEqual(plan([ZX81])['producer_tests'], {'families': ['zx81'], 'modules': []})
+        self.assertEqual(producer_tests([PC286]), {'families': ['pc286'], 'modules': []})
+        self.assertEqual(producer_tests([COLECO])['families'], ['coleco'])
+        self.assertEqual(plan([PC286])['producer_tests'], {'families': ['pc286'], 'modules': []})
 
     def test_edited_test_modules_run_themselves(self):
-        selection = producer_tests([ZX81, 'sources/misteross/tests/test_pcxt_bios.py'])
-        self.assertEqual(selection, {'families': ['zx81'], 'modules': ['test_pcxt_bios']})
+        selection = producer_tests([PC286, 'sources/misteross/tests/test_pcxt_bios.py'])
+        self.assertEqual(selection, {'families': ['pc286'], 'modules': ['test_pcxt_bios']})
 
     def test_shared_unknown_and_nightly_inputs_run_everything(self):
-        for paths in ([SHARED], [ZX81, SHARED], ['sources/misteross/scripts/core_package.py'],
+        for paths in ([SHARED], [PC286, SHARED], ['sources/misteross/scripts/core_package.py'],
                       ['sources/misteross/tests/producer_fixture.py'], ['config/core-recipes.toml'],
                       ['<new-branch>']):
             with self.subTest(paths=paths):
@@ -44,9 +43,9 @@ class RunnerTests(unittest.TestCase):
         (self.root / 'scripts').mkdir()
         (self.root / 'scripts' / 'build_thing.py').write_text("CORE = 'cores/fes-c64/rtl'\n")
         files = {
-            'test_zx81_openrom': '',
+            'test_pc286_vga': '',
             'test_pll_dsp': '',
-            'test_menu_reads_zx81': "BOARD = ROOT / 'boards/de25nano/zx81'\n",
+            'test_menu_reads_pc286': "CORE = ROOT / 'cores/fes-pc286'\n",
             'test_apple2_imports_c64': 'from scripts import build_thing\n',
             'test_machines_by_path': "BOARD = 'boards/de25nano/pcxt'\n",
             'test_kf8259_priority': '',
@@ -59,14 +58,14 @@ class RunnerTests(unittest.TestCase):
 
     def test_shared_and_selected_family_suites_run(self):
         shared = ['test_machines_by_path', 'test_pll_dsp']
-        self.assertEqual(self.chosen({'families': ['zx81'], 'modules': []}),
-                         sorted(shared + ['test_menu_reads_zx81', 'test_zx81_openrom']))
+        self.assertEqual(self.chosen({'families': ['pc286'], 'modules': []}),
+                         sorted(shared + ['test_kf8259_priority', 'test_menu_reads_pc286', 'test_pc286_vga']))
         self.assertEqual(self.chosen({'families': ['c64'], 'modules': []}),
                          sorted(['test_apple2_imports_c64'] + shared))
         self.assertEqual(self.chosen({'families': ['pc386'], 'modules': []}),
                          sorted(['test_kf8259_priority'] + shared))
-        self.assertEqual(self.chosen({'families': [], 'modules': ['test_zx81_openrom']}),
-                         sorted(shared + ['test_zx81_openrom']))
+        self.assertEqual(self.chosen({'families': [], 'modules': ['test_pc286_vga']}),
+                         sorted(shared + ['test_pc286_vga']))
         self.assertEqual(len(self.chosen('all')), 6)
 
     def test_suites_not_named_for_a_core_stay_shared(self):
@@ -90,9 +89,9 @@ class RunnerTests(unittest.TestCase):
     def test_real_suite_partitions_with_shared_suites_kept(self):
         everything, none = runner.plan('all')
         self.assertEqual(none, [])
-        chosen, omitted = runner.plan({'families': ['zx81'], 'modules': []})
+        chosen, omitted = runner.plan({'families': ['pc286'], 'modules': []})
         self.assertEqual(sorted(chosen + omitted), everything)
-        self.assertIn('test_zx81_openrom', chosen)
+        self.assertIn('test_pc286_pipeline', chosen)
         self.assertIn('test_pc386_seal_evidence', omitted)
         self.assertIn('test_pll_dsp', chosen)
 

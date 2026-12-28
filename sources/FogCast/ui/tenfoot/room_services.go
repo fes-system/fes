@@ -55,7 +55,8 @@ type RoomSnapshot struct {
 
 // roomServices adapts the host client for room scripts.
 type roomServices struct {
-	client *Client
+	ndsCards bool
+	client   *Client
 }
 
 var (
@@ -102,6 +103,9 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error) {
 	if !s.connected() {
 		return nil, errNoHostClient
+	}
+	if s.ndsCards {
+		return s.client.GameReleasesWithNDSCards(ctx, gameKey)
 	}
 	return s.client.GameReleases(ctx, gameKey)
 }
@@ -244,4 +248,62 @@ func (s roomServices) LibraryScanStatus(ctx context.Context) (hostclient.Library
 		return hostclient.LibraryScanStatus{}, errNoHostClient
 	}
 	return s.client.LibraryScanStatus(ctx)
+}
+
+var _ rooms.GamesPlaceServices = roomServices{}
+
+func (s roomServices) ListNetworkShares(ctx context.Context) (hostclient.NetworkShares, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShares{}, errNoHostClient
+	}
+	return s.client.ListNetworkShares(ctx)
+}
+
+func (s roomServices) AddNetworkShare(ctx context.Context, server, share, username, password, domain string) (hostclient.NetworkShare, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShare{}, errNoHostClient
+	}
+	return s.client.AddNetworkShare(ctx, server, share, username, password, domain)
+}
+
+func (s roomServices) FindShareServers(ctx context.Context) ([]hostclient.ShareServer, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.FindShareServers(ctx)
+}
+
+func (s roomServices) ListShares(ctx context.Context, address, username, password, domain string) ([]string, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.ListShares(ctx, address, username, password, domain)
+}
+
+func (s roomServices) USBGameDrives(ctx context.Context) ([]hostclient.USBGameDrive, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.USBGameDrives(ctx)
+}
+
+func (s roomServices) UseUSBGameDrive(ctx context.Context, id string) (hostclient.USBGameDrive, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.USBGameDrive{}, errNoHostClient
+	}
+	return s.client.UseUSBGameDrive(ctx, id)
+}
+
+func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostclient.GamesFolderListing, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesFolderListing{}, errNoHostClient
+	}
+	return s.client.BrowseGamesFolder(ctx, path)
+}
+
+func (s roomServices) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesFolderPlan{}, errNoHostClient
+	}
+	return s.client.PlanGamesFolder(ctx, root)
 }

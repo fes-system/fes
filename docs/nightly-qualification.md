@@ -70,7 +70,7 @@ one of these holds (`scripts/core_ownership.py`):
   an interface neither place offers fails its cell before any kit run, because
   it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
-  `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
+  `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
 whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
@@ -110,6 +110,13 @@ and that package records the earlier main as its build revision. Its request
 names that revision as `package_revision` (an ancestor of `main`), and the
 smoke checks the package against it.
 
+A native family package records the assembled tree as its producer.
+Its kit request takes both the FES main revision and the distribution
+commit from the simulation receipt staged with the package. A pending
+request keeps its identity across unrelated nightly updates. A change
+to the kit checks can select a newer `policy_main` while keeping the
+same package and simulation evidence.
+
 A DE25 kit runs the host and kit software of `policy_main` (`main` when the
 request names none), not those of the package's own commit. That is what a user
 runs the package with, and a fault fixed in newer kit software cannot fail an
@@ -120,8 +127,9 @@ simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). The `de25-combined` family runs the DE25 ZX81 client proof with its
-native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+family). The `de25-combined` family runs the runtime's DE25 clients, native and
+AArch64, against the reference computer. No core contains that machine, so a
+failure turns the nightly red but holds back no cell.
 A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
@@ -134,7 +142,6 @@ the receipt reports the newest run with the inputs of tonight's SHA:
 
 | Simulation | Holds back |
 | --- | --- |
-| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
 | `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
 
 A result that is missing, unfinished or failed holds its cells back. Rerun the
@@ -326,11 +333,15 @@ kept too.
 Firmware comes only from explicit `[[firmware]]` entries in the official
 distribution spec. Before staging, follow [ADR 0014](adr/0014-firmware-from-the-catalog.md).
 The first entries need Deano's approval and a compatible reader on every
-kit following the channel. To prepare the [catalog objects](bundled-firmware.md#catalog-only-objects),
-check out the pinned, pushed FES commit and run
-`python3 scripts/bundled_firmware.py --catalog --output <empty-directory>`.
-The publisher resolves each relative `dir` from the directory containing
-`official.toml`, even when `stage` writes its temporary spec elsewhere.
+kit following the channel. Run from a clean checkout of the pushed FES pin
+with `FES_DISTRIBUTION` pointing to the distribution checkout.
+For each `dir = "generated-firmware/<id>"`, `stage` builds exactly the selected
+[catalog objects](bundled-firmware.md#catalog-only-objects) in its temporary
+directory using the recipes in `scripts/bundled_firmware.py`. A mismatched
+`config/fes.toml` pin, unknown ID, duplicate ID or changed source stops the
+build before signing. Run `python3 scripts/nightly_catalog.py check-firmware`
+to check that build without contacting the live channel or using signing keys.
+Other relative directories still name prepared inputs beside `official.toml`.
 One declaration serves both board variants. The staging report lists the
 verified archive digest for each published object. A spec without firmware
 continues to omit the field.

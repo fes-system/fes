@@ -332,6 +332,9 @@ func (a *App) closeAllRoomsLocked() {
 // room, opens Home. Home itself stays; a failed root Home is reopened as a
 // fresh instance.
 func (a *App) leaveRoomLocked() {
+	if a.room != nil {
+		defer a.reopenGamesFoldersAfterRoomLocked(a.room.ID())
+	}
 	a.closeRoomOverlaysLocked()
 	if n := len(a.roomStack); n > 0 {
 		parent := a.roomStack[n-1]
@@ -483,10 +486,12 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 	if len(initialCoreID) > 0 {
 		coreID = initialCoreID[0]
 	}
+	releaseLabel := a.ndsReleaseLabelLocked(pack.ID)
 	return rooms.New(pack, rooms.Options{
 		Width:                  w,
 		Height:                 h,
-		Services:               roomServices{client: a.client},
+		Services:               roomServices{client: a.client, ndsCards: releaseLabel != nil},
+		ReleaseLabel:           releaseLabel,
 		Index:                  a.roomsIndex,
 		Theme:                  a.theme,
 		ReducedMotion:          a.reducedMotion,

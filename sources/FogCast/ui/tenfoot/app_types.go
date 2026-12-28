@@ -12,6 +12,7 @@ import (
 
 // LaunchSnapshot is the current host launch attempt.
 type LaunchSnapshot struct {
+	ndsRetry     *hostclient.Game // retry must reopen the same edition, with a fresh digest
 	GameID       string
 	Phase        string
 	Message      string
@@ -106,6 +107,7 @@ type Snapshot struct {
 	Session             SessionSnapshot
 	GPUParked           bool
 	Surround            SurroundSnapshot
+	Programming         ProgrammingKeyboard
 	GuestKeyboard       GuestKeyboard
 	Attract             AttractSnapshot
 	SafeAreaPct         float64

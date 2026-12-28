@@ -38,12 +38,6 @@ def _misteross(*paths):
 
 
 LONG_SIMULATIONS = {
-    # The open ZX81, TS1000 and ZX80 ROMs' full BASIC checks on the machine RTL.
-    'zx81-openrom': LongSimulation(
-        ('sim-fes-zx81-openrom', 'sim-fes-zx80-openrom'),
-        _misteross('cores/fes-zx81/', 'cores/fes-common/rtl/z80/',
-                   'scripts/build_zx81_openrom.py', 'scripts/verilator_waivers.py', 'scripts/z80asm.py')
-        + ('sources/FogCast/internal/zx81tapes/assets/', COMPILER)),
     # A DOS program on the whole PC/XT.
     'pcxt-com': LongSimulation(
         ('sim-fes-pcxt-com',),

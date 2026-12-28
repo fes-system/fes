@@ -17,76 +17,11 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
     f'{corner}_{clock}_{path}_{bound}.rpt'
     for corner in ('4_slow_fix4_0c', '4_slow_fix4_100c', '4_slow_fix4a_0c', 'MIN_fast_fix4_0c')
     for clock in ('bit_clock', 'word_clock') for path in ('network', 'output') for bound in ('min', 'max')}
-# Frozen reviewed implementation. A serializer, wrapper, integration or clock
-# change requires another review; source hashes cannot silently follow HEAD.
-# The reviewed full-reset export adds only an unused standard-base output and
-# its system-reset conduit metadata; audio logic and wiring remain identical.
-# The explicit PR recipe adds an opt-in expansion selection to the builder;
-# the default internal16K audio sources, wiring and timing source are unchanged.
-# PR mode remains ineligible, including when it uses that same builder.
-# The OpenROM-only builder refresh preserves all seven audio RTL/SDC sources,
-# six integration function ASTs and the actual compiled top byte-for-byte.
-# Its source/fitted records are retained under
-# /data/fes-de25-main-integration-20261105/audio-openrom-review/.
-# The scanout service-window review changes only the wrapper/Tcl master burst
-# width and the builder's matching transport checks. Audio RTL, clocks, reset,
-# PCM and expansion wiring are unchanged; each new fit still needs its own
-# fitted clock/path review.
-# The dated policy and fitted records are in docs/validation/
-# 2026-11-04-de25-standard-zx81/audio-clock-{reference-proposal.md,fitted-review.json}.
-# Current canonical per-fit records are retained under /data/
-# fes-de25-main-integration-20261105/main-revalidation-23c-20261111/zx81-qualified/.
-# The focused scanout1.3 hotplug source review changes only video-ready
-# qualification/conduit checks in the wrapper/Tcl/builder. The audio cone,
-# PCM, reset/hold and expansion wiring are unchanged. This source binding
-# grants no fitted evidence: all numerical and independent-fit gates remain.
-# The board-local source move and exact Quartus lock preserve all seven audio
-# payloads and the six integration functions after source-path relocation; see
-# docs/validation/2026-11-11-de25-review-repairs/audio-reference-source.json.
-# The ZX81-family model review (2026-11-29, approved by Deano) adds only the
-# per-model zx81_model.vh define to the QSF and the model's open ROM to the
-# MIF. All seven audio RTL/SDC payloads and the compiled top's audio wiring are
-# unchanged; of the six integration functions only prepare_standard_board and
-# verify_standard_board change, for that define. The exception extends to the
-# ZX80, TS1000 and TS1500 packages. Each model's fit still needs its own fitted
-# clock/path review; see
-# docs/validation/2026-11-29-de25-zx81-family-models/audio-reference-source.json.
-# The 2026-11-30 source refresh also records the tape upload cap follow-up:
-# ZX80 uses 16383 bytes, ZX81/Timex use 16375, and the required generated
-# macro is guarded against an undefined value. A later include-path correction uses `include "fes_computer.vh" so Qsys
-# can resolve the header beside the RTL. This does not change audio,
-# clocks or compiled audio wiring; the dated record binds these exact RTL
-# hashes and the test cross-checks it against SOURCES and the source bytes.
-# The per-model RAM review (2026-12-03, approved by Deano) lets each model use
-# its stock internal RAM, as fitted.STANDARD_RAM_KIB lists: 1 KiB ZX81 and ZX80,
-# 2 KiB TS1000, 16 KiB TS1500. Before, every model used the 16 KiB base. Only
-# the machine's builtin RAM block changes; the audio RTL/SDC payloads, clocks,
-# PCM and compiled audio wiring are unchanged, and each fit still needs its own
-# fitted clock/path review.
-# The one-core review (2026-12-25, approved by Deano) replaces the four per-model
-# packages with fes.zx81, whose model and memory size are run-time settings.
-# It fits 16 KiB of internal RAM (fitted.STANDARD_RAM_KIB), drops the model
-# define from the QSF and connects the mailbox's settings words. The audio
-# RTL/SDC payloads, clocks, PCM and compiled audio wiring are unchanged; see
-# docs/validation/2026-12-25-de25-zx81-one-core/audio-reference-source.json.
-# The standard package the exception covers.
-STANDARD_CORE = 'fes.zx81'
-# Option 2 (minimal scanout + CPU-HDMI FVI1 capture) ZX81-family profile: same
-# audio serializer, stock audio PLL, and constant-0 PCM without the legacy
-# expansion socket or dual-720p scanout.
-MINIMAL_SOURCES = {
-    'boards/de25nano/zx81-hps/fes_de25_audio.v': '9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33',
-    'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
-    'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
-    'boards/de25nano/shared-rtl/fes_zx81_min_core.v': 'eaa5daf1fe862a2726191934d71a1eec99df141c737119e674c11fee0ae3b3b1',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '589b3f93821bc439717065238919762cbf28af5bedb137ec795e8fbdde588d7d',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'f7993c17fc2675585b1bcd17b157b9eb7b77e515897e2f3991c13f3376cbbc33',
-    'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
-    'boards/de25nano/zx81-hps/min_build.py': '3427380231a80b58a1e0ce61a5f41026293761e8a1b291bd348325a62d3d1c4b',
-}
-MINIMAL_STAGED_NAMES = {
-    'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
-}
+# A core on the stock audio PLL keeps its reviewed sources in its own file: the
+# audio RTL, clock constraints and board integration, each frozen by digest. A
+# changed file needs another review; the digests never follow HEAD by
+# themselves. The record must hold this same file. Paths are from the module root.
+STOCK_AUDIO_REVIEWS = {'fes.zx81': 'boards/de25nano/zx81/audio_review.py'}
 
 
 # A machine with its own PLL (Spectrum, Atari ST, C64, PC/XT, pc386): the same
@@ -114,18 +49,17 @@ NDS_PLL = 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179'
 SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4')
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c7af1ada352ab7dc8a1af0ea12efea722cb')
-# The Model 3 core uses PCXT_PLL (100 MHz machine clock, 12.295 MHz audio master)
-# with only outclk_0/outclk_1 connected and separate left/right PCM channels.
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL,
-                'fes.model3': PCXT_PLL}
+                'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
-# every model's.
-AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-cd32')
+# every model's. Model 3 is a native core family too (fes-model3), owning its own PLL
+# and pins (100 MHz machine clock, 12.295 MHz audio master, 150 MHz PPC clock).
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-1200-030-fpu', '-cd32')
                     for standard in ('', '-ntsc'))
 PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
+                  'fes.model3': 'boards/de25nano/model3/model_clocks.py',
                   'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
                   'fes.pcp5': 'boards/de25nano/pcp5/clocks.py',
                   'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
@@ -137,14 +71,27 @@ MISTER_PLL = ('boards/de25nano/mister_shell/machine_pll.ip', 'fe93f13bcf45bfda17
 COMPILED_PLL = 'machine_pll.ip'
 
 
+def _load(name, relative):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[3] / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def stock_audio_review(core_id):
+    """A stock-PLL core's reviewed (sources, staged names, review file), or None."""
+    path = STOCK_AUDIO_REVIEWS.get(core_id)
+    if path is None:
+        return None
+    review = _load('de25_audio_reference_stock_review', path)
+    return review.SOURCES, review.STAGED_NAMES, path
+
+
 def model_clock(params):
     """A per-model machine's pins for the record's model (its model_clocks.py entry), or None."""
     if params.get('core_id') not in PER_MODEL_PLLS:
         return None
-    path = Path(__file__).resolve().parents[3] / PER_MODEL_PLLS[params['core_id']]
-    spec = importlib.util.spec_from_file_location('de25_audio_reference_model_clocks', path)
-    clocks = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(clocks)
+    clocks = _load('de25_audio_reference_model_clocks', PER_MODEL_PLLS[params['core_id']])
     return clocks.MODEL_CLOCKS.get(params.get('model'))
 
 
@@ -186,13 +133,17 @@ def require(condition, message):
         raise BuildError('DE25 approved audio-clock reference: ' + message)
 
 
-def _verify_stock_audio(directory, record, expected, sources, staged_names, connections,
+def _verify_stock_audio(directory, record, expected, connections,
                         *, require_no_expansion=False):
     params = record['parameters']
-    require(params.get('core_id') == STANDARD_CORE and 'model' not in params and
+    review = stock_audio_review(params.get('core_id'))
+    require(review is not None and 'model' not in params and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()) and
             fitted.standard_ram(params),
             'requires the selected standard stock-RAM reference profile')
+    sources, staged_names, pins = review
+    require(record['source_inputs'].get(pins) == async_inputs.sha(Path(__file__).resolve().parents[3] / pins),
+            'the reviewed audio source list is not the one the record captured')
     require(all(record['source_inputs'].get(name) == sha for name, sha in sources.items()),
             'reviewed audio implementation/source changed')
     project = directory / 'combined/hps/project'
@@ -227,7 +178,7 @@ def eligible_minimal(directory, record):
                 'standard_core': True, 'expansion_socket': False,
                 'minimal_scanout': True, 'audio_clock_reference_policy': MINIMAL_POLICY}
     return _verify_stock_audio(
-        directory, record, expected, MINIMAL_SOURCES, MINIMAL_STAGED_NAMES,
+        directory, record, expected,
         ('.fes_scanout_audio_sample(standard_audio_sample)',
          '.fes_scanout_audio_reset(standard_exec_reset)'),
         require_no_expansion=True,

@@ -3,6 +3,7 @@
 #include "de25_nds_bootstrap.hpp"
 #include "generated/fes_de25_nds_loader.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <utility>
@@ -76,26 +77,24 @@ struct BootImage {
         std::copy_n(boot9, sizeof(boot9), ram.begin()+0x3ff900);
         std::copy_n(boot7, sizeof(boot7), ram.begin()+0x3ffa00);
         store(ram, 0x3ffc40, 1, 3);
-        // Gamecard IDs match the plain card model. The two CRC fields
-        // are copied from the supplied header, without modifying ROM.
+        // GBATEK, DS Cartridge Header and Get ROM Chip ID. Preserve a
+        // trimmed card's declared capacity. For a missing or undersized
+        // declaration choose the smallest ordinary 8..512 MiB card that fits.
+        const unsigned exponent = rom[0x14];
+        unsigned mib = exponent >= 6 && exponent <= 12 ? 1u << (exponent-3) : 8;
+        while ((mib << 20) < size) mib *= 2;
+        const unsigned code = mib <= 128 ? mib-1 : 0x100-mib/256;
+        const uint32_t chip_id = (code << 8) | 0xc2;
         for (size_t base : {0x3ff800, 0x3ffc00}) {
-            store(ram, base, 0x1fc2);
-            store(ram, base+4, 0x1fc2);
+            store(ram, base, chip_id);
+            store(ram, base+4, chip_id);
             store(ram, base+8, (word(rom, 0x6c) << 16) | (word(rom, 0x15c) >> 16));
         }
         store(ram, 0x3ff860, word(rom, 0x38));
         store(ram, 0x3ff868, 0x3fe00);
         store(ram, 0x3ff880, 7);
         store(ram, 0x3ff884, 6);
-        // Same user settings as the built-in system SPI profile.
-        store(ram, 0x3ffc80, 0x01000005);
-        store(ram, 0x3ffc84, 0x00460001);
-        store(ram, 0x3ffc88, 0x00530045);
-        ram[0x3ffc9a] = 3;
-        store(ram, 0x3ffcd8, 0x01000100);
-        store(ram, 0x3ffcdc, 0x0ef20000);
-        store(ram, 0x3ffce0, 0xbfff0e6e);
-        ram[0x3ffce4] = 1;
+        default_profile();
     }
 
     void bios(bool arm7, const Bytes& data) {
@@ -111,16 +110,25 @@ struct BootImage {
         check(base+0x174 <= firmware.size(), "invalid user profile location");
         store(ram, 0x3ff868, base);
         store(ram, 0x3ff874, word(firmware, 0x26), 3);
-        if (((firmware[base+0x70]+1) & 127) == firmware[base+0x170]) base += 256;
+        // A torn write can leave a new generation beside damaged data.
+        const int first = generation(firmware, base);
+        const int second = generation(firmware, base+256);
+        const bool bad = first < 0 && second < 0;
+        store(ram, 0x3ff864, bad);
+        if (bad) {
+            default_profile();
+            return;
+        }
+        if (first < 0 || second == ((first+1) & 127)) base += 256;
         std::copy_n(firmware.begin()+base, 0x70, ram.begin()+0x3ffc80);
+        capture_calibration();
     }
 
     unsigned adc(unsigned axis, int pixel) const {
-        const size_t base = 0x3ffcd8;
-        int a = word(ram, base+axis*2) & 4095, b = word(ram, base+6+axis*2) & 4095;
-        int x = ram[base+4+axis], y = ram[base+10+axis];
-        if (x == y) return 256 + pixel*(axis ? 18 : 14);
-        return std::max(0, std::min(4095, a + (pixel-x)*(b-a)/(y-x)));
+        const auto& c = touch.at(axis);
+        if (c.pixel1 == c.pixel2) return 256 + pixel*(axis ? 18 : 14);
+        int raw = c.adc1 + (pixel-c.pixel1)*(c.adc2-c.adc1)/(c.pixel2-c.pixel1);
+        return std::max(0, std::min(4095, raw));
     }
 
     static constexpr size_t max_size = mister::native::generated::FesDe25NdsLoaderCardMaxBytes;
@@ -134,6 +142,48 @@ struct BootImage {
     }
 
 private:
+    // The guest can reuse the settings copy in RAM. Keep the same launch
+    // calibration for later simulator input as the native loader's ADC tables.
+    struct Axis { int adc1, adc2, pixel1, pixel2; };
+    std::array<Axis, 2> touch;
+
+    // GBATEK, DS Firmware User Settings. CRC covers bytes 00h..6Fh.
+    static int generation(const Bytes& data, size_t base) {
+        const uint32_t record = word(data, base+0x70);
+        const int counter = record & 0xffff;
+        if (counter > 127) return -1;
+        uint16_t crc = 0xffff;
+        for (size_t i = 0; i < 0x70; ++i) {
+            crc ^= data[base+i];
+            for (int bit = 0; bit < 8; ++bit)
+                crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
+        }
+        return crc == (record >> 16) ? counter : -1;
+    }
+
+    void default_profile() {
+        std::fill_n(ram.begin()+0x3ffc80, 0x70, 0);
+        // Same user settings as the built-in system SPI profile.
+        store(ram, 0x3ffc80, 0x01000005);
+        store(ram, 0x3ffc84, 0x00460001);
+        store(ram, 0x3ffc88, 0x00530045);
+        ram[0x3ffc9a] = 3;
+        store(ram, 0x3ffcd8, 0x01000100);
+        store(ram, 0x3ffcdc, 0x0ee40101);
+        store(ram, 0x3ffce0, 0xbfff0e5c);
+        ram[0x3ffce4] = 1;
+        capture_calibration();
+    }
+
+    // GBATEK, Touchscreen Position: both profiles use one-based screen points.
+    void capture_calibration() {
+        constexpr size_t base = 0x3ffcd8;
+        for (size_t i = 0; i < 2; ++i) {
+            touch[i] = {int(word(ram, base+2*i) & 4095), int(word(ram, base+6+2*i) & 4095),
+                        ram[base+4+i]-1, ram[base+10+i]-1};
+        }
+    }
+
     // The upper 2 KiB of the main RAM mirror carry the bootstrap and header.
     // ARM7 images may span the shared/private WRAM boundary at 0x03800000.
     static std::pair<size_t,size_t> program_range(const Bytes& rom, size_t size,

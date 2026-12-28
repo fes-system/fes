@@ -14,12 +14,12 @@ import (
 )
 
 func TestIsModel3Set(t *testing.T) {
-	for _, okName := range []string{"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip"} {
+	for _, okName := range []string{"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip", "vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915", "vs215.zip"} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "scud.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb"} {
+	for _, badName := range []string{"vf3.bin", "scud.zip", "vs2.zip", "vs298.zip", "vs2v991.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -213,6 +213,58 @@ func TestModel3RescanDiscoversMissingMergedClones(t *testing.T) {
 	for _, want := range []string{"vf3.zip", "vf3.zip#vf3a", "vf3.zip#vf3c", "vf3.zip#vf3tb"} {
 		if g, ok := byPath[want]; !ok || g.State != SourceStateAvailable {
 			t.Fatalf("rescan missing/invalid %s: %+v (ok=%v)", want, g, ok)
+		}
+	}
+}
+
+func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	for _, name := range []string{"vs2.zip", "vs298.zip", "vs2v991.zip"} {
+		if _, err := os.Stat(filepath.Join(romDir, name)); err != nil {
+			t.Skipf("real ROM %s absent: %v", name, err)
+		}
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3-vs2", System: protocol.Model3Platform, Path: romDir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	// Unsupported Step 2.0 parent archives must NOT be listed themselves.
+	for _, badParent := range []string{"vs2.zip", "vs298.zip", "vs2v991.zip"} {
+		if g, ok := byPath[badParent]; ok {
+			t.Fatalf("unsupported parent %s should not be scanned: %+v", badParent, g)
+		}
+	}
+	for _, relPath := range []string{"vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915"} {
+		g, ok := byPath[relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", relPath, err)
+		}
+		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != model3.InputModeSoccer {
+			t.Fatalf("%s stepping/mode = (%d, %d), want (%d, %d)", relPath, hdr.Stepping, hdr.InputMode, model3.Stepping15, model3.InputModeSoccer)
 		}
 	}
 }

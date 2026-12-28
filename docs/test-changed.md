@@ -38,10 +38,11 @@ Make parallelism; values from 1 through 32 are accepted.
 | Documentation only | Planner regression tests and whitespace checks |
 
 `AGENTS.md` changes are documentation and select no executable lane. Renames select both old and new
-owners. Shared Coleco VDP and RAM changes select Coleco, SG-1000 and SMS.
-Shared NMOS Z80 changes also select ZX81 and the standalone Z80 suite.
-The shared 6502 selects Apple II and C64. The `fes.computer` mailbox and the Apple II socket generator and
-card producer select Apple II; the shared I2S audio units also select it.
+owners. Shared Coleco VDP and RAM changes select Coleco.
+Shared NMOS Z80 changes also select the standalone Z80 suite.
+The shared session-display plane and the model-setting block select the
+`application` simulations, which run their benches.
+The shared 6502 selects C64.
 The Coleco directory conservatively selects those same consumers because its
 generated headers are shared. Pong's directory also selects the demo, which
 uses its board models. New shared units, unclassified scripts, build graph
@@ -239,16 +240,11 @@ the full 10k-row catalog fixture locally:
 make -C sources/FogCast test GO_TEST_FLAGS=
 ```
 
-The Atari 520ST family and shared 68000 files select `make sim-fes-atari-st`,
-covering CPU/MMU, SDRAM, peripherals, media upload, expansion and all video
-modes. Shared direct/scanline parts select Coleco and Atari ST; the shared
-computer mailbox and audio units include ST. Its reused C64 system PLL and
-ZX81 AY engine select their original consumers plus ST. The addon-SDRAM
-controller selects RAM tester and ST simulations. The ST producer is
-registered, with no factory image entry; CI still runs host checks only.
+The shared 68000 selects `make sim-fes-m68000`. The Atari 520ST that uses it
+lives in [fes-atari-st](https://github.com/fes-system/fes-atari-st), whose own CI runs its simulations against the
+fes commit it pins.
 
-The local runner includes the default and OSS
-SMS/SG-1000 simulations; Coleco's aggregate includes its OSS unit/board cases,
+In the local runner, Coleco's aggregate includes its OSS unit/board cases,
 the CPU-bus probe and registered diagnostic-through-socket test. It
 never invokes a synthesis, placement, Quartus, image-building or deployment target.
 
@@ -270,8 +266,8 @@ core only after its full families pass. Coleco's full tier has 24 jobs: seven un
 and registered OSS lanes (14 jobs), the CPU expansion probe, the diagnostic
 through the registered socket, the video-parts check and seven SGM cases. Its
 smoke tier runs 5 of those jobs: unit, unit-oss, board-graphics, diagnostic and
-sgm-integrated. Outside Coleco, the smoke matrix reduces coverage for ZX81,
-C64, Atari ST, Spectrum, PC/XT and PC/386. Other families use identical target
+sgm-integrated. Outside Coleco, the smoke matrix reduces coverage for
+C64, PC/XT and PC/386. Other families use identical target
 sets in both tiers. The full tier preserves the cases and compiler flags in the
 local aggregate commands. Each job has isolated build output; the matrix runs
 at most eight jobs concurrently.

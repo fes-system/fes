@@ -33,9 +33,6 @@ DE25 = Path('sources/misteross/boards/de25nano')
 SKIP_CORE_DIRS = frozenset({'fes-common'})
 DE10_DEVICE = '5CSEBA6U23I7'
 POLICY_CITE = 'policy: Deano 2026-10-29'
-# The ZX81 family moved to Quartus under the later decision to use Quartus
-# wherever nextpnr closure is hard (DeanoC/fes#1873).
-ZX81_POLICY_CITE = 'policy: Deano 2026-11-15'
 QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
 # Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
@@ -44,13 +41,12 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 # is a Kit D25 receipt (Deano 2026-12-07).
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
-# acceptance must show a save round-trip: ZX81-family tape-write, the ST's
-# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`.
-# C64 and the Spectrum declare no write interface.
-DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386'})
+# acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.
+# The C64 declares no write interface.
+DE25_PERSISTENT = frozenset({'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
-QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos', 'fes.zx81'})
+QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos'})
 BOARDS = frozenset({'de10', 'device', 'none'})
 # Human-table feature words. The long `features` string stays in the JSON.
 HIGHLIGHTS = {
@@ -58,15 +54,8 @@ HIGHLIGHTS = {
     'splash': 'HDMI',
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
-    'fes.zx81': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
-    'fes.sms': 'cart, keys, HDMI',
-    'fes.sg1000': 'cart, pad, HDMI',
-    'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
-    'fes.atari-st': 'disk, keys, mouse, HDMI',
-    'fes.atari-ste': '—',
-    'fes.riscv': 'pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
@@ -81,6 +70,7 @@ HIGHLIGHTS = {
     'cpu6502': '—',
     'm68000': '—',
     'm68020': '—',
+    'm68882': '—',
     'arm': '—',
     'sdram': '—',
     'clock': '—',
@@ -92,15 +82,8 @@ DETAILS = {
     'splash': ('sources/misteross/cores/fes-splash/README.md', 'README'),
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
-    'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
-    'fes.sms': ('sources/misteross/cores/fes-sms/README.md', 'README'),
-    'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
-    'fes.apple2': ('sources/misteross/cores/fes-apple2/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
-    'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
-    'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
@@ -115,6 +98,7 @@ DETAILS = {
     'cpu6502': ('sources/misteross/cores/fes-common/rtl/cpu6502/README.md', 'README'),
     'm68000': ('sources/misteross/cores/fes-common/rtl/m68000/README.md', 'README'),
     'm68020': ('sources/misteross/cores/fes-common/rtl/m68020/README.md', 'README'),
+    'm68882': ('sources/misteross/cores/fes-common/rtl/m68882/README.md', 'README'),
     'arm': ('sources/misteross/cores/fes-common/rtl/arm/README.md', 'README'),
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
     'clock': ('sources/misteross/cores/fes-common/rtl/clock/README.md', 'README'),
@@ -126,22 +110,21 @@ FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 LADDER_QUOTES = (
     'Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386.',
     'non-blocking for DE10 pc386 tier 1. #1494 stays open;',
-    'Coleco, SMS, SG-1000 and Apple II are tier 2 once they meet the port',
-    'Pong, RAM Tester and RISC-V are utilities and demos, outside the ladder',
+    'Coleco is tier 2 once it meets the port',
+    'Pong and RAM Tester are utilities and demos, outside the ladder',
 )
 # Where the plan names a condition rather than a tier, the id names the
 # condition: it does not place the core at a tier the plan never gave it.
 LADDER_HEADING = '## Tiers'
 # The conditions the pending placements hang on. If the plan stops naming one,
 # that placement may have been decided and the rows need re-reading.
-LADDER_CONDITIONS = ('once they meet the port',)
+LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.zx81',
-        'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
+        'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
     }),
-    '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
-    'utility': frozenset({'fes.pong', 'fes.ramtest', 'fes.riscv'}),
+    '2-pending': frozenset({'fes.coleco'}),
+    'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
 QUALITY_HEADING = 'Quality tier'
@@ -159,7 +142,6 @@ OVERRIDE_REASON = 'Deano 2026-10-29'
 # cite a decision that did not name it.
 OVERRIDE_IDS = frozenset({
     'fes.coleco',
-    'fes.atari-st', 'fes.atari-ste',
 })
 VARIANT_KINDS = frozenset({'model', 'rom'})
 ROLE_TIER = {
@@ -491,7 +473,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st and fes-zx81 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
         '',
         'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
         '',
@@ -499,7 +481,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         f'Tiers are derived from role and media signals in the JSON and an owned-RTL activity snapshot as of {AS_OF}. Role, media and dated kit notes may be updated after that snapshot. Catalog standing is recorded and is not a tier. Owned RTL is a commit that changes that core\'s `rtl/` and names the core, or that core holds at least half of the commit\'s RTL files and at least two files. A one-file edit inside another core\'s commit does not count. A recorded override from {OVERRIDE_REASON} replaces the derived tier.',
         '',
-        'Coleco is Aging: work toward Current is in progress and still needs work. Atari ST stays Current; its kit HIL pass on the latest RTL is pending and expected soon. Atari STE is Bring-up (queued).',
+        'Coleco is Aging: work toward Current is in progress and still needs work.',
         '',
         '| Tier | Meaning |',
         '| --- | --- |',
@@ -508,15 +490,13 @@ def render(data: dict, de25_ids: set[str]) -> str:
         lines.append(f"| {cell(tier['label'])} | {cell(tier['meaning'])} |")
     lines += [
         '',
-        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are {QUARTUS_PRIMARY} ({POLICY_CITE}), and so is the ZX81 family ({ZX81_POLICY_CITE}, where nextpnr closure is hard). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.',
+        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are {QUARTUS_PRIMARY} ({POLICY_CITE}). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.',
         '',
         f'**DE25-Nano** (Agilex 5) follows {DE25_CELL} ({POLICY_CITE}). Quartus marks a registered DE25 recipe or a development producer profile; a dash means neither is present. A group with only some profiles names those core IDs. A producer is not hardware acceptance. Agilex 5 has no OSS reverse-engineering.',
         '',
         '`oss` and `quartus` are the Debian-style labels in [Quartus-built cores](design/quartus-cores.md). Both labelled builds ship only when results differ by the 15% rule. No registered recipe ships both today. Bluetooth and mesh are host services, so they are not columns.',
         '',
         f'ColecoVision still uses the old media handling. Its example arcade room shows an empty-library status when no matching titles are available. Updating it is low priority and is folded into the wider Coleco work, including Adam support ({POLICY_CITE}).',
-        '',
-        'Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That flag is not its tier.',
         '',
         '## Cores',
         '',
@@ -986,7 +966,7 @@ def validate(root: Path, data: dict) -> list[str]:
         )
     for core_id in sorted(QUARTUS_PRIMARY_IDS & set(by_id)):
         recorded = by_id[core_id].get('quartus') or ''
-        if QUARTUS_PRIMARY not in recorded or not any(cite in recorded for cite in (POLICY_CITE, ZX81_POLICY_CITE)):
+        if QUARTUS_PRIMARY not in recorded or POLICY_CITE not in recorded:
             errors.append(f'{core_id} JSON toolchain is missing the Quartus-primary policy')
     ids = {row['id'] for row in rows}
     if set(HIGHLIGHTS) != ids:
@@ -1103,7 +1083,6 @@ def validate(root: Path, data: dict) -> list[str]:
             POLICY_CITE,
             'empty-library status',
             'Bring-up (queued)',
-            'Atari ST (STE)',
         ):
             if phrase not in rendered:
                 errors.append(f'human page is missing {phrase!r}')

@@ -259,6 +259,23 @@ NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
+    fes.nds)
+      # No generic launch exists for DS. Verify the sealed archive, original
+      # family cards and client before contacting the target or activating software.
+      NDS_SMOKE=$TMPDIR_PATH/nds-smoke
+      NDS_DIR=$TMPDIR_PATH/nds-$i
+      NDS_OPTIONS=(--output "$NDS_DIR")
+      if [ -n "${FES_DE25_NDS_CARDS:-}" ]; then NDS_OPTIONS+=(--prebuilt "$FES_DE25_NDS_CARDS"); fi
+      if [ "${DE25_POOL_HELD:-}" != 1 ] || [ "${DE25_SERIAL:-}" != "$SERIAL" ] || [ -z "${DE25_CLAIM_TOKEN:-}" ] ||
+         ! (cd "$FES_SOURCE/sources/FogCast" &&
+            timeout 900 go build -mod=readonly -buildvcs=false -o "$NDS_SMOKE" "$SMOKE_TOOLS/powerboat/de25_nds_smoke/main.go") >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! timeout 240 python3 "$SMOKE_TOOLS/de25_nds_fixture.py" --package "${PKGS[$i]}" "${NDS_OPTIONS[@]}" >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! C_PKG="${PKGS[$i]}" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_DIR="$NDS_DIR" "$NDS_SMOKE" --preflight >>"$D/logs/nds-preflight.log" 2>&1; then
+        echo NOTSTARTED > "$D/verdict"
+        echo "DE25 DS needs a pool claim, all reviewed test cards and an exact family package"
+        exit 3
+      fi
+      ;;
     fes.pc386|fes.pcp5)
       if ! python3 "$PC386_SMOKE" --preflight --drives "$PC386_DRIVES" --head "$HEAD" \
         --package "${PKGS[$i]}" --slug "${SLUGS[$i]}" >>"$D/logs/pc386-preflight.log" 2>&1; then
@@ -273,7 +290,7 @@ done
 # Several ports show and play nothing without a game, which cannot be shipped.
 # Their games come from this host's own files, and go when the run ends.
 HIL_GAMES=$TMPDIR_PATH/games
-if [[ " ${CORE_IDS[*]}" = *" mister."* ]] &&
+if [[ " ${CORE_IDS[*]}" = *" mister."* || " ${CORE_IDS[*]}" = *" fes."* ]] &&
    ! python3 "$SMOKE_TOOLS/powerboat/de25_hil_games.py" --out "$HIL_GAMES" "${CORE_IDS[@]}" >"$D/logs/games.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "could not stage the test games: $(tail -n 1 "$D/logs/games.log")"; exit 3
 fi
@@ -281,6 +298,7 @@ fi
 # (docs/native-core-repos.md). Other packages keep hil_rom.py's table.
 SMOKE_ROMS=$TMPDIR_PATH/smoke-roms; mkdir -p "$SMOKE_ROMS"
 for i in "${!PKGS[@]}"; do
+  [ "${CORE_IDS[$i]}" != fes.nds ] || continue  # All diagnostic cards were verified above.
   tar -xOf "${PKGS[$i]}" manifest.toml | grep '^repository = "https://github.com/fes-system/fes-' >/dev/null || continue
   if ! python3 "$SMOKE_TOOLS/native_core.py" smoke-rom --package "${PKGS[$i]}" --output "$SMOKE_ROMS/${CORE_IDS[$i]}" >"$D/logs/smoke-rom.log" 2>&1; then
     echo NOTSTARTED > "$D/verdict"; echo "could not fetch the smoke ROM of ${CORE_IDS[$i]}: $(tail -n 1 "$D/logs/smoke-rom.log")"; exit 3
@@ -310,6 +328,20 @@ for old_home, new_home, err in (
 # bundled default for the named XT ROM, while leaving its ordinary ROM plan
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
+old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
+new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
+            cli("scan-model3", "scan")
+            listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
+            matches = [g for g in (listed.get("games") or []) if g.get("system") == "model3"]
+            matches.sort(key=lambda g: g.get("relative_path") != "vf3.zip")
+            if not matches:
+                raise RuntimeError("staged Model 3 smoke game Virtua Fighter 3 not found after scan")
+            game = matches[0]["id"]
+            entry = {"core_id": "fes.model3", "game_id": game}
+        else:
+            entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
+if old_entry in s:
+    s = s.replace(old_entry, new_entry, 1)
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -962,6 +994,25 @@ software_status(){
   local output=$1
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 120 "${SOFTWARE_CLI[@]}" --action status) >"$output" 2>"$D/logs/software-status-poll.log"
 }
+# Active software can differ from the selected bundle during activation or
+# rollback. Require a live, settled selection as well as a matching runtime.
+software_settled(){
+  local expected=$1 receipt=$2
+  software_status "$receipt" &&
+    jq -e --arg id "$expected" '.selected == $id and .active_bundle == $id and .pending == null' "$receipt" >/dev/null
+}
+wait_for_bundle(){
+  local expected=$1 snapshot=$2 receipt=$3 attempt
+  for attempt in $(seq 1 36); do
+    if python3 "$D/snapshot.py" "http://$API" "$KIT" "$snapshot" >/dev/null 2>&1 &&
+      software_settled "$expected" "$receipt" &&
+      jq -e --arg id "$expected" '.host_health.target.software.active_bundle == $id' "$snapshot" >/dev/null; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
 MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
@@ -977,21 +1028,11 @@ if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
     fi
   fi
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
-  for attempt in $(seq 1 36); do
-    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true
-    if software_status "$D/out/software-status-candidate.json" && \
-      [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" = clear ]; then break; fi
-    sleep 5
-  done
-  if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" != clear ]; then
+  if ! wait_for_bundle "$SW_BUNDLE_ID" "$D/out/candidate-active.json" "$D/out/software-status-candidate.json"; then
     fail "exact-head kit-software activation did not settle on the selected bundle"; echo FAIL > "$D/verdict"
-  fi
-  /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log" || fail "could not read running mister-runtime digest"
-  if python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
+  elif ! /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log"; then
+    fail "could not read running mister-runtime digest"; echo FAIL > "$D/verdict"
+  elif python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
     SW_READY=1
   else
     fail "running runtime differs from software manifest"; echo FAIL > "$D/verdict"
@@ -1017,6 +1058,11 @@ for i in "${!PKGS[@]}"; do
   if [ "$SW_READY" != 1 ]; then
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
+  elif [ "$CORE_ID" = fes.nds ]; then
+    C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_DIR="$TMPDIR_PATH/nds-$i" \
+      C_CONFIG="$SWAP_HOME/.config/fogcast/config.toml" C_BUNDLE="$SW_BUNDLE_ID" C_HEAD="$HEAD" C_SOFTWARE_HEAD="$SW_HEAD" C_OUT="$OUT" \
+      timeout --kill-after=15s 600 "$NDS_SMOKE" >"$SMOKE_LOG" 2>&1
+    SMOKE_RC=$?
   elif [ "$CORE_ID" = fes.menu ]; then
     MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
@@ -1150,20 +1196,13 @@ curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"t
 sleep 2
 BASE_SW=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["kit_sw"])' "$BASE")
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore") >"$D/out/software-restore.json" 2>"$D/logs/software-restore.log" || fail "recorded baseline software reactivation failed"
-for attempt in $(seq 1 36); do
-  python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" >/dev/null 2>&1 || true
-  if software_status "$D/out/software-status-baseline-restore.json" && \
-    [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = clear ]; then break; fi
-  sleep 5
-done
-if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != clear ]; then
+if ! wait_for_bundle "$BASE_SW" "$D/out/baseline-after.json" "$D/out/software-status-baseline-restore.json"; then
   fail "baseline software activation did not settle on the recorded bundle"
 fi
-python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fail "after snapshot failed"
+# Never let a failed final read reuse an earlier baseline snapshot.
+python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || {
+  fail "after snapshot failed"; : > "$D/out/baseline-after.json"
+}
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
@@ -1514,6 +1553,21 @@ check_restored_menu(){
   done
 }
 
+# de25_restore checks the active bundle. Also confirm that the supervisor
+# has selected it with no pending replacement before releasing this claim.
+verify_restore(){
+  local snapshot=$1 verdict
+  verdict=$(python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" --after "$snapshot") || {
+    printf '%s\n' "$verdict"
+    return 1
+  }
+  if software_settled "$BASE_SW" "$D/out/software-status-baseline-restore.json"; then
+    printf '%s\n' "$verdict"
+    return 0
+  fi
+  jq '.checks.after_activation = false | .passed = false' <<<"$verdict"
+  return 1
+}
 restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
 # One snapshot right after activation can catch the kit still settling (lease
 # held, runtime not idle, bundle not yet active). Re-check only when every
@@ -1526,7 +1580,7 @@ restore_settleable(){
   local failed=$1 check
   [ -n "$failed" ] || return 1
   for check in ${failed//,/ }; do
-    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free|after_activation) ;; *) return 1 ;; esac
   done
 }
 restore_recheck(){
@@ -1545,8 +1599,7 @@ restore_recheck(){
       (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
     fi
     python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
-    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+    if verify_restore "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
       cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
       cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
       mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
@@ -1584,8 +1637,7 @@ PY
 
 # Preserve the claim and the evidence if either restore check fails.
 VERIFIED=0
-if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-  --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
+if verify_restore "$D/out/baseline-after.json" >"$D/out/restore-verification.json"; then
   VERIFIED=1
 else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"

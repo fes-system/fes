@@ -9,6 +9,16 @@ from pathlib import Path
 import functools
 import re
 import subprocess
+import sys
+
+# Fleet hosts queue Verilator compiles; --version probes stay unleased.
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS.parent) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS.parent))
+try:
+    from scripts import verilator_tools as _verilator_lease  # noqa: F401
+except ImportError:
+    _verilator_lease = None
 
 RULE = re.compile(r'^\s*lint_(?:off|on)\s+-rule\s+(\w+)')
 

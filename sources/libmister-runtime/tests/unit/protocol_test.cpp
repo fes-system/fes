@@ -582,6 +582,34 @@ void TestPc386CoreDataProtocol()
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
 		",\"midi\":{\"enabled\":false}}", &request).ok());
 
+	// load_library_core optional serial bridge configuration.
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"modem\",\"listen_port\":2323,\"turbo_baud\":true}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "modem" &&
+		request.serial.listen_port == 2323 && request.serial.turbo_baud);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1:2323\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "tcp_client" &&
+		request.serial.remote == "127.0.0.1:2323" && request.serial.listen_port == 0);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"off\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "off");
+	for (const std::string& bad : {
+		std::string("\"serial\":true"),
+		std::string("\"serial\":{}"),
+		std::string("\"serial\":{\"mode\":\"bogus\"}"),
+		std::string("\"serial\":{\"mode\":\"off\",\"turbo_baud\":true}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_listen\",\"listen_port\":0}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"listen_port\":70000}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"extra\":1}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
 	assert(Parse(pcxt_update + "{\"video_card\":2,\"mono_tint\":2}}", &request).ok());
@@ -1936,6 +1964,9 @@ void TestSessionDisplayRequestAndBoundStatus()
  status.menu_display.picture={312,90,656,540};
  auto response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"session\":true,\"core_generation\":7,\"focus\":\"machine\",\"picture\":[312,90,656,540]")!=std::string::npos);
+ assert(response.find("\"paused\"")==std::string::npos);
+ status.menu_display.paused="l";
+ assert(mister::daemon::EncodeResponse(2,true,status,"test").find("\"picture\":[312,90,656,540],\"paused\":\"l\",")!=std::string::npos);
  status.menu_display.launcher_focus=true;
  response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"core_generation\":7,\"focus\":\"launcher\",")!=std::string::npos);
@@ -2251,8 +2282,49 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(encoded.find("\"personas\":[\"idle\",\"zx81\",\"486sx\"]") != std::string::npos);
 }
 
+static void NdsTouch()
+{
+	const std::string instance(32, 'f'), package(64, 'b');
+	const std::string op = R"({"protocol":2,"operation":"set_nds_touch","runtime_instance":")";
+	const std::string prefix = op + instance + R"(","package_id":")" + package + R"(","expected_generation":)";
+	Request request;
+	assert(Parse(prefix + R"(7,"x":1279,"y":719,"down":true})", &request).ok());
+	assert(request.operation == Operation::set_nds_touch && request.runtime_instance == instance &&
+		request.package_id == package && request.expected_generation == 7 &&
+		request.nds_x == 1279 && request.nds_y == 719 && request.nds_down);
+	assert(Parse(prefix + R"(7,"x":0,"y":0,"down":false})", &request).ok() && !request.nds_down);
+	for (const char* invalid : {
+		R"(0,"x":0,"y":0,"down":false})", R"(1,"x":0,"y":0})", R"(1,"x":0,"down":false})",
+		R"(1,"x":-1,"y":0,"down":true})", R"(1,"x":1280,"y":0,"down":true})",
+		R"(1,"x":0,"y":720,"down":false})", R"(1,"x":0,"y":0,"down":1})",
+		R"(1,"x":0,"y":0,"down":false,"extra":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+	assert(!Parse(op + "bad" + prefix.substr(op.size() + instance.size()) +
+		R"(1,"x":0,"y":0,"down":true})", &request).ok());
+}
+
+static void NdsLaunch()
+{
+	const std::string prefix = R"({"protocol":2,"operation":"load_nds_core","package_path":"/pkg","package_id":")" +
+		std::string(64, 'b') + R"(","image_path":"/games/probe.nds","save_bytes":)";
+	Request request;
+	assert(Parse(prefix + "512}", &request).ok());
+	assert(request.operation == Operation::load_nds_core && request.nds.save_bytes == 512);
+	assert(request.nds.image_path == "/games/probe.nds" && request.nds.game_id.empty());
+	assert(Parse(prefix + R"(8192,"bios7_path":"/7","bios9_path":"/9","firmware_path":"/f","data_root":"/s","game_id":"test-game"})",
+		&request).ok());
+	assert(request.nds.game_id == "test-game" && request.nds.firmware_path == "/f");
+	for (const char* invalid : {"0}", "513}", "16384}", "1048577}", R"(512,"bios7_path":"/7"})",
+		R"(512,"bios9_path":"/9"})", R"(512,"firmware_path":"relative"})",
+		R"(512,"data_root":"/s"})", R"(512,"game_id":"test-game"})",
+		R"(512,"game_id":"a--b","data_root":"/s"})", R"(512,"junk":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+}
+
 int main(int argc, char** argv)
 {
+	NdsTouch();
+	NdsLaunch();
 	TestCoreOptionsAreReadAndSet();
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();

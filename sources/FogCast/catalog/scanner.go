@@ -447,6 +447,9 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		if entry.IsDir() {
+			if IsBIOSFolder(fsPath) {
+				return fs.SkipDir
+			}
 			return traversal.rememberDirectory(fsPath, entry)
 		}
 		name := entry.Name()
@@ -454,19 +457,88 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		extension := strings.ToLower(filepath.Ext(name))
+		var arcadeSet *builtinArcadeGame
 		if root.System == protocol.ArcadePlatform && extension == ".zip" {
-			return nil // A MAME set: the .mra files that read it are the games.
+			if arcadeSet = builtinArcade(name); arcadeSet == nil {
+				return nil // The .mra files that read this MAME set are the games.
+			}
 		}
 		m3Set := model3SetCandidate(root.System, name)
-		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil {
-			return nil // Only supported Step 1.0 MAME sets are games in a model3 library.
+		m3Container := root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
+		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && !m3Container {
+			return nil // Only supported Model 3 sets or merged containers hosting them.
+		}
+		if m3Container {
+			relativePath, err := NormalizeRelativePath(fsPath)
+			if err != nil {
+				return fmt.Errorf("normalize candidate in root %q: %w", root.ID, err)
+			}
+			sourcePath := filepath.Join(root.Path, filepath.FromSlash(relativePath))
+			info, err := lstat(sourcePath)
+			if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() || skipped.contains(relativePath, info) {
+				return nil
+			}
+			checked++
+			emitProgress()
+			clones := model3.MergedClones(name)
+			var reusedClones []Candidate
+			allCached := true
+			for _, clone := range clones {
+				cloneRelPath := relativePath + "#" + clone.Name
+				prevClone, ok := previous[cloneRelPath]
+				if !ok || prevClone.Kind != SourceKindRaw ||
+					prevClone.Fingerprint.SourceSize != info.Size() ||
+					prevClone.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
+					allCached = false
+					break
+				}
+				reusedClones = append(reusedClones, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: info.Size(),
+						ModifiedNS: info.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			if allCached {
+				candidates = append(candidates, reusedClones...)
+				return nil
+			}
+			source, openedInfo, err := openVerifiedCandidate(heldRoot.directory, relativePath, info, openFile)
+			if err != nil {
+				return nil
+			}
+			for _, clone := range mergedModel3Clones(source, openedInfo.Size(), name) {
+				cloneRelPath := relativePath + "#" + clone.Name
+				candidates = append(candidates, Candidate{
+					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					Title:        clone.Title,
+					RelativePath: cloneRelPath,
+					System:       root.System,
+					Kind:         SourceKindRaw,
+					State:        SourceStateAvailable,
+					Fingerprint: Fingerprint{
+						SourceSize: openedInfo.Size(),
+						ModifiedNS: openedInfo.ModTime().UnixNano(),
+						ZIPMember:  clone.Name,
+					},
+				})
+			}
+			_ = source.Close()
+			return nil
 		}
 		kind := SourceKindRaw
 		recognised := true
 		set := neoGeoSetCandidate(root.System, name)
-		if extension == ".zip" && set == nil && m3Set == nil {
+		if extension == ".zip" && set == nil && m3Set == nil && arcadeSet == nil {
 			kind = SourceKindZIP
-		} else if _, ok := extensions[extension]; !ok && set == nil && m3Set == nil {
+		} else if _, ok := extensions[extension]; !ok && set == nil && m3Set == nil && arcadeSet == nil {
 			recognised = false
 		}
 
@@ -493,6 +565,8 @@ func (s Scanner) collectRootCandidates(
 			title = set.Title
 		} else if m3Set != nil {
 			title = m3Set.Title
+		} else if arcadeSet != nil {
+			title = arcadeSet.title
 		}
 		candidate := Candidate{
 			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
@@ -575,10 +649,15 @@ func (s Scanner) collectRootCandidates(
 				classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
 			} else if set != nil {
 				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
+			} else if arcadeSet != nil {
+				// Missing ROMs are found at launch: another zip may hold them.
+				if _, err := zip.NewReader(source, openedInfo.Size()); err != nil {
+					invalidateZIP(&candidate, reasonZIPCorrupt)
+				}
 			} else if m3Set != nil {
 				classifyModel3Set(source, openedInfo.Size(), &candidate)
 				if candidate.State == SourceStateAvailable {
-					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set) {
+					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set.Name) {
 						cloneRelPath := relativePath + "#" + clone.Name
 						candidates = append(candidates, Candidate{
 							ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
@@ -604,6 +683,9 @@ func (s Scanner) collectRootCandidates(
 		candidates = append(candidates, candidate)
 		return nil
 	})
+	if root.System == protocol.ArcadePlatform {
+		candidates = dropRepeatedArcadeGames(candidates)
+	}
 	if root.System == protocol.Model3Platform {
 		standalone := make(map[string]struct{}, len(candidates))
 		for _, c := range candidates {
@@ -701,6 +783,9 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 			return nil
 		}
 		if entry.IsDir() {
+			if IsBIOSFolder(fsPath) {
+				return fs.SkipDir
+			}
 			return traversal.rememberDirectory(fsPath, entry)
 		}
 		extension := strings.ToLower(filepath.Ext(entry.Name()))
@@ -881,4 +966,16 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 func invalidateZIP(candidate *Candidate, reason string) {
 	candidate.State = SourceStateInvalid
 	candidate.Reason = reason
+}
+
+// BIOSFolder is the folder in a library root that holds the system's BIOS
+// files (the LAN games page puts uploads there). The scan skips it, so a
+// BIOS is never listed as a broken game; the launcher's ROM finder still
+// looks in it.
+const BIOSFolder = "BIOS"
+
+// IsBIOSFolder reports whether fsPath, relative to a library root, is that
+// root's BIOS folder (any letter case).
+func IsBIOSFolder(fsPath string) bool {
+	return strings.EqualFold(fsPath, BIOSFolder)
 }

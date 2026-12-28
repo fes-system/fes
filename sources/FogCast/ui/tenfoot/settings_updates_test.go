@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +74,7 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 
 	app.HandleCommand(CmdRight, now)
 	prefs, err = loadTenfootPrefs(prefsPath)
-	if err != nil || prefs.UpdateChannel != "experimental" {
+	if err != nil || prefs.UpdateChannel != "nightly" {
 		t.Fatalf("persisted update_channel = %q, err=%v", prefs.UpdateChannel, err)
 	}
 
@@ -357,7 +359,10 @@ func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, force bool) (rooms.C
 		f.mu.Lock()
 	}
 	defer f.mu.Unlock()
-	return f.snap, nil
+	// Setup tests advance jobs while the UI still reads the last snapshot.
+	snap := f.snap
+	snap.Jobs = slices.Clone(snap.Jobs)
+	return snap, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
@@ -718,7 +723,7 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	app.mu.Unlock()
 	app.HandleCommand(CmdSelect, now.Add(time.Second))
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		return !s.Settings.Busy && strings.Contains(s.Settings.Status, "Queued 1 updates")
+		return !s.Settings.Busy && len(mgr.Jobs()) == 1
 	})
 	if jobs := mgr.Jobs(); len(jobs) != 1 || jobs[0].TargetID != "sunset" {
 		t.Fatalf("expected sunset update queued after force-retrying failed source, got jobs=%+v", jobs)
@@ -825,13 +830,13 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	if len(diskEntries) != 2 || diskEntries[0].ID != corecatalog.OfficialSourceID || diskEntries[0].BaseURL != "" || diskEntries[0].PublicKeyHex != "" || diskEntries[0].Channel != "" || diskEntries[0].Enabled {
 		t.Fatalf("built-in official entry should persist only enabled state, got %+v", diskEntries)
 	}
-	// Cycle Update channel to experimental and verify catalog-sources.json preserves it across reload.
+	// Cycle Update channel to nightly and verify catalog-sources.json preserves it across reload.
 	app.HandleCommand(CmdBack, now) // Updates
 	focusSettingsRow(t, app, "update-channel", now)
 	app.HandleCommand(CmdRight, now)
 	reloadedCh, err := loadCatalogSources(sourcesPath, "stable")
-	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "experimental" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
-		t.Fatalf("expected custom source channel=experimental and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
+	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "nightly" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
+		t.Fatalf("expected custom source channel=nightly and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
 	}
 	reloadedNightly, err := loadCatalogSources(sourcesPath, "nightly")
 	if err != nil || reloadedNightly[0].Channel != "nightly" || reloadedNightly[0].Enabled {
@@ -880,7 +885,7 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
 		t.Fatalf("unconfirmed preview modified tenfoot.json: got %+v err=%v", prefs.Theme, err)
 	}
-	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep / B revert (10s)") {
+	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep  B revert (10s)") {
 		t.Fatalf("theme row value = %q, want countdown", val)
 	}
 	app.HandleCommand(CmdBack, t0.Add(2*time.Second))
@@ -1001,5 +1006,116 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	}
 	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameArcade {
 		t.Fatalf("prefs after pointer catalog confirm = %q err=%v", prefs.Theme, err)
+	}
+}
+
+// Settings offers Stable and Nightly. A kit set to Experimental by hand shows
+// it and leaves it for Stable.
+func TestSettingsDoesNotOfferExperimental(t *testing.T) {
+	for from, want := range map[string]string{"stable": "nightly", "nightly": "stable", "experimental": "stable"} {
+		for _, cmd := range []Command{CmdLeft, CmdRight, CmdSelect} {
+			app := catalogApp()
+			app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+			app.SetUpdateChannel(from)
+			now := time.Now()
+			app.mu.Lock()
+			app.settingsOpen = true
+			app.openSettingsSectionLocked(settingsSectionUpdates)
+			app.focusSettingsRowLocked("update-channel")
+			app.mu.Unlock()
+			app.HandleCommand(cmd, now)
+			if got := app.UpdateChannel(); got != want {
+				t.Errorf("command %v from %s = %q, want %q", cmd, from, got, want)
+			}
+		}
+	}
+}
+
+// A check started with nothing to update ends on its result.
+func TestUpdateCheckEndsOnAResult(t *testing.T) {
+	ready := func(id string) rooms.CatalogCoreItem {
+		return rooms.CatalogCoreItem{SourceID: "org.fes.official", CoreID: id, Installed: true, UpdateAvailable: true, Status: "ready"}
+	}
+	for _, tc := range []struct {
+		found rooms.CatalogSnapshot
+		want  string
+	}{
+		{rooms.CatalogSnapshot{}, "All compatible items up to date"},
+		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81")}}, "1 update found. Select again to install it."},
+		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81"), ready("fes.c64")}}, "2 updates found. Select again to install them."},
+		{rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "org.fes.official", Error: "no network"}}}, "Catalog check failed: no network"},
+	} {
+		svc := &fakeUpdatesCatalogSvc{}
+		app := newTestApp(nil, 1280, 720)
+		app.client.paired = true // as on a kit: no host settings fetch to fail over the result
+		app.SetCatalogService(svc)
+		now := time.Now()
+		app.HandleCommand(CmdSettings, now)
+		focusSettingsRow(t, app, "update-all", now)
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return app.updatesHaveSnap && !app.updatesLoading
+		})
+		started, release := make(chan struct{}), make(chan struct{})
+		svc.mu.Lock()
+		svc.snap, svc.forceStarted, svc.forceRelease = tc.found, started, release
+		svc.mu.Unlock()
+		app.HandleCommand(CmdSelect, now)
+		<-started
+		if got := app.Snapshot().Settings.Status; got != checkingForUpdates {
+			t.Fatalf("status during the check = %q", got)
+		}
+		close(release)
+		waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Status == tc.want })
+	}
+}
+
+// The FES software and system image rows end their check on a result too.
+func TestSoftwareAndImageChecksEndOnAResult(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	app.SetOSImageService(fakeOSImage{})
+	app.mu.Lock()
+	app.kitSoftware = &fakeKitSoftware{}
+	app.settingsOpen = true
+	app.installKitSoftwareLocked()
+	started := app.settingsStatus
+	app.mu.Unlock()
+	if started != checkingKitSoftware {
+		t.Fatalf("status during the software check = %q", started)
+	}
+	status := func(want string) {
+		t.Helper()
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return app.settingsStatus == want
+		})
+	}
+	status("FES software: 0.1.0  ·  Select to install 0.2.0")
+
+	for range 2 { // before and after the first view
+		app.mu.Lock()
+		app.selectOSImageLocked()
+		started, want := app.settingsStatus, ""
+		app.mu.Unlock()
+		if started != checkingOSImage {
+			t.Fatalf("status during the image check = %q", started)
+		}
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			want = "System image: " + app.settingsOSImageValueLocked()
+			return app.settingsStatus == want
+		})
+	}
+
+	app.mu.Lock()
+	app.settingsStatus = checkingOSImage
+	app.finishCheckLocked(checkingOSImage, "System image", nil, errors.New("no network"))
+	got := app.settingsStatus
+	app.mu.Unlock()
+	if got != "System image check failed: no network" {
+		t.Fatalf("failed check = %q", got)
 	}
 }

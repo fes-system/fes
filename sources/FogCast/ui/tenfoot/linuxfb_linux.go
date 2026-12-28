@@ -101,6 +101,12 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 		app.Stop()
 		return err
 	}
+	inputs.usePlayerChoices(app.padPlayer)
+	if err := app.SetPlayerPortController(&inputs.ports); err != nil {
+		inputs.close()
+		app.Stop()
+		return err
+	}
 	inputs.seed(app)
 	if opts.Smoke {
 		var cancel context.CancelFunc
@@ -211,6 +217,7 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			snap := app.Snapshot()
 			if display, ok := dev.(*gfx.MenuDisplay); ok && (snap.Surround.Active || snap.Surround.Machine != "") {
 				snap.Surround.Picture = display.SessionPicture()
+				snap.Surround.Paused = display.SessionPaused()
 			}
 			snapped := time.Now()
 			wasPaused := hold.paused

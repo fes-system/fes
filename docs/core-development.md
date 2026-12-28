@@ -60,11 +60,12 @@ To select DE25-Nano through the same command, pass the preparation board
 explicitly:
 
 ```sh
-make core-dev CORE_DEV_ARGS='prepare --board de25-nano --core fes.zx81 --output out/core-dev/de25-zx81-001'
+make core-dev CORE_DEV_ARGS='prepare --board de25-nano --core fes.pcxt-dos --output out/core-dev/de25-pcxt-001'
 ```
 
-Registered DE25 recipes currently cover `fes.menu`, `fes.zx81`, `fes.spectrum`,
-`fes.atari-st`, `fes.c64` and `fes.pcxt-dos`. Unsupported board/core pairs fail
+Registered DE25 recipes currently cover `fes.menu`, `fes.c64`, `fes.pcxt-dos`,
+`fes.ramtest`, `fes.pc386` and `fes.pcp5`. A family in its own repository builds
+from its assembled tree ([native core repositories](native-core-repos.md)). Unsupported board/core pairs fail
 before source staging or compilation. DE25 uses its authenticated Quartus Pro
 26.3 producer, vendor source archive, canonical Qsys/QIP generation (#2090) and
 complete timing/signoff gate before package export. An ineligible candidate
@@ -73,21 +74,6 @@ programming profile, interfaces and source provenance remain authoritative;
 preparation grants no native kit acceptance. See the
 [DE25 development plan](design/de25-linux-platform.md) for remaining factory
 and hardware acceptance.
-
-SMS and SG-1000 are development packages outside the first-party catalog. For
-format-3 builds, prepare the package without a startup media blob:
-
-```sh
-make core-dev CORE_DEV_ARGS='prepare --core fes.sms --output out/core-dev/sms-001'
-make core-dev CORE_DEV_ARGS='prepare --core fes.sg1000 --output out/core-dev/sg1000-001'
-```
-
-The SMS library entry must bind an exact 32 KiB `cartridge-rom`; the SG-1000
-entry must bind an exact 16 KiB `cartridge-rom` through the
-named-ROM selection API. The prepared-candidate acceptance adapter below
-still supports only ordinary blob media and cannot select a format-3 ROM;
-use the isolated host library and kit lease directly for ROM diagnostics.
-Preparation does not infer mapper support or hardware success from a filename.
 
 ## Exercise the frozen candidate
 
@@ -126,7 +112,7 @@ No `--execute` means no acceptance execution. The original
 [package acceptance guide](package-acceptance.md) defines the lease, version,
 failure, cleanup and Docker-image requirements; all still apply.
 
-For SMS stream-media diagnostics, explicitly add `--timeout 300 --runner-timeout 600`
+For stream-media diagnostics, explicitly add `--timeout 300 --runner-timeout 600`
 as described there. No ambiguous mutation is automatically retried.
 
 Acceptance imports the package/media into a private host catalog, performs
@@ -142,7 +128,8 @@ restart without reimport, and the second launch must report the same composition
 
 ### ZX81 keyboard quick-start
 
-With the selected toolchain/package cache available, prepare a new candidate:
+The ZX81 lives in [fes-zx81](https://github.com/fes-system/fes-zx81). In its assembled tree,
+with the selected toolchain/package cache available, prepare a new candidate:
 
 ```sh
 mkdir -p out/core-dev
@@ -277,8 +264,7 @@ publishes a local catalog and verified archives from frozen candidates. Repeat
 `--prepared` for other catalog cores. Catalog entries without candidates remain
 visible but cannot be installed. Publication never builds cores, contacts a
 host or uses a kit. `config/core-library.toml` selects the first-party offerings
-and supplies display metadata; manifests retain ABI and ROM authority. SMS and
-SG-1000 retain development recipes but are not in this catalog.
+and supplies display metadata; manifests retain ABI and ROM authority.
 
 Configure FogCast `[core_catalog] path` to the resulting `catalog.json` and set a stable `library_source_id` unique to that host library. The publication namespace can be shared across hosts; their game-library namespaces must be distinct.
 

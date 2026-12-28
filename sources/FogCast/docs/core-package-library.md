@@ -518,7 +518,9 @@ selections block launch before core activation; the same-contract rebind above
 can repair a stale package binding. Cartridge selections report
 `rom_required` / `rom_ready`; firmware-role selections report
 `firmware_required` / `firmware_ready` and open the package-firmware picker.
-That picker binds the selected binary to the title's ROM requirement. This
+That picker binds the selected binary to the title's ROM requirement. Guided
+setup also takes a zip holding exactly one file of an accepted size, and imports
+that file. This
 per-title firmware is independent of ordinary tape/media selection. Cartridge ROM bytes are consumed by
 linking and are never streamed a second time as media. Linked cartridge
 exports must omit `fes.media.blob-stream` 1.0 and, under `fes.application`
@@ -968,6 +970,7 @@ gba_bios = "/path/to/gba_bios.bin"
 | --- | --- | --- | --- |
 | `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
 | `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
+| `mister.colecovision` (DE25-Nano) | `coleco_bios` | 8 KiB | nothing: a ColecoVision cartridge does not launch; an SG-1000 one (`.sg`) needs none |
 | `mister.svi328` (DE25-Nano) | `svi328_basic` | 32 KiB | nothing: no file launches |
 | `mister.svi328` (DE25-Nano) | `svi328_sv806_font` | 4 KiB | the SV-806 80-column card is left out |
 
@@ -1052,11 +1055,18 @@ MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
 refused with its name. FES never ships ROMs. The game starts with the MRA's
 default DIP switches.
 
-For the experimental JTFRAME CPS-1 and CPS-2 ports, the MRA must name
-`jtcps1` or `jtcps2` respectively. Keep the original MRA, including its
-MiSTer staging address. FogCast assembles it into a file transfer for the
-kit. Include any additional local zip the MRA names. The standard six-button
-mapping uses A, B, X, Y, L and R, with Select for coin and Start to play.
+For the games of the FES arcade ports the zip alone is enough: FES carries
+their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
+set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
+in the library.
+
+For the experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports, the MRA must
+name `jtcps1`, `jtcps15` or `jtcps2` respectively. Keep the original MRA,
+including its MiSTer staging address. FogCast assembles it into a file
+transfer for the kit. Include any additional local zip the MRA names,
+such as `qsound.zip`. CPS-1.5 uses EEPROM for game settings. Its two-button
+games typically map Attack to A and Jump to B. The standard six-button
+mapping uses A, B, X, Y, L and R. Select inserts a coin and Start begins play.
 CPS-2 streams above 32 MiB need mounted FESDATA3 storage on the kit.
 
 The core says how its picture is turned. A port that declares
@@ -1064,11 +1074,13 @@ The core says how its picture is turned. A port that declares
 `horizontal`, `vertical (cw)`, `vertical (ccw)` or `horizontal (180)`. Any other
 text, or no tag, leaves it to the core.
 
-## PC Engine CD BIN/CUE and CHD
+## PC Engine CD
 
-On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
-programming profile. Point a FogCast library at the disc directory and
-configure your own 256 KiB Japanese System Card:
+On DE25-Nano Linux, install one CD-capable `mister.fes-pce` package and
+kit software with the read-only PC Engine drive. DE10-Nano uses
+`mister.pce`. If both are installed, FogCast selects the one for the kit.
+Point a FogCast library at the disc directory and configure your own
+256 KiB Japanese System Card.
 
 ```toml
 [[libraries]]
@@ -1080,13 +1092,20 @@ root = "/path/to/PC Engine CD"
 pce_cd_system_card = "/path/to/syscard3.pce"
 ```
 
-Tenfoot lists a CUE or a standalone version 5 CD CHD as the game. Keep a
-CUE's BIN files alongside it or in subdirectories under the sheet. CHD images
-are decoded directly in Go (no `chdman`, `prlimit`, or temporary extracted
+Restart the host after editing the config and scan the library. In Tenfoot,
+open **PC Engine CD**, select the disc and press **Play**. The CUE sheet
+or standalone version 5 CD CHD is the game. Keep a CUE's raw 2352-byte
+BIN or IMG track files alongside it or in subdirectories under the sheet.
+The DE25 port also accepts a single data track as a flat `.iso` with
+2048-byte sectors. Launch discs from this scanned library so the System Card
+travels with them. Use the cartridge importer for `.pce` and `.sgx` only.
+DE25 disc launches do not export saves.
+
+CHD images are decoded directly in Go (no `chdman`, `prlimit`, or temporary extracted
 BIN file required) across all host platforms, supporting uncompressed hunks as
 well as `zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, and `cdfl` codecs.
-Play stages the disc on the kit and boots the
-System Card. Press Run at its prompt. The adapter supports raw 2352-byte
+Play stages the disc on the kit and boots the System Card. Press Run at
+its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
@@ -1240,7 +1259,7 @@ restore the partition table's geometry, and fails unless the host answers
 with exactly that entry, image and geometry.
 
 The response is the stored media (`media_id`, `size`) plus the `geometry` the
-host infers from its master boot record, which the library panel also shows.
+host infers from its partition table, which the library panel also shows.
 Every filled start or end CHS of a filled partition entry must decode to that
 entry's LBA (start, or start + count − 1) under the geometry, so a partition
 that does not end on a cylinder still names the heads and sectors per track it
@@ -1248,7 +1267,9 @@ was written with. When several geometries fit, the first entry's end CHS read
 as the last head and sector of a cylinder picks one. A table with no filled
 CHS takes 16 heads and 63 sectors. Cylinders follow from the size, capped at
 16383, or at 65535 for a core that takes large images. An override goes up to
-16383 cylinders. A table that fits no geometry, fits only geometries with more than 16
+16383 cylinders. An Amiga's disk, one with a rigid disk block (`RDSK`) in its first 16
+sectors, gets the heads and sectors that cover every sector of the image, or as many as
+they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits no geometry, fits only geometries with more than 16
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is

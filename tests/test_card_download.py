@@ -75,6 +75,9 @@ class CardDownloadTest(unittest.TestCase):
         for words in ('Set up this board', 'Done and checked', 'HPS_LED'):
             self.assertIn(words, page)
             self.assertIn(words, readme)
+        # A board that can't read its card shows no page, only a light that doesn't blink.
+        for words in ('has not blinked at all five minutes', 'another SD card'):
+            self.assertIn(words, readme)
         setup = (ROOT / 'platform/cmd/fes-flash-setup/main_linux.go').read_text()
         for name in ('fes-setup.local', 'FLASH-SETUP.TXT'):
             self.assertIn(name, setup)
@@ -86,7 +89,9 @@ class CardDownloadTest(unittest.TestCase):
         for path in ('fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-id',
                      'fogcast/dev-mode.json', 'fogcast/ssh/dropbear_ed25519_host_key',
                      'FES/AGENT.JSN', 'FES/AGENT.TOK', 'FES/BOOTSEED.BIN',
-                     'FES/SSH.JSON', 'FES/SSH_HOST.KEY', 'FES/NET.JSON'):
+                     'FES/SSH.JSON', 'FES/SSH_HOST.KEY', 'FES/NET.JSON',
+                     'FES/TRIAL.CFG', 'FES/UPLOAD.BAK', 'FES/UPLOAD.NEW',
+                     'FES/FSCK.REQ', 'FES/FSCK.LOG', 'FES/PREFS.JSON'):
             with self.subTest(path):
                 self.put(path, b'x')
                 self.refused('belongs to one card')
@@ -121,6 +126,188 @@ class CardDownloadTest(unittest.TestCase):
 
     def test_refuses_a_malformed_version(self):
         self.refused('malformed', version='../0.3.0')
+
+    def test_refuses_incomplete_or_invalid_dualboot_card(self):
+        self.put('FES/BOOT.CFG', b'default=fesos\n')
+        self.refused('incomplete dual-boot card')
+        self.put('u-boot.itb', b'selector')
+        self.put('FES/LINUX.ITB', b'linux')
+        self.put('FES/UPLOAD.BIN', b'fesos')
+        self.put('FES/BOOT.CFG', b'default=fesos\nnext=\n')
+        self.refused('missing format=1')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nnext=\n' + b'# ' + b'x' * 256 + b'\n')
+        self.refused('exceeds 256 bytes')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\n#\xc3\xa9\n')
+        self.refused('non-ASCII or control byte')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\n\x0b\n')
+        self.refused('non-ASCII or control byte')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nnext=\nnext=\n')
+        self.refused('repeats next=')
+        self.put('FES/BOOT.CFG', b'format=2\ndefault=fesos\nnext=\n')
+        self.refused('invalid format=')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nnext=linux\n')
+        self.refused('next= override')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=dos\nnext=\n')
+        self.refused('invalid default=')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nunknown=1\n')
+        self.refused('unknown key')
+        self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nnext=\n')
+        release = self.pack()
+        self.assertEqual(release['dualboot'], {'default_os': 'fesos'})
+
+    def test_validates_dualboot_option_combinations(self):
+        with self.assertRaisesRegex(ValueError, 'only supported for de25-nano'):
+            download.pack(
+                self.image, 'de10-nano', '0.3.0', REVISION, self.output,
+                selector_uboot_build=self.root / 'sel', fesos_uboot_build=self.root / 'fes',
+            )
+        with self.assertRaisesRegex(ValueError, 'requires both'):
+            download.pack(
+                self.image, 'de25-nano', '0.3.0', REVISION, self.output,
+                selector_uboot_build=self.root / 'sel',
+            )
+        with self.assertRaisesRegex(ValueError, 'require --selector-uboot-build'):
+            download.pack(
+                self.image, 'de25-nano', '0.3.0', REVISION, self.output,
+                default_os='fesos',
+            )
+        with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+            download.pack(
+                self.image, 'de25-nano', '0.3.0', REVISION, self.output,
+                selector_uboot_build=self.root / 'sel', fesos_uboot_build=self.root / 'fes',
+                boot_splash=self.root / 's.rbf', no_boot_splash=True,
+            )
+
+    def test_assembles_and_packs_fesos_first_dualboot_de25_card(self):
+        for tool in ('dtc', 'mkfs.fat', 'fsck.fat', 'mcopy', 'mmd', 'mdir'):
+            if not shutil.which(tool):
+                self.skipTest(f'required tool absent: {tool}')
+        dtc = shutil.which('dtc')
+
+        def dt_bytes(hex_str):
+            return '[' + ' '.join(hex_str[i:i + 2] for i in range(0, len(hex_str), 2)) + ']'
+
+        def compile_its(name, body):
+            dts = self.root / f'{name}.dts'
+            dtb = self.root / f'{name}.itb'
+            dts.write_text('/dts-v1/;\n' + body)
+            subprocess.run([dtc, '-q', '-I', 'dts', '-O', 'dtb', '-o', str(dtb), str(dts)], check=True)
+            return dtb.read_bytes()
+
+        linux_fit = compile_its('linux', """
+/ {
+    images { atf { data = /incbin/("/dev/null"); }; uboot { data = /incbin/("/dev/null"); }; fdt-0 { data = /incbin/("/dev/null"); }; };
+    configurations { default = "board-0"; board-0 { firmware = "atf"; loadables = "uboot"; fdt = "fdt-0"; }; };
+};
+""")
+        selector_fit = compile_its('selector', """
+/ {
+    images { atf { data = /incbin/("/dev/null"); }; uboot { data = /incbin/("/dev/null"); }; fdt-0 { data = /incbin/("/dev/null"); }; };
+    configurations { default = "board-0"; board-0 { firmware = "atf"; loadables = "uboot"; fdt = "fdt-0"; fes,dualboot-selector = <1>; }; };
+};
+""")
+        chain_hex, atf_hex, entry_hex = '33' * 32, '11' * 32, '22' * 32
+        fesos_fit = compile_its('fesos', f"""
+/ {{
+    images {{ atf {{ data = /incbin/("/dev/null"); }}; uboot {{ data = /incbin/("/dev/null"); }}; fdt-0 {{ data = /incbin/("/dev/null"); }}; fes-entry {{ data = /incbin/("/dev/null"); }}; }};
+    configurations {{
+        default = "board-0";
+        board-0 {{
+            firmware = "atf";
+            loadables = "uboot", "fes-entry";
+            fdt = "fdt-0";
+            fes,cold-chain = {dt_bytes(chain_hex)};
+            fes,atf-sha256 = {dt_bytes(atf_hex)};
+            fes,atf-size = <0x1000>;
+            fes,entry-sha256 = {dt_bytes(entry_hex)};
+            fes,entry-size = <0x2000>;
+            fes,firmware-ocram = <0x1>;
+        }};
+    }};
+}};
+""")
+        sel_dir = self.root / 'selector-build'
+        sel_dir.mkdir()
+        (sel_dir / 'u-boot.itb').write_bytes(selector_fit)
+        (sel_dir / 'result.json').write_text(json.dumps({
+            'dualboot_selector': {'scope': 'fes-dualboot-selector-v1', 'trampoline_sha256': 'aa' * 32, 'trampoline_size': 1024},
+            'fit_sha256': hashlib.sha256(selector_fit).hexdigest(),
+            'fit_size': len(selector_fit),
+        }))
+        fes_dir = self.root / 'fesos-build'
+        fes_dir.mkdir()
+        (fes_dir / 'u-boot.itb').write_bytes(fesos_fit)
+        (fes_dir / 'result.json').write_text(json.dumps({
+            'native_handoff': {'startup': {'mode': 'autoboot'}},
+            'bl31_sha256': atf_hex,
+            'fit_sha256': hashlib.sha256(fesos_fit).hexdigest(),
+            'fit_size': len(fesos_fit),
+        }))
+
+        # Build a clean FAT32 DE25 Linux SD card image (no per-card files).
+        linux_sd = self.root / 'linux-sd.img'
+        p1_start, p1_sectors, p2_start, p2_sectors = 2048, 65536, 70000, 2048
+        with linux_sd.open('wb') as stream:
+            stream.truncate((p2_start + p2_sectors) * 512)
+            mbr = bytearray(512)
+            struct.pack_into('<B3sB3sII', mbr, 446, 0x80, b'\x00\x00\x00', 0x0B, b'\x00\x00\x00', p1_start, p1_sectors)
+            struct.pack_into('<B3sB3sII', mbr, 462, 0x00, b'\x00\x00\x00', 0x83, b'\x00\x00\x00', p2_start, p2_sectors)
+            mbr[510:512] = b'\x55\xaa'
+            stream.seek(0)
+            stream.write(mbr)
+        part = self.root / 'p1.img'
+        with part.open('wb') as stream:
+            stream.truncate(p1_sectors * 512)
+        subprocess.run(['mkfs.fat', '-F', '32', '-n', 'FESDATA', str(part)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(['mmd', '-i', str(part), '::/linux'], check=True)
+        for rel, data in (('u-boot.itb', linux_fit), ('linux/u-boot.txt', b'v=loglevel=4\n')):
+            src = self.root / 'fat-src'
+            src.write_bytes(data)
+            subprocess.run(['mcopy', '-i', str(part), str(src), '::/' + rel], check=True)
+        with linux_sd.open('r+b') as stream:
+            stream.seek(p1_start * 512)
+            stream.write(part.read_bytes())
+
+        # Default dual-boot card boots FesOS first.
+        out_fesos = self.root / 'out-fesos'
+        rel = download.pack(
+            linux_sd, 'de25-nano', '0.3.0', REVISION, out_fesos, level=1,
+            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, no_boot_splash=True,
+        )
+        self.assertEqual(rel['dualboot'], {
+            'default_os': 'fesos',
+            'selector_uboot_fit_sha256': hashlib.sha256(selector_fit).hexdigest(),
+            'fesos_uboot_fit_sha256': hashlib.sha256(fesos_fit).hexdigest(),
+        })
+        boot_keys = {k.lower() for k in rel['boot_volume_sha256']}
+        self.assertTrue({'u-boot.itb', 'fes/linux.itb', 'fes/upload.bin', 'fes/boot.cfg'}.issubset(boot_keys))
+        packed_img = self.root / 'fesos-unpacked.img'
+        packed_img.write_bytes(gzip.decompress((out_fesos / rel['download']['file']).read_bytes()))
+        cfg = download.mtools('mcopy', '-i', f'{packed_img}@@{p1_start * 512}', '::/FES/BOOT.CFG', '-')
+        self.assertEqual(cfg, b'format=1\ndefault=fesos\nnext=\n')
+
+        # Explicit --default-os linux override is honored.
+        out_linux = self.root / 'out-linux'
+        rel_linux = download.pack(
+            linux_sd, 'de25-nano', '0.3.0', REVISION, out_linux, level=1,
+            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir,
+            default_os='linux', no_boot_splash=True,
+        )
+        self.assertEqual(rel_linux['dualboot']['default_os'], 'linux')
+
+        # Dirty input Linux card is refused before dual-boot assembly runs.
+        dirty = self.root / 'dirty-linux.img'
+        shutil.copyfile(linux_sd, dirty)
+        subprocess.run(['mmd', '-i', f'{dirty}@@{p1_start * 512}', '::/fogcast'], check=True)
+        src = self.root / 'fat-src'
+        src.write_bytes(b'target_id = "de25"\n')
+        subprocess.run(['mcopy', '-i', f'{dirty}@@{p1_start * 512}', str(src), '::/fogcast/agent.toml'], check=True)
+        with self.assertRaisesRegex(ValueError, 'belongs to one card'):
+            download.pack(
+                dirty, 'de25-nano', '0.3.0', REVISION, self.root / 'out-dirty', level=1,
+                selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, no_boot_splash=True,
+            )
+        self.assertFalse((self.root / 'out-dirty').exists())
 
 
 if __name__ == '__main__':

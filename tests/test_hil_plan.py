@@ -70,12 +70,12 @@ class HilPlanTest(unittest.TestCase):
 
     def test_c64_catalog_firmware_uses_both_kit_types(self):
         planner = hil_module()
-        for path in ('firmware/c64/basic.asm', 'firmware/c64/characters.py',
+        for path in ('cores/fes-c64/openrom/basic.asm', 'cores/fes-c64/openrom/characters.py',
                      'scripts/build_c64_openrom.py'):
             plan = planner.plan(['sources/misteross/' + path], texts={})
             self.assertEqual(plan['decision'], 'OVERLAY core:c64 core:de25-c64')
             self.assertEqual(plan['kit_types'], ['DE10', 'DE25'])
-        self.assertEqual(planner.plan(['sources/misteross/firmware/c64/README.md'])['decision'],
+        self.assertEqual(planner.plan(['sources/misteross/cores/fes-c64/openrom/README.md'])['decision'],
                          'NO_DEPLOY_CHANGE')
         self.assertEqual(planner.plan(['sources/misteross/firmware/other/code.asm'])['decision'],
                          'FULL_IMAGE')
@@ -129,6 +129,7 @@ class HilPlanTest(unittest.TestCase):
             'config/de25-conformance.json',
             'config/de25-hil-games.toml',
             'scripts/de25_conformance.py',
+            'scripts/de25_nds_fixture.py',
             'scripts/de25_pc386_smoke.py',
             'scripts/de25_quake_benchmark.py',
             'scripts/pcxt_game_audio_capture.py',
@@ -139,6 +140,10 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['class'], 'none')
                 mixed = planner.plan([path, 'image/buildroot/config'], texts={})
                 self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+
+    def test_unknown_ds_fixture_script_still_requires_image_checks(self):
+        plan = hil_module().plan(['scripts/de25_nds_fixture_alt.py'], texts={})
+        self.assertEqual(plan['decision'], 'FULL_IMAGE')
 
     def test_pyproject_toml_has_no_deployed_consumer(self):
         planner = hil_module()
@@ -428,7 +433,7 @@ class HilPlanTest(unittest.TestCase):
         result = plan.plan([guards, 'sources/misteross/tests/test_kit_hil.py'], texts={})
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         # The producers beside them keep their overlay requirement.
-        self.assertEqual(plan.classify_path('sources/misteross/scripts/build_fes_zx81.py')['class'],
+        self.assertEqual(plan.classify_path('sources/misteross/scripts/build_fes_pong.py')['class'],
                          'overlay')
 
     def test_image_binary_appliance_fixtures_are_full(self):
@@ -474,15 +479,16 @@ class HilPlanTest(unittest.TestCase):
 
     def test_producer_script_suffixes_map_to_canonical_cores(self):
         path = self.work / 'producers.files'
-        path.write_text('\n'.join((
-            'sources/misteross/scripts/build_fes_sg1000_oss.py',
-            'sources/misteross/scripts/build_fes_ramtest_quartus.py',
-        )) + '\n')
+        path.write_text('sources/misteross/scripts/build_fes_ramtest_quartus.py\n')
         result = run('classify', '--paths-file', path, '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
         components = set(json.loads(result.stdout)['components'])
-        self.assertTrue({'core:sg1000', 'core:ramtest'} <= components, components)
-        self.assertTrue({'core:sg1000-oss', 'core:ramtest-quartus'}.isdisjoint(components), components)
+        self.assertIn('core:ramtest', components)
+        self.assertNotIn('core:ramtest-quartus', components)
+        # An expansion archive imports each remaining -oss producer, so the
+        # plan escalates them; their own rule still names the deployed core.
+        row = hil_module().classify_path('sources/misteross/scripts/build_fes_c64_oss.py')
+        self.assertEqual(row['component'], 'core:c64')
         # The selected Coleco producer escalates through its video-part import,
         # but its own rule must still name the deployed core.
         row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_socket_v2.py')
@@ -493,9 +499,8 @@ class HilPlanTest(unittest.TestCase):
         scripts = 'sources/misteross/scripts/'
         texts = plan.script_texts()
         producers = (
-            'build_apple2_slot_card.py', 'build_atari_st_slot_card.py',
             'build_c64_slot_card.py', 'build_coleco_bus_diagnostic.py',
-            'build_coleco_sgm.py', 'build_zx81_bus_validation_cart.py',
+            'build_coleco_sgm.py',
         )
         for name in producers:
             with self.subTest(producer=name):
@@ -504,12 +509,9 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
 
         for path in (
-            'cores/fes-apple2/expansions/probe_rom.vh',
-            'cores/fes-atari-st/expansions/st_probe.sv',
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
-            'cores/fes-common/rtl/ay/zonx_ay.v',
         ):
             with self.subTest(source=path):
                 result = plan.plan(['sources/misteross/' + path], texts)
@@ -529,9 +531,7 @@ class HilPlanTest(unittest.TestCase):
                       result['rows'][0]['rule'])
 
         # Shared helpers also affect the archive producer that imports them.
-        for name, producer in (('apple2_slots.py', 'build_apple2_slot_card.py'),
-                               ('atari_st_slot.py', 'build_atari_st_slot_card.py'),
-                               ('c64_slots.py', 'build_c64_slot_card.py')):
+        for name, producer in (('c64_slots.py', 'build_c64_slot_card.py'),):
             with self.subTest(helper=name):
                 result = plan.plan([scripts + name], texts)
                 self.assertEqual(result['decision'], 'FULL_IMAGE')
@@ -572,7 +572,7 @@ class HilPlanTest(unittest.TestCase):
         texts = plan.script_texts()
         pll = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
         consumers = {row['component'] for row in plan.core_consumers(pll, texts)}
-        for component in ('core:pong', 'core:ramtest', 'core:riscv'):
+        for component in ('core:pong', 'core:ramtest'):
             self.assertIn(component, consumers)
         # build_fes_splash imports build_fes_pong, whose names reach this file, so
         # the boot /idle.rbf may change: the splash rule forces a full image.
@@ -769,7 +769,6 @@ class HilPlanTest(unittest.TestCase):
                      'sources/misteross/sealed/fes-splash.build-summary.json',
                      'sources/misteross/cores/fes-splash/rtl/top.v',
                      'sources/misteross/scripts/build_fes_splash.py',
-                     'sources/misteross/scripts/build_atari_st_video_part.py',
                      'sources/misteross/scripts/build_video_part.py',
                      'sources/misteross/scripts/video_parts.py',
                      'sources/FogCast/appliance/software/manifest.go'):
@@ -813,11 +812,18 @@ class HilPlanTest(unittest.TestCase):
     def test_nightly_release_tooling_set_does_not_request_hardware(self):
         planner = hil_module()
         paths = ['scripts/bundle.py', 'scripts/core_catalog.py',
-                 'scripts/nightly_qualification.py']
+                 'scripts/nightly_qualification.py', 'scripts/native_core.py']
         result = planner.plan(paths, texts={})
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         self.assertEqual(result['kit_targets'], [])
         self.assertTrue(all(row['class'] == 'none' for row in result['rows']))
+        # Assembling a checkout is host work. Changing a producer still
+        # requires the package it builds, even in the same diff.
+        producer = 'sources/misteross/boards/de25nano/producers/build_ramtest_package.py'
+        self.assertEqual(planner.plan([*paths, producer], texts={})['decision'],
+                         'OVERLAY core:de25-ramtest')
+        self.assertEqual(planner.plan([*paths, 'image/buildroot/config'], texts={})['decision'],
+                         'FULL_IMAGE')
 
     def test_go_vet_gate_change_set_does_not_request_hardware(self):
         planner = hil_module()
@@ -879,9 +885,6 @@ class HilPlanTest(unittest.TestCase):
                 ('ramtest/sdram.v', 'core:de25-ALL'),
                 ('ramtest_managed/build.py', 'core:de25-ramtest'),
                 ('producers/build_ramtest_package.py', 'core:de25-ramtest'),
-                ('zx81-hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
-                ('zx81-hps/standard-min-clocks.sdc', 'core:de25-zx81'),
-                ('zx81/build.py', 'core:de25-zx81'),
                 ('scanout/fes_de25_min_session_display.v', 'core:de25-ALL'),
                 ('scanout/generated/fes_de25_scanout.vh', 'core:de25-ALL'),
                 ('display/vendor.lock.toml', 'core:de25-ALL'),
@@ -893,7 +896,7 @@ class HilPlanTest(unittest.TestCase):
                 result = planner.plan(['sources/misteross/boards/de25nano/' + name], texts={})
                 self.assertEqual(result['decision'], 'OVERLAY ' + component)
                 self.assertNotIn('core:ALL', result['components'])
-        for name in ('zx81-hps/sim.py', 'scanout/test_build.py'):
+        for name in ('dreamcast/sim.py', 'scanout/test_build.py'):
             with self.subTest(name=name):
                 self.assertEqual(planner.plan([
                     'sources/misteross/boards/de25nano/' + name], texts={})['class'], 'none')
@@ -902,35 +905,29 @@ class HilPlanTest(unittest.TestCase):
         import importlib.util
         planner = hil_module()
         board = ROOT / 'sources/misteross/boards/de25nano'
-        for relative, capture in (('zx81-hps/min_build.py', 'capture_standard_board'),
-                                  ('scanout/build.py', 'capture')):
-            spec = importlib.util.spec_from_file_location('hil_de25_closure', board / relative)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            paths = [path for path in getattr(module, capture)()
-                     if path.startswith('sources/misteross/boards/de25nano/')]
-            self.assertTrue(paths)
-            for path in paths:
-                with self.subTest(producer=relative, path=path):
-                    row = planner.classify_path(path)
-                    self.assertEqual(row['class'], 'overlay')
-                    self.assertTrue(row['component'].startswith('core:de25-'))
+        spec = importlib.util.spec_from_file_location('hil_de25_closure', board / 'scanout/build.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        paths = [path for path in module.capture() if path.startswith('sources/misteross/boards/de25nano/')]
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(path=path):
+                row = planner.classify_path(path)
+                self.assertEqual(row['class'], 'overlay')
+                self.assertTrue(row['component'].startswith('core:de25-'))
 
-    def test_de25_producer_changes_include_both_package_consumers(self):
+    def test_de25_producer_changes_select_their_own_package(self):
         planner = hil_module()
-        menu = 'sources/misteross/boards/de25nano/producers/build_menu_package.py'
-        zx81 = 'sources/misteross/boards/de25nano/producers/build_zx81_package.py'
-        result = planner.plan([menu], texts={menu: 'X = 1', zx81:
-            'from boards.de25nano.producers import build_menu_package as common\nX = common.X\n'})
-        self.assertEqual(result['components'], ['core:de25-menu', 'core:de25-zx81'])
-        self.assertEqual(result['class'], 'overlay')
-        self.assertEqual(result['kit_types'], ['DE25'])
-        self.assertEqual(result['kit_targets'], kit_names('DE25'))
-        self.assertEqual(planner.plan([zx81], texts={})['decision'], 'OVERLAY core:de25-zx81')
-        self.assertEqual(planner.plan([zx81], texts={})['kit_targets'], kit_names('DE25'))
-        self.assertEqual(planner.plan([
-            'sources/misteross/boards/de25nano/producers/review_audio_clocks.py'], texts={})[
-                'decision'], 'OVERLAY core:de25-zx81')
+        producers = 'sources/misteross/boards/de25nano/producers/'
+        for name, component in (('build_menu_package.py', 'core:de25-menu'),
+                                ('build_ramtest_package.py', 'core:de25-ramtest'),
+                                ('review_audio_clocks.py', 'core:de25-ALL')):
+            with self.subTest(name=name):
+                result = planner.plan([producers + name], texts={})
+                self.assertEqual(result['decision'], 'OVERLAY ' + component)
+                self.assertEqual(result['class'], 'overlay')
+                self.assertEqual(result['kit_types'], ['DE25'])
+                self.assertEqual(result['kit_targets'], kit_names('DE25'))
 
     def test_kit_target_selection_keeps_de25_separate_from_de10(self):
         planner = hil_module()
@@ -955,12 +952,11 @@ class HilPlanTest(unittest.TestCase):
     def test_board_local_de25_inputs_select_their_package_consumers(self):
         planner = hil_module()
         for path, component in (
-                ('boards/de25nano/shared-rtl/fes_zx81_core.v', 'core:de25-zx81'),
-                ('boards/de25nano/shared-rtl/fes_menu_reader.v', 'core:de25-menu')):
+                ('boards/de25nano/shared-rtl/fes_menu_control.v', 'core:de25-menu'),
+                ('boards/de25nano/shared-rtl/fes_menu_reader.v', 'core:de25-ALL'),
+                ('boards/de25nano/shared-rtl/fes_computer_mailbox.v', 'core:de25-ALL')):
             with self.subTest(path=path):
-                row = planner.classify_path('sources/misteross/' + path)
-                components = {row['component'], *row.get('consumers', ())}
-                self.assertIn(component, components)
+                self.assertEqual(planner.classify_path('sources/misteross/' + path)['component'], component)
         # A producer naming the core root reads descendants, but not its
         # similarly named neighbour. No "cores"-wide literal is inferred.
         producer = 'sources/misteross/scripts/build_fes_alpha.py'

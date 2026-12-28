@@ -318,13 +318,9 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.saveSettingsTargetsLocked()
 		}
-	case "add-library":
+	case settingsAddGamesID:
 		if cmd == CmdSelect {
-			a.addSettingsLibraryLocked()
-		}
-	case "save-libraries":
-		if cmd == CmdSelect {
-			a.saveSettingsLibrariesLocked()
+			a.openGamesPlacesLocked()
 		}
 	case "rescan-folders":
 		if cmd == CmdSelect {
@@ -359,11 +355,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.selectOSImageLocked()
 		}
 	case "update-channel":
-		switch cmd {
-		case CmdLeft:
-			a.cycleUpdateChannelLocked(-1)
-		case CmdRight, CmdSelect:
-			a.cycleUpdateChannelLocked(1)
+		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
+			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
 		}
 	case "themes-installed":
 		if cmd == CmdSelect {
@@ -387,6 +380,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.expandDataPartitionLocked()
 		}
+	case "storage-page-pin":
+		if cmd == CmdSelect {
+			a.toggleContentPagePINLocked()
+		}
 	case "bt-pair":
 		if cmd == CmdSelect {
 			a.toggleSettingsBluetoothPairingLocked()
@@ -402,8 +399,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
-		} else if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
-			a.handleSettingsFamilyFolderRowLocked(cmd, sysID)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
@@ -455,14 +450,14 @@ func (a *App) cycleThemeLocked(delta int) {
 	a.applyThemePreviewLocked(th, nextSpec, a.clockNowLocked())
 }
 
-func (a *App) cycleUpdateChannelLocked(delta int) {
-	channels := []string{"stable", "experimental", "nightly"}
-	cur := normalizeUpdateChannel(a.updateChannel)
-	idx := indexOfString(channels, cur)
-	if idx < 0 {
-		idx = 0
+// nextUpdateChannel is the channel choice, in Settings and setup: Stable or
+// Nightly. Experimental holds test images only, so it is not offered; a kit
+// set to it in tenfoot.json keeps it until the player picks another.
+func nextUpdateChannel(channel string) string {
+	if normalizeUpdateChannel(channel) == "stable" {
+		return "nightly"
 	}
-	a.setUpdateChannelLocked(channels[(idx+delta+len(channels))%len(channels)])
+	return "stable"
 }
 
 // setUpdateChannelLocked saves the channel, tells the catalog and checks it.
@@ -485,7 +480,7 @@ func (a *App) openCatalogRoomLocked() {
 		return
 	}
 	a.settingsOpen = false
-	a.openRoomLocked("example.catalog")
+	a.openRoomLocked(catalogRoomID)
 }
 
 func clampSettingsIdle(seconds int) int {

@@ -24,10 +24,12 @@ const (
 	// localInventoryRecheck spaces inventory reads asked for by a cartridge
 	// whose system has no installed core.
 	localInventoryRecheck = 30 * time.Second
-	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
-	machineStatusUnknown  = "Can't tell if this machine is free."
-	sessionStopChordHold  = time.Second
-	sessionSetupHold      = time.Second
+	// cartridgeInventoryWait bounds the inventory read Start waits for.
+	cartridgeInventoryWait = 5 * time.Second
+	localInUseCopy         = rooms.InUseStatus + ". " + rooms.InUseDetail
+	machineStatusUnknown   = "Can't tell if this machine is free."
+	sessionStopChordHold   = time.Second
+	sessionSetupHold       = time.Second
 )
 
 // localPadSender is the kit-local input socket. *localfeed.Feed implements it.
@@ -151,13 +153,9 @@ func (a *App) retryLocalInstall(ctx context.Context, cores rooms.LocalCores, gen
 // refresh through their normal on_resume callback when they become visible.
 func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	if cores := a.localCores; cores != nil {
-		if a.localInstallCancel != nil {
-			a.localInstallCancel()
-		}
+		gen := a.supersedeKitInventoryLocked()
 		ctx, cancel := context.WithCancel(parent)
 		a.localInstallCancel = cancel
-		a.localInstallGen++
-		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
 		a.localCartridges = nil
@@ -178,9 +176,60 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	}
 }
 
+// supersedeKitInventoryLocked cancels a running inventory read and returns the
+// generation the next read publishes under.
+func (a *App) supersedeKitInventoryLocked() uint64 {
+	if a.localInstallCancel != nil {
+		a.localInstallCancel()
+		a.localInstallCancel = nil
+	}
+	a.localInstallGen++
+	return a.localInstallGen
+}
+
+func coreUsesOf(listed []localcores.Core) localCoreUses {
+	var uses localCoreUses
+	for _, core := range listed {
+		uses.videoParts = uses.videoParts || core.VideoParts
+		uses.cpuPicture = uses.cpuPicture || core.CPUPicture
+		uses.midi = uses.midi || core.MIDI
+	}
+	return uses
+}
+
+// refreshCoreUsesLocked rereads what the installed cores use when Settings
+// opens, so a core installed since the last inventory read (from Get More,
+// say) shows its settings. Only the uses change; the installed list keeps
+// its own refresh rules.
+func (a *App) refreshCoreUsesLocked() {
+	cores := a.localCores
+	if cores == nil || !a.localInstallKnown {
+		return
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		listed, err := cores.List(readCtx)
+		if err != nil {
+			return
+		}
+		uses := coreUsesOf(listed)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.localCores == cores {
+			a.localUses = uses
+		}
+	}()
+}
+
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]string, len(listed))
 	carts := map[string]string{}
+	uses := coreUsesOf(listed)
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
@@ -197,6 +246,7 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 	}
 	a.localInstalled = ids
 	a.localCartridges = carts
+	a.localUses = uses
 	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
@@ -229,8 +279,7 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 // cartridge's system: one that boots a single cartridge image (the
 // inventory's cartridge flag) and plays that system by its catalog entry, native
 // cores before MiSTer ports, then by core id. It returns that core's selected
-// package. The Master System core, which the catalog does not list yet, plays
-// "sms" without an entry.
+// package.
 func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 	system = strings.ToLower(strings.TrimSpace(system))
 	if system == "" || !a.localInstallKnown {
@@ -289,9 +338,6 @@ func (a *App) cartridgeSystemsLocked(id string) (played []protocol.System, port 
 			played, port = systems.Played(system, e.Core.MediaProfile.Extensions), e.Core.Origin != corecatalog.OriginFESNative
 		}
 	}
-	if len(played) == 0 && id == "fes.sms" {
-		played = []protocol.System{"sms"}
-	}
 	return played, port
 }
 
@@ -301,4 +347,12 @@ func systemLabel(system string) string {
 		return row.Label
 	}
 	return strings.ToUpper(strings.TrimSpace(system))
+}
+
+// localCoreUses is what any installed core uses that some Settings rows are
+// only for.
+type localCoreUses struct {
+	videoParts bool // a linked video part (Video preference)
+	cpuPicture bool // a picture the CPU draws (Picture effects)
+	midi       bool // the PC's General MIDI synth
 }

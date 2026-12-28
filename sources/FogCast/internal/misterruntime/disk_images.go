@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -56,10 +57,23 @@ func (r *Runtime) stagedDiskImage(sha string) (int64, bool) {
 		return 0, false
 	}
 	info, err := os.Lstat(r.diskImagePath(sha))
-	if err != nil || !info.Mode().IsRegular() || !protocol.AdmitStagedDiskImageSize(info.Size()) {
+	if err != nil || !info.Mode().IsRegular() || (!protocol.AdmitStagedDiskImageSize(info.Size()) && !protocol.AdmitNDSCardSize(info.Size())) {
 		return 0, false
 	}
 	return info.Size(), true
+}
+
+// The four files for a DS launch may all have the same FAT timestamp as
+// an older image. Keep the last four uses in order to break those ties.
+func (r *Runtime) noteDiskImage(sha string) {
+	r.imageUseMu.Lock()
+	defer r.imageUseMu.Unlock()
+	i := slices.Index(r.imageUse[:], sha)
+	if i < 0 {
+		i = len(r.imageUse) - 1
+	}
+	copy(r.imageUse[1:i+1], r.imageUse[:i])
+	r.imageUse[0] = sha
 }
 
 // DiskImage reports whether an image is staged and marks it recently used.
@@ -76,6 +90,7 @@ func (r *Runtime) DiskImage(ctx context.Context, sha string) (protocol.DiskImage
 	}
 	now := time.Now()
 	_ = os.Chtimes(r.diskImagePath(sha), now, now)
+	r.noteDiskImage(sha)
 	return protocol.DiskImageStatus{SHA256: sha, Size: size, Staged: true}, nil
 }
 
@@ -86,7 +101,7 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 	if r.diskImageRoot == "" {
 		return result, unsupportedOperationError()
 	}
-	if !protocol2Hex64.MatchString(sha) || !protocol.AdmitStagedDiskImageSize(size) || body == nil {
+	if !protocol2Hex64.MatchString(sha) || (!protocol.AdmitStagedDiskImageSize(size) && !protocol.AdmitNDSCardSize(size)) || body == nil {
 		return result, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "disk image upload is invalid", Phase: "request"}
 	}
 	if err := os.MkdirAll(r.diskImageRoot, 0o700); err != nil {
@@ -129,6 +144,7 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 		return result, diskImageStorageError()
 	}
 	keep = true
+	r.noteDiskImage(sha)
 	if protocol.AdmitAtaDiskSizeFor(size, protocol.AtaDiskLargeMaxBytes) {
 		// Best effort: without its list the runtime hashes the whole image at
 		// the next launch and writes the list itself.
@@ -202,6 +218,11 @@ func (r *Runtime) makeDiskImageRoom(current string, size int64) bool {
 		r.removeDiskImage(images[len(images)-1].sha)
 		images = images[:len(images)-1]
 	}
+	return r.reserveDiskBytes(images, size)
+}
+
+// Only the supplied cache entries may be discarded for this operation.
+func (r *Runtime) reserveDiskBytes(images []stagedImage, size int64) bool {
 	need := size + diskImageHeadroom
 	free, ok := diskImageSpace(r.diskImageRoot)
 	if !ok {
@@ -269,7 +290,21 @@ func (r *Runtime) otherDiskImages(current string) []stagedImage {
 			images = append(images, stagedImage{sha, info.Size(), info.ModTime()})
 		}
 	}
-	sort.Slice(images, func(i, j int) bool { return images[i].used.After(images[j].used) })
+	r.imageUseMu.Lock()
+	recent := r.imageUse
+	r.imageUseMu.Unlock()
+	rank := func(sha string) int {
+		if i := slices.Index(recent[:], sha); i >= 0 {
+			return i
+		}
+		return len(recent)
+	}
+	sort.Slice(images, func(i, j int) bool {
+		if images[i].used.Equal(images[j].used) {
+			return rank(images[i].sha) < rank(images[j].sha)
+		}
+		return images[i].used.After(images[j].used)
+	})
 	return images
 }
 

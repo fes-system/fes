@@ -71,14 +71,14 @@ func TestPrepareLaunchMidiStagesOnceAndCachesDigest(t *testing.T) {
 	client := &fakeSoundFontClient{staged: map[string][]byte{}}
 
 	var b protocol.LibraryMachineBinding
-	if err := svc.prepareLaunchMidi(context.Background(), client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(context.Background(), client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.MidiEnabled == nil || !*b.MidiEnabled || b.SoundFont == nil || b.SoundFont.SHA256 != sha || client.uploads != 1 {
 		t.Fatalf("first launch = %+v uploads=%d", b, client.uploads)
 	}
 	// Second launch sees staged copy on kit and does not re-upload.
-	if err := svc.prepareLaunchMidi(context.Background(), client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(context.Background(), client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if client.uploads != 1 || client.probes != 2 {
@@ -86,7 +86,7 @@ func TestPrepareLaunchMidiStagesOnceAndCachesDigest(t *testing.T) {
 	}
 	// Toggling off suppresses staging and sends MidiEnabled=false.
 	svc.SetMidiEnabled(false)
-	if err := svc.prepareLaunchMidi(context.Background(), client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(context.Background(), client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.MidiEnabled == nil || *b.MidiEnabled || b.SoundFont != nil || client.uploads != 1 {
@@ -168,15 +168,23 @@ func TestPrepareLaunchMidiFallsBackToBundledAndCatalogSoundFont(t *testing.T) {
 	client := &fakeSoundFontClient{staged: map[string][]byte{}}
 
 	var b protocol.LibraryMachineBinding
-	if err := svc.prepareLaunchMidi(ctx, client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(ctx, client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.SoundFont == nil || b.SoundFont.SHA256 != bundledSHA || client.uploads != 1 {
 		t.Fatalf("bundled launch = %+v uploads=%d", b.SoundFont, client.uploads)
 	}
+	// Non-fes.pc386 core falls back to the sole host bundled SoundFont.
+	var altB protocol.LibraryMachineBinding
+	if err := svc.prepareLaunchMidi(ctx, client, "org.pc-compat", &altB); err != nil {
+		t.Fatal(err)
+	}
+	if altB.SoundFont == nil || altB.SoundFont.SHA256 != bundledSHA {
+		t.Fatalf("fallback launch for alt core = %+v, want %s", altB.SoundFont, bundledSHA)
+	}
 	// Catalog SoundFont overrides bundled SoundFont.
 	svc.LoadFirmware(ctx, bundledDir, catalogDir)
-	if err := svc.prepareLaunchMidi(ctx, client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(ctx, client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.SoundFont == nil || b.SoundFont.SHA256 != catalogSHA || client.uploads != 2 {
@@ -191,7 +199,7 @@ func TestPrepareLaunchMidiFallsBackToBundledAndCatalogSoundFont(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.midiSoundFont = explicitPath
-	if err := svc.prepareLaunchMidi(ctx, client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(ctx, client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.SoundFont == nil || b.SoundFont.SHA256 != explicitSHA || client.uploads != 3 {
@@ -200,7 +208,7 @@ func TestPrepareLaunchMidiFallsBackToBundledAndCatalogSoundFont(t *testing.T) {
 	// Disabling MIDI suppresses staging.
 	svc.midiSoundFont = ""
 	svc.SetMidiEnabled(false)
-	if err := svc.prepareLaunchMidi(ctx, client, &b); err != nil {
+	if err := svc.prepareLaunchMidi(ctx, client, "fes.pc386", &b); err != nil {
 		t.Fatal(err)
 	}
 	if b.MidiEnabled == nil || *b.MidiEnabled || b.SoundFont != nil || client.uploads != 3 {
