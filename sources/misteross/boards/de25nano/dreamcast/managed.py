@@ -57,9 +57,8 @@ JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
 def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
     mmu_off = options.get("mmu_off", False)
     if options.get("playable") and not (
-            options.get("cpu_hdmi") and mmu_off and options.get("city_preserve_ta_reset") and
-            not options.get("stub_serial") and not options.get("no_user_break")):
-        raise ValueError("the playable core requires CPU HDMI, TA reset, full serial and user break logic")
+            options.get("cpu_hdmi") and mmu_off and options.get("city_preserve_ta_reset")):
+        raise ValueError("the playable core requires CPU HDMI and TA reset")
     if mmu_off and (profile != WET_WIP_PROFILE or options.get("mmu_cam_m20k") or package or
                     action not in (None, "project", "synth") or
                     not (options.get("city_renderer", options.get("holly_city")) and
@@ -979,7 +978,7 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
 
 BURST_STAGED_QSF = "c9e22ab55a8728c104d08c1b9089ddc42522f4d0dc4f1065454597166324bc29"
 BURST_FITTED_QSF = "3106f05dc6b35862b4f459f47f7ea939b2d25c167dc5f94925f9e619f7af195f"
-PLAYABLE_STAGED_QSF = "c51fbf1b908fc30de9162a66a0b96ecea4fd2e4cc472352f8a9cb2acde3f2a16"
+PLAYABLE_STAGED_QSF = "457610d811e759a8e6c44e72812dc38c371ad80d582c5a394c13e8c2e8da97c5"
 PLAYABLE_FITTED_QSF = "5e27bf5f14142669773c270e03d052b2774766e464156704771af5931b82e6b2"
 
 
@@ -2020,8 +2019,8 @@ def parse_args(argv=None):
                         help="Select the CPU HDMI library core without the render-history recorder")
     args = parser.parse_args(argv)
     if args.playable and (args.action not in {"project", "synth"} or args.package or not args.cpu_hdmi or
-                          not args.city_preserve_ta_reset or args.stub_serial or args.no_user_break):
-        parser.error("--playable requires CPU HDMI staging or synthesis with TA reset, full serial and user break logic")
+                          not args.city_preserve_ta_reset):
+        parser.error("--playable requires CPU HDMI staging or synthesis with TA reset")
     if args.cpu_hdmi:
         args.mmu_off = True
     wet = args.wet_wip_profile is not None

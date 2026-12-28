@@ -29,7 +29,7 @@ module fes_holly_gouraud_shared(
     logic [67:0] scratch_q;
     // Dot groups use one 1R/1W synchronous scratch. Distinct in-flight
     // tags prevent a same-address read/write; no RDW mode is relied on.
-    (* ram_style="block", ramstyle="M20K, no_rw_check" *) logic [67:0] scratch [8];
+    (* ramstyle="MLAB, no_rw_check" *) logic [67:0] scratch [8];
     wire [25:0] normalized_total =
         {2'b0,weights[23:0]} + {2'b0,weights[35+:24]} + {2'b0,weights[70+:24]};
     // Use the accepted context, keeping the live scheduler and weight

@@ -92,22 +92,8 @@ module fes_aica_wave_lookahead #(
     // Speculate next PCM16 sample across a line boundary. A loop/runaway
     // invalidates only utility; exact actual address decides consumption.
     wire want_second=!second && ctl_q[8:7]==0 && address[3:0]>=14;
-    logic [15:0] mirror_mpro2[128],mirror_mpro3[128],mirror_madrs[64];
-    always_ff @(posedge clk) if (dsp_cfg_we && !audio_reset) begin
-        if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==2)mirror_mpro2[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
-        if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==3)mirror_mpro3[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
-        if(dsp_cfg_bank==2 && dsp_cfg_addr<64)mirror_madrs[dsp_cfg_addr[5:0]]<=dsp_cfg_data[15:0];
-    end
-    logic ring_scan,ring_present,ring_config_q;
-    logic [6:0] ring_pc,ring_cq,ring_desc;
-    logic [15:0] ring_word2,ring_word3,ring_madrs;
-    logic [19:0] sampled_base;
-    logic [15:0] sampled_len,sampled_dec;
-    wire ring_active=ring_cq[0] && ring_word2[13] && !ring_word2[15] &&
-                     !ring_word3[15] && !ring_word3[8] && !(|ring_word3[6:0]);
-    wire [15:0] ring_offset=(ring_madrs+sampled_dec+16'(ring_word3[7]))&sampled_len;
-    wire [19:0] ring_half=sampled_base+20'(ring_offset);
-    wire [16:0] ring_line=ring_half[19:3];
+    logic ring_present;
+    logic [16:0] ring_line;
     wire [16:0] wanted_line=demand_word[20:4];
     wire [16:0] changed_line=committed_word[20:4];
     // Integrated service serializes storeq writes against the active G2 unit.
@@ -202,25 +188,46 @@ module fes_aica_wave_lookahead #(
     wire queued=submit||ring_submit;
     wire [3:0] enqueue_slot=free_index;
     wire [16:0] enqueue_line=ring_submit?ring_line:planned_line;
-    always_ff @(posedge clk) begin
-        if(transport_reset || audio_reset)begin ring_scan<=0;ring_present<=0;ring_config_q<=0;end
-        else if(sample_begin) begin
-            ring_scan<=DSP_RING_PREFETCH&&dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
-            ring_pc<=0;sampled_base<=rbase;sampled_len<=rlength;sampled_dec<=rdec;
-        end else if(!ring_present||ring_skip||ring_submit) begin
-            ring_present<=ring_config_q&&ring_active;
-            if(ring_config_q&&ring_active)begin
-                ring_desc<=ring_cq;
-                ring_madrs<=mirror_madrs[ring_word3[14:9]];
-                ring_config_q<=0;
-                // Keep descriptor word3 until MADRS result is submitted.
-            end else if(ring_scan)begin
-                ring_word2<=mirror_mpro2[ring_pc];ring_word3<=mirror_mpro3[ring_pc];
-                ring_cq<=ring_pc;ring_config_q<=1;
-                ring_pc<=ring_pc+1'b1;
-                if(&ring_pc)ring_scan<=0;
-            end else ring_config_q<=0;
+    if (DSP_RING_PREFETCH) begin : ring_prefetch
+        logic [15:0] mirror_mpro2[128],mirror_mpro3[128],mirror_madrs[64];
+        always_ff @(posedge clk) if (dsp_cfg_we && !audio_reset) begin
+            if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==2)mirror_mpro2[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
+            if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==3)mirror_mpro3[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
+            if(dsp_cfg_bank==2 && dsp_cfg_addr<64)mirror_madrs[dsp_cfg_addr[5:0]]<=dsp_cfg_data[15:0];
         end
+        logic ring_scan,ring_config_q;
+        logic [6:0] ring_pc,ring_cq,ring_desc;
+        logic [15:0] ring_word2,ring_word3,ring_madrs;
+        logic [19:0] sampled_base;
+        logic [15:0] sampled_len,sampled_dec;
+        wire ring_active=ring_cq[0] && ring_word2[13] && !ring_word2[15] &&
+                         !ring_word3[15] && !ring_word3[8] && !(|ring_word3[6:0]);
+        wire [15:0] ring_offset=(ring_madrs+sampled_dec+16'(ring_word3[7]))&sampled_len;
+        wire [19:0] ring_half=sampled_base+20'(ring_offset);
+        assign ring_line=ring_half[19:3];
+        always_ff @(posedge clk) begin
+            if(transport_reset || audio_reset)begin ring_scan<=0;ring_present<=0;ring_config_q<=0;end
+            else if(sample_begin) begin
+                ring_scan<=dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
+                ring_pc<=0;sampled_base<=rbase;sampled_len<=rlength;sampled_dec<=rdec;
+            end else if(!ring_present||ring_skip||ring_submit) begin
+                ring_present<=ring_config_q&&ring_active;
+                if(ring_config_q&&ring_active)begin
+                    ring_desc<=ring_cq;
+                    ring_madrs<=mirror_madrs[ring_word3[14:9]];
+                    ring_config_q<=0;
+                    // Keep descriptor word3 until MADRS result is submitted.
+                end else if(ring_scan)begin
+                    ring_word2<=mirror_mpro2[ring_pc];ring_word3<=mirror_mpro3[ring_pc];
+                    ring_cq<=ring_pc;ring_config_q<=1;
+                    ring_pc<=ring_pc+1'b1;
+                    if(&ring_pc)ring_scan<=0;
+                end else ring_config_q<=0;
+            end
+        end
+    end else begin : no_ring_prefetch
+        assign ring_present = 1'b0;
+        assign ring_line = 17'd0;
     end
     logic read_valid;
     logic [3:0] read_index;
@@ -310,7 +317,7 @@ module fes_aica_wave_lookahead #(
     end
 
     wire spec_accept,legacy_accept,resp_pop;
-    fes_wave_dc_fifo #(.W(21),.AW(3)) requests(
+    fes_wave_dc_fifo #(.W(21),.AW(3),.USE_MLAB(1'b1)) requests(
         .wclk(clk),.rclk(sdram_clk),.wreset(transport_reset),.rreset(transport_reset_sd),.push(queued),
         .wdata({enqueue_slot,enqueue_line}),.full(submit_full),.pop(spec_accept),
         .rdata(req_packet),.empty(submit_empty)
@@ -337,7 +344,7 @@ module fes_aica_wave_lookahead #(
     assign legacy_rd_data=phy_rd_data;
     // Source outstanding limits request + physical + return pipeline to the
     // eight reserved speculative response slots.
-    fes_wave_dc_fifo #(.W(132),.AW(3)) results(
+    fes_wave_dc_fifo #(.W(132),.AW(3),.USE_MLAB(1'b1)) results(
         .wclk(sdram_clk),.rclk(clk),.wreset(transport_reset_sd),.rreset(transport_reset),.push(resp_pop&&head[4]),
         .wdata({head[3:0],phy_rd_data}),.full(result_full),.pop(!result_empty),
         .rdata(result_packet),.empty(result_empty)

@@ -247,7 +247,7 @@ module fes_dreamcast_aica_wave_service (
     wire [160:0] bulk_packet;
     assign group_block_taken=group_block_valid&&!fifo_full;
     wire bulk_fire;
-    fes_wave_dc_fifo #(.W(161),.AW(3)) bulk_writes(
+    fes_wave_dc_fifo #(.W(161),.AW(3),.USE_MLAB(1'b1)) bulk_writes(
         .wclk(clk),.rclk(sdram_clk),.wreset(transport_fab),.rreset(transport_sd),
         .push(group_block_taken),.wdata({group_block_line,group_block_mask,group_block_data}),
         .full(fifo_full),.pop(bulk_fire),.rdata(bulk_packet),.empty(fifo_empty));
