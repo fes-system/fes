@@ -42,8 +42,8 @@ PAD_DRIVERS = ("LEDS_CLASS_MULTICOLOR", "HID_PLAYSTATION", "PLAYSTATION_FF")
 SHARE_MOUNTS = ("FUSE_FS",)
 # USB drives for games. Large sticks and drives come formatted as exFAT; NTFS
 # goes through ntfs-3g and FUSE, and FAT and ext4 are in the vendor
-# configuration. UAS is the fast mode of newer USB 3 drives. NLS_UTF8 lets a
-# FAT mount ask for UTF-8 names.
+# configuration. UAS is the fast mode of newer USB 3 drives. NLS_UTF8 is for
+# mounts that name utf8 as their character set.
 USB_DRIVES = ("EXFAT_FS", "USB_UAS", "NLS_UTF8")
 # The other pads the DE10 kernel supports, for USB and Bluetooth. The first row
 # is Xbox, Switch and PS3; the second is Steam, Wii and adapters whose buttons
