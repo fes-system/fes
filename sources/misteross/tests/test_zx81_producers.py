@@ -14,6 +14,7 @@ import unittest
 
 from boards.de25nano.producers import build_hdmi_pr_shell_package as shell
 from boards.de25nano.producers import build_menu_package as menu, build_zx81_package as zx81_de25
+from boards.de25nano.zx81 import firmware
 from scripts import build_fes_zx81_oss as zx81, link_static_rbf as link, zx81_rom
 from tests import test_de25_production_identity as identity_tests
 from tests import test_de25_quartus_license as license_tests
@@ -99,7 +100,8 @@ class Zx81PersonaTests(unittest.TestCase):
                      'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
                      'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
                      'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-                     'cores/fes-common/rtl/fes_hps_ddr_guard.v'):
+                     'cores/fes-common/rtl/fes_hps_ddr_guard.v',
+                     *(name.removeprefix('sources/misteross/') for name in firmware.INPUTS)):
             self.assertTrue(shell._under(path, roots), path)
 
 
