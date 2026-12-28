@@ -6664,7 +6664,12 @@ An existing USB mount is reused only when its current block-device identity
 matches the discovered volume. A stale kit mount is unmounted before the
 reconnected volume is mounted read-only with `nosuid,nodev,noexec`; desktop
 users use `udisksctl` without interactive authorization. FAT, exFAT and ext4
-use the kit kernel; NTFS uses `ntfs-3g`. Desktop Linux hosts need `lsblk` and
+use the kit kernel; NTFS uses `ntfs-3g`. FAT mounts with `utf8`, since the
+kernel otherwise turns its names into iso8859-1. A format the kit can't read
+(NTFS without `/dev/fuse` and `ntfs-3g`, or a format still missing from
+`/proc/filesystems` after the mount, such as exFAT on DE25 cards so far) fails
+with a message that a newer SD card adds it, because kit software updates never
+change the kernel. Desktop Linux hosts need `lsblk` and
 an existing mount or desktop device permission.
 
 The host composes `storage.Manager` with `host-drives.json` beside its canonical
