@@ -20,13 +20,11 @@ const (
 	encoderCAPS, encoderSPS = 1, 2
 	platformAmiga           = 1
 
-	densityNoise       = 1
-	densityCopylock    = 3
-	densityCopylockNew = 4
-	densitySpeedlock   = 6
-	densitySpeedlock1  = 7
-	densityBrierley    = 8
-	densityBrierleyKey = 9
+	densityNoise        = 1
+	densityCopylock     = 3
+	densityCopylockNew  = 4
+	densitySpeedlock    = 6
+	densitySpeedlockOld = 7
 
 	flagForward, flagBackward, flagBits = 1, 2, 4
 
@@ -199,7 +197,7 @@ func (h ipfTrack) render(encoder uint32, extra []byte) (track, error) {
 		if dataCells+gapCells > maxCells-len(b.cells) {
 			return track{}, errTrackLength
 		}
-		speed := h.speed(n)
+		speed := h.speed(n, firstSync(extra, field(7), flags&flagBits != 0))
 		start := len(b.cells)
 		if err := b.data(extra, field(7), flags&flagBits != 0, start+dataCells, speed); err != nil {
 			return track{}, fmt.Errorf("block %d: %w", n, err)
@@ -282,7 +280,8 @@ type filler struct {
 	cells  int
 }
 
-// fillers reads a gap stream: elements of an optional length and a sample.
+// fillers reads a gap stream: elements of an optional length, in data bits, and
+// a sample.
 func fillers(extra []byte, at int) (list []filler, next int, err error) {
 	cells := 0
 	for {
@@ -293,7 +292,7 @@ func fillers(extra []byte, at int) (list []filler, next int, err error) {
 		at = after
 		switch kind {
 		case gapLength:
-			cells = size
+			cells = 2 * size
 		case gapSample:
 			if size == 0 || (size+7)/8 > len(extra)-at {
 				return nil, 0, errors.New("gap sample has a wrong size")
@@ -308,7 +307,8 @@ func fillers(extra []byte, at int) (list []filler, next int, err error) {
 
 // gap fills the cells between a block and the next one. A forward list starts
 // at the block, a backward list ends at the next one, and where they meet is
-// where the drive that wrote the track was switched off.
+// where the drive that wrote the track was switched off. Both lists are in the
+// order in which their elements pass the head.
 func (b *builder) gap(extra []byte, at, flags int, value byte, cells int, speed float32) error {
 	forward, backward := []filler{{[]byte{value}, 8, 0}}, []filler{{[]byte{value}, 8, 0}}
 	var err error
@@ -332,8 +332,8 @@ func (b *builder) gap(extra []byte, at, flags int, value byte, cells int, speed 
 	for _, f := range forward {
 		b.fill(f, false, speed)
 	}
-	for i := len(backward) - 1; i >= 0; i-- {
-		b.fill(backward[i], true, speed)
+	for _, f := range backward {
+		b.fill(f, true, speed)
 	}
 	return nil
 }
@@ -352,12 +352,13 @@ func share(forward, backward []filler, cells int) {
 		}
 	}
 	if len(open) == 0 {
-		// Every element has a length and there is room left: the last one of
-		// a list, next to the splice, goes on.
-		for _, list := range [][]filler{forward, backward} {
-			if len(list) != 0 {
-				open = append(open, &list[len(list)-1])
-			}
+		// Every element has a length and there is room left: those next to
+		// the splice go on.
+		if len(forward) != 0 {
+			open = append(open, &forward[len(forward)-1])
+		}
+		if len(backward) != 0 {
+			open = append(open, &backward[0])
 		}
 	}
 	for i, f := range open {
@@ -391,4 +392,42 @@ func (b *builder) fill(f filler, toEnd bool, speed float32) {
 	}
 }
 
-func (h ipfTrack) speed(block int) float32 { return 1 }
+// speed is how long a block's cells last, against the rest of the track. The
+// file only names the protection. The tracks of these protections have one
+// block that passes faster than the others and one that passes slower, or only
+// a slow one, and the protected program measures that.
+func (h ipfTrack) speed(block int, sync uint16) float32 {
+	switch h.density {
+	case densityCopylock, densityCopylockNew:
+		switch sync {
+		case 0x8912:
+			return 0.95
+		case 0x8914:
+			return 1.05
+		}
+	case densitySpeedlock:
+		switch block {
+		case 1:
+			return 1.1
+		case 2:
+			return 0.9
+		}
+	case densitySpeedlockOld:
+		if block == 1 {
+			return 1.05
+		}
+	}
+	return 1
+}
+
+// firstSync is the sync word that a block's stream starts with, or 0.
+func firstSync(data []byte, at int, bits bool) uint16 {
+	kind, size, next, err := element(data, at)
+	if !bits {
+		size *= 8
+	}
+	if err != nil || kind != elementSync || size < 16 || len(data)-next < 2 {
+		return 0
+	}
+	return binary.BigEndian.Uint16(data[next:])
+}

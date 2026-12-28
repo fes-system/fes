@@ -86,8 +86,8 @@ func (t track) put(slot []byte) error {
 		if b == beats-1 {
 			end = Revolution
 		}
-		// The drive makes at most one cell a clock.
-		if end-done > maxClocks || end-done < last-first {
+		// A cell's pulse ends 32 clocks after the cell begins.
+		if end-done > maxClocks || end-done < 40*(last-first) {
 			return errTrackLength
 		}
 		binary.BigEndian.PutUint16(out[14:], uint16(word|(end-done)))
