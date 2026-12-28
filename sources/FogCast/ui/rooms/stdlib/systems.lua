@@ -9,7 +9,8 @@
 -- listed here, and row/family below stand in for them.
 --
 -- Families organize the workbench: a family is the catalog family_id and
--- family_label. Each variant retains its real core ID; this never changes
+-- family_label, except that each arcade core is a family of its own
+-- (name_board). Each variant retains its real core ID; this never changes
 -- package, media or expansion compatibility.
 --
 -- Held-back cores are left out unless the launcher shows all
@@ -32,15 +33,28 @@ local function default_mark(id)
   return mark ~= "" and mark or "CORE"
 end
 
+-- An arcade core is one board, picked by its name, so each gets a family of
+-- its own although the catalog files them all under one "arcade" family. Its
+-- name is the catalog label without the "(arcade)" that tells a board from a
+-- computer in Get More.
+local function name_board(row)
+  row.model = row.model or string.gsub(row.label or row.id, "%s*%(arcade%)$", "")
+  if type(row.mark) ~= "string" or row.mark == "" then
+    row.mark = string.upper(string.sub(string.gsub(row.model, "%W", ""), 1, 4))
+  end
+end
+
 local function add(row)
+  local board = row.core_class == "arcade"
+  if board then name_board(row) end
   if type(row.mark) ~= "string" or row.mark == "" then row.mark = default_mark(row.id) end
   M.rows[#M.rows+1] = row
   M.by_id[row.id] = row
   M.ids[#M.ids+1] = row.id
-  local group_id = row.family_id or row.id
+  local group_id = not board and row.family_id or row.id
   local family = by_family[group_id]
   if not family then
-    family = {id=group_id, label=row.family_label or row.label, variants={}}
+    family = {id=group_id, label=board and row.model or row.family_label or row.label, arcade=board, variants={}}
     M.families[#M.families+1] = family
     by_family[group_id] = family
   end
@@ -76,6 +90,12 @@ function M.refresh()
   table.sort(extra)
   for _, id in ipairs(extra) do add(bare_row(id, bare[id])) end
   return true
+end
+
+-- stale reports whether the installed cores' catalog entries changed since
+-- the last refresh. It digests them all, so ask seldom, not every frame.
+function M.stale()
+  return room.core_presentations_version() ~= seen_version
 end
 
 -- add_bare records an installed computer with no presentation. It reports

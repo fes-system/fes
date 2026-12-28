@@ -830,7 +830,9 @@ built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
 Such a zip launches with that MRA; an `.mra` of the same name in the library
 replaces it, and a ROM that matches only by name is refused as a different MAME
 version. The scanner skips every other zip, and the games page says so when
-one is uploaded. A launch resolves the installed `mister.<rbf>` package from
+one is uploaded. A `core_ids` window over arcade games matches the core an MRA
+names (`fogcast/arcade_games.go`), so each arcade core has its own SYSTEMS tile
+and game list although all share the `arcade` platform. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
@@ -2444,9 +2446,10 @@ presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
 lists the family's models and then other installed cores of a `system` the
-family's models play from other families, ports after native cores, a `mister-port` model
-tagged PRT. The machine card on the left has the mark, label, an FES or PORT
-badge from the core's origin, the readiness word and at most five facts, with
+family's models play from other families, ports after native cores. A model that is
+not FES's own is tagged with the project it comes from. The machine card on
+the left has the mark, label, a badge naming that project (FES, MiSTer,
+JTCORES; `corecatalog.OriginName` reads it from the entry's `source`), the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
 Return to play and Stop while it runs). The right column has the drive row and
 the games for the selected model. Each model launches
@@ -2930,6 +2933,10 @@ explicit `GOMEMLIMIT` overrides either default. These limits make Go collect
 and scavenge temporary decode heaps sooner; they are not hard RSS caps. Desktop
 SDL retains the normal runtime policy. Frame construction follows the paint
 gate. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
+While a machine has the controls, evdev input is also read every 4 ms
+(`playInputInterval`). A mouse's reports from one read go out as one as long as
+its buttons stay the same. When the kernel drops a mouse's events, the launcher
+keeps the mouse open and reads its buttons again; the lost motion stays lost.
 The runtime menu backend is selected as `menu-display` or `menudisplay`.
 Its kit frame trace records the duration and outcome of actual `FrameCache`
 scene-command comparisons separately from whole-render and worker-present timings; see
@@ -6207,7 +6214,13 @@ on multi-unit cores (for example Spectrum +3 cassette and disk, or pc386 floppy
 A:, floppy B:, and CD-ROM), showing each slot's label and observed state/name.
 Opening a slot filters filesystem and saved-drive rows strictly by that slot's
 interface and limits, loads that slot's own disk set from `entry.Slot(unit)`,
-and preserves per-slot navigation state while switching between slots. On
+and preserves per-slot navigation state while switching between slots. A set
+disk chosen there, or with the core screen's Next disk, goes in by media ID:
+through `/api/v1/session/disk/insert` for a `fes.media.pc-floppy` drive (PC and
+Amiga), which binds the game's saved changes to that disk, and through the live
+media replace for every other unit. That insert records no file name, so the
+picker and the core screen find the set disk in such a drive by the unit's
+observed `persistence.base_media_id`, and by `media_names[unit]` elsewhere. On
 single-unit cores it opens directly into that slot. The selector header shows
 `media_names[unit]` (with legacy unit-0 fallback to `media_name`) from the last
 confirmed live-media insert, retained by the target's session coordinator for

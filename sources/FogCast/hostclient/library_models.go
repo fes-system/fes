@@ -565,6 +565,13 @@ type GameWindowPage struct {
 	Total         int            `json:"total"`
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
+	ArcadeSets    []ArcadeSet    `json:"arcade_sets,omitempty"`
+}
+
+// ArcadeSet is a game the host knows by its MAME zip alone.
+type ArcadeSet struct {
+	Title string `json:"title"`
+	File  string `json:"file"`
 }
 
 // FacetValues is GET /api/v1/library/facets. The host does not return regions.

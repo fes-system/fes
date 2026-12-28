@@ -277,12 +277,10 @@ local function fmt_size(bytes)
   return string.format("%d B", bytes)
 end
 
-local function origin_badge(origin)
-  if origin == "fes-native" then return "FES" end
-  if origin == "mister-rbf" then return "MiSTer RBF" end
-  if origin == "mister-port" then return "MiSTer port" end
-  if origin == "community" then return "Community" end
-  return origin or ""
+-- origin_prefix names the project a core comes from, before its other facts.
+local function origin_prefix(item)
+  local name = item.origin_name or ""
+  return name ~= "" and name .. "  ·  " or ""
 end
 
 local function status_badge(c)
@@ -568,7 +566,7 @@ end
 -- The row's right-hand word and its second line.
 local function row_text(tab, item)
   if tab == "cores" then
-    return status_badge(item), (untested[item.source_id] or "") .. origin_badge(item.origin) .. "  ·  v" .. (item.version or "")
+    return status_badge(item), (untested[item.source_id] or "") .. origin_prefix(item) .. "v" .. (item.version or "")
   elseif tab == "rooms" or tab == "themes" then
     return item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size)),
       "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")
@@ -719,7 +717,7 @@ local function detail_of(g, tab, sel, w, h)
   if not p or p.width ~= w or p.height ~= h or p.scale ~= g.scale then
     local meta
     if tab == "cores" then
-      meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
+      meta = origin_prefix(sel) .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
     elseif tab == "jobs" then
       meta = "Status: " .. (sel.phase or "")
     else

@@ -51,6 +51,32 @@ func builtinArcade(name string) *builtinArcadeGame {
 	return builtinArcadeGames()[strings.ToLower(path.Base(name))]
 }
 
+// ArcadeSet is a built-in game and the MAME zip that is enough to play it.
+type ArcadeSet struct {
+	Title string `json:"title"`
+	File  string `json:"file"`
+}
+
+var arcadeSetsByCore = sync.OnceValue(func() map[string][]ArcadeSet {
+	sets, seen := map[string][]ArcadeSet{}, map[*builtinArcadeGame]bool{}
+	for _, game := range builtinArcadeGames() {
+		if seen[game] {
+			continue
+		}
+		seen[game] = true
+		if id, err := mraCoreID(decodeMRA(game.mra)); err == nil {
+			sets[id] = append(sets[id], ArcadeSet{Title: game.title, File: game.zips[0]})
+		}
+	}
+	for _, list := range sets {
+		slices.SortFunc(list, func(a, b ArcadeSet) int { return strings.Compare(a.Title, b.Title) })
+	}
+	return sets
+})
+
+// ArcadeSets lists the built-in games a core plays, by title.
+func ArcadeSets(coreID string) []ArcadeSet { return arcadeSetsByCore()[coreID] }
+
 // dropRepeatedArcadeGames keeps one candidate per built-in game. A readable
 // file wins over a broken one, then an .mra in the library with the same name,
 // then the zip its MRA names first, so a split set's parent and clone zips are

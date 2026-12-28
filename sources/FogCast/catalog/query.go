@@ -39,8 +39,11 @@ const (
 type Query struct {
 	Text string
 	// Platforms keeps the games of any of these systems; none keeps all.
-	Platforms      []protocol.System
-	CoreIDs        []string
+	Platforms []protocol.System
+	CoreIDs   []string
+	// CoreGameIDs are games CoreIDs also keeps though they have no core
+	// entry: the arcade games of those cores.
+	CoreGameIDs    []string
 	CoreEntryKind  string
 	Collection     string
 	Region         string
