@@ -105,6 +105,10 @@ func TestMisterBootROMsComeFromTheGamesFolder(t *testing.T) {
 	if got := s.misterBootFiles(port)["gba_bios"]; got != filepath.Join(other, catalog.BIOSFolder, "a.rom") {
 		t.Fatalf("lone 16 KiB file elsewhere = %q", got)
 	}
+	writeSized(t, filepath.Join(other, catalog.BIOSFolder, "b.rom"), 16<<10)
+	if got := s.misterBootFiles(port)["gba_bios"]; got != "" {
+		t.Fatalf("two 16 KiB files elsewhere = %q, want none", got)
+	}
 	writeSized(t, filepath.Join(gba, catalog.BIOSFolder, "gba_bios.bin"), 16<<10)
 	if got := s.misterBootFiles(port)["gba_bios"]; got != filepath.Join(gba, catalog.BIOSFolder, "gba_bios.bin") {
 		t.Fatalf("gba_bios = %q", got)

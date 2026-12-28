@@ -49,22 +49,33 @@ func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
 		}
 		return ""
 	}
+	if files := sizedBIOSFiles(dir, part.Sizes); len(files) > 0 {
+		return files[0]
+	}
+	return ""
+}
+
+// sizedBIOSFiles is every plain, non-hidden file in dir of one of sizes,
+// sorted by name.
+func sizedBIOSFiles(dir string, sizes []int64) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ""
+		return nil
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
 	})
+	var out []string
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		if path := filepath.Join(dir, entry.Name()); fits(path) {
-			return path
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && slices.Contains(sizes, info.Size()) {
+			out = append(out, path)
 		}
 	}
-	return ""
+	return out
 }
 
 // systemBIOSDir is configured, else the first BIOS folder of system that
@@ -252,14 +263,19 @@ func findMisterBootSlot(slot corepackage.FirmwareSlotDescriptor, dirs []string, 
 	}
 	if len(slot.Files) == 1 {
 		file := slot.Files[0]
-		var found []string
-		for _, dir := range dirs {
-			if path := FindSystemBIOSPart(dir, part(file)); path != "" {
-				if own || len(file.Candidates) > 0 {
+		if own || len(file.Candidates) > 0 {
+			for _, dir := range dirs {
+				if path := FindSystemBIOSPart(dir, part(file)); path != "" {
 					return path
 				}
-				found = append(found, path)
 			}
+			return ""
+		}
+		// Outside the core's own folders a nameless file counts only when it
+		// is the only file of its size in all of them.
+		var found []string
+		for _, dir := range dirs {
+			found = append(found, sizedBIOSFiles(dir, file.Sizes)...)
 		}
 		if len(found) == 1 {
 			return found[0]
