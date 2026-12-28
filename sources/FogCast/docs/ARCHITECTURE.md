@@ -7060,7 +7060,11 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
-`update_channel` in `tenfoot.json` still accepts it). **Settings ›
+`update_channel` in `tenfoot.json` still accepts it). **Experimental cores** on
+the same page turns the built-in `org.fes.experimental` source on or off. That
+source lists untested builds of single cores, ignores the update channel, and
+can't be removed; an installed core is updated only from the source it came
+from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
@@ -7068,7 +7072,8 @@ check found or why it failed),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
-`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
+`catalog-sources.json` (protecting `org.fes.official` and
+`org.fes.experimental`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to

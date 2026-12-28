@@ -231,6 +231,10 @@ list per board, read the
 A merge to fes or fes-distribution never changes stable. Moving something
 there is a separate step.
 
+Kits also know a second catalog, Experimental cores, which is off until someone
+turns it on under **Settings › Updates**. It is for untested builds, one core
+at a time ([ADR 0017](adr/0017-experimental-cores-feed.md)).
+
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.

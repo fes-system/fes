@@ -1,6 +1,6 @@
 # 0009. Release Channels and Cadence
 
-- **Status:** Accepted
+- **Status:** Accepted; experimental cores amended by [ADR 0017](0017-experimental-cores-feed.md)
 - **Date:** 2026-12-04
 - **Links:** [Core catalog design: channels](../design/core-catalog-and-game-ui.md#channels-multi-source-trust-and-offline-installs), [Forward plan: shell releases](../plans/forward-plan.md#shell-releases), [ADR 0007](0007-core-release-is-a-signed-catalog-entry.md), [ADR 0010](0010-signing-key-hierarchy.md)
 
