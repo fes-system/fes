@@ -53,7 +53,7 @@ type contentBIOS struct {
 	// own is chosen.
 	BuiltIn string `json:"built_in,omitempty"`
 	// Auto is set for a system whose BIOS FES reads from the BIOS folder by
-	// itself (fogcast.SystemBIOSes): nothing to choose on the TV. Label
+	// itself (protocol.SystemBIOSes): nothing to choose on the TV. Label
 	// names the part, Names the file names it must have (any name when
 	// empty), Hint where people usually have it.
 	Auto     bool     `json:"auto,omitempty"`
@@ -68,7 +68,7 @@ type contentBIOSNeed struct {
 	system              protocol.System
 	sizes               []int64
 	// part is set for a system BIOS the host reads by itself.
-	part *fogcast.SystemBIOSPart
+	part *protocol.SystemBIOSPart
 	hint string
 }
 
@@ -119,13 +119,13 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentBIOSNeed, error) 
 				}{rom.ID, rom.SourceSize})
 			}
 		}
-		for _, spec := range fogcast.SystemBIOSes {
-			if spec.Core != d.Core.ID || !offered[spec.System] {
+		for _, spec := range protocol.SystemBIOSes {
+			if !slices.Contains(spec.Cores, d.Core.ID) || !offered[spec.System] {
 				continue
 			}
 			for i := range spec.Parts {
 				part := spec.Parts[i]
-				key := d.Core.ID + "\x00" + part.ID
+				key := "system-bios\x00" + string(spec.System) + "\x00" + part.ID
 				if seen[key] {
 					continue
 				}

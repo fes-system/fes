@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // contentSystemBIOSMaxBytes bounds one system BIOS upload, a plain file or a
@@ -20,7 +20,7 @@ import (
 const contentSystemBIOSMaxBytes = 64 << 20
 
 // uploadSystemBIOS takes a file for a system whose BIOS the host reads from
-// the BIOS folder by itself (fogcast.SystemBIOSes). A plain file must have
+// the BIOS folder by itself (protocol.SystemBIOSes). A plain file must have
 // one of the part's names, when it has names, and one of its sizes. A ZIP is
 // unpacked: every file in it that is a part of the same system's BIOS is
 // kept, under the name the host looks for, so neogeo.zip fills all three
@@ -124,7 +124,7 @@ func (p *ContentPage) uploadSystemBIOS(w http.ResponseWriter, r *http.Request, n
 
 // systemBIOSName is the name of part's that name matches, ignoring case, or
 // "".
-func systemBIOSName(part fogcast.SystemBIOSPart, name string) string {
+func systemBIOSName(part protocol.SystemBIOSPart, name string) string {
 	for _, want := range part.Names {
 		if strings.EqualFold(want, name) {
 			return want
@@ -136,7 +136,7 @@ func systemBIOSName(part fogcast.SystemBIOSPart, name string) string {
 // systemBIOSMember is the file in zr that fills part, and the name to keep
 // it under: by name when part has names, else the one file of a fitting
 // size.
-func systemBIOSMember(zr *zip.Reader, part fogcast.SystemBIOSPart) (*zip.File, string) {
+func systemBIOSMember(zr *zip.Reader, part protocol.SystemBIOSPart) (*zip.File, string) {
 	var fits []*zip.File
 	for _, f := range zr.File {
 		if f.Mode().IsRegular() && slices.Contains(part.Sizes, int64(f.UncompressedSize64)) {
@@ -163,7 +163,7 @@ func systemBIOSMember(zr *zip.Reader, part fogcast.SystemBIOSPart) (*zip.File, s
 	return fits[0], base
 }
 
-func systemBIOSWanted(part fogcast.SystemBIOSPart) string {
+func systemBIOSWanted(part protocol.SystemBIOSPart) string {
 	if len(part.Names) > 0 {
 		return strings.Join(part.Names, " or ")
 	}

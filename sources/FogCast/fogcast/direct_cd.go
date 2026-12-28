@@ -53,7 +53,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOSFile()
 	}
 	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
-		if _, ok := systemBIOSSpec(game.System); ok {
+		if _, ok := protocol.SystemBIOSFor(game.System); ok {
 			return directCDSelection{}, missingSystemBIOS(game.System)
 		}
 		return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
