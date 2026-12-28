@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import subprocess
@@ -627,6 +628,29 @@ class UploadTest(unittest.TestCase):
         self.assertTrue((live / "core-options.json.sig").is_file())
         # A new package of the core brings its own settings, or none.
         upload(feed("new package", "p2", settings=False))
+
+    def test_a_feed_with_a_limit_deletes_its_own_oldest_generations(self):
+        def blob(digit):
+            return f"blobs/sha256/{digit * 2}/{digit * 64}.fcore"
+
+        def upload(number):
+            feed = self.feed(f"feed {number}", {})
+            (feed / blob(str(number))).parent.mkdir(parents=True)
+            (feed / blob(str(number))).write_text(str(number))
+            (feed / "index.json").write_text(json.dumps(dict(
+                cores=[dict(core_id="fes.pong", artifact=dict(url=blob(str(number))))], feed=number)))
+            os.utime(feed, (number, number))
+            return nightly_catalog.upload(feed, "origin-host", str(self.origin), name="experimental-cores",
+                                          keep=3)["generation"]
+
+        nightly = nightly_catalog.upload(self.feed("nightly", {}), "origin-host", str(self.origin))["generation"]
+        made = [upload(number) for number in range(1, 6)]
+        self.assertEqual({p.name for p in (self.origin / "generations").iterdir()}, {nightly, *made[-3:]})
+        live = self.origin / "v2/experimental-cores"
+        self.assertEqual(live.resolve().name, made[-1])
+        self.assertEqual((self.origin / "v2/nightly").resolve().name, nightly)
+        # A kit that still holds the replaced index finds its archives; older ones are gone.
+        self.assertEqual({p.read_text() for p in live.rglob("*.fcore")}, {"4", "5"})
 
 
 if __name__ == "__main__":

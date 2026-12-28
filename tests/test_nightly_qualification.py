@@ -128,6 +128,13 @@ class RemoteBuildTest(unittest.TestCase):
         self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
                       + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
 
+    def test_a_pin_is_moved_on_the_host_before_the_build(self):
+        recipe = nightly.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        script = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200,
+                                      pin=("https://github.com/fes-system/NES_MiSTer", "c" * 40))[-1]
+        self.assertIn("cores.py pin --repo https://github.com/fes-system/NES_MiSTer --commit " + "c" * 40
+                      + "\nexec python3 scripts/core_dev.py prepare", script)
+
     def test_a_distribution_is_checked_out_at_its_own_commit(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(nightly.cores, "DISTRIBUTION", Path(directory)):
@@ -187,7 +194,7 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, sha, recipe, output, log, seconds, native=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]

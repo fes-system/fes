@@ -17,6 +17,7 @@ import datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -41,6 +42,7 @@ SOURCE_ID = "org.fes.official"
 CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
 CORE_OPTIONS = "core-options.json"
+BLOB = r"blobs/sha256/[0-9a-f]{2}/[0-9a-f]{64}[a-z0-9.]*"
 PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
 ORIGIN_ROOT = "/srv/fes-catalog"
 LIVE = "https://catalog.fes-system.org/v2/nightly"
@@ -514,9 +516,8 @@ def build_firmware(spec_path, spec, scratch):
     return manifests
 
 
-def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
-    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
-    spec = official_spec(spec_path)
+def official_rows(spec_path, spec, pinned_options=None):
+    """The official spec's core rows, with the files they name made absolute."""
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
@@ -528,6 +529,13 @@ def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
                 row[field] = str(spec_dir / row[field])
         if "options_file" not in row and row["core_id"] in options:
             row["options_file"] = str(options[row["core_id"]])
+    return official
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), pinned_options=None):
+    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
+    spec = official_spec(spec_path)
+    official = official_rows(spec_path, spec, pinned_options)
     rows, used = [], set()
     listed = {row["core_id"] for row in official}
     clash = sorted(listed & {row["core_id"] for row in extra_rows})
@@ -556,6 +564,19 @@ def publisher(args, publisher_bin):
     return json.loads(result.stdout)
 
 
+def sign_feed(spec, tmp, key, channel_key_dir, root_pubkey, output, publisher_bin=None):
+    """Publish spec to output and check it as a kit would. Returns the feed directory and the verified index."""
+    spec_file = Path(tmp) / "spec.json"
+    spec_file.write_text(json.dumps(spec, indent=2) + "\n")
+    # The publisher makes output a link to a fresh generation directory.
+    publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(output)], publisher_bin)
+    feed = Path(output).resolve()
+    for name in CHANNEL_KEY_FILES:
+        shutil.copyfile(Path(channel_key_dir) / name, feed / name)
+    return feed, publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
+                            "--channel", spec["channel"], "--check-blobs"], publisher_bin)
+
+
 def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, *, live=LIVE,
           history=HISTORY, drop=()):
     output = Path(output).absolute().parent.resolve() / Path(output).name
@@ -576,15 +597,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         drop_kept(history, drop)
         spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
         spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
-        spec_file = Path(tmp) / "nightly-spec.json"
-        spec_file.write_text(json.dumps(spec, indent=2) + "\n")
-        # The publisher makes output a link to a fresh generation directory.
-        publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(output)], publisher_bin)
-    feed = output.resolve()
-    for name in CHANNEL_KEY_FILES:
-        shutil.copyfile(Path(channel_key_dir) / name, feed / name)
-    verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
-                          "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+        feed, verified = sign_feed(spec, tmp, key, channel_key_dir, root_pubkey, output, publisher_bin)
     firmware = verified["index"].get("firmware", [])
     try:
         # check_live_rows cannot catch a missed first publication.
@@ -638,24 +651,38 @@ def mirror(remote, local):
                        check=True)
 
 
-def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
-    """Upload a staged feed as a new generation, then switch v2/nightly to it."""
+def index_blobs(value):
+    """Every blob path an index names."""
+    if isinstance(value, dict):
+        return set().union(*map(index_blobs, value.values()))
+    if isinstance(value, list):
+        return set().union(*map(index_blobs, value))
+    return {value} if isinstance(value, str) and re.fullmatch(BLOB, value) else set()
+
+
+def upload(feed, host, origin_root=ORIGIN_ROOT, drop=(), *, name=CHANNEL, keep=None):
+    """Upload a staged feed as a new generation, then switch v2/<name> to it.
+
+    With keep, the new generation carries only the blobs of the index it
+    replaces, and all but the newest keep generations of this feed are deleted.
+    """
     feed = Path(feed).resolve()
     index_sha = hashlib.sha256((feed / "index.json").read_bytes()).hexdigest()
-    for name in ("index.json.sig", *CHANNEL_KEY_FILES):
-        if not (feed / name).is_file():
-            raise FileNotFoundError(feed / name)
+    for file in ("index.json.sig", *CHANNEL_KEY_FILES):
+        if not (feed / file).is_file():
+            raise FileNotFoundError(feed / file)
     options = feed / CORE_OPTIONS
     if options.is_file() and not (feed / (CORE_OPTIONS + ".sig")).is_file():
         raise FileNotFoundError(feed / (CORE_OPTIONS + ".sig"))
-    generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
-    live = f"{origin_root}/v2/{CHANNEL}"
+    generation = f"{name}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
+    live = f"{origin_root}/v2/{name}"
     previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
     if previous:
         # The channel may have moved since the feed was staged.
         current = subprocess.run(["ssh", host, "cat", f"{live}/index.json"], stdout=subprocess.PIPE, check=True).stdout
         index = nq.read(feed / "index.json")
-        check_live_rows(json.loads(current), index, drop)
+        replaced = json.loads(current)
+        check_live_rows(replaced, index, drop)
         # The settings are a file of their own, so no index row shows their loss.
         names = subprocess.run(["ssh", host, "ls", f"{live}/"], stdout=subprocess.PIPE, check=True, text=True).stdout
         if CORE_OPTIONS in names.split():
@@ -672,15 +699,24 @@ def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
     # every earlier blob (hard links, never overwriting a new one).
     gen_dir = f"{origin_root}/generations/{generation}"
     carry = ""
-    if previous:
+    if previous and keep:
+        old = f"{origin_root}/generations/{Path(previous).name}"
+        for blob in sorted(index_blobs(replaced)):
+            carry += (f"test -e {gen_dir}/{blob} || {{ mkdir -p {gen_dir}/{Path(blob).parent}; "
+                      f"ln {old}/{blob} {gen_dir}/{blob}; }}; ")
+    elif previous:
         old = f"{origin_root}/generations/{Path(previous).name}/blobs"
         carry = (f"mkdir -p {gen_dir}/blobs; test -d {old} && "
                  f"rsync -a --ignore-existing --link-dest={old} {old}/ {gen_dir}/blobs/; ")
     # Every generation is world-readable whatever umask staged it (rsync -a
     # keeps source modes, and macOS rsync has no --chmod).
     carry += f"chmod -R u=rwX,go=rX {gen_dir}; "
-    switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
-              f"mv -T .{CHANNEL}.tmp {CHANNEL}; readlink {CHANNEL}")
+    switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{name}.tmp; "
+              f"mv -T .{name}.tmp {name}; readlink {name}")
+    if keep:
+        # The names carry no date, but a feed directory keeps the time it was staged.
+        switch += (f"; cd {origin_root}/generations; ls -1dt {name}-gen-* | grep -vx {generation} "
+                   f"| tail -n +{keep} | xargs -r rm -rf --")
     subprocess.run(["ssh", host, switch], check=True)
     return dict(generation=generation, previous=previous or None, index_sha256=index_sha)
 
