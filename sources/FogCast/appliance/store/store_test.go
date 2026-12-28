@@ -1201,7 +1201,7 @@ func TestCapacityDoesNotMutateAndRespectsStageAdmission(t *testing.T) {
 	}
 	// On the real FAT release filesystem a generous bound for the tiny
 	// candidate is still below the splash reserve, so this is provably short.
-	s.filesystemType = func(string) (uint32, error) { return uint32(unix.MSDOS_SUPER_MAGIC), nil }
+	s.filesystemType = func(string) (uint32, error) { return msdosSuperMagic, nil }
 	got, err = s.CapacityContext(context.Background(), incoming.ImageSHA256, incoming.ImageSize)
 	if err != nil || got.Possible || !got.UpperKnown || got.ReclaimUpper >= got.Required {
 		t.Fatalf("FAT short even after prune: %+v %v", got, err)
@@ -1286,7 +1286,7 @@ func TestCapacityFailClosedAndNeverTreatsEstimateAsGuaranteed(t *testing.T) {
 	if err := os.Link(image, linked); err != nil {
 		t.Fatal(err)
 	}
-	s.filesystemType = func(string) (uint32, error) { return uint32(unix.MSDOS_SUPER_MAGIC), nil }
+	s.filesystemType = func(string) (uint32, error) { return msdosSuperMagic, nil }
 	got, err := s.CapacityContext(context.Background(), incoming.ImageSHA256, incoming.ImageSize)
 	if err != nil || !got.Possible || got.Reclaimable == 0 {
 		t.Fatalf("hard-link estimate: %+v %v", got, err)
@@ -1534,7 +1534,7 @@ func TestStageRejectsSpillInsideReleaseRoot(t *testing.T) {
 
 func TestAdmissionFilesystemRejectsMemorySameDeviceAndShortVolumes(t *testing.T) {
 	need := uint64(releaseHeadroom + 10)
-	base := unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC, Bsize: 4096, Bavail: 1 << 20}
+	base := unix.Statfs_t{Type: 0xef53, Bsize: 4096, Bavail: 1 << 20}
 	if !admissionFilesystem(base, 2, 1, need) {
 		t.Fatal("ext4 spill rejected")
 	}
@@ -1545,15 +1545,15 @@ func TestAdmissionFilesystemRejectsMemorySameDeviceAndShortVolumes(t *testing.T)
 		t.Fatal("missing device accepted")
 	}
 	memory := base
-	memory.Type = unix.TMPFS_MAGIC
+	memory.Type = 0x01021994
 	if admissionFilesystem(memory, 2, 1, need) {
 		t.Fatal("tmpfs accepted")
 	}
-	if !memoryFilesystem(uint32(unix.RAMFS_MAGIC)) {
+	if !memoryFilesystem(ramfsMagic) {
 		t.Fatal("ramfs accepted")
 	}
 	readonly := base
-	readonly.Flags = unix.ST_RDONLY
+	readonly.Flags = stRdonly
 	if admissionFilesystem(readonly, 2, 1, need) {
 		t.Fatal("read-only filesystem accepted")
 	}
