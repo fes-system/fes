@@ -217,7 +217,12 @@ func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
 
 func openSetupSystems(t *testing.T, svc *fakeUpdatesCatalogSvc) *App {
 	t.Helper()
-	app := newTestApp(nil, 1280, 720)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetTheme(theme.Retro())
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
@@ -301,8 +306,11 @@ func TestSetupC64NeedsFirmwareEvenWithANotebook(t *testing.T) {
 					FamilyID: "fes.c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "C64 ROMs", Firmware: tc.files}},
 			}}
 			app := openSetupSystems(t, svc)
-			snap := waitFor(t, app, "C64 listed", func(s Snapshot) bool {
-				return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Skip")
+			snap := waitFor(t, app, "C64 catalog loaded", func(s Snapshot) bool {
+				if tc.ready {
+					return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Free FES Open C64 included")
+				}
+				return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Needs your ROM files")
 			})
 			for text, want := range map[string]bool{
 				"Install 1":                  tc.ready,
