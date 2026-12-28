@@ -32,6 +32,8 @@ kit = json.load(open("@ROOT@/kit.json"))
 command = sys.argv[2]
 if command.startswith("grep '^token'"):
     print("t" * 40)
+elif command.startswith('[ "$(cat /sys/class/net/eth0/address)"'):  # the pool, about a joined kit
+    print('{{"enabled":true,"hold":false}}')
 elif "@@%s" in command:
     if kit["down"]:
         sys.exit(255)
@@ -227,6 +229,19 @@ class KitUpdateTest(unittest.TestCase):
             count = len(jobs)
             self.assertEqual(update.run(), 0)
             self.assertEqual(len(jobs), count)
+
+    def test_the_test_never_gets_a_kit_that_joined_by_itself(self) -> None:
+        (self.root / "status/joined-de25-NET254461-STATUS.md").write_text(FREE)
+        (self.root / "baselines/current-restore-de25-NET254461.json").write_text(json.dumps(
+            {"serial": "NET254461", "joined": {"mac": MAC}}))
+        self.assertEqual(pool.discover_boards()["NET254461"]["short"], "461")
+        command = [sys.executable, "-c", "import os; print('ran on', os.environ['DE25_SERIAL'])"]
+        with patch.object(update, "QUEUE_SECONDS", 2):
+            self.assertEqual(update.pool_job(self.root / "runs/a", ["--needs-video", "network"], command, 30), 0)
+            self.status.write_text("## KIT D25 IN USE — another job.\n")
+            self.assertNotEqual(update.pool_job(self.root / "runs/b", ["--needs-video", "network"], command, 30), 0)
+        self.assertIn("ran on TRWU8CBL", (self.root / "runs/a.log").read_text())
+        self.assertNotIn("ran on", (self.root / "runs/b.log").read_text().replace("print('ran on'", ""))
 
     def test_documents_and_tests_do_not_make_a_kit_late(self) -> None:
         fes = self.root / "fes"

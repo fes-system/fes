@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -389,6 +390,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("core_class", lua.LString(c.CoreClass))
 		row.RawSetString("system_group", lua.LString(c.SystemGroup))
 		row.RawSetString("origin", lua.LString(c.Origin))
+		row.RawSetString("origin_name", lua.LString(corecatalog.OriginName(corecatalog.CoreOrigin(c.Origin), c.UpstreamRepo, c.SourceRepo)))
 		row.RawSetString("standing", lua.LString(c.Standing))
 		row.RawSetString("version", lua.LString(c.Version))
 		row.RawSetString("license", lua.LString(c.License))

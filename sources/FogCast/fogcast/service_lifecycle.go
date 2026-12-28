@@ -220,6 +220,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		rootsByID[root.ID] = root
 	}
 	service := &Service{
+		arcade:  arcadeCores{path: arcadeCoresPath(paths)},
 		catalog: store, scanner: scanner, preparer: preparer,
 		roots: roots, rootsByID: rootsByID,
 		targets: append([]TargetConfig(nil), config.Targets...), selectedTarget: config.SelectedTarget,

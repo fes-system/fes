@@ -97,6 +97,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    page.ArcadeSets,
 	}, nil
 }
 

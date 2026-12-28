@@ -594,7 +594,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
-			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin), "origin_name": c.OriginName(),
 			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {

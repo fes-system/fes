@@ -141,11 +141,11 @@ func TestAppSkipsAttractWhenDisabledOrModal(t *testing.T) {
 	}
 
 	app.SetAttractDisabled(false)
-	app.Press(CmdSearch, time.Now())
+	app.Press(CmdSettings, time.Now())
 	armAttractSoon(app)
 	app.Tick(time.Now())
 	if app.Snapshot().Attract.Active {
-		t.Fatal("attract ran while search open")
+		t.Fatal("attract ran while Settings was open")
 	}
 	if attractCalls.Load() != 0 {
 		t.Fatalf("attract API called %d times while blocked", attractCalls.Load())

@@ -177,3 +177,15 @@ func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {
 		})
 	}
 }
+
+func TestArcadeSetsNameTheZipOfEachBuiltInGame(t *testing.T) {
+	if got := ArcadeSets("mister.timepilot"); len(got) != 1 || got[0] != (ArcadeSet{Title: "Time Pilot", File: "timeplt.zip"}) {
+		t.Fatalf("Time Pilot sets = %+v", got)
+	}
+	if got := ArcadeSets("mister.ladybug"); len(got) != 4 || got[0].Title != "Cosmic Avenger" {
+		t.Fatalf("Lady Bug sets = %+v", got)
+	}
+	if got := ArcadeSets("mister.jtcps1"); len(got) != 0 {
+		t.Fatalf("CPS-1 sets = %+v", got)
+	}
+}

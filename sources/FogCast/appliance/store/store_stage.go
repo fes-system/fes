@@ -18,6 +18,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Linux statfs(2) values. x/sys/unix defines them for Linux only, and the
+// macOS fogcast client links this package.
+const (
+	msdosSuperMagic = uint32(0x4d44)
+	tmpfsMagic      = uint32(0x01021994)
+	ramfsMagic      = uint32(0x858458f6)
+	stRdonly        = 0x1
+)
+
 // CapacityContext is a non-mutating pre-upload check, not a reservation.
 // When an unprotected image exists the estimate may be inaccurate (for
 // example because of sparse files or hard links), so it does not reject based
@@ -129,7 +138,7 @@ func (s *Store) CapacityContext(ctx context.Context, hash string, size int64) (r
 		// Only use the bound to reject on FAT, the release filesystem. Other
 		// filesystems can have different allocation/metadata semantics; there
 		// the estimate is informational and Stage decides.
-		if kind, err := s.filesystemType(s.root); err == nil && kind == uint32(unix.MSDOS_SUPER_MAGIC) {
+		if kind, err := s.filesystemType(s.root); err == nil && kind == msdosSuperMagic {
 			result.ReclaimUpper = fatUpper
 			result.UpperKnown = true
 			result.Possible = addCapacity(result.Available, fatUpper) >= result.Required
@@ -573,7 +582,7 @@ func admissionFilesystem(fs unix.Statfs_t, dev, rootDev, need uint64) bool {
 	if memoryFilesystem(uint32(fs.Type)) {
 		return false
 	}
-	if fs.Flags&unix.ST_RDONLY != 0 {
+	if fs.Flags&stRdonly != 0 {
 		return false
 	}
 	if fs.Bsize <= 0 {
@@ -583,7 +592,7 @@ func admissionFilesystem(fs unix.Statfs_t, dev, rootDev, need uint64) bool {
 }
 
 func memoryFilesystem(kind uint32) bool {
-	return kind == uint32(unix.TMPFS_MAGIC) || kind == uint32(unix.RAMFS_MAGIC)
+	return kind == tmpfsMagic || kind == ramfsMagic
 }
 
 func spillInsideRelease(root, dir string) error {

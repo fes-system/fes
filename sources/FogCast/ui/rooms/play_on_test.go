@@ -33,7 +33,7 @@ func playOnPresentations() []corecatalog.CoreV2 {
 			out = append(out, c)
 			port := c
 			port.CoreID = "mister.sms"
-			port.Origin = corecatalog.OriginMiSTerPort
+			port.Origin, port.Source = corecatalog.OriginMiSTerPort, portSource("MiSTer-devel/SMS_MiSTer")
 			port.Presentation = &corecatalog.PresentationV2{FamilyLabel: "Master System", Model: "MiSTer port"}
 			out = append(out, port)
 		}
@@ -45,7 +45,7 @@ func playOnPresentations() []corecatalog.CoreV2 {
 func gameBoyPresentations() []corecatalog.CoreV2 {
 	return []corecatalog.CoreV2{{
 		CoreID: "mister.gameboy", FamilyID: "mister-gameboy", Label: "Game Boy", System: "gb",
-		CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort,
+		CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort, Source: portSource("MiSTer-devel/Gameboy_MiSTer"),
 		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gbc", ".gb"}, RequiresMedia: true},
 		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Game Boy", Media: "Cartridge"},
 	}}
@@ -72,7 +72,7 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 					assert(not err2, err2)
 					local seen = {}
 					for i, row in ipairs(rows) do
-						seen[i] = row.core_id .. ":" .. row.system .. ":" .. row.word .. ":" .. tostring(row.port)
+						seen[i] = row.core_id .. ":" .. row.system .. ":" .. row.word .. ":" .. tostring(row.port) .. ":" .. row.origin_name
 					end
 					local first = play_on.default(rows).core_id
 					-- A remembered core for a system not picked last stays
@@ -96,7 +96,7 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 		t.Fatal(r.Err())
 	}
 	got := r.store.values["done"].(map[string]any)
-	want := "fes.c64:c64:Unavailable:false,fes.sms:sms:Ready:false,fes.spectrum:spectrum:Ready:false,mister.sms:sms:Ready:true"
+	want := "fes.c64:c64:Unavailable:false:FES,fes.sms:sms:Ready:false:FES,fes.spectrum:spectrum:Ready:false:FES,mister.sms:sms:Ready:true:MiSTer"
 	if got["rows"] != want {
 		t.Fatalf("rows = %v\nwant   %v", got["rows"], want)
 	}

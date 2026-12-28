@@ -207,6 +207,7 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 		return
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(bgCtx)
 	_ = s.ScanMedia(bgCtx)
 	s.finishAsyncLibraryScanSuccess(generation, report)
 }

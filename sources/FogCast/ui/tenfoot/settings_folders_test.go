@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -255,6 +257,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 
 	pairedClient := &Client{Client: hostclient.NewClient(server.URL, server.Client()), paired: true}
 	app := newTestApp(pairedClient, 1280, 720)
+	// A kit launcher paired to another host has no Add games, so it keeps
+	// the drives row for its file pickers.
+	app.kitDisplay = true
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -268,6 +273,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 		if strings.HasPrefix(r.ID, "library-") || r.ID == settingsAddGamesID || r.ID == "rescan-folders" {
 			t.Fatalf("paired launcher exposed host row %#v", r)
 		}
+	}
+	if !slices.ContainsFunc(snap.Settings.Rows, func(r SettingsRow) bool { return r.ID == "drives" }) {
+		t.Fatalf("paired kit launcher lost the drives row: %#v", snap.Settings.Rows)
 	}
 
 	app.mu.Lock()
@@ -1455,6 +1463,9 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 	// A kit's own screen, restarted after setup: Settings › Storage hasn't
 	// fetched the games page yet, so Add games must.
 	app.SetKitDisplay("fes-kit-test")
+	// The screen names the games page by the kit's wired address, so the test
+	// brings its own and not the one of the machine it runs on.
+	app.kitWiredStatusFn = func() string { return "Connected · 192.168.1.50" }
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
@@ -1472,11 +1483,28 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 		app.HandleCommand(CmdSelect, now)
 		focusSettingsRow(t, app, settingsAddGamesID, now)
 		app.HandleCommand(CmdSelect, now)
-		shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
-			return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "WHERE ARE YOUR GAMES?") &&
-				roomTextHas(s, "Done") && !roomTextHas(s, "Skip for now") && !roomTextHas(s, "CONTROLS") && !roomTextHas(s, "SETUP") &&
-				roomTextHas(s, "See what FES found") && roomTextHas(s, "042517")
-		})
+		var shot Snapshot
+		deadline := time.Now().Add(testwait.Timeout)
+		for {
+			app.Tick(time.Now())
+			shot = app.Snapshot()
+			if !shot.Settings.Open && shot.Room.ID == gamesPlacesRoomID && roomTextHas(shot, "WHERE ARE YOUR GAMES?") &&
+				roomTextHas(shot, "Done") && !roomTextHas(shot, "Skip for now") && !roomTextHas(shot, "CONTROLS") && !roomTextHas(shot, "SETUP") &&
+				roomTextHas(shot, "See what FES found") && roomTextHas(shot, "042517") {
+				break
+			}
+			if time.Now().After(deadline) {
+				focused := ""
+				if i := shot.Settings.Index; i >= 0 && i < len(shot.Settings.Rows) {
+					focused = shot.Settings.Rows[i].ID
+				}
+				// Say which part failed: the screen never opened, or it
+				// opened without the games page's address and PIN.
+				t.Fatalf("games screen: room=%q open=%v error=%q settings open=%v title=%q focused=%q status=%q settings status=%q pin shown=%v",
+					shot.Room.ID, shot.Room.Open, shot.Room.Err, shot.Settings.Open, shot.Settings.Title, focused, shot.Status, shot.Settings.Status, roomTextHas(shot, "042517"))
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		saveSettingsShot(t, shot, "settings-add-games")
 	}
 	backInSettings := func(why string) {
