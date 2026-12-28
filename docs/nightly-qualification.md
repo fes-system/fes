@@ -450,7 +450,10 @@ Powerboat from a systemd user timer. Each pass reads the head of every
 repository in `config/cores.toml` (a port's `fes` branch, a family's `main`)
 and the files each core still in fes owns. It builds up to two moved cores at a
 time with the nightly's own build step, and publishes each as it finishes. A
-commit that nightly already lists is not built again. A core that fails keeps
+commit that nightly already lists is not built again. A fresh push goes first.
+Cores that were waiting when the job was installed, and another try at a failed
+commit, start only while a second local Quartus slot is free, so they never
+take the last one from other work. A core that fails keeps
 its last build in the feed. The same commit is tried at most three times, an
 hour apart. A row takes `release_scope = "v2"`, so an installed core shows on
 Home even when nightly holds it back.
