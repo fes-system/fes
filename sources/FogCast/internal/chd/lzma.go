@@ -9,27 +9,27 @@ import (
 // (lc=3, lp=0, pb=2, no 5-byte property header).
 
 const (
-	lzmaNumStates      = 12
-	lzmaNumPosStates   = 1 << 2 // pb = 2
-	lzmaNumLenToPos    = 4
-	lzmaNumPosSlotBits = 6
-	lzmaStartPosModel  = 4
-	lzmaEndPosModel    = 14
-	lzmaNumFullDist    = 1 << (lzmaEndPosModel / 2) // 128
-	lzmaNumAlignBits   = 4
-	lzmaLC             = 3
-	lzmaLP             = 0
+	lzmaNumStates       = 12
+	lzmaNumPosStates    = 1 << 2 // pb = 2
+	lzmaNumLenToPos     = 4
+	lzmaNumPosSlotBits  = 6
+	lzmaStartPosModel   = 4
+	lzmaEndPosModel     = 14
+	lzmaNumFullDist     = 1 << (lzmaEndPosModel / 2) // 128
+	lzmaNumAlignBits    = 4
+	lzmaLC              = 3
+	lzmaLP              = 0
 	lzmaNumLitSubcoders = 1 << (lzmaLC + lzmaLP) // 8
-	lzmaInitProb       = 1024
-	lzmaTopValue       = 1 << 24
-	lzmaMatchMinLen    = 2
+	lzmaInitProb        = 1024
+	lzmaTopValue        = 1 << 24
+	lzmaMatchMinLen     = 2
 )
 
 type lzmaRangeDecoder struct {
-	src   []byte
-	pos   int
-	rge   uint32
-	code  uint32
+	src  []byte
+	pos  int
+	rge  uint32
+	code uint32
 }
 
 func newLZMARangeDecoder(src []byte) (*lzmaRangeDecoder, error) {
@@ -91,43 +91,42 @@ func (r *lzmaRangeDecoder) decodeDirectBits(numBits int) uint32 {
 	return res
 }
 
-type lzmaBitTree struct {
-	probs []uint16
-	bits  int
-}
-
-func newLZMABitTree(bits int) lzmaBitTree {
-	probs := make([]uint16, 1<<bits)
-	for i := range probs {
-		probs[i] = lzmaInitProb
+// decodeTree reads one symbol of a bit tree of limit leaves. Literals and
+// match lengths spend most of a disc's decoding time here, so the range coder
+// runs in locals.
+func (r *lzmaRangeDecoder) decodeTree(probs []uint16, m, limit int) int {
+	rge, code, pos, src := r.rge, r.code, r.pos, r.src
+	for m < limit {
+		p := uint32(probs[m])
+		bound := (rge >> 11) * p
+		if code < bound {
+			rge = bound
+			probs[m] = uint16(p + ((2048 - p) >> 5))
+			m <<= 1
+		} else {
+			rge -= bound
+			code -= bound
+			probs[m] = uint16(p - (p >> 5))
+			m = m<<1 | 1
+		}
+		if rge < lzmaTopValue {
+			rge <<= 8
+			code <<= 8
+			if pos < len(src) {
+				code |= uint32(src[pos])
+				pos++
+			}
+		}
 	}
-	return lzmaBitTree{probs: probs, bits: bits}
+	r.rge, r.code, r.pos = rge, code, pos
+	return m - limit
 }
 
-func (t *lzmaBitTree) decode(r *lzmaRangeDecoder) int {
-	m := 1
-	for range t.bits {
-		m = (m << 1) | r.decodeBit(&t.probs[m])
-	}
-	return m - (1 << t.bits)
-}
-
-func (t *lzmaBitTree) reverseDecode(r *lzmaRangeDecoder) int {
-	m := 1
-	sym := 0
-	for i := range t.bits {
-		bit := r.decodeBit(&t.probs[m])
-		m = (m << 1) | bit
-		sym |= bit << i
-	}
-	return sym
-}
-
-func lzmaReverseDecodeAt(probs []uint16, base, bits int, r *lzmaRangeDecoder) uint32 {
+func (r *lzmaRangeDecoder) reverseDecode(probs []uint16, bits int) uint32 {
 	m := 1
 	var sym uint32
 	for i := range bits {
-		bit := r.decodeBit(&probs[base+m])
+		bit := r.decodeBit(&probs[m])
 		m = (m << 1) | bit
 		sym |= uint32(bit) << i
 	}
@@ -135,32 +134,29 @@ func lzmaReverseDecodeAt(probs []uint16, base, bits int, r *lzmaRangeDecoder) ui
 }
 
 type lzmaLenDecoder struct {
-	choice  [2]uint16
-	low     [lzmaNumPosStates]lzmaBitTree
-	mid     [lzmaNumPosStates]lzmaBitTree
-	high    lzmaBitTree
+	choice [2]uint16
+	low    [lzmaNumPosStates][8]uint16
+	mid    [lzmaNumPosStates][8]uint16
+	high   [256]uint16
 }
 
-func newLZMALenDecoder() lzmaLenDecoder {
-	d := lzmaLenDecoder{
-		choice: [2]uint16{lzmaInitProb, lzmaInitProb},
-		high:   newLZMABitTree(8),
-	}
+func (d *lzmaLenDecoder) init() {
+	initProbs(d.choice[:])
 	for i := range lzmaNumPosStates {
-		d.low[i] = newLZMABitTree(3)
-		d.mid[i] = newLZMABitTree(3)
+		initProbs(d.low[i][:])
+		initProbs(d.mid[i][:])
 	}
-	return d
+	initProbs(d.high[:])
 }
 
 func (d *lzmaLenDecoder) decode(r *lzmaRangeDecoder, posState int) int {
 	if r.decodeBit(&d.choice[0]) == 0 {
-		return d.low[posState].decode(r)
+		return r.decodeTree(d.low[posState][:], 1, 8)
 	}
 	if r.decodeBit(&d.choice[1]) == 0 {
-		return 8 + d.mid[posState].decode(r)
+		return 8 + r.decodeTree(d.mid[posState][:], 1, 8)
 	}
-	return 16 + d.high.decode(r)
+	return 16 + r.decodeTree(d.high[:], 1, 256)
 }
 
 func initProbs(s []uint16) {
@@ -176,15 +172,17 @@ func decodeLZMA(dst, src []byte) error {
 	}
 
 	var (
-		isMatch    [lzmaNumStates * lzmaNumPosStates]uint16
-		isRep      [lzmaNumStates]uint16
-		isRepG0    [lzmaNumStates]uint16
-		isRepG1    [lzmaNumStates]uint16
-		isRepG2    [lzmaNumStates]uint16
-		isRep0Long [lzmaNumStates * lzmaNumPosStates]uint16
-		litProbs   [lzmaNumLitSubcoders * 0x300]uint16
-		posDecoders [lzmaNumFullDist - lzmaEndPosModel + 1]uint16
-		posSlot    [lzmaNumLenToPos]lzmaBitTree
+		isMatch           [lzmaNumStates * lzmaNumPosStates]uint16
+		isRep             [lzmaNumStates]uint16
+		isRepG0           [lzmaNumStates]uint16
+		isRepG1           [lzmaNumStates]uint16
+		isRepG2           [lzmaNumStates]uint16
+		isRep0Long        [lzmaNumStates * lzmaNumPosStates]uint16
+		litProbs          [lzmaNumLitSubcoders * 0x300]uint16
+		posDecoders       [lzmaNumFullDist - lzmaEndPosModel + 1]uint16
+		posSlot           [lzmaNumLenToPos][1 << lzmaNumPosSlotBits]uint16
+		posAlign          [1 << lzmaNumAlignBits]uint16
+		lenDec, repLenDec lzmaLenDecoder
 	)
 	initProbs(isMatch[:])
 	initProbs(isRep[:])
@@ -195,11 +193,11 @@ func decodeLZMA(dst, src []byte) error {
 	initProbs(litProbs[:])
 	initProbs(posDecoders[:])
 	for i := range posSlot {
-		posSlot[i] = newLZMABitTree(lzmaNumPosSlotBits)
+		initProbs(posSlot[i][:])
 	}
-	posAlign := newLZMABitTree(lzmaNumAlignBits)
-	lenDec := newLZMALenDecoder()
-	repLenDec := newLZMALenDecoder()
+	initProbs(posAlign[:])
+	lenDec.init()
+	repLenDec.init()
 
 	state := 0
 	var rep0, rep1, rep2, rep3 uint32
@@ -232,10 +230,7 @@ func decodeLZMA(dst, src []byte) error {
 					}
 				}
 			}
-			for sym < 0x100 {
-				sym = (sym << 1) | rc.decodeBit(&probs[sym])
-			}
-			dst[outPos] = byte(sym)
+			dst[outPos] = byte(rc.decodeTree(probs, sym, 0x100))
 			outPos++
 			switch {
 			case state < 4:
@@ -298,15 +293,17 @@ func decodeLZMA(dst, src []byte) error {
 				if lenToPos >= lzmaNumLenToPos {
 					lenToPos = lzmaNumLenToPos - 1
 				}
-				slot := posSlot[lenToPos].decode(rc)
+				slot := rc.decodeTree(posSlot[lenToPos][:], 1, 1<<lzmaNumPosSlotBits)
 				if slot >= lzmaStartPosModel {
 					numDirectBits := (slot >> 1) - 1
 					rep0 = uint32(2|(slot&1)) << numDirectBits
 					if slot < lzmaEndPosModel {
-						rep0 += lzmaReverseDecodeAt(posDecoders[:], int(rep0)-slot-1, numDirectBits, rc)
+						// reverseDecode starts at index 1: the slice is one lower than the LZMA
+						// reference, whose first base is -1.
+						rep0 += rc.reverseDecode(posDecoders[int(rep0)-slot:], numDirectBits)
 					} else {
 						rep0 += rc.decodeDirectBits(numDirectBits-lzmaNumAlignBits) << lzmaNumAlignBits
-						rep0 += uint32(posAlign.reverseDecode(rc))
+						rep0 += rc.reverseDecode(posAlign[:], lzmaNumAlignBits)
 						if rep0 == 0xFFFFFFFF {
 							// End-of-stream marker
 							if outPos != outLen {
@@ -322,9 +319,10 @@ func decodeLZMA(dst, src []byte) error {
 			if uint64(rep0) >= uint64(outPos) || length > outLen-outPos {
 				return errors.New("chd: LZMA match out of bounds")
 			}
-			for range length {
-				dst[outPos] = dst[outPos-int(rep0)-1]
-				outPos++
+			from, to := outPos-int(rep0)-1, outPos+length
+			// Each copy doubles what a match may repeat from.
+			for outPos < to {
+				outPos += copy(dst[outPos:to], dst[from:outPos])
 			}
 		}
 	}
