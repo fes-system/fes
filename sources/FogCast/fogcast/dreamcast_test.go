@@ -63,6 +63,40 @@ func TestDreamcastLibrary(t *testing.T) {
 	exerciseDreamcastLibrary(t, dreamcastFixture(t))
 }
 
+func TestDreamcastAcceptsAlternateCoreID(t *testing.T) {
+	base, err := os.ReadFile("../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.NewReplacer("fes.pong", "org.dreamcast-alt", "name = \"FES Pong\"", "name = \"Dreamcast\"\nsystem = \"dc\"", "de10_nano", "de25_nano", "5CSEBA6U23I7", "A5EB013BB23BE4SCS", "fes-gp-v1", protocol.DreamcastProfile, "fes.simple-game", "fes.application", "fes.gamepad", "fes.gamepad.ports").Replace(string(base))
+	for _, iface := range []string{"fes.fabric.de25-scanout", "fes.memory.hps-ddr", "fes.fabric.de25-hps-window", "fes.video.session-display", "fes.capture.de25-native"} {
+		minor, required := "0", "true"
+		if iface == "fes.fabric.de25-scanout" {
+			minor = "3"
+		}
+		if iface == "fes.capture.de25-native" {
+			required = "false"
+		}
+		text += "\n[[interfaces]]\nid = \"" + iface + "\"\nmajor = 1\nminor = " + minor + "\nrequired = " + required + "\n"
+	}
+	archive := filepath.Join(t.TempDir(), "alt-dc.fcore")
+	if err := os.WriteFile(archive, corePackageArchiveFixture(t, []byte(text)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	desc, err := corepackage.Inspect(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !protocol.DeclaresDreamcast(desc) || !directCDPackageTakesDisc(desc) {
+		t.Fatalf("expected non-fes.dreamcast core ID accepted: %+v", desc)
+	}
+	emptyID := desc
+	emptyID.Core.ID = ""
+	if protocol.DeclaresDreamcast(emptyID) || directCDPackageTakesDisc(emptyID) {
+		t.Fatal("expected empty core ID rejected for Dreamcast")
+	}
+}
+
 func exerciseDreamcastLibrary(t *testing.T, raw []byte) {
 	ctx := context.Background()
 	for _, disc := range []bool{false, true} {

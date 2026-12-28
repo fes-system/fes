@@ -780,7 +780,10 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			}
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			defer app.Stop()
-			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			app.SetCoreRecords([]corecatalog.CoreRecord{
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.sms", System: "sms", Origin: corecatalog.OriginFESNative}},
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}},
+			})
 			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID, Cartridge: true}, {CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}, {CoreID: "fes.zx81", PackageID: zxPackage}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
 			app.HandleCommand(CmdSelect, time.Now())

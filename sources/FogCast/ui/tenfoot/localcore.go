@@ -279,8 +279,7 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 // cartridge's system: one that boots a single cartridge image (the
 // inventory's cartridge flag) and plays that system by its catalog entry, native
 // cores before MiSTer ports, then by core id. It returns that core's selected
-// package. The Master System core, which the catalog does not list yet, plays
-// "sms" without an entry.
+// package.
 func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 	system = strings.ToLower(strings.TrimSpace(system))
 	if system == "" || !a.localInstallKnown {
@@ -338,9 +337,6 @@ func (a *App) cartridgeSystemsLocked(id string) (played []protocol.System, port 
 			system := protocol.System(strings.ToLower(strings.TrimSpace(e.Core.System)))
 			played, port = systems.Played(system, e.Core.MediaProfile.Extensions), e.Core.Origin != corecatalog.OriginFESNative
 		}
-	}
-	if len(played) == 0 && id == "fes.sms" {
-		played = []protocol.System{"sms"}
 	}
 	return played, port
 }

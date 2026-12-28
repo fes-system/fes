@@ -524,7 +524,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 				}
 			}
 			if selected.pc386 {
-				if err := s.prepareLaunchMidi(ctx, client, selected.machine); err != nil {
+				if err := s.prepareLaunchMidi(ctx, client, selected.entry.CoreID, selected.machine); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
