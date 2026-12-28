@@ -184,7 +184,20 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    arcadeSets(query),
 	})
+}
+
+// arcadeSets answers a window of arcade games by core with the zips to add.
+func arcadeSets(query catalog.Query) []catalog.ArcadeSet {
+	if len(query.Platforms) != 1 || query.Platforms[0] != protocol.ArcadePlatform {
+		return nil
+	}
+	var sets []catalog.ArcadeSet
+	for _, id := range query.CoreIDs {
+		sets = append(sets, catalog.ArcadeSets(id)...)
+	}
+	return sets
 }
 
 type gameReleasesService interface {

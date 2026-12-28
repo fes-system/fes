@@ -830,7 +830,9 @@ built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
 Such a zip launches with that MRA; an `.mra` of the same name in the library
 replaces it, and a ROM that matches only by name is refused as a different MAME
 version. The scanner skips every other zip, and the games page says so when
-one is uploaded. A launch resolves the installed `mister.<rbf>` package from
+one is uploaded. A `core_ids` window over arcade games matches the core an MRA
+names (`fogcast/arcade_games.go`), so each arcade core has its own SYSTEMS tile
+and game list although all share the `arcade` platform. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
