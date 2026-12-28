@@ -7056,8 +7056,10 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
 rewrites fail with `409 STALE_REVISION` (including across host restarts).
-`catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
-and `firmware` (the catalog's firmware entries for that core), and the snapshot
+`catalog.snapshot` core rows carry `family_label` (the catalog's name for the
+core's family, left out when it names none, so the games step calls the ZX81
+family "Sinclair ZX81" before any of its cores is installed), `firmware_file`
+(the file a person brings) and `firmware` (the catalog's firmware entries for that core), and the snapshot
 lists the catalog's `starter_games` where the kit installs them
 (`can_install_starter_games`, managed kits only). Its opening refresh also
 installs catalog firmware listed after a system's core was installed, and each
