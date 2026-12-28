@@ -12,11 +12,6 @@ lint_off -rule PROCASSINIT -file "*fes_holly_opaque.sv" -lines 707-708
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 23-34
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 62-67
 lint_off -rule PROCASSINIT -file "*fes_dreamcast_scanout.sv" -lines 121-125
-lint_off -rule PROCASSINIT -file "*/c64_sid_8580_audio.sv"
-lint_off -rule PROCASSINIT -file "*/c64_sid_output_filter.sv"
-lint_off -rule PROCASSINIT -file "*/fes-c64/rtl/c64_vic.v"
-lint_off -rule PROCASSINIT -file "*/c64_vic_de25.v"
-lint_off -rule PROCASSINIT -file "*/fes-c64/sim/session_video_top.sv"
 lint_off -rule PROCASSINIT -file "*/fes-coleco/expansions/diagnostic.v"
 lint_off -rule PROCASSINIT -file "*/fes-coleco/expansions/sgm_ay.v"
 lint_off -rule PROCASSINIT -file "*/fes-coleco/expansions/sgm_control.v"
@@ -123,25 +118,11 @@ lint_off -rule PROCASSINIT -file "*/fes-zx81/rtl/zx81_machine_clock.v"
 lint_off -rule PROCASSINIT -file "*/fes-zx81/rtl/zx81_tape_store.v"
 // The DE25 HDMI personas stage the machines, ROM, disk and capture logic
 // in flat directories. Keep their FPGA power-on initializers in simulation.
-lint_off -rule PROCASSINIT -file "*/fes_c64/c64_machine.sv"
-lint_off -rule PROCASSINIT -file "*/fes_c64/c64_pr_disk_store.v"
 lint_off -rule PROCASSINIT -file "*/fes_*/fes_de25_raw_capture.v"
 lint_off -rule PROCASSINIT -file "*/shared-rtl/fes_de25_raw_capture.v"
 lint_off -rule PROCASSINIT -file "*/sdram_addon_port.v"
 // DE25 board wrappers, bridges and derived/copied simulation files.
-lint_off -rule PROCASSINIT -file "*/c64_drive1541.sv"
-lint_off -rule PROCASSINIT -file "*/c64_frame_store.sv"
-lint_off -rule PROCASSINIT -file "*/c64_frame_store_de25.sv"
-lint_off -rule PROCASSINIT -file "*/c64_machine_de25.sv"
-lint_off -rule PROCASSINIT -file "*/c64_sid.v"
-lint_off -rule PROCASSINIT -file "*/c64_sid_envelope.sv"
-lint_off -rule PROCASSINIT -file "*/c64_sid_oscillator.sv"
-lint_off -rule PROCASSINIT -file "*/c64_sid_svf.sv"
-lint_off -rule PROCASSINIT -file "*/c64_sid_wave_tables.sv"
-lint_off -rule PROCASSINIT -file "*/c64_vic.v"
-lint_off -rule PROCASSINIT -file "*/fes_c64_core.v"
 lint_off -rule PROCASSINIT -file "*/fes_computer_mailbox.v"
-lint_off -rule PROCASSINIT -file "*/fes_de25_c64_standard.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_computer.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_computer_transport.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_hps_window_capture.v"
@@ -159,7 +140,6 @@ lint_off -rule PROCASSINIT -file "*/fes_display_cdc.v"
 lint_off -rule PROCASSINIT -file "*/fes_display_plane.v"
 lint_off -rule PROCASSINIT -file "*/fes_firmware_upload.v"
 lint_off -rule PROCASSINIT -file "*/fes_gp_crossing.v"
-lint_off -rule PROCASSINIT -file "*/fes_media_sdram.v"
 lint_off -rule PROCASSINIT -file "*/fes_menu_control.v"
 lint_off -rule PROCASSINIT -file "*/fes_menu_reader_de25.v"
 lint_off -rule PROCASSINIT -file "*/fes_menu_video.v"
@@ -234,10 +214,6 @@ lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'
 lint_off -rule UNOPTPUBLIC -file "*/fes-common/rtl/fes_computer_gp.v" -match "*'stream_received'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/board_models.v" -match "*'cyclonev_hps_interface_mpu_general_purpose'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/hps_ddr_model.v" -match "*'cyclonev_hps_interface_fpga2sdram'"
-//
-// Not lint: 5.054 no longer inlines the two 1541 VIAs, and the drive
-// testbench reads their pcr registers by flattened name.
-inline -module "c64_via"
 //
 // Not lint: the Coleco stream testbench writes exec_reset and
 // media_open from C++ to set up a scenario. Under --public 5.054 treats those
