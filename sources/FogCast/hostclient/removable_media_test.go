@@ -276,3 +276,32 @@ func TestLiveMediaUnitsAndAdmissionForMultiSlotCores(t *testing.T) {
 		t.Fatalf("decoded MediaNameForUnit = %+v", decoded.MediaNames)
 	}
 }
+
+func TestC64DiskWithIndependentDatassette(t *testing.T) {
+	session := removableSession(protocol.C64DiskInterface(), 174848, 174848)
+	p := session.CorePackage
+	if _, err := DiskBinding(session); err == nil || AdmitRemovableMedia(p, "load.tap", 29) {
+		t.Fatal("read-only 1541 offered a save or tape drive")
+	}
+	p.ABI.Minor = 1
+	for _, c := range []protocol.RuntimeContract{protocol.C64DiskWriteInterface(), protocol.C64TapeInterface()} {
+		p.ActiveInterfaces = append(p.ActiveInterfaces, SessionCoreInterface{ID: c.ID, Major: c.Major})
+	}
+	p.MediaUnits = append(p.MediaUnits, protocol.MediaUnitStatus{Unit: 1, Interface: protocol.C64TapeInterface(), MinBytes: 21, MaxBytes: 1 << 24, ChunkBytes: 512, State: protocol.MediaUnitEmpty})
+	if b, err := DiskBinding(session); err != nil || b.Unit != 0 {
+		t.Fatal(b, err)
+	}
+	units := LiveMediaUnits(p)
+	if len(units) != 2 || LiveMediaUnitLabel(units[0]) != "Disk" || LiveMediaUnitLabel(units[1]) != "Cassette" {
+		t.Fatalf("unexpected C64 units: %v", units)
+	}
+	if !AdmitRemovableMedia(p, "A.TAP", 21) || !AdmitUnitMedia(p, 1, "A.tap", 1<<24) ||
+		AdmitUnitMedia(p, 1, "A.tap", 20) || AdmitUnitMedia(p, 1, "A.tap", 1<<24+1) || AdmitUnitMedia(p, 0, "A.tap", 174848) ||
+		AdmitUnitMedia(p, 1, "a.d64", 174848) || AdmitUnitMedia(p, 1, "a.tzx", 1100) {
+		t.Fatal("C64 unit dispatch used a different machine's cassette or the disk unit")
+	}
+	p.ABI.Minor = 0
+	if _, err := DiskBinding(session); err == nil || len(LiveMediaUnits(p)) != 1 {
+		t.Fatal("C64 media extensions require ABI 1.1")
+	}
+}

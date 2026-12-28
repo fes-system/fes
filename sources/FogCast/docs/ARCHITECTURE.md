@@ -2070,7 +2070,14 @@ A `fes.computer` package projects media role `disk`
 `fes-computer-media-unit-v1`, unit 0. `fes.media.apple2-floppy` 1.0 is format
 `apple2-dos-order`, exactly 143,360 bytes, names `.dsk`/`.do`.
 `fes.media.c64-disk` 1.0 is format `c64-d64`, exactly 174,848 bytes, name
-`.d64`. `fes.media.atari-st-floppy` 1.0 is format `atari-st-floppy`, exactly
+`.d64`. When the package also declares `fes.media.c64-disk-write`, a library
+launch carries the D64 with the ROM, bound to the same game as the
+`fes.machine.model` setting. The unit stays empty when no disk is selected.
+`fes.media.c64-tape` adds unit 1, role `cassette`, format `c64-tap`. Validate
+the C64 header and pulse stream before changing the drive. The unit identity
+distinguishes it from a Spectrum TAP, which follows the PZX conversion path.
+
+`fes.media.atari-st-floppy` 1.0 is format `atari-st-floppy`, exactly
 737,280 bytes, name `.st`; the required geometry extension admits the bounded
 layouts described under [raw floppy geometry](#atari-st-raw-floppy-geometry).
 `fes.media.pcxt-floppy` 1.0 requires `fes.computer` 1.1 and exposes a read-only
@@ -3179,6 +3186,7 @@ bundle built for another base contract cannot go first, so it only reports
 that the image will hold that bundle back. It also requests an authenticated,
 read-only capacity estimate for the image size and hash before uploading. The
 agent reports current release-volume space, estimated unprotected image bytes
+(including a previous image that `Stage` may give up)
 and whether an independent FESDATA3 spill is available. It refuses early when
 the image cannot fit directly and either no spill or no prunable image exists.
 On FAT, it also refuses if an intentionally generous upper bound for all
@@ -3419,7 +3427,15 @@ volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are
 deleted; after a verified spill, unprotected images may already have been
-pruned before a remaining shortage is detected. Protected images stay intact.
+pruned before a remaining shortage is detected. Protected images stay intact,
+with one exception. When pruning is not enough, `Stage` gives up the previous
+image, which confirming the new image would drop anyway. It does so only when
+that makes enough room, the known-good and factory images both verify, no
+update, trial or rollback is pending, and the image is neither pinned nor
+loop-backed. The boot fallback is first rewritten to the factory image, then
+`state.json` stops naming the image, and only then is it deleted, so an
+interruption leaves a bootable selection and a retry can finish the release.
+Until the new image is confirmed, known-good and factory are the way back.
 `internal/appliancedata` owns the optional FESDATA3 bind at agent startup.
 The FES bootstrap owns fallback ordering, Linux mounts, loops, and the
 watchdog. The bootstrap records its selected image in
@@ -5053,9 +5069,11 @@ sends the runtime v2 form of `load_rom_composed_core` / `load_composed_core`
 The runtime reports the same v2 object under `active_package.composition`;
 `Protocol2ActivePackage` decodes it into `SlotComposition` and the agent
 publishes it as `core_package.slot_composition`. The v2 tuple is valid only
-for an exact `fes.computer` 1.0 shell with the optional bus, every slot a
-physical socket, a recomputed `fes-composition-v2` identity and volatile
-persistence. With no card selected the load is the ordinary
+for a supported `fes.computer` shell with the optional bus, every slot a
+physical socket and a recomputed `fes-composition-v2` identity. A linked
+ROM with a 1.1 machine model record keeps the library game's `data_root`
+and `game_id` on the slotted load. Its optional initial disk uses the
+same game ID and a separate media store. With no card selected the load is the ordinary
 `load_rom_library_core`. Single-socket ZX81 and Coleco v1 tuples are unchanged.
 ZX81 single-socket composition admits optional `fes.expansion.zx81-bus`
 1.0 or 2.0 on `fes.simple-computer` 1.0 and `fes.computer` 1.0, bound to

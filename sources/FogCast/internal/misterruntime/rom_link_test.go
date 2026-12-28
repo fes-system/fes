@@ -44,11 +44,11 @@ func TestROMLinkedMachineLoadNamesItsGame(t *testing.T) {
 	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
 	client := NewClient(fixture.path)
 	for _, bad := range []string{"", "Bad Game"} {
-		if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", bad, "/tmp/programmed.rbf", identity); err == nil {
+		if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", bad, "/tmp/programmed.rbf", identity, nil); err == nil {
 			t.Fatalf("accepted game %q", bad)
 		}
 	}
-	if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", "maze-game", "/tmp/programmed.rbf", identity); err != nil {
+	if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", "maze-game", "/tmp/programmed.rbf", identity, nil); err != nil {
 		t.Fatal(err)
 	}
 	requests := fixture.wait(t)

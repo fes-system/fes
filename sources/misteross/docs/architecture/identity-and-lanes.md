@@ -664,7 +664,7 @@ Registered FES producers select compiler pins from their corresponding
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
 (`552ba246`), Atari ST (`5fe55f3d`),
-Spectrum and C64 (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
+Spectrum (`bd7a1c0d`), C64 and RAM Tester (`219c260e`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
 `CACHE_ROOT=` variable. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not a policy

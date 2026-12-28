@@ -154,6 +154,7 @@ func TestCanonicalMediaDataGoldenVectors(t *testing.T) {
 	repoVectors := []string{
 		"../../../../sources/mister-packages/testdata/media-data-v1/atari-st.json",
 		"../../../../sources/mister-packages/testdata/media-data-v1/atari-st-geometry.json",
+		"../../../../sources/mister-packages/testdata/media-data-v1/c64-disk.json",
 		"../../../../sources/mister-packages/testdata/media-data-v1/pcxt-floppy.json",
 		"../../../../sources/mister-packages/testdata/media-data-v1/save-memory.json",
 	}

@@ -11,14 +11,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -614,10 +614,10 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit0) != int(cg.FesComputerC64DiskBytes) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: C64 initial media requires a declared 35-track D64 unit")
 			}
-			disk = unit0
-			media1Fmt = packagestore.C64DiskFormat
-			media1BaseSHA = media0BaseSHA
-			media0BaseSHA = ""
+			// In the standard service these two buffers are indexed by
+			// mailbox unit. A C64 keeps its disk and its save key on unit 0.
+			tape = unit0
+			media0Fmt = unit0Fmt
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit0)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
@@ -679,9 +679,9 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			disk = unit1
 			media1Fmt = unit1Fmt
 			media1BaseSHA = sha256HexBytes(unit1)
-		case packagestore.C64DiskFormat:
-			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit1) != int(cg.FesComputerC64DiskBytes) {
-				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 D64 unit-1 media")
+		case packagestore.C64TapeFormat:
+			if capabilities&cg.FesComputerCapabilityMediaC64Tape == 0 || !protocol.ValidC64Tape(unit1) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 TAP unit-1 media")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt

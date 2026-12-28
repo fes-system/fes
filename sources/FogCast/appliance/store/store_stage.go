@@ -62,6 +62,12 @@ func (s *Store) CapacityContext(ctx context.Context, hash string, size int64) (r
 	if err != nil {
 		return release.Capacity{}, err
 	}
+	// Stage gives up the previous image when nothing else makes enough room.
+	previous, err := s.releasablePrevious()
+	if err != nil {
+		return release.Capacity{}, err
+	}
+	delete(keep, previous)
 	entries, err := os.ReadDir(filepath.Join(s.root, "images"))
 	if err != nil {
 		return release.Capacity{}, err
@@ -291,7 +297,9 @@ func verifyImage(ctx context.Context, f *os.File, m release.Manifest) error {
 // Stage verifies the upload on a different non-memory filesystem before
 // deleting anything. That spill filesystem needs the image plus the 1 MiB
 // margin; the splash reserve stays on the release volume. A truncated or
-// corrupt upload removes only that temporary file. After publication, Stage
+// corrupt upload removes only that temporary file. When unreferenced images
+// don't free enough, Stage gives up the previous image, but only after it has
+// verified the good and factory images. After publication, Stage
 // keeps the current good image, one verified fallback, the new staged image,
 // in-progress selections, the boot-ticket image, and loop-backed images. It
 // removes other releases oldest first without touching boot files. If no
@@ -370,7 +378,11 @@ func (s *Store) Stage(ctx context.Context, m release.Manifest, size int64, r io.
 		return e
 	}
 	defer os.Remove(spilled)
-	if e = s.ensureSpace(ctx, size); e != nil {
+	e = s.ensureSpace(ctx, size)
+	if errors.Is(e, ErrInsufficientStorage) {
+		e = s.releasePrevious(ctx, size)
+	}
+	if e != nil {
 		return e
 	}
 	in, e := regularOpen(spilled)

@@ -179,7 +179,12 @@ func C64DiskTransferBudget(size int, step time.Duration) (time.Duration, error) 
 	return tapeTransferBudget(size, disk, disk, step)
 }
 
-// LoadInitialC64Disk commits a read-only D64 over the unit-0 media mailbox.
+// C64TapeTransferBudget covers the complete TAP, including its 20-byte header.
+func C64TapeTransferBudget(size int, step time.Duration) (time.Duration, error) {
+	return tapeTransferBudget(size, int(g.FesComputerC64TapeMinBytes), int(g.FesComputerC64TapeMaxBytes), step)
+}
+
+// LoadInitialC64Disk commits a D64 over the unit-0 media mailbox.
 func (c *Computer) LoadInitialC64Disk(ctx context.Context, image []byte, deadline time.Time) (err error) {
 	budget, err := C64DiskTransferBudget(len(image), c.limits.Timeout)
 	if err != nil || c.identity.Capabilities&g.FesComputerCapabilityMediaC64Disk == 0 {

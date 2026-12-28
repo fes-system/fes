@@ -754,12 +754,12 @@ func TestEachShelfKeepsToItsOwnComputer(t *testing.T) {
 		req  ShelfNewDisk
 		code protocol.ErrorCode
 	}{
-		"PC/XT geometry":         {pcxtCoreID, ShelfNewDisk{Title: "A", PackageID: pkg, Tracks: 80, Heads: 2, Sectors: 9}, protocol.CodeBadRequest},
-		"ST FreeDOS":             {atariStCoreID, ShelfNewDisk{Title: "B", PackageID: f.pkg, Contents: ShelfContentsFreeDOS}, protocol.CodeBadRequest},
-		"unknown contents":       {pcxtCoreID, ShelfNewDisk{Title: "C", PackageID: pkg, Contents: "dos"}, protocol.CodeBadRequest},
-		"ST package on PC/XT":    {pcxtCoreID, ShelfNewDisk{Title: "D", PackageID: f.pkg}, protocol.CodeUnsupportedOperation},
-		"PC/XT package on ST":    {atariStCoreID, ShelfNewDisk{Title: "E", PackageID: pkg}, protocol.CodeUnsupportedOperation},
-		"computer with no shelf": {"fes.c64", ShelfNewDisk{Title: "F", PackageID: pkg}, protocol.CodeUnsupportedOperation},
+		"PC/XT geometry":      {pcxtCoreID, ShelfNewDisk{Title: "A", PackageID: pkg, Tracks: 80, Heads: 2, Sectors: 9}, protocol.CodeBadRequest},
+		"ST FreeDOS":          {atariStCoreID, ShelfNewDisk{Title: "B", PackageID: f.pkg, Contents: ShelfContentsFreeDOS}, protocol.CodeBadRequest},
+		"unknown contents":    {pcxtCoreID, ShelfNewDisk{Title: "C", PackageID: pkg, Contents: "dos"}, protocol.CodeBadRequest},
+		"ST package on PC/XT": {pcxtCoreID, ShelfNewDisk{Title: "D", PackageID: f.pkg}, protocol.CodeUnsupportedOperation},
+		"PC/XT package on ST": {atariStCoreID, ShelfNewDisk{Title: "E", PackageID: pkg}, protocol.CodeUnsupportedOperation},
+		"no C64 package here": {"fes.c64", ShelfNewDisk{Title: "F", PackageID: pkg}, protocol.CodeUnsupportedOperation},
 	} {
 		if _, err := f.s.NewShelfDisk(ctx, tc.core, tc.req); apiCode(err) != tc.code {
 			t.Errorf("%s: %v, want %s", name, err, tc.code)
@@ -916,5 +916,72 @@ func TestShelfFollowsTheDeclaredFloppy(t *testing.T) {
 	}
 	if _, err := f.s.DiskShelf(ctx, "community.st-readonly"); apiCode(err) != protocol.CodeUnsupportedOperation {
 		t.Fatalf("read-only floppy shelf: %v", err)
+	}
+}
+
+func TestC64ShelfCreatesFresh1541Volume(t *testing.T) {
+	ctx := context.Background()
+	f := newShelf(t)
+	raw := familyCorePackage(t, "fes.c64", "c64-firmware", 36<<10, true,
+		protocol.C64DiskWriteInterface(), protocol.C64TapeInterface())
+	inspection, _, err := f.s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ShelfNewDisk{PackageID: inspection.PackageID, Title: "My BASIC disk 64 extra"}
+	disk, err := f.s.NewShelfDisk(ctx, "fes.c64", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := f.media(t, disk.MediaID)
+	if int64(len(data)) != protocol.C64DiskBytes {
+		t.Fatal(len(data))
+	}
+	bam := data[17*21*256:]
+	if !bytes.Equal(bam[:4], []byte{18, 1, 'A', 0}) || string(bam[144:160]) != "MY BASIC DISK 64" || bam[160] != 0xa0 || string(bam[165:167]) != "2A" ||
+		!bytes.Equal(bam[256:259], []byte{0, 255, 0}) {
+		t.Fatalf("invalid volume or directory %x", bam[:259])
+	}
+	free := 0
+	for track := 1; track <= 35; track++ {
+		bits := bam[4*track:][:4]
+		n := 0
+		for sector := 0; sector < 24; sector++ {
+			available := bits[1+sector/8]&(1<<(sector%8)) != 0
+			want := sector < 17 || track <= 30 && sector < 18 || track <= 24 && sector < 19 || track <= 17 && sector < 21
+			if available != (want && (track != 18 || sector >= 2)) {
+				t.Fatalf("track %d sector %d", track, sector)
+			}
+			if available {
+				n++
+			}
+		}
+		if n != int(bits[0]) {
+			t.Fatalf("track %d free count", track)
+		}
+		if track != 18 {
+			free += n
+		}
+	}
+	shelf, err := f.s.DiskShelf(ctx, "fes.c64")
+	if err != nil || shelf.Drive != ShelfDriveC64 || len(shelf.Disks) != 1 || shelf.Disks[0].MediaID != disk.MediaID || free != 664 {
+		t.Fatal(shelf, err, free)
+	}
+	entry, err := f.s.CoreEntry(ctx, disk.GameID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := f.s.readCoreEntrySlots(ctx, inspection.Descriptor, entry)
+	if err != nil || len(slots) != 1 || !initialC64Disk(inspection.Descriptor, slots[0]) {
+		t.Fatal(slots, err)
+	}
+	defer closeCoreEntryMediaList(slots)
+	snapshot, err := snapshotFixedDisk(entry.GameID, slots[0], protocol.C64DiskBytes, protocol.C64DiskInterface())
+	if err != nil || !bytes.Equal(snapshot.Bytes, data) || snapshot.BaseMediaID != disk.MediaID {
+		t.Fatal("launch image", err)
+	}
+	req.Contents = ShelfContentsFreeDOS
+	if _, err := f.s.NewShelfDisk(ctx, "fes.c64", req); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatal(err)
 	}
 }

@@ -1865,6 +1865,8 @@ Capabilities NativeHardware::capabilities() const
 			generated::FesComputerInterfaceMediaPcxtFloppyMajor,
 			generated::FesComputerInterfaceMediaPcxtFloppyMinor});
 		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaC64DiskWriteID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaC64TapeID, 1, 0});
 		if (fpga_.BootHpsDdrLayout() && disk_window_) {
 			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaAtaDiskID, 1, 0});
 			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcFloppyID, 1, 0});
@@ -2517,6 +2519,9 @@ Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& 
         if (!AtariStBaseBpbValid(boot.data(), boot.size(), size))
             return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "request"};
     }
+	// Unit 1 (e.g. Datassette PLAY) never owns or replaces unit 0's saved disk.
+	if (media_data_file_ && durable_media_.identity.unit != unit)
+		return driver->InsertMedia(unit, snapshot, clock_, deadline, timeouts_.core_io_ms);
 	error = FlushMediaSave();
     if (!error.ok()) return error;
     const Error inserted = driver->InsertMedia(unit,snapshot,clock_,
@@ -2602,6 +2607,8 @@ Error NativeHardware::EjectComputerMedia(std::uint8_t unit)
 		if (candidate.unit == unit) present = true;
 	if (!present)
 		return {ErrorCode::unsupported_interface, "FES computer media unit is not active", "request"};
+	if (media_data_file_ && durable_media_.identity.unit != unit)
+		return driver->EjectMedia(unit, Deadline(clock_, timeouts_.core_io_ms));
 	const Error saved = FlushMediaSave();
     if (!saved.ok()) return saved;
     Error ejected = driver->EjectMedia(unit,Deadline(clock_,timeouts_.core_io_ms));
@@ -2964,9 +2971,11 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     auto* driver=ActiveFesGpDriver();
     const bool pcxt = active_context_.descriptor &&
         DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaPcxtFloppyID);
-    const MediaDataLayout layout = pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
+    const bool c64 = active_context_.descriptor &&
+        DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaC64DiskID);
+    const MediaDataLayout layout = c64 ? MediaDataLayout::c64_disk : pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
     if(!driver || !active_context_.descriptor || unit!=0 || binding.unit!=unit ||
-        (pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
+        (c64 ? size != generated::FesComputerC64DiskBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
         return {ErrorCode::unsupported_interface,"library disk unit is unavailable","request"};
     MediaDataIdentity identity{active_context_.descriptor->core.id,binding.game_id,binding.base_media_id,unit};
     if(!ValidMediaDataIdentity(identity)) return {ErrorCode::invalid_request,"invalid library disk binding","request"};
@@ -2975,10 +2984,11 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     if(!error.ok()) return WithPhase(error,"request");
     Sha256 source; std::array<std::uint8_t,512> bytes{};
     for(std::uint32_t offset=0;offset<size && error.ok();offset+=bytes.size()) {
-        error=base.Read(offset,bytes.data(),bytes.size(),clock_,deadline);
-        if(error.ok() && !pcxt && offset==0 && !AtariStBaseBpbValid(bytes.data(),bytes.size(),size))
+        const auto count = std::min<std::size_t>(bytes.size(), size - offset);
+        error=base.Read(offset,bytes.data(),count,clock_,deadline);
+        if(error.ok() && !c64 && !pcxt && offset==0 && !AtariStBaseBpbValid(bytes.data(),bytes.size(),size))
             return {ErrorCode::invalid_request,"Atari ST base BPB disagrees with geometry","request"};
-        if(error.ok()) source.Update(bytes.data(),bytes.size());
+        if(error.ok()) source.Update(bytes.data(),count);
     }
     if(!error.ok()) return WithPhase(error,"request");
     if(Sha256Hex(source.Final())!=binding.base_media_id)
@@ -3808,11 +3818,14 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		return {};
 	}
 	bool floppy = false, writable = false, geometry = false, pcxt_floppy = false, pcxt_writable = false;
+	bool c64_disk = false, c64_write = false;
 	for (const auto& interface : descriptor.interfaces) {
 		if (!interface.required || interface.major != 1 || interface.minor != 0) continue;
 		if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID) floppy = true;
 		if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyWriteID) writable = true;
         if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyGeometryID) geometry = true;
+		if (interface.id == generated::FesComputerInterfaceMediaC64DiskID) c64_disk = true;
+		if (interface.id == generated::FesComputerInterfaceMediaC64DiskWriteID) c64_write = true;
 		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyID) pcxt_floppy = true;
 		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_writable = true;
 	}
@@ -3821,11 +3834,13 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 	const bool pcxt = (descriptor.format == 2 || (descriptor.format == 3 && descriptor.rom.role == "firmware")) &&
 		pcxt_floppy && pcxt_writable && !floppy;
 	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" && floppy && writable && !pcxt_floppy;
-	if ((!st && !pcxt) || descriptor.abi.id != generated::FesComputerABIID)
+	const bool c64 = descriptor.format == 3 && descriptor.rom.role == "firmware" &&
+		c64_disk && c64_write && !pcxt_floppy && !floppy;
+	if ((!st && !pcxt && !c64) || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "initial disk requires a supported writable floppy", "admission"};
 	MediaDataIdentity identity{descriptor.core.id, request.binding.game_id, request.binding.base_media_id,
 		request.binding.unit};
-	if ((pcxt ? request.size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(request.size, geometry)) || request.binding.unit != 0 || !ValidMediaDataIdentity(identity))
+	if ((c64 ? request.size != generated::FesComputerC64DiskBytes : pcxt ? request.size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(request.size, geometry)) || request.binding.unit != 0 || !ValidMediaDataIdentity(identity))
 		return {ErrorCode::invalid_request, "invalid initial disk identity or geometry", "admission"};
 	std::unique_ptr<PreparedInitialMedia> prepared(new PreparedInitialMedia);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -3833,17 +3848,19 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 	Sha256 hash;
 	std::array<std::uint8_t, 512> bytes{};
 	for (std::uint32_t offset = 0; offset < request.size && error.ok(); offset += bytes.size()) {
-		error = prepared->base.Read(offset, bytes.data(), bytes.size(), clock_, deadline);
-		if (error.ok() && !pcxt && offset == 0 && !AtariStBaseBpbValid(bytes.data(), bytes.size(), request.size))
+		// 683 sectors leave one 256-byte tail in a 512-byte mailbox chunk.
+		const auto count = std::min<std::size_t>(bytes.size(), request.size - offset);
+		error = prepared->base.Read(offset, bytes.data(), count, clock_, deadline);
+		if (error.ok() && st && offset == 0 && !AtariStBaseBpbValid(bytes.data(), bytes.size(), request.size))
             return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "admission"};
-        if (error.ok()) hash.Update(bytes.data(), bytes.size());
+        if (error.ok()) hash.Update(bytes.data(), count);
 	}
 	if (!error.ok()) return WithPhase(error, "admission");
 	if (Sha256Hex(hash.Final()) != request.binding.base_media_id)
 		return {ErrorCode::invalid_request, "initial disk source digest mismatch", "admission"};
 	error = MediaDataFile::Open(request.data_root, identity, &prepared->file);
 	if (error.ok()) error = prepared->file->Read(&prepared->record);
-	if (error.ok()) error = ExpectMediaDataLayout(&prepared->record, pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st);
+	if (error.ok()) error = ExpectMediaDataLayout(&prepared->record, c64 ? MediaDataLayout::c64_disk : pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st);
 	if (error.ok() && !prepared->record.bytes.empty() && prepared->record.bytes.size() != request.size)
         error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
 	if (error.ok()) error = prepared->file->CheckWritable();

@@ -18,7 +18,7 @@ import (
 
 func stVideoTargetFixture(t *testing.T) ([]byte, []byte, []expansion.Asset) {
 	t.Helper()
-	old, rom, _ := apple2TargetFixture(t, true)
+	old, rom, _ := slotTargetFixture(t, expansion.Apple2Slot, true)
 	reader := tar.NewReader(bytes.NewReader(old))
 	var members [][2][]byte
 	var base []byte
