@@ -3,8 +3,8 @@
 
 ADR 0017: a commit on a core's published branch reaches this feed once its
 build passes timing and seal. It needs no pin PR, nightly or kit test. One
-`run` looks at every DE25 core, builds the ones that have waited longest and
-publishes each as it finishes. `scripts/powerboat/experimental-cores.sh` and
+`run` looks at every DE25 core, builds the ones that moved, a fresh push first,
+and publishes each as it finishes. `scripts/powerboat/experimental-cores.sh` and
 its timer call it again and again.
 
 What is watched:
@@ -42,7 +42,7 @@ LIVE_NAME = "experimental-cores"
 KEEP_GENERATIONS = 3
 HOME = Path.home() / ".local/share/fes-catalog/experimental"
 BOARD, PLATFORM = cores.BOARD, cores.PLATFORM
-# As many builds at a time as the nightly, so other work still gets a Quartus slot.
+# At most as many builds at a time as the nightly. Only a fresh push may take the last free slot.
 BUILDS = nq.BUILDS[BOARD]
 TRIES = 3
 RETRY_SECONDS = 3600
@@ -150,6 +150,48 @@ def wanted(target, cell, nightly, now):
     if tried is None or moved(target, tried):
         return True
     return tried["count"] < TRIES and now - tried["at"] >= RETRY_SECONDS
+
+
+def note_pushes(cells, found):
+    """Record since when each core's source stands where it does now. 0: since before the first run."""
+    first = not any("seen" in cell for cell in cells.values())
+    for core, target in found.items():
+        cell = cells.setdefault(core, {})
+        seen = cell.get("seen")
+        if seen is None or moved(target, seen):
+            cell["seen"] = dict(repo=target.repo, commit=target.commit, at=0 if first else time.time(),
+                                recipe=core_ownership.recipe_digest(target.recipe))
+
+
+def in_order(due, cells):
+    """The cores to build, in order, and how many of them were just pushed.
+
+    A fresh push goes first. Then come the cores that were already waiting when
+    the job was first run, and last another try at a commit that failed. In each
+    group repositories take turns, so a family of many cores can't hold up the rest.
+    """
+    def group(target):
+        cell = cells.get(target.core, {})
+        if "tried" in cell and not moved(target, cell["tried"]):
+            return 2
+        return 0 if cell.get("seen", {}).get("at") else 1
+    turn, seen = {}, collections.Counter()
+    groups = {target.core: group(target) for target in due}
+    for target in sorted(due, key=lambda t: t.core):
+        place = groups[target.core], target.repo
+        turn[target.core] = seen[place]
+        seen[place] += 1
+    ordered = sorted(due, key=lambda t: (groups[t.core], last_try(cells.get(t.core, {})), turn[t.core], t.core))
+    return ordered, sum(group == 0 for group in groups.values())
+
+
+def spare_slots():
+    """How many builds can start now on the local Quartus hosts and still leave a slot free."""
+    answer = json.loads(subprocess.check_output(
+        [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "pick", "--edition", "pro",
+         "--needs-vendor", "de25", "--json"], cwd=nq.ROOT, text=True, timeout=600))
+    # Not ready: no host has both a slot and the memory for one more build.
+    return max(0, sum(probe.get("free", 0) for probe in answer["probes"]) - 1) if answer["ready"] else 0
 
 
 def catalog_row(target, official):
@@ -268,7 +310,9 @@ class Feed:
                 except ERRORS as error:
                     self.failed(target, error)
                     return
-                self.state["cells"][target.core] = dict(built=built)
+                cell = self.cell(target.core)
+                cell.pop("tried", None)
+                cell["built"] = built
                 self.save()
                 say(f"{target.core} {target.commit[:12]}: built {built['package_id'][:12]}")
             if packages == self.state["live"]:
@@ -318,18 +362,19 @@ def run(home, feed, live_nightly=catalog.LIVE, jobs=BUILDS, retry=(), dry_run=Fa
         now = time.time()
         due = [target for core, target in found.items()
                if wanted(target, feed.state["cells"].get(core, {}), nightly.get(core), now)]
-        # The core tried longest ago goes first, and new ones take turns by repository,
-        # so a family of many cores can't hold up the rest.
-        turn, seen = {}, collections.Counter()
-        for target in sorted(due, key=lambda t: t.core):
-            turn[target.core] = seen[target.repo]
-            seen[target.repo] += 1
-        due.sort(key=lambda t: (last_try(feed.state["cells"].get(t.core, {})), turn[t.core], t.core))
+        note_pushes(feed.state["cells"], found)
+        due, pushed = in_order(due, feed.state["cells"])
         say(f"fes {sha[:12]}: {len(found)} cores, {len(due)} to build: " + ", ".join(t.core for t in due))
         if dry_run:
             return
         feed.drop(found, unread)
         feed.publish()  # What an earlier upload failure left behind.
+        if pushed < min(jobs, len(due)):
+            # The rest can wait: they leave a slot for other work.
+            starts = max(pushed, min(jobs, spare_slots()))
+            if starts < min(jobs, len(due)):
+                say(f"other work needs the Quartus slots: {starts} builds this time")
+            due = due[:starts]
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             running = {}
             for target in due[:jobs]:
