@@ -49,6 +49,7 @@ module cdi_fmv_ctrl #(
     input  logic        reset,
     // From the registers.
     input  logic        flush,               // forget the stream (the picture shown stays)
+    input  logic        clear_shown,         // forget the picture shown: the plane has none from the next field
     input  logic        display_on,
     input  logic        display_off,
     input  logic        display_step,        // show one picture, and stop there
@@ -544,6 +545,7 @@ module cdi_fmv_ctrl #(
         active <= active + (pic_go ? 2'd1 : 2'd0) - (sq == S_SHOWN && best_valid ? 2'd1 : 2'd0)
                   - (drop_done ? 2'd1 : 2'd0) - (drop_group ? 2'd1 : 2'd0);
 
+        if (clear_shown) shown_valid <= 1'b0;
         if (reset || flush) begin
             sq <= S_IDLE; busy <= 1'b0; head <= '0; tail <= '0; next_go <= '0; count <= '0; active <= '0; waiting <= '0;
             q_head <= '0; q_tail <= '0; q_count <= '0;

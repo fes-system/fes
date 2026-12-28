@@ -3,7 +3,7 @@
 // again here) on video streams this bench writes: sequences of each picture
 // rate, groups with and without leading B pictures, time stamps on some
 // pictures and not others, packs and the driver's clock, the display turned
-// off and on and stepped a picture at a time, flushes in mid-stream (and the pictures after one with no
+// off and on and stepped a picture at a time, the picture shown cleared, flushes in mid-stream (and the pictures after one with no
 // sequence to decode them in), and a decoder played by the bench that takes
 // a little while for each picture.
 //
@@ -297,7 +297,7 @@ void run(uint32_t seed) {
     Vcdi_fmv_ctrl top;
     Twin tw;
     auto clock = [&]() { top.clk = 1; top.eval(); top.clk = 0; top.eval(); };
-    top.reset = 1; top.flush = 0; top.display_on = 0; top.display_off = 0; top.display_step = 0; top.field_start = 0; top.clock_given = 0; top.pack = 0;
+    top.reset = 1; top.flush = 0; top.clear_shown = 0; top.display_on = 0; top.display_off = 0; top.display_step = 0; top.field_start = 0; top.clock_given = 0; top.pack = 0;
     top.es_in_valid = 0; top.es_out_ready = 1; top.pic_valid = 0; top.pic_done = 0; top.run_req = 0;
     clock(); clock(); top.reset = 0;
 
@@ -322,6 +322,8 @@ void run(uint32_t seed) {
     uint64_t now = 0, last_go = 0, last_show = 0, last_took = 0;
     long settled_checks = 0, settled_bad = 0;
     bool displaying = false;
+    // The picture shown, and the one on the plane, there or not: as each picture shown says, gone when cleared, the plane a field behind.
+    bool shown_there = false, plane_there = false, cleared = false, fielded = false; long clears = 0, clears_shown = 0, planes_emptied = 0, there_bad = 0;
     // A step: one picture, waited for, and the periods stopped. When it was asked, since when the decoder has had
     // it ready, and until when one called off may still come (its scan of the table under way).
     bool step_want = false; uint64_t step_ready = 0, step_gone = 0; long steps = 0, steps_shown = 0, steps_late = 0, steps_waited = 0, step_bad = 0; bool step_had_none = false;
@@ -334,7 +336,7 @@ void run(uint32_t seed) {
         if (at < in.size() && in[at].flush_before) {
             top.display_on = top.display_off = top.display_step = top.field_start = top.clock_given = top.run_req = top.pack = 0;
             top.es_in_valid = top.pic_valid = top.pic_done = 0;
-            top.flush = 1; clock(); top.flush = 0;
+            top.clear_shown = 0; top.flush = 1; clock(); top.flush = 0; cleared = fielded = false;
             tw.flush(ids); fk = Fake{}; fifo.clear(); ++flushes; in[at].flush_before = false; displaying = false; step_want = false; step_gone = 0;
             acc_on = false; ticks.clear();   // (a flush clears a period not yet shown)
             continue;
@@ -349,6 +351,7 @@ void run(uint32_t seed) {
         // (a step while the display runs, now and then, and a few one after another while it does not)
         top.display_step = !top.display_on && !top.display_off && !step_want && now > 300000 && chance(displaying ? 300000 : 1500);
         top.field_start = now % 20000 == 0;
+        top.clear_shown = chance(100000);
         // (the driver's clock now and then, and now and then in a pack's own clock)
         top.clock_given = now % 7000 == 0 || (top.pack && chance(4)); top.clock_value = rnd() & 0x7fff;
         top.run_req = chance(500);
@@ -361,6 +364,13 @@ void run(uint32_t seed) {
         top.eval();
 
         // What the part did this clock.
+        if (fielded) { planes_emptied += plane_there && !shown_there; plane_there = shown_there; }
+        if (cleared) shown_there = false; else if (top.show) shown_there = top.shown_valid;
+        if ((bool(top.shown_valid) != shown_there || bool(top.plane_valid) != plane_there) && ++there_bad <= 5)
+            std::printf("     at %llu: shown %d plane %d, twin %d %d\n", (unsigned long long)now, int(top.shown_valid), int(top.plane_valid), shown_there, plane_there);
+        if (top.clear_shown) { ++clears; clears_shown += shown_there; }
+        const bool show_cleared = cleared && top.show;     // (a picture shown in the clock of a clear: shown, and gone)
+        cleared = top.clear_shown; fielded = top.field_start;
         if (top.pic_valid && top.pic_go) {
             const int id = ids++;
             last_go = now;
@@ -391,7 +401,8 @@ void run(uint32_t seed) {
             int got = -1;
             if (top.show) {
                 ++shows;
-                if (top.shown_valid) got = store_pic[top.shown_store];
+                if (show_cleared) got = want;
+                else if (top.shown_valid) got = store_pic[top.shown_store];
                 else {   // a picture with nothing to decode it in: the twin's must be one too
                     const Pic *p = tw.find(want);
                     got = p && p->noseq ? want : -9;
@@ -514,6 +525,8 @@ void run(uint32_t seed) {
     }
     std::printf("     references compared for %ld pictures\n", compared);
     check("references as the twin's, from the right stores", wrong_refs == 0, std::to_string(wrong_refs));
+    std::printf("     %ld clears, %ld of a picture shown; the plane emptied %ld times\n", clears, clears_shown, planes_emptied);
+    check("the picture shown gone when cleared, and off the plane at the next field", there_bad == 0 && planes_emptied > 0, std::to_string(there_bad));
     check("no picture decoded into a store still wanted", wrong_store == 0, std::to_string(wrong_store));
     for (uint64_t t : ticks) if (now - t > TICK_LATE && ++tick_bad <= 5) std::printf("     tick at %llu: no period\n", (unsigned long long)t);
     std::printf("     each period at most %llu clocks after the twin's tick; %ld periods at once\n", (unsigned long long)tick_worst, double_ticks);
