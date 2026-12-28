@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import time
 
-# Every parent-owned file a producer's PARENT_CONFIG may name.
-PARENT_CONFIG = ('config/core-recipes.toml', 'config/advisory-pnr-recipes.toml')
+# The parent-owned files outside the module that a producer's PARENT_CONFIG may name.
+PARENT_CONFIG = ('config/core-recipes.toml',)
 
 EXECUTION = {"gpu_device": 0, "version": 1, "environment": {"LANG": "C"}}
 

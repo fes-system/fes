@@ -2867,8 +2867,6 @@ class JobsTests(unittest.TestCase):
             "boards/de25nano/pcp5/fit_boot.py": "de25",
             "boards/de25nano/pcp5/fit_shell.py": "de25",
             "boards/de25nano/scanout/build.py": "de25",
-            "boards/de25nano/zx81/hps/build.py": "de25",
-            "boards/de25nano/zx81/build.py": "de25",
         }
         self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)
         with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": ""}):

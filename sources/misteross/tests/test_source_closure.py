@@ -49,10 +49,6 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(any('/sim/' in root or root.endswith('/sim') for root in roots))
         self.assertFalse(any(root.startswith('cores/fes-common/sim') for root in roots))
 
-    def test_session_display_closures_exclude_menu_producer(self):
-        manifest = load_manifest()
-        check_session_display_closure(self, manifest, 'build_fes_zx81_oss')
-
     def test_pcxt_quartus_captures_the_complete_core_and_board_inputs(self):
         from scripts import build_fes_pcxt_quartus as producer
         roots = producer.source_roots(ROOT)
