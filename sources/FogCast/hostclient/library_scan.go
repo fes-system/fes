@@ -92,3 +92,35 @@ func (c *Client) LibrarySuggestions(ctx context.Context, system string) ([]Libra
 	}
 	return result.Suggestions, nil
 }
+
+// GamesFolderPlan is GET /api/v1/library/folder-plan: the systems one games
+// folder holds.
+type GamesFolderPlan struct {
+	Root     string               `json:"root"`
+	Systems  []GamesFolderPlanned `json:"systems"`
+	Unplaced int                  `json:"unplaced"`
+}
+
+// GamesFolderPlanned is one system's folder in a GamesFolderPlan.
+type GamesFolderPlanned struct {
+	System       string `json:"system"`
+	Path         string `json:"path"`
+	RelPath      string `json:"rel_path"`
+	GameCount    int    `json:"game_count"`
+	Loose        bool   `json:"loose"`
+	AlreadyAdded bool   `json:"already_added"`
+}
+
+// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder.
+func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
+	values := url.Values{}
+	values.Set("root", root)
+	var result GamesFolderPlan
+	if err := c.getJSON(ctx, "/api/v1/library/folder-plan?"+values.Encode(), &result); err != nil {
+		return GamesFolderPlan{}, err
+	}
+	if result.Systems == nil {
+		result.Systems = []GamesFolderPlanned{}
+	}
+	return result, nil
+}

@@ -12,27 +12,44 @@ var c64KeyBed = gfx.RGB(32, 25, 22)
 
 func (p programmingPanel) drawC64Case(picture image.Rectangle) {
 	const w, h = menudisplay.Width, menudisplay.Height
-	drawMachineCase(p.dev, picture, "c64", 6)
-	cream := gfx.RGB(248, 236, 214)
-	for _, x := range []int{picture.Min.X / 2, (w + picture.Max.X) / 2} {
-		drawC64Panel(p.dev, x, false, false)
-		badge := image.Rect(x-109, 188, x+109, 378)
-		drawRoundRect(p.dev, badge.Add(image.Pt(0, 2)), 10, cream)
-		drawRoundRect(p.dev, badge, 10, gfx.RGB(98, 86, 74))
-		drawRoundRect(p.dev, badge.Inset(3), 8, gfx.RGB(42, 38, 37))
+	id := "c64"
+	badgeInk, plate, trim := gfx.RGB(248, 236, 214), gfx.RGB(42, 38, 37), gfx.RGB(98, 86, 74)
+	power, glint := gfx.RGB(239, 51, 34), gfx.RGB(255, 175, 150)
+	mark := c64Mark()
+	brand := "COMMODORE"
+	if p.variant == "c64c" {
+		id, brand, mark = "c64c", "commodore", c64cMark()
+		badgeInk, plate, trim = gfx.RGB(60, 59, 56), gfx.RGB(223, 219, 201), gfx.RGB(115, 110, 95)
+		power, glint = gfx.RGB(43, 173, 91), gfx.RGB(124, 234, 151)
 	}
+	drawMachineCase(p.dev, picture, id, 6)
 	x := picture.Min.X / 2
-	p.text(x, 227, 197, 24, "COMMODORE", cream, 0)
+	for _, cx := range []int{x, w - x} {
+		if p.variant == "c64c" {
+			drawC64CPanel(p.dev, cx, false, false)
+		} else {
+			drawC64Panel(p.dev, cx, false, false)
+		}
+		badge := image.Rect(cx-109, 188, cx+109, 378)
+		drawRoundRect(p.dev, badge.Add(image.Pt(0, 2)), 10, gfx.RGB(248, 236, 214))
+		drawRoundRect(p.dev, badge, 10, trim)
+		if cx == x {
+			drawRoundRect(p.dev, badge.Inset(3), 8, plate)
+		} else {
+			drawRoundRect(p.dev, badge.Inset(3), 8, gfx.RGB(42, 38, 37))
+		}
+	}
+	p.text(x, 227, 197, 24, brand, badgeInk, 0)
 	for i, c := range c64Stripes {
 		y := 254 + 5*i
 		fillRectI(p.dev, image.Rect(x-106, y, x+106, y+5), c)
 	}
-	caseInk(p.dev, x, 350, c64Mark(), cream)
-	x = (w + picture.Max.X) / 2
+	caseInk(p.dev, x, 350, mark, badgeInk)
+	x = w - x
 	p.text(x-16, 465, 92, 17, "POWER", c64KeyBed, 0)
 	drawRoundRect(p.dev, image.Rect(x+29, 453, x+53, 477), 12, c64KeyBed)
-	drawRoundRect(p.dev, image.Rect(x+32, 456, x+50, 474), 9, gfx.RGB(239, 51, 34))
-	drawRoundRect(p.dev, image.Rect(x+35, 458, x+42, 464), 3, gfx.RGB(255, 175, 150))
+	drawRoundRect(p.dev, image.Rect(x+32, 456, x+50, 474), 9, power)
+	drawRoundRect(p.dev, image.Rect(x+35, 458, x+42, 464), 3, glint)
 	drawRoundRect(p.dev, image.Rect(31, picture.Max.Y+4, w-31, h-2), 8, c64KeyBed)
 }
 
@@ -58,12 +75,24 @@ func c64KeyRect(top, row, col int) image.Rectangle {
 func (p programmingPanel) c64Keycap(r image.Rectangle, key guestKey, legend string, down, last bool) {
 	face, rim := gfx.RGB(76, 62, 54), gfx.RGB(121, 102, 87)
 	ink, sub := gfx.RGB(255, 247, 230), gfx.RGB(235, 193, 139)
-	if key.usage >= 0x3a && key.usage <= 0x40 {
+	function := key.usage >= 0x3a && key.usage <= 0x40
+	if p.variant == "c64c" {
+		face, rim = gfx.RGB(244, 239, 216), gfx.RGB(177, 169, 145)
+		ink, sub = gfx.RGB(52, 49, 44), gfx.RGB(50, 74, 89)
+		if function {
+			face, rim = gfx.RGB(161, 160, 152), gfx.RGB(208, 206, 191)
+			ink, sub = gfx.RGB(26, 26, 26), gfx.RGB(40, 40, 40)
+		}
+	} else if function {
 		face, rim = gfx.RGB(190, 113, 63), gfx.RGB(236, 172, 115)
 		sub = gfx.RGB(55, 30, 17)
 	}
 	if key.usage == 0 || key.usage == guestLock {
-		ink, sub = gfx.RGB(173, 156, 139), gfx.RGB(173, 156, 139)
+		ink = gfx.RGB(173, 156, 139)
+		if p.variant == "c64c" {
+			ink = gfx.RGB(134, 127, 110)
+		}
+		sub = ink
 	}
 	if down {
 		r = r.Add(image.Pt(0, 3))
@@ -73,6 +102,9 @@ func (p programmingPanel) c64Keycap(r image.Rectangle, key guestKey, legend stri
 		drawRoundRect(p.dev, r.Add(image.Pt(0, 4)), 5, gfx.RGB(13, 10, 9))
 		if last {
 			rim = p.lit
+			if p.variant == "c64c" {
+				rim = gfx.RGB(225, 105, 26)
+			}
 		}
 	}
 	drawRoundRect(p.dev, r, 5, rim)
@@ -93,7 +125,7 @@ func (p programmingPanel) c64Keycap(r image.Rectangle, key guestKey, legend stri
 		p.text(x, y-6, w, 12, key.label, ink, 0)
 		p.text(x, y+5, w, 12, legend, sub, 0)
 	case utf8.RuneCountInString(legend) >= 3:
-		if !down {
+		if !down && p.variant != "c64c" {
 			sub = p.accent
 		}
 		p.text(x, y-6, w, 13, key.label, ink, 0)

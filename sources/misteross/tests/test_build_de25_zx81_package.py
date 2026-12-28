@@ -3,17 +3,22 @@
 Temporary Git/ELF/report markers below exercise source and manifest boundaries;
 they are deliberately unqualified and never stand in for a compiled package.
 """
+import dataclasses
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from unittest import mock
-from boards.de25nano.producers import build_zx81_package as producer
+from boards.de25nano.producers import build_c64_package as c64, build_zx81_package as producer
 from boards.de25nano.package.export_core_package import build_identity,verify_record_source_at_revision
+from scripts import quartus_tools
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -136,6 +141,44 @@ class ZX81ProducerTests(unittest.TestCase):
                      'zx81/rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):
             key='sources/misteross/boards/de25nano/'+name
             self.assertEqual(captured[key],(ROOT/'boards/de25nano'/name).read_bytes())
+
+    def test_authenticate_tools_resolves_board_quartus_locator_regardless_of_builder_depth(self):
+        fake_root = self.root.resolve() / 'quartus-install'
+        quartus_sh = fake_root / 'quartus/bin/quartus_sh'
+        quartus_ipgen = fake_root / 'quartus/bin/quartus_ipgenerate'
+        quartus_pfg = fake_root / 'quartus/bin/quartus_pfg'
+        qsys_script = fake_root / 'qsys/bin/qsys-script'
+        for path in (quartus_sh, quartus_ipgen, quartus_pfg, qsys_script):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        quartus_sh.write_text('#!/bin/sh\necho "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition"\n')
+        for path in (quartus_ipgen, quartus_pfg, qsys_script):
+            path.write_text('#!/bin/sh\nexit 0\n')
+        for path in (quartus_sh, quartus_ipgen, quartus_pfg, qsys_script):
+            path.chmod(stat.S_IRWXU)
+        fake_sha = hashlib.sha256(quartus_sh.read_bytes()).hexdigest()
+        real_load_lock = quartus_tools.load_quartus_lock
+
+        def load_fake_lock(repo_root, lock_path):
+            lock = real_load_lock(repo_root, lock_path)
+            return dataclasses.replace(lock, quartus_sh_sha256=fake_sha)
+
+        with mock.patch.dict(os.environ, {'QUARTUS_ROOTDIR': str(fake_root)}), \
+                mock.patch.object(quartus_tools, 'load_quartus_lock', side_effect=load_fake_lock):
+            zx81_tools = producer._authenticate_tools(ROOT)
+            menu_tools = producer.common._authenticate_tools(ROOT)
+            c64_tools = c64._authenticate_tools(ROOT)
+        expected_paths = {
+            'quartus': quartus_sh,
+            'qsys': qsys_script,
+            'ipgenerate': quartus_ipgen,
+            'pfg': quartus_pfg,
+        }
+        for tools in (zx81_tools, menu_tools, c64_tools):
+            self.assertEqual({name: tool.path for name, tool in tools.items()}, expected_paths)
+            self.assertTrue(all(tool.identity.startswith('Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:')
+                                for tool in tools.values()))
+        with self.assertRaisesRegex(producer.BuildError, 'Quartus rebuild unavailable'):
+            producer.common.authenticate_tools(producer.computer(ROOT), '')
 
 
 if __name__=='__main__':unittest.main()
