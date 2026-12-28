@@ -142,6 +142,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerLibrarySources(mux, service)
 	registerLibraryStorage(mux, service)
 	registerLibraryScan(mux, service)
+	registerLibraryShares(mux)
 	registerNetworkShares(mux, service)
 	registerGamesPlaces(mux, service)
 	session := newSessionCoordinator(service, config.remoteInput, config.media)
