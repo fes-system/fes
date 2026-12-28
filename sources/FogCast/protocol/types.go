@@ -94,8 +94,9 @@ type APIError struct {
 	// StatusCode is set by clients that decode an HTTP error response. It is
 	// intentionally omitted from the wire envelope.
 	StatusCode int `json:"-"`
-	// ForUser marks a Message this program worded for the user, such as which
-	// BIOS file to add. It is never decoded, so a remote cannot set it.
+	// ForUser marks a Message this program worded for the user from its own
+	// fixed text, such as which chip file to add. It holds no path and nothing
+	// a package or remote supplied, and is never decoded.
 	ForUser bool      `json:"-"`
 	Code    ErrorCode `json:"code"`
 	Message string    `json:"message"`

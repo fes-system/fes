@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -79,8 +78,7 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 		return nil, whole, nil
 	}
 	if id == "snes_st011" {
-		return nil, nil, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission", ForUser: true,
-			Message: "this game has an ST011 chip, which the SNES core does not support"}
+		return nil, nil, snesChipError(protocol.CodeUnsupportedOperation, "this game has an ST011 chip, which the SNES core does not support")
 	}
 	chip, _ := snesChipByID(id)
 	var names []string
@@ -89,11 +87,7 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 			if name == "" || slot.ID != name || slot.Delivery != snesChipDelivery {
 				continue
 			}
-			if candidates := slot.Files[0].Candidates; len(candidates) > 0 {
-				names = append(names, candidates[0])
-			} else {
-				names = append(names, "a file")
-			}
+			names = append(names, strings.TrimPrefix(name, "snes_")+".rom")
 			path := files[slot.ID]
 			if path == "" {
 				continue
@@ -113,9 +107,15 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 	if len(names) == 0 {
 		return nil, whole, nil
 	}
-	return nil, nil, protocol.FirmwareAdmissionError("this game needs your own copy of its " + chip.label + " chip: put " +
-		strings.Join(names, " or ") +
+	return nil, nil, snesChipError(protocol.CodeBadRequest, "this game needs your own copy of its "+chip.label+" chip: put "+
+		strings.Join(names, " or ")+
 		" in the BIOS folder of your SNES games folder (the games page can upload it)")
+}
+
+// snesChipError refuses a launch in words the user gets to read, so message is
+// made of fixed text only.
+func snesChipError(code protocol.ErrorCode, message string) error {
+	return &protocol.APIError{Code: code, Phase: "admission", Message: message, ForUser: true}
 }
 
 func readSNESChip(path string, chip snesChip) ([]byte, error) {
@@ -131,7 +131,7 @@ func readSNESChip(path string, chip snesChip) ([]byte, error) {
 	if image := snesChipImage(data, chip); image != nil {
 		return image, nil
 	}
-	return nil, protocol.FirmwareAdmissionError(filepath.Base(path) + " is not a " + chip.label + " chip ROM: replace it in the BIOS folder of your SNES games folder")
+	return nil, snesChipError(protocol.CodeBadRequest, "your "+chip.label+" file is not a "+chip.label+" chip ROM: replace it in the BIOS folder of your SNES games folder")
 }
 
 // snesChipImage is a dump in the layout the core takes: 2048 program words in

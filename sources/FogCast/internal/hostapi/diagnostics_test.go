@@ -120,11 +120,11 @@ func TestSessionROMRequirementIsActionable(t *testing.T) {
 	}
 }
 
-func TestMissingFirmwareNamesTheFile(t *testing.T) {
+func TestMessageForTheUserIsShown(t *testing.T) {
 	const want = "this game needs your own copy of its DSP-1B chip: put dsp1b.rom in the BIOS folder"
 	for name, write := range map[string]func(http.ResponseWriter, error){"launch": writeSessionError, "entry": writeCoreLibraryError} {
 		w := httptest.NewRecorder()
-		write(w, protocol.FirmwareAdmissionError(want))
+		write(w, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: want, ForUser: true})
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), `"phase":"admission"`) {
 			t.Fatalf("%s: status %d body %s", name, w.Code, w.Body.String())
 		}
