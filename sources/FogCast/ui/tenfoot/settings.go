@@ -26,6 +26,7 @@ const (
 	settingsSectionUpdates        = "updates"
 	settingsSectionCatalogSources = "catalog-sources"
 	settingsSectionAbout          = "about"
+	settingsSectionPower          = "power"
 	settingsSectionDiagnostics    = "diagnostics"
 	settingsSectionBrowse         = "browse"
 	settingsSectionOverrides      = "overrides"
@@ -44,6 +45,7 @@ var settingsSectionTitles = map[string]string{
 	settingsSectionUpdates:        "Updates",
 	settingsSectionCatalogSources: "Catalog sources",
 	settingsSectionAbout:          "About & help",
+	settingsSectionPower:          "Power",
 	settingsSectionDiagnostics:    "Diagnostics",
 	settingsSectionBrowse:         "Attract",
 	settingsSectionOverrides:      "Active overrides",

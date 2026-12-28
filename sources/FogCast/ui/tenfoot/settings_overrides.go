@@ -899,6 +899,8 @@ func settingsSectionDescription(id string) string {
 		return "Get More catalog, OS image channel, FES software bundles and core updates."
 	case settingsSectionAbout:
 		return "FES name, FES ID, Run setup again and Factory reset."
+	case settingsSectionPower:
+		return "Restart FES, or shut it down before you switch off the power."
 	case settingsSectionBrowse:
 		return "Library layout, Home room, attract mode and preferred regions."
 	default:
@@ -919,7 +921,7 @@ func settingsSectionIconID(id string) string {
 	switch id {
 	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth,
 		settingsSectionFolders, settingsSectionFirmware, settingsSectionStorage, settingsSectionNetwork,
-		settingsSectionUpdates, settingsSectionAbout, settingsSectionBrowse:
+		settingsSectionUpdates, settingsSectionAbout, settingsSectionPower, settingsSectionBrowse:
 		return id
 	default:
 		return settingsSectionAbout
@@ -942,6 +944,8 @@ func settingsSectionShortBadge(id, summary string) string {
 		return "Catalog"
 	case settingsSectionAbout:
 		return "FES & help"
+	case settingsSectionPower:
+		return "Restart"
 	default:
 		if head, _, ok := strings.Cut(summary, "  ·  "); ok && strings.TrimSpace(head) != "" {
 			return strings.TrimSpace(head)

@@ -28,6 +28,10 @@ type gpuTexture struct {
 }
 
 func presentFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, parked bool) bool {
+	if snap.PowerAction != "" {
+		drawPowerScreen(dev, snap, labels)
+		return parked
+	}
 	if snap.Attract.Active {
 		for id, item := range textures {
 			if id == "attract" {
