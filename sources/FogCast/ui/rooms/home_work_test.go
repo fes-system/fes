@@ -98,7 +98,7 @@ func TestHomeCallbackWorkCeiling(t *testing.T) {
 		instructions uint64
 		ops          int
 	}{
-		"main":        {3860, 0},   // 3087
+		"main":        {5040, 0},   // 4031
 		"load":        {4540, 0},   // 3632
 		"async":       {2420, 0},   // 1935
 		"update":      {2900, 0},   // 2231-2288, by family answer order

@@ -43,7 +43,8 @@ local function variants()
   end
   local extra = {}
   for _, row in ipairs(systems.rows) do
-    if not seen[row.id] and row.system and sys[row.system] then extra[#extra + 1] = row end
+    -- Another arcade core is another board, not a model of this one.
+    if not fam.arcade and not seen[row.id] and row.system and sys[row.system] then extra[#extra + 1] = row end
   end
   table.sort(extra, function(a, b)
     local pa, pb = a.origin == "mister-port", b.origin == "mister-port"
@@ -676,6 +677,7 @@ local function readiness()
     return "Unavailable", "Needs its firmware files before it can start."
   end
   -- A cartridge console needs no set-up: only games in its folder.
+  if family().arcade then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this FES yet."
 end
@@ -1075,6 +1077,11 @@ local function drive_part()
   elseif message ~= "" then
     y = note(message, x, y, w) + 4
   end
+  -- An arcade board has no drive: its game is picked from the list.
+  if family().arcade then
+    games_y = y
+    return
+  end
   text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, ink(T.secondary, "background", true), w, TITLE)
   text(spec().media or "Media", x + w, y - 3, 8, ink(T.secondary, "background", true), w, BODY, "right")
   y = y + 11
@@ -1225,11 +1232,25 @@ local function drive_part()
   games_y = y + 4
 end
 
+-- arcade_needs names the game files an arcade core with no game plays. sets
+-- are the MAME zips FES knows for it; any other game also needs its .mra.
+lst.arcade_needs = function()
+  local name, sets = model_name(spec()), lst.sets or {}
+  if #sets == 0 then
+    return name .. " needs a game's MAME zip and its .mra file. Add both to Arcade on the games page."
+  elseif #sets == 1 then
+    return name .. " needs " .. sets[1].file .. ". Add it to Arcade on the games page."
+  end
+  local files = {}
+  for i, s in ipairs(sets) do files[i] = s.file end
+  return name .. " plays these MAME zips. Add any of them to Arcade on the games page: " .. table.concat(files, ", ")
+end
+
 local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
-  text("GAMES FOR THE " .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
+  text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
   text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
   visible_games = math.max(1, math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP)))
@@ -1241,6 +1262,7 @@ local function games_list()
     local k = lst.package_core()
     local line = library_error ~= "" and library_error or
       (k and k.needs == "unsupported" and "No games to start here.") or
+      (library_loaded and family().arcade and lst.arcade_needs()) or
       (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
     return
@@ -1546,7 +1568,7 @@ read_window = function(p)
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
-  if cart then q = {platforms = cart, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
+  if cart then q = {platforms = cart, core_ids = family().arcade and {core} or nil, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
   library.window(q, function(page, err)
     if generation ~= lst.generation then return end
     library_loaded = true
@@ -1559,6 +1581,7 @@ read_window = function(p)
     end
     library_error = ""
     lst.title_total = page.total or 0
+    lst.sets = page.arcade_sets
     lst.letters = page.letter_offsets or {}
     lst.pages[p] = room.time
     local base = machine_count() + p * lst.PAGE
@@ -1949,8 +1972,8 @@ function on_input(cmd)
     elseif cmd == "right" then
       local to = right_focus
       if to == "game" and game_count() == 0 then to = "drive" end
-      if not has_control(to) then to = "drive" end
-      set_focus(to)
+      if not has_control(to) then to = has_control("drive") and "drive" or "game" end
+      if has_control(to) then set_focus(to) end
     end
   elseif focus == "game" then
     if cmd == "left" then set_focus("start")
@@ -1962,7 +1985,7 @@ function on_input(cmd)
         remember()
       else
         local last = lower.controls[#lower.controls]
-        set_focus(last and last.id or "drive")
+        if last then set_focus(last.id) end
       end
     elseif cmd == "down" and game_i < game_count() then
       game_i = game_i + 1

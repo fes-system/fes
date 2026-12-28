@@ -37,6 +37,8 @@ type GameWindowPage struct {
 	Total         int
 	Offset        int
 	LetterOffsets map[string]int
+	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
+	ArcadeSets []hostclient.ArcadeSet
 }
 
 // FavoriteServices marks or clears a game as a favourite.
@@ -393,6 +395,16 @@ func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
 		letters.RawSetString(k, lua.LNumber(v))
 	}
 	t.RawSetString("letter_offsets", letters)
+	if len(page.ArcadeSets) != 0 {
+		sets := L.NewTable()
+		for _, set := range page.ArcadeSets {
+			row := L.NewTable()
+			row.RawSetString("title", lua.LString(set.Title))
+			row.RawSetString("file", lua.LString(set.File))
+			sets.Append(row)
+		}
+		t.RawSetString("arcade_sets", sets)
+	}
 	return t
 }
 

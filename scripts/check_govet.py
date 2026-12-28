@@ -4,7 +4,8 @@
 Loads all tracked Go modules together through a temporary ``go.work`` (reusing
 ``check_deadcode.MODULES`` and ``check_deadcode.LANES`` so there is one
 canonical module and target list) and fails when ``go vet`` reports any issue
-on either ``linux/amd64`` or ``linux/arm`` (``GOARM=7``).
+on either ``linux/amd64`` or ``linux/arm`` (``GOARM=7``), or when the
+``fogcast`` client no longer builds for macOS.
 """
 import argparse
 import json
@@ -55,8 +56,25 @@ def vet_module(root, module, work, lane):
     return output or f'go vet exited with code {result.returncode}'
 
 
+def build_mac_client(root, work):
+    """Cross-build the ``fogcast`` client for macOS, returning error output or ``''``."""
+    env = dict(os.environ, GOWORK=str(work), CGO_ENABLED='0', GOFLAGS='-buildvcs=false',
+               GOOS='darwin', GOARCH='arm64')
+    result = subprocess.run(
+        ['go', 'build', '-o', os.devnull, './cmd/fogcast'],
+        cwd=root / 'sources/FogCast',
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return ''
+    output = (result.stderr + result.stdout).strip()
+    return output or f'go build exited with code {result.returncode}'
+
+
 def run_all(root):
-    """Vet every tracked module across every Linux lane and return failure tuples."""
+    """Vet every module on every Linux lane, build the macOS client, return failure tuples."""
     failures = []
     with tempfile.TemporaryDirectory(prefix='fes-govet-') as tmp:
         work = Path(tmp) / 'go.work'
@@ -68,6 +86,9 @@ def run_all(root):
                 detail = vet_module(root, module, work, lane)
                 if detail:
                     failures.append((lane_label, module, detail))
+        detail = build_mac_client(root, work)
+        if detail:
+            failures.append(('darwin/arm64', 'sources/FogCast', detail))
     return failures
 
 
