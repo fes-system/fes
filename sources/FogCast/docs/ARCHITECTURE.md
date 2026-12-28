@@ -7385,3 +7385,30 @@ running core. Hardware validation status:
 unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).
+
+### PC386 COM1 serial bridge, virtual Hayes modem, and TCP null-modem
+
+DE25 `fes.pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
+interface bridge COM1 (`0x3F8`, NS16550A) through a 64 KiB persistent DDR window
+(`0x02580000..0x0258FFFF`, magic `"SER1"`) to `mister-runtime`:
+
+```text
+fogcast.toml ([serial] mode, remote, listen_port, turbo_baud; default mode="off")
+  -> internal/hostapi (GET/PUT /api/v1/settings/serial; next-launch semantics)
+  -> hostclient / fogcast.Service (validates mode, host:port, and listen port)
+  -> internal/misterruntime (rejects active serial modes if package lacks fes.fabric.pc386-serial)
+  -> mister-runtime (load_library_core optional "serial" object -> PreparePc386Serial
+       -> Pc386SerialService worker + Pc386SerialWindow + HayesModem)
+```
+
+Supported modes are `off` (bridge inactive, zero window writes), `modem` (virtual
+Hayes AT modem with `ATDT`/`ATDP`/`ATDI`, `ATA`, `ATH`, `ATO`, `ATZ`, `S0`/`S12`,
+guard-time `+++` escape, incomplete-escape flush, and optional incoming TCP
+listener with pending-call disconnect handling), `tcp_client` (raw TCP null-modem
+client with reconnect backoff), and `tcp_listen` (raw TCP null-modem listener).
+Configuration changes persist in `[serial]` and take effect on the next core
+launch. Non-numeric hostnames resolve asynchronously off the service mutex so
+`Stop()` and core replacement cannot block on DNS. Validation status: host unit
+and ASan/UBSan tests pass across FogCast and `libmister-runtime`, and DE25
+`core+sw` smoke HIL passed on `724dd0565`; live COM1 `COM1TEST.COM` end-to-end
+modem/TCP hardware acceptance remains pending.
