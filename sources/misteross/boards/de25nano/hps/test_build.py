@@ -30,36 +30,6 @@ HPS = "hps_subsys/ip/hps_subsys/agilex_hps.ip"
 EMIF = "hps_subsys/ip/qsys_top/emif_io96b_hps.ip"
 BOOT = "software/u-boot/spl/u-boot-spl-dtb.hex"
 PLL = "ip/pll.ip"
-TOP = b'''module golden_top(input CLOCK2_50, input LPDDR4A_REFCLK_p,
-input [1:0] KEY, input [3:0] SW, output [7:0] LED);
-wire                   system_reset_n;
-assign                 system_reset_n = ~ninit_done;
-pll pll_inst (
-.refclk   (system_clk_50),
-.locked   (),
-.rst      (ninit_done),
-.outclk_0 (system_clk_100_internal)
-);
-qsys_top soc_inst (
-.emif_hps_emif_ref_clk_0_clk (LPDDR4A_REFCLK_p),
-.reset_reset_n                             (system_reset_n)
-);
-// Debounce logic to clean out glitches within 1ms
-debounce debounce_inst (
-.clk                                       (system_clk_100_internal),
-.reset_n                                   (system_reset_n),
-.data_in                                   (fpga_button_pio),
-.data_out                                  (fpga_debounced_buttons)
-);
-always @(posedge system_clk_100_internal or negedge system_reset_n) begin
-  if (~system_reset_n)
-    heartbeat_count <= 25'd0;
-  else
-    heartbeat_count <= heartbeat_count + 25'd1;
-end
-endmodule
-'''
-
 
 def parameter(name, value):
     return (f'<ipxact:parameter parameterId="{name}" type="string">'
@@ -92,7 +62,6 @@ def vendor_files():
             ''.join(f'set_location_assignment PIN_{pin} -to LED[{index}]\n'
                     f'set_instance_assignment -name IO_STANDARD "1.1-V" -to LED[{index}]\n'
                     for index, pin in ((0, "DF35"), (1, "DJ32"), (2, "DN22"), (7, "DP30")))).encode(),
-        "golden_top.v": TOP,
         "qsys_top.qsys": b'<system name="qsys_top"/>\n',
         "hps_subsys/hps_subsys.qsys": b'<system name="hps_subsys"/>\n',
         "peripheral_subsys/peripheral_subsys.qsys": (
@@ -261,7 +230,7 @@ class HpsBuildTests(unittest.TestCase):
         # Model source edits or a checkout advancing after the driver captures
         # its revision. Neither the lock, offset, script nor RTL may come from it.
         for name in ("fes_de25_mailbox.v", "generated/fes_de25_mailbox.vh",
-                     "integrate.tcl", "vendor.lock.toml", "fes_de25_top_reset.v", "fes_de25_top.sdc",
+                     "integrate.tcl", "vendor.lock.toml", "golden_top.v", "fes_de25_top_reset.v", "fes_de25_top.sdc",
                      "fes_de25_ddr_probe.v", "fes_de25_ddr_probe_hw.tcl", "generated/fes_de25_ddr_probe.vh"):
             (hps / name).write_text("later working-tree input; must never be selected\n")
         output = self.root / "frozen-project"
@@ -339,10 +308,11 @@ class HpsBuildTests(unittest.TestCase):
         self.assertNotIn("fes_revision", inputs)
 
     def test_extracts_locked_sources_and_excludes_cached_generation(self):
+        # golden_top.v is ours; the vendor's may not be passed on.
         excluded = (
             "output_files/stale.v", "dni/stale.qsys", "db/stale.ip",
             "incremental_db/stale.v", "greybox_tmp/stale.v", "ip/core/synth/stale.v",
-            "ip/core/core.sopcinfo", "hps_subsys/hps_subsys.qsys.legacy",
+            "ip/core/core.sopcinfo", "hps_subsys/hps_subsys.qsys.legacy", "golden_top.v",
         )
         archive, selected, files = self.archive(extras=tuple(
             (name, b"do not import cached compiler bytes", stat.S_IFREG | 0o644)
@@ -431,42 +401,32 @@ class HpsBuildTests(unittest.TestCase):
         self.assertEqual(len(inputs["reviewed_constraint_repairs"]["removed_unmatched_exceptions"]), 4)
         self.assertIn("MAIN_CLOCK", inputs["reviewed_constraint_repairs"]["removed_duplicate_reference_clock"])
 
-    def test_top_reset_patch_preserves_generated_controllers_and_pll_reset(self):
+    def test_our_top_replaces_the_vendor_top(self):
         archive, selected, files = self.archive()
         output = self.prepare(archive, selected)
         project = output / "project"
-        top = (project / "golden_top.v").read_text()
-        self.assertIn(".locked   (pll_locked)", top)
-        self.assertIn(".rst      (ninit_done)", top)
-        self.assertIn(".reset_reset_n                             (top_reset_n)", top)
-        self.assertIn(".reset_n                                   (top_reset_n)", top)
-        self.assertIn("negedge top_reset_n", top)
-        self.assertIn(".ninit_done (ninit_done)", top)
-        self.assertIn(".pll_locked (pll_locked)", top)
-        self.assertNotIn("system_reset_n", top)
-        self.assertNotIn("fpga_reset_n", top)
+        top = (project / "golden_top.v").read_bytes()
+        self.assertEqual(top, (HERE / "golden_top.v").read_bytes())
+        self.assertNotIn("golden_top.v", json.loads((output / "vendor-inputs.json").read_text())["source_sha256"])
         for name in ("qsys_top.qsys", "peripheral_subsys/peripheral_subsys.qsys", HPS, EMIF, PLL, BOOT):
             self.assertEqual((project / name).read_bytes(), files[name], name)
         qsf = (project / "golden_top.qsf").read_text()
         self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_top_reset.v", qsf)
         self.assertIn("SDC_FILE fes_mailbox/fes_de25_top.sdc", qsf)
         inputs = json.loads((output / "inputs.json").read_text())
-        repair = inputs["reviewed_top_reset_repairs"]
-        self.assertEqual(repair["top_reset_consumers"],
-                         ["soc_inst.reset_reset_n", "debounce_inst", "heartbeat_count"])
-        # The receipt must describe every actual vendor-top change.
-        original = files["golden_top.v"].decode()
-        for patch in repair["patches"]:
-            original = original.replace(patch["before"], patch["after"])
-        self.assertEqual(original, top)
+        self.assertEqual(inputs["source_sha256"]["golden_top.v"], hashlib.sha256(top).hexdigest())
 
-    def test_changed_top_pll_led_or_duplicate_clock_contract_fails_closed(self):
+    def test_top_qualifies_every_fabric_reset_and_leaves_the_pll_reset_alone(self):
+        top = (HERE / "golden_top.v").read_text()
+        for connection in (".rst (ninit_done)", ".locked (pll_locked)", ".pll_locked (pll_locked)",
+                           ".ninit_done (ninit_done)", ".reset_reset_n (top_reset_n)",
+                           ".h2f_warm_reset_handshake_reset_ack (1'b1)",
+                           ".emif_hps_emif_ref_clk_0_clk (LPDDR4A_REFCLK_p)", "negedge top_reset_n"):
+            self.assertEqual(top.count(connection), 1, connection)
+
+    def test_changed_pll_led_or_duplicate_clock_contract_fails_closed(self):
         original = vendor_files()
         cases = (
-            {"golden_top.v": TOP.replace(b".locked   ()", b".locked   (other_lock)")},
-            {"golden_top.v": TOP.replace(b".rst      (ninit_done)", b".rst      (other_reset)")},
-            {"golden_top.v": TOP.replace(b"if (~system_reset_n)", b"if (system_reset_n == 0)")},
-            {"golden_top.v": TOP.replace(b"endmodule", b"wire another_use = system_reset_n;\nendmodule")},
             {PLL: original[PLL].replace(b">50.0<", b">48.0<")},
             {PLL: original[PLL].replace(b">100.0<", b">125.0<")},
             {PLL: original[PLL].replace(b">true<", b">false<")},
@@ -477,22 +437,16 @@ class HpsBuildTests(unittest.TestCase):
         for index, changed in enumerate(cases):
             with self.subTest(change=index):
                 archive, selected, _ = self.archive(changed=changed)
-                with self.assertRaisesRegex(ValueError, "contract changed|connection changed|patch target changed|unreviewed"):
+                with self.assertRaisesRegex(ValueError, "contract changed"):
                     self.prepare(archive, selected, self.root / ("contract-change-" + str(index)))
 
-    def test_changed_nested_emif_reference_frequency_or_top_connection_is_rejected(self):
+    def test_changed_nested_emif_reference_frequency_is_rejected(self):
         original = vendor_files()
-        cases = (
-            {EMIF: original[EMIF].replace(b">166.6666<", b">200.0<")},
-            {EMIF: original[EMIF].replace(b">false<", b">true<")},
-            {"golden_top.v": original["golden_top.v"].replace(
-                b'emif_hps_emif_ref_clk_0_clk (LPDDR4A_REFCLK_p)',
-                b'emif_hps_emif_ref_clk_0_clk (CLOCK2_50)')},
-        )
-        for index, changed in enumerate(cases):
-            with self.subTest(change=next(iter(changed))):
-                archive, selected, _ = self.archive(changed=changed)
-                with self.assertRaisesRegex(ValueError, "reference frequency changed|reviewed EMIF reference port"):
+        for index, value in enumerate((original[EMIF].replace(b">166.6666<", b">200.0<"),
+                                       original[EMIF].replace(b">false<", b">true<"))):
+            with self.subTest(change=index):
+                archive, selected, _ = self.archive(changed={EMIF: value})
+                with self.assertRaisesRegex(ValueError, "reference frequency changed"):
                     self.prepare(archive, selected, self.root / ("changed-" + str(index)))
 
     def test_parameter_inventory_includes_packaged_emif_ddr_settings(self):

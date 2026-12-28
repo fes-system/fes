@@ -53,9 +53,8 @@ Preparation verifies every extracted GHRD source hash against the same
 captured ZIP buffer and verifies all 36 display pin locations/IO standards
 against the GHRD QSF. It derives the display child with explicit guarded edits:
 rename the module, accept external `ninit_done`, and remove the standalone
-Reset Release instance/local declaration. The existing GHRD top receives only
-the child instance and explicit warm-reset connections, in addition to the
-HPS producer's already reviewed reset repairs. The pixel PLL is regenerated
+Reset Release instance/local declaration. The HPS producer's `golden_top.v`
+receives only the child instance. The pixel PLL is regenerated
 for SCS; all of its module parameters must remain unchanged after generation
 and compilation. The inherited HPS producer checks original HPS/EMIF
 parameters, boot data, both mailbox/probe interfaces and the actual peripheral

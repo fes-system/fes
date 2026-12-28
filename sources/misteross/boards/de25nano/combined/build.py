@@ -87,15 +87,8 @@ def derive_video(source):
 def attach_video(source, mode):
     if mode not in ("idle", "menu-pattern"):
         raise ValueError("unsupported combined display mode")
-    anchor = ".ninit_done_ninit_done                     (ninit_done),"
-    if source.count(anchor) != 1 or "h2f_warm_reset_handshake" in source:
-        raise ValueError("GHRD configuration/warm-reset top connection changed")
-    source = source.replace(anchor, anchor + "\n"
-        ".h2f_warm_reset_handshake_reset_req         (),\n"
-        "// Active LOW: never acknowledge an unproven global soft-logic reset.\n"
-        ".h2f_warm_reset_handshake_reset_ack         (1'b1),")
     if source.count("endmodule") != 1:
-        raise ValueError("GHRD top module boundary changed")
+        raise ValueError("top module boundary changed")
     instance = """
 // Same physical HDMI endpoints as the pinned SCS board; no HPS/DDR scanout.
 fes_de25_combined_video #(.MENU_PATTERN(1'b@MODE@)) fes_video_inst (

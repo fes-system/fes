@@ -37,10 +37,6 @@ class SplashBuildTests(unittest.TestCase):
         self.sources = B.capture()
         self.files = self.hps_tests.vendor_files()
         self.files["golden_top.qsf"] += display_fx.baseline.split(b"\n", 1)[1]
-        self.files["golden_top.v"] = self.files["golden_top.v"].replace(
-            b"qsys_top soc_inst (",
-            b"qsys_top soc_inst (\n.ninit_done_ninit_done                     (ninit_done),",
-        )
         # Satisfy linux_dma.retire_managed_jtag_constraints() exact GHRD_SDC_SHA256.
         # Match what hps.correct_stale_constraints() checks and emits!
         dma = _load(HERE.parent / "scanout/linux_dma.py", "splash_dma_fixture")
@@ -124,7 +120,7 @@ class SplashBuildTests(unittest.TestCase):
             self.assertIn(name, qsf)
 
         top = (project / "golden_top.v").read_text()
-        self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+        self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
         self.assertIn("fes_de25_splash_board fes_video_inst", top)
 
         tcl = (project / "integrate-mailbox.tcl").read_text()

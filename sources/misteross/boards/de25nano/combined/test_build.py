@@ -25,8 +25,6 @@ class CombinedBuildTests(unittest.TestCase):
         self.sources = B.capture()
         self.files = self.hps.vendor_files()
         self.files["golden_top.qsf"] += fixture.baseline.split(b"\n", 1)[1]
-        self.files["golden_top.v"] = self.files["golden_top.v"].replace(
-            b"qsys_top soc_inst (", b"qsys_top soc_inst (\n.ninit_done_ninit_done                     (ninit_done),")
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -48,7 +46,7 @@ class CombinedBuildTests(unittest.TestCase):
             project = output / "hps/project"
             inputs = json.loads((output / "hps/inputs.json").read_text())
             top = (project / "golden_top.v").read_text()
-            self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+            self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
             selected_pattern = str(int(mode == "menu-pattern"))
             self.assertIn(".MENU_PATTERN(1'b" + selected_pattern, top)
             self.assertEqual((project / self.hps.HPS).read_bytes(), self.files[self.hps.HPS])
@@ -107,10 +105,8 @@ class CombinedBuildTests(unittest.TestCase):
                        b"agilex_reset_release configuration_release (.ninit_done(ninit_done));"):
             with self.subTest(before=before), self.assertRaisesRegex(ValueError, "patch target changed"):
                 B.derive_video(self.sources[B.DISPLAY + "top.v"].replace(before, b"changed"))
-        with self.assertRaisesRegex(ValueError, "warm-reset"):
-            B.attach_video("module golden_top; endmodule", "idle")
-        with self.assertRaisesRegex(ValueError, "warm-reset"):
-            B.attach_video(".ninit_done_ninit_done                     (ninit_done),\n// h2f_warm_reset_handshake\nendmodule", "idle")
+        with self.assertRaisesRegex(ValueError, "module boundary"):
+            B.attach_video("module golden_top; endmodule module other; endmodule", "idle")
 
     def test_constraints_keep_exact_child_clocks_and_clear_only_exceptions(self):
         constraints = B.derive_constraints(self.sources[B.DISPLAY + "clocks.sdc"].decode())

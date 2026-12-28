@@ -428,7 +428,7 @@ class ScanoutBuildTests(unittest.TestCase):
             self.assertFalse((project / "fes_mailbox" / unused).exists())
             self.assertNotIn(unused, inputs["scanout"]["source_sha256"])
         self.assertIn("fes_de25_scanout_board fes_video_inst", top)
-        self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+        self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
         self.assertIn(".fes_scanout_pixel_clk_clk (scanout_pixel_clk)", top)
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("add_instance fes_scanout_pixel_clock altera_clock_bridge 19.2.0", script)
