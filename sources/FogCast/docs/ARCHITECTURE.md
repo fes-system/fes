@@ -661,8 +661,8 @@ content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
-DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.x`
-(`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
+DE25 package with a non-empty core ID declaring `fes.fabric.de25-model3-loader` `1.x`
+(`protocol.DeclaresModel3`, dispatched by interface rather than literal core ID), stages the `FESM3R1\0` image to the kit disk-image
 store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
 `X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
 verifies the staged file digest (`internal/misterruntime/model3.go`,
@@ -3862,6 +3862,9 @@ launch snapshot: target name, TargetID, address, enabled state, the
 captured client, the bound
 node id, and the catalog row Ensure will check (package, ABI, media,
 firmware, ROM, and expansion slots). Ensure runs against that snapshot.
+Two-ROM source snapshots (`captureTwoROMSources`) select packages by inspecting
+the installed descriptor for `Format == 4` with two ROMs rather than matching a
+literal core ID.
 When that launch asked for placement, `meshplace.Place` runs after the
 snapshot and before Ensure. A selection of the bound executor is
 recorded on the session. A selection of another FPGA kit claims that
@@ -4171,8 +4174,7 @@ host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image (the kit inventory's
 `cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
-system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
-`sms`. A core plays its catalog `system`, and also a system whose row in
+system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `internal/systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
@@ -7383,8 +7385,9 @@ tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, d
 No SoundFont binary is committed to the repository or OS rootfs image. When
 `[midi]` `soundfont` is empty and MIDI is enabled, FogCast stages the
 bundled/catalog free `TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main,
-`kind = "soundfont"` under ADR 0014) for `fes.pc386` before launch (a catalog
-SoundFont overrides a bundled copy). If the host has no bundled/catalog
+`kind = "soundfont"` under ADR 0014) before launch using `bundledSoundFontFor(coreID)`,
+which matches the launching core's `CoreID` first and falls back to the sole bundled SoundFont
+when only one is bundled (a catalog SoundFont overrides a bundled copy). If the host has no bundled/catalog
 SoundFont, `mister-runtime` falls back to auto-discovering
 `/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
 `*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,

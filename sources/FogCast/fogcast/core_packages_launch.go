@@ -158,7 +158,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				activationBudget: max(5*time.Minute, CdImportBudget(nds.Size)),
 				machine:          &protocol.LibraryMachineBinding{GameID: entry.GameID, NDSCard: &card}}, nil
 		}
-		if entry.CoreID == protocol.DreamcastCore {
+		if entry.CoreID == protocol.DreamcastCore || inspection.Descriptor.Target.ProgrammingProfile == protocol.DreamcastProfile {
 			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
 				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
 			}
@@ -169,7 +169,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
 				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
 		}
-		if entry.CoreID == protocol.Model3Core {
+		if protocol.DeclaresModel3(inspection.Descriptor) || inspection.Descriptor.Core.System == string(protocol.Model3Platform) {
 			if !protocol.DeclaresModel3(inspection.Descriptor) || entry.HasMedia() || snap.directCD == nil {
 				return coreLoadSource{}, directCDPackageError("select a DE25 Sega Model 3 package and supported ROM set")
 			}
