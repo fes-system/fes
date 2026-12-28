@@ -18,7 +18,11 @@ import (
 
 func machineOptionRecord(t *testing.T, dir, coreID, pkg string) corecatalog.CoreRecord {
 	t.Helper()
-	raw, err := os.ReadFile("../../../../sources/misteross/cores/" + dir + "/fes/options.json")
+	// A core with its own repository keeps a copy of its declaration in testdata.
+	raw, err := os.ReadFile("testdata/" + dir + "-options.json")
+	if os.IsNotExist(err) {
+		raw, err = os.ReadFile("../../../../sources/misteross/cores/" + dir + "/fes/options.json")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

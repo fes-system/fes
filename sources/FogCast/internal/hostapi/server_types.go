@@ -17,6 +17,7 @@ type gameResult struct {
 	State              catalog.SourceState `json:"state"`
 	RootOnline         bool                `json:"root_online"`
 	ContentPrepared    bool                `json:"content_prepared"`
+	NDSCardSHA256      string              `json:"nds_card_sha256,omitempty"`
 	Execution          string              `json:"execution"`
 	Genre              string              `json:"genre,omitempty"`
 	Year               string              `json:"year,omitempty"`

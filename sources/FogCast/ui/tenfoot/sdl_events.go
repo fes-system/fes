@@ -43,6 +43,7 @@ type sdlPad struct {
 }
 
 type sdlPadSet struct {
+	nds        sdlNDSPad
 	pads       map[C.SDL_JoystickID]*sdlPad
 	profileGen uint64
 }
@@ -157,6 +158,11 @@ func (s *sdlPadSet) detach(app *App, id C.SDL_JoystickID) {
 	entry := s.pads[id]
 	if entry == nil {
 		return
+	}
+	if app != nil && entry == s.nds.pad {
+		app.mu.Lock()
+		s.nds.resetLocked(app)
+		app.mu.Unlock()
 	}
 	if entry.handle != nil {
 		C.SDL_CloseGamepad(entry.handle)
@@ -294,6 +300,7 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		return applyPressed(app, map[Command]bool{}, held, now)
 	}
 	pads.syncProfiles(app)
+	var ds sdlNDSSample
 	pressed := map[Command]bool{}
 	prevStick := CmdNone
 	if stick != nil {
@@ -306,7 +313,7 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		pad := entry.handle
 		used := false
 		var (
-			padBuf     [13]remoteinput.Code
+			padBuf     [14]remoteinput.Code
 			padButtons = padBuf[:0]
 			selectDown bool
 			startDown  bool
@@ -373,6 +380,23 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 				delete(entry.sent, button)
 			}
 		}
+		if entry.info.Player == 1 {
+			ds.pad = entry
+			ds.x = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHTX))
+			ds.y = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHTY))
+			ds.trigger = int(C.SDL_GetGamepadAxis(pad, C.SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+			ds.stop = entry.down[C.SDL_GAMEPAD_BUTTON_GUIDE] || (entry.settingsCombo && selectDown && startDown)
+			// Stick clicks operate the lid and microphone only in DS play.
+			// Keep them out of the launcher's ordinary command list.
+			dsButtons := padButtons
+			if bool(C.SDL_GetGamepadButton(pad, C.SDL_GAMEPAD_BUTTON_LEFT_STICK)) {
+				dsButtons = append(dsButtons, remoteinput.ButtonL3)
+			}
+			if bool(C.SDL_GetGamepadButton(pad, C.SDL_GAMEPAD_BUTTON_RIGHT_STICK)) {
+				dsButtons = append(dsButtons, remoteinput.ButtonR3)
+			}
+			ds.keys = sdlNDSKeysFor(dsButtons)
+		}
 		if entry.settingsCombo {
 			if selectDown && startDown {
 				entry.chordFired = true
@@ -423,6 +447,13 @@ func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stick
 		}
 		if used {
 			active = append(active, int(id))
+		}
+	}
+	if pads.nds.route(app, ds, pressed, len(active) != 0, now) {
+		active = nil
+		stickCmd = CmdNone
+		for cmd := range held {
+			app.hold.Cancel(cmd)
 		}
 	}
 	if stick != nil {
@@ -523,7 +554,10 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 			app.TypeText(text, now)
 		}
 	case evKey:
-		if app.handlePlayHIDScancode(int(ev.which), sdlPlayKeyName(ev.code), sdlHIDUsage(ev.value), ev.down != 0, now) {
+		// Remember who owns Q before a launch or Stop reply can change it.
+		// Always let play handle the key, including releases across a handoff.
+		dsShoulder := ev.down != 0 && ev.code == C.SDLK_Q && app.sdlNDSOwnsQuit()
+		if app.handlePlayHIDScancode(int(ev.which), sdlPlayKeyName(ev.code), sdlHIDUsage(ev.value), ev.down != 0, now) || dsShoulder {
 			return false
 		}
 		if ev.down != 0 {
@@ -576,11 +610,17 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		// and dummy video still drive the focus graph.
 		return false
 	case evMouseMove:
+		if app.ndsPointer(int(ev.which), int(ev.x), int(ev.y), false, false) {
+			return false
+		}
 		if app.HandlePlayMouseMotion(int(ev.which), float64(ev.dx), float64(ev.dy)) {
 			return false
 		}
 		app.PointerMoveFrom(int(ev.which), int(ev.x), int(ev.y), now)
 	case evMouseButton:
+		if ev.code == C.SDL_BUTTON_LEFT && app.ndsPointer(int(ev.which), int(ev.x), int(ev.y), true, ev.down != 0) {
+			return false
+		}
 		if app.HandlePlayMouseButton(int(ev.which), int(ev.code), ev.down != 0) {
 			return false
 		}
@@ -621,9 +661,14 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		app.DetachInput(InputKeyboard, int(ev.which))
 	case evMouseAdded:
 		app.AttachInput(InputMouse, int(ev.which))
+	case evFocusGained:
+		pads.ndsFocus(app, true)
 	case evFocusLost:
+		pads.ndsFocus(app, false)
+		app.releaseNDSPen(0, true)
 		app.ReleaseAllPlayMouse()
 	case evMouseRemoved:
+		app.releaseNDSPen(int(ev.which), false)
 		app.ReleasePlayMouse(int(ev.which))
 		app.DetachInput(InputMouse, int(ev.which))
 	}
@@ -768,9 +813,44 @@ func attachVirtualSDLPadForTest(app *App, pads *sdlPadSet) (uint32, func(), erro
 	return uint32(id), cleanup, nil
 }
 
+// A virtual joystick reports triggers across the full signed axis range.
+// SDL maps these to 0..32767 when pollGamepads reads the gamepad.
+func setVirtualSDLRightAxesForTest(pads *sdlPadSet, id uint32, x, y int16, down bool) error {
+	js := C.SDL_GetGamepadJoystick(pads.handle(C.SDL_JoystickID(id)))
+	trigger := C.Sint16(C.SDL_JOYSTICK_AXIS_MIN)
+	if down {
+		trigger = C.SDL_JOYSTICK_AXIS_MAX
+	}
+	if js == nil || !C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHTX, C.Sint16(x)) ||
+		!C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHTY, C.Sint16(y)) ||
+		!C.SDL_SetJoystickVirtualAxis(js, C.SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, trigger) {
+		return fmt.Errorf("virtual right axes: %s", sdlError())
+	}
+	C.SDL_UpdateJoysticks()
+	C.SDL_UpdateGamepads()
+	C.SDL_PumpEvents()
+	return nil
+}
+
 func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code, down bool) error {
 	var sdlBtn C.int
 	switch btn {
+	case remoteinput.ButtonDPadUp:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_UP
+	case remoteinput.ButtonDPadDown:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_DOWN
+	case remoteinput.ButtonDPadLeft:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_LEFT
+	case remoteinput.ButtonDPadRight:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_DPAD_RIGHT
+	case remoteinput.ButtonL3:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_LEFT_STICK
+	case remoteinput.ButtonR3:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_RIGHT_STICK
+	case remoteinput.ButtonL:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_LEFT_SHOULDER
+	case remoteinput.ButtonR:
+		sdlBtn = C.SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER
 	case remoteinput.ButtonA:
 		sdlBtn = C.SDL_GAMEPAD_BUTTON_SOUTH
 	case remoteinput.ButtonB:
@@ -786,6 +866,14 @@ func setVirtualSDLButtonForTest(pads *sdlPadSet, id uint32, btn remoteinput.Code
 	default:
 		return fmt.Errorf("unsupported test button %v", btn)
 	}
+	return setVirtualSDLPhysicalButton(pads, id, sdlBtn, down)
+}
+
+func setVirtualSDLGuideForTest(pads *sdlPadSet, id uint32, down bool) error {
+	return setVirtualSDLPhysicalButton(pads, id, C.SDL_GAMEPAD_BUTTON_GUIDE, down)
+}
+
+func setVirtualSDLPhysicalButton(pads *sdlPadSet, id uint32, sdlBtn C.int, down bool) error {
 	v := C.int(0)
 	if down {
 		v = 1

@@ -28,7 +28,7 @@ The [dual fractional-clock test](clktest/README.md) demonstrates both Agilex 5
 fractional synthesis techniques (cascaded integer IOPLLs and HVIO `core_avl_*`
 Dynamic Phase Shifting) side-by-side on the managed 720p HDMI shell.
 
-The [HPS-controlled ZX81 diagnostic](zx81/hps/README.md) connects the preserved
+The [HPS-controlled ZX81 diagnostic](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/hps/README.md) connects the preserved
 GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
@@ -75,13 +75,13 @@ the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
 its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
 HPS window. It has no recipe in the release catalog.
 
-DE25-only menu and ZX81 adaptations live under `shared-rtl/`; the DE10 core
+DE25-only menu adaptations live under `shared-rtl/`; the DE10 core
 sources remain byte-identical to `origin/main`. The three HDMI board shells
 register D/DE/HS/VS at the pixel clock and constrain the ADV7513's documented
 video setup/hold requirements. Board flight time, I2C timing and physical
 acceptance remain open.
 
-The [ZX81 diagnostic](zx81/README.md) builds the real NMOS Z80/ZX81 machine
+The [ZX81 diagnostic](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/README.md) builds the real NMOS Z80/ZX81 machine
 with internal RAM and 720p HDMI, local reset and an ENTER button. It is a
 standalone FPGA diagnostic; HPS input, tape delivery and runtime launch are
 not implemented by this lane.

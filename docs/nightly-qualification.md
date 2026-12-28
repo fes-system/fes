@@ -72,7 +72,7 @@ one of these holds (`scripts/core_ownership.py`):
   an interface neither place offers fails its cell before any kit run, because
   it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
-  `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
+  `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
 whose recipe comes from its row in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml):
@@ -144,7 +144,6 @@ the receipt reports the newest run with the inputs of tonight's SHA:
 
 | Simulation | Holds back |
 | --- | --- |
-| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
 | `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
 
 A result that is missing, unfinished or failed holds its cells back. Rerun the

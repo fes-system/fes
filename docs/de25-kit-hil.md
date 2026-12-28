@@ -106,7 +106,7 @@ direct message.
 ## Select and claim
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
-`core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
+`core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
 the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
@@ -297,7 +297,8 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
 ```
 
 Before activating software, the runner verifies fifteen source files at the
-package's family revision and builds ten original diagnostics with ARM
+package's family revision and the FES controller probe in
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds eleven cards with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +309,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the ten programs fails preflight.
+of the ten family programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +318,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers fourteen launches of the same archive and eighteen raw
+One target lease covers fifteen launches of the same archive and 49 raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -402,6 +403,15 @@ Each Stop must return idle and a second status read must confirm it.
     band uses W depth and reverses the colors. Both draw orders must
     agree. The guest turns the lower LCD green only after checking the
     crossings and the blue rear plane captured after an empty swap.
+15. Buttons uses a 512-byte backup. ARM7 sends changes in KEYINPUT,
+    EXTKEYIN and pen contact to ARM9 via the IPC FIFO. ARM9 writes the
+    same RGB555 backdrop to both LCDs. Bit 14 indicates a live report.
+    Bits 0–9 hold the pressed keys in DS order, bits 10 and 11 hold
+    X and Y, and bit 12 indicates pen contact. Both LCDs must agree
+    on a fresh raw frame for the initial state, each press and release
+    of all twelve buttons, and six changes combining the pen, L on
+    port 0 and Y on port 1. Releasing L must preserve Y and contact.
+    Lifting the pen must preserve Y. The last release returns to neutral.
 
 For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
 512-byte backup, give no input and use the same FV56 conversion as
@@ -410,7 +420,8 @@ for Beacon. Keep `boot.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
 `loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
-`clock.ppm` and `wdepth.ppm` as private 512×192 raw evidence.
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm` and the `key-*`, `release-*`
+and `chord-*` pictures as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
@@ -444,18 +455,23 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-Several cores show and play nothing without a game: the Neo Geo,
-PlayStation, Nintendo 64, Mega Drive, SVI-328 and Sega Model 3, and the CPS-1, CPS-2,
-Pac-Man, Pengo, Time Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
-named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
-name other folders). The runner fetches hash-checked MRA metadata from a
-fixed commit in each port's fork or, for Final Fight and Progear, from
-`jotego/jtbin`. Progear uses the host's QSound archive containing
-`dl-1425.bin`. The Game Boy shows its own boot logo without a game, but plays two
-of them too, one for each of its modes. The runner copies the game to a library that goes when the run
-ends, and does not start when a file is missing. The steps start the game, with
-coins where it needs them, and fail on a black or still picture, on silence,
-and when no sound could be recorded.
+Neo Geo, PlayStation, Nintendo 64, Mega Drive, SVI-328, Sega Model 3,
+CPS-1, CPS-1.5, CPS-2, Pac-Man, Pengo, Time Pilot and Arkanoid need a
+game to show a picture and play sound. Their conformance checks use the
+host's own files listed in `config/de25-hil-games.toml`. Set `FES_DE25_GAMES`
+and `FES_DE25_BIOS` to use other folders. Game Boy shows a boot logo on
+its own and runs two games, one for each mode.
+
+The runner checks the hash of each MRA against the pinned metadata.
+For *Final Fight*, *Cadillacs and Dinosaurs* and *Progear* it fetches
+the MRA from a fixed commit in `jotego/jtbin`. Other ports use their own
+forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
+containing `dl-1425.bin`.
+
+The runner copies each game to a temporary library and stops before
+launch if a file is missing. It starts the game, inserting coins where
+needed. A black or still picture, silence or a missing audio recording
+fails the check. The runner removes the library when the run ends.
 
 Mega-CD stages the Lunar BIN/CUE pair without the adjacent save, and
 extracts a single 128 KiB US BIOS from the kit host's ZIP outside the

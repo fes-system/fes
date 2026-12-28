@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/version"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -106,13 +107,42 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		handleLibrarySettings(w, r, service)
 	})
 	registerMidiSettingsRoutes(mux, service)
+	registerSerialSettingsRoutes(mux, service)
 	mux.HandleFunc("GET /api/v1/games/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if id == "" || strings.Contains(id, "/") || protocol.ValidateGameID(id) != nil {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "game ID is invalid")
 			return
 		}
-		game, err := service.Game(r.Context(), id)
+		var game catalog.Game
+		var digest string
+		var err error
+		if r.URL.Query().Has("nds_card") {
+			if fogcast.PairedTargetFromContext(r.Context()) == "" {
+				writeError(w, http.StatusForbidden, "FORBIDDEN", "DS card selection requires a paired launcher")
+				return
+			}
+			if r.Method != http.MethodGet || r.URL.RawQuery != "nds_card=1" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid DS card request")
+				return
+			}
+			cards, ok := service.(interface {
+				NDSGame(context.Context, string) (catalog.Game, string, error)
+			})
+			if !ok {
+				writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "DS card selection unavailable")
+				return
+			}
+			game, digest, err = cards.NDSGame(r.Context(), id)
+			if err != nil || game.ID != id || game.System != protocol.NDSPlatform || game.Kind != catalog.SourceKindRaw ||
+				!game.RootOnline || game.State != catalog.SourceStateAvailable || protocol.ValidateDigest(digest) != nil {
+				writeError(w, http.StatusNotFound, "GAME_NOT_FOUND", "DS card unavailable")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+		} else {
+			game, err = service.Game(r.Context(), id)
+		}
 		if err != nil {
 			var apiErr *protocol.APIError
 			if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeROMNotFound {
@@ -127,6 +157,7 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 			writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
 			return
 		}
+		result.NDSCardSHA256 = digest
 		writeJSON(w, http.StatusOK, result)
 	})
 	mux.HandleFunc("DELETE /api/v1/games/{id}", func(w http.ResponseWriter, r *http.Request) {

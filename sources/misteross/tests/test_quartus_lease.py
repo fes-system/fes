@@ -68,13 +68,10 @@ boards/de25nano/producers/build_menu_package.py
 boards/de25nano/producers/build_pc386_package.py
 boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
-boards/de25nano/producers/build_zx81_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
-boards/de25nano/zx81/hps/build.py
-boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
 """.split())
 
@@ -2883,7 +2880,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 20)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 17)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()

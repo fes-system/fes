@@ -83,7 +83,7 @@ Use these when the start-here page names the job and you need the steps.
 | Core settings, progress and writable ST disks | [Core persistence](core-persistence.md) |
 | Blob versus blob-stream capacity | [Media capacity](core-media-evolution.md) |
 | Use or test the SoC DDR3 from a core | [HPS DDR](hps-ddr.md) |
-| Prepare DE25 DDR, scanout and bring-up diagnostics | [DE25 DDR](../sources/mister-packages/docs/de25-ddr.md), [DE25 scanout](../sources/mister-packages/docs/de25-scanout.md), [combined diagnostic](../sources/misteross/boards/de25nano/combined/README.md), [scanout diagnostic](../sources/misteross/boards/de25nano/scanout/README.md), [DE25 ZX81](../sources/misteross/boards/de25nano/zx81/README.md), [HPS-controlled ZX81](../sources/misteross/boards/de25nano/zx81/hps/README.md) |
+| Prepare DE25 DDR, scanout and bring-up diagnostics | [DE25 DDR](../sources/mister-packages/docs/de25-ddr.md), [DE25 scanout](../sources/mister-packages/docs/de25-scanout.md), [combined diagnostic](../sources/misteross/boards/de25nano/combined/README.md), [scanout diagnostic](../sources/misteross/boards/de25nano/scanout/README.md), [DE25 ZX81](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/README.md), [HPS-controlled ZX81](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/hps/README.md) |
 | Show launcher overlays or a surround over a running core | [Display pipeline](display-pipeline.md) |
 | ZX81 package, expansion cart, tape design | [FES ZX81](fes-zx81.md), [expansion bus](zx81-expansion-bus.md), [tape media](zx81-tape-media.md) |
 | Freeze-scaffold cartridge experiments | [FPGA expansion](fpga-expansion.md) |

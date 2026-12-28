@@ -46,7 +46,11 @@ func runHostSessionCommand(ctx context.Context, origin string, args []string) co
 			size, err := strconv.ParseUint(args[5], 10, 32)
 			ds = &protocol.NDSSelection{PackageID: args[3], NDSCard: protocol.NDSCard{SHA256: args[4], SaveBytes: uint32(size)}}
 			if err != nil || !ds.Valid() {
-				return commandResult{err: errors.New("invalid DS package ID, card SHA-256 or save size"), exit: 2}
+				message := "Use a 64-digit lowercase hexadecimal package ID and card SHA-256."
+				if err != nil || !protocol.ValidNDSSaveBytes(ds.SaveBytes) {
+					message = "Set the DS save size to 512, 8192, 65536, 262144, 524288 or 1048576 bytes."
+				}
+				return commandResult{err: &ndsCommandError{Code: protocol.CodeBadRequest, Phase: "nds-launch", Message: message}, exit: 2}
 			}
 		}
 		encoded, err := json.Marshal(struct {

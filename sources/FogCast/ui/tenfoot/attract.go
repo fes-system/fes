@@ -158,6 +158,10 @@ func (a *App) persistPrefsLocked(field string) error {
 	default:
 		return nil
 	}
+	return a.writePreferencesLocked(path, existing)
+}
+
+func (a *App) writePreferencesLocked(path string, existing tenfootPrefs) error {
 	if a.preferenceStore != nil {
 		data, err := encodeTenfootPrefs(existing)
 		if err == nil {

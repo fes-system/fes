@@ -300,7 +300,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 	if err != nil {
 		return input.CoreObservation{}, err
 	}
-	var ports, shell, dreamcast, analog, keypad, keyboard, keyboardHID, mouse bool
+	var ports, shell, dreamcast, nds, analog, keypad, keyboard, keyboardHID, mouse bool
 	for _, contract := range status.Capabilities.ActiveInterfaces {
 		if contract.Major != 1 || contract.Minor != 0 {
 			continue
@@ -309,6 +309,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		case "fes.gamepad.ports":
 			ports = true
 			dreamcast = status.ActivePackage != nil && protocol.DeclaresDreamcast(status.ActivePackage.Descriptor)
+			nds = status.ActivePackage != nil && protocol.DeclaresNDS(status.ActivePackage.Descriptor)
 		case "fes.input.gamepad":
 			ports = true
 		case "fes.gamepad":
@@ -367,8 +368,8 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		PackageID:  status.ActivePackage.PackageID,
 		Generation: *status.Generation,
 		Keypad:     keypad,
-		XY:         shell || dreamcast,
-		Shoulders:  shell,
+		XY:         shell || dreamcast || nds,
+		Shoulders:  shell || nds,
 		Analog:     shell && analog,
 	}
 	return observation, nil

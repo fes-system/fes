@@ -271,6 +271,15 @@ struct Pc386MidiConfig {
     std::string soundfont_path;
 };
 
+// Optional DE25 pc386 COM1 serial bridge configuration (fes.fabric.pc386-serial).
+// mode: "off", "modem", "tcp_client", or "tcp_listen".
+struct Pc386SerialConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    bool turbo_baud = false;
+};
+
 // One removable-media unit of an active fes.computer generation. Limits and
 // state come from the unit's live MediaInfo, not from its declaration.
 struct MediaUnitCapability {
@@ -1004,6 +1013,9 @@ public:
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
+	// Optional DE25 pc386 COM1 serial bridge configuration.
+	virtual Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 serial is unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
@@ -1308,7 +1320,8 @@ public:
 		const InitialComputerMedia* initial_media = nullptr,
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr);
+		const Pc386MidiConfig* midi = nullptr,
+		const Pc386SerialConfig* serial = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);

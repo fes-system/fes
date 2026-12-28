@@ -8,8 +8,9 @@
 -- {game, core_id, system, label, model, origin, port, ready, word}, FES
 -- native cores before ports, then by label. A release is Ready when the
 -- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
--- with an installed core that boots a cartridge. `word` is Ready or Unavailable;
--- the host's destination check still decides at Play.
+-- with an installed core that boots a cartridge. A release needing manual
+-- setup can have a setup label instead of Unavailable. It stays unready
+-- until the host checks the selection at Play.
 --
 -- play_on.default(rows) is the row to pre-select: the core last picked for
 -- the system most recently picked from, else a Ready core remembered for
@@ -55,7 +56,7 @@ local function row_for(game, core, system)
     origin = origin,
     port = origin == "mister-port",
     ready = ready,
-    word = ready and "Ready" or "Unavailable",
+    word = ready and "Ready" or game.setup_label or "Unavailable",
   }
 end
 
@@ -63,8 +64,9 @@ end
 function M.rows(releases)
   releases = releases or {}
   local by_id, by_system = cores_for(releases)
-  local rows = {}
-  for _, game in ipairs(releases) do
+  local rows, order = {}, {}
+  for i, game in ipairs(releases) do
+    order[game] = i
     if game.core_id and game.core_id ~= "" then
       local core = by_id[game.core_id]
       rows[#rows + 1] = row_for(game, core, core and core.system or game.system or "")
@@ -81,6 +83,10 @@ function M.rows(releases)
   table.sort(rows, function(a, b)
     if a.port ~= b.port then return not a.port end
     if a.label ~= b.label then return a.label < b.label end
+    -- Keep selectable cards ahead of the archive and preserve region preference.
+    local a_setup, b_setup = a.game.setup_label ~= nil, b.game.setup_label ~= nil
+    if a_setup ~= b_setup then return a_setup end
+    if a_setup and a.game ~= b.game then return order[a.game] < order[b.game] end
     if a.model ~= b.model then return a.model < b.model end
     return (a.game.id or "") < (b.game.id or "")
   end)

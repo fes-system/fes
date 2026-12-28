@@ -138,7 +138,7 @@ func (r *Instance) applyResult(res asyncResult) {
 		if res.gameTable != nil {
 			payload = res.gameTable
 		} else {
-			payload = r.gamesTable(res.games)
+			payload = r.labeledGamesTable(res.games, res.releaseLabels)
 		}
 	case res.windowPage != nil:
 		payload = r.windowPageTable(*res.windowPage)
@@ -165,6 +165,8 @@ func (r *Instance) applyResult(res asyncResult) {
 		payload = r.savedFoldersTable(*res.savedSettings)
 	case res.scanStatus != nil:
 		payload = r.scanStatusTable(*res.scanStatus)
+	case res.hasPlain:
+		payload = goToLua(r.L, res.plain)
 	}
 	var errVal lua.LValue = lua.LNil
 	if res.err != nil {

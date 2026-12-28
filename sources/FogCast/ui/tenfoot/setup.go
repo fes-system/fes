@@ -308,6 +308,17 @@ func (a *App) runSetupActionLocked(id string) {
 			left = append(left, s.id)
 		}
 		a.endSetupLocked(left)
+	case "setup_skip_systems":
+		// The games step's "Not now": go on past Pick your systems (Get More
+		// adds systems later).
+		if !open || setupSteps[i].id != "folders" || a.setupBlockedLocked() {
+			return
+		}
+		a.setup.skipped = slices.DeleteFunc(a.setup.skipped, func(s string) bool { return s == "folders" })
+		if next := i + 1; next < len(setupSteps) && setupSteps[next].id == "systems" {
+			i = next
+		}
+		a.setupMoveLocked(i, 1)
 	case "setup_finish":
 		a.endSetupLocked(nil)
 	case "setup_resume":

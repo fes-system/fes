@@ -435,6 +435,7 @@ type App struct {
 	playHIDPending           int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
+	ndsSetup                 *ndsSetup
 	roomChoiceOpen           bool
 	roomChoiceIndex          int
 	roomChoice               []hostclient.Game
@@ -513,6 +514,9 @@ type App struct {
 	attractClosed      bool
 	attractMediaCancel context.CancelFunc
 
+	nds                *ndsPreview
+	lastNDSCapture     ndsCapture
+	ndsUnfocused       bool
 	previewGen         int
 	previewCancel      context.CancelFunc
 	previewLive        bool

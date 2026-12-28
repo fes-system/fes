@@ -98,6 +98,12 @@ type commandError struct {
 	Phase   string             `json:"phase,omitempty"`
 }
 
+// DS commands use fixed messages so input paths, pairing data and HTTP
+// failures stay private.
+type ndsCommandError commandError
+
+func (e *ndsCommandError) Error() string { return e.Message }
+
 type errorResult struct {
 	Error commandError `json:"error"`
 }
@@ -845,9 +851,9 @@ func safeCommandError(err error) commandError {
 	case errors.Is(err, context.DeadlineExceeded):
 		return commandError{Code: "DEADLINE_EXCEEDED", Message: "FogCast operation timed out"}
 	}
-	var touch *ndsTouchError
-	if errors.As(err, &touch) {
-		return commandError(*touch)
+	var ds *ndsCommandError
+	if errors.As(err, &ds) {
+		return commandError(*ds)
 	}
 	var removal *coreRemoveAdmissionError
 	if errors.As(err, &removal) {
