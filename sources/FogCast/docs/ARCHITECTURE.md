@@ -6853,7 +6853,9 @@ rewrites fail with `409 STALE_REVISION` (including across host restarts).
 `catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
 and `firmware` (the catalog's firmware entries for that core), and the snapshot
 lists the catalog's `starter_games` where the kit installs them
-(`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
+(`can_install_starter_games`, managed kits only). Its opening refresh also
+installs catalog firmware listed after a system's core was installed, and each
+firmware item then says whether this kit holds it. `RoomsAdapter` implements
 `rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
 a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
 digest-checked), unpacks a copy to check its manifest against the signed
