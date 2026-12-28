@@ -330,6 +330,10 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	if _, err := clearUnitMediaWithRetry(context.Background(), client, prior, 1); err != nil {
 		t.Fatalf("eject floppy A: %v", err)
 	}
+	// Next disk of a floppy set takes the drive's own route.
+	if _, err := putSetDisk(context.Background(), client, prior, 1, strings.Repeat("d", 64), "setup2.img"); err != nil {
+		t.Fatalf("next floppy: %v", err)
+	}
 	if _, _, err := importAndArmUnit(context.Background(), client, prior, 3, cdISO, nil); err != nil {
 		t.Fatalf("insert CD: %v", err)
 	}
@@ -338,7 +342,7 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	}
 	want := []string{
 		"/api/v1/core-media:", "/api/v1/session/disk/insert:1",
-		"/api/v1/session/disk/eject:1",
+		"/api/v1/session/disk/eject:1", "/api/v1/session/disk/insert:1",
 		"/api/v1/core-media/cd:", "/api/v1/session/cd/insert:3",
 		"/api/v1/session/cd/eject:3",
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const settingsScanPollInterval = 350 * time.Millisecond
@@ -148,20 +149,31 @@ func settingsFolderPlace(root string) string {
 // row per folder FES reads (X stops reading it, Left/Right change which
 // system it holds), then Rescan.
 func (a *App) settingsFolderRowsLocked() []SettingsRow {
-	rows := []SettingsRow{{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer"}}
-	if !a.settingsHostRowsLocked() {
+	var rows []SettingsRow
+	hostRows := a.settingsHostRowsLocked()
+	if !a.kitDisplay || !hostRows {
+		// On a kit that manages its own folders, Add games reaches USB
+		// drives and shares, and BIOS files go in a games folder's BIOS
+		// folder. Elsewhere (and on a kit paired to another host, which
+		// has no Add games) the file pickers still browse these drives.
+		rows = append(rows, SettingsRow{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer",
+			Description: "USB drives and network shares the file pickers in a system's Set up can browse for BIOS files, tapes and disks."})
+	}
+	if !hostRows {
 		return rows
 	}
 	ways := "Phone or computer, or a USB drive"
 	if a.gamesPlacesSharesLocked() {
 		ways = "Phone or computer, a network share or a USB drive"
 	}
-	rows = append([]SettingsRow{{ID: settingsAddGamesID, Label: "Add games", Value: ways}}, rows...)
+	rows = append([]SettingsRow{{ID: settingsAddGamesID, Label: "Add games", Value: ways,
+		Description: "Add games from a browser on your phone or computer, a network share or a USB drive. FES sorts them by system itself."}}, rows...)
 	for i, library := range a.settingsDraftLibraries {
 		rows = append(rows, SettingsRow{
-			ID:    fmt.Sprintf("library-%d", i),
-			Label: a.settingsSystemLabelLocked(library.System),
-			Value: a.settingsFolderValueLocked(library),
+			ID:          fmt.Sprintf("library-%d", i),
+			Label:       a.settingsSystemLabelLocked(library.System),
+			Value:       a.settingsFolderValueLocked(library),
+			Description: a.settingsFolderDescriptionLocked(library),
 		})
 	}
 	rescanVal := "Scan now"
@@ -171,7 +183,8 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 		rescanVal = "Last scan: " + msg
 	}
 	if len(a.settingsDraftLibraries) > 0 {
-		rows = append(rows, SettingsRow{ID: "rescan-folders", Label: "Rescan all folders", Value: rescanVal})
+		rows = append(rows, SettingsRow{ID: "rescan-folders", Label: "Rescan all folders", Value: rescanVal,
+			Description: "Look through every folder again for games added or removed."})
 	}
 	return rows
 }
@@ -512,4 +525,25 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 			}
 		}
 	}()
+}
+
+// settingsFolderDescriptionLocked says what a folder is for and, for a system
+// whose BIOS the host reads by itself, which files go in its BIOS folder.
+func (a *App) settingsFolderDescriptionLocked(library hostclient.LibraryRoot) string {
+	text := "FES reads " + a.settingsSystemLabelLocked(library.System) + " games from " + settingsFolderPlace(library.Root) + "."
+	if spec, ok := protocol.SystemBIOSFor(protocol.System(library.System)); ok {
+		var files []string
+		for _, part := range spec.Parts {
+			if part.Optional {
+				continue
+			}
+			if len(part.Names) > 0 {
+				files = append(files, strings.Join(part.Names, " or "))
+			} else {
+				files = append(files, "the "+part.Label)
+			}
+		}
+		text += " Put the " + spec.Name + " BIOS (" + strings.Join(files, ", ") + ") in its BIOS folder; the games page can add it."
+	}
+	return text
 }

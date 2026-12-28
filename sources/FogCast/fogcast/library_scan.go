@@ -207,6 +207,7 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 		return
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(bgCtx)
 	_ = s.ScanMedia(bgCtx)
 	s.finishAsyncLibraryScanSuccess(generation, report)
 }
@@ -453,6 +454,12 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		raw = s.suggestionRoots
 	default:
 		for _, lib := range configured {
+			// A network share answers every listing slowly, and the folder
+			// above a share's games folder is often a whole collection:
+			// suggestions don't search there.
+			if onNetworkShare(lib.Path) {
+				continue
+			}
 			if dir := filepath.Dir(filepath.Clean(lib.Path)); dir != "" && dir != "." {
 				raw = append(raw, dir)
 			}
@@ -481,6 +488,12 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		out = append(out, clean)
 	}
 	return out
+}
+
+// onNetworkShare reports whether path is inside the network share mounts.
+func onNetworkShare(path string) bool {
+	clean := filepath.Clean(path)
+	return clean == kitNetworkShareMountDir || strings.HasPrefix(clean, kitNetworkShareMountDir+string(filepath.Separator))
 }
 
 func sameFileInSlice(infos []os.FileInfo, target os.FileInfo) bool {
@@ -514,6 +527,9 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
+	// TimedOut: the host ran out of time listing the folder, and the plan
+	// holds only what it read.
+	TimedOut bool `json:"timed_out,omitempty"`
 }
 
 // GamesFolderPlanned is one system's part of a GamesFolderPlan. Path is the
@@ -527,6 +543,10 @@ type GamesFolderPlanned struct {
 	Loose        bool            `json:"loose"`
 	AlreadyAdded bool            `json:"already_added"`
 }
+
+// planFolderBudget bounds how long PlanGamesFolder lists folders; it stays
+// under the launcher's wait (hostclient's launch timeout, 60 s).
+const planFolderBudget = 40 * time.Second
 
 // PlanGamesFolder sorts one games folder into systems, by folder name and
 // then by file type, without changing anything. root must be an absolute
@@ -555,9 +575,13 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 		}
 		sort.Strings(exts[sys])
 	}
-	plan := systems.PlanFolder(clean, order, exts, defaultSuggestionMaxCount)
+	// A share answers each listing slowly: plan what can be read in time,
+	// so the launcher's request gets an answer.
+	planCtx, cancel := context.WithTimeout(ctx, planFolderBudget)
+	defer cancel()
+	plan := systems.PlanFolder(planCtx, clean, order, exts, defaultSuggestionMaxCount)
 	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced}
+	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced, TimedOut: plan.TimedOut}
 	for _, p := range plan.Systems {
 		added := false
 		if info, err := os.Stat(p.Path); err == nil {

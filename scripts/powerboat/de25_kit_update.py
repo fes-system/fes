@@ -5,7 +5,7 @@
 
 1. Fetch main. Stop if the kits listed in ``ROOT/kits`` already run its software,
    or if only documents and tests changed since.
-2. Test it once, on any free DE25 kit: the exact-head runner (hil-de25-core.sh)
+2. Test it once, on any free registered DE25 kit: the exact-head runner (hil-de25-core.sh)
    builds main's kit software, runs the retained test core on it and restores
    the kit. A commit that fails is not tried again; the next pass takes a newer one.
 3. Keep the tested bundle in ``ROOT/releases/<commit>/``.
@@ -238,11 +238,15 @@ def go_back(run_dir: Path, short: str, before: dict, record: dict) -> bool:
 # The pass that a timer starts.
 
 def pool_job(run_dir: Path, options: list[str], command: list[str], timeout: float) -> int:
-    """Queue for a kit and run a command on it. Its output goes to ``run_dir``.log."""
+    """Queue for a kit and run a command on it. Its output goes to ``run_dir``.log.
+
+    Without --joined-kits, a job that names no kit never gets one that joined by
+    itself: that can be a person's own kit, and it is not in ROOT/kits.
+    """
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     with run_dir.with_suffix(".log").open("a") as output:
         return subprocess.run(
-            [sys.executable, str(HERE / "de25_pool.py"), "--owner", OWNER, *options, "--joined-kits",
+            [sys.executable, str(HERE / "de25_pool.py"), "--owner", OWNER, *options,
              "--wait", "--wait-timeout", str(QUEUE_SECONDS), "--run", "--", "timeout", "-k", "60",
              str(int(timeout)), *command],
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,

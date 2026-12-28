@@ -793,11 +793,13 @@ func AdmitComputerDiskName(name string) bool {
 }
 
 // AdmitLiveMediaName accepts the names of every live media form: ZX81 tapes,
-// home-computer disks, Spectrum cassettes and snapshots, and TR-DOS disks.
+// home-computer disks, Spectrum cassettes and snapshots, TR-DOS disks, and PC
+// and Amiga floppies.
 // The active package then chooses the exact contract.
 func AdmitLiveMediaName(name string) bool {
 	return AdmitTapeMediaName(name) || AdmitComputerDiskName(name) || AdmitSpectrumCassetteName(name) ||
-		AdmitSpectrumDiskName(name) || AdmitAtapiCdName(name)
+		AdmitSpectrumDiskName(name) || AdmitAtapiCdName(name) ||
+		AdmitPcFloppyName(name, false) || AdmitPcFloppyName(name, true)
 }
 
 // MediaUnitBinding names one unit of the already active target package

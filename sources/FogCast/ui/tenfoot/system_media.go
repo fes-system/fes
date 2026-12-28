@@ -175,7 +175,7 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 			slotsByUnit[m.Unit] = m
 		}
 		if addDisk {
-			if !hasTarget || (target.Role != protocol.DiskRole && target.Role != protocol.CassetteRole) {
+			if !hasTarget || !holdsDiskSet(target.Role) {
 				return fmt.Errorf("Choose this game's first disk or tape before adding another.")
 			}
 			if len(target.More)+1 >= maxSetDisks {
@@ -330,7 +330,7 @@ func (a *App) importSystemMediaLocked(path string) {
 	var entry hostclient.CoreEntry
 	// A file named as one disk of a set brings the rest of its folder's set.
 	var members []FirmwarePickerRow
-	if role == protocol.DiskRole || role == protocol.CassetteRole {
+	if holdsDiskSet(role) {
 		members = diskSetMembers(s.Files, path)
 	}
 	if members != nil {
@@ -374,7 +374,7 @@ func (a *App) importSystemMediaLocked(path string) {
 			return err
 		}
 		if ((role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) && protocol.MediaExtension(name) != "") || capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
-			((role == protocol.DiskRole || role == protocol.CassetteRole) && protocol.AdmitLiveMediaName(name)) {
+			(holdsDiskSet(role) && protocol.AdmitLiveMediaName(name)) {
 			// The filename is display text, and a disk set's Next disk needs
 			// it to put this disk back. A MiSTer core takes the file's type
 			// from it. Older hosts may not expose the route,

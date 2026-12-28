@@ -181,11 +181,11 @@ function draw()
         if r.game.source_kind == "zip" then label = label .. " · ZIP" end
       end
       local under = i == sel and "highlight" or "raised"
-      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = rw - 110 })
-      local badge = r.port and "PORT" or "FES"
-      retro.text(grid, badge, tx + rw - 92, ry + 4, { face = "pixel", color = r.port and t.classes.handhelds or t.classes.computers, on = under, dim = true })
-      local mark = r.ready and "● " or "○ "
-      retro.text(grid, mark .. r.word, tx + rw - 4, ry, { color = t.on_accent, on = under, align = "right" })
+      local word = (r.ready and "● " or "○ ") .. r.word
+      local from_x = tx + rw - 12 - retro.measure(grid, word, 8)
+      retro.text(grid, r.origin_name, from_x, ry + 4, { face = "pixel", color = r.origin_name == "FES" and t.classes.computers or t.classes.handhelds, on = under, dim = true, align = "right" })
+      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = from_x - retro.measure(grid, r.origin_name, 8, "pixel") - 6 - tx })
+      retro.text(grid, word, tx + rw - 4, ry, { color = t.on_accent, on = under, align = "right" })
       retro.hit(grid, "playon:" .. i, tx - 2, ry - 2, rw, 18)
       if i == sel then retro.focus(grid, tx - 2, ry - 2, rw, 18) end
       ry = ry + 20
