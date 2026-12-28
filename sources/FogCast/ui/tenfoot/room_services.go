@@ -226,7 +226,9 @@ func (s roomServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.L
 	if cp == nil {
 		cp = []hostclient.LibraryRoot{}
 	}
-	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp})
+	// Folders on a network share can take minutes to scan: the games
+	// screen follows the scan's progress rather than wait for it here.
+	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp, ScanInBackground: true})
 }
 
 func (s roomServices) LibrarySuggestions(ctx context.Context) ([]hostclient.LibraryFolderSuggestion, error) {

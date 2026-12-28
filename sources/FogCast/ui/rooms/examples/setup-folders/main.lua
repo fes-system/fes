@@ -34,6 +34,7 @@ local screen = "ways"
 local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
+local planning = nil     -- the folder being planned, until its answer comes
 
 local function changed() generation = generation + 1 end
 
@@ -415,7 +416,17 @@ local function go(to)
   changed(); publish()
 end
 
+-- Leaving a folder that is being planned stops the plan: on a share it
+-- would hold up every listing after it.
+local function stop_planning()
+  if not planning then return end
+  planning = nil
+  busy = false
+  library.cancel_plan()
+end
+
 local function open_folder(title, base, path, signed_in)
+  stop_planning()
   br = { title = title, base = base, path = path or base, signed_in = signed_in, loading = true }
   go("browse")
   local want = br
@@ -464,7 +475,11 @@ local function use_folder(path)
   busy = true
   note = "Looking through " .. place_name(path) .. "…"
   changed(); publish()
+  local want = {}
+  planning = want
   library.plan_folder(path, function(plan, err)
+    if planning ~= want then return end -- left, or another plan started
+    planning = nil
     if err then
       busy = false
       note = said(err)
@@ -773,6 +788,7 @@ local function activate_list()
 end
 
 local function back()
+  stop_planning()
   if screen == "keys" then
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then

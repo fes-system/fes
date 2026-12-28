@@ -453,6 +453,12 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		raw = s.suggestionRoots
 	default:
 		for _, lib := range configured {
+			// A network share answers every listing slowly, and the folder
+			// above a share's games folder is often a whole collection:
+			// suggestions don't search there.
+			if onNetworkShare(lib.Path) {
+				continue
+			}
 			if dir := filepath.Dir(filepath.Clean(lib.Path)); dir != "" && dir != "." {
 				raw = append(raw, dir)
 			}
@@ -481,6 +487,12 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		out = append(out, clean)
 	}
 	return out
+}
+
+// onNetworkShare reports whether path is inside the network share mounts.
+func onNetworkShare(path string) bool {
+	clean := filepath.Clean(path)
+	return clean == kitNetworkShareMountDir || strings.HasPrefix(clean, kitNetworkShareMountDir+string(filepath.Separator))
 }
 
 func sameFileInSlice(infos []os.FileInfo, target os.FileInfo) bool {

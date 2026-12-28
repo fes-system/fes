@@ -7104,8 +7104,13 @@ implemented by Tenfoot's `roomServices` over the host-local routes above)
 adds `library.network_shares`, `library.find_servers`, `library.list_shares`
 (a server that refuses the account answers `{login_needed = true}` rather
 than an error), `library.usb_drives`, `library.browse` and
-`library.plan_folder`, and the writes `library.add_share` and
-`library.use_usb`, accepted only from that same built-in room.
+`library.plan_folder` (waits up to 70 s; `library.cancel_plan()`, or
+opening another folder, stops it and the host stops listing), and the
+writes `library.add_share` and `library.use_usb`, accepted only from that
+same built-in room. The launcher saves the planned folders with
+`scan_in_background` on `PATCH /api/v1/library/settings`, so the host
+answers once saved and the room follows the scan's progress; suggestions
+never search above a games folder on a network share.
 `room.qr(text)` (`ui/rooms/api_qr.go`, `rsc.io/qr`) returns a QR code's
 modules as rows of `0`/`1` for the room to draw. The room shows three cards
 (the games page with its QR code, address, PIN and the games found so far;
