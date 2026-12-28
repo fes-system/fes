@@ -113,7 +113,8 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 	}
 	hash := sha256.New()
 	progress := DiscProgress{GameID: gameID, TotalBytes: image.Size}
-	s.discProgress.Store(&progress)
+	started := progress
+	s.discProgress.Store(&started)
 	defer s.discProgress.Store(nil)
 	staged, err := discs.StageDiscImage(ctx, source, image.Size, io.TeeReader(image, writerFunc(func(p []byte) (int, error) {
 		progress.DoneBytes += int64(len(p))

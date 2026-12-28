@@ -89,7 +89,22 @@ func TestAPsxDiscIsCopiedOnceBeforeItsLaunches(t *testing.T) {
 			t.Errorf("progress during the copy: %+v", got)
 		}
 	}
-	if err := s.PrepareDisc(ctx, game.ID); err != nil || client.uploads != 1 {
+	done, polled := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(polled)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				s.DiscProgress()
+			}
+		}
+	}()
+	err = s.PrepareDisc(ctx, game.ID)
+	close(done)
+	<-polled
+	if err != nil || client.uploads != 1 {
 		t.Fatalf("prepare: %d uploads, %v", client.uploads, err)
 	}
 	if got := s.DiscProgress(); got != (DiscProgress{}) {
