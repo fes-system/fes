@@ -173,3 +173,38 @@ func TestInterruptedReleaseOfPreviousLeavesABootableSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReleaseOfPreviousCanBeRetriedAfterAFailedWrite(t *testing.T) {
+	for _, failed := range []string{"boot fallback", "boot ticket", "selection"} {
+		t.Run(failed, func(t *testing.T) {
+			c := newFullCard(t)
+			// The boot fallback, the boot ticket and the selection are the
+			// first three files that a release writes in the store's root.
+			failAt := map[string]int{"boot fallback": 1, "boot ticket": 2, "selection": 3}[failed]
+			stop := errors.New("card write failed")
+			writes := 0
+			sync := c.syncFile
+			c.syncFile = func(f *os.File) error {
+				// After its rename a file no longer has its temporary name.
+				if _, err := os.Lstat(f.Name()); err == nil && filepath.Dir(f.Name()) == c.root {
+					if writes++; writes == failAt {
+						return stop
+					}
+				}
+				return sync(f)
+			}
+			if err := c.stage(); !errors.Is(err, stop) {
+				t.Fatalf("got %v", err)
+			}
+			c.syncFile = sync
+			c.mustKeepPrevious(t)
+			if capacity, err := c.CapacityContext(context.Background(), c.next.ImageSHA256, c.next.ImageSize); err != nil || !capacity.Possible {
+				t.Fatalf("capacity after the failure = %+v %v", capacity, err)
+			}
+			if err := c.stage(); err != nil {
+				t.Fatal(err)
+			}
+			mustAbsent(t, c.previousImage)
+		})
+	}
+}

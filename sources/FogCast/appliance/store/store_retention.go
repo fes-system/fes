@@ -84,8 +84,9 @@ func (s *Store) releasablePrevious() (string, error) {
 // releasePrevious gives up the previous image so that a verified upload fits.
 // Confirming that upload makes the present good image the previous one and
 // drops this image anyway; until then good and factory are the way back, so
-// both are verified first. The selection and the boot ticket stop naming the
-// image before it is deleted: an interruption leaves an unreferenced file.
+// both are verified first. The boot ticket and then the selection stop naming
+// the image before it is deleted. The selection goes last because it is how a
+// retry finds the image again after a failed write.
 func (s *Store) releasePrevious(ctx context.Context, size int64) error {
 	previous, err := s.releasablePrevious()
 	if err != nil {
@@ -124,10 +125,6 @@ func (s *Store) releasePrevious(ctx context.Context, size int64) error {
 			return fmt.Errorf("refusing to release the previous image: %w", err)
 		}
 	}
-	st.Previous = ""
-	if err = s.writeState(st); err != nil {
-		return err
-	}
 	ticket, err := s.readBootTicket()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -137,6 +134,10 @@ func (s *Store) releasePrevious(ctx context.Context, size int64) error {
 			ticket.Trial, s.factory.ImageSHA256, s.syncFile, s.syncDirectory); err != nil {
 			return err
 		}
+	}
+	st.Previous = ""
+	if err = s.writeState(st); err != nil {
+		return err
 	}
 	return s.ensureSpace(ctx, size)
 }
