@@ -340,7 +340,7 @@ catalog rows and the runtime descriptors.
 ## Contributor how-to
 
 An in-tree family is one that `config/core-recipes.toml` lists in `families`
-(the C64, while it moves). A family repository must pin `fes_ref`;
+(none at the moment). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word

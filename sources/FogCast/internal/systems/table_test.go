@@ -67,6 +67,7 @@ func TestPlayedFollowsTheCoresFileTypes(t *testing.T) {
 	}{
 		{"takes both types", protocol.SystemGameBoy, []string{".GBC", "gb", ".bin"}, []protocol.System{protocol.SystemGameBoy, protocol.SystemGameBoyColor}},
 		{"plain Game Boy only", protocol.SystemGameBoy, []string{".gb"}, []protocol.System{protocol.SystemGameBoy}},
+		{"SG-1000 in a ColecoVision", protocol.SystemColecoVision, []string{".col", ".bin", ".rom", ".sg"}, []protocol.System{protocol.SystemColecoVision, protocol.SystemSG1000}},
 		{"no types listed", protocol.SystemGameBoy, nil, []protocol.System{protocol.SystemGameBoy}},
 		{"another machine", protocol.SystemNES, []string{".nes", ".gbc"}, []protocol.System{protocol.SystemNES}},
 		{"no system", "", []string{".gbc"}, nil},

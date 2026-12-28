@@ -23,6 +23,12 @@ class De25HilqTests(unittest.TestCase):
         self.assertEqual(target, "D25")
         self.assertEqual(selected_kits(target), ("D25",))
 
+    def test_a_core_registered_only_for_de25_selects_d25(self):
+        for core in ("cdi", "pcp5"):
+            paths = [f"sources/misteross/cores/fes-{core}/rtl/top.sv"]
+            self.assertEqual(kit_target(paths), "D25")
+            self.assertEqual(load_powerboat_hilq().kit_target(paths), "D25")
+
     def test_core_label_selects_d25(self):
         self.assertEqual(kit_target(["README.md"], ["core:de25-menu"]), "D25")
 

@@ -45,8 +45,9 @@ signoff gate and package as candidates
 Both have since booted on Kit D25 (#1937, #2046). Their kit acceptance is in
 the [DE25 tier 1 progress](../../../../docs/support-matrix.md#de25-tier-1-progress).
 
-The [standard Commodore 64](c64/README.md) uses the same machine builder and
-uploaded firmware, with its producer `producers/build_c64_package.py`. Its RAM,
+The [standard Commodore 64](https://github.com/fes-system/fes-c64/blob/main/boards/de25nano/c64/README.md), in
+[fes-c64](https://github.com/fes-system/fes-c64), uses the same machine builder and
+uploaded firmware, with its own producer `producers/build_c64_package.py`. Its RAM,
 frame pages and D64 stay in block RAM as on the DE10, so it leaves the board
 SDRAM idle.
 
@@ -73,7 +74,7 @@ The [CD-i 490](cdi/README.md) is the FES CD-i with its Digital Video board on
 the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
 `producers/build_cdi_package.py`; the 490's ROMs are uploaded at launch, and
 its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
-HPS window. It has no recipe in the release catalog.
+HPS window. Its recipe is `fes.cdi`; it is in no catalog.
 
 DE25-only menu adaptations live under `shared-rtl/`; the DE10 core
 sources remain byte-identical to `origin/main`. The three HDMI board shells
