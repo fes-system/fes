@@ -113,6 +113,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -130,8 +131,6 @@ packages, one per model.
 
 In development, with no registered recipe and in no published catalog:
 
-- **CD-i 490** (`sources/misteross/cores/fes-cdi`) has a DE25 development
-  package that has run on kits.
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
   development package that plays GDI discs; compatibility testing is under way.
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,

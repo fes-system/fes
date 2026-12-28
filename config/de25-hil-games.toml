@@ -10,7 +10,8 @@ bios = "/mnt/emuhd/BIOS"
 # [cores."<core id>"]
 # system    FogCast library system; left out when a step imports the file itself
 # files     from (under games), to (in the library); a zip with unzip = true
-#           holds exactly one file, which is copied as "to"
+#           holds exactly one file, which is copied as "to"; unzip = "<name>"
+#           copies that file of a zip with several
 # mra       an arcade game's description, pinned in its FES fork or Jotego's jtbin
 # firmware  FogCast [firmware] entries under bios. A zip holds one image of the specified byte size.
 # mister    FogCast [firmware.mister] entries, likewise
@@ -113,3 +114,11 @@ mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0
 [cores."fes.model3"]
 system = "model3"
 files = [{ from = "Arcade/MAME/0.256/roms/vf3.zip", to = "vf3.zip" }]
+
+# The CUE names its BIN, so both keep the archive's names. The smallest of the
+# discs that start by themselves with sound.
+[cores."fes.cdi"]
+files = [
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).cue", unzip = "Ultra CD-i Soccer (Europe).cue" },
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).bin", unzip = "Ultra CD-i Soccer (Europe).bin" },
+]
