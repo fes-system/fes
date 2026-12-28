@@ -211,6 +211,7 @@ public:
 
 	static constexpr std::size_t kMaxToGuestBytes = 65536u;
 	static constexpr std::uint64_t kTcpRtoMs = 250u;
+	static constexpr std::uint64_t kTcpZeroWinProbeMs = 500u;
 
 	UserNetStack(const MacAddr& guest_mac, Callbacks cb);
 
@@ -249,7 +250,9 @@ private:
 		bool host_fin_sent = false;
 		bool host_fin_acked = false;
 		std::uint8_t dup_acks = 0;
+		bool zero_win_probing = false;
 		std::uint64_t last_tx_ms = 0;
+		std::uint64_t last_zero_win_probe_ms = 0;
 		std::deque<std::uint8_t> to_guest;
 	};
 

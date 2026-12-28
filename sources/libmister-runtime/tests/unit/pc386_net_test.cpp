@@ -444,6 +444,60 @@ void TestTcpWindowingRetransmitAndPartialAck()
 	stack.OnGuestFrame(ack_all.data(), ack_all.size(), 2300);
 	assert(!stack.TcpHasPendingInbound(key));
 
+	// Zero-window persist probes: while guest advertises win=0 with buffered data,
+	// emit periodic 1-byte probes until the guest ACKs and/or reopens its window.
+	const std::uint32_t base_seq = host_isn + 11 + 3000;
+	const std::uint8_t probe_msg[] = "PROBE!";
+	assert(stack.InjectTcpData(key, probe_msg, 6, 2300) == 6);
+	stack.TickTcp(2300, 10);
+	assert(emitted.empty());
+	stack.TickTcp(2300 + UserNetStack::kTcpZeroWinProbeMs, 10);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 38) == base_seq);
+	assert(emitted[0].size() == 60u); // padded min Ethernet frame
+	assert(emitted[0][54] == 'P');
+	assert(stack.TcpHasPendingInbound(key));
+	emitted.clear();
+	// Guest still advertises win=0 without accepting the probe byte -> probe again.
+	auto keep_zero = make_tcp(106, base_seq, 0x10, 0, nullptr, 0);
+	stack.OnGuestFrame(keep_zero.data(), keep_zero.size(), 2900);
+	stack.TickTcp(2300 + 2 * UserNetStack::kTcpZeroWinProbeMs, 10);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 38) == base_seq);
+	assert(emitted[0][54] == 'P');
+	emitted.clear();
+	// Guest accepts the 1-byte probe and reopens window -> sends remaining "ROBE!".
+	auto reopen_accepted = make_tcp(106, base_seq + 1, 0x10, 16, nullptr, 0);
+	stack.OnGuestFrame(reopen_accepted.data(), reopen_accepted.size(), 3400);
+	stack.TickTcp(3400, 10);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 38) == base_seq + 1);
+	assert(std::memcmp(emitted[0].data() + 54, "ROBE!", 5) == 0);
+	emitted.clear();
+	auto ack_probe_all = make_tcp(106, base_seq + 6, 0x10, 0, nullptr, 0);
+	stack.OnGuestFrame(ack_probe_all.data(), ack_probe_all.size(), 3500);
+	assert(!stack.TcpHasPendingInbound(key));
+
+	// Guest drops the probe byte and reopens window -> sends full buffered payload.
+	const std::uint32_t base_seq2 = base_seq + 6;
+	const std::uint8_t xy[] = "XY";
+	assert(stack.InjectTcpData(key, xy, 2, 3500) == 2);
+	stack.TickTcp(3500 + UserNetStack::kTcpZeroWinProbeMs, 10);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 38) == base_seq2);
+	assert(emitted[0][54] == 'X');
+	emitted.clear();
+	auto reopen_dropped = make_tcp(106, base_seq2, 0x10, 16, nullptr, 0);
+	stack.OnGuestFrame(reopen_dropped.data(), reopen_dropped.size(), 4100);
+	stack.TickTcp(4100, 10);
+	assert(emitted.size() == 1);
+	assert(read_be32(emitted[0].data() + 38) == base_seq2);
+	assert(std::memcmp(emitted[0].data() + 54, "XY", 2) == 0);
+	emitted.clear();
+	auto ack_xy = make_tcp(106, base_seq2 + 2, 0x10, 16, nullptr, 0);
+	stack.OnGuestFrame(ack_xy.data(), ack_xy.size(), 4200);
+	assert(!stack.TcpHasPendingInbound(key));
+
 	std::cout << "[PASS] TCP windowing, RTO retransmit, partial ACK, FIN deferral\n";
 }
 

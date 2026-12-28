@@ -864,6 +864,12 @@ void UserNetStack::HandleTcp(const Ipv4Addr&, const Ipv4Addr& dst,
 	TcpConn* conn = FindTcp(key);
 	if (!conn) return;
 	conn->guest_rwnd = guest_win;
+	if (conn->guest_rwnd > 0) {
+		conn->zero_win_probing = false;
+	} else if (!conn->zero_win_probing && !conn->to_guest.empty()) {
+		conn->zero_win_probing = true;
+		conn->last_zero_win_probe_ms = now_ms;
+	}
 	if (ack && conn->syn_acked) {
 		const std::uint32_t in_flight = conn->host_max_seq - conn->host_una;
 		const std::uint32_t delta = ack_num - conn->host_una;
@@ -998,7 +1004,7 @@ void UserNetStack::InjectTcpSynAck(const TcpKey& key, std::uint64_t now_ms)
 }
 
 std::size_t UserNetStack::InjectTcpData(const TcpKey& key, const std::uint8_t* data, std::size_t len,
-	std::uint64_t)
+	std::uint64_t now_ms)
 {
 	TcpConn* conn = FindTcp(key);
 	if (!conn || !conn->syn_acked || conn->host_fin_queued || len == 0 || !data) return 0;
@@ -1007,6 +1013,10 @@ std::size_t UserNetStack::InjectTcpData(const TcpKey& key, const std::uint8_t* d
 	const std::size_t accepted = std::min(len, room);
 	if (accepted > 0) {
 		conn->to_guest.insert(conn->to_guest.end(), data, data + accepted);
+		if (conn->guest_rwnd == 0 && !conn->zero_win_probing && now_ms >= conn->last_tx_ms) {
+			conn->zero_win_probing = true;
+			conn->last_zero_win_probe_ms = now_ms;
+		}
 	}
 	return accepted;
 }
@@ -1062,6 +1072,9 @@ void UserNetStack::TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget)
 	std::vector<std::uint8_t> chunk_buf;
 	for (auto& conn : tcp_conns_) {
 		if (!conn.syn_acked || rx_frame_budget == 0) continue;
+		if (conn.guest_rwnd > 0 || conn.to_guest.empty()) {
+			conn.zero_win_probing = false;
+		}
 		const std::uint32_t in_flight_now = conn.host_max_seq - conn.host_una;
 		if (in_flight_now > 0 && now_ms >= conn.last_tx_ms && (now_ms - conn.last_tx_ms) >= kTcpRtoMs) {
 			conn.host_next_seq = conn.host_una;
@@ -1074,7 +1087,26 @@ void UserNetStack::TickTcp(std::uint64_t now_ms, std::size_t rx_frame_budget)
 			if (in_flight < conn.to_guest.size()) {
 				const std::size_t win_room = (conn.guest_rwnd > in_flight)
 					? (conn.guest_rwnd - in_flight) : 0;
-				if (win_room == 0) break;
+				if (win_room == 0) {
+					if (conn.guest_rwnd == 0 && in_flight == 0) {
+						if (!conn.zero_win_probing) {
+							conn.zero_win_probing = true;
+							conn.last_zero_win_probe_ms = now_ms;
+						} else if (now_ms >= conn.last_zero_win_probe_ms &&
+						           (now_ms - conn.last_zero_win_probe_ms) >= kTcpZeroWinProbeMs) {
+							const std::uint8_t probe_byte = conn.to_guest.front();
+							EmitTcpSegment(conn.key, conn.host_una, conn.guest_next_seq, 0x10u,
+								conn.local_rwnd, &probe_byte, 1);
+							if (conn.host_max_seq == conn.host_una) {
+								conn.host_max_seq = conn.host_una + 1;
+							}
+							conn.last_tx_ms = now_ms;
+							conn.last_zero_win_probe_ms = now_ms;
+							--rx_frame_budget;
+						}
+					}
+					break;
+				}
 				const std::size_t avail = conn.to_guest.size() - in_flight;
 				const std::size_t chunk = std::min(std::min(kMss, avail), win_room);
 				chunk_buf.assign(conn.to_guest.begin() + static_cast<std::ptrdiff_t>(in_flight),
