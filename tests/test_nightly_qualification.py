@@ -372,6 +372,65 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual((cell["pending"]["base"]["built"], cell["pending"]["base"]["native"]["commit"]),
                          ("a" * 40, "c" * 40))
 
+    def test_native_retry_keeps_the_receipts_main_and_distribution(self):
+        self.pin_family()
+        self.receipt_extra = dict(
+            run_url="https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1",
+            fes_run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1", distribution="d" * 40)
+        self.assertEqual(self.run_batch(), 1)
+        ((binding, request),) = self.demo_requests()
+        builds = list(self.built)
+        # Another night moved both pins while the same package was in the kit queue.
+        self.sha = "2" * 40
+        self.receipt_extra["distribution"] = "e" * 40
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built, builds)
+        self.assertEqual(self.demo_requests(), [(binding, request)])
+        self.answer(binding)
+        self.run_batch()
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.demo"]
+        self.assertEqual(cell["main"], self.sha)
+        self.assertNotIn("pending", cell)
+
+    def test_native_retry_uses_the_new_hil_policy_on_the_original_simulation(self):
+        demo = self.pin_family()
+        self.seed()
+        ((binding, request),) = self.demo_requests()
+        builds = list(self.built)
+        changed = replace(demo, hil_kits=("A",))
+        self.patch(nightly, "native_recipes", side_effect=lambda tree, board: {
+            "fes.demo": changed} if board == "de10-nano" else {})
+        policy, self.sha = "2" * 40, "3" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older <= newer)
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built, builds)
+        ((_, retry),) = [(b, r) for b, r in self.demo_requests() if b != binding]
+        self.assertEqual(retry["hil"]["kits"], ["A"])
+        self.assertEqual((retry["main"], retry.get("policy_main")), (request["main"], policy))
+        self.assertEqual(retry["simulations_sha256"], request["simulations_sha256"])
+        self.assertEqual(retry["native"], request["native"])
+
+    def test_native_retry_rejects_an_invalid_simulation_main_before_spooling(self):
+        recipe = self.pin_family()
+        self.assertEqual(self.run_batch(), 1)
+        ((binding, request),) = self.demo_requests()
+        native = request["native"]
+        candidate = nightly.candidate_path(self.store, recipe, request["build"], native)
+        path = candidate / "simulations.json"
+        original = nightly.read(path)
+        # A retained receipt must have run on the nightly lineage, at or
+        # after the family's FES pin and no later than the current main.
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older <= newer)
+        for main, producer in [(None, None), ("bad", "bad"), (self.sha, "2" * 40),
+                               ("0" * 40, "0" * 40), ("3" * 40, "3" * 40)]:
+            with self.subTest(main=main, producer=producer):
+                path.write_bytes(nightly.encoded(dict(original, main=main, producers_sha=producer)))
+                with self.assertRaisesRegex(ValueError, "invalid simulation main"):
+                    nightly.stage(self.store, "2" * 40, recipe, request["build"], request["inputs"], None,
+                                  native=native)
+        self.assertEqual(self.demo_requests(), [(binding, request)])
+
     def test_native_cell_rebuilds_when_its_pin_moves_not_when_main_moves(self):
         self.pin_family()
         self.seed()
@@ -529,7 +588,7 @@ class NightlyTest(unittest.TestCase):
     def test_boards_build_side_by_side_within_their_own_limits(self):
         pong = nightly.recipes.recipe_for("fes.pong")
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
-            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.riscv")})
+            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.ramtest")})
         self.patch(nightly, "simulation_blocker", return_value=None)
         self.patch(nightly, "stage", side_effect=ValueError("built"))
         lock, running, peak = threading.Lock(), dict.fromkeys(nightly.BUILDS, 0), dict.fromkeys(nightly.BUILDS, 0)
@@ -926,6 +985,42 @@ class NightlyTest(unittest.TestCase):
                 target.write_text("new " + path)
                 self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
                 target.write_text("old")
+
+    def test_nds_smoke_sources_are_in_the_kit_request(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        recipe = replace(menu, core_id="fes.nds")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_NDS_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            hil = nightly.hil_requirements(recipe)
+            self.assertEqual(hil["kits"], ["DE25"])
+            self.assertIsNone(hil["check"])
+            self.assertEqual(set(hil["smoke_adapters"]), set(paths) - {
+                nightly.HIL_WORKER_PATH, nightly.DE25_MENU_SMOKE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            other = SOURCE_KEY(self.store, menu)
+            for path in nightly.DE25_NDS_SMOKE_INPUTS:
+                (self.store / path).write_text("new")
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
+    def test_nds_smoke_uses_the_pinned_family_source(self):
+        repo = "https://github.com/fes-system/fes-nds"
+        native = dict(repo=repo, commit="c" * 40, assembled="a" * 40)
+        manifest = dict(core=dict(id="fes.nds"), source=dict(repository=repo, revision=native["commit"]),
+                        build=dict(repository=repo, revision=native["assembled"]))
+        self.assertEqual(nightly.check_package_revision(manifest, self.sha, native), native["assembled"])
+        for section in ("source", "build"):
+            for bad in ({}, dict(manifest[section], revision="b" * 40),
+                        dict(manifest[section], repository=repo + "-other")):
+                with self.subTest(section=section, bad=bad), self.assertRaises(ValueError):
+                    nightly.check_package_revision({**manifest, section: bad}, self.sha, native)
 
     def test_de25_cells_bind_the_d25_adapter_and_runner(self):
         recipe = nightly.recipes.recipe_for("fes.menu", board="de25-nano")

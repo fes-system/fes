@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
@@ -50,6 +51,8 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
+		ScopeFocus:          a.settingsScopeFocus,
+		Places:              a.topBarPlacesLocked(),
 		Rows:                rows,
 		Loading:             a.settingsLoading,
 		Busy:                a.settingsBusy,
@@ -124,7 +127,10 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 // settingsSectionsLocked lists the Control Panel sections in two groups:
 // Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
-	ids := []string{settingsSectionDisplay, settingsSectionEffects}
+	ids := []string{settingsSectionDisplay}
+	if a.settingsPictureEffectsLocked() {
+		ids = append(ids, settingsSectionEffects)
+	}
 	if len(a.coreProfiles.cores) != 0 || a.settingsCoreOptionsAvailableLocked() || a.machineSettingsAvailableLocked() {
 		ids = append(ids, settingsSectionCoreOptions)
 	}
@@ -182,8 +188,7 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionFirmware:
 		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
-		resText := a.settingsResolutionLocked()
-		return fmt.Sprintf("%s  ·  %s safe area", resText, settingsSafeAreaValue(a.safeAreaPct))
+		return settingsSafeAreaValue(a.safeAreaPct) + " safe area"
 	case settingsSectionEffects:
 		eff := a.currentScopeEffectiveSettingsLocked()
 		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
@@ -220,7 +225,7 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 	case settingsSectionStorage:
 		return "Card space, unused media"
 	case settingsSectionAbout:
-		return "Version, setup, diagnostics, reset"
+		return "Name, setup, reset"
 	case settingsSectionBrowse:
 		return "Layout, Home, attract, regions"
 	}
@@ -279,10 +284,9 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 	if a.pcMidiSynth {
 		pcMidi = "On"
 	}
+	uses := a.settingsCoreUsesLocked()
 	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
-	rows := []SettingsRow{
-		{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked(), Description: settingsRowDescription("resolution")},
-	}
+	var rows []SettingsRow
 	if a.displayModesEnabled {
 		hzCustom, hzFrom := a.fieldOverrideMetaLocked("refresh-rate")
 		rows = append(rows,
@@ -295,9 +299,11 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		SettingsRow{ID: "reduced-motion", Label: "Reduced motion", Value: motion, Description: settingsRowDescription("reduced-motion")},
 		SettingsRow{ID: "menu-sounds", Label: "Menu sounds", Value: menuSounds, Description: settingsRowDescription("menu-sounds")},
 		SettingsRow{ID: "surround", Label: "TV surround · HDMI", Value: surround, Description: settingsRowDescription("surround"), Overridable: true, IsCustom: surrCustom, InheritedFrom: surrFrom},
-		SettingsRow{ID: "pc-midi-synth", Label: "PC MIDI synth", Value: pcMidi, Description: settingsRowDescription("pc-midi-synth")},
 	)
-	if a.settingsHostRowsLocked() {
+	if uses.midi {
+		rows = append(rows, SettingsRow{ID: "pc-midi-synth", Label: "PC MIDI synth", Value: pcMidi, Description: settingsRowDescription("pc-midi-synth")})
+	}
+	if uses.videoParts && a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked(), Description: settingsRowDescription("video-profile")})
 	}
 	return rows
@@ -309,16 +315,33 @@ func (a *App) settingsEffectsRowsLocked() []SettingsRow {
 	scaleCustom, scaleFrom := a.fieldOverrideMetaLocked("cpu-hdmi-scale")
 	modeCustom, modeFrom := a.fieldOverrideMetaLocked("cpu-hdmi-mode")
 	return []SettingsRow{
-		{ID: "cpu-hdmi-crt", Label: "CPU HDMI CRT · DE25", Value: cpuHdmiCRTLabel(eff.CpuHdmiCRT), Description: settingsRowDescription("cpu-hdmi-crt"), Overridable: true, IsCustom: crtCustom, InheritedFrom: crtFrom},
-		{ID: "cpu-hdmi-scale", Label: "CPU HDMI scale · DE25", Value: cpuHdmiScaleLabel(eff.CpuHdmiScale), Description: settingsRowDescription("cpu-hdmi-scale"), Overridable: true, IsCustom: scaleCustom, InheritedFrom: scaleFrom},
-		{ID: "cpu-hdmi-mode", Label: "CPU HDMI sync · DE25", Value: cpuHdmiModeLabel(eff.CpuHdmiMode), Description: settingsRowDescription("cpu-hdmi-mode"), Overridable: true, IsCustom: modeCustom, InheritedFrom: modeFrom},
+		{ID: "cpu-hdmi-crt", Label: "Picture filter", Value: cpuHdmiCRTLabel(eff.CpuHdmiCRT), Description: settingsRowDescription("cpu-hdmi-crt"), Overridable: true, IsCustom: crtCustom, InheritedFrom: crtFrom},
+		{ID: "cpu-hdmi-scale", Label: "Scaling", Value: cpuHdmiScaleLabel(eff.CpuHdmiScale), Description: settingsRowDescription("cpu-hdmi-scale"), Overridable: true, IsCustom: scaleCustom, InheritedFrom: scaleFrom},
+		{ID: "cpu-hdmi-mode", Label: "Latency", Value: cpuHdmiModeLabel(eff.CpuHdmiMode), Description: settingsRowDescription("cpu-hdmi-mode"), Overridable: true, IsCustom: modeCustom, InheritedFrom: modeFrom},
 	}
 }
 
-// settingsResolutionLocked is the menu's output size. The kit's menu display
-// is fixed at 1280×720, so there is nothing to choose yet.
-func (a *App) settingsResolutionLocked() string {
-	return fmt.Sprintf("%d×%d", a.screen.Width, a.screen.Height)
+// settingsCoreUsesLocked is what the installed cores use, for the rows that
+// only some cores need. Where this launcher lists no installed cores, or
+// before the first list, every such row shows.
+func (a *App) settingsCoreUsesLocked() localCoreUses {
+	if a.localCores == nil || !a.localInstallKnown {
+		return localCoreUses{videoParts: true, cpuPicture: true, midi: true}
+	}
+	return a.localUses
+}
+
+// settingsPictureEffectsLocked shows Picture effects while an installed core,
+// or the one running, draws its picture through the CPU.
+func (a *App) settingsPictureEffectsLocked() bool {
+	return a.settingsCoreUsesLocked().cpuPicture || hostclient.CpuHdmiCapable(a.session.CorePackage)
+}
+
+// settingsDevToolsLocked shows developer tools (Diagnostics, Catalog
+// sources) on a kit only in developer mode. A kit without developer mode,
+// and a computer driving a kit, show them.
+func (a *App) settingsDevToolsLocked() bool {
+	return !a.kitDisplay || !a.dev.supported || a.dev.state.Enabled
 }
 
 func settingsSafeAreaValue(pct float64) string {
@@ -333,7 +356,8 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: "wired", Label: "Wired", Value: a.settingsWired})
 		rows = append(rows, a.settingsKitNetworkRowsLocked()...)
 	}
-	if !a.settingsHostRowsLocked() {
+	// Targets are for a computer that drives a kit; the kit is its own.
+	if a.kitDisplay || !a.settingsHostRowsLocked() {
 		return rows
 	}
 	target := "—"
@@ -385,10 +409,8 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 }
 
 func (a *App) settingsAboutRowsLocked() []SettingsRow {
+	// Versions are in Updates.
 	var rows []SettingsRow
-	if v := settingsVersionsValue(); v != "" {
-		rows = append(rows, SettingsRow{ID: "versions", Label: "Versions", Value: v})
-	}
 	if a.kitDisplay {
 		value := a.kitName
 		if value == "" {
@@ -416,11 +438,11 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 	if a.settingsConfirm == "factory-reset" {
 		reset = a.padHintLocked("A again to erase")
 	}
-	return append(rows,
-		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"},
-		SettingsRow{ID: settingsSectionRowPrefix + settingsSectionDiagnostics, Label: "Diagnostics", Value: "Diagnostic RBF, release kit, all cores"},
-		SettingsRow{ID: "factory-reset", Label: "Factory reset", Value: reset},
-	)
+	rows = append(rows, SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"})
+	if a.settingsDevToolsLocked() {
+		rows = append(rows, SettingsRow{ID: settingsSectionRowPrefix + settingsSectionDiagnostics, Label: "Diagnostics", Value: "Diagnostic RBF, release kit, all cores"})
+	}
+	return append(rows, SettingsRow{ID: "factory-reset", Label: "Factory reset", Value: reset})
 }
 
 func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
@@ -478,9 +500,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	if a.catalogSvc != nil {
 		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
 	}
+	rows = append(rows, SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"})
+	if !a.kitHost {
+		// The page lists a PC host's published cores, which an FES has none
+		// of: its cores come from Get More.
+		rows = append(rows, SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()})
+	}
 	rows = append(rows,
-		SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
-		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
 	if a.kitSoftware != nil {
@@ -496,7 +522,7 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 		SettingsRow{ID: "rooms-installed", Label: "Rooms", Value: a.settingsUpdatesRoomsValueLocked()},
 		SettingsRow{ID: "themes-installed", Label: "Themes", Value: a.settingsUpdatesThemesValueLocked()},
 	)
-	if a.catalogSourcesSvc != nil {
+	if a.catalogSourcesSvc != nil && a.settingsDevToolsLocked() {
 		rows = append(rows, SettingsRow{
 			ID:    settingsSectionRowPrefix + settingsSectionCatalogSources,
 			Label: "Catalog sources",
@@ -699,7 +725,10 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "change", extra, leave)
 	}
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
-		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
+		base := settingsActionHint(kind, "open", topBarHint(kind), leave)
+		if a.settingsScopeFocus {
+			base = "Left/Right scope  Down settings  " + topBarHint(kind) + "  " + backWord(kind) + " " + leave
+		}
 		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
 	}
 	if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
@@ -770,8 +799,6 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "apply", "", leave)
 	case netKeepRow:
 		return settingsActionHint(kind, "keep", "", leave)
-	case "resolution":
-		return backWord(kind) + " " + leave
 	case "refresh-rate", "reduced-motion", "menu-sounds", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		if id == "refresh-rate" && a.settingsScopeKind == SettingsScopeDefault && a.displayRefreshRevertActiveLocked() {
 			return settingsActionHint(kind, "keep rate", backWord(kind)+" revert", leave)

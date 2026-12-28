@@ -17,31 +17,33 @@ import (
 
 // SplitModel3Path parses either a standalone Model 3 set zip path
 // ("vf3.zip", "subdir/vf3tb.zip") or a merged clone selector
-// ("vf3.zip#vf3tb", "subdir/bassdx.zip#getbassur"). For merged selectors,
-// clone must list the parent zip's set name as its Parent.
+// ("vf3.zip#vf3tb", "vs2.zip#vs215", "subdir/bassdx.zip#getbassur"). For merged
+// selectors, clone must list the parent zip's base name as its Parent (which may
+// be an unsupported Step 2.0 merged container such as "vs2.zip").
 func SplitModel3Path(relPath string) (string, *model3.Set) {
 	zipRel, cloneName, hasClone := strings.Cut(relPath, "#")
 	if !strings.EqualFold(path.Ext(zipRel), ".zip") {
 		return "", nil
 	}
-	parent := model3.LookupSet(zipRel)
-	if parent == nil {
-		return "", nil
-	}
 	if !hasClone {
+		parent := model3.LookupSet(zipRel)
+		if parent == nil {
+			return "", nil
+		}
 		return zipRel, parent
 	}
 	if cloneName == "" || strings.ContainsAny(cloneName, "#/") {
 		return "", nil
 	}
+	parentBase := strings.TrimSuffix(path.Base(zipRel), path.Ext(zipRel))
 	clone := model3.LookupSet(cloneName)
-	if clone == nil || clone.Parent == "" || !strings.EqualFold(clone.Parent, parent.Name) {
+	if clone == nil || clone.Parent == "" || !strings.EqualFold(clone.Parent, parentBase) {
 		return "", nil
 	}
 	return zipRel, clone
 }
 
-// IsModel3Set reports whether name refers to a supported Sega Model 3 Step 1.0
+// IsModel3Set reports whether name refers to a supported Sega Model 3
 // MAME ROM set (standalone .zip or merged <parent>.zip#<clone> selector).
 func IsModel3Set(name string) bool {
 	_, set := SplitModel3Path(name)
@@ -61,8 +63,8 @@ func classifyModel3Set(source io.ReaderAt, sourceSize int64, candidate *Candidat
 	}
 }
 
-func mergedModel3Clones(source io.ReaderAt, sourceSize int64, parent *model3.Set) []*model3.Set {
-	clones := model3.MergedClones(parent.Name)
+func mergedModel3Clones(source io.ReaderAt, sourceSize int64, parentName string) []*model3.Set {
+	clones := model3.MergedClones(parentName)
 	if len(clones) == 0 {
 		return nil
 	}
@@ -79,7 +81,7 @@ func mergedModel3Clones(source io.ReaderAt, sourceSize int64, parent *model3.Set
 	return out
 }
 
-// OpenModel3 opens a Model 3 Step 1.0 MAME set zip (or merged
+// OpenModel3 opens a supported Model 3 MAME set zip (or merged
 // <parent>.zip#<clone> selector, with optional split parent zip fallback in
 // the same directory) and emits a validated, content-addressed FESM3R1 stream
 // ready to stage onto DE25 LPDDR4 Bank B.

@@ -28,7 +28,7 @@ The [dual fractional-clock test](clktest/README.md) demonstrates both Agilex 5
 fractional synthesis techniques (cascaded integer IOPLLs and HVIO `core_avl_*`
 Dynamic Phase Shifting) side-by-side on the managed 720p HDMI shell.
 
-The [HPS-controlled ZX81 diagnostic](zx81-hps/README.md) connects the preserved
+The [HPS-controlled ZX81 diagnostic](zx81/hps/README.md) connects the preserved
 GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
@@ -36,7 +36,7 @@ of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
 The [standard ZX Spectrum](https://github.com/fes-system/fes-spectrum/blob/main/boards/de25nano/spectrum/README.md) (now in its family repository) reuses the DE10 machine sources
 behind a DE25 shell, apart from the derivations its `derive.py` records:
 launch-time firmware upload, the tape in board SDRAM and its own machine
-clock. It and the [Atari ST](atari-st/README.md)
+clock. It and the [Atari ST](https://github.com/fes-system/fes-atari-st/blob/main/boards/de25nano/atari-st/README.md) (also moved)
 have producers (`producers/build_spectrum_package.py`,
 `producers/build_atari_st_package.py`) that export a format-3 package whose
 ROM map names only the uploaded firmware size. Both pass the producer's

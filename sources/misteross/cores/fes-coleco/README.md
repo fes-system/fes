@@ -375,7 +375,7 @@ ranges and every read alias, with neutral, every control, mixed/all-pressed
 states, unrelated writes and reset-only reruns. Historical matrix-shaped vectors
 remain only in the independent test oracle; test stimulus converts them to the
 new native states. Existing sealed simple-computer packages retain their old
-runtime support. The legacy GP source remains because SG-1000 and SMS use it.
+runtime support. The legacy GP source remains for the stream and GP unit benches.
 
 ## Open Graphics I diagnostic
 

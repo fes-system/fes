@@ -458,7 +458,7 @@ func inputEligibleStatus(status protocol.Status) bool {
 		return true
 	}
 	return (corePackageInputStatus(status) || resumedCoreDataStatus(status)) &&
-		(status.CorePackage.Gamepad || corePackageHasKeyboard(status) || protocol.KeyboardHIDCapable(status.CorePackage) || protocol.MouseRelativeCapable(status.CorePackage))
+		(status.CorePackage.Gamepad || corePackageHasKeyboard(status) || protocol.KeyboardHIDCapable(status.CorePackage) || protocol.MouseRelativeCapable(status.CorePackage) || ndsTouchBinding(status).Generation != 0)
 }
 
 func corePackageHasKeyboard(status protocol.Status) bool {
@@ -473,10 +473,21 @@ func corePackageHasKeyboard(status protocol.Status) bool {
 	return false
 }
 
+func ndsTouchBinding(status protocol.Status) protocol.RuntimeInputIdentity {
+	id := status.RuntimeInput
+	if status.State == protocol.StateActive && protocol.NDSActive(status.CorePackage) &&
+		id != nil && id.Kind == protocol.RuntimeInputDescribed && id.Validate() == nil &&
+		id.PackageID == status.CorePackage.PackageID && id.Generation == status.CorePackage.Generation {
+		return *id
+	}
+	return protocol.RuntimeInputIdentity{}
+}
+
 func inputBindingForStatus(status protocol.Status) sessionInputBinding {
 	ports, keypad := protocol.ControllerPorts(status.CorePackage)
 	binding := sessionInputBinding{
-		core: sessionCore(status), keyboard: corePackageHasKeyboard(status),
+		ndsTouch: ndsTouchBinding(status),
+		core:     sessionCore(status), keyboard: corePackageHasKeyboard(status),
 		keyboardHID: protocol.KeyboardHIDCapable(status.CorePackage),
 		gamepad:     ports, keypad: keypad, mouse: protocol.MouseRelativeCapable(status.CorePackage),
 	}
@@ -517,7 +528,8 @@ func (s *sessionCoordinator) attachInputForStatus(ctx context.Context, status pr
 		err = attacher.AttachInput(ctx, host.RemoteInputAttachment{
 			Core: core, Keyboard: corePackageHasKeyboard(status), Ports: ports, Keypad: keypad,
 			Mouse: protocol.MouseRelativeCapable(status.CorePackage), Matrix: s.declaredMatrix(ctx, status),
-			Sticks: protocol.GamepadAnalog(status.CorePackage),
+			NDSTouch: ndsTouchBinding(status),
+			Sticks:   protocol.GamepadAnalog(status.CorePackage),
 		})
 	} else if attacher, ok := s.remoteInput.(interface {
 		AttachWithControllerPorts(context.Context, string, bool, bool, bool) error

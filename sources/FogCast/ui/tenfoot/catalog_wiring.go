@@ -353,6 +353,7 @@ func (a *App) configureCatalogService(opts Options) {
 		go updater.followChannel(kitSoftwareCtx)
 		a.mu.Lock()
 		a.kitSoftware = updater
+		a.noteRunningReleaseLocked(os.Getenv("FES_SOFTWARE_BUNDLE_ID"), os.Getenv("FES_SOFTWARE_BASE_IDENTITY"))
 		a.mu.Unlock()
 	}
 	stopOSImage := func() {}
@@ -363,11 +364,19 @@ func (a *App) configureCatalogService(opts Options) {
 		go follower.followChannel(osImageCtx)
 		a.SetOSImageService(follower)
 	}
+	stopContentSystems := func() {}
+	if a.managedKitSoftware && hc != nil {
+		// The games page offers only the systems the installed cores play.
+		var contentCtx context.Context
+		contentCtx, stopContentSystems = context.WithCancel(context.Background())
+		go a.followContentPageSystems(contentCtx, hc)
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
 		stopKitSoftware()
 		stopOSImage()
+		stopContentSystems()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
@@ -893,6 +902,7 @@ func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftw
 		RunningVersion: offer.RunningVersion,
 		Automatic:      offer.Automatic,
 		Reason:         offer.Reason,
+		Outcome:        offer.Outcome,
 	}, nil
 }
 

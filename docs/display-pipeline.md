@@ -142,8 +142,7 @@ display fault.
 | pc386 | VGA DDR capture + 720p presenter (`pc386_presenter`) | No | Yes (`fes_display_plane` on DDR port 2) |
 | Atari ST | Shell raster | Yes | Planned |
 | PC/XT (`fes.pcxt-dos`) | CGA 720p raster | No | Planned |
-| SMS, SG-1000, Apple II | Shell 720p raster | No | Planned |
-| Pong, RISC-V, RAM test | `fes_video_720p` | No | Planned |
+| Pong, RAM test | `fes_video_720p` | No | Planned |
 | Idle MENU | `fes_menu_video` (whole screen is the plane) | No | Not applicable |
 
 Planned rows are not implemented. Moving a shell is per-core work: it

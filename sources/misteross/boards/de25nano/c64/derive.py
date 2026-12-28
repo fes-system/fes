@@ -2,7 +2,7 @@
 import hashlib
 
 # The linked ROM lanes become the uploaded firmware RAM, with the same read
-# ports and latencies (shared-rtl/fes_c64_firmware_rom.v).
+# ports and latencies (fes_c64_firmware_rom.v).
 ROM_BEFORE = (b"    c64_rom rom (\n"
               b"        .clk(clk_sys), .address(rom_address), .data(rom_q),\n"
               b"        .video_clk(clk_sys), .video_address(video_ram_addr[11:0]), .video_data(video_char_q),\n"
@@ -188,7 +188,6 @@ LOOKUP_ELSE = b"`else\n"
 LOOKUP_END = b"`endif\n"
 LOOKUP_WORDS = b"            reg [15:0] words [0:511];\n"
 
-TRANSPORT_MARKER = b"// Atomic register transport shared by the bring-up and standard-core wrappers.\n"
 
 
 def sha(data):
@@ -331,13 +330,3 @@ def retarget_frame_store(source):
     record["removed_sha256"] = sha(removed)
     record["storage"] = STORE_AFTER.decode()
     return result, record
-
-
-def transport(source):
-    """Only the shared atomic transport from the ZX81 computer file, unchanged."""
-    if source.count(TRANSPORT_MARKER) != 1:
-        raise ValueError("DE25 computer transport boundary changed")
-    result = (b'`include "fes_computer.vh"\n`include "generated/fes_de25_computer.vh"\n' +
-              source[source.index(TRANSPORT_MARKER):])
-    return result, {"source_sha256": sha(source), "derived_sha256": sha(result),
-                    "selection": "fes_de25_computer_transport and its two includes"}

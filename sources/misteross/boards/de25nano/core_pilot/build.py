@@ -30,7 +30,6 @@ LOCAL = (
 )
 SOURCES = (
     {BOARD + "core_pilot/" + name for name in LOCAL}
-    | {BOARD + "machine/transport.py"}
     | {COMMON + "rtl/fes_core_mailbox.v", COMMON + "generated/fes_core.vh"}
     | {ROOT + "cores/fes-ramtest/rtl/ram_font.v"}
 )
@@ -51,7 +50,6 @@ def record_parameters(root):
 
 
 def component_files(sources):
-    transport = board.module(sources, BOARD + "machine/transport.py", "core_pilot_transport")
     files, derived = {}, {}
     for name in (
         "fes_de25_core_pilot_standard.v",
@@ -62,9 +60,6 @@ def component_files(sources):
     files["fes_core_mailbox.v"] = sources[COMMON + "rtl/fes_core_mailbox.v"]
     files["generated/fes_core.vh"] = sources[COMMON + "generated/fes_core.vh"]
     files["ram_font.v"] = sources[ROOT + "cores/fes-ramtest/rtl/ram_font.v"]
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"]
-    )
     return files, derived
 
 

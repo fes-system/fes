@@ -73,6 +73,9 @@ type SoftwareOffer struct {
 	// and recovered from, or that was cancelled, is never automatic.
 	Automatic bool
 	Reason    string
+	// Outcome is how an earlier switch to Entry ended when it did not stay:
+	// recovered, cancelled or empty.
+	Outcome string
 }
 
 const factoryVersionPrefix = "factory-"
@@ -171,9 +174,11 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		}
 		switch receipt.Result {
 		case "recovered":
+			offer.Outcome = receipt.Result
 			offer.Reason = "this release failed its start check before; install it from Settings to retry"
 			return offer, nil
 		case "cancelled":
+			offer.Outcome = receipt.Result
 			offer.Reason = "a switch to this release was cancelled"
 			return offer, nil
 		}

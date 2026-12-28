@@ -7,7 +7,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// StopWithMediaSave allows one bound disk capture before physical teardown.
+// StopWithMediaSave allows a disk or cartridge backup before physical teardown.
 // It preserves authentication, lease ownership and the caller's cancellation.
 func (c *Client) StopWithMediaSave(ctx context.Context) (protocol.Status, error) {
 	client := *c.httpClient

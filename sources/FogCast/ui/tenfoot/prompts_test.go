@@ -133,7 +133,7 @@ func TestRoomFooterFollowsThePadInUse(t *testing.T) {
 	app.AttachInput(InputGamepad, 7)
 	usePlayStationPad(app)
 	footer := func(family gfx.PromptFamily) func(Snapshot) bool {
-		hint := NewPadPrompts(family, nil).apply("A Play  Y Info  X A-Z  LB/RB Tab  B Back")
+		hint := NewPadPrompts(family, nil).apply("A Play  Y Info  X A-Z  LB/RB Menu  B Back")
 		return func(s Snapshot) bool { return s.Room.ID == "example.home" && roomTextHas(s, hint) }
 	}
 	app.NoteInput(InputGamepad, 9)

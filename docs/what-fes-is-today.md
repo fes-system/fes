@@ -47,9 +47,10 @@ from two places:
 
 The move out of fes is under way, not finished:
 
-- [fes-spectrum](https://github.com/fes-system/fes-spectrum) is the first
-  family to move. fes no longer has a copy of the Spectrum. Its pin in
-  fes-distribution waits for the fes pin there to pass the removal.
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st) have moved. fes no
+  longer has a copy of either. Their pins in fes-distribution wait for the
+  fes pin there to pass each removal.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -102,22 +103,24 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
 | `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
-| `fes.atari-st` | Atari 520ST | both | Catalog |
+| `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.coleco` | ColecoVision | DE10 | Held back |
-| `fes.apple2` | Apple II | DE10 | Held back |
-| `fes.sms` | Master System | DE10 | Early; not in a catalog |
-| `fes.sg1000` | SG-1000 | DE10 | Early; not in a catalog |
 | `fes.pong` | Pong | DE10 | Held back; demo |
-| `fes.riscv` | RISC-V computer | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
 the core only under Show all cores.
+
+The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
+System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
+2026. Commit `031009ae` is the last one with the source of all four. The
+published DE10 RISC-V and Apple II packages stay in the catalogs until those are
+changed; the other two were never in one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -139,14 +142,13 @@ In development, with no registered recipe and in no published catalog:
   says what is untried.
 - **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
-  DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
-  one ARM program reads the buttons and pen state. The other receives the
-  sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
-  [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. The family runs original
-  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
-  tests upload and readback with execution held. DE25 board builds are
-  diagnostic. There is no qualified DS package yet.
+  DE25 first. Both guest processors run on the
+  [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
+  Original programs exercise both screens, 3D rendering, sound, touch,
+  interrupts, DMA, the calendar and saved data in simulation. The
+  [first routed board diagnostic](https://github.com/fes-system/fes-nds/pull/15)
+  to meet the 100 MHz setup requirement still had 11 groups of unreviewed
+  findings. A diagnostic does not establish a release or game compatibility.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -159,8 +161,12 @@ All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
 The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
-HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). Its DE25 package supports
-cartridges only. CD media and save export are outside that package.
+HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). PC Engine CD uses a
+[separate disc library](../sources/FogCast/docs/core-package-library.md#pc-engine-cd)
+and your own 256 KiB System Card. With matching DE25 kit software, the
+read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
+a port with the mixed-mode drive. Extract archives before scanning.
+The DE25 port has no save export.
 
 The DE25 Linux catalog lists the two experimental Capcom ports by default
 once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
@@ -187,7 +193,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
-| `mister.fes-pce` | PC Engine, TurboGrafx-16 and SuperGrafx | held-back |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
 The scope is what the pin asks for, not proof of a release. On the morning of
