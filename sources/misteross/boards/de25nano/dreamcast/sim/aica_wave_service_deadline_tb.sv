@@ -152,8 +152,6 @@ module aica_wave_service_deadline_tb;
                 p3=16'(i<<9);
                 offset=16'(i*136);
                 `DSP.prog2[pc]=p2; `DSP.prog3[pc]=p3; `DSP.madrs[i]=offset;
-                service.look.mirror_mpro2[pc]=p2; service.look.mirror_mpro3[pc]=p3;
-                service.look.mirror_madrs[i]=offset;
             end
             for(int i=0;i<8192;i++)
                 board.chip[0].model.mem[chip_index(RING_BASE+i)]=ring_seed(i);

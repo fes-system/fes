@@ -106,7 +106,7 @@ module aica_wave_lookahead_tb;
             voice(6'(i),1,16'h2000+16'(32*i));
         end
         begin_sample(0);
-        wait (issue_count==1 && dut.valid[0] && !dut.ring_scan);
+        wait (issue_count==1 && dut.valid[0] && !dut.ring_prefetch.ring_scan);
         @(negedge clk);
         demand_word=19'h400;
         demand=1;
@@ -123,14 +123,14 @@ module aica_wave_lookahead_tb;
         begin_sample(64'hff);
         while (!(dut.ring_present && dut.ring_skip && dut.present &&
                  dut.scanning && !dut.voice_found && dut.submit)) @(negedge clk);
-        assert(dut.ring_pc==2 && dut.ring_line==17'h100 && waiting)
+        assert(dut.ring_prefetch.ring_pc==2 && dut.ring_line==17'h100 && waiting)
             else $fatal(1,"unexpected concurrent ring descriptor");
         snoop=1;
         #1;
         assert(dut.submit && dut.ring_skip && !hit && !waiting)
             else $fatal(1,"snoop did not mask demand independently of both scanners");
         @(posedge clk); #1;
-        assert(dut.ring_pc==3 && !dut.ring_present && !dut.valid[0])
+        assert(dut.ring_prefetch.ring_pc==3 && !dut.ring_present && !dut.valid[0])
             else $fatal(1,"snoop/scan edge did not advance ring and invalidate cached data");
         $display("PASS concurrent voice submit, ring skip and demand snoop");
         @(negedge clk);
