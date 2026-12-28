@@ -947,3 +947,39 @@ func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
 		t.Fatalf("other zip = %d", response.StatusCode)
 	}
 }
+
+// A PlayStation BIOS uploaded through the package's own firmware row (older
+// kit software) sits in the PlayStation folder's BIOS folder: the page lists
+// only the part the host reads, and finds that file.
+func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
+	games := t.TempDir()
+	psxDir := filepath.Join(games, "psx")
+	if err := os.MkdirAll(filepath.Join(psxDir, catalog.BIOSFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(psxDir, catalog.BIOSFolder, "scph1001.bin"), make([]byte, 512<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	psx := fogcast.InstalledCorePackage{}
+	psx.Descriptor.Core = corepackage.Core{ID: protocol.MisterPsxCore, Name: "MiSTer PSX"}
+	psx.Descriptor.ROM = &corepackage.ROM{ID: "bios", Role: protocol.FirmwareRole, SourceSize: 512 << 10}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "psx", System: protocol.PsxPlatform, Path: psxDir}}},
+		packages:    []fogcast.InstalledCorePackage{psx},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["psx"],"core_systems":{"`+protocol.MisterPsxCore+`":"psx"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	bios, err := page.biosState(t.Context())
+	if err != nil || len(bios) != 1 || !bios[0].Auto || bios[0].ROMID != "bios" || len(bios[0].Files) != 1 {
+		t.Fatalf("bios = %+v err=%v", bios, err)
+	}
+}

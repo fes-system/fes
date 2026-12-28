@@ -101,18 +101,22 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentBIOSNeed, error) 
 		if !offered[system] {
 			continue
 		}
+		// A system the host opens itself reads its BIOS parts (below), never
+		// the package's own firmware ROM, so that ROM gets no row: a file
+		// uploaded for it would never be used.
+		hostOpened := slices.ContainsFunc(protocol.SystemBIOSes, func(spec protocol.SystemBIOS) bool { return slices.Contains(spec.Cores, d.Core.ID) })
 		var roms []struct {
 			id   string
 			size int64
 		}
-		if rom := d.ROM; rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+		if rom := d.ROM; !hostOpened && rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
 			roms = append(roms, struct {
 				id   string
 				size int64
 			}{rom.ID, rom.SourceSize})
 		}
 		for _, rom := range d.ROMs {
-			if rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+			if !hostOpened && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
 				roms = append(roms, struct {
 					id   string
 					size int64

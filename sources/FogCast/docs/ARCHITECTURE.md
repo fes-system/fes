@@ -4419,7 +4419,8 @@ BIOS folder for a file the slot names, or the only file there of its size.
 Such a system is launchable once its BIOS folder exists, and a launch with a
 file missing says which file to put there. The page lists each part, and
 each port boot ROM, as its own row marked `auto` (nothing to choose on the
-TV). `PUT /api/bios` for one takes a plain file under one of its names, or
+TV). A core the host opens this way gets no row for its package's own firmware
+ROM, which that launch never reads. `PUT /api/bios` for one takes a plain file under one of its names, or
 unpacks a ZIP: every file in it that is a part of that system's BIOS is kept
 under the name the host looks for, so MAME's `neogeo.zip` fills all three
 Neo Geo parts.
