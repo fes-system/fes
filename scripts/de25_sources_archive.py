@@ -5,8 +5,8 @@
 
 DIR of --factory is a `build.py managed-factory` output. The archive holds the
 sources and licence texts of every Buildroot package and of the compiler, the
-Linux, U-Boot and Trusted Firmware-A sources, and FES at every commit the
-image's own programs came from. It downloads what the caches lack. It uploads
+Linux, U-Boot and Trusted Firmware-A sources, the sources of the free firmware
+in the kit software, and FES at every commit the image's own programs came from. It downloads what the caches lack. It uploads
 nothing.
 """
 import argparse
@@ -54,6 +54,8 @@ This archive belongs to the image built from FES commit `{image}`
 - `trusted-firmware/` is {tfa_url} at
   `{tfa}`. FES's change to it is
   `image/de25-nano/pr-isolation-fix/agilex5-pr-skip-isolation.patch`.
+- `bundled/` has the sources of the free firmware, disk and sound font that the
+  kit software carries: EmuTOS, FreeDOS and TimGM6mb.
 - `fes/` is FES, {fes_url}, at every commit the
   image's own programs, drivers and FPGA design were built from:
 {fes}
@@ -247,7 +249,7 @@ def build(factory, cache, repositories, output, runtime, jobs):
         subprocess.run(['git', '-C', ROOT, 'worktree', 'add', '-q', '--detach', source, record['fes_revision']],
                        check=True)
         try:
-            for name in ('buildroot', 'linux', 'u-boot', 'trusted-firmware', 'fes'):
+            for name in ('buildroot', 'linux', 'u-boot', 'trusted-firmware', 'bundled', 'fes'):
                 (tree / name).mkdir(parents=True)
             factory_build = load(source / 'image/de25-nano/managed_factory.py', 'de25_sources_factory')
             factory_build.verify_receipt(factory, producer_root=source)
@@ -259,6 +261,8 @@ def build(factory, cache, repositories, output, runtime, jobs):
                                         ('trusted-firmware', TFA, tfa['terasic_revision'])):
                 snapshot(url, revision, repositories, tree / name / f"{url.rsplit('/', 1)[1]}-{revision[:12]}.tar.gz")
             shutil.copyfile(factory / 'kernel/kernel.config', tree / 'linux/config')
+            bundled = load(source / 'scripts/bundled_firmware.py', 'de25_sources_bundled')
+            bundled.fetch_sources(tree / 'bundled', cache.resolve() / 'bundled-firmware')
             for revision in revisions:
                 snapshot(FES, revision, None, tree / 'fes' / f'fes-{revision[:12]}.tar.gz', local=ROOT)
             (tree / 'SOURCE.md').write_text(NOTICE.format(
