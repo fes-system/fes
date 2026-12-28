@@ -5,7 +5,6 @@ P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the C64 is checked here, in fes's tree or in an assembled family tree.
 """
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -68,23 +67,37 @@ class C64FamilyTest(unittest.TestCase):
 
 
 
-def bundled_firmware():
-    """fes's catalog firmware stager (scripts/bundled_firmware.py at the tree's root)."""
-    if str(FES / "scripts") not in sys.path:
-        sys.path.append(str(FES / "scripts"))
-    spec = importlib.util.spec_from_file_location("bundled_firmware", FES / "scripts/bundled_firmware.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+STAGE = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/scripts")
+import bundled_firmware as fw
+entry, = [e for e in fw.family_firmware(sys.argv[1]) if e["core_id"] == "fes.c64"]
+if sys.argv[2] == "entry":
+    print(json.dumps(dict(entry, files=fw.open_rom_files(entry, sys.argv[1]), github_raw=fw.GITHUB_RAW)))
+elif sys.argv[2] == "image":
+    sys.stdout.buffer.write(fw.assemble_family_rom(entry["builder"], sys.argv[1]))
+else:
+    print(json.dumps(fw.stage_catalog(Path(sys.argv[4]), Path(sys.argv[2]), sys.argv[3], (entry,))))
+"""
+
+
+def bundled_firmware(*args):
+    """Run fes's catalog firmware stager (scripts/bundled_firmware.py at the tree's root).
+
+    It runs in its own interpreter: fes's scripts/ and this tree's cores/
+    package would otherwise share the module name cores.
+    """
+    return subprocess.run([sys.executable, "-I", "-c", STAGE, str(FES), *map(str, args)],
+                          check=True, capture_output=True, cwd=FES).stdout
 
 
 class C64OpenRomTest(unittest.TestCase):
     def test_the_open_rom_stages_from_its_declared_sources_only(self):
-        fw = bundled_firmware()
-        entry, = [e for e in fw.family_firmware(FES) if e["core_id"] == "fes.c64"]
+        entry = json.loads(bundled_firmware("entry"))
         self.assertEqual((entry["id"], entry["rom_id"], entry["size"], entry["version"]),
                          ("fes-open-c64", "c64-firmware", 36864, "1.2"))
-        files = fw.open_rom_files(entry, FES)
+        files = entry["files"]
         self.assertIn(entry["builder"], files)
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "tree"
@@ -100,7 +113,7 @@ class C64OpenRomTest(unittest.TestCase):
                                     capture_output=True, text=True).stdout.strip()
 
             target = Path(temporary) / "catalog"
-            staged, = fw.stage_catalog(target, tree, commit, (entry,))
+            staged, = json.loads(bundled_firmware(tree, commit, target))
             obj = target / "fes-open-c64"
             self.assertEqual(json.loads((obj / "manifest.json").read_text()), staged)
             self.assertIn("Disk saves and program tapes", staged["notice"])
@@ -111,15 +124,15 @@ class C64OpenRomTest(unittest.TestCase):
             self.assertLessEqual(len(licence), 65536)
             image = (obj / "c64-firmware.bin").read_bytes()
             self.assertEqual(hashlib.sha256(image).hexdigest(), staged["sha256"])
-            self.assertEqual(image, fw.assemble_family_rom(entry["builder"], FES))
+            self.assertEqual(image, bundled_firmware("image"))
             self.assertEqual(staged["sources"], [
-                {"url": f"{fw.GITHUB_RAW}/{commit}/{name}",
+                {"url": f"{entry['github_raw']}/{commit}/{name}",
                  "sha256": hashlib.sha256((FES / name).read_bytes()).hexdigest()} for name in files])
             self.assertEqual(staged["origins"], staged["sources"][:1])
             (tree / "sources/misteross/cores/fes-c64/openrom/drive.asm").write_text("drift")
-            with self.assertRaisesRegex(ValueError, "drive.asm differs from"):
-                fw.stage_catalog(Path(temporary) / "other", tree, commit, (entry,))
-
+            with self.assertRaises(subprocess.CalledProcessError) as refused:
+                bundled_firmware(tree, commit, Path(temporary) / "other")
+            self.assertIn(b"drive.asm differs from", refused.exception.stderr)
 
 if __name__ == "__main__":
     unittest.main()
