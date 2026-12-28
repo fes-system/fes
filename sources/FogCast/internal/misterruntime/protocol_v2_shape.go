@@ -9,10 +9,6 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func decodeNegotiationResponse(line []byte) (Protocol2Response, error) {
-	return decodeProtocol2Response(line)
-}
-
 func decodeProtocol2Response(line []byte) (Protocol2Response, error) {
 	if err := rejectDuplicateJSONNames(line); err != nil {
 		return Protocol2Response{}, errInvalidRuntimeResponse

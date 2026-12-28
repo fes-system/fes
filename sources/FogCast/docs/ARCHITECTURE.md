@@ -2230,6 +2230,12 @@ Status observation. Replacing an already bound disk allows 405 seconds locally a
 450 seconds on the host, including a possible third capture that confirms an
 ambiguous failure retained the original image. Ordinary unbound operation
 budgets remain in force. These calls never replay a destructive command.
+
+`mister-runtime` answers every input request with its full status, up to 12 KB
+for a computer core. The agent checks and decodes a status or input reply only
+if its bytes differ from the last one it decoded. Every request still checks
+the package and generation in its reply.
+
 A confirmed input Busy rejection retains only the latest absolute mouse button
 state for zero-motion reconciliation, bounded to 450 seconds and the same
 generation. Unbind, source closure or an ambiguous transport failure cancels
