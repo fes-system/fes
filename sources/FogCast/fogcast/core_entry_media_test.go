@@ -133,7 +133,7 @@ func newCoreEntryLaunchFixture(t *testing.T, raw []byte, title string, uploadDea
 	return newCoreEntryLaunchFixtureAt(t, t.TempDir(), raw, title, uploadDeadline...)
 }
 
-func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title string, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, catalog.CoreEntry, corepackage.Inspection) {
+func newInstalledPackageFixtureAt(t *testing.T, root string, raw []byte, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, corepackage.Inspection) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := catalog.OpenContext(ctx, root+"/catalog.db")
@@ -158,6 +158,13 @@ func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title st
 		t.Fatalf("import: %v new=%v", err, created)
 	}
 	base.inspection = protocol.CoreInspection{PackageID: inspection.PackageID, Descriptor: inspection.Descriptor, Compatible: true}
+	return s, client, inspection
+}
+
+func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title string, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, catalog.CoreEntry, corepackage.Inspection) {
+	t.Helper()
+	s, client, inspection := newInstalledPackageFixtureAt(t, root, raw, uploadDeadline...)
+	ctx := context.Background()
 	entry, err := s.CreateCoreEntry(ctx, title, inspection.PackageID)
 	if err != nil {
 		t.Fatal(err)

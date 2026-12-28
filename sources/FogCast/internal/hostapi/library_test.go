@@ -49,6 +49,37 @@ func (s *coreIdentityService) GamesInGroup(context.Context, string) ([]catalog.G
 	return append([]catalog.Game(nil), s.variants...), nil
 }
 
+func TestNDSCoreEntryIsBrowseOnly(t *testing.T) {
+	ds := catalog.Game{ID: "fpga-nds-old", Title: "Old setup", System: catalog.CorePlatform,
+		Kind: catalog.SourceKindCorePackage, State: catalog.SourceStateAvailable, RootOnline: true, GroupKey: "old"}
+	entry := catalog.CoreEntry{GameID: ds.ID, CoreID: protocol.NDSCore, PackageID: strings.Repeat("a", 64)}
+	s := &coreIdentityService{fakeService: fakeService{game: ds}, entries: []catalog.CoreEntry{entry}, variants: []catalog.Game{ds}}
+	check := func(game hostclient.Game) {
+		t.Helper()
+		if game.CoreID != entry.CoreID || game.PackageID != entry.PackageID || game.LaunchBlock() != hostclient.LaunchBrowseOnly {
+			t.Fatalf("bare DS entry should remain identifiable but unplayable: %+v", game)
+		}
+	}
+	detail := serve(t, hostapi.New(s), http.MethodGet, "/api/v1/games/"+ds.ID)
+	var game hostclient.Game
+	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &game) != nil || len(game.Variants) != 1 {
+		t.Fatal(detail.Body.String())
+	}
+	check(game)
+	check(game.Variants[0])
+
+	filtered := &filteredIdentityBatchService{
+		queryCaptureFake: queryCaptureFake{page: catalog.Page{Games: []catalog.Game{ds}}},
+		entries:          []catalog.CoreEntry{entry},
+	}
+	list := serve(t, hostapi.New(filtered), http.MethodGet, "/api/v1/games?platform=fpga&core_entry_kind=machine")
+	var page struct{ Games []hostclient.Game }
+	if list.Code != http.StatusOK || json.Unmarshal(list.Body.Bytes(), &page) != nil || len(page.Games) != 1 {
+		t.Fatal(list.Body.String())
+	}
+	check(page.Games[0])
+}
+
 func TestGamesListAttachesCoreIDForCorePackages(t *testing.T) {
 	service := &coreIdentityService{
 		fakeService: fakeService{games: []catalog.Game{

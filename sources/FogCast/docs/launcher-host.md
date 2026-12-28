@@ -151,6 +151,14 @@ Allowed operations are:
 - `GET /api/v1/session` and `GET /api/v1/status` for the requesting paired
   kit. An optional `target` query must name that same kit.
 - `GET /api/v1/session/input` for the requesting paired kit.
+- `GET /api/v1/launcher/nds-frame` for one read-only stacked DS frame.
+  Use `hostclient.Client.NDSFrame` with the session returned by this
+  paired listener. The request accepts no query or body. It binds the
+  configured target name and ID, host session, input attachment, runtime
+  instance, package and generation. A successful response echoes the
+  binding and includes the frame sequence. Its body contains 294,912
+  RGB24 bytes, 256×384 pixels with the top LCD first. Discard a pending
+  result when the observed attachment changes.
 - `POST /api/v1/session/launch` with the existing `{"game_id":"pong"}` body.
   The listener sets `target` to the requesting kit; another kit's play is preserved.
 - `POST /api/v1/session/stop` with no body, scoped to the paired kit. An optional
@@ -263,6 +271,107 @@ session status, and establish a fresh source after reconnect. It must discard
 queued input across that boundary. Kit tenfoot does not open this route for
 kit-local pads or keyboards. Its Stop chord remains `POST /api/v1/session/stop`.
 Failures of that Stop stay visible and retain the retry path.
+
+## DS play in the paired SDL launcher
+
+Run the SDL3 build of `fogcast-tenfoot --config ./launcher.json` on the
+external display. Pair with a DE25 and install a compatible DS package.
+In Systems, choose **Go to Home** after installation. Add your card
+folder in **Games folders** on the host. Folder discovery recognises
+both `Nintendo DS` and `NDS`, including under `Games`. Extract ZIP files
+to raw `.nds` files in a configured folder. The folder watcher picks
+them up on its next scan.
+
+Home and Game info show **Set up DS** for an available raw card
+when the host has a package compatible with the paired kit. The launcher
+checks the package list once per room, without reading card contents.
+If the preferred edition is an archive, Game info also lists available
+extracted cards. Choose the region you want. Cards from the same region
+show the last six characters of the library ID to tell them apart.
+
+Open the card and choose **Set up DS** in Details. This checks the
+current kit and hashes the selected card, even if the earlier lookup
+failed and Home still says **Unavailable**. For an archived game, extract the card and rescan the library
+first. Select the installed core by version and package ID, choose the
+save chip type and size for this card, and confirm **Play**. Back returns
+to the previous choice.
+
+After an active launch, this launcher marks the save size **Last used**
+and highlights it next time you open the same card. You can pick a
+different size before confirming Play. The marker records your choice
+even if the game never wrote a save.
+
+The game expects a particular chip. A wrong choice can leave the
+screens blank or prevent saving. The first three sizes use EEPROM
+and the larger three use flash. For the original homebrew, use
+**EEPROM 512 bytes** for Beacon, **EEPROM 64 KiB** for the EEPROM
+test and **Flash 256 KiB** for the flash test. Once the card has
+saved data, choose the same capacity on each launch. A different
+card at the same library path gets its own save.
+
+The host checks the card digest again at launch. If the file changed,
+retry opens the same edition for a fresh selection. The launcher cannot
+choose BIOS or firmware files. See [DS system media](ARCHITECTURE.md#normal-fpga-game-launch)
+for host configuration and the command-line equivalent.
+
+The play view shows both screens in order.
+It reads at most ten raw frames per second. The kit continues to present
+the game on HDMI. Audio stays on the kit.
+
+Click or hold the left mouse button on the lower screen to touch it.
+Drag while holding the button to move the stylus. Leaving the lower
+screen ends the stroke. Start a new press to touch again. For games that
+read the stylus once per frame, the launcher holds the last tap position
+for at least 50 ms and leaves at least 20 ms between a confirmed lift
+and the next press. Button changes on the same control also have a
+20 ms minimum interval. Losing focus cancels queued taps.
+
+With player one's gamepad, move the right stick to aim on the lower
+screen. Squeeze the right trigger to touch and hold it while dragging.
+The pointer starts in the center. A light tilt moves it slowly. It turns
+gold on contact and hides after three idle seconds. The mouse and gamepad
+cannot take over each other's strokes. Release the trigger before switching
+devices. The pointer appears only on the launcher.
+
+| External keyboard | DS control |
+| --- | --- |
+| Arrow keys or W A S D | D-pad |
+| Z, Return or Space | A |
+| X | B |
+| C | X |
+| V | Y |
+| Q and E | L and R |
+| Hold L or press the left stick | Close the lid |
+| Hold M or press the right stick | Simulate blowing into the microphone |
+| Tab and Shift | Start and Select |
+| Backspace | Stop the session |
+
+Q quits while browsing. It cannot quit the launcher while DS play is
+starting, running or waiting for Stop to finish. Release the key and
+press it again if you held it before input connected.
+
+Player one's mapped digital gamepad buttons also work. Guide stops DS play,
+as does Select + Start when that shortcut is enabled. Both work even if
+capture stalls. If Stop fails, release the buttons and press the shortcut
+again to retry. Release held buttons after changing focus or reconnecting
+a controller.
+
+The DS board has eight gamepad bits. The launcher combines keyboard and
+pad holds before sending X, Y, L and R through the active HID keyboard
+interface as A, S, Q and W. On packages with lid and microphone controls,
+stick clicks and the L and M keys use HID L and M. Release to open the
+lid or stop blowing. The microphone uses synthesized noise. The launcher
+does not record audio.
+
+The keyboard, pad and pen share one paired input stream, so you can hold
+a direction while drawing. The launcher waits for a new frame before
+accepting input if capture stalls for a second. A sleeping DS stops
+publishing frames. If the lid is the only confirmed control held, the
+launcher keeps it closed until release. It blocks other input until a
+new frame arrives. Stop remains available. Losing window focus,
+switching sessions or losing the lease ends control. A missing
+acknowledgment closes the stream without replaying input. The separate
+monitor remains read-only.
 
 ## DS stylus
 

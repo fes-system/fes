@@ -1174,8 +1174,10 @@ local function drive_part()
     end
   else
     local role = drive_role(game)
+    local k = lst.package_core()
     local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
       or ((role == "cartridge" or lst.cart_systems()) and "Cartridge")
+      or (k and k.needs == "unsupported" and "Media")
       or (spec().disk and "Media" or spec().drive or "Cassette")
     local name = drive_name(game)
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
@@ -1230,7 +1232,11 @@ local function games_list()
   if scroll_pending then scroll, scroll_pending = 0, false end
   keep_visible()
   if game_count() == 0 then
+    -- An installed package that cannot start locally (such as the DS)
+    -- already explains how to play. Core setup cannot add games for it.
+    local k = lst.package_core()
     local line = library_error ~= "" and library_error or
+      (k and k.needs == "unsupported" and "No games to start here.") or
       (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
     return

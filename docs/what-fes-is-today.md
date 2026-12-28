@@ -144,11 +144,13 @@ In development, with no registered recipe and in no published catalog:
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
-  Original programs exercise both screens, 3D rendering, sound, touch,
-  interrupts, DMA, the calendar and saved data in simulation. The
-  [first routed board diagnostic](https://github.com/fes-system/fes-nds/pull/15)
-  to meet the 100 MHz setup requirement still had 11 groups of unreviewed
-  findings. A diagnostic does not establish a release or game compatibility.
+  A [sealed development package on DE25](https://github.com/fes-system/fes/pull/1388#issuecomment-8125630309)
+  ran two original cards. Beacon responded to buttons and pen input.
+  The EEPROM test reloaded a 64 KiB save after Stop. All six raw
+  captures matched simulation. The [paired SDL launcher](../sources/FogCast/docs/launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+  can select an installed core and a raw card, display both screens
+  and send stylus input. The DS core remains outside the catalog.
+  Commercial game compatibility is unqualified.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their

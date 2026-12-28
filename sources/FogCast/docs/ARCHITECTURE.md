@@ -690,12 +690,48 @@ stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
+The CLI rejects an invalid digest or unsupported capacity locally with
+`BAD_REQUEST` in the `nds-launch` phase. Its error omits the input values.
 The existing `POST /api/v1/session/launch` accepts this selection in
 `nds` as `package_id`, `card_sha256` and `save_bytes`. The session
 coordinator forwards the game, selection and target to
 `fogcast.Service.LaunchNDS` through the package lifecycle. The catalog
 has no DS backup-size metadata. Choose 512, 8192, 65536, 262144, 524288
 or 1048576 bytes for the card. Generic launches remain disabled.
+
+The `nds` platform maps to the `Nintendo DS` share folder. Suggestions
+also match `NDS`. The usual folder watcher rescans configured roots,
+including raw cards added beside an indexed archive. Installation
+returns the player to card selection on Home. DS packages cannot
+create title-only library entries through generic core setup. Their
+launch identity comes from a scanned card and its explicit selection.
+The kit reports this package as unsupported for a standalone launch.
+Its core screen directs the player to the paired launcher. That launcher
+checks the installed package against the target before offering it.
+
+The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+offers explicit selection on the Details screen of an online raw card.
+Rooms carry the catalog's `kind` as `source_kind` on each game match.
+For a grouped DS release, paired Home and Game info also read the
+preferred edition's ordinary game detail. They include eligible raw
+siblings by ID, even when a ZIP is preferred. In paired Recents and
+Continue, an available raw DS card matching the filters keeps its
+played ID. A higher-ranked edition can have a different save. Grouping
+and core readiness for other systems stay unchanged.
+An archive or unknown source kind cannot start DS setup.
+Only the explicit setup action requests `GET /api/v1/games/{id}?nds_card=1` from the
+paired host. The server reads one raw file for the exact ID and returns
+`nds_card_sha256` in a non-cacheable response. Ordinary browsing does
+no extra file hashing. The launcher filters installed packages by the
+paired DE25's profile and advertised ABI and interfaces. It binds the
+chosen package, card digest and save size to the same stamped session
+request as the CLI. This operation creates no saved core entry.
+Closing Details cancels the lookup. Retry reads the same edition afresh
+and requires a new confirmation. After the host confirms an active game
+and the selected DS package, the paired launcher keeps up to 1024 recent
+card SHA-256 and capacity pairs in `tenfoot.json` under `nds_saves`.
+These local hints only set the initial highlight. The runtime still
+checks the actual save length on every launch.
 
 The service reopens the raw `.nds` under its catalog root, checks its scan
 fingerprint and hashes the same open file it streams. The usual target
@@ -756,6 +792,29 @@ The [paired DS stylus command](launcher-host.md#ds-stylus) sends one
 complete gesture to a running DS session. It converts native lower-screen
 pixels to the current stacked HDMI presentation and waits for a bridge
 receipt for every report, including release. The monitor remains read-only.
+
+Only the paired launcher exposes `GET /api/v1/launcher/nds-frame`.
+It uses the same paired target client to read one frame and then verify
+the runtime instance, package and generation. The host checks the input
+attachment before and after the read without acquiring an input source.
+The target request uses `source=auto&format=raw` so the runtime stacks the
+native LCD samples in display order. Only unscaled 256×384 RGB24 frames
+from raw FV56 capture qualify. The launcher rejects display fallback.
+
+[External SDL play](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+keeps one frame read in flight at a time. The FV56 sequence must advance
+to refresh the one-second input window. Older slots stay stale across
+reconnects. The sequence wraps from 0xffffffff to 1 and starts afresh
+when the runtime identity or target changes. A successful presentation of
+that frame binds the lower-screen mouse rectangle. The client discards
+input on a change of window geometry, lease, play or attachment. It sends
+the pen and player-one digital controls on one acknowledged input stream
+and releases the claim after idle. Games may sample inputs once per
+VBlank. The queue keeps 20 ms between confirmed changes on the same
+button and after a confirmed lift before a new contact. A stroke remains
+down for at least 50 ms after its last position unless canceled. Drag
+motion can replace pending motion, while presses and lifts keep their
+order. The kit's local controls stay on their existing socket.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
