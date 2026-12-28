@@ -12,11 +12,11 @@ MODEL = '486dx'  # The AT integration and its guest-rate generator.
 BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
            'pll_ip_sha256': 'd7fde9016686e6486b102dbc252c49f99397dff5f322fbae0abe04eefe02f5ba',
            'parent_sha256': '10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249'}
-# The package's clock: C0=45, 69.629630 MHz, with M=188, N=3 and audio
+# The package's clock: C0=43, 72.868217 MHz, with M=188, N=3 and audio
 # C1=255 kept. The package build checks its generated reset inputs itself
 # (scanout/shared_resets.py), so no boot-diagnostic parent is pinned here.
-C45 = {'c0': 45, 'pll_ip': 'machine_pll_c45.ip',
-       'pll_ip_sha256': '04d612964fbd82fa0545d160d2feb84414784896a65ecbd8f8aceaebc3f0a442',
+C43 = {'c0': 43, 'pll_ip': 'machine_pll_c43.ip',
+       'pll_ip_sha256': '431cffef1313b15c58244e86e6fb9413372210109b67fb88e634ec3af5e0d7a8',
        'parent_sha256': None}
 # Keep the audio master and VCO fixed. C0=31 is the slowest integer
 # divider at or above 100 MHz (101.075269 MHz versus 97.916667 at C0=32).
@@ -25,9 +25,9 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-PRIVATE_PROFILES = {'bringup': BRINGUP, 'c45': C45, 'target100': TARGET100}
+PRIVATE_PROFILES = {'bringup': BRINGUP, 'c43': C43, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
-PACKAGE_PROFILE = 'c45'
+PACKAGE_PROFILE = 'c43'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
 # reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
 MODEL_CLOCKS = {'pcp5': PRIVATE_PROFILES[PACKAGE_PROFILE]}
