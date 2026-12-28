@@ -50,10 +50,10 @@ retain format 2. The Coleco MegaCart development producer emits format 4.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
 contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
-[FES Open C64](cores/fes-c64/openrom/README.md) supplies the single 36 KiB
-`c64-firmware` file for DE10 and DE25. `make c64-openrom` builds it without
-vendor ROMs. `make sim-fes-c64-openrom` boots the C64 RTL and loads a
-three-sector program through the 1541.
+[FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md),
+in [fes-c64](https://github.com/fes-system/fes-c64), supplies the single 36 KiB
+`c64-firmware` file for DE10 and DE25. In that repository's assembled tree,
+`make c64-openrom` builds it without vendor ROMs.
 
 Coleco [video parts](docs/cores.md#video-parts-development-lane) link direct or
 scanline processing into a frozen pixel-clock socket. The separate native-pixel
@@ -75,8 +75,7 @@ builds the video variant. The shared RTL contract is owned by
 
 The bootstrap image installs `fes.menu` only (fes#919). First-party playable
 offerings install through the core library; `config/core-library.toml` registers
-`fes.pong`, `fes.coleco` and `fes.ramtest` as supported, and
-`fes.spectrum`, `fes.atari-st` and `fes.c64`
+`fes.pong`, `fes.coleco` and `fes.ramtest` as supported, and the PC cores
 as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
 producer exists.

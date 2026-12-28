@@ -1452,6 +1452,9 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 	// A kit's own screen, restarted after setup: Settings › Storage hasn't
 	// fetched the games page yet, so Add games must.
 	app.SetKitDisplay("fes-kit-test")
+	// The screen names the games page by the kit's wired address, so the test
+	// brings its own and not the one of the machine it runs on.
+	app.kitWiredStatusFn = func() string { return "Connected · 192.168.1.50" }
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)

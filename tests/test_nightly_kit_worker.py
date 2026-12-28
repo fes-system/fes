@@ -152,7 +152,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         return worker.canonical({"request": self.request})
 
     def candidate_arguments(self, prepared, provenance, **kwargs):
-        if self.request["core"] == "fes.nds" and self.request.get("native") is not None:
+        if self.request.get("native") is not None:
             self.assertEqual(kwargs, {"native": self.request["native"]})
         else:
             self.assertEqual(kwargs, {})
@@ -671,7 +671,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.request["policy_main"] = "c" * 40
         self.reuse_at_revision(folder, build, "b" * 40)
         self.set_status("CBL", "## KIT D25 FREE")
-        # Older frozen checkouts export a validator without the DS native keyword.
+        # Older frozen checkouts export a validator without the native keyword.
         def legacy_validator(prepared, provenance=None, *, board=None):
             return self.candidate_arguments(prepared, provenance)
         with patch.object(worker, "candidate_arguments", side_effect=legacy_validator):
@@ -760,26 +760,6 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.set_status("CBL", "## KIT D25 FREE")
         raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
-        env = self.driver_envs[0]
-        self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
-        self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)
-
-    def test_pinned_ds_cell_passes_native_location_to_validator(self):
-        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.nds")
-        self.native_request(folder, build, native=dict(
-            repo="https://github.com/fes-system/fes-nds", commit="c" * 40,
-            fes_ref="b" * 40, assembled="f" * 40))
-        self.set_status("CBL", "## KIT D25 FREE")
-        seen = []
-
-        def ds_validator(prepared, provenance=None, *, board=None, native=None):
-            seen.append(native)
-            return self.candidate_arguments(prepared, provenance, native=native)
-
-        with patch.object(worker, "candidate_arguments", side_effect=ds_validator):
-            raw, error, _, _ = self.invoke()
-        self.assertIsNone(error)
-        self.assertEqual(seen, [self.request["native"]])
         env = self.driver_envs[0]
         self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
         self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)

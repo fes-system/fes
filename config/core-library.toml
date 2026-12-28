@@ -14,12 +14,6 @@ system = "coleco"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.c64"
-label = "Commodore 64"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
 core_id = "fes.ramtest"
 label = "RAM Tester"
 system = "ramtest"

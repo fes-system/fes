@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -37,6 +38,7 @@ var cardSHA = map[string]string{
 	"companion": "589c36ded10c8d8ae73f82fea6d38af18ab09f378204e8a1d62d470a893465ed",
 	"flash":     "68d9a7af7395df7883005fe4cea416420c829c43c251f5d6ff7ef3ad98123835",
 	"kites":     "2650f74f9343847f74de85520cd7a093307937177cc86eca20b451fe16ba6693",
+	"parquet":   "49d9b8ad76e77dafed6c9844921730feb181cbd40b5018c762ee6372dabd28e9",
 	"regatta":   "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
 	"ribbons":   "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
 	"capacity":  "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
@@ -137,6 +139,7 @@ var (
 	capacityRGB = "1bfad1a75e97c49c4c2c9cf2154a2265ccd1c9fbe68b1287df698ae495d13a63" // 64 MiB, 13E0 and 7C04 in RGB555
 	clockRGB    = "654ea7c9f64f76dad98f865f51aedf9c84c044d4e27c4d51ae1801d8e66b5634" // cyan above, magenta below
 	wdepthRGB   = "e326a21ec608479d2e1384841b9d1eaa264ccc30d7611407b96960d160fa6b53" // Z/W/Z bands on the left, green on the right
+	parquetRGB  = "1c33f45642864fe90ce55bc33fee1de5969adb662528acee55b5c0ec366d1a22" // live quads and captured triangles
 	ribbonsRGB  = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
 )
 
@@ -276,6 +279,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"clock", "clock", clockRGB},
 		{"wdepth", "wdepth", wdepthRGB},
 		{"buttons", "buttons", ""},
+		{"parquet", "parquet", parquetRGB},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -329,8 +333,20 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 		return s.withInput(ctx, id, name)
 	}
 	frame, err := s.observe(ctx, id, name, expected, 0)
-	if err == nil && name == "regatta" {
+	if err != nil {
+		return err
+	}
+	switch name {
+	case "regatta":
 		_, err = s.observe(ctx, id, "regatta-wave", regattaRGB[1], frame.Meta.Sequence)
+	case "parquet":
+		// Check the held front list again after the three FV56 slots
+		// have been reused. observe requires a strictly newer sequence.
+		const gap = 30
+		if frame.Meta.Sequence > math.MaxUint32-gap {
+			return errors.New("Parquet frame sequence would wrap")
+		}
+		_, err = s.observe(ctx, id, "parquet-repeat", expected, frame.Meta.Sequence+gap-1)
 	}
 	return err
 }
@@ -712,8 +728,9 @@ func main() {
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
 		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"], "clock_card_sha256": cardSHA["clock"],
 		"wdepth_card_sha256": cardSHA["wdepth"], "buttons_card_sha256": cardSHA["buttons"],
-		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
-		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"parquet_card_sha256": cardSHA["parquet"],
+		"software_revision":   os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":              os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
 	err = run(in, report)
 	if err != nil {

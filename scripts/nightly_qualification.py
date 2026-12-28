@@ -825,7 +825,6 @@ SIMULATION_FAMILIES = {
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     # The CD-i with its 68070 and the shared SDRAM controller.
     "fes.cdi": ("cdi", "m68070", "sdram", *_AUDIO),
-    "fes.c64": ("c64", "6502", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {
