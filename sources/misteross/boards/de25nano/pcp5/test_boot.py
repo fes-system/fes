@@ -318,6 +318,24 @@ class BootTests(unittest.TestCase):
         cdc_info = observed["derived"]["fes_display_cdc.v"]
         self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
 
+    def test_pcp5_component_files_disables_mlab_to_m20k(self):
+        from boards.de25nano.pcp5 import build as pcp5_build
+
+        fake_boot = {"core": {}, "connect": None, "bus": b"", "adaptor": b"", "lean_source": b"",
+                     "lean_configure": None, "fp_derivations": {}}
+        seen = []
+
+        def fake_component_files(sources, model=None, *, mlab_to_m20k=None):
+            seen.append((model, mlab_to_m20k))
+            return {"pc386_system.v": b""}, {"pc386_system.v": {}}
+
+        with patch.object(pcp5_build, "boot_selection", return_value=fake_boot), \
+                patch.object(pcp5_build, "video_mailboxes", return_value=None), \
+                patch.object(pcp5_build.pc, "component_files", side_effect=fake_component_files), \
+                patch.object(pcp5_build.fit_boot, "add_core", side_effect=lambda files, derived, *a, **kw: (files, derived)):
+            pcp5_build.component_files({}, pcp5_build.MODEL)
+        self.assertEqual(seen, [(pcp5_build.AT_MODEL, False)])
+
 
 if __name__ == "__main__":
     unittest.main()
