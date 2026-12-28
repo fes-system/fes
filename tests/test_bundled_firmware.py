@@ -410,6 +410,11 @@ notice = "An original notebook disk."
         git = ['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
         fw.subprocess.run(git + ['add', '.'], check=True)
         fw.subprocess.run(git + ['commit', '-q', '-m', 'notebook'], check=True)
+        # An assembled tree is not published: its source URLs must name the
+        # family commit instead of the synthetic assembly commit.
+        record = dict(repository='https://github.com/fes-system/fes-demo', commit='a' * 40, fes_ref='f' * 40,
+                      files=['cores/fes-demo/notebook.bas', 'scripts/build_demo_disk.py'])
+        (self.root / 'native-core-assembly.json').write_text(json.dumps(record))
         rom, disk = fw.family_firmware(self.root)
         self.assertEqual((rom['kind'], disk['kind']), ('firmware', 'disk'))
         out = Path(self.tmp.name) / 'disk-out'
@@ -419,8 +424,10 @@ notice = "An original notebook disk."
         self.assertEqual((out / 'demo-notes' / 'NOTES.d64').read_bytes(), b'd' * 174848)
         self.assertEqual(json.loads((out / 'demo-notes' / 'manifest.json').read_text()), manifest)
         self.assertEqual(len(manifest['sources']), 2)
-        self.assertTrue(manifest['sources'][0]['url'].endswith('/cores/fes-demo/notebook.bas'))
-        self.assertTrue(manifest['sources'][1]['url'].endswith('/scripts/build_demo_disk.py'))
+        raw = 'https://raw.githubusercontent.com/fes-system/fes-demo/' + 'a' * 40 + '/'
+        self.assertEqual([item['url'] for item in manifest['sources']],
+                         [raw + 'cores/fes-demo/notebook.bas', raw + 'scripts/build_demo_disk.py'])
+        self.assertEqual(manifest['origins'], manifest['sources'][:1])
         self.assertEqual((out / 'demo-notes' / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
         for bad in (dict(disk, rom_id='machine-rom'), dict(disk, kind='other')):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'firmware ROM or a disk'):
