@@ -1,7 +1,5 @@
 package protocol
 
-import "slices"
-
 // Neo Geo, N64, PlayStation, Mega CD, PC Engine CD, Dreamcast and Nintendo DS
 // games are opened by the host itself, which needs the person's own BIOS
 // beside them. Where the
@@ -67,16 +65,6 @@ var SystemBIOSes = []SystemBIOS{
 func SystemBIOSFor(system System) (SystemBIOS, bool) {
 	for _, spec := range SystemBIOSes {
 		if spec.System == system {
-			return spec, true
-		}
-	}
-	return SystemBIOS{}, false
-}
-
-// SystemBIOSForCore is the entry whose core is coreID, if there is one.
-func SystemBIOSForCore(coreID string) (SystemBIOS, bool) {
-	for _, spec := range SystemBIOSes {
-		if slices.Contains(spec.Cores, coreID) {
 			return spec, true
 		}
 	}
