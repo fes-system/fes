@@ -890,9 +890,9 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionFolders:
 		return "Add games from a phone, a network share or a USB drive, the folders FES reads, and rescan."
 	case settingsSectionFirmware:
-		return "Built-in open firmware licences and user-supplied system ROMs per computer."
+		return "Free firmware that comes with FES, and the BIOS files from your own machines that some systems need."
 	case settingsSectionStorage:
-		return "SD card free space, partition expansion and unused media cleanup."
+		return "How full the SD card is, the games page for adding games and BIOS files from a browser, and removing copies FES no longer needs."
 	case settingsSectionNetwork:
 		return "Ethernet link status and optional computer pairing / targets."
 	case settingsSectionUpdates:

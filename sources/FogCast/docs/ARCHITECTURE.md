@@ -6731,7 +6731,8 @@ fogcast-tenfoot room-rollback --rooms /path/to/rooms my.room
 
 ## BIOS and media drives
 
-**Settings → BIOS & media drives** in tenfoot selects either **This device**
+**Settings → BIOS & media drives** (Games folders, on a computer; not on a
+kit's own screen) in tenfoot selects either **This device**
 (the kit or computer running tenfoot) or **FogCast host** (the API server).
 Both locations can discover USB filesystems, remember a drive by filesystem
 UUID, and add an SMB share as `//server/share` (also `smb://server/share`).
@@ -7137,8 +7138,20 @@ under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
 scan's word on that folder (matched by root id), `X` to stop reading it at
 once, Left/Right then A to file it under another system, and `Rescan all
 folders` with `Tick` polling while a scan runs (left out on paired kit
-launchers where `client.paired` is true). Typing a folder path on the pad and
-the per-family suggestion rows are gone.
+launchers where `client.paired` is true). Each folder row's words, shown
+in the left pane, name its place and, for a system in `protocol.SystemBIOSes`,
+the BIOS files that go in its `BIOS` folder. On a kit's own screen there is no
+**BIOS & media drives** row: Add games reaches USB drives and shares, and those
+BIOS files go in the games folder. Typing a folder path on the pad and the
+per-family suggestion rows are gone.
+
+Settings › Firmware lists, after the catalog families, each system in
+`protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
+the files the host reads from its games folder's `BIOS` folder and the games
+page's address. Settings › Storage names its rows by what they hold (Card
+space, Files FES keeps, Files nothing uses, Data partition, Games page, Games
+page PIN), each with its own words. A row's own description, where it has one,
+replaces the section's in the left pane.
 
 `example.catalog` (**Get More**) draws in the retro look with
 `destination_panel = "none"` and publishes no destination (`destination.clear`),
