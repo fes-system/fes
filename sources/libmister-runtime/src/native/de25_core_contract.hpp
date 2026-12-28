@@ -137,7 +137,7 @@ constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory"
 // Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
 constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
 constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
-constexpr std::array<De25MachineInterface, 34> kDe25MachineInterfaces = {{
+constexpr std::array<De25MachineInterface, 35> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
