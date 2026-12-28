@@ -317,4 +317,3 @@ class SimulationCleanupTests(unittest.TestCase):
 
     def test_pcxt_run_phase_reports_timing_and_reaps_child_on_sigterm(self):
         self.check_run_phase("pcxt")
-
