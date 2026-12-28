@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/storage"
 )
@@ -21,7 +22,7 @@ type fakeBackend struct {
 	elsewhere string
 	// hold, when set, makes Mount wait until it is closed.
 	hold chan struct{}
-	// started is closed when a held Mount begins.
+	// started gets a value each time a held Mount begins.
 	started chan struct{}
 }
 
@@ -33,7 +34,7 @@ func (f *fakeBackend) Discover(context.Context) ([]storage.Drive, error) {
 
 func (f *fakeBackend) Mount(_ context.Context, d storage.Drive, target string) (string, error) {
 	if f.hold != nil {
-		close(f.started)
+		f.started <- struct{}{}
 		<-f.hold
 	}
 	f.mu.Lock()
@@ -184,7 +185,7 @@ func TestManagerLetsGoOfADriveForgottenDuringItsRemount(t *testing.T) {
 	m.Refresh(context.Background()) // pulled out
 	*unmounted = nil
 	backend.plug(drive)
-	backend.hold, backend.started = make(chan struct{}), make(chan struct{})
+	backend.hold, backend.started = make(chan struct{}), make(chan struct{}, 2)
 	done := make(chan struct{})
 	go func() { m.Refresh(context.Background()); close(done) }()
 	<-backend.started
@@ -200,5 +201,41 @@ func TestManagerLetsGoOfADriveForgottenDuringItsRemount(t *testing.T) {
 	}
 	if len(*unmounted) != 1 {
 		t.Fatalf("unmounted %v, want the remount let go", *unmounted)
+	}
+}
+
+// Two refreshes at once bind a volume mounted elsewhere only once, so one
+// release takes it away again.
+func TestManagerBindsADriveOnceWhenRefreshesOverlap(t *testing.T) {
+	state := t.TempDir()
+	drive := storage.Drive{Kind: "usb", Source: "1234-ABCD", Label: "SANDISK"}
+	backend := &fakeBackend{}
+	backend.plug(drive)
+	m, _ := newManager(t, state, backend)
+	m.Refresh(context.Background())
+	if _, err := m.Use(context.Background(), drive.Source); err != nil {
+		t.Fatal(err)
+	}
+	backend.plug()
+	m.Refresh(context.Background()) // pulled out
+	var mu sync.Mutex
+	binds := 0
+	m.bind = func(string, string) error { mu.Lock(); binds++; mu.Unlock(); return nil }
+	backend.mu.Lock()
+	backend.elsewhere = "/run/fogcast/drives/stick"
+	backend.mu.Unlock()
+	backend.plug(drive)
+	backend.hold, backend.started = make(chan struct{}), make(chan struct{}, 2)
+	first := make(chan struct{})
+	go func() { m.Refresh(context.Background()); close(first) }()
+	<-backend.started
+	second := make(chan struct{})
+	go func() { m.Refresh(context.Background()); close(second) }()
+	time.Sleep(50 * time.Millisecond) // let the second refresh reach the drive
+	close(backend.hold)
+	<-first
+	<-second
+	if binds != 1 {
+		t.Fatalf("bound %d times, want once", binds)
 	}
 }

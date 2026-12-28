@@ -63,6 +63,10 @@ type Manager struct {
 	// (plugged back in, or at start), not after Use.
 	OnMount func()
 
+	// mountMu serialises mountDrive, so two refreshes never mount or bind
+	// the same drive twice. Taken before mu, never while holding it.
+	mountMu sync.Mutex
+
 	mu      sync.Mutex
 	saved   []saved
 	present map[string]storage.Drive
@@ -171,6 +175,14 @@ var errForgotten = errors.New("that drive is no longer used for games")
 // folders on it keep one path however it was mounted. With mustBeSaved
 // (remounting a remembered drive), a drive forgotten meanwhile is let go.
 func (m *Manager) mountDrive(ctx context.Context, d storage.Drive, mustBeSaved bool) (string, error) {
+	m.mountMu.Lock()
+	defer m.mountMu.Unlock()
+	m.mu.Lock()
+	if path := m.mounts[d.Source]; path != "" {
+		m.mu.Unlock()
+		return path, nil
+	}
+	m.mu.Unlock()
 	target := filepath.Join(m.mountDir, d.Source)
 	path, err := m.backend.Mount(ctx, d, target)
 	if err == nil && path != target {
