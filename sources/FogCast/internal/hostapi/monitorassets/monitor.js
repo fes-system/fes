@@ -1623,6 +1623,13 @@ function pollTargets() {
     });
 }
 
+function startTelemetry() {
+  if (pageDisposed || telemetryTimer) return;
+  telemetryTimer = setInterval(() => {
+    tiles.forEach(renderTileTelemetry);
+  }, 150);
+}
+
 function cleanupMonitor() {
   pageDisposed = true;
   targetsRequestGen += 1;
@@ -1632,6 +1639,13 @@ function cleanupMonitor() {
     telemetryTimer = null;
   }
   cleanupTiles();
+}
+
+function restoreMonitor(ev) {
+  if (!ev || !ev.persisted) return;
+  pageDisposed = false;
+  startTelemetry();
+  loadTargets();
 }
 
 function loadTargets() {
@@ -1843,10 +1857,9 @@ window.addEventListener("resize", () => {
   requestAnimationFrame(() => tiles.forEach(syncDisplayGeometry));
 });
 window.addEventListener("pagehide", cleanupMonitor);
+window.addEventListener("pageshow", restoreMonitor);
 
-telemetryTimer = setInterval(() => {
-  tiles.forEach(renderTileTelemetry);
-}, 150);
+startTelemetry();
 
 restoreGlobalSettings();
 loadTargets();
