@@ -412,7 +412,7 @@ notice = "An original notebook disk."
         fw.subprocess.run(git + ['commit', '-q', '-m', 'notebook'], check=True)
         # An assembled tree is not published: its source URLs must name the
         # family commit instead of the synthetic assembly commit.
-        record = dict(repository='https://github.com/fes-system/fes-demo', commit='a' * 40, fes_ref='f' * 40,
+        record = dict(repository='https://github.com/fes-system/fes-demo.git', commit='a' * 40, fes_ref='f' * 40,
                       files=['cores/fes-demo/notebook.bas', 'scripts/build_demo_disk.py'])
         (self.root / 'native-core-assembly.json').write_text(json.dumps(record))
         rom, disk = fw.family_firmware(self.root)
