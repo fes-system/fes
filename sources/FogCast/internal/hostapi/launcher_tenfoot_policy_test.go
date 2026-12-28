@@ -36,6 +36,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"GET", "/api/v1/library/suggestions", false},
 		{"GET", "/api/v1/library/shares", false},
 		{"POST", "/api/v1/library/shares/list", false},
+		{"GET", "/api/v1/library/folder-plan", false},
 		{"GET", "/api/v1/library/network-shares", false},
 		{"POST", "/api/v1/library/network-shares", false},
 		{"DELETE", "/api/v1/library/network-shares/abc", false},

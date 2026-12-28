@@ -46,7 +46,7 @@ class CommandRejected(DiagnosticError):
 class Definitions:
     def __init__(self):
         self.values = {}
-        for path in (HERE.parent / "shared-rtl/generated/fes_de25_computer.vh", HERE / "generated/fes_computer.vh"):
+        for path in (HERE.parents[1] / "shared-rtl/generated/fes_de25_computer.vh", HERE / "generated/fes_computer.vh"):
             for line in path.read_text().splitlines():
                 match = re.fullmatch(r"`define ([A-Z0-9_]+) 32'h([0-9a-fA-F]{8})", line)
                 if match:

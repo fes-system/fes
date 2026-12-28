@@ -103,6 +103,7 @@ var de25OnlyCores = map[string]bool{
 	"fes.amiga-cd32": true, "fes.amiga-cd32-ntsc": true,
 	// Sega Model 3 Step 1.0 (fes-system/fes-model3).
 	"fes.model3": true,
+	"fes.nds":    true,
 }
 
 // The paired rows share names, family, scope, licence and presentation across kits.

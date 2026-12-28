@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+ROOT = HERE.parents[5]
 BOARD = "sources/misteross/boards/de25nano/"
 
 
@@ -25,7 +25,7 @@ def load(path, name):
 
 
 legacy = load(HERE / "build.py", "de25_zx81_legacy_helpers")
-machine_board = load(HERE.parent / "machine/board.py", "de25_zx81_machine_board")
+machine_board = load(HERE.parents[1] / "machine/board.py", "de25_zx81_machine_board")
 
 sha = machine_board.sha
 identity = machine_board.identity
@@ -38,21 +38,21 @@ core_source_path = legacy.core_source_path
 COMPONENT_KIND = "fes_de25_zx81_min_standard"
 WINDOW_MASTER = "subsys_periph_fes_scanout.win"
 COMPONENT_SOURCES = (
-    BOARD + "zx81-hps/fes_de25_zx81_min_standard.v",
-    BOARD + "zx81-hps/fes_de25_zx81_min_standard_hw.tcl",
-    BOARD + "zx81-hps/standard-min-clocks.sdc",
-    BOARD + "zx81-hps/min_build.py",
-    BOARD + "zx81-hps/tape_store.v",
+    BOARD + "zx81/hps/fes_de25_zx81_min_standard.v",
+    BOARD + "zx81/hps/fes_de25_zx81_min_standard_hw.tcl",
+    BOARD + "zx81/hps/standard-min-clocks.sdc",
+    BOARD + "zx81/hps/min_build.py",
+    BOARD + "zx81/hps/tape_store.v",
     BOARD + "shared-rtl/fes_de25_computer_transport.v",
     BOARD + "shared-rtl/generated/fes_de25_computer.vh",
-    BOARD + "shared-rtl/fes_zx81_min_core.v",
-    BOARD + "shared-rtl/fes_zx81_raw_capture.v",
+    BOARD + "zx81/rtl/fes_zx81_min_core.v",
+    BOARD + "zx81/rtl/fes_zx81_raw_capture.v",
     BOARD + "shared-rtl/fes_computer_mailbox.v",
     BOARD + "shared-rtl/fes_display_plane.v",
     BOARD + "shared-rtl/fes_menu_control.v",
     BOARD + "shared-rtl/fes_de25_raw_capture_dyn.v",
     "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
-    BOARD + "shared-rtl/zx81_machine_clock.v",
+    BOARD + "zx81/rtl/zx81_machine_clock.v",
     "sources/misteross/cores/fes-common/rtl/fes_display_cdc.v",
     "sources/misteross/cores/fes-common/rtl/fes_machine_model.sv",
     "sources/misteross/cores/fes-common/generated/fes_computer.vh",
@@ -74,7 +74,7 @@ COMPONENT_SOURCES = (
 
 
 def standard_audio_paths():
-    return [BOARD + "zx81-hps/fes_de25_audio.v"] + [
+    return [BOARD + "zx81/hps/fes_de25_audio.v"] + [
         "sources/misteross/cores/fes-common/rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")]
 
 
@@ -98,7 +98,7 @@ def capture_standard_board(revision=None):
     """Capture the complete Option 2 managed ZX81 machine, scanout, window, and audio closure."""
     source = _read_path(BOARD + "scanout/build.py", revision)
     scanout = types.ModuleType("standard_selected_scanout")
-    scanout.__file__ = str(HERE.parent / "scanout/build.py")
+    scanout.__file__ = str(HERE.parents[1] / "scanout/build.py")
     exec(compile(source, scanout.__file__, "exec"), scanout.__dict__)
     sources = scanout.capture(revision, minimal_scanout=True) | capture_standard(revision)
     for name in standard_audio_paths():
@@ -120,20 +120,21 @@ def prepare_standard_component(output, revision=None):
         path = snapshot / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    retained = load(snapshot / BOARD / "zx81-hps/build.py", "standard_retained_computer")
+    retained = load(snapshot / BOARD / "zx81/hps/build.py", "standard_retained_computer")
     core = "sources/misteross/cores/fes-zx81/rtl/"
     common = "sources/misteross/cores/fes-common/"
 
     def core_data(name):
         return sources[core_source_path(name)]
 
-    files = {name: sources[BOARD + "zx81-hps/" + name] for name in (
+    files = {name: sources[BOARD + "zx81/hps/" + name] for name in (
         "fes_de25_zx81_min_standard.v", "fes_de25_zx81_min_standard_hw.tcl")}
     files.update({name: core_data(name) for name in (
         "zx81_machine.sv", "zx81_machine_clock.v", "zx81_keyboard.v", "zx81_model.vh", "zx81_bus_pack.vh")})
     files.update({name: sources[BOARD + "shared-rtl/" + name] for name in (
-        "fes_de25_computer_transport.v", "fes_zx81_min_core.v", "fes_zx81_raw_capture.v", "fes_de25_hps_window_capture.v",
+        "fes_de25_computer_transport.v", "fes_de25_hps_window_capture.v",
         "fes_computer_mailbox.v", "fes_display_plane.v", "fes_menu_control.v", "fes_de25_raw_capture_dyn.v")})
+    files.update({name: sources[BOARD + "zx81/rtl/" + name] for name in ("fes_zx81_min_core.v", "fes_zx81_raw_capture.v")})
     files["fes_machine_model.sv"] = sources[common + "rtl/fes_machine_model.sv"]
     files["fes_display_cdc.v"] = sources[common + "rtl/fes_display_cdc.v"]
     files["fes_hps_ddr_guard.v"] = sources[common + "rtl/fes_hps_ddr_guard.v"]
@@ -178,13 +179,13 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
     if type(expansion_socket) is not bool:
         raise ValueError("standard expansion selection must be boolean")
     if expansion_socket:
-        raise ValueError("Option 2 minimal-scanout ZX81 does not support static expansion; use zx81-hps/build.py")
+        raise ValueError("Option 2 minimal-scanout ZX81 does not support static expansion; use zx81/hps/build.py")
     if package_build_id is not None and (not revision or not isinstance(package_build_id, str) or
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("standard package identity requires committed source and a nonzero 128-bit ID")
     sources = capture_standard_board(revision)
     scanout = types.ModuleType("standard_selected_scanout")
-    scanout.__file__ = str(HERE.parent / "scanout/build.py")
+    scanout.__file__ = str(HERE.parents[1] / "scanout/build.py")
     exec(compile(sources[BOARD + "scanout/build.py"], scanout.__file__, "exec"), scanout.__dict__)
     paths = standard_audio_paths()
     build_id = package_build_id or sha(json.dumps(
@@ -205,7 +206,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
 
     # Separate first-lock physical reset from protocol enable on fes_de25_scanout_board
     # so LNT-30010 is structurally avoided (identical to fes.menu and Dreamcast).
-    out_reset_mod = load(HERE.parent / "scanout/output_reset.py", "zx81_min_output_reset")
+    out_reset_mod = load(HERE.parents[1] / "scanout/output_reset.py", "zx81_min_output_reset")
     board_v = local / "fes_de25_scanout_board.v"
     board_v.write_text(out_reset_mod.separate_scanout_reset(board_v.read_text()))
     inputs["scanout"]["source_sha256"][board_v.name] = hps.digest(board_v)
@@ -217,7 +218,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
             target = local / path.relative_to(component)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(path.read_bytes())
-    (local / "standard-clocks.sdc").write_bytes(sources[BOARD + "zx81-hps/standard-min-clocks.sdc"])
+    (local / "standard-clocks.sdc").write_bytes(sources[BOARD + "zx81/hps/standard-min-clocks.sdc"])
     for stale_tcl in ("fes_de25_scanout_hw.tcl", "fes_de25_min_scanout_hw.tcl"):
         if (local / stale_tcl).exists():
             (local / stale_tcl).unlink()

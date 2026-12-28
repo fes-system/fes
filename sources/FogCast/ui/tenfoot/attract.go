@@ -153,6 +153,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.Theme = strings.TrimSpace(a.themeSpec)
 	case "update-channel":
 		existing.UpdateChannel = normalizeUpdateChannel(a.updateChannel)
+	case "running-release":
+		existing.LastSoftware, existing.LastImage = a.runningSoftware, a.runningImage
 	default:
 		return nil
 	}

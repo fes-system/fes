@@ -221,6 +221,7 @@ func (a *App) openSettingsLocked() {
 		return
 	}
 	hasGameOptions := a.refreshCoreProfilesLocked()
+	a.refreshCoreUsesLocked()
 	a.machineSettings.wanted = ""
 	if a.machineSettingsAvailableLocked() {
 		if d := a.detailPlayLocked(); d.GameID != "" {

@@ -125,7 +125,7 @@ func connectionFromStatus(health protocol.Health, status protocol.Status, owners
 	connection := TargetConnection{
 		State: "ready", Address: address, TargetID: id, BootID: health.BootID, LeaseGeneration: ownership.Generation, LeaseOwned: ownership.Owned,
 		leaseSeen: true, leaseOwned: ownership.Owned, leaseGeneration: ownership.Generation,
-		persistentMediaBound: protocol.PersistentMediaBound(status.CorePackage),
+		saveOnStop: protocol.SaveOnStop(status.CorePackage),
 	}
 	if err := protocol.CheckAPIVersion(health.APIVersion); err != nil {
 		connection.State = "version_mismatch"

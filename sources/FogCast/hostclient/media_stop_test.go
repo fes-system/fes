@@ -17,9 +17,15 @@ type sessionStopTransport func(*http.Request) (*http.Response, error)
 
 func (f sessionStopTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestSessionStopDurableBudgetAndSingleMutation(t *testing.T) {
-	for _, mode := range []string{"expected-bound", "explicit-bound", "retain-bound", "expected-volatile", "explicit-volatile", "explicit-unknown", "expected-ata-bound", "short-parent", "lost-response"} {
+	for _, mode := range []string{"expected-bound", "explicit-bound", "retain-bound", "expected-volatile", "explicit-volatile", "explicit-unknown", "expected-ata-bound", "explicit-nds", "expected-nds", "explicit-volatile-nds", "short-parent", "lost-response"} {
 		t.Run(mode, func(t *testing.T) {
 			p := &SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 9, ABI: SessionCoreABI{ID: "fes.computer", Major: 1}, ActiveInterfaces: []SessionCoreInterface{{ID: protocol.AtariStFloppyInterface().ID, Major: 1}, {ID: protocol.AtariStFloppyWriteInterface().ID, Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Interface: protocol.AtariStFloppyInterface(), MinBytes: 737280, MaxBytes: 737280, ChunkBytes: 512, State: protocol.MediaUnitReady, Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64), Revision: "absent"}}}}
+			if strings.HasSuffix(mode, "-nds") {
+				p.CoreID, p.ProgrammingProfile, p.PersistenceMode = protocol.NDSCore, protocol.NDSProfile, "persistent"
+				p.MediaUnits = nil
+				p.ActiveInterfaces = []SessionCoreInterface{{ID: protocol.NDSLoaderInterface, Major: 1},
+					{ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.fabric.de25-hps-window", Major: 1}}
+			}
 			if mode == "expected-ata-bound" {
 				saveable := false
 				p.ABI.Minor = 1
@@ -30,7 +36,9 @@ func TestSessionStopDurableBudgetAndSingleMutation(t *testing.T) {
 					State: protocol.MediaUnitReady, Saveable: &saveable,
 					Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: "ultima-vi", BaseMediaID: strings.Repeat("c", 64), Revision: "absent"}}}
 			}
-			if strings.Contains(mode, "volatile") {
+			if mode == "explicit-volatile-nds" {
+				p.PersistenceMode = "volatile"
+			} else if strings.Contains(mode, "volatile") {
 				p.MediaUnits[0].Persistence = nil
 			}
 			prior := SessionResult{ID: "session", State: "active", GameID: "st-desktop", Target: "kit", CorePackage: p}

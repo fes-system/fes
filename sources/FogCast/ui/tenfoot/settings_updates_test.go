@@ -719,7 +719,7 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	app.mu.Unlock()
 	app.HandleCommand(CmdSelect, now.Add(time.Second))
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		return !s.Settings.Busy && strings.Contains(s.Settings.Status, "Queued 1 updates")
+		return !s.Settings.Busy && len(mgr.Jobs()) == 1
 	})
 	if jobs := mgr.Jobs(); len(jobs) != 1 || jobs[0].TargetID != "sunset" {
 		t.Fatalf("expected sunset update queued after force-retrying failed source, got jobs=%+v", jobs)
@@ -1043,6 +1043,7 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 	} {
 		svc := &fakeUpdatesCatalogSvc{}
 		app := newTestApp(nil, 1280, 720)
+		app.client.paired = true // as on a kit: no host settings fetch to fail over the result
 		app.SetCatalogService(svc)
 		now := time.Now()
 		app.HandleCommand(CmdSettings, now)

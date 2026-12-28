@@ -57,8 +57,8 @@ func (a *App) SetRunningMachineModel(model func(coreID, packageID string, genera
 	a.runningMachineModel = model
 }
 
-// Only the surround follows the model. The keyboard and media controls
-// retain their own capability checks and machine family.
+// Gameplay and the Programming dock share the running case. Input and
+// media controls retain their own capability checks and machine family.
 func (a *App) surroundCaseLocked() string {
 	p := a.session.CorePackage
 	if a.nativeSessionDisplay && a.runningMachineModel != nil && a.session.State == "active" &&

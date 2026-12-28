@@ -80,6 +80,27 @@ func TestDiskImageClientMapsOldAgentAndStagesByDigest(t *testing.T) {
 	}
 }
 
+func TestNDSCardUpload(t *testing.T) {
+	sha := strings.Repeat("c", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/library/disk-images" || r.Header.Get(protocol.DiskImageHeader) != sha ||
+			r.Header.Get(protocol.ImageRoleHeader) != "nds" || r.ContentLength != 513 {
+			t.Error("wrong DS upload request")
+		}
+		_ = json.NewEncoder(w).Encode(protocol.DiskImageStatus{SHA256: sha, Staged: true, Size: r.ContentLength})
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	client := targetclient.NewClient(base, "secret", server.Client())
+	body := strings.Repeat("x", 513)
+	if _, err := client.StageDiskImage(context.Background(), sha, 513, strings.NewReader(body)); err == nil {
+		t.Fatal("partial disk sector sent")
+	}
+	if _, err := client.StageNDSCard(context.Background(), sha, 513, strings.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMachineCoreDataAndLaunchHeaders(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	settings := protocol.MachineSettings{Preset: 3, CodeProfile: 1, SBBase: 0x240, SBIRQ: 5, SBDMA: 1}
