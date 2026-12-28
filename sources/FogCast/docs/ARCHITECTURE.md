@@ -7448,13 +7448,19 @@ cleanly to idle without poisoning.
 
 For the PC286 persona, the same switch request accepts `game_id` and an
 `ata_disk` naming an already staged image, its size and its CHS geometry.
-The Linux agent resolves the staged image and per-game save root before sending
-the bound disk to the runtime; FesOS resolves the same request in its package
-store. Both start the paged ATA service and commit the disk while the 286 is
-held. Linux freezes and publishes the delta before replacement and retains the
-server until the guest is held; FesOS holds the guest and flushes before it
+The Linux agent (`internal/misterruntime/hdmi_pr_shell.go`) resolves and forwards
+the staged image and per-game save root without hardcoding a `pc286` persona
+check, leaving persona ATA-disk admission to `mister-runtime`; FesOS resolves
+the same request in its package store. Both start the paged ATA service and
+commit the disk while the 286 is held. Linux freezes and publishes the delta
+before replacement and retains the server until the guest is held; FesOS holds
+the guest and flushes before it
 releases the HPS window. A failed save prevents the switch. Kit tests are still
 needed to qualify boot and persistence on both environments.
+
+Native image package selection (`internal/targetimage/core_package_selection.go`,
+`packageCoreName`) accepts any valid `fes.<slug>` core ID (lowercase alphanumeric
+and internal hyphens) rather than a fixed allowlist.
 
 ### PC386 ATAPI CD-ROM media (unit 3)
 
