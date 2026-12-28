@@ -783,6 +783,11 @@ void TestFormat6DeclarativeSlots()
 	hash.Update(payload.data(), payload.size());
 	assert(opened.package_id == mister::native::Sha256Hex(hash.Final()));
 
+	mister::native::OpenedCorePackage chip;
+	const std::string chip_slot = "\n[[firmware.slots]]\nid = \"snes_dsp1\"\nrequired = false\ndelivery = \"mister-snes-chip\"\n"
+		"\n[[firmware.slots.files]]\nrole = \"dsp1\"\ntarget_index = 128\ncandidates = [\"dsp1.rom\"]\nsizes = [8192, 10240]\n";
+	assert(open_format(6, chip_slot, &chip).ok() && chip.descriptor.firmware.slots[0].delivery == "mister-snes-chip");
+
 	// Format 6 without media/firmware is also allowed.
 	mister::native::OpenedCorePackage bare;
 	assert(open_format(6, "", &bare).ok() && !bare.descriptor.has_media && !bare.descriptor.has_firmware);
@@ -1181,6 +1186,19 @@ void TestComputerCompatibilityComposesRecognizedInterfaces()
 	assert(check(minor).ok());
 	minor.abi.minor = 2;
 	assert(check(minor).code == mister::ErrorCode::unsupported_abi);
+	auto c64 = video;
+	c64.abi.minor = 1;
+	c64.interfaces.push_back({"fes.media.c64-disk-write", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.media.c64-disk", 1, 0, true});
+	assert(check(c64).ok());
+	c64.interfaces.push_back({"fes.media.c64-tape", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+	assert(check(c64).ok());
+	c64.abi.minor = 0;
+	assert(check(c64).code == mister::ErrorCode::unsupported_abi);
+
 	auto pcxt = video;
 	pcxt.abi.minor = 1;
 	pcxt.interfaces.push_back({"fes.media.pcxt-floppy", 1, 0, true});

@@ -1748,6 +1748,18 @@ func TestWorkbenchInstallCoreFromUSBAndCopyGame(t *testing.T) {
 		copyMu.Unlock()
 		return ok && hasExec("packages refresh")
 	})
+	for src, want := range map[string]string{
+		"/usb0/C64/games/Demo.TAP":   "/fesdata3/games/c64/Demo.TAP",
+		"/smb0/Commodore 64/one.tap": "/fesdata3/games/c64/one.tap",
+		"/usb0/commodore64/my.tap":   "/fesdata3/games/c64/my.tap",
+		"/usb0/Spectrum/one.tap":     "/fesdata3/games/spectrum/one.tap",
+		"/usb0/one.tap":              "/fesdata3/games/spectrum/one.tap",
+		"/smb0/c64/other.tzx":        "/fesdata3/games/spectrum/other.tzx",
+	} {
+		if got, ok := defaultUSBGameCopyDest(src); !ok || got != want {
+			t.Errorf("copy destination %q = %q, %t, want %q", src, got, ok, want)
+		}
+	}
 	if got, ok := defaultUSBGameCopyDest("notes.txt"); ok || got != "" {
 		t.Fatalf("expected unknown extension not to map to a games dir, got (%q, %t)", got, ok)
 	}

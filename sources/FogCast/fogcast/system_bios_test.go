@@ -31,12 +31,16 @@ func TestSystemBIOSComesFromTheGamesFolderWithoutASetting(t *testing.T) {
 		{ID: "psx", System: protocol.PsxPlatform, Path: psx},
 	}}
 
-	// Nothing yet: not launchable, and the launch says what to put where.
-	if s.PlatformLaunchable(protocol.NeoGeoPlatform) || s.neoGeoBIOSDir() != "" {
-		t.Fatal("Neo Geo launchable with no BIOS folder")
+	// No BIOS folder yet: launchable all the same, so the launch says what
+	// to put where instead of the kit starting the core without a BIOS.
+	if !s.PlatformLaunchable(protocol.NeoGeoPlatform) || s.neoGeoBIOSDir() != "" {
+		t.Fatalf("Neo Geo games folder without a BIOS folder: launchable=%v dir=%q", s.PlatformLaunchable(protocol.NeoGeoPlatform), s.neoGeoBIOSDir())
+	}
+	if s.PlatformLaunchable(protocol.N64Platform) {
+		t.Fatal("N64 launchable with no N64 games folder and no setting")
 	}
 	var admission *protocol.APIError
-	err := missingSystemBIOS(protocol.NeoGeoPlatform)
+	err := MissingSystemBIOS(protocol.NeoGeoPlatform)
 	if !errors.As(err, &admission) || !strings.Contains(err.Error(), "sp-s2.sp1 or neo-epo.sp1, 000-lo.lo, sfix.sfix or sfix.sfx") ||
 		!strings.Contains(err.Error(), "BIOS folder of your Neo Geo games folder") {
 		t.Fatalf("missing BIOS error = %v", err)

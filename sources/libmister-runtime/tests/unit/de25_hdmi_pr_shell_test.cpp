@@ -1704,7 +1704,8 @@ void PersonaDriverTests()
 		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaC64Disk;
 	phys_gp.build_lo = 0xc0030007u;
 	phys_gp.ack = false;
-	phys_gp.media_max_bytes = 174848u;
+	phys_gp.media_min_bytes = FesComputerC64DiskBytes;
+	phys_gp.media_max_bytes = FesComputerC64DiskBytes;
 	phys_gp.firmware_bytes = 36864u;
 	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
 	phys_gp.firmware_received = 0;

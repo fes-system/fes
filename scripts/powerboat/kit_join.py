@@ -8,8 +8,9 @@ file. ``de25_pool.py`` then offers it to jobs that accept joined kits.
 
 A joined kit belongs to the person who uses it, so its record is simply how that
 person left it. While the kit is free and idle, each pass brings the record up
-to date. A kit whose last job could not restore it stays out of the pool until
-its state matches the record again.
+to date, and so does the pool just before a job gets the kit. A kit whose last
+job could not restore it stays out of the pool until its state matches the
+record again.
 
 This never writes to a kit, and never touches a kit registered by hand. The pool
 reads developer mode and hold itself before every job, so a kit that is held,
@@ -220,6 +221,30 @@ def _differs(old: dict, new: dict, native: str) -> bool:
             or old.get("baseline_state_sha256") != hashlib.sha256(recorded.encode()).hexdigest())
 
 
+def _update_record(board: dict, old: dict | None, state: dict, **fields: object) -> list[str]:
+    """Write the kit's record if its state or address changed. Returns the names of what changed."""
+    record = {**(old or {}), **state, **fields}
+    changed = [key for key in (*STATE_KEYS, "address") if (old or {}).get(key) != record.get(key)]
+    if changed:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        record.update(verified_at_utc=now, source="kit_join.py: the state its owner left it in")
+        _write(Path(board["restore_baseline"]), json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return changed
+
+
+def renew(board: dict) -> str:
+    """Bring a free kit's record up to date for the job that is about to get it.
+
+    The caller holds the kit's locks. Its person may have changed the kit since the
+    last pass. Returns what changed, or "".
+    """
+    old = json.loads(Path(board["restore_baseline"]).read_text())
+    seen = read_state(probe(old["address"]), old["target_id"])
+    if old["joined"].get("mac") != seen["mac"]:
+        raise Unusable(f"its network address {seen['mac']} is not the recorded {old['joined'].get('mac')}")
+    return ", ".join(_update_record(board, old, {key: seen[key] for key in STATE_KEYS}))
+
+
 def join(target_id: str, address: str, old: dict | None) -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
     seen = read_state(probe(address), target_id)
@@ -255,15 +280,10 @@ def join(target_id: str, address: str, old: dict | None) -> str:
         address_file = Path(os.environ.get("DE25_JOINED_DIR") or DEFAULT_ADDRESS_DIR) / short
         if not address_file.is_file() or address_file.read_text().strip() != address:
             _write(address_file, address + "\n")
-        record = {
-            **(old or {}), **state, "schema": 1, "kit_id": board["kit_id"], "serial": serial, "target_id": target_id,
-            "address": address, "mac": mac, "capabilities": ["ssh"],
-            "joined": {"mac": mac, "since": old["joined"].get("since") if old else now},
-        }
-        changed = [key for key in (*STATE_KEYS, "address") if (old or {}).get(key) != record[key]]
-        if changed:
-            record.update(verified_at_utc=now, source="kit_join.py: the state its owner left it in")
-            _write(Path(board["restore_baseline"]), json.dumps(record, indent=2, sort_keys=True) + "\n")
+        changed = _update_record(
+            board, old, state, schema=1, kit_id=board["kit_id"], serial=serial, target_id=target_id,
+            address=address, mac=mac, capabilities=["ssh"],
+            joined={"mac": mac, "since": old["joined"].get("since") if old else now})
         if heading and free:
             return "refreshed " + ", ".join(changed) if changed else ""
         # The pool uses the kit as soon as this says FREE, so it comes last.

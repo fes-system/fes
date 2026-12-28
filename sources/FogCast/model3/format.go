@@ -14,10 +14,12 @@ const (
 	MaxRegions    = 16
 	MaxImageBytes = 256 << 20
 
-	InputModeVF3         uint32 = 0
-	InputModeBass        uint32 = 1
-	InputModeBassUpright uint32 = 2
-	InputModeSoccer      uint32 = 3
+	InputModeVF3                uint32 = 0
+	InputModeBass               uint32 = 1
+	InputModeBassUpright        uint32 = 2
+	InputModeSoccer             uint32 = 3
+	InputModeVehicleShift4      uint32 = 4
+	InputModeVehicleShiftUpDown uint32 = 5
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
@@ -39,11 +41,14 @@ const (
 	DefaultAdcLo uint32 = 0x80808080
 	DefaultAdcHi uint32 = 0x80808080
 
-	VF3InitSysP1         uint32 = 0xFFFFFFFF
-	VS2InitSysP1         uint32 = 0xFFFFFFFF
-	BassInitSysP1        uint32 = 0x01FFCFFF
-	BassUprightInitSysP1 uint32 = 0x01FFFFFF
-	BassInitAdcLo        uint32 = 0x00008080
+	VF3InitSysP1                uint32 = 0xFFFFFFFF
+	VS2InitSysP1                uint32 = 0xFFFFFFFF
+	BassInitSysP1               uint32 = 0x01FFCFFF
+	BassUprightInitSysP1        uint32 = 0x01FFFFFF
+	BassInitAdcLo               uint32 = 0x00008080
+	VehicleShift4InitSysP1      uint32 = 0xFFFFAFFF
+	VehicleShiftUpDownInitSysP1 uint32 = 0xFFFFFFFF
+	VehicleInitAdcLo            uint32 = 0x00000080
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16
@@ -161,7 +166,8 @@ func validateHeader(h Header) error {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
 	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass &&
-		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer {
+		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer &&
+		h.InputMode != InputModeVehicleShift4 && h.InputMode != InputModeVehicleShiftUpDown {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
 	if h.Stepping != Stepping10 && h.Stepping != Stepping15 {

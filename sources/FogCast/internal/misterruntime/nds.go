@@ -101,7 +101,7 @@ func (client *Client) ndsMutation(ctx context.Context, req any, id string, targe
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}
-	resp, err := decodeProtocol2Response(line)
+	resp, err := client.decodeReply(line)
 	invalid := protocol2MutationError{error: errInvalidRuntimeResponse, attempted: true}
 	if err != nil || resp.InspectedPackage != nil || resp.CoreData != nil || resp.MediaData != nil {
 		return Protocol2Response{}, invalid

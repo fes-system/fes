@@ -92,22 +92,32 @@ mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021e
 [cores."mister.pacman"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/puckman.zip", to = "mame/puckman.zip" }]
-mra = { repo = "Arcade-Pacman_MiSTer", commit = "9319fed97a8d793819cfe245c4da41e6a45a0350", path = "releases/Pac-Man - Puck Man (JP, Set 1).mra", sha256 = "48a6b1181758fb8ce936e779e660b7cae573a68d68e0582bf019d378f682a566" }
+mra = { repo = "Arcade-Pacman_MiSTer", commit = "74cfbff5c5e91d090ee32bd9a94e98aa0574b384", path = "releases/Pac-Man - Puck Man (JP, Set 1).mra", sha256 = "48a6b1181758fb8ce936e779e660b7cae573a68d68e0582bf019d378f682a566" }
 
 [cores."mister.pengo"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/pengo.zip", to = "mame/pengo.zip" }]
-mra = { repo = "Arcade-Pengo_MiSTer", commit = "6c204c20a075afe221c45cd89c66d909a5a3be39", path = "releases/Pengo (Set 1, Rev C).mra", sha256 = "0704b626b99b2fa06c412091eb586ef4ef8cfd0f2a078e779f771698a895cbd4" }
+mra = { repo = "Arcade-Pengo_MiSTer", commit = "6b3c996a85af51e2387ab979b9b89b1e12c01006", path = "releases/Pengo (Set 1, Rev C).mra", sha256 = "0704b626b99b2fa06c412091eb586ef4ef8cfd0f2a078e779f771698a895cbd4" }
 
 [cores."mister.timepilot"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/timeplt.zip", to = "mame/timeplt.zip" }]
-mra = { repo = "Arcade-TimePilot_MiSTer", commit = "f72a3665bbdfe9fb31b77353c8fcceb6aec4a3ee", path = "releases/Time Pilot.mra", sha256 = "4765c1208e1d2edb4edd5b9222e8a59866f5dc9588201a04578e94ac4e2abfb1" }
+mra = { repo = "Arcade-TimePilot_MiSTer", commit = "ad3f2915cb96c1c6524a623f41dfd525827e287c", path = "releases/Time Pilot.mra", sha256 = "4765c1208e1d2edb4edd5b9222e8a59866f5dc9588201a04578e94ac4e2abfb1" }
 
 [cores."mister.arkanoid"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/arkanoid.zip", to = "mame/arkanoid.zip" }]
 mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7", path = "releases/Arkanoid (W).mra", sha256 = "47a13f2a00a53bbc512e711bb28aee0db08479c0f2a4cb4ae0dfc40316b8c78d" }
+
+[cores."mister.ladybug"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/ladybug.zip", to = "mame/ladybug.zip" }]
+mra = { repo = "Arcade-LadyBug_MiSTer", commit = "e59ccc75e5b13df86b0c7890cab559050d4a6878", path = "releases/Lady Bug.mra", sha256 = "bdb2c75382ebdaf555e7fea83e7d82d097abd1d1103a0f1174ab9ea85c0e9d74" }
+
+[cores."mister.taitosj"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/elevator.zip", to = "mame/elevator.zip" }]
+mra = { repo = "Arcade-TaitoSystemSJ_MiSTer", commit = "291ab995e2642a94aef3fb94d9b706b9bc2083ca", path = "releases/Elevator Action.mra", sha256 = "019efef7363dfdda3fe0b1e50e78335de0223b47d0cdd66ffb6379be274a8cb3" }
 
 # Native Step 1.0 arcade family; FogCast refuses bare core-entry launches
 # without a verified Step 1.0 ROM set.

@@ -145,7 +145,7 @@ func removableEjectInterface(iface protocol.RuntimeContract) bool {
 	switch iface {
 	case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(),
 		protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface(),
-		protocol.SpectrumTapeInterface(), protocol.Zx81TapeInterface(),
+		protocol.C64TapeInterface(), protocol.SpectrumTapeInterface(), protocol.Zx81TapeInterface(),
 		protocol.SpectrumDiskInterface(), protocol.PcFloppyInterface(),
 		protocol.AtapiCdInterface():
 		return true

@@ -240,7 +240,7 @@ var (
 	tapeMedia = sessionMediaForm{capable: protocol.LiveMediaCapable, native: true}
 	// change-disk and eject-disk target unit 1 on a Spectrum with a disk drive,
 	// or unit 0 on single-disk home computers.
-	diskMedia = sessionMediaForm{capable: func(p *protocol.CorePackageStatus) bool { return diskCapable(p) || spectrumDiskCapable(p) }, native: true}
+	diskMedia       = sessionMediaForm{capable: func(p *protocol.CorePackageStatus) bool { return diskCapable(p) || spectrumDiskCapable(p) }, native: true}
 	changeDiskMedia = diskMedia
 	cassetteMedia   = sessionMediaForm{capable: cassetteCapable, native: true}
 )
@@ -326,8 +326,17 @@ func spectrumDiskCapable(p *protocol.CorePackageStatus) bool {
 }
 
 func cassetteCapable(p *protocol.CorePackageStatus) bool {
-	unit, ok := protocol.MediaUnit(p, protocol.SpectrumTapeUnit)
-	return ok && unit.Interface == protocol.SpectrumTapeInterface()
+	if unit, ok := protocol.MediaUnit(p, protocol.SpectrumTapeUnit); ok && unit.Interface == protocol.SpectrumTapeInterface() {
+		return true
+	}
+	return cassetteUnit(p) == protocol.C64TapeUnit
+}
+
+func cassetteUnit(p *protocol.CorePackageStatus) uint8 {
+	if unit, ok := protocol.MediaUnit(p, protocol.C64TapeUnit); ok && unit.Interface == protocol.C64TapeInterface() {
+		return unit.Unit
+	}
+	return protocol.SpectrumTapeUnit
 }
 
 // changeDiskThroughHostAPI inserts a household disk into the running machine
@@ -379,16 +388,16 @@ func diskUnitForPackage(p *protocol.CorePackageStatus) uint8 {
 
 func changeCassetteThroughHostAPI(ctx context.Context, origin, arg string) commandResult {
 	fail := func(err error) commandResult { return commandResult{err: err, exit: 1} }
-	mediaID, name, err := resolveCassetteArgument(ctx, origin, arg)
-	if err != nil {
-		return fail(err)
-	}
 	client := hostJSONClient()
 	prior, err := fetchCassetteSession(ctx, client, origin)
 	if err != nil {
 		return fail(err)
 	}
-	unit := protocol.SpectrumTapeUnit
+	unit := cassetteUnit(prior.CorePackage)
+	mediaID, name, err := resolveCassetteArgument(ctx, origin, arg, unit)
+	if err != nil {
+		return fail(err)
+	}
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
 	payload, _ := json.Marshal(protocol.LiveMediaRequest{Unit: &unit, MediaID: mediaID, Name: name})
 	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media", payload, &b, prior.ID, cassetteMedia)
@@ -405,7 +414,7 @@ func ejectCassetteThroughHostAPI(ctx context.Context, origin string) commandResu
 	if err != nil {
 		return fail(err)
 	}
-	unit := protocol.SpectrumTapeUnit
+	unit := cassetteUnit(prior.CorePackage)
 	b := protocol.DevelopmentMediaBinding{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, Target: prior.Target, TargetID: prior.TargetID}
 	payload, _ := json.Marshal(protocol.LiveMediaClearRequest{Unit: &unit})
 	after, err := postSessionMedia(ctx, hostMutationClient(), origin, "/api/v1/session/live-media/clear", payload, &b, prior.ID, cassetteMedia)
@@ -423,7 +432,7 @@ func fetchCassetteSession(ctx context.Context, client *http.Client, origin strin
 	return session, err
 }
 
-func resolveCassetteArgument(ctx context.Context, origin, arg string) (mediaID, name string, err error) {
+func resolveCassetteArgument(ctx context.Context, origin, arg string, unit uint8) (mediaID, name string, err error) {
 	if protocol.ValidateDigest(arg) == nil {
 		// A digest has no name; the host reads the media to tell a tape
 		// from a snapshot.
@@ -431,21 +440,27 @@ func resolveCassetteArgument(ctx context.Context, origin, arg string) (mediaID, 
 	}
 	before, err := os.Lstat(arg)
 	base := filepath.Base(arg)
-	if err != nil || !before.Mode().IsRegular() || !protocol.AdmitSpectrumCassetteName(base) || !protocol.AdmitSpectrumTapeSize(before.Size()) {
-		return "", "", protocol.CassetteMediaRequestError()
+	invalid := protocol.CassetteMediaRequestError()
+	if unit == protocol.C64TapeUnit {
+		invalid = protocol.C64TapeRequestError()
+		if err != nil || !before.Mode().IsRegular() || !protocol.AdmitC64TapeName(base) || !protocol.AdmitC64TapeSize(before.Size()) {
+			return "", "", invalid
+		}
+	} else if err != nil || !before.Mode().IsRegular() || !protocol.AdmitSpectrumCassetteName(base) || !protocol.AdmitSpectrumTapeSize(before.Size()) {
+		return "", "", invalid
 	}
 	file, err := os.Open(arg)
 	if err != nil {
-		return "", "", protocol.CassetteMediaRequestError()
+		return "", "", invalid
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(before, opened) {
-		return "", "", protocol.CassetteMediaRequestError()
+		return "", "", invalid
 	}
-	data, err := io.ReadAll(io.LimitReader(file, protocol.SpectrumTapeImageMaxBytes+1))
-	if err != nil || !protocol.AdmitSpectrumTapeSize(int64(len(data))) || int64(len(data)) != before.Size() {
-		return "", "", protocol.CassetteMediaRequestError()
+	data, err := io.ReadAll(io.LimitReader(file, before.Size()+1))
+	if err != nil || int64(len(data)) != before.Size() || (unit == protocol.C64TapeUnit && !protocol.ValidC64Tape(data)) {
+		return "", "", invalid
 	}
 	mediaID, err = importCoreMediaBytes(ctx, origin, data)
 	return mediaID, base, err

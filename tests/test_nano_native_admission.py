@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -85,6 +86,44 @@ class NativeAdmissionTests(unittest.TestCase):
                     path=m.projects[0]/'board/output.sof';path.unlink()
                     if mode=='symlink':path.symlink_to(m.extra)
                 with self.assertRaises((ValueError,FileNotFoundError)):m.load()
+
+    def test_extracted_historical_source_is_bound_to_git_and_sealed_snapshot(self):
+        for mode in ('unchanged', 'appearance', 'capture-change', 'git-mismatch', 'missing-history', 'missing-capture', 'symlink', 'during-validation'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                m=Model(Path(temp));name='sources/misteross/extracted/machine.sv';path=m.root/name
+                path.parent.mkdir(parents=True);path.write_bytes(b'historical source')
+                def git(*args):
+                    return subprocess.check_output(['git','-C',str(m.root),*args],stderr=subprocess.DEVNULL).decode().strip()
+                git('init','-q');git('config','user.email','fixture@example.invalid');git('config','user.name','fixture')
+                git('add',name);git('commit','-qm','historical source');revision=git('rev-parse','HEAD')
+                expected=sha(path);captured=m.projects[0]/'board/functional-source'/name
+                captured.parent.mkdir(parents=True);captured.write_bytes(path.read_bytes());path.unlink()
+                record=m.projects[0]/'board/hps/build-inputs.json';value=json.loads(record.read_text())
+                value.update(format=2,source_path='.',revision=revision,source_inputs={name:expected})
+                value['source_roots'].append(name);record.write_text(json.dumps(value))
+                if mode=='missing-history':
+                    value['revision']='0'*40;record.write_text(json.dumps(value))
+                    with self.assertRaisesRegex(ValueError,'recorded revision'):m.prepare()
+                    continue
+                if mode=='missing-capture':
+                    captured.unlink()
+                    with self.assertRaises(FileNotFoundError):m.prepare()
+                    continue
+                if mode=='git-mismatch':
+                    captured.write_bytes(b'wrong');value['source_inputs'][name]=sha(captured);record.write_text(json.dumps(value))
+                    with self.assertRaisesRegex(ValueError,'recorded revision'):m.prepare()
+                    continue
+                if mode=='during-validation':
+                    def validate(u,e):
+                        result=m.validate(u,e);path.write_bytes(b'historical source');return result
+                    with self.assertRaises(ValueError):m.prepare(validate)
+                    self.assertFalse(m.record.exists());continue
+                m.prepare();self.assertEqual(m.load(),m.value())
+                if mode=='appearance':path.write_bytes(b'historical source')
+                elif mode=='capture-change':captured.write_bytes(b'changed')
+                elif mode=='symlink':path.symlink_to(captured)
+                if mode!='unchanged':
+                    with self.assertRaises((ValueError,FileNotFoundError)):m.load()
 
     def test_receipt_and_memory_changes_cannot_reuse_validation(self):
         for field,value in [('ram_start',0x95000000),('hps_menu_project','/tmp/foreign'),('native_build_sources',{})]:

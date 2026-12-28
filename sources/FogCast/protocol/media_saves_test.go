@@ -41,6 +41,8 @@ func TestCoreMediaSavesFollowsTheDeclaredWriteContract(t *testing.T) {
 		{"ST writes", computer(0, required(AtariStFloppyInterface(), AtariStFloppyWriteInterface())), map[string]bool{DiskRole: true}},
 		{"ST without write", computer(0, required(AtariStFloppyInterface())), map[string]bool{DiskRole: false}},
 		{"ST write not required", computer(0, stOptionalWrite), map[string]bool{DiskRole: false}},
+		{"C64 D64 and Datassette", computer(1, required(C64DiskInterface(), C64DiskWriteInterface(), C64TapeInterface())), map[string]bool{DiskRole: true, CassetteRole: false}},
+		{"C64 wrong ABI", computer(0, required(C64DiskInterface(), C64DiskWriteInterface(), C64TapeInterface())), map[string]bool{DiskRole: false}},
 		{"C64 1541", computer(0, required(C64DiskInterface())), map[string]bool{DiskRole: false}},
 		{"PC/XT 1.1 writes", computer(1, required(PcxtFloppyInterface(), PcxtFloppyWriteInterface())), map[string]bool{DiskRole: true}},
 		{"PC/XT 1.1 without write", computer(1, required(PcxtFloppyInterface())), map[string]bool{DiskRole: false}},
