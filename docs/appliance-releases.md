@@ -224,6 +224,24 @@ An explicit `--agent-config`
 supports nonstandard provisioning. The legacy `make media` path remains available
 for direct-root images.
 
+### Pack the source code of a DE25 card
+
+A public DE25 card needs the source code of what it carries beside it
+([#80](https://github.com/fes-system/fes/issues/80)):
+
+```sh
+python3 scripts/de25_sources_archive.py --factory /path/managed-factory \
+  --cache /path/de25-linux-cache --repositories /path/clones --output /path/fes-de25-sources.tar
+```
+
+The archive belongs to that one factory output. It holds Buildroot's
+`legal-info` for the image and the compiler that built it, the exact Linux,
+U-Boot and Trusted Firmware-A sources, FES at every commit the image's own
+programs came from, and a `SOURCE.md` that explains them. The tool runs in the
+builder that made the image, takes that image's own FES commit for the
+configuration, and stops if a package or a source commit is missing. It changes
+no image input, so no image has to be rebuilt for it.
+
 ### Pack a card for public download
 
 `scripts/card_download.py` turns an unprovisioned card image into the files a
