@@ -4484,7 +4484,8 @@ game's system and the port's systems are searched first, then any other
 BIOS folder for a file the slot names, or the only file there of its size.
 Such a system is launchable once it has a games folder (or its setting is
 set), with or without a BIOS folder: Play then always reaches the host, whose
-launch says which file is missing and where to put it, and reads the folder
+launch says which file is missing and where to put it (`SafeTargetDiagnostic`
+lets exactly these host-built texts through to the launch answer), and reads the folder
 again at each launch, so a file uploaded since needs no restart. Before, a
 system without a BIOS folder was browse-only, and the kit fell back to
 starting its scanned games as plain cartridges, without the BIOS and
@@ -6648,6 +6649,13 @@ transition lock:
   generation changes before it resolves). An unsupported video latch clears on
   any observed `state|core` change (even while paused, deferring reconnect until
   resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  `monitor.js` also polls `GET /api/v1/targets` (`cache: "no-store"`) every
+  10 seconds (`TARGETS_POLL_INTERVAL_MS`) without overlapping in-flight fetches
+  or manual `Refresh Targets` clicks: when the set of enabled target names is
+  unchanged it performs a no-op, transient errors leave active tiles running,
+  and additions, removals, disables, or renames reconcile server tiles in place
+  while preserving unchanged tiles, saved tile preferences, and direct-kit
+  tiles (`pagehide` stops polling and cleans up resources).
   Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
   status bar with live status polling and zero media streams) and Hide (`×`,
   removing it from the grid and stopping both streams and status polling); kits
