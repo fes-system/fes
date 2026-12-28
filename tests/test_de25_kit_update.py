@@ -193,6 +193,7 @@ class KitUpdateTest(unittest.TestCase):
                 self.record_file.write_text(json.dumps({**self.record(), "kit_sw": NEW, "kit_sw_source_commit": head}))
                 return 0
             self.assertEqual(os.environ["FES_NIGHTLY_SOFTWARE_HEAD"], head)
+            self.assertEqual(os.environ["DE25_CAPTURE_MODE"], "network")
             if verdict is None:  # no turn
                 return 124
             (run_dir / "kit-software").mkdir(parents=True)

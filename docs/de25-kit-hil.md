@@ -519,8 +519,9 @@ claimed and trigger the documented recovery path; do not report HIL PASS.
 ## Restore baseline and recovery
 
 Each DE25 kit's restore baseline is its own record, separate from the Kit A/B
-baseline. No timer moves it to a newer `main`: whoever updates a kit's software
-or image also updates that kit's record.
+baseline. A daily pass moves the listed test kits and their records to the kit
+software of `main` ([DE25 test kits follow main](ops/kit-provisioning.md#de25-test-kits-follow-main)).
+Whoever changes a kit's software or image by hand also updates that kit's record.
 
 Before each exact-head package smoke, the Powerboat DE25 runner also builds and
 installs a managed DE25 kit-software bundle from that same full FES revision.

@@ -477,6 +477,8 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
   one. To try it again, delete `failed-commit`.
 - While updates fail, one GitHub issue is open. A pass that succeeds closes it.
 - Replace the test core when the software no longer accepts its shell version.
+  Take one that a nightly has passed with network capture, such as the ZX81: the
+  test may land on any DE25 kit, and only J8G has HDMI capture.
 
 Install `de25_kit_update.py` in `~/lander-hilq` next to `de25_pool.py` and
 `kit_join.py`, with the systemd user service `lander-de25-kit-update.service`
@@ -599,8 +601,8 @@ DE10 / shared host baseline ([AGENTS.md](../../AGENTS.md#kit-hil-baseline-tracki
   A failed candidate is latched and reported rather than retried
   automatically.
 
-DE25 kits have no promotion timer. Each kit's own restore baseline changes when
-somebody updates that kit.
+DE25 kits have no shared baseline. The daily update moves each listed kit's own
+record ([DE25 test kits follow main](#de25-test-kits-follow-main)).
 
 ## Roll back
 

@@ -262,15 +262,18 @@ def test_release(head: str, stamp: str) -> Path:
     core = ROOT / "test-core"
     package_head = (core / "commit").read_text().strip()
     run_dir = ROOT / "runs" / f"{stamp}-test-{head[:8]}"
-    # The runner calls J8G "D25". It builds the software from FES_NIGHTLY_SOFTWARE_HEAD.
+    # The runner calls J8G "D25". It builds the software from FES_NIGHTLY_SOFTWARE_HEAD. The kit's own
+    # network picture is needed: the capture card shows J8G, whichever kit the queue gave.
     runner = 'k=${DE25_SERIAL: -3}; [ "$k" != J8G ] || k=D25; exec bash "$0" "$k" "$@"'
-    os.environ["FES_NIGHTLY_SOFTWARE_HEAD"] = head
+    test_env = {"FES_NIGHTLY_SOFTWARE_HEAD": head, "DE25_CAPTURE_MODE": "network"}
+    os.environ.update(test_env)
     try:
         pool_job(run_dir, ["--needs-video", "network"],
                  ["bash", "-c", runner, str(HERE / "hil-de25-core.sh"), OWNER, package_head, str(core), str(run_dir)],
                  GATE_SECONDS)
     finally:
-        del os.environ["FES_NIGHTLY_SOFTWARE_HEAD"]
+        for name in test_env:
+            del os.environ[name]
     if not run_dir.exists():
         raise NoTurn("no kit was free for the test")
     built = run_dir / "kit-software"
