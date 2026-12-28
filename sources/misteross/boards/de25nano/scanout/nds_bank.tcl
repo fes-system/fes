@@ -85,6 +85,20 @@ proc nds_review {output} {
         set file [file join $output calibration-$index.rpt]
         set result [report_timing -setup -data_delay -from [nds_fitted $level] -to [nds_fitted $meta] -npaths 1 -file $file]
         if {[lindex $result 0] != 1} {error "missing calibration transfer for $model"}
+        # These registers are also reset consumers on the port clock.
+        # Keep a complete path summary for each bit in every delay family.
+        set held [get_registers -nowarn {fes_audio_inst|audio|held_sample[*]}]
+        set pcm [get_registers -nowarn {fes_audio_inst|audio|pcm[*]}]
+        set width [get_collection_size $held]
+        if {$width ni {20 32} || [get_collection_size $pcm] != $width} {
+            error "unexpected DS stereo register count"
+        }
+        foreach {role options} {setup {-setup} hold {-hold} data {-setup -data_delay}} {
+            set file [file join $output pcm-$index-$role.rpt]
+            set result [report_timing {*}$options -from $held -to $pcm -npaths 33 -nworst 1 \
+                -detail path_only -file $file]
+            if {[lindex $result 0] != $width} {error "incomplete DS stereo $role paths for $model"}
+        }
         incr index
     }
     close $timing

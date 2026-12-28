@@ -109,7 +109,7 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertIn('.UNIT0_MAX(UNIT0_MAX)',core)
         wrapper=(ROOT/'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v').read_text()
         self.assertEqual(re.findall(r'\.UNIT0_MAX\((.*)\)',wrapper),['`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES'])
-        header=(ROOT/'boards/de25nano/zx81-hps/generated/fes_de25_computer.vh').read_text()
+        header=(ROOT/'boards/de25nano/shared-rtl/generated/fes_de25_computer.vh').read_text()
         value=re.search(r"`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h([0-9a-f]+)\b",header)
         self.assertEqual(int(value[1],16),producer.DE25_ZX81_TAPE_MAX_BYTES)
 
@@ -130,7 +130,7 @@ class ZX81ProducerTests(unittest.TestCase):
 
     def test_capture_contains_the_real_profile_and_hdmi_helpers(self):
         captured=producer.computer(ROOT).capture_standard_board()
-        for name in ('zx81-hps/managed_bram.py','scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
+        for name in ('scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
                      'zx81-hps/fes_de25_zx81_min_standard.v','zx81-hps/fes_de25_audio.v',
                      'zx81-hps/standard-min-clocks.sdc','shared-rtl/fes_zx81_min_core.v',
                      'shared-rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):

@@ -14,8 +14,7 @@ from scripts import source_provenance, export_core_package as exporter
 from scripts.core_package import encode_manifest, read_package
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCERS = [importlib.import_module('scripts.build_fes_' + name)
-             for name in ('coleco', 'sms', 'sg1000')]
+PRODUCERS = [importlib.import_module('scripts.build_fes_coleco')]
 
 
 def git(root, *args):
@@ -147,31 +146,3 @@ class SourceProvenanceTests(unittest.TestCase):
                     producer.build(module, print_commands=True)
                 self.assertIn('command:', stdout.getvalue())
                 self.assertEqual(git(repo, 'status', '--porcelain'), '')
-
-    def test_dirty_oracles_stay_unsealed_and_module_relative(self):
-        for producer in PRODUCERS[1:3]:
-            with self.subTest(producer=producer.__name__):
-                repo, module = self.fixture(producer, True)
-                (repo / 'dirty').write_text('uncommitted')
-                with patch.object(producer, 'authenticate_quartus',
-                                  return_value=(Path('/fixture'), Path('/fixture/quartus_sh'), '17.0.2', 'fixture')), \
-                     patch.object(producer, '_run_quartus'), \
-                     patch.object(producer, 'validate_quartus_evidence', return_value={}):
-                    result = producer.compile_oracle(module, require_clean=False)
-                self.assertFalse(result['sealed'])
-                self.assertEqual(result['repository'], 'uncommitted')
-                self.assertEqual(result['revision'], '0' * 40)
-                self.assertEqual(set(result['inputs']), set(producer.PINNED_INPUTS))
-                self.assertFalse((module / producer.OUTPUT_RELATIVE / 'build-inputs.json').exists())
-
-    def test_clean_oracle_rechecks_entire_repository_after_compilation(self):
-        for producer in PRODUCERS[1:3]:
-            repo, module = self.fixture(producer, True)
-            def change(*args):
-                (repo / 'concurrent-edit').write_text('dirty')
-            with patch.object(producer, 'authenticate_quartus',
-                              return_value=(Path('/fixture'), Path('/fixture/quartus_sh'), '17.0.2', 'fixture')), \
-                 patch.object(producer, '_run_quartus', side_effect=change), \
-                 patch.object(producer, 'validate_quartus_evidence', return_value={}):
-                with self.assertRaisesRegex(ValueError, 'clean'):
-                    producer.compile_oracle(module)

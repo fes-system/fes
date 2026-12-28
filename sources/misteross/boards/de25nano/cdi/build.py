@@ -69,8 +69,7 @@ SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
            {COMMON + "rtl/sdram/" + name for name in SDRAM_FILES} |
            {BOARD + "pc386/" + name for name in WINDOW_FILES} |
            {CD_UNIT, RECORD, BOARD + "pc386/derive.py", COMMON + "generated/fes_pc386_atapi_cd.vh"} |
-           {BOARD + "machine/transport.py",
-            BOARD + "shared-rtl/fes_de25_hps_window_control.v",
+           {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
 
@@ -87,7 +86,6 @@ board = load(HERE.parent / "machine/board.py", "de25_cdi_machine_board")
 
 def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
-    shell = board.module(sources, BOARD + "machine/transport.py", "cdi_selected_transport")
     window = board.module(sources, BOARD + "pc386/derive.py", "cdi_selected_window_guard")
     files = {name: sources[BOARD + "cdi/" + name] for name in
              ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl")}
@@ -107,9 +105,7 @@ def component_files(sources):
     files["generated/fes_pc386_atapi_cd.vh"] = sources[COMMON + "generated/fes_pc386_atapi_cd.vh"]
     files["fes_hps_ddr_guard.v"], guard = window.retarget_window_guard(sources[COMMON + "rtl/fes_hps_ddr_guard.v"])
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
-    files["fes_de25_computer_transport.v"], record = shell.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
-    return files, {"fes_de25_computer_transport.v": record, "fes_hps_ddr_guard.v": guard}
+    return files, {"fes_hps_ddr_guard.v": guard}
 
 
 def project_files(sources):

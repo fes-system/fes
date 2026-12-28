@@ -50,6 +50,8 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
+		ScopeFocus:          a.settingsScopeFocus,
+		Places:              a.topBarPlacesLocked(),
 		Rows:                rows,
 		Loading:             a.settingsLoading,
 		Busy:                a.settingsBusy,
@@ -478,9 +480,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	if a.catalogSvc != nil {
 		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
 	}
+	rows = append(rows, SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"})
+	if !a.kitHost {
+		// The page lists a PC host's published cores, which an FES has none
+		// of: its cores come from Get More.
+		rows = append(rows, SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()})
+	}
 	rows = append(rows,
-		SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
-		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
 	if a.kitSoftware != nil {
@@ -699,7 +705,10 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "change", extra, leave)
 	}
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
-		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
+		base := settingsActionHint(kind, "open", topBarHint(kind), leave)
+		if a.settingsScopeFocus {
+			base = "Left/Right scope  Down settings  " + topBarHint(kind) + "  " + backWord(kind) + " " + leave
+		}
 		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
 	}
 	if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {

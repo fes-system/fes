@@ -346,8 +346,8 @@ The design package alone establishes none of the latter. See [acceptance](accept
 destination panel, which were removed. Captures are in the
 [references](references/README.md#home-game-info-and-the-system-view).
 
-- **Two tabs.** LB/RB switch between GAMES and SYSTEMS; the last tab used
-  opens next time. Home publishes its own destination
+- **Two tabs.** LB/RB step through the top bar: GAMES, SYSTEMS, Get More and
+  Settings, the same on all four. The last of the two tabs used opens next time. Home publishes its own destination
   (`destination_panel = "none"`), so the launcher draws no panel over it.
 - **GAMES.** A Continue strip (recently played, or a Finish setup banner
   while setup is unfinished), a filter rail and a cover shelf read a page at
@@ -481,8 +481,8 @@ covers the legend; here it says the running cartridge is fixed. Capture in
 
 ## Get More: retro restyle
 
-`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
-THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+`example.catalog` uses the retro look (2026-12): the top bar, CORES / ROOMS /
+THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with
 a detail panel, and its own legend (A install/apply, Y remove or cancel, X
 refresh, B back). It publishes no destination, so Confirm and Y reach the
 room. Captures in [references/get-more](references/get-more/).

@@ -111,7 +111,8 @@ func (a *App) refreshStorageRootsLocked() {
 			a.refreshTapePickerRootsLocked(a.tapePickerStatus)
 		}
 		if a.coreLibrary.Open && a.coreLibrary.PickID != "" && a.coreLibrary.Path == "" && !a.coreLibrary.Busy {
-			a.coreLibrary.Files = a.storagePickerRootsLocked(a.corePickerPurposeLocked())
+			s := &a.coreLibrary
+			s.Files, s.Index = retainPickerSelection(s.Files, a.corePickerRootsLocked(), s.Index, samePickerRow)
 		}
 	}()
 }

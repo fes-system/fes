@@ -77,7 +77,6 @@ TARGET_WEIGHTS: tuple[tuple[str, int, int], ...] = (
     ("sim-fes-pcxt", 4, 6),
     ("sim-fes-c64", 4, 6),
     ("sim-fes-z80", 4, 4),
-    ("sim-fes-riscv", 4, 4),
 )
 DEFAULT_TARGET_WEIGHT = (2, 3)
 
