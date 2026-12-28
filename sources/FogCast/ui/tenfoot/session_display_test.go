@@ -304,6 +304,8 @@ func startEmptyZX81Kit(t *testing.T, library string) *App {
 			writeKitDisplaySession(w, prior)
 		case "/api/v1/library/zx81-tapes":
 			_, _ = io.WriteString(w, `{"tapes":[]}`)
+		case "/api/v1/session/stop":
+			_, _ = io.WriteString(w, `{"state":"idle"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -348,6 +350,22 @@ func assertEmptyLibrarySelector(t *testing.T, app *App, dir string) {
 	if !parent || !eject || !typedPath {
 		t.Fatalf("empty folder was not entered: %+v", app.Snapshot().TapePicker.Rows)
 	}
+}
+
+func TestF12PickerShowsKeyboardExitToTenfoot(t *testing.T) {
+	app := startEmptyZX81Kit(t, t.TempDir())
+	app.NoteInput(InputKeyboard, 1)
+	for _, down := range []bool{true, false} {
+		app.HandlePlayHIDScancode("f12", hidKeyboardF12, down, time.Now())
+	}
+	waitFor(t, app, "picker", func(s Snapshot) bool { return s.TapePicker.Open && !s.TapePicker.Busy })
+	if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "Esc back  S Stop → Tenfoot") {
+		t.Fatalf("missing keyboard exit %q", hint)
+	}
+	app.HandleCommand(CommandFromKey("s"), time.Now())
+	waitFor(t, app, "returned to Tenfoot", func(s Snapshot) bool {
+		return s.Session.State == "idle" && !s.Session.ControlsOpen && !s.TapePicker.Open && !s.GPUParked
+	})
 }
 
 func TestF12OpensZX81SelectorWhenLibraryHasNoPFiles(t *testing.T) {

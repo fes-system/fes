@@ -18,6 +18,11 @@ func (a *App) tickSetupLocked(now time.Time) {
 	// person left them until setup is back on screen.
 	a.followSetupPairingLocked(now, a.setupRoomOpenLocked() && !a.settingsOpen)
 	if !a.setupRoomOpenLocked() {
+		// The games screen opened from Settings shows the games page
+		// address and PIN from room.setup_status() too.
+		if a.room != nil && a.room.ID() == gamesPlacesRoomID && now.Sub(a.setup.statusAt) >= setupStatusEvery {
+			a.publishSetupStatusLocked(now)
+		}
 		return
 	}
 	a.growDataPartitionForSetupLocked()

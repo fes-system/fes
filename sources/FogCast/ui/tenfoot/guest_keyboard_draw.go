@@ -99,6 +99,18 @@ func (k GuestKeyboard) message(snap Snapshot) string {
 	return snap.padHint("LB Shift  RB C=")
 }
 
+// Both the media picker and the focused keyboard describe the same second step.
+func programmingShortcut(kind InputKind, enabled bool) string {
+	key := "F "
+	if kind == InputGamepad {
+		key = "Y "
+	}
+	if enabled {
+		return key + "Full screen"
+	}
+	return key + "Programming"
+}
+
 func (k GuestKeyboard) hints(snap Snapshot) string {
 	if snap.Affinity == InputMouse {
 		return "Click outside to play"
@@ -114,15 +126,11 @@ func (k GuestKeyboard) hints(snap Snapshot) string {
 		}
 	}
 	if k.ProgrammingAvailable {
-		hints = "A Press  B Play  Y "
-		if snap.Affinity == InputKeyboard {
-			hints = "Enter Press  Esc Play  F "
+		hints = "Enter Press  Esc Play  "
+		if snap.Affinity == InputGamepad {
+			hints = "A Press  B Play  "
 		}
-		if k.ProgrammingEnabled {
-			hints += "Full screen"
-		} else {
-			hints += "Programming"
-		}
+		hints += programmingShortcut(snap.Affinity, k.ProgrammingEnabled)
 	}
 	if snap.Session.LoadTape {
 		hints += "  X Media"

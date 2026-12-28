@@ -92,7 +92,7 @@ func (s *Service) openAndHashSoundFont(path string) (string, int64, *os.File, er
 	return sha, info.Size(), file, nil
 }
 
-func (s *Service) prepareLaunchMidi(ctx context.Context, client any, binding *protocol.LibraryMachineBinding) error {
+func (s *Service) prepareLaunchMidi(ctx context.Context, client any, coreID string, binding *protocol.LibraryMachineBinding) error {
 	enabled, sfPath := s.midiLaunchConfig()
 	binding.MidiEnabled = &enabled
 	binding.SoundFont = nil
@@ -100,7 +100,7 @@ func (s *Service) prepareLaunchMidi(ctx context.Context, client any, binding *pr
 		return nil
 	}
 	if sfPath == "" {
-		return s.prepareBundledLaunchMidi(ctx, client, binding)
+		return s.prepareBundledLaunchMidi(ctx, client, coreID, binding)
 	}
 	sfClient, ok := client.(soundFontClient)
 	if !ok {
@@ -124,8 +124,8 @@ func (s *Service) prepareLaunchMidi(ctx context.Context, client any, binding *pr
 	return nil
 }
 
-func (s *Service) prepareBundledLaunchMidi(ctx context.Context, client any, binding *protocol.LibraryMachineBinding) error {
-	sf, ok := s.bundledSoundFont("fes.pc386")
+func (s *Service) prepareBundledLaunchMidi(ctx context.Context, client any, coreID string, binding *protocol.LibraryMachineBinding) error {
+	sf, ok := s.bundledSoundFontFor(coreID)
 	if !ok {
 		return nil
 	}

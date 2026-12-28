@@ -42,7 +42,7 @@ owners. Shared Coleco VDP and RAM changes select Coleco.
 Shared NMOS Z80 changes also select the standalone Z80 suite.
 The shared session-display plane and the model-setting block select the
 `application` simulations, which run their benches.
-The shared 6502 selects C64.
+The shared 6502 selects its own suite.
 The Coleco directory conservatively selects those same consumers because its
 generated headers are shared. Pong's directory also selects the demo, which
 uses its board models. New shared units, unclassified scripts, build graph

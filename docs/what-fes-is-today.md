@@ -48,10 +48,11 @@ from two places:
 The move out of fes is under way, not finished:
 
 - [fes-spectrum](https://github.com/fes-system/fes-spectrum),
-  [fes-atari-st](https://github.com/fes-system/fes-atari-st) and
-  [fes-zx81](https://github.com/fes-system/fes-zx81) have moved. fes no longer
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st),
+  [fes-zx81](https://github.com/fes-system/fes-zx81) and
+  [fes-c64](https://github.com/fes-system/fes-c64) have moved. fes no longer
   has a copy of any of them. fes-distribution pins the first two; the ZX81's
-  pin waits for the fes pin there to pass its removal.
+  and the C64's pins wait for the fes pin there to pass their removals.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -101,7 +102,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | --- | --- | --- | --- |
 | `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog; built from fes-zx81 |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
-| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
+| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog; built from fes-c64 |
 | `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
@@ -110,6 +111,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -127,8 +129,6 @@ packages, one per model.
 
 In development, with no registered recipe and in no published catalog:
 
-- **CD-i 490** (`sources/misteross/cores/fes-cdi`) has a DE25 development
-  package that has run on kits.
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
   development package that plays GDI discs; compatibility testing is under way.
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
@@ -232,7 +232,7 @@ there is a separate step.
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.
-[FES Open C64](../sources/misteross/firmware/c64/README.md) builds a free
+[FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
 

@@ -588,7 +588,8 @@ stream to the game and selects its Mega-CD drive and internal backup
 protocol. An unbound stream is rejected.
 
 A format-6 DE25 shell package can declare the optional `sega32x` firmware
-slot. Setting `firmware.mister.sega32x` to a local folder enables the
+slot. Setting `firmware.mister.sega32x` to a local folder, or putting the
+files in a 32X or Mega CD games folder's `BIOS` folder, enables the
 expansion for the slot's matching disc extensions. The folder supplies
 `32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
@@ -599,7 +600,8 @@ DE10 and packages without the slot.
 
 The `32x` library can use a DE25 `mister.megacd` package that also
 declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
-a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes), or
+put them in the 32X games folder's `BIOS` folder.
 This setting only applies to `.32x`. Raw, big-endian cartridges must
 have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
 sends the three ROMs in one `FESBOOT1` prefix followed by the linear
@@ -628,8 +630,8 @@ host joins the cartridge with the user's own BIOS into one FESNEO1 stream
 (`catalog/neogeo.go`); the runtime loads it through Main_MiSTer's `.neo` ioctl
 order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
 (`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
-and sizes) and resolve it from `[firmware.mister]`; pre-format-6 sealed packages
-fall back to legacy `firmware.neogeo_bios`. The BIOS stays on the user's host. The
+and sizes) and resolve it from `[firmware.mister]`; otherwise the BIOS folder comes
+from `firmware.neogeo_bios`, or the Neo Geo games folder's `BIOS` folder. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -661,8 +663,8 @@ content-addressed `FESM3R1\0` stream.
 On launch, FogCast (`PlatformLaunchable`, `directCDEntry`, `readModel3` in
 `fogcast/direct_cd.go`, `fogcast/core_packages_launch.go`, and
 `hostclient/session_client.go` with a 5-minute launch timeout) requires a
-DE25 `fes.model3` package declaring `fes.fabric.de25-model3-loader` `1.x`
-(`protocol.DeclaresModel3`), stages the `FESM3R1\0` image to the kit disk-image
+DE25 package with a non-empty core ID declaring `fes.fabric.de25-model3-loader` `1.x`
+(`protocol.DeclaresModel3`, dispatched by interface rather than literal core ID), stages the `FESM3R1\0` image to the kit disk-image
 store (`stageDiskImage`), and sends `LibraryMachineBinding.Model3Image` via
 `X-FogCast-Model3-Image` alongside the game ID. On the target, `mister-agent`
 verifies the staged file digest (`internal/misterruntime/model3.go`,
@@ -1981,7 +1983,11 @@ activated descriptor's `core.id` in cached `/v1/status`; host polling keeps that
 identity with the matching package generation and can restore it from the saved
 launch record when an older target omits it. Tenfoot therefore recognizes
 `fes.coleco` even when the runtime's supported-interface projection omits its
-optional bus 2.0 interface. The room resolves installed Coleco titles from the
+optional bus 2.0 interface. A session with a package is a native Coleco session
+only when that package is `fes.coleco` or offers `fes.expansion.coleco-bus` 2.x.
+Another core that plays the same platform, such as a MiSTer port, takes the
+ordinary play routes and never opens this room, although its session's system is
+`coleco`; the system decides only for a session without a package. The room resolves installed Coleco titles from the
 `fpga` catalog platform, constrained by `core_id=fes.coleco`; package-library
 entries are not indexed on the hardware platform named `coleco`. While idle,
 Tab/Search opens that same filtered platform shelf, including after Stop, so
@@ -3862,6 +3868,9 @@ launch snapshot: target name, TargetID, address, enabled state, the
 captured client, the bound
 node id, and the catalog row Ensure will check (package, ABI, media,
 firmware, ROM, and expansion slots). Ensure runs against that snapshot.
+Two-ROM source snapshots (`captureTwoROMSources`) select packages by inspecting
+the installed descriptor for `Format == 4` with two ROMs rather than matching a
+literal core ID.
 When that launch asked for placement, `meshplace.Place` runs after the
 snapshot and before Ensure. A selection of the bound executor is
 recorded on the session. A selection of another FPGA kit claims that
@@ -4171,8 +4180,7 @@ host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image (the kit inventory's
 `cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
-system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
-`sms`. A core plays its catalog `system`, and also a system whose row in
+system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `internal/systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
@@ -4398,6 +4406,28 @@ before it is kept. The library scanner skips a root's top-level `BIOS` folder
 (any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
 uploaded file is only offered: the person still chooses it in the system's
 Set up on the TV.
+
+Neo Geo, N64, PlayStation, Mega CD, PC Engine CD, Dreamcast and Nintendo DS
+games are opened by the host itself, which reads their BIOS from the same
+`BIOS` folder (`fogcast/system_bios.go`, `protocol.SystemBIOSes`) wherever the
+`[firmware]` setting for that system is empty, as it is on every kit. Neo Geo,
+N64 and DS parts must have their usual names (`sp-s2.sp1` or `neo-epo.sp1`,
+`000-lo.lo`, `sfix.sfix`; `boot.rom` or `pif.ntsc.rom`, `boot1.rom` or
+`pif.pal.rom`; `bios7.bin`, `bios9.bin`, `firmware.bin`); the others are any
+plain file of the BIOS's size. MiSTer port boot ROMs (the packages'
+`mister-ioctl` firmware slots, such as the GBA BIOS, the Famicom Disk System
+BIOS and the 32X SH-2 ROMs) work the same way where `[firmware.mister]` has
+no entry for the slot (`misterBootFiles`): the BIOS folders of the launched
+game's system and the port's systems are searched first, then any other
+BIOS folder for a file the slot names, or the only file there of its size.
+Such a system is launchable once its BIOS folder exists, and a launch with a
+file missing says which file to put there. The page lists each part, and
+each port boot ROM, as its own row marked `auto` (nothing to choose on the
+TV). A core the host opens this way gets no row for its package's own firmware
+ROM, which that launch never reads. `PUT /api/bios` for one takes a plain file under one of its names, or
+unpacks a ZIP: every file in it that is a part of that system's BIOS is kept
+under the name the host looks for, so MAME's `neogeo.zip` fills all three
+Neo Geo parts.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
@@ -6267,6 +6297,12 @@ mounted formats separately in top-level `media_units`. Those observations
 only supply artwork. Live swaps still require the existing package contracts.
 The focused picker uses the selected slot's interface to choose its illustration.
 
+The machine surround shows an F12 Menu key below the left badge while
+playing with controls available. On a capable native display the media
+picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
+With Programming enabled the same shortcut returns to full screen.
+In the F12 media picker, Esc goes back through folders and slots to play.
+S stops the running machine and returns to Tenfoot.
 The X shortcut switches between media and the machine keyboard within
 one focused plane. The picker retains its unit and navigation state.
 `guest_keyboard.go` describes physical keys, USB usages, geometry and
@@ -7087,12 +7123,22 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; Settings › Games folders lists the computer families
-(`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`), then every system an installed
-machine plays from files (the Games step's rows) and any other system with a
-folder or suggestion, with host suggestions, OSK editing, `X`
-removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
-out on paired kit launchers where `client.paired` is true).
+`on_resume()` on close; that action focuses the first folder of the system
+the Found screen row names. Settings › Games folders opens on **Add games**,
+which opens the same `example.setup-folders` room over Home outside setup
+(`room.setup.id` empty, so the header names the screen instead of the setup
+tabs and `room.setup_status()` is kept fresh for the games page address and
+PIN). Outside setup its Skip and Continue buttons become **Done**, the
+allowlisted `"games_places_done"` launcher action, and Found screen rows
+publish no destination; Done and B both close the room and reopen Settings ›
+Games folders on Add games. Below Add games, one row per folder FES reads,
+named by its place (this FES's card under `/media/fat/games`, a network share
+under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
+scan's word on that folder (matched by root id), `X` to stop reading it at
+once, Left/Right then A to file it under another system, and `Rescan all
+folders` with `Tick` polling while a scan runs (left out on paired kit
+launchers where `client.paired` is true). Typing a folder path on the pad and
+the per-family suggestion rows are gone.
 
 `example.catalog` (**Get More**) draws in the retro look with
 `destination_panel = "none"` and publishes no destination (`destination.clear`),
@@ -7373,8 +7419,9 @@ tenfoot Settings ("PC MIDI synth", persisted as pc_midi_synth in tenfoot.json, d
 No SoundFont binary is committed to the repository or OS rootfs image. When
 `[midi]` `soundfont` is empty and MIDI is enabled, FogCast stages the
 bundled/catalog free `TimGM6mb.sf2` SoundFont (`GPL-2.0-only`, Debian main,
-`kind = "soundfont"` under ADR 0014) for `fes.pc386` before launch (a catalog
-SoundFont overrides a bundled copy). If the host has no bundled/catalog
+`kind = "soundfont"` under ADR 0014) before launch using `bundledSoundFontFor(coreID)`,
+which matches the launching core's `CoreID` first and falls back to the sole bundled SoundFont
+when only one is bundled (a catalog SoundFont overrides a bundled copy). If the host has no bundled/catalog
 SoundFont, `mister-runtime` falls back to auto-discovering
 `/media/fat/fogcast/soundfonts/default.sf2` (or the first lexicographical
 `*.sf2`); if no SoundFont is present or an auto-discovered file fails to parse,

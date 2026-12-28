@@ -19,7 +19,7 @@ func DeclaresModel3(d corepackage.Descriptor) bool {
 	if (d.Format != 2 && d.Format != 6) ||
 		d.Target.Platform != "de25_nano" ||
 		d.Target.ProgrammingProfile != Model3Profile ||
-		d.Core.ID != Model3Core ||
+		d.Core.ID == "" ||
 		d.ABI.ID != "fes.computer" || d.ABI.Major != 1 {
 		return false
 	}

@@ -41,12 +41,12 @@ class RunnerTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / 'tests').mkdir()
         (self.root / 'scripts').mkdir()
-        (self.root / 'scripts' / 'build_thing.py').write_text("CORE = 'cores/fes-c64/rtl'\n")
+        (self.root / 'scripts' / 'build_thing.py').write_text("CORE = 'cores/fes-coleco/rtl'\n")
         files = {
             'test_pc286_vga': '',
             'test_pll_dsp': '',
             'test_menu_reads_pc286': "CORE = ROOT / 'cores/fes-pc286'\n",
-            'test_apple2_imports_c64': 'from scripts import build_thing\n',
+            'test_cartridge_imports_coleco': 'from scripts import build_thing\n',
             'test_machines_by_path': "BOARD = 'boards/de25nano/pcxt'\n",
             'test_kf8259_priority': '',
         }
@@ -60,8 +60,8 @@ class RunnerTests(unittest.TestCase):
         shared = ['test_machines_by_path', 'test_pll_dsp']
         self.assertEqual(self.chosen({'families': ['pc286'], 'modules': []}),
                          sorted(shared + ['test_kf8259_priority', 'test_menu_reads_pc286', 'test_pc286_vga']))
-        self.assertEqual(self.chosen({'families': ['c64'], 'modules': []}),
-                         sorted(['test_apple2_imports_c64'] + shared))
+        self.assertEqual(self.chosen({'families': ['coleco'], 'modules': []}),
+                         sorted(['test_cartridge_imports_coleco'] + shared))
         self.assertEqual(self.chosen({'families': ['pc386'], 'modules': []}),
                          sorted(['test_kf8259_priority'] + shared))
         self.assertEqual(self.chosen({'families': [], 'modules': ['test_pc286_vga']}),

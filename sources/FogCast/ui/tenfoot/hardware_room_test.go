@@ -225,6 +225,17 @@ function draw() gfx.clear("#101820") gfx.text("Coleco title selector", 20, 20, {
 	}
 }
 
+func TestMisterColecoVisionHasNoHardwareRoom(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	t.Cleanup(app.Stop)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.session = hostclient.SessionResult{System: "coleco", CorePackage: &hostclient.SessionCorePackage{CoreID: "mister.colecovision"}}
+	if app.colecoSessionLocked() {
+		t.Fatal("the MiSTer port was taken for the native ColecoVision")
+	}
+}
+
 func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 	var packageReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

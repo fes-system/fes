@@ -14,8 +14,10 @@ func machineMediaPanel(s Snapshot) bool {
 		s.Screen.contentWidth() >= 690 && s.Screen.contentHeight() >= 390
 }
 
-func keyboardShortcutRect(p listPanel) rectI {
-	return rectI{p.X + p.W - 217, p.Y + 6, 211, 46}
+func (s Snapshot) keyboardShortcutRect(p listPanel) rectI {
+	word := s.padHint(s.TapePicker.KeyboardHint)
+	width := max(211, retroMeasure(word, 22, gfx.WeightBold)+36)
+	return rectI{p.X + p.W - 6 - width, p.Y + 6, width, 46}
 }
 
 func drawMachineMedia(dev gfx.Device, s Snapshot, p listPanel, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -46,9 +48,9 @@ func drawMachineMedia(dev gfx.Device, s Snapshot, p listPanel, labels map[string
 	fill(x+3, y+3, w-6, p.H-6, paper)
 	fill(x+6, y+6, w-12, 46, ink)
 	line("drive-title", x+22, y+14, w-252, 25, paper, title)
-	if m.Keyboard {
-		b := keyboardShortcutRect(p)
-		word := s.padHint(westWord(s.Affinity) + "  Keyboard")
+	if m.KeyboardHint != "" {
+		b := s.keyboardShortcutRect(p)
+		word := s.padHint(m.KeyboardHint)
 		line("drive-keys", b.X+b.W-18-retroMeasure(word, 22, gfx.WeightBold), b.Y+9, b.W, 22, focus, word)
 	}
 	drawMachineMedium(dev, rectI{x + 16, y + 60, 144, 104}, m.Medium)
@@ -73,10 +75,17 @@ func drawMachineMedia(dev gfx.Device, s Snapshot, p listPanel, labels map[string
 	for i, text := range gfx.WrapTextWeight(status, 19, w-52, 2, gfx.WeightRegular) {
 		drawRetroLine(dev, labels, used, fmt.Sprintf("drive-status-%d", i), x+26, by+i*23, w-52, 19, gfx.WeightRegular, ink, text)
 	}
-	hint := selectWord(s.Affinity) + " select     " + detailsWord(s.Affinity) + " info     " + backWord(s.Affinity) + " back"
-	line("drive-hint", x+26, by+56, w-146, 20, ink, s.padHint(hint))
+	hintWidth := w - 52
 	if len(m.Rows) > p.Visible {
 		count := fmt.Sprintf("%d / %d", m.Index+1, len(m.Rows))
-		line("drive-index", x+w-26-retroMeasure(count, 20, gfx.WeightBold), by+56, 124, 20, ink, count)
+		width := retroMeasure(count, 20, gfx.WeightBold)
+		line("drive-index", x+w-26-width, by+56, width, 20, ink, count)
+		hintWidth -= width + 18
 	}
+	hint := s.padHint(m.Hint)
+	size := 20
+	for size > 15 && retroMeasure(hint, size, gfx.WeightBold) > hintWidth {
+		size--
+	}
+	line("drive-hint", x+26, by+56, hintWidth, size, ink, hint)
 }

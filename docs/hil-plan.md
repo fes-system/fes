@@ -31,7 +31,7 @@ Each changed path gets a class and a component:
   (`host:fogcast-api`, `host:fogcast`) or a core package (`core:<name>`,
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
   `bin/fogcast-kit`, the kit's FogCast host.
-- [FES Open C64](../sources/misteross/firmware/c64/README.md) runs on
+- [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) runs on
   both `core:c64` and `core:de25-c64`. Test the exact 36 KiB firmware through
   each package's normal launch path with no saved ROM choice. A smoke with
   private firmware cannot verify this artifact. The shared firmware staging

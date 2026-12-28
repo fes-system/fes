@@ -68,15 +68,8 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan(['sources/misteross/tools/unknown.py'], texts={})['decision'],
                          'FULL_IMAGE')
 
-    def test_c64_catalog_firmware_uses_both_kit_types(self):
+    def test_unknown_firmware_and_bundled_firmware(self):
         planner = hil_module()
-        for path in ('firmware/c64/basic.asm', 'firmware/c64/characters.py',
-                     'scripts/build_c64_openrom.py'):
-            plan = planner.plan(['sources/misteross/' + path], texts={})
-            self.assertEqual(plan['decision'], 'OVERLAY core:c64 core:de25-c64')
-            self.assertEqual(plan['kit_types'], ['DE10', 'DE25'])
-        self.assertEqual(planner.plan(['sources/misteross/firmware/c64/README.md'])['decision'],
-                         'NO_DEPLOY_CHANGE')
         self.assertEqual(planner.plan(['sources/misteross/firmware/other/code.asm'])['decision'],
                          'FULL_IMAGE')
         self.assertEqual(planner.plan(['scripts/bundled_firmware.py'])['decision'],
@@ -487,8 +480,8 @@ class HilPlanTest(unittest.TestCase):
         self.assertNotIn('core:ramtest-quartus', components)
         # An expansion archive imports each remaining -oss producer, so the
         # plan escalates them; their own rule still names the deployed core.
-        row = hil_module().classify_path('sources/misteross/scripts/build_fes_c64_oss.py')
-        self.assertEqual(row['component'], 'core:c64')
+        row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_oss.py')
+        self.assertEqual(row['component'], 'core:coleco')
         # The selected Coleco producer escalates through its video-part import,
         # but its own rule must still name the deployed core.
         row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_socket_v2.py')
@@ -499,7 +492,7 @@ class HilPlanTest(unittest.TestCase):
         scripts = 'sources/misteross/scripts/'
         texts = plan.script_texts()
         producers = (
-            'build_c64_slot_card.py', 'build_coleco_bus_diagnostic.py',
+            'build_coleco_bus_diagnostic.py',
             'build_coleco_sgm.py',
         )
         for name in producers:
@@ -509,7 +502,6 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
 
         for path in (
-            'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
         ):
@@ -529,14 +521,6 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
         self.assertIn(' <- ' + scripts + 'build_coleco_bus_diagnostic.py',
                       result['rows'][0]['rule'])
-
-        # Shared helpers also affect the archive producer that imports them.
-        for name, producer in (('c64_slots.py', 'build_c64_slot_card.py'),):
-            with self.subTest(helper=name):
-                result = plan.plan([scripts + name], texts)
-                self.assertEqual(result['decision'], 'FULL_IMAGE')
-                self.assertIn(scripts + producer,
-                              {row['path'] for row in plan.script_importers(scripts + name, texts)})
 
         # An ordinary core producer and documentation must not match the new rules.
         self.assertEqual(plan.classify_path(scripts + 'build_fes_ramtest_oss.py')['class'], 'overlay')
@@ -940,6 +924,14 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
             'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
+        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/cdi-clocks.sdc',
+                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
+            cdi = planner.plan(['sources/misteross/' + path], texts={})
+            self.assertEqual(cdi['decision'], 'OVERLAY core:de25-cdi', path)
+            self.assertEqual(cdi['kit_types'], ['DE25'])
+        for path in ('cores/fes-cdi/sim/cdi_main.cpp', 'boards/de25nano/cdi/sim.py', 'boards/de25nano/cdi/README.md'):
+            self.assertEqual(planner.plan(['sources/misteross/' + path], texts={})['decision'],
+                             'NO_DEPLOY_CHANGE', path)
         for de10_path, expected in (
                 ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
                 ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),

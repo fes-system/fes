@@ -228,14 +228,14 @@ type App struct {
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
-	settingsSuggestions       []hostclient.LibraryFolderSuggestion
 	settingsScan              hostclient.LibraryScanStatus
 	settingsScanReqSeq        uint64
 	settingsScanAppliedSeq    uint64
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
-	settingsFamilyOSKSystem   string
+	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
+	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
 	settingsRegionIndex       int
 	settingsOSKKind           settingsOSKKind
 	settingsOSKIndex          int

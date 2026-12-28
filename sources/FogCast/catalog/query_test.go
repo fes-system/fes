@@ -27,6 +27,7 @@ func TestDefaultPlatformsIncludesLaunchableAndBrowseOnly(t *testing.T) {
 		protocol.SystemGameBoy, protocol.SystemGameBoyColor, protocol.SystemGBA, protocol.SystemPCE,
 		protocol.SystemGameGear, protocol.SystemAtari2600, protocol.SystemAtari7800, protocol.SystemColecoVision,
 		protocol.SystemAtariLynx, protocol.SystemWonderSwan, protocol.SystemWonderSwanColor, protocol.SystemIntellivision,
+		protocol.SystemSG1000,
 	} {
 		if !catalog.Launchable(system) {
 			t.Fatalf("platform %q is not launchable", system)
@@ -38,8 +39,8 @@ func TestDefaultPlatformsIncludesLaunchableAndBrowseOnly(t *testing.T) {
 			launchable++
 		}
 	}
-	if launchable != 17 {
-		t.Fatalf("launchable rows = %d, want 17", launchable)
+	if launchable != 18 {
+		t.Fatalf("launchable rows = %d, want 18", launchable)
 	}
 	for _, system := range []protocol.System{protocol.SystemNES, protocol.SystemSMS} {
 		platform, ok := catalog.DefaultPlatforms().Lookup(system)
