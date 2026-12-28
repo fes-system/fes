@@ -138,7 +138,8 @@ def software(run_dir: Path, short: str, state: dict, target_id: str, *words: str
         raise Failed("could not read the kit's API credential")
     with tempfile.TemporaryDirectory() as private:  # mode 0700: the file holds the credential
         config = Path(private) / "config.toml"
-        config.write_text(f'selected_target = "de25"\n\n[[targets]]\nname = "de25"\nenabled = true\n'
+        config.write_text(f'selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n'
+                          f'[[targets]]\nname = "de25"\nenabled = true\n'
                           f'address = "http://{state["address"]}:8182"\ntarget_id = "{target_id}"\n'
                           f'agent = "{token}"\n')
         with (run_dir / "software.log").open("a") as output:

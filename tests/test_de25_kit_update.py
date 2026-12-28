@@ -48,10 +48,13 @@ elif "@@%s" in command:
     print("".join(f"\\n@@{{key}}\\n{{value}}" for key, value in parts.items()), end="")
 """
 GO = f"""#!{sys.executable}
-import json, sys
+import json, sys, tomllib
 path = "@ROOT@/kit.json"
 kit = json.load(open(path))
 words = sys.argv[1:]
+config = tomllib.load(open(words[words.index("--config") + 1], "rb"))
+if not (config["request_timeout_seconds"] > 0 and config["upload_timeout_seconds"] > 0):
+    sys.exit("LoadConfig refuses a configuration without them")
 kit["calls"].append(words[words.index("--action") + 1])
 if "activate" in words:
     bundle = words[words.index("--candidate") + 1]
