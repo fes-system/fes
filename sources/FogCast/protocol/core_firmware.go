@@ -14,7 +14,7 @@ func FirmwareAdmissionError(message string) *APIError {
 	if message == "" {
 		message = "required firmware is missing; import Coleco BIOS before launch"
 	}
-	return &APIError{Code: CodeBadRequest, Message: message, Phase: "admission"}
+	return &APIError{Code: CodeBadRequest, Message: message, Phase: "admission", ForUser: true}
 }
 
 // CoreComposition is catalog-side slot fill for one library title. Ready

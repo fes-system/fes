@@ -93,10 +93,13 @@ type APIError struct {
 	Cause error `json:"-"`
 	// StatusCode is set by clients that decode an HTTP error response. It is
 	// intentionally omitted from the wire envelope.
-	StatusCode int       `json:"-"`
-	Code       ErrorCode `json:"code"`
-	Message    string    `json:"message"`
-	Phase      string    `json:"phase,omitempty"`
+	StatusCode int `json:"-"`
+	// ForUser marks a Message this program worded for the user, such as which
+	// BIOS file to add. It is never decoded, so a remote cannot set it.
+	ForUser bool      `json:"-"`
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+	Phase   string    `json:"phase,omitempty"`
 	// NoChange is true only when a failed media mutation guarantees no mount change.
 	NoChange bool   `json:"no_change,omitempty"`
 	Expected string `json:"expected,omitempty"`
