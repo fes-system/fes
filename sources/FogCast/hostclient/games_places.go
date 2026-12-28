@@ -52,6 +52,8 @@ type GamesFolder struct {
 	Path    string `json:"path"`
 	Folders int    `json:"folders"`
 	Files   int    `json:"files"`
+	// Uncounted: the host ran out of time to count this folder.
+	Uncounted bool `json:"uncounted,omitempty"`
 }
 
 // GamesFolderListing is GET /api/v1/library/browse: a folder's folders.

@@ -38,7 +38,7 @@ func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (fog
 	if path != "/run/fogcast/usb/AAAA" {
 		return fogcast.GamesFolderListing{}, fogcast.ErrBrowseOutside
 	}
-	return fogcast.GamesFolderListing{Path: path, Folders: []fogcast.GamesFolderEntry{{Name: "NES", Path: path + "/NES", Files: 3}}}, nil
+	return fogcast.GamesFolderListing{Path: path, Folders: []fogcast.GamesFolderEntry{{Name: "NES", Path: path + "/NES", Files: 3}, {Name: "PSX", Path: path + "/PSX", Uncounted: true}}}, nil
 }
 
 func gamesPlacesClient(t *testing.T, service any) *hostclient.Client {
@@ -70,7 +70,7 @@ func TestGamesPlacesRoutes(t *testing.T) {
 		t.Fatalf("use of a missing drive %v", err)
 	}
 	listing, err := client.BrowseGamesFolder(ctx, "/run/fogcast/usb/AAAA")
-	if err != nil || len(listing.Folders) != 1 || listing.Folders[0].Files != 3 {
+	if err != nil || len(listing.Folders) != 2 || listing.Folders[0].Files != 3 || listing.Folders[0].Uncounted || !listing.Folders[1].Uncounted {
 		t.Fatalf("browse %+v %v", listing, err)
 	}
 	if _, err := client.BrowseGamesFolder(ctx, "/etc"); !errors.As(err, &status) || status.StatusCode != http.StatusBadRequest {
