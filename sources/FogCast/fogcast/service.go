@@ -318,6 +318,8 @@ type Service struct {
 	midiEnabled       bool
 	midiSoundFont     string
 	midiCache         midiDigestCache
+	serialMu          sync.Mutex
+	serial            protocol.SerialSettings
 	// kitHost is [core_packages] kit: this host drives only the kit's own
 	// agent at its loopback address. It never looks the agent up by mDNS
 	// and refuses settings edits to its target.

@@ -58,6 +58,46 @@ func colecoLibraryPackageContractsFixture(t *testing.T, abi, interfaces string) 
 	return testCorePackageArchive(t, manifest, payload)
 }
 
+// slottedLibraryPackageFixture is a format-6 MiSTer port with a slot for each
+// type of cartridge it takes.
+func slottedLibraryPackageFixture(t *testing.T) []byte {
+	t.Helper()
+	base := "../corepackage/testdata/core-bundle-v2/"
+	manifest, err := os.ReadFile(base + "manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{
+		{"format = 2", "format = 6"},
+		{`id = "fes.pong"`, `id = "mister.colecovision"`},
+		{`id = "fes.simple-game"`, `id = "fes.mister-shell"`},
+		{`id = "fes.video.fixed-720p60"`, `id = "fes.media.blob-stream"`},
+		{`id = "fes.gamepad"`, `id = "fes.media.blob"`},
+	} {
+		manifest = bytes.Replace(manifest, []byte(change[0]), []byte(change[1]), 1)
+	}
+	for i, extension := range []string{".col", ".sg"} {
+		manifest = append(manifest, fmt.Sprintf(`
+[[media.slots]]
+id = "cartridge%d"
+kind = "cartridge"
+transport = "mister-ioctl"
+target_index = %d
+required = false
+hot_swap = false
+writable = false
+extensions = [%q]
+min_bytes = 1
+max_bytes = 1048576
+`, i, i+1, extension)...)
+	}
+	payload, err := os.ReadFile(base + "payloads/fes-fixture.rbf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testCorePackageArchive(t, manifest, payload)
+}
+
 func testCorePackageArchive(t *testing.T, manifest, payload []byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
@@ -93,7 +133,7 @@ func newCoreEntryLaunchFixture(t *testing.T, raw []byte, title string, uploadDea
 	return newCoreEntryLaunchFixtureAt(t, t.TempDir(), raw, title, uploadDeadline...)
 }
 
-func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title string, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, catalog.CoreEntry, corepackage.Inspection) {
+func newInstalledPackageFixtureAt(t *testing.T, root string, raw []byte, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, corepackage.Inspection) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := catalog.OpenContext(ctx, root+"/catalog.db")
@@ -118,6 +158,13 @@ func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title st
 		t.Fatalf("import: %v new=%v", err, created)
 	}
 	base.inspection = protocol.CoreInspection{PackageID: inspection.PackageID, Descriptor: inspection.Descriptor, Compatible: true}
+	return s, client, inspection
+}
+
+func newCoreEntryLaunchFixtureAt(t *testing.T, root string, raw []byte, title string, uploadDeadline ...time.Duration) (*Service, *defaultMediaPackageClient, catalog.CoreEntry, corepackage.Inspection) {
+	t.Helper()
+	s, client, inspection := newInstalledPackageFixtureAt(t, root, raw, uploadDeadline...)
+	ctx := context.Background()
 	entry, err := s.CreateCoreEntry(ctx, title, inspection.PackageID)
 	if err != nil {
 		t.Fatal(err)

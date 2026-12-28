@@ -128,6 +128,9 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
+	if err := validateSavedCore(setup.CoreID); err != nil {
+		return catalog.CoreEntry{}, err
+	}
 	store, ok := s.catalog.(coreEntryCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)

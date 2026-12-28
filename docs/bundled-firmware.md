@@ -148,9 +148,10 @@ It takes a core family's own ROMs from the family's
 [`fes/firmware.toml`](native-core-repos.md#fesfirmwaretoml), so a family in its
 own repository keeps its ROM there.
 
-For the ZX81, it assembles the open ZX81 ROM and the work-in-progress open ZX80
-ROM into the one 12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
-[`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
+For the ZX81, in [fes-zx81](https://github.com/fes-system/fes-zx81), it
+assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the one
+12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
+[`build_zx81_openrom.py`](https://github.com/fes-system/fes-zx81/blob/main/scripts/build_zx81_openrom.py),
 which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
 text beside the image; `origins` and `sources` are the commit's assembler
 files, font and build scripts on GitHub, each with its SHA-256. The commit

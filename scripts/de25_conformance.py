@@ -73,7 +73,7 @@ TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equa
 # Pad button codes of the host's input events. "coin" is the R button: the
 # MiSTer arcade cores name R as their default for Coin ("jn,...,R").
 PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
-               "coin": 112}
+               "x": 109, "coin": 112}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
 

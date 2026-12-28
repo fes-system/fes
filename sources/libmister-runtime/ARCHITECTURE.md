@@ -504,6 +504,14 @@ verify the session. Guest RAM and media reside in FPGA LPDDR4 Bank B.
 The HPS DDR window serves frame and audio capture. The package must declare
 the optional native capture interface to present the two panels.
 
+For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
+routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
+The loader holds one snapshot per port for this guest. It combines both
+with the diagnostic keys, keeps the lid and pause bits and writes only
+the Keys register at offset `0x20`. Keyboard HID remains on GP and the
+board combines it with the loader input. Taking launcher focus releases
+both pads and lifts the pen. A new guest starts with neutral controls.
+
 Omit both `data_root` and `game_id` for volatile play. For a persistent
 session the caller supplies an existing absolute data root and the library
 game identity. During admission the runtime opens the root without following
@@ -1310,7 +1318,7 @@ core. `set_keyboard_hid` sends a nine-row USB HID snapshot. Since rows update
 independently, the driver sends key releases, modifier releases, modifier
 presses, then key presses; it neutralizes all nine first when its cache is
 unknown. A slow multi-row update can still expose intermediate states; this is
-not an atomic snapshot. `set_controller` uses
+not an atomic snapshot. The GP path for `set_controller` uses
 opcode 4 with a zero keypad. `insert_media` transfers into one declared unit
 while the machine keeps running and confirms MediaInfo ready; any failure after
 its first exchange ejects that unit once, realigning and re-identifying an

@@ -78,7 +78,7 @@ class C64ToolchainTests(unittest.TestCase):
             ), patch.object(toolchain_cache, "host_identity", return_value=host), patch.object(
                 toolchain_cache, "compiler_inventory", return_value=compiler
             ):
-                for name in hip.CUDA_PRODUCERS + ("build_fes_c64_oss",):
+                for name in hip.CudaLaneConfigurationTests.producers + ("build_fes_c64_oss",):
                     with self.subTest(producer=name):
                         producer = importlib.import_module(f"scripts.{name}")
                         self.assertEqual(

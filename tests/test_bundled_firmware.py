@@ -243,6 +243,35 @@ class BundledFirmwareTests(unittest.TestCase):
         self.assertTrue((ROOT / sf['licence_path']).is_file())
 
 
+FAMILY_CORE = """\
+version = 1
+family = "demo"
+cores = ["fes.demo"]
+"""
+FAMILY_FIRMWARE = """\
+[[firmware]]
+id = "fes-open-demo"
+name = "FES Open Demo ROMs"
+version = "open ROM"
+core_id = "fes.demo"
+rom_id = "machine-rom"
+file = "demo-openrom.bin"
+size = 12288
+builder = "scripts/build_demo_openrom.py"
+sources = [
+    "cores/fes-demo/openrom",
+    "cores/fes-demo/openrom-b",
+    "cores/fes-demo/openrom/font.txt",
+    "scripts/build_demo_openrom.py",
+    "scripts/z80asm.py",
+]
+licence = "GPL-2.0-or-later"
+licence_name = "GNU General Public License v2 or later"
+licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]
+notice = "Free."
+"""
+
+
 class CatalogOpenROMTests(unittest.TestCase):
     """--catalog stages FES's open ROMs from a commit of the tree."""
 
@@ -251,20 +280,19 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / 'tree'
         files = {
-            'sources/misteross/cores/fes-zx81/openrom/openrom.asm': b'zx81 main',
-            'sources/misteross/cores/fes-zx81/openrom/sysvars.inc': b'zx81 vars',
-            'sources/misteross/cores/fes-zx81/openrom/font.txt': b'font',
-            'sources/misteross/cores/fes-zx81/openrom-zx80/openrom.asm': b'zx80 main',
-            'sources/misteross/cores/fes-zx81/openrom-zx80/README.md': b'not a source',
-            'sources/misteross/scripts/build_zx81_openrom.py': b'build',
+            'sources/misteross/cores/fes-demo/openrom/openrom.asm': b'main',
+            'sources/misteross/cores/fes-demo/openrom/sysvars.inc': b'vars',
+            'sources/misteross/cores/fes-demo/openrom/font.txt': b'font',
+            'sources/misteross/cores/fes-demo/openrom-b/openrom.asm': b'second main',
+            'sources/misteross/cores/fes-demo/openrom-b/README.md': b'not a source',
+            'sources/misteross/scripts/build_demo_openrom.py': b'build',
             'sources/misteross/scripts/z80asm.py': b'asm',
             'sources/FogCast/licenses/spdx/GPL-2.0.txt': b'GPL-2.0 text',
             'config/core-recipes.toml':
-                b'version = 1\nfamilies = ["sources/misteross/cores/fes-zx81/fes/core.toml"]\n',
+                b'version = 1\nfamilies = ["sources/misteross/cores/fes-demo/fes/core.toml"]\n',
+            'sources/misteross/cores/fes-demo/fes/core.toml': FAMILY_CORE.encode(),
+            'sources/misteross/cores/fes-demo/fes/firmware.toml': FAMILY_FIRMWARE.encode(),
         }
-        for name in ('core.toml', 'firmware.toml'):
-            path = f'sources/misteross/cores/fes-zx81/fes/{name}'
-            files[path] = (ROOT / path).read_bytes()
         for name, data in files.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_bytes(data)
@@ -287,32 +315,32 @@ class CatalogOpenROMTests(unittest.TestCase):
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
-        self.assertEqual((list(staged), self.built), (['fes-open-zx81'],
-                          ['sources/misteross/scripts/build_zx81_openrom.py']))
-        zx81 = staged['fes-open-zx81']
-        self.assertEqual(zx81['format'], 2)
-        self.assertEqual((zx81['core_id'], zx81['rom_id']), ('fes.zx81', 'machine-rom'))
-        self.assertEqual(zx81['size'], 12288)
-        self.assertEqual(zx81['sha256'], sha(self.assemble('', self.root)))
-        self.assertEqual(zx81['licence'], 'GPL-2.0-or-later')
+        self.assertEqual((list(staged), self.built), (['fes-open-demo'],
+                          ['sources/misteross/scripts/build_demo_openrom.py']))
+        demo = staged['fes-open-demo']
+        self.assertEqual(demo['format'], 2)
+        self.assertEqual((demo['core_id'], demo['rom_id']), ('fes.demo', 'machine-rom'))
+        self.assertEqual(demo['size'], 12288)
+        self.assertEqual(demo['sha256'], sha(self.assemble('', self.root)))
+        self.assertEqual(demo['licence'], 'GPL-2.0-or-later')
         raw = f'https://raw.githubusercontent.com/fes-system/fes/{self.commit}/'
-        self.assertEqual([s['url'] for s in zx81['sources']], [
-            raw + 'sources/misteross/cores/fes-zx81/openrom/openrom.asm',
-            raw + 'sources/misteross/cores/fes-zx81/openrom/sysvars.inc',
-            raw + 'sources/misteross/cores/fes-zx81/openrom-zx80/openrom.asm',
-            raw + 'sources/misteross/cores/fes-zx81/openrom/font.txt',
-            raw + 'sources/misteross/scripts/build_zx81_openrom.py',
+        self.assertEqual([s['url'] for s in demo['sources']], [
+            raw + 'sources/misteross/cores/fes-demo/openrom/openrom.asm',
+            raw + 'sources/misteross/cores/fes-demo/openrom/sysvars.inc',
+            raw + 'sources/misteross/cores/fes-demo/openrom-b/openrom.asm',
+            raw + 'sources/misteross/cores/fes-demo/openrom/font.txt',
+            raw + 'sources/misteross/scripts/build_demo_openrom.py',
             raw + 'sources/misteross/scripts/z80asm.py',
         ])
-        self.assertEqual(zx81['sources'][0]['sha256'], sha(b'zx81 main'))
-        self.assertEqual(zx81['origins'], zx81['sources'][:1])
+        self.assertEqual(demo['sources'][0]['sha256'], sha(b'main'))
+        self.assertEqual(demo['origins'], demo['sources'][:1])
 
-        directory = Path(self.tmp.name) / 'out' / 'fes-open-zx81'
+        directory = Path(self.tmp.name) / 'out' / 'fes-open-demo'
         self.assertEqual(sorted(p.name for p in directory.iterdir()),
-                         ['LICENSE.txt', 'manifest.json', 'zx81-family-openrom.bin'])
+                         ['LICENSE.txt', 'demo-openrom.bin', 'manifest.json'])
         self.assertEqual((directory / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
-        self.assertEqual(json.loads((directory / 'manifest.json').read_text()), zx81)
-        self.assertEqual(zx81['licence_file'], 'LICENSE.txt')
+        self.assertEqual(json.loads((directory / 'manifest.json').read_text()), demo)
+        self.assertEqual(demo['licence_file'], 'LICENSE.txt')
 
     def test_rejects_an_unknown_rom_model(self):
         with self.assertRaisesRegex(ValueError, 'unknown open ROM'):
@@ -336,42 +364,40 @@ class CatalogOpenROMTests(unittest.TestCase):
 
     def test_sources_of_an_assembled_tree_are_the_familys_and_fes_own(self):
         # The assembled commit is on no server, so no URL may name it.
-        record = dict(repository='https://github.com/fes-system/fes-zx81', commit='a' * 40, fes_ref='f' * 40,
-                      files=['cores/fes-zx81/openrom/openrom.asm', 'scripts/build_zx81_openrom.py'])
+        record = dict(repository='https://github.com/fes-system/fes-demo', commit='a' * 40, fes_ref='f' * 40,
+                      files=['cores/fes-demo/openrom/openrom.asm', 'scripts/build_demo_openrom.py'])
         path = self.root / 'native-core-assembly.json'
         path.write_text(json.dumps(record))
         urls = [s['url'] for s in self.stage()[0]['sources']]
         raw = 'https://raw.githubusercontent.com/fes-system/'
-        self.assertIn(raw + 'fes-zx81/' + 'a' * 40 + '/cores/fes-zx81/openrom/openrom.asm', urls)
-        self.assertIn(raw + 'fes-zx81/' + 'a' * 40 + '/scripts/build_zx81_openrom.py', urls)
+        self.assertIn(raw + 'fes-demo/' + 'a' * 40 + '/cores/fes-demo/openrom/openrom.asm', urls)
+        self.assertIn(raw + 'fes-demo/' + 'a' * 40 + '/scripts/build_demo_openrom.py', urls)
         self.assertIn(raw + 'fes/' + 'f' * 40 + '/sources/misteross/scripts/z80asm.py', urls)
         self.assertFalse([url for url in urls if self.commit in url])
-        path.write_text(json.dumps(dict(record, repository='/local/fes-zx81')))
+        path.write_text(json.dumps(dict(record, repository='/local/fes-demo')))
         with self.assertRaisesRegex(ValueError, 'not on GitHub'):
             self.stage('other')
 
     def test_the_familys_builder_writes_the_image(self):
-        (self.root / 'sources/misteross/scripts/build_zx81_openrom.py').write_text(
+        (self.root / 'sources/misteross/scripts/build_demo_openrom.py').write_text(
             'import sys\nfrom pathlib import Path\nassert sys.argv[1] == "--image"\n'
-            'assert Path("cores/fes-zx81").is_dir()\nPath(sys.argv[2]).write_bytes(b"rom")\n')
+            'assert Path("cores/fes-demo").is_dir()\nPath(sys.argv[2]).write_bytes(b"rom")\n')
         entry, = fw.family_firmware(self.root)
         self.assertEqual(fw.assemble_family_rom(entry['builder'], self.root), b'rom')
-        self.assertIn(entry['id'], [e['id'] for e in fw.catalog_firmware(ROOT)])
 
     def test_refuses_a_bad_family_declaration(self):
-        text = (ROOT / 'sources/misteross/cores/fes-zx81/fes/firmware.toml').read_text()
         for old, new, problem in (
-                ('core_id = "fes.zx81"', 'core_id = "fes.c64"', "not one of the family's cores"),
+                ('core_id = "fes.demo"', 'core_id = "fes.c64"', "not one of the family's cores"),
                 ('rom_id = "machine-rom"\n', '', 'exactly'),
                 ('size = 12288', 'size = "12288"', 'size is a number'),
                 ('"scripts/z80asm.py"', '3', 'lists of paths'),
-                ('id = "fes-open-zx81"', 'id = "../other"', 'plain names'),
+                ('id = "fes-open-demo"', 'id = "../other"', 'plain names'),
                 ('../FogCast/', '../../../', 'outside the tree'),
                 ('[[firmware]]', '[[other]]', 'tables only')):
             with self.subTest(new=new):
-                self.assertIn(old, text)
+                self.assertIn(old, FAMILY_FIRMWARE)
                 with self.assertRaisesRegex(ValueError, problem):
-                    fw.read_family_firmware(text.replace(old, new, 1), 'firmware.toml', ['fes.zx81'])
+                    fw.read_family_firmware(FAMILY_FIRMWARE.replace(old, new, 1), 'firmware.toml', ['fes.demo'])
 
 
 if __name__ == '__main__':

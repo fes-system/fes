@@ -147,7 +147,6 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
         self.assertTrue(set(rows) <= recipes)
         self.assertNotIn('fes.menu', rows)
         self.assertNotIn('fes.pcxt', rows)
-        self.assertEqual(rows['fes.zx81']['label'], 'Sinclair ZX81')
         self.assertEqual(rows['fes.coleco']['label'], 'ColecoVision')
         self.assertEqual(rows['fes.coleco']['system'], 'coleco')
         self.assertEqual(rows['fes.ramtest']['standing'], 'supported')

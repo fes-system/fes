@@ -138,6 +138,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.setup_status() is the live state the network and update steps
 	// show (see SetupStatus); an empty table off setup.
 	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
+	t.RawSetString("qr", L.NewFunction(r.luaQR))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))

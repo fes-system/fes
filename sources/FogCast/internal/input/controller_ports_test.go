@@ -186,24 +186,50 @@ func TestControllerPortsTwelveButtonPads(t *testing.T) {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
-	press := func(port uint8, code remoteinput.Code) error {
-		return sink.Apply(protocol.InputFrame{Player: port, Device: 1, Kind: 1, Action: 1, Code: uint16(code)})
+	apply := func(port uint8, code remoteinput.Code, action remoteinput.Action) error {
+		return sink.Apply(protocol.InputFrame{Player: port, Device: 1, Kind: 1, Action: uint8(action), Code: uint16(code)})
 	}
-	_ = sink.bind(&ControllerBinding{PackageID: "eight", Generation: 1})
-	if err := press(0, remoteinput.ButtonX); err == nil || len(writes) != 0 {
-		t.Fatalf("an eight-button pad took X: %v %+v", err, writes)
+	if err := sink.bind(&ControllerBinding{PackageID: "eight", Generation: 1}); err != nil {
+		t.Fatal(err)
 	}
-	_ = sink.bind(&ControllerBinding{PackageID: "twelve", Generation: 2, XY: true, Shoulders: true})
-	for _, code := range []remoteinput.Code{remoteinput.ButtonA, remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
-		if err := press(1, code); err != nil {
-			t.Fatal(err)
+	for _, code := range []remoteinput.Code{remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR} {
+		if err := apply(0, code, remoteinput.ActionPress); err == nil || len(writes) != 0 {
+			t.Fatalf("an eight-button pad took %d: %v %+v", code, err, writes)
 		}
 	}
-	if last := writes[len(writes)-1]; last != (portWrite{"twelve", 2, 1, 0xf10, 0}) {
-		t.Fatalf("last write %+v", last)
+	ds := &ControllerBinding{PackageID: "twelve", Generation: 2, XY: true, Shoulders: true}
+	sink.setObservation(CoreObservation{Active: true, CoreID: protocol.NDSCore, Generation: ds.Generation, PackageID: ds.PackageID, Binding: ds})
+	if err := sink.bind(ds); err != nil {
+		t.Fatal(err)
 	}
-	if err := press(0, remoteinput.ButtonC); err == nil {
-		t.Fatal("a twelve-button pad took C")
+	// Both DS ports can hold all twelve bits. Keep port 0 held while
+	// populating port 1, then clear the buttons independently.
+	codes := [...]remoteinput.Code{
+		remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight,
+		remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonSelect, remoteinput.ButtonStart,
+		remoteinput.ButtonX, remoteinput.ButtonY, remoteinput.ButtonL, remoteinput.ButtonR,
+	}
+	for _, action := range []remoteinput.Action{remoteinput.ActionPress, remoteinput.ActionRelease} {
+		for port := uint8(0); port < 2; port++ {
+			for bit, code := range codes {
+				want := uint16(1<<(bit+1)) - 1
+				if action == remoteinput.ActionRelease {
+					want ^= 0xfff
+				}
+				before := len(writes)
+				if err := apply(port, code, action); err != nil {
+					t.Fatal(err)
+				}
+				if len(writes) != before+1 || writes[before] != (portWrite{"twelve", 2, port, want, 0}) {
+					t.Fatalf("port %d action %d code %d: writes %+v, want buttons %#x", port, action, code, writes[before:], want)
+				}
+			}
+		}
+	}
+	for _, code := range []remoteinput.Code{remoteinput.ButtonC, remoteinput.ButtonL2, remoteinput.ButtonR3} {
+		if err := apply(0, code, remoteinput.ActionPress); err == nil {
+			t.Fatalf("a twelve-button pad took %d", code)
+		}
 	}
 }
 

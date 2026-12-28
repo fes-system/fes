@@ -47,9 +47,9 @@ class AsyncInputBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
             async_inputs.bindings(self.fit)
 
-    def test_zx81_family_models_accept_only_the_zx81_recipe(self):
-        for core in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'):
-            record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_zx81_package.py',
+    def test_a_machine_accepts_only_its_own_recipe(self):
+        for core, producer in (('fes.pcxt-dos', 'pcxt'), ('fes.ramtest', 'ramtest')):
+            record = {'format': 1, 'recipe': f'boards/de25nano/producers/build_{producer}_package.py',
                       'revision': 'a' * 40, 'parameters': {
                           'core_id': core, 'standard_core': True,
                           'programming_profile': 'de25-linux-computer-v1'}}

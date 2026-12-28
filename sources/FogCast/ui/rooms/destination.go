@@ -97,6 +97,8 @@ var launcherActions = map[string]struct{}{
 	// Setup's Start step: the guided path or setting up by hand.
 	"setup_guided": {},
 	"setup_manual": {},
+	// Setup's Games step: go on without Pick your systems.
+	"setup_skip_systems": {},
 	// Setup's Controllers step: Swap A / B on the first listed pad.
 	"setup_swap_ab": {},
 	// Home in developer mode: keep new test jobs off the kit, or let them on.

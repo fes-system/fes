@@ -341,6 +341,10 @@ func (a *App) handleRoomLocked(cmd Command) {
 }
 
 func (a *App) handleRoomDetailLocked(cmd Command) bool {
+	if a.ndsSetup != nil {
+		a.handleNDSSetupLocked(cmd)
+		return true
+	}
 	if a.handleDetailRemoveConfirmLocked(cmd) {
 		return true
 	}
@@ -405,6 +409,10 @@ func (a *App) handleRoomChoiceLocked(cmd Command) {
 }
 
 func (a *App) applyRoomDestinationConfirmLocked() bool {
+	if a.canSetUpNDSLocked() {
+		a.openNDSSetupLocked()
+		return true
+	}
 	dest := a.roomDestinationLocked()
 	if !dest.Set() {
 		return false
@@ -508,7 +516,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	}
 	switch id {
 	case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume",
-		"setup_offline", "setup_static", "setup_update", "setup_channel", "setup_guided", "setup_manual":
+		"setup_offline", "setup_static", "setup_update", "setup_channel", "setup_guided", "setup_manual",
+		"setup_skip_systems":
 		a.runSetupActionLocked(id)
 	case "setup_swap_ab":
 		a.setupSwapABLocked()
@@ -588,6 +597,7 @@ func (a *App) openRoomDetailsForLocked(game hostclient.Game) {
 	if strings.TrimSpace(game.ID) == "" {
 		return
 	}
+	a.closeNDSSetupLocked()
 	a.roomDetail = game
 	a.detailOpen = true
 	a.carouselIndex = skipFailedCarousel(a.focusDetailLocked().ScreenshotIDs, a.shotFailedLocked, a.carouselIndex)

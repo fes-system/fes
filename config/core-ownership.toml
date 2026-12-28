@@ -19,7 +19,6 @@ version = 1
 [cores]
 "fes.menu" = ["cores/fes-menu", "cores/fes-splash"]
 "fes.pong" = ["cores/fes-pong"]
-"fes.zx81" = ["cores/fes-zx81"]
 "fes.coleco" = ["cores/fes-coleco"]
 "fes.c64" = ["cores/fes-c64"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
@@ -31,7 +30,6 @@ version = 1
 
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
-"fes.zx81" = ["boards/de25nano/zx81"]
 "fes.c64" = ["boards/de25nano/c64"]
 "fes.pcxt-dos" = ["boards/de25nano/pcxt"]
 "fes.ramtest" = ["boards/de25nano/ramtest", "boards/de25nano/ramtest_managed"]

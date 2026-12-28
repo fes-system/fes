@@ -37,7 +37,7 @@ def family_persona_files(pattern):
     return sorted({found for path in family_persona_modules() for found in path.parent.glob(pattern)})
 
 
-def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
+def _fake_revisions(personas=('idle', 'pong', '486sx'), *, pof_hash='a' * 64):
     revs = {
         'pr_base_b2': {
             'status': 'pass',
@@ -81,7 +81,7 @@ class ProducerUnitTests(unittest.TestCase):
             fingerprint = producer.quartus_cache_fingerprint(identities, execution, paths)
             static_key = producer.static_cache_key(static_shell, fingerprint)
             personas = [producer.persona_cache_key(producer.persona_cache_material(
-                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'zx81')]
+                static_key, 'c' * 64, pid, {})) for pid in ('idle', 'pong')]
             return static_key, personas
 
         original = keys('/host-a/quartus', 'a' * 64)
@@ -92,13 +92,12 @@ class ProducerUnitTests(unittest.TestCase):
             self.assertNotEqual(before, after)
 
     def test_selected_personas_and_control_build_id(self):
-        self.assertEqual(
-            producer.selected_personas('coleco,pc286,pcxt,486sx,idle,pong,zx81'),
-            ('idle', 'zx81', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'),
-        )
+        self.assertEqual(producer.selected_personas(','.join(reversed(producer.PERSONA_ORDER))),
+                         producer.PERSONA_ORDER)
+        self.assertEqual(producer.selected_personas('coleco,pc286,pcxt,486sx,idle,pong'),
+                         ('idle', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'))
         self.assertEqual(producer.selected_personas(['idle', 'pong', 'pcxt']), ('idle', 'pong', 'pcxt'))
-        self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
-        for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
+        for bad in ([], ['pong'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
                 producer.selected_personas(bad)
 
@@ -111,8 +110,8 @@ class ProducerUnitTests(unittest.TestCase):
             producer.VENDOR_LOCK: '4' * 64,
             'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
             'boards/de25nano/hdmi_pr_shell/pr_audio_mux.v': '6' * 64,
-            'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v': '7' * 64,
-            'cores/fes-zx81/rtl/zx81.v': '8' * 64,
+            'boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v': '7' * 64,
+            'cores/fes-demo/rtl/demo.v': '8' * 64,
             'boards/de25nano/mister_shell/machine_pll.ip': 'a' * 64,
             'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
             'cores/fes-common/rtl/fes_audio_output.v': 'c' * 64,
@@ -122,7 +121,7 @@ class ProducerUnitTests(unittest.TestCase):
         }
         tools = {'quartus': 'Version 26.3.0 sha256:' + 'b' * 64}
         params = {name: 'value-' + name for name in producer.STATIC_PARAMETERS}
-        params.update(personas='idle,zx81', execution_sha256='9' * 64, identity_policy='design-v1')
+        params.update(personas='idle,pong', execution_sha256='9' * 64, identity_policy='design-v1')
 
         def cid(inputs=source_inputs, tools=tools, params=params):
             return producer.control_build_id_for(
@@ -131,20 +130,20 @@ class ProducerUnitTests(unittest.TestCase):
         base = cid()
         self.assertIsNotNone(producer.HEX32_RE.fullmatch(base))
         static = producer.static_shell_projection(source_inputs, tools, params, roots)
-        self.assertNotIn('boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v', static['source_inputs'])
-        self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
+        self.assertNotIn('boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v', static['source_inputs'])
+        self.assertNotIn('cores/fes-demo/rtl/demo.v', static['source_inputs'])
         self.assertIn('boards/de25nano/hdmi_pr_shell/pr_audio_mux.v', static['source_inputs'])
         self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
 
         # Persona-only changes keep the id: persona RTL, persona shell wrapper,
         # persona selection, and host-bound execution identity.
-        for path in ('boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
+        for path in ('boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v', 'cores/fes-demo/rtl/demo.v'):
             with self.subTest(persona_input=path):
                 self.assertEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
-        without_zx81 = {k: v for k, v in source_inputs.items()
-                        if k not in ('cores/fes-zx81/rtl/zx81.v',
-                                     'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v')}
-        self.assertEqual(cid(inputs=without_zx81), base)
+        without_persona = {k: v for k, v in source_inputs.items()
+                        if k not in ('cores/fes-demo/rtl/demo.v',
+                                     'boards/de25nano/demo/hdmi_pr_persona/persona_demo_wrapper.v')}
+        self.assertEqual(cid(inputs=without_persona), base)
         self.assertEqual(cid(params={**params, 'personas': 'idle'}), base)
         self.assertEqual(cid(params={**params, 'execution_sha256': 'e' * 64}), base)
 
@@ -178,7 +177,7 @@ class ProducerUnitTests(unittest.TestCase):
         execution = {'version': 2, 'toolchain': 'quartus'}
         repo = 'https://github.com/fes-system/fes.git'
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'zx81'))
+        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'pong'))
         full = producer.create_build_record(MISTEROSS, repo, '1' * 40, identities, execution)
         self.assertNotEqual(build_identity(small), build_identity(full))
         static_small = producer.static_shell_for_record(MISTEROSS, small)
@@ -190,14 +189,14 @@ class ProducerUnitTests(unittest.TestCase):
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
-        persona_words = ('pc386', 'zx81', '486', 'pong', *sorted(family_persona_ids()), 'pc286', 'coleco', 'fes_pr_')
+        persona_words = ('pc386', '486', 'pong', *sorted(family_persona_ids()), 'pc286', 'coleco', 'fes_pr_')
         self.assertEqual([path for path in static_full['source_inputs']
                           if any(word in path for word in persona_words)], [])
         other_execution = {'version': 2, 'toolchain': 'quartus', 'kernel': 'other-host'}
-        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'zx81'))
+        moved = producer.create_build_record(MISTEROSS, repo, rev, identities, other_execution, personas=('idle', 'pong'))
         self.assertEqual(producer.static_shell_for_record(MISTEROSS, moved), static_small)
         other_tools = dict(identities, quartus='Version 26.4.0 sha256:' + 'c' * 64)
-        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'zx81'))
+        retooled = producer.create_build_record(MISTEROSS, repo, rev, other_tools, execution, personas=('idle', 'pong'))
         self.assertNotEqual(producer.control_build_id_for(producer.static_shell_for_record(MISTEROSS, retooled)),
                             producer.control_build_id_for(static_small))
 
@@ -218,14 +217,10 @@ class ProducerUnitTests(unittest.TestCase):
                          ['idle', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
-        from boards.de25nano.zx81 import firmware as zx81_firmware
         from scripts import pc386_quartus
         for src in pc386_quartus.MACHINE_SOURCES:
             self.assertIn(src, closure)
         for src in pc386_build.SOURCES:
-            rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
-            self.assertIn(rel, closure)
-        for src in zx81_firmware.INPUTS:
             rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
             self.assertIn(rel, closure)
         for required in (
@@ -245,8 +240,6 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
             'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-            'boards/de25nano/zx81/rtl/fes_zx81_min_core.v',
-            'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
             'boards/de25nano/hdmi_pr_shell/pcxt_pr_window_memory.v',
             'boards/de25nano/hdmi_pr_shell/persona_pcxt_wrapper.v',
@@ -274,13 +267,13 @@ class ProducerUnitTests(unittest.TestCase):
             producer.create_build_record(MISTEROSS, repo, rev, identities, execution, placement='bad-region')
 
     def test_signoff_check_enforces_timing_reuse_pof0_and_integrity(self):
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         ok = producer.signoff_check(_fake_revisions(personas), personas)
         self.assertTrue(ok['package_timing_admission'])
 
         neg = _fake_revisions(personas)
-        neg['persona_zx81_b2']['sta_worst_slack'] = -0.05
-        neg['persona_zx81_b2']['sta_negative_rows'] = [{'slack': '-0.050'}]
+        neg['persona_pong_b2']['sta_worst_slack'] = -0.05
+        neg['persona_pong_b2']['sta_negative_rows'] = [{'slack': '-0.050'}]
         with self.assertRaisesRegex(BuildError, 'STA timing'):
             producer.signoff_check(neg, personas)
 
@@ -290,7 +283,7 @@ class ProducerUnitTests(unittest.TestCase):
             producer.signoff_check(no_reuse, personas)
 
         bad_pof = _fake_revisions(personas)
-        bad_pof['persona_zx81_b2']['pfg']['slot0_rbf']['hash'] = 'c' * 64
+        bad_pof['persona_pong_b2']['pfg']['slot0_rbf']['hash'] = 'c' * 64
         with self.assertRaisesRegex(BuildError, 'POF0'):
             producer.signoff_check(bad_pof, personas)
 
@@ -298,7 +291,7 @@ class ProducerUnitTests(unittest.TestCase):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         execution = {'version': 2, 'toolchain': 'quartus'}
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
         static_shell = producer.static_shell_for_record(MISTEROSS, record)
@@ -366,19 +359,19 @@ class ProducerUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'static_shell source input differs'):
                 producer.verify_bundle(rewrite_manifest('forged-static-input', forge_input))
             def forge_param(body):
-                body['static_shell']['parameters']['personas'] = 'idle,zx81'
+                body['static_shell']['parameters']['personas'] = 'idle,pong'
             with self.assertRaisesRegex(BuildError, 'static_shell parameter set differs'):
                 producer.verify_bundle(rewrite_manifest('persona-param', forge_param))
             def drop_static(body):
                 del body['static_shell']
             with self.assertRaisesRegex(BuildError, 'static_shell keys differ'):
                 producer.verify_bundle(rewrite_manifest('no-static', drop_static))
-            self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'zx81'])
+            self.assertEqual([p['id'] for p in manifest['personas']], ['idle', 'pong'])
 
             # Tamper with a copy -> must fail closed.
             bad = root / 'tampered'
             shutil.copytree(dest, bad)
-            target = bad / 'persona_zx81.rbf'
+            target = bad / 'persona_pong.rbf'
             os.chmod(target, 0o644)
             target.write_bytes(b'corrupted')
             os.chmod(target, 0o444)
@@ -410,22 +403,22 @@ class ProducerUnitTests(unittest.TestCase):
 
             def empty_capture(body):
                 for entry in body['personas']:
-                    if entry['id'] == 'zx81':
+                    if entry['id'] == 'pong':
                         entry['capture'] = ''
             with self.assertRaisesRegex(BuildError, 'omitted or non-empty'):
                 producer.verify_bundle(rewrite_manifest('empty-capture', empty_capture))
 
             def wrong_capture(body):
                 for entry in body['personas']:
-                    if entry['id'] == 'zx81':
-                        entry['capture'] = 'pc386-native' if producer.PERSONAS['zx81'].get('capture') != 'pc386-native' else 'de25-native'
+                    if entry['id'] == 'pong':
+                        entry['capture'] = 'pc386-native' if producer.PERSONAS['pong'].get('capture') != 'pc386-native' else 'de25-native'
             with self.assertRaisesRegex(BuildError, 'capture mode differs'):
                 producer.verify_bundle(rewrite_manifest('wrong-capture', wrong_capture))
 
             # Export with capture in SPEC emits it in manifest.json and verifies.
             cap_dest = root / 'sealed-capture-bundle'
             cap_personas = dict(producer.PERSONAS)
-            cap_personas['zx81'] = dict(cap_personas['zx81'], capture='de25-native')
+            cap_personas['pong'] = dict(cap_personas['pong'], capture='de25-native')
             from unittest import mock
             with mock.patch.object(producer, 'PERSONAS', cap_personas):
                 producer.export_bundle(
@@ -442,7 +435,7 @@ class ProducerUnitTests(unittest.TestCase):
                 cap_manifest = producer.verify_bundle(cap_dest)
             by_id = {entry['id']: entry for entry in cap_manifest['personas']}
             self.assertNotIn('capture', by_id['idle'])
-            self.assertEqual(by_id['zx81']['capture'], 'de25-native')
+            self.assertEqual(by_id['pong']['capture'], 'de25-native')
 
     def test_sign_and_pack_archive_roundtrip_and_refusals(self):
         if shutil.which('openssl') is None:
@@ -450,7 +443,7 @@ class ProducerUnitTests(unittest.TestCase):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         execution = {'version': 2, 'toolchain': 'quartus'}
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        personas = ('idle', 'zx81')
+        personas = ('idle', 'pong')
         record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
                                               identities, execution, personas=personas)
         static_shell = producer.static_shell_for_record(MISTEROSS, record)
@@ -1880,7 +1873,6 @@ int main(int argc, char** argv) {{
             return module
 
         persona_paths = {
-            'zx81': MISTEROSS / 'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
         }
         for pid, ppath in persona_paths.items():

@@ -36,7 +36,10 @@ SOURCES = {
     "wdepth9.S": "d1fbb4ebb3a776e7120fa78fc65c5d9d11b45166c16d50a1fd0bd504ead20243",
     "image.py": "7a825a245c54c06980b651eb7e0248eb4d85ae594e545e63f3c1406679587508",
 }
+BUTTONS = Path(__file__).parent / "powerboat/de25_nds_smoke/buttons.S"
+BUTTONS_SHA256 = "be28ad59d044a7ff621055a25b109bd0a686dff0ed84839c8c353b5c7c2402ba"
 CARDS = {
+    "buttons": "e596527531fb2cd7bdf84bacb4536ec2bd8c66b3783f7bea1998efffbb0b24f7",
     "touch": "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
     "save": "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
     "capacity": "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
@@ -57,7 +60,11 @@ def build(work, guest):
     arm9 = "save9" if guest == "flash" else guest + "9"
     arm7 = "arm7" if guest in ("kites", "ribbons", "capacity", "regatta", "wdepth") else guest + "7"
     for cpu, address in ((arm9, "0x02000000"), (arm7, "0x03800000")):
-        if cpu == "clock7":
+        if guest == "buttons":
+            binary = cpu + ".o"
+            flags = ("--defsym", "ARM7=1") if cpu == "buttons7" else ()
+            run("arm-none-eabi-as", *flags, "-o", binary, "buttons.S")
+        elif cpu == "clock7":
             # Clock shares one source. Its ARM7 entry is position-independent.
             binary = "clock7.o"
             run("arm-none-eabi-as", "--defsym", "ARM7=1", "-o", binary, "clock9.S")
@@ -100,6 +107,13 @@ def prepare(package, output, prebuilt=None):
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError(f"review changed DS diagnostic source {path} before running its checks")
             (work / name).write_bytes(data)
+
+        # This controller probe belongs to the FES input path. It also
+        # runs on previously sealed family packages with the same loader.
+        buttons = BUTTONS.read_bytes()
+        if hashlib.sha256(buttons).hexdigest() != BUTTONS_SHA256:
+            raise ValueError("review changed DS controller probe before running its checks")
+        (work / "buttons.S").write_bytes(buttons)
 
         cards = {}
         for guest, expected in CARDS.items():

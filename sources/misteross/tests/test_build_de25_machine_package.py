@@ -322,9 +322,10 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(versions, {**{name: (1, 0) for name in shared_interfaces},
                                     'fes.fabric.de25-ata-paged': (1, 0),
                                     'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3),
-                                    'fes.capture.pc386-native': (1, 0)})
+                                    'fes.capture.pc386-native': (1, 0),
+                                    'fes.fabric.pc386-serial': (1, 0)})
         self.assertEqual([i['id'] for i in manifest['interfaces'] if not i['required']],
-                         ['fes.capture.pc386-native'])
+                         ['fes.capture.pc386-native', 'fes.fabric.pc386-serial'])
         # Format 2: no ROM map, and no ROM metadata.
         store = Path(tempfile.mkdtemp(prefix='de25-pc386-store-'))
         def discard():
@@ -429,7 +430,8 @@ class MachineProducerTests(MachineProducerFixture):
         (work / 'build-inputs.json').write_bytes(dx_record)
         manifest = tomllib.loads(pc386.manifest(dx_record, payload).decode())
         self.assertEqual([i for i in manifest['interfaces'] if not i['required']],
-                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False}])
+                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False},
+                          {'id': 'fes.fabric.pc386-serial', 'major': 1, 'minor': 0, 'required': False}])
         rates = json.loads(dx['guest_rates'])
         audio = clock['audio']
         self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), (audio.numerator, audio.denominator))

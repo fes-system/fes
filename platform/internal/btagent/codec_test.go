@@ -143,6 +143,13 @@ func propUint(name string, v uint32) fixtureProp {
 	return fixtureProp{name, "u", func(e *encoder) { e.u32(v) }}
 }
 
+func propRSSI(v int16) fixtureProp {
+	return fixtureProp{"RSSI", "n", func(e *encoder) {
+		e.pad(2)
+		e.buf = append(e.buf, byte(v), byte(uint16(v)>>8))
+	}}
+}
+
 func propString(name, v string) fixtureProp {
 	return fixtureProp{name, "s", func(e *encoder) { e.str(v) }}
 }

@@ -11,6 +11,7 @@
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
 #include "native/mpu401_tsf.hpp"
+#include "native/pc386_serial_service.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
 #include "native/core_package.hpp"
@@ -74,6 +75,15 @@
 namespace mister {
 namespace native {
 namespace {
+
+constexpr char kPc386SerialInterfaceID[] = "fes.fabric.pc386-serial";
+
+bool DeclaresOptionalInterface(const CoreDescriptor& descriptor, const char* id, int64_t major)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == id && interface.major == major) return true;
+	return false;
+}
 
 // Whether the machine declares interface id at 1.0, required: what picks its
 // media behaviour, never its core id.
@@ -448,6 +458,7 @@ public:
 	MediaDiskRecord save_memory_record_;
 	Pc386MidiConfig launch_midi_;
 	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
+	Pc386SerialConfig launch_serial_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
 };
@@ -477,6 +488,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 NativeHardware::~NativeHardware()
 {
 	SetFaultSink(nullptr);
+	StopSerialService();
 	ForgetPc386Cd();
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
@@ -1062,6 +1074,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			}
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopSerialService();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
@@ -1080,6 +1093,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopSerialService();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -1115,6 +1129,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopSerialService();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -1930,6 +1945,14 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_package_ && DeclaresDe25NdsLoader(active_package_->info().descriptor)) {
+		// The computer mailbox takes eight bits per port. Keep the whole
+		// snapshot together in the DS loader, independently of keyboard HID.
+		if (!nds_loader_ || keypad != 0 || !DeclaresMachineInterface(
+				active_package_->info().descriptor, generated::FesComputerInterfaceGamepadPortsID))
+			return {ErrorCode::unsupported_interface, "DS gamepad ports are inactive or keypad requested", "input"};
+		return nds_loader_->ApplyController(port, buttons, Deadline(clock_, timeouts_.core_io_ms));
+	}
 	if (active_package_ && DeclaresDe25Model3Loader(active_package_->info().descriptor)) {
 		if (!model3_loader_ || !model3_loader_->active() || keypad != 0)
 			return {ErrorCode::unsupported_interface, "Model 3 loader supports two gamepad ports without keypad", "input"};
@@ -3377,6 +3400,14 @@ void NativeHardware::StopMpu401Service()
 	}
 }
 
+void NativeHardware::StopSerialService()
+{
+	if (serial_service_) {
+		serial_service_->Stop();
+		serial_service_.reset();
+	}
+}
+
 Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
 	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
 	std::unique_ptr<Mpu401Sink> prepared_sink)
@@ -3439,6 +3470,19 @@ Error NativeHardware::PreparePc386Midi(AdmittedCorePackage* package, const Pc386
 	}
 	admitted->launch_midi_ = midi;
 	admitted->launch_midi_sink_ = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::PreparePc386Serial(AdmittedCorePackage* package, const Pc386SerialConfig& serial)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	std::string err;
+	if (!ValidatePc386SerialConfig(serial, &err))
+		return {ErrorCode::invalid_request, err, "admission"};
+	if (serial.mode != "off" && !DeclaresOptionalInterface(admitted->opened_.descriptor, kPc386SerialInterfaceID, 1))
+		return {ErrorCode::unsupported_interface, "package declares no pc386 serial bridge", "admission"};
+	admitted->launch_serial_ = serial;
 	return {};
 }
 
@@ -4346,6 +4390,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "mpu401", error});
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+		if (admitted->launch_serial_.mode != "off" &&
+			DeclaresOptionalInterface(admitted->opened_.descriptor, kPc386SerialInterfaceID, 1)) {
+			StopSerialService();
+			std::unique_ptr<Pc386SerialService> svc(new Pc386SerialService);
+			error = svc->Start(disk_window_, admitted->launch_serial_);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "pc386_serial", error});
+			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+			serial_service_ = std::move(svc);
+		}
 	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
@@ -4708,6 +4762,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopSerialService();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
@@ -4721,6 +4776,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopSerialService();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}

@@ -577,3 +577,16 @@ func TestBlockedSiblingStaysUntilRefreshReclassifiesIt(t *testing.T) {
 		t.Fatalf("emu dropped while blocked %+v", dest.Candidates)
 	}
 }
+
+func TestNDSCardSourceKindRoundTrip(t *testing.T) {
+	r := newRoom(t, memPack(t, "ds-source", "function load() end\nfunction draw() end", nil), Options{Services: &fakeServices{}})
+	for _, kind := range []string{"raw", "zip", ""} {
+		g := hostclient.Game{ID: "beacon", System: "nds", Kind: kind, State: "available", RootOnline: true}
+		rows := r.gamesTable([]hostclient.Game{g})
+		delete(r.games, g.ID)
+		got := r.gamesFromLua(rows)
+		if len(got) != 1 || got[0].Kind != kind || got[0].Launchable {
+			t.Fatalf("source %q, got %+v", kind, got)
+		}
+	}
+}

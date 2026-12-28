@@ -57,8 +57,8 @@ not accept this image. See [core status](../../../docs/core-status.md).
 
 ### FES image package set
 
-The image selector supports ten core IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
-`fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`,
+The image selector supports eight core IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
+`fes.coleco`, `fes.c64`, `fes.spectrum`, `fes.ramtest`,
 `fes.atari-st`, using sealed
 format-2, format-3, or format-4 packages. The factory `fes.coleco` package uses
 format 4 and requires `rom-map.json`. `fes.menu` is idle display firmware, not a
@@ -68,14 +68,14 @@ core is loaded over the network on a running kit
 ([Run a core on a kit](../../../docs/run-a-core.md)).
 See [core status](../../../docs/core-status.md) for exact-artifact evidence.
 
-The following is the complete ten-ID input example for the selector interface;
+The following is the complete eight-ID input example for the selector interface;
 it requires sealed packages and sufficient image capacity before use. It does
 not describe the current default image. The ordered, comma-separated package
 set and each selected core's trusted absolute inputs reach image fetch, build
 and verification:
 
 ```sh
-export FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.sms,fes.sg1000,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
+export FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
 export FES_MENU_PACKAGE_DIR='/absolute/path/to/<menu-package-id>'
 export FES_MENU_PACKAGE_SELECTION=/absolute/path/to/fes-menu.package-selection.toml
 export FES_PONG_PACKAGE_DIR='/absolute/path/to/<pong-package-id>'
@@ -84,10 +84,6 @@ export FES_ZX81_PACKAGE_DIR='/absolute/path/to/<zx81-package-id>'
 export FES_ZX81_PACKAGE_SELECTION=/absolute/path/to/fes-zx81.package-selection.toml
 export FES_COLECO_PACKAGE_DIR='/absolute/path/to/<coleco-package-id>'
 export FES_COLECO_PACKAGE_SELECTION=/absolute/path/to/fes-coleco.package-selection.toml
-export FES_SMS_PACKAGE_DIR='/absolute/path/to/<sms-package-id>'
-export FES_SMS_PACKAGE_SELECTION=/absolute/path/to/fes-sms.package-selection.toml
-export FES_SG1000_PACKAGE_DIR='/absolute/path/to/<sg1000-package-id>'
-export FES_SG1000_PACKAGE_SELECTION=/absolute/path/to/fes-sg1000.package-selection.toml
 export FES_C64_PACKAGE_DIR='/absolute/path/to/<c64-package-id>'
 export FES_C64_PACKAGE_SELECTION=/absolute/path/to/fes-c64.package-selection.toml
 export FES_SPECTRUM_PACKAGE_DIR='/absolute/path/to/<spectrum-package-id>'
@@ -117,8 +113,6 @@ The canonical per-core names and build-input prefixes are:
 | `fes.pong` | `fes-pong.package-selection.toml` | `fes-pong.package.toml` | `fes_pong` |
 | `fes.zx81` | `fes-zx81.package-selection.toml` | `fes-zx81.package.toml` | `fes_zx81` |
 | `fes.coleco` | `fes-coleco.package-selection.toml` | `fes-coleco.package.toml` | `fes_coleco` |
-| `fes.sms` | `fes-sms.package-selection.toml` | `fes-sms.package.toml` | `fes_sms` |
-| `fes.sg1000` | `fes-sg1000.package-selection.toml` | `fes-sg1000.package.toml` | `fes_sg1000` |
 | `fes.c64` | `fes-c64.package-selection.toml` | `fes-c64.package.toml` | `fes_c64` |
 | `fes.spectrum` | `fes-spectrum.package-selection.toml` | `fes-spectrum.package.toml` | `fes_spectrum` |
 | `fes.ramtest` | `fes-ramtest.package-selection.toml` | `fes-ramtest.package.toml` | `fes_ramtest` |

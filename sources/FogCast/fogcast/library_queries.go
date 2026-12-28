@@ -86,7 +86,7 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 			if err != nil {
 				return catalog.Page{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 			}
-			if picked, ok := preferredSurvivingDump(variants, query, coreEntryGameIDs); ok {
+			if picked, ok := recentEdition(ctx, game.ID, variants, query, coreEntryGameIDs); ok {
 				return catalog.Page{Games: []catalog.Game{picked}}, nil
 			}
 			continue
@@ -137,7 +137,7 @@ func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struc
 	return ok
 }
 
-func preferredSurvivingDump(games []catalog.Game, query catalog.Query, coreEntryGameIDs map[string]struct{}) (catalog.Game, bool) {
+func recentEdition(ctx context.Context, playedID string, games []catalog.Game, query catalog.Query, coreEntryGameIDs map[string]struct{}) (catalog.Game, bool) {
 	surviving := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
 		if matchesCoreEntryGameID(game, coreEntryGameIDs) && catalog.MatchesQueryFilters(game, query) {
@@ -146,6 +146,18 @@ func preferredSurvivingDump(games []catalog.Game, query catalog.Query, coreEntry
 	}
 	if len(surviving) == 0 {
 		return catalog.Game{}, false
+	}
+	// Paired Home opens Continue by ID. A preferred sibling can be a ZIP
+	// or a different DS card with its own save. Keep the played card only
+	// if it is still available and passed the same filters as its siblings.
+	if PairedTargetFromContext(ctx) != "" {
+		for _, g := range surviving {
+			if g.ID == playedID && g.System == protocol.NDSPlatform && g.Kind == catalog.SourceKindRaw &&
+				g.RootOnline && g.State == catalog.SourceStateAvailable {
+				g.VariantCount = len(surviving)
+				return g, true
+			}
+		}
 	}
 	return catalog.PreferredDump(surviving, query.PreferredRegions), true
 }
@@ -300,7 +312,7 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 			if err != nil {
 				return catalog.Page{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 			}
-			picked, ok := preferredSurvivingDump(variants, query, coreEntryGameIDs)
+			picked, ok := recentEdition(ctx, game.ID, variants, query, coreEntryGameIDs)
 			if !ok {
 				continue
 			}
