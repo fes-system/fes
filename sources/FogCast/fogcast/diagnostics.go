@@ -34,6 +34,10 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == romAdmissionMessage {
 			return "Select a matching firmware or ROM file for this core package before launch.", "admission"
 		}
+		// Which BIOS file to put where: host-built from fixed system data.
+		if remote.Phase == "admission" && isMissingSystemBIOSMessage(remote.Message) {
+			return remote.Message, "admission"
+		}
 	case protocol.CodeUnsupportedOperation:
 		if remote.Phase == "admission" && (remote.Message == "legacy native core artifact is unavailable on this target" || remote.Message == "legacy native core is unavailable on the selected target; choose an installed FPGA package") {
 			return "Legacy core is unavailable on this target; choose an installed FPGA package.", "admission"

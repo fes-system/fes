@@ -40,7 +40,7 @@ func TestSystemBIOSComesFromTheGamesFolderWithoutASetting(t *testing.T) {
 		t.Fatal("N64 launchable with no N64 games folder and no setting")
 	}
 	var admission *protocol.APIError
-	err := missingSystemBIOS(protocol.NeoGeoPlatform)
+	err := MissingSystemBIOS(protocol.NeoGeoPlatform)
 	if !errors.As(err, &admission) || !strings.Contains(err.Error(), "sp-s2.sp1 or neo-epo.sp1, 000-lo.lo, sfix.sfix or sfix.sfx") ||
 		!strings.Contains(err.Error(), "BIOS folder of your Neo Geo games folder") {
 		t.Fatalf("missing BIOS error = %v", err)
