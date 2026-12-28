@@ -363,6 +363,9 @@ var (
 		"scud": {
 			Name: "scud", Title: "Scud Race (Export, Twin/DX)",
 			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00)
+			// so standalone cabinets do not warm-reboot when no NetBoard is present.
+			Patches:      []CromPatch{{Offset: 0x187B54, Value: 0x00000000}},
 			FixedCrom:    [4]ROM{{"epr-19691.20", 512 << 10, 0x83523b89}, {"epr-19690.19", 512 << 10, 0x25f007fe}, {"epr-19689.18", 512 << 10, 0xcbce6d62}, {"epr-19688.17", 512 << 10, 0xa4c85103}},
 			BankedCrom:   scudBanks,
 			VROM:         scudVROM,
@@ -372,6 +375,7 @@ var (
 		"scudau": {
 			Name: "scudau", Title: "Scud Race (Australia, Twin/DX)", Parent: "scud",
 			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x187B34, Value: 0x00000000}},
 			FixedCrom:    [4]ROM{{"epr-19734.20", 512 << 10, 0xbe897336}, {"epr-19733.19", 512 << 10, 0x6565e29a}, {"epr-19732.18", 512 << 10, 0x23e864bb}, {"epr-19731.17", 512 << 10, 0x3ee6447e}},
 			BankedCrom:   scudBanks,
 			VROM:         scudVROM,
@@ -399,6 +403,7 @@ var (
 		"scudplus": {
 			Name: "scudplus", Title: "Scud Race Plus (Export, Twin/DX, Revision A)", Parent: "scud",
 			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x1C62B0, Value: 0x00000000}},
 			FixedCrom:    [4]ROM{{"epr-20095a.20", 512 << 10, 0x58c7e393}, {"epr-20094a.19", 512 << 10, 0xdbf17a43}, {"epr-20093a.18", 512 << 10, 0x4ed2e35d}, {"epr-20092a.17", 512 << 10, 0xa94ec57e}},
 			BankedCrom:   scudplusBanks,
 			VROM:         scudVROM,
@@ -408,6 +413,7 @@ var (
 		"scudplusa": {
 			Name: "scudplusa", Title: "Scud Race Plus (Export, Twin/DX)", Parent: "scud",
 			Stepping: Stepping15, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:      []CromPatch{{Offset: 0x1C62A0, Value: 0x00000000}},
 			FixedCrom:    [4]ROM{{"epr-20095.20", 512 << 10, 0x44467bc1}, {"epr-20094.19", 512 << 10, 0x299b6257}, {"epr-20093.18", 512 << 10, 0x9a85c611}, {"epr-20092.17", 512 << 10, 0x6f9161c1}},
 			BankedCrom:   scudplusBanks,
 			VROM:         scudVROM,
@@ -417,7 +423,15 @@ var (
 		"lemans24": {
 			Name: "lemans24", Title: "Le Mans 24 (Japan, Revision B)",
 			Stepping: Stepping15, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
-			Patches:   []CromPatch{{Offset: 0x0D8C4C, Value: 0x00000002}, {Offset: 0x13FE38, Value: 0x38840004}},
+			// 0x00082C / 0x100A28: Sega's SetCROMBank encodes cmp with L=1 (ignored by 32-bit
+			// MPC603e hardware, trapped as illegal by ppc603e_decode); clear L to cmpw (L=0).
+			// 0x0D8C4C: standalone comm mode; 0x13FE38: game code loop increment fix.
+			Patches: []CromPatch{
+				{Offset: 0x00082C, Value: 0x7C051800},
+				{Offset: 0x0D8C4C, Value: 0x00000002},
+				{Offset: 0x100A28, Value: 0x7C083800},
+				{Offset: 0x13FE38, Value: 0x38840004},
+			},
 			FixedCrom: [4]ROM{{"epr-19890b.20", 512 << 10, 0x9c16c3cc}, {"epr-19889b.19", 512 << 10, 0xd1f7e44c}, {"epr-19888b.18", 512 << 10, 0x800d763d}, {"epr-19887b.17", 512 << 10, 0x2842bb87}},
 			BankedCrom: [][4]ROM{
 				{{"mpr-19860.04", 4 << 20, 0x19a1ddc7}, {"mpr-19859.03", 4 << 20, 0x15906869}, {"mpr-19858.02", 4 << 20, 0x993fa656}, {"mpr-19857.01", 4 << 20, 0x82c9fcfc}},

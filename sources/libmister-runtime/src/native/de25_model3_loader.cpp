@@ -390,7 +390,7 @@ Model3InputWords EncodeModel3Input(
 		if (p2_buttons & 0x20u) p1 &= static_cast<std::uint8_t>(~0x08u);         // P2 B -> VR4 (Green)
 
 		// Reset active-low shifter bits b6..b4 before encoding current gear so a
-		// pre-seeded base_sys_p1 (e.g. Gear 1 0x7FFFAFFF) never accumulates bits.
+		// pre-seeded base_sys_p1 (e.g. Gear 1 0xFFFFAFFF) never accumulates bits.
 		p1 |= 0x70u;
 		if (input_mode == FesDe25Model3LoaderInputModeVehicleShift4) {
 			switch (gear) {

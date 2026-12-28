@@ -369,7 +369,8 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 	if !bytes.Equal(built.Sections[2][:4], okPayload) || !bytes.Equal(built.Sections[2][4:], make([]byte, int(BankBSoundPrgSize)-4)) {
 		t.Fatal("sndPrg was not cleanly zero-padded")
 	}
-	// Real ROM checks for lemans24 patches and scuddx 256 KiB sound ROM padding.
+	// Real ROM checks for lemans24 patches, Twin Scud LINK ID = SINGLE patches,
+	// and scuddx 256 KiB sound ROM padding.
 	if lmPath := filepath.Join(romDir, "lemans24.zip"); fileExists(lmPath) {
 		lmZip, err := zip.OpenReader(lmPath)
 		if err != nil {
@@ -380,11 +381,19 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("lemans24 BuildFromZIPs: %v", err)
 		}
-		if got := lmBuilt.Sections[0][0x6D8C4C : 0x6D8C4C+4]; !bytes.Equal(got, []byte{0x00, 0x00, 0x00, 0x02}) {
-			t.Fatalf("lemans24 patch 0x0D8C4C = %x, want 00000002", got)
+		wantPatches := []struct {
+			off  int
+			want []byte
+		}{
+			{0x00082C, []byte{0x7C, 0x05, 0x18, 0x00}},
+			{0x0D8C4C, []byte{0x00, 0x00, 0x00, 0x02}},
+			{0x100A28, []byte{0x7C, 0x08, 0x38, 0x00}},
+			{0x13FE38, []byte{0x38, 0x84, 0x00, 0x04}},
 		}
-		if got := lmBuilt.Sections[0][0x73FE38 : 0x73FE38+4]; !bytes.Equal(got, []byte{0x38, 0x84, 0x00, 0x04}) {
-			t.Fatalf("lemans24 patch 0x13FE38 = %x, want 38840004", got)
+		for _, wp := range wantPatches {
+			if got := lmBuilt.Sections[0][0x600000+wp.off : 0x600000+wp.off+4]; !bytes.Equal(got, wp.want) {
+				t.Fatalf("lemans24 patch 0x%06X = %x, want %x", wp.off, got, wp.want)
+			}
 		}
 	}
 	if scudPath := filepath.Join(romDir, "scud.zip"); fileExists(scudPath) {
@@ -392,16 +401,29 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dxBuilt, err := LookupSet("scuddx").BuildFromZIPs(context.Background(), []*zip.Reader{&scZip.Reader})
-		_ = scZip.Close()
-		if err != nil {
-			t.Fatalf("scuddx BuildFromZIPs: %v", err)
-		}
-		if len(dxBuilt.Sections[2]) != int(BankBSoundPrgSize) {
-			t.Fatalf("scuddx sndPrg len = %d, want %d", len(dxBuilt.Sections[2]), BankBSoundPrgSize)
-		}
-		if !bytes.Equal(dxBuilt.Sections[2][256<<10:], make([]byte, 256<<10)) {
-			t.Fatal("scuddx sndPrg upper 256 KiB tail is not zero-padded")
+		defer scZip.Close()
+		for _, name := range []string{"scud", "scudau", "scuddx", "scudplus", "scudplusa"} {
+			set := LookupSet(name)
+			built, err := set.BuildFromZIPs(context.Background(), []*zip.Reader{&scZip.Reader})
+			if err != nil {
+				t.Fatalf("%s BuildFromZIPs: %v", name, err)
+			}
+			fixedCrom := built.Sections[0][0x600000:]
+			idx := bytes.Index(fixedCrom, []byte("M3SEGA"))
+			if idx < 0 || idx+0x1E >= len(fixedCrom) {
+				t.Fatalf("%s missing M3SEGA defaults table in FixedCrom", name)
+			}
+			if got := fixedCrom[idx+0x1E]; got != 0x00 {
+				t.Fatalf("%s M3SEGA+0x1E (LINK ID) = 0x%02x, want 0x00 (SINGLE)", name, got)
+			}
+			if name == "scuddx" {
+				if len(built.Sections[2]) != int(BankBSoundPrgSize) {
+					t.Fatalf("scuddx sndPrg len = %d, want %d", len(built.Sections[2]), BankBSoundPrgSize)
+				}
+				if !bytes.Equal(built.Sections[2][256<<10:], make([]byte, 256<<10)) {
+					t.Fatal("scuddx sndPrg upper 256 KiB tail is not zero-padded")
+				}
+			}
 		}
 	}
 }

@@ -471,7 +471,7 @@ int main()
 		std::memcpy(hdr.data(), "FESM3R1\0", 8);
 		WriteLE32(hdr.data() + 8, FesDe25Model3LoaderStreamVersion);
 		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeVehicleShift4);
-		WriteLE32(hdr.data() + 16, 0x7FFFAFFFu);
+		WriteLE32(hdr.data() + 16, 0xFFFFAFFFu);
 		WriteLE32(hdr.data() + 20, 0x000000FFu);
 		WriteLE32(hdr.data() + 24, 0x00000080u);
 		WriteLE32(hdr.data() + 28, 0x80808080u);
@@ -484,7 +484,7 @@ int main()
 		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShift4);
 
 		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeVehicleShiftUpDown);
-		WriteLE32(hdr.data() + 16, 0x7FFFFFFFu);
+		WriteLE32(hdr.data() + 16, 0xFFFFFFFFu);
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShiftUpDown);
 
@@ -493,23 +493,24 @@ int main()
 
 		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
 		const auto v4_idle = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShift4, 0xFFFFAFFFu, 0x00000080u, 0x80808080u,
 			0, 0, 0, 0, 1);
 		assert((v4_idle.sys_p1 & 0xFFu) == 0xFFu);
 		assert(((v4_idle.sys_p1 >> 8) & 0xFFu) == 0xAFu);  // Gear 1
-		assert(((v4_idle.sys_p1 >> 24) & 0xFFu) == 0x7Fu); // DSW preserved
+		assert(((v4_idle.sys_p1 >> 24) & 0xFFu) == 0xFFu); // DSW preserved
 		assert(v4_idle.adc_lo == 0x00000080u);
 
 		const std::uint8_t want_gear_p1[5] = {0xFFu, 0xAFu, 0x9Fu, 0xEFu, 0xDFu};
 		for (std::uint8_t g = 0; g <= 4; ++g) {
 			const auto w = EncodeModel3Input(
-				FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+				FesDe25Model3LoaderInputModeVehicleShift4, 0x5AA5AFFFu, 0x00000080u, 0x80808080u,
 				0, 0, 0, 0, g);
 			assert(((w.sys_p1 >> 8) & 0xFFu) == want_gear_p1[g]);
+			assert(((w.sys_p1 >> 24) & 0xFFu) == 0x5Au); // arbitrary DSW preserved
 		}
 
 		const auto v4_drive = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShift4, 0xFFFFAFFFu, 0x00000080u, 0x80808080u,
 			0x80u | 0x40u | 0x10u | 0x20u | kModel3InputX | kModel3InputY, 0x10u | 0x20u, -64, 0, 3);
 		assert((v4_drive.sys_p1 & 0xFFu) == 0xEEu);         // Start1 + Coin1 low
 		assert(((v4_drive.sys_p1 >> 8) & 0xFFu) == 0xE0u);  // Gear 3 (0xEF) & VR1..VR4 (~0x0F)
@@ -519,7 +520,7 @@ int main()
 		assert(((v4_drive.adc_lo >> 24) & 0xFFu) == 0u);    // ch3 preserved
 
 		const auto v4_dpad = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShift4, 0xFFFFAFFFu, 0x00000080u, 0x80808080u,
 			0x04u, 0, 0, -64, 2); // Left + analog accel
 		assert((v4_dpad.adc_lo & 0xFFu) == 0u);
 		assert(((v4_dpad.adc_lo >> 8) & 0xFFu) == 128u);
@@ -528,15 +529,15 @@ int main()
 
 		// Pure encoding: VehicleShiftUpDown momentary Up/Down.
 		const auto vud_idle = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0xFFFFFFFFu, 0x00000080u, 0x80808080u,
 			0, 0, 0, 0);
 		assert(((vud_idle.sys_p1 >> 8) & 0xFFu) == 0xFFu);
 		const auto vud_up = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0xFFFFFFFFu, 0x00000080u, 0x80808080u,
 			kModel3InputR, 0, 0, 0);
 		assert(((vud_up.sys_p1 >> 8) & 0xFFu) == 0xAFu);
 		const auto vud_dn = EncodeModel3Input(
-			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0xFFFFFFFFu, 0x00000080u, 0x80808080u,
 			0x02u, 0, 0, 0); // D-pad Down
 		assert(((vud_dn.sys_p1 >> 8) & 0xFFu) == 0x9Fu);
 
@@ -546,7 +547,7 @@ int main()
 		std::vector<std::uint8_t> vimg_bytes(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
 		std::memcpy(vimg_bytes.data(), hdr.data(), FesDe25Model3LoaderStreamHeaderBytes);
 		WriteLE32(vimg_bytes.data() + 12, FesDe25Model3LoaderInputModeVehicleShift4);
-		WriteLE32(vimg_bytes.data() + 16, 0x7FFFAFFFu);
+		WriteLE32(vimg_bytes.data() + 16, 0xFFFFAFFFu);
 		const int fd = open(vpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
 		assert(fd >= 0);
 		assert(write(fd, vimg_bytes.data(), vimg_bytes.size()) == static_cast<ssize_t>(vimg_bytes.size()));

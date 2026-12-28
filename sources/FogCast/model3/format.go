@@ -46,8 +46,8 @@ const (
 	BassInitSysP1               uint32 = 0x01FFCFFF
 	BassUprightInitSysP1        uint32 = 0x01FFFFFF
 	BassInitAdcLo               uint32 = 0x00008080
-	VehicleShift4InitSysP1      uint32 = 0x7FFFAFFF
-	VehicleShiftUpDownInitSysP1 uint32 = 0x7FFFFFFF
+	VehicleShift4InitSysP1      uint32 = 0xFFFFAFFF
+	VehicleShiftUpDownInitSysP1 uint32 = 0xFFFFFFFF
 	VehicleInitAdcLo            uint32 = 0x00000080
 
 	headerRegionsOffset = 64

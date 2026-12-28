@@ -455,7 +455,4 @@ sequential shifting) while preserving header DSW bits, and saves the 93C46
 EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
 entire Backup RAM window before loading the image if the game has no RAM save,
 including when only an EEPROM save exists. A RAM save is restored after the
-image while the guest is stopped. Host unit coverage is in `de25_model3_test`;
-hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`,
-`getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing
-(`scud`, `scudplus`, `lemans24`) qualified in the Step 1.5 racing HIL run.
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing (`scud`, `scudplus`, `lemans24`) pending baseline promotion.

@@ -47,11 +47,13 @@ func TestModel3ContractAndHeaders(t *testing.T) {
 	if !(&Service{}).PlatformLaunchable(protocol.Model3Platform) {
 		t.Fatal("expected PlatformLaunchable(model3)=true")
 	}
-	if !directMediaFile(catalog.Game{System: protocol.Model3Platform, RelativePath: "vf3.zip"}) {
-		t.Fatal("expected vf3.zip admitted")
+	for _, okZip := range []string{"vf3.zip", "scud.zip", "lemans24.zip"} {
+		if !directMediaFile(catalog.Game{System: protocol.Model3Platform, RelativePath: okZip}) {
+			t.Fatalf("expected %s admitted", okZip)
+		}
 	}
-	if directMediaFile(catalog.Game{System: protocol.Model3Platform, RelativePath: "scud.zip"}) {
-		t.Fatal("expected scud.zip rejected")
+	if directMediaFile(catalog.Game{System: protocol.Model3Platform, RelativePath: "daytona2.zip"}) {
+		t.Fatal("expected daytona2.zip rejected")
 	}
 	// Missing loader interface must be rejected.
 	withoutLoader := desc
