@@ -132,6 +132,9 @@ func (a *applicationHandler) launcherInput(w http.ResponseWriter, r *http.Reques
 }
 
 func launcherPlayHIDEvent(e remoteinput.Event) bool {
+	if e.Device == remoteinput.DeviceNDSTouch {
+		return remoteinput.ValidNDSTouch(e)
+	}
 	if e.Device == remoteinput.DeviceMouse {
 		_, _, _, ok := remoteinput.MouseVector(e)
 		return ok

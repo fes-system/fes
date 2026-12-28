@@ -111,7 +111,7 @@ class ProducerUnitTests(unittest.TestCase):
             producer.VENDOR_LOCK: '4' * 64,
             'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
             'boards/de25nano/hdmi_pr_shell/pr_audio_mux.v': '6' * 64,
-            'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
+            'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v': '7' * 64,
             'cores/fes-zx81/rtl/zx81.v': '8' * 64,
             'boards/de25nano/mister_shell/machine_pll.ip': 'a' * 64,
             'boards/de25nano/shared-rtl/fes_de25_machine_audio.v': 'b' * 64,
@@ -131,19 +131,19 @@ class ProducerUnitTests(unittest.TestCase):
         base = cid()
         self.assertIsNotNone(producer.HEX32_RE.fullmatch(base))
         static = producer.static_shell_projection(source_inputs, tools, params, roots)
-        self.assertNotIn('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', static['source_inputs'])
+        self.assertNotIn('boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v', static['source_inputs'])
         self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
         self.assertIn('boards/de25nano/hdmi_pr_shell/pr_audio_mux.v', static['source_inputs'])
         self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
 
         # Persona-only changes keep the id: persona RTL, persona shell wrapper,
         # persona selection, and host-bound execution identity.
-        for path in ('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
+        for path in ('boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v', 'cores/fes-zx81/rtl/zx81.v'):
             with self.subTest(persona_input=path):
                 self.assertEqual(cid(inputs={**source_inputs, path: 'f' * 64}), base)
         without_zx81 = {k: v for k, v in source_inputs.items()
                         if k not in ('cores/fes-zx81/rtl/zx81.v',
-                                     'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v')}
+                                     'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81_wrapper.v')}
         self.assertEqual(cid(inputs=without_zx81), base)
         self.assertEqual(cid(params={**params, 'personas': 'idle'}), base)
         self.assertEqual(cid(params={**params, 'execution_sha256': 'e' * 64}), base)
@@ -215,7 +215,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Every registered persona by default, family personas (ADR 0013) among them.
         self.assertEqual(decoded['parameters']['personas'], ','.join(producer.PERSONA_ORDER))
         self.assertEqual([pid for pid in producer.PERSONA_ORDER if pid not in family_persona_ids()],
-                         ['idle', 'zx81', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
+                         ['idle', '486sx', 'pong', 'pcxt', 'pc286', 'coleco'])
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -245,8 +245,8 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
             'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-            'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
-            'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+            'boards/de25nano/zx81/rtl/fes_zx81_min_core.v',
+            'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
             'boards/de25nano/hdmi_pr_shell/fes_pr_window_capture_arbiter.v',
             'boards/de25nano/hdmi_pr_shell/pcxt_pr_window_memory.v',
             'boards/de25nano/hdmi_pr_shell/persona_pcxt_wrapper.v',
@@ -1880,7 +1880,7 @@ int main(int argc, char** argv) {{
             return module
 
         persona_paths = {
-            'zx81': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_zx81.py',
+            'zx81': MISTEROSS / 'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
         }
         for pid, ppath in persona_paths.items():
@@ -2022,7 +2022,6 @@ int main(int argc, char** argv) {
 
         wrappers = [
             shell_dir / 'personas_realcore.v',
-            shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),
@@ -2096,7 +2095,6 @@ int main(int argc, char** argv) {
 
         wrappers = [
             shell_dir / 'personas_realcore.v',
-            shell_dir / 'persona_zx81_wrapper.v',
             shell_dir / 'persona_486sx_wrapper.v',
             shell_dir / 'persona_pong_wrapper.v',
             *family_persona_files('*_wrapper.v'),

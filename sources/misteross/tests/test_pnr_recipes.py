@@ -291,7 +291,7 @@ class PnrRecipeTests(unittest.TestCase):
     def test_advisory_rows_replace_only_registered_de10_quartus_rows(self):
         registry = tomllib.loads((ROOT / "config/core-recipes.toml").read_text())
         advisory = tomllib.loads((ROOT / "config/advisory-pnr-recipes.toml").read_text())
-        quartus = {entry["core_id"] for entry in registry["recipes"]
+        quartus = {entry["core_id"] for entry in [*registry["recipes"], *core_family.recipes(registry, ROOT)]
                    if entry.get("toolchain") == "quartus" and entry.get("board", "de10-nano") == "de10-nano"}
         names = [entry["core_id"] for entry in advisory["recipes"]]
         self.assertEqual(names, ["fes.zx81"])

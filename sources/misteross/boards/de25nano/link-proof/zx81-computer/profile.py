@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[5]
 BOARD = HERE.parent.parent
-COMPUTER = BOARD / "zx81-hps"
+COMPUTER = BOARD / "zx81/hps"
 identity = "fes.de25-zx81-computer-empty-ram16k.v1"
 persona_names = {"a": "zx81_empty", "b": "zx81_ram16k"}
 timing_path = "sources/misteross/boards/de25nano/link-proof/zx81-computer/timing.tcl"
@@ -43,7 +43,7 @@ def captured_helpers(project):
     snapshot = project.parent.parent / "functional-source"
     board = snapshot / "sources/misteross/boards/de25nano"
     return (load(board / "link-proof/zx81-ram/profile.py", "de25_frozen_ram_recipe"),
-            load(board / "zx81-hps/build.py", "de25_frozen_computer_recipe"))
+            load(board / "zx81/hps/build.py", "de25_frozen_computer_recipe"))
 
 
 def prepare_base(archive, output, frozen):
@@ -83,7 +83,7 @@ def prepare(local, project, frozen):
     text, count = re.subn(r'^set_global_assignment -name VERILOG_MACRO "FES_DE25_COMPUTER_BUILD_ID=.*\n', '', qsf.read_text(), flags=re.M)
     if count != 1: raise ValueError("computer build identity assignment changed")
     qsf.write_text(text)
-    endpoint = frozen["files"]["sources/misteross/boards/de25nano/zx81-hps/fes_de25_computer.v"]
+    endpoint = frozen["files"]["sources/misteross/boards/de25nano/zx81/hps/fes_de25_computer.v"]
     if endpoint.count(b"wire [15:0] peek_address = EXTERNAL_RAM ? {8'h40, diagnostic_address}") != 1:
         raise ValueError("combined diagnostic peek address changed")
     if endpoint.count(b"!machine_reset ? {bus_rfsh_n, bus_m1_n, bus_wr_n, bus_rd_n,") != 1:

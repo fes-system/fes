@@ -73,7 +73,7 @@ boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
-boards/de25nano/zx81-hps/build.py
+boards/de25nano/zx81/hps/build.py
 boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
 """.split())
@@ -2865,7 +2865,7 @@ class JobsTests(unittest.TestCase):
             "boards/de25nano/pcp5/fit_boot.py": "de25",
             "boards/de25nano/pcp5/fit_shell.py": "de25",
             "boards/de25nano/scanout/build.py": "de25",
-            "boards/de25nano/zx81-hps/build.py": "de25",
+            "boards/de25nano/zx81/hps/build.py": "de25",
             "boards/de25nano/zx81/build.py": "de25",
         }
         self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)

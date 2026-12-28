@@ -47,6 +47,8 @@ func TestLaunchStopStatusUsePersistentHostSessionAPI(t *testing.T) {
 		body   string
 	}{
 		{name: "launch", args: []string{"launch", "fixture"}, method: http.MethodPost, path: "/api/v1/session/launch", body: `{"game_id":"fixture"}`},
+		{name: "nds", args: []string{"launch", "fixture", "--nds", strings.Repeat("a", 64), strings.Repeat("b", 64), "65536"},
+			method: http.MethodPost, path: "/api/v1/session/launch", body: `{"game_id":"fixture","nds":{"package_id":"` + strings.Repeat("a", 64) + `","card_sha256":"` + strings.Repeat("b", 64) + `","save_bytes":65536}}`},
 		{name: "stop", args: []string{"stop"}, method: http.MethodPost, path: "/api/v1/session/stop"},
 		{name: "status", args: []string{"status"}, method: http.MethodGet, path: "/api/v1/session"},
 	} {
@@ -233,5 +235,18 @@ func assertHostSessionJSON(t *testing.T, data []byte) {
 	}
 	if _, ok := session["content"]; ok {
 		t.Fatalf("legacy launch content wrapper present: %s", data)
+	}
+}
+
+func TestNDSLaunchRefusesInvalidSelections(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, args := range [][]string{
+		{"launch", "game", "--nds", id, id}, {"launch", "game", "--nds", id, id, "1024"},
+		{"launch", "game", "--nds", id, id, "4294967808"}, {"launch", "game", "--nds", id, "image.nds", "512"},
+		{"launch", "game", "--nds", "bad", id, "8192"}, {"launch", "game", "--wrong", id, id, "512"},
+	} {
+		if validCommand(args) && runHostSessionCommand(context.Background(), "", args).exit != 2 {
+			t.Fatalf("accepted DS launch %v", args)
+		}
 	}
 }
