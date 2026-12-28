@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -124,7 +125,7 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 	if len(byGame) != len(requested) {
 		return errors.New("filtered core identity is missing")
 	}
-	ndsPackages := ndsPackagesByID(ctx, service)
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
 		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
@@ -182,7 +183,7 @@ func attachCoreIdentities(ctx context.Context, service Service, games []gameResu
 			}
 		}
 	}
-	ndsPackages := ndsPackagesByID(ctx, service)
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
 		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
@@ -191,20 +192,26 @@ func attachCoreIdentities(ctx context.Context, service Service, games []gameResu
 	}
 }
 
-func ndsPackagesByID(ctx context.Context, service Service) map[string]bool {
+func ndsPackagesByID(ctx context.Context, service Service, byGame map[string]stampedCore) map[string]bool {
 	reader, ok := service.(interface {
-		CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error)
+		CorePackage(context.Context, string) (corepackage.Inspection, error)
 	})
 	if !ok {
 		return nil
 	}
-	pkgs, err := reader.CorePackages(ctx)
-	if err != nil {
-		return nil
-	}
-	out := make(map[string]bool, len(pkgs))
-	for _, pkg := range pkgs {
-		out[strings.TrimSpace(pkg.PackageID)] = protocol.DeclaresNDS(pkg.Descriptor)
+	seen := make(map[string]bool)
+	out := make(map[string]bool)
+	for _, entry := range byGame {
+		pkgID := strings.TrimSpace(entry.packageID)
+		if pkgID == "" || seen[pkgID] {
+			continue
+		}
+		seen[pkgID] = true
+		insp, err := reader.CorePackage(ctx, pkgID)
+		if err != nil {
+			continue
+		}
+		out[pkgID] = protocol.DeclaresNDS(insp.Descriptor)
 	}
 	return out
 }
