@@ -48,7 +48,8 @@ DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
 DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
-DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go")
+DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go",
+                         "scripts/powerboat/de25_nds_smoke/buttons.S")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (

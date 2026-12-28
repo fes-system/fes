@@ -23,7 +23,7 @@ class TestNDSFixture(unittest.TestCase):
         self.staged = self.work / "prebuilt"
         self.staged.mkdir()
         self.manifest()
-        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock", "wdepth")
+        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock", "wdepth", "buttons")
         self.images = {name: name.encode() for name in guests}
         self.assertEqual(set(self.images), set(fixture.CARDS))
         for name, data in self.images.items():
@@ -50,6 +50,13 @@ class TestNDSFixture(unittest.TestCase):
     def assert_cards(self):
         for guest, data in self.images.items():
             self.assertEqual((self.output / (guest + ".nds")).read_bytes(), data)
+
+    def test_changed_button_probe_stops_before_build(self):
+        with mock.patch.object(fixture, "BUTTONS_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "controller probe"):
+                fixture.prepare(self.package, self.output)
+        self.build.assert_not_called()
+        self.assertFalse(self.output.exists())
 
     def test_exact_family_revision(self):
         fixture.prepare(self.package, self.output)
@@ -116,6 +123,18 @@ class TestWDepthFixture(unittest.TestCase):
         self.assertIn(("arm-none-eabi-as", "-o", "wdepth9.o", "wdepth9.S"), commands)
         self.assertIn(("arm-none-eabi-as", "-o", "arm7.o", "arm7.S"), commands)
         self.assertEqual(commands[-1][-4:], ("image.py", "wdepth9.bin", "arm7.bin", "wdepth.nds"))
+
+
+class TestButtonsFixture(unittest.TestCase):
+    def test_controller_entry_points(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(subprocess, "run") as run:
+            work = Path(work)
+            (work / "buttons.nds").write_bytes(b"buttons")
+            self.assertEqual(fixture.build(work, "buttons"), b"buttons")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(("arm-none-eabi-as", "-o", "buttons9.o", "buttons.S"), commands)
+        self.assertIn(("arm-none-eabi-as", "--defsym", "ARM7=1", "-o", "buttons7.o", "buttons.S"), commands)
+        self.assertEqual(commands[-1][-4:], ("image.py", "buttons9.bin", "buttons7.bin", "buttons.nds"))
 
 
 class TestClockFixture(unittest.TestCase):

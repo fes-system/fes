@@ -274,6 +274,7 @@ void Persist(const std::string& card, const NdsFiles& files)
 	assert(!l.ApplyControls(c,deadline).ok());
 	c.mic_sample = 0; c.touch_x = 4096;
 	assert(!l.ApplyControls(c,deadline).ok() && p.reg[10] == 0x800);
+	assert(!l.ApplyController(0,0xfff,deadline).ok()); // No controller before RUN.
 	p.grant = true;
 	assert(l.StartGuest(deadline).ok() && p.starts == 1);
 	const auto before_touch = p.writes;
@@ -282,14 +283,23 @@ void Persist(const std::string& card, const NdsFiles& files)
 	assert(!l.SetTouch(0,192,true,deadline).ok());
 	assert(l.SetTouch(1,1,true,clock.NowMs()).code == ErrorCode::io_failed);
 	assert(p.reg[9] == 0x85800480 && p.writes == before_touch + 1);
+	// Preserve the diagnostic A/B/X/Y, lid, pause, mic and the newer pen
+	// sample. A missed deadline must not latch a press for the other pad.
+	assert(l.ApplyController(1,0x800,clock.NowMs()).code == ErrorCode::io_failed);
+	assert(l.ApplyController(0,0x110,deadline).ok() && p.reg[8] == 0x3c03);
+	assert(l.ApplyController(1,0x408,deadline).ok() && p.reg[8] == 0x3e13);
+	assert(p.reg[9] == 0x85800480 && p.reg[10] == 0x800 && p.writes == before_touch + 3);
 	assert(l.SetTouch(0,0,false,deadline).ok());
-	assert(p.reg[8] == 0x3c03 && !p.reg[9] && p.reg[10] == 0x800);
-	assert(l.ApplyControls({},deadline).ok() && !p.reg[8] && !p.reg[9] && !p.reg[10]);
+	assert(p.reg[8] == 0x3e13 && !p.reg[9] && p.reg[10] == 0x800);
+	assert(l.ApplyControls({},deadline).ok() && p.reg[8] == 0x611 && !p.reg[9] && !p.reg[10]);
+	assert(l.ApplyController(1,0,deadline).ok() && p.reg[8] == 0x401);
+	assert(l.ApplyController(0,0,deadline).ok() && !p.reg[8]);
 	Put(p.ram,0x800000,0x76543210);
 	p.ram[0x8001ff] = 0x78;
 	p.fail_stop = true;
 	assert(!l.StopAndSave(deadline).ok() && l.active() && p.running);
 	assert(!l.SetTouch(0,0,true,deadline).ok());
+	assert(!l.ApplyController(0,0xfff,deadline).ok() && !p.reg[8]);
 	assert(l.LoadImage(rival,deadline).code == ErrorCode::busy);
 	assert(other.LoadImage(rival,deadline).code == ErrorCode::busy);
 	// Admission may overlap a previous owner. The new session must wait

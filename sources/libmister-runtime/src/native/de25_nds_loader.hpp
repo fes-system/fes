@@ -56,6 +56,9 @@ public:
 	Error StartGuest(std::uint64_t deadline_ms);
 	// Native lower LCD pixels. This updates only the pen register.
 	Error SetTouch(unsigned x, unsigned y, bool down, std::uint64_t deadline_ms);
+	// Each Protocol 2 pad replaces its own snapshot. Both drive one handheld.
+	Error ApplyController(std::uint8_t port, std::uint16_t buttons, std::uint64_t deadline_ms);
+	// The diagnostic controls contribute their own keys, lid and pause.
 	Error ApplyControls(const NdsControls&, std::uint64_t deadline_ms);
 
 	// Retry until success before clearing the grant or programming another core.

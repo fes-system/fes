@@ -297,7 +297,8 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
 ```
 
 Before activating software, the runner verifies fifteen source files at the
-package's family revision and builds ten original diagnostics with ARM
+package's family revision and the FES controller probe in
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds eleven cards with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +309,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the ten programs fails preflight.
+of the ten family programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +318,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers fourteen launches of the same archive and eighteen raw
+One target lease covers fifteen launches of the same archive and 49 raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -402,6 +403,15 @@ Each Stop must return idle and a second status read must confirm it.
     band uses W depth and reverses the colors. Both draw orders must
     agree. The guest turns the lower LCD green only after checking the
     crossings and the blue rear plane captured after an empty swap.
+15. Buttons uses a 512-byte backup. ARM7 sends changes in KEYINPUT,
+    EXTKEYIN and pen contact to ARM9 via the IPC FIFO. ARM9 writes the
+    same RGB555 backdrop to both LCDs. Bit 14 indicates a live report.
+    Bits 0–9 hold the pressed keys in DS order, bits 10 and 11 hold
+    X and Y, and bit 12 indicates pen contact. Both LCDs must agree
+    on a fresh raw frame for the initial state, each press and release
+    of all twelve buttons, and six changes combining the pen, L on
+    port 0 and Y on port 1. Releasing L must preserve Y and contact.
+    Lifting the pen must preserve Y. The last release returns to neutral.
 
 For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
 512-byte backup, give no input and use the same FV56 conversion as
@@ -410,7 +420,8 @@ for Beacon. Keep `boot.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
 `loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
-`clock.ppm` and `wdepth.ppm` as private 512×192 raw evidence.
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm` and the `key-*`, `release-*`
+and `chord-*` pictures as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.

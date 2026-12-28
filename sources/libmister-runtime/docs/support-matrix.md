@@ -407,6 +407,12 @@ per-title save directories under the supplied data root. CPU HDMI stacks the
 two screens. `set_nds_touch` addresses the lower screen in physical
 HDMI coordinates and checks the active generation.
 
+With required `fes.gamepad.ports` 1.0, [`set_controller`](computer-io.md#set_controller)
+combines both ports on one handheld. The directional pad, A, B, Select,
+Start, X, Y, L and R use the loader's 12-bit key field. Host tests check
+the mapping, simultaneous holds, launcher focus and session replacement.
+Physical confirmation of the extended controls is pending.
+
 Direct entry stages a plain card ID for 8 to 512 MiB ROMs, including
 trimmed images. Matching card reads require a DS package that samples the
 staged ID. Host tests cover the boot records and loader readback.
