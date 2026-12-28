@@ -1,0 +1,28 @@
+# The family's free ROM for the firmware catalog (docs/native-core-repos.md).
+# Paths are from sources/misteross.
+
+# fes.c64's one image: BASIC, KERNAL, character set, then the 1541 drive ROM.
+[[firmware]]
+id = "fes-open-c64"
+name = "FES Open C64"
+version = "1.2"
+core_id = "fes.c64"
+rom_id = "c64-firmware"
+file = "c64-firmware.bin"
+size = 36864
+builder = "scripts/build_c64_openrom.py"
+sources = [
+    "cores/fes-c64/openrom",
+    "cores/fes-c64/openrom/characters.py",
+    "cores/fes-c64/openrom/README.md",
+    "scripts/build_c64_openrom.py",
+    "cores/fes-c64/diagnostic/asm6502.py",
+    "cores/fes-c64/diagnostic/font.py",
+    "../../LICENSE",
+    "cores/fes-c64/openrom/LICENSE.microsoft",
+    "cores/fes-c64/openrom/LICENSE.fes",
+]
+licence = "GPL-3.0-or-later AND MIT"
+licence_name = "GNU GPL v3 or later and MIT"
+licence_files = ["../../LICENSE", "cores/fes-c64/openrom/LICENSE.microsoft", "cores/fes-c64/openrom/LICENSE.fes"]
+notice = "FES system ROM, character set and 1541 DOS with a port of Microsoft 6502 BASIC. Disk saves and program tapes need a compatible drive or cassette transport. BASIC copyright (c) Microsoft Corporation. FES font and assembler copyright (c) 2026 FES contributors. Programs that rely on private ROM routines or custom disk loaders may need original firmware."

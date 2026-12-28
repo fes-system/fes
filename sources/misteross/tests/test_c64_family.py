@@ -4,7 +4,13 @@ This file moves with the family. fes's tests check the registry, recipe and
 P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the C64 is checked here, in fes's tree or in an assembled family tree.
 """
+import hashlib
+import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import tomllib
 import unittest
 
@@ -59,6 +65,60 @@ class C64FamilyTest(unittest.TestCase):
         test_pnr_recipes.check_lock(self, self.rows()["de10-nano"], LOCK_SHA256)
         test_pnr_recipes.check_goldens(self, "fes.c64", RECIPE_SHA256, ARGV_SHA256, ARGV_MATRIX_SHA256)
         self.assertEqual(pnr_recipe.recipe_for("fes.c64")["backend"], "HIP")
+
+
+
+def bundled_firmware():
+    """fes's catalog firmware stager (scripts/bundled_firmware.py at the tree's root)."""
+    if str(FES / "scripts") not in sys.path:
+        sys.path.append(str(FES / "scripts"))
+    spec = importlib.util.spec_from_file_location("bundled_firmware", FES / "scripts/bundled_firmware.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class C64OpenRomTest(unittest.TestCase):
+    def test_the_open_rom_stages_from_its_declared_sources_only(self):
+        fw = bundled_firmware()
+        entry, = [e for e in fw.family_firmware(FES) if e["core_id"] == "fes.c64"]
+        self.assertEqual((entry["id"], entry["rom_id"], entry["size"], entry["version"]),
+                         ("fes-open-c64", "c64-firmware", 36864, "1.2"))
+        files = fw.open_rom_files(entry, FES)
+        self.assertIn(entry["builder"], files)
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / "tree"
+            for name in files:
+                path = tree / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((FES / name).read_bytes())
+            git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "C64"], check=True)
+            commit = subprocess.run(git + ["rev-parse", "HEAD"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+
+            target = Path(temporary) / "catalog"
+            staged, = fw.stage_catalog(target, tree, commit, (entry,))
+            obj = target / "fes-open-c64"
+            self.assertEqual(json.loads((obj / "manifest.json").read_text()), staged)
+            self.assertIn("Disk saves and program tapes", staged["notice"])
+            self.assertEqual(staged["licence"], "GPL-3.0-or-later AND MIT")
+            licence = (obj / "LICENSE.txt").read_bytes()
+            for name in entry["licence_paths"]:
+                self.assertIn((FES / name).read_bytes(), licence)
+            self.assertLessEqual(len(licence), 65536)
+            image = (obj / "c64-firmware.bin").read_bytes()
+            self.assertEqual(hashlib.sha256(image).hexdigest(), staged["sha256"])
+            self.assertEqual(image, fw.assemble_family_rom(entry["builder"], FES))
+            self.assertEqual(staged["sources"], [
+                {"url": f"{fw.GITHUB_RAW}/{commit}/{name}",
+                 "sha256": hashlib.sha256((FES / name).read_bytes()).hexdigest()} for name in files])
+            self.assertEqual(staged["origins"], staged["sources"][:1])
+            (tree / "sources/misteross/cores/fes-c64/openrom/drive.asm").write_text("drift")
+            with self.assertRaisesRegex(ValueError, "drive.asm differs from"):
+                fw.stage_catalog(Path(temporary) / "other", tree, commit, (entry,))
 
 
 if __name__ == "__main__":

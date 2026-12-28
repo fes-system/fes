@@ -79,7 +79,13 @@ def write_roms(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, default=OUTPUT)
-    write_roms(parser.parse_args().output_dir)
+    parser.add_argument('--image', type=Path,
+                        help="write only the core's one image here: BASIC, KERNAL, characters, drive")
+    args = parser.parse_args()
+    if args.image:
+        args.image.write_bytes(b''.join(build()[0].values()))
+        return
+    write_roms(args.output_dir)
 
 
 if __name__ == '__main__':

@@ -18,7 +18,6 @@ import json
 import os
 from pathlib import Path
 import posixpath
-import runpy
 import subprocess
 import sys
 import tarfile
@@ -153,30 +152,12 @@ FIRMWARE = (
 )
 
 
-# Stage open ROMs for the catalog with --catalog (ADR 0014). The C64 object
-# is catalog-only. The XT BIOS also ships in kit software. A core family's
-# own ROMs are not listed here: see family_firmware.
+# Stage open ROMs for the catalog with --catalog (ADR 0014). The XT BIOS
+# also ships in kit software. A core family's own ROMs are not listed here:
+# see family_firmware.
 # Each manifest binds the assembled bytes to source files at --commit.
-C64_ROOT = 'sources/misteross/cores/fes-c64/openrom'
-C64_LICENCES = ('LICENSE', f'{C64_ROOT}/LICENSE.microsoft', f'{C64_ROOT}/LICENSE.fes')
-C64_FIRMWARE = dict(
-    kind='firmware', id='fes-open-c64', name='FES Open C64',
-    version='1.2', core_id='fes.c64', rom_id='c64-firmware',
-    file='c64-firmware.bin', size=36864, open_rom='c64',
-    source_dirs=(C64_ROOT,),
-    dependencies=(f'{C64_ROOT}/characters.py', f'{C64_ROOT}/README.md',
-                  'sources/misteross/scripts/build_c64_openrom.py',
-                  'sources/misteross/cores/fes-c64/diagnostic/asm6502.py',
-                  'sources/misteross/cores/fes-c64/diagnostic/font.py') + C64_LICENCES,
-    licence_paths=C64_LICENCES, licence='GPL-3.0-or-later AND MIT',
-    licence_name='GNU GPL v3 or later and MIT',
-    notice='FES system ROM, character set and 1541 DOS with a port of Microsoft 6502 BASIC. '
-           'Disk saves and program tapes need a compatible drive or cassette transport. '
-           'BASIC copyright (c) Microsoft Corporation. FES font and assembler copyright (c) 2026 FES contributors. '
-           'Programs that rely on private ROM routines or custom disk loaders may need original firmware.')
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
-    C64_FIRMWARE,
 )
 GITHUB = 'https://github.com/'
 GITHUB_RAW = 'https://raw.githubusercontent.com/fes-system/fes'
@@ -334,10 +315,6 @@ def open_rom_files(entry, root):
 
 def assemble_open_rom(model, root):
     """Run the tree's assembler for one open ROM model (slow: minutes)."""
-    if model == 'c64':
-        builder = Path(root) / 'sources/misteross/scripts/build_c64_openrom.py'
-        parts, _, _ = runpy.run_path(str(builder))['build']()
-        return b''.join(parts.values())
     if model != 'pcxt':
         raise ValueError(f'unknown open ROM model {model}')
     sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
