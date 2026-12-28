@@ -150,3 +150,39 @@ func TestMouseAmbiguousFailureDoesNotScheduleRetryAndUnbindCancelsBusy(t *testin
 		})
 	}
 }
+
+// A report that crosses the end of its core stays unconfirmed. Once the runtime
+// says that the core is gone, clean-up must finish: a lease whose clean-up fails
+// stays blocked until the kit reboots.
+func TestMouseCleanupFinishesAfterItsCoreIsGone(t *testing.T) {
+	for name, release := range map[string]func(*mouseSink) error{
+		"all":     func(s *mouseSink) error { return s.releaseAllContext(context.Background()) },
+		"source":  func(s *mouseSink) error { return s.releaseSource(sourceLocal) },
+		"neutral": func(s *mouseSink) error { return s.neutral(context.Background()) },
+	} {
+		for _, buttons := range []uint8{0, 1} {
+			t.Run(name, func(t *testing.T) {
+				var reply error
+				s := &mouseSink{poster: func(context.Context, string, uint64, int16, int16, uint8) error { return reply }}
+				if err := s.bindContext(context.Background(), &MouseBinding{"pkg", 7}); err != nil {
+					t.Fatal(err)
+				}
+				reply = errors.New("lost ACK")
+				if err := s.applyFrom(context.Background(), sourceLocal, busyMouseFrame(1, 0, buttons)); err == nil {
+					t.Fatal("lost report confirmed")
+				}
+				if err := release(s); err == nil {
+					t.Fatal("unconfirmed release reported as done")
+				}
+				s.buttons[sourceLocal] = buttons
+				reply = &protocol.APIError{Code: protocol.CodeBadRequest}
+				if err := release(s); err != nil {
+					t.Fatalf("clean-up of a core that is gone: %v", err)
+				}
+				if s.unconfirmed || s.buttons != [sourceCount]uint8{} {
+					t.Fatal("mouse still held")
+				}
+			})
+		}
+	}
+}

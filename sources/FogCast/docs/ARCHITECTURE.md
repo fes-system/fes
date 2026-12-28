@@ -2224,7 +2224,10 @@ budgets remain in force. These calls never replay a destructive command.
 A confirmed input Busy rejection retains only the latest absolute mouse button
 state for zero-motion reconciliation, bounded to 450 seconds and the same
 generation. Unbind, source closure or an ambiguous transport failure cancels
-it; relative motion is discarded.
+it; relative motion is discarded. Once no core runs, or another one does, the
+runtime answers `invalid_request` instead of Busy. The agent then counts that
+core's mouse as released, so an unconfirmed report cannot keep lease cleanup
+from finishing.
 A bound-disk input fault captures and publishes before idle retirement; if that
 fails, the runtime retains RAM and ownership in recovery instead of replacing
 it with idle firmware.
