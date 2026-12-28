@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,8 +82,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=sorted(MODELS), default="zx81")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--image", type=Path,
+                        help="write the core's one image here instead: the ZX81 ROM, then the ZX80 ROM")
     args = parser.parse_args()
     try:
+        if args.image:
+            with tempfile.TemporaryDirectory() as out:
+                args.image.write_bytes(b"".join(build(Path(out), model) for model in ("zx81", "zx80")))
+            return
         build(args.out or ROOT / "build" / f"{args.model}-openrom", args.model)
     except (z80asm.AsmError, ValueError) as exc:
         print(exc, file=sys.stderr)

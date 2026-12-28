@@ -259,7 +259,12 @@ class CatalogOpenROMTests(unittest.TestCase):
             'sources/misteross/scripts/build_zx81_openrom.py': b'build',
             'sources/misteross/scripts/z80asm.py': b'asm',
             'sources/FogCast/licenses/spdx/GPL-2.0.txt': b'GPL-2.0 text',
+            'config/core-recipes.toml':
+                b'version = 1\nfamilies = ["sources/misteross/cores/fes-zx81/fes/core.toml"]\n',
         }
+        for name in ('core.toml', 'firmware.toml'):
+            path = f'sources/misteross/cores/fes-zx81/fes/{name}'
+            files[path] = (ROOT / path).read_bytes()
         for name, data in files.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_bytes(data)
@@ -271,23 +276,24 @@ class CatalogOpenROMTests(unittest.TestCase):
                                         capture_output=True, text=True).stdout.strip()
         self.built = []
 
-    def assemble(self, model, root):
-        self.built.append(model)
+    def assemble(self, builder, root):
+        self.built.append(builder)
         return bytes([0x81]) * 8192 + bytes([0x80]) * 4096
 
     def stage(self, out='out'):
-        with patch.object(fw, 'assemble_open_rom', self.assemble):
+        with patch.object(fw, 'assemble_family_rom', self.assemble):
             return fw.stage_catalog(Path(self.tmp.name) / out, root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
+                                    firmware=fw.family_firmware(self.root))
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
-        self.assertEqual((list(staged), self.built), (['fes-open-zx81'], ['zx81-family']))
+        self.assertEqual((list(staged), self.built), (['fes-open-zx81'],
+                          ['sources/misteross/scripts/build_zx81_openrom.py']))
         zx81 = staged['fes-open-zx81']
         self.assertEqual(zx81['format'], 2)
         self.assertEqual((zx81['core_id'], zx81['rom_id']), ('fes.zx81', 'machine-rom'))
         self.assertEqual(zx81['size'], 12288)
-        self.assertEqual(zx81['sha256'], sha(self.assemble('zx81-family', self.root)))
+        self.assertEqual(zx81['sha256'], sha(self.assemble('', self.root)))
         self.assertEqual(zx81['licence'], 'GPL-2.0-or-later')
         raw = f'https://raw.githubusercontent.com/fes-system/fes/{self.commit}/'
         self.assertEqual([s['url'] for s in zx81['sources']], [
@@ -359,15 +365,54 @@ class CatalogOpenROMTests(unittest.TestCase):
             self.stage()
 
     def test_refuses_an_unknown_commit(self):
-        with patch.object(fw, 'assemble_open_rom', self.assemble), \
+        with patch.object(fw, 'assemble_family_rom', self.assemble), \
                 self.assertRaises(fw.subprocess.CalledProcessError):
             fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='no-such-ref')
 
     def test_a_wrong_size_image_is_refused(self):
-        with patch.object(fw, 'assemble_open_rom', lambda model, root: b'short'), \
+        with patch.object(fw, 'assemble_family_rom', lambda builder, root: b'short'), \
                 self.assertRaisesRegex(ValueError, 'built 5 bytes'):
             fw.stage_catalog(Path(self.tmp.name) / 'out', root=self.root, commit='HEAD',
-                                    firmware=tuple(e for e in fw.CATALOG_FIRMWARE if e['open_rom'] == 'zx81-family'))
+                             firmware=fw.family_firmware(self.root))
+
+    def test_sources_of_an_assembled_tree_are_the_familys_and_fes_own(self):
+        # The assembled commit is on no server, so no URL may name it.
+        record = dict(repository='https://github.com/fes-system/fes-zx81', commit='a' * 40, fes_ref='f' * 40,
+                      files=['cores/fes-zx81/openrom/openrom.asm', 'scripts/build_zx81_openrom.py'])
+        path = self.root / 'native-core-assembly.json'
+        path.write_text(json.dumps(record))
+        urls = [s['url'] for s in self.stage()[0]['sources']]
+        raw = 'https://raw.githubusercontent.com/fes-system/'
+        self.assertIn(raw + 'fes-zx81/' + 'a' * 40 + '/cores/fes-zx81/openrom/openrom.asm', urls)
+        self.assertIn(raw + 'fes-zx81/' + 'a' * 40 + '/scripts/build_zx81_openrom.py', urls)
+        self.assertIn(raw + 'fes/' + 'f' * 40 + '/sources/misteross/scripts/z80asm.py', urls)
+        self.assertFalse([url for url in urls if self.commit in url])
+        path.write_text(json.dumps(dict(record, repository='/local/fes-zx81')))
+        with self.assertRaisesRegex(ValueError, 'not on GitHub'):
+            self.stage('other')
+
+    def test_the_familys_builder_writes_the_image(self):
+        (self.root / 'sources/misteross/scripts/build_zx81_openrom.py').write_text(
+            'import sys\nfrom pathlib import Path\nassert sys.argv[1] == "--image"\n'
+            'assert Path("cores/fes-zx81").is_dir()\nPath(sys.argv[2]).write_bytes(b"rom")\n')
+        entry, = fw.family_firmware(self.root)
+        self.assertEqual(fw.assemble_family_rom(entry['builder'], self.root), b'rom')
+        self.assertIn(entry['id'], [e['id'] for e in fw.catalog_firmware(ROOT)])
+
+    def test_refuses_a_bad_family_declaration(self):
+        text = (ROOT / 'sources/misteross/cores/fes-zx81/fes/firmware.toml').read_text()
+        for old, new, problem in (
+                ('core_id = "fes.zx81"', 'core_id = "fes.c64"', "not one of the family's cores"),
+                ('rom_id = "machine-rom"\n', '', 'exactly'),
+                ('size = 12288', 'size = "12288"', 'size is a number'),
+                ('"scripts/z80asm.py"', '3', 'lists of paths'),
+                ('id = "fes-open-zx81"', 'id = "../other"', 'plain names'),
+                ('../FogCast/', '../../../', 'outside the tree'),
+                ('[[firmware]]', '[[other]]', 'tables only')):
+            with self.subTest(new=new):
+                self.assertIn(old, text)
+                with self.assertRaisesRegex(ValueError, problem):
+                    fw.read_family_firmware(text.replace(old, new, 1), 'firmware.toml', ['fes.zx81'])
 
 
 if __name__ == '__main__':

@@ -4343,7 +4343,18 @@ games in library folders with their file sizes), `PUT /api/upload`
 (`system` and `name`, optional `replace=1`; or `game` and `name` to replace
 that game's file in place, same extension, so its id, favourite and play
 history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
-`POST /api/cleanup` (unused-media cleanup). On bare-metal FesOS with a
+`POST /api/cleanup` (unused-media cleanup). On a kit host, which mounts
+network shares itself, `GET /api/state` also carries `network_shares`
+(`supported` and the remembered shares, as `GET /api/v1/library/network-shares`),
+which shows the page's **Network share** tab, and the page drives the same host
+calls (`internal/hostapi/content_page_shares.go`): `GET /api/shares/servers`
+(servers found on the network), `POST /api/shares/list` (a server's shares for a
+name and password, not kept), `POST /api/shares` (mount and remember, password
+included) and `DELETE /api/shares/{id}`. They answer 501 on a host without
+shares. The tab reads `\\server\share`, `smb://server/share` or a bare server
+name (then lists its shares); the folder inside a share is chosen on the TV. With
+`supported: false` (a DE25 card made before FUSE was built in) the tab says a
+newer card is needed. On bare-metal FesOS with a
 writable `FESDATA3` ext4 volume, the same API routes stream uploads in 256 KiB
 chunks through the SD storage lease into `fesdata3/games/<system>/` (and
 `fesdata3/disk-images/`), refuse replacing or deleting media held by the active

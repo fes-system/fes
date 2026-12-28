@@ -190,6 +190,23 @@ class JobsTests(unittest.TestCase):
         row.update(extra)
         return row
 
+    def test_process_exiting_between_stat_and_statm_keeps_descendants_in_the_lease(self):
+        proc = Path(self.directory.name)
+        for pid, parent in ((101, 1), (102, 101), (103, 102), (104, 1)):
+            entry = proc / str(pid)
+            entry.mkdir()
+            (entry / "stat").write_text(f"{pid} (test) S {parent} 0")
+            if pid != 102:
+                (entry / "statm").write_text("12 3")
+                (entry / "environ").write_bytes(b"")
+
+        with mock.patch.object(jobs.os, "getpid", return_value=100), \
+                mock.patch.object(jobs.os, "listdir", return_value=os.listdir(proc)), \
+                mock.patch.object(jobs, "Path", side_effect=lambda p: proc / Path(p).relative_to("/proc")):
+            live = jobs.job_processes("test", root=101)
+        resident = 3 * (os.sysconf("SC_PAGE_SIZE") // 1024)
+        self.assertEqual(live, {101: resident, 102: 0, 103: resident})
+
     def test_run_holds_the_lease_for_the_job(self):
         run_dir = Path(self.directory.name) / "run"
         run_dir.mkdir()

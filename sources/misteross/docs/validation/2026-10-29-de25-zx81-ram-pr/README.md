@@ -15,8 +15,8 @@ This input receipt does not change the provenance of the compiled artifacts
 below: the base/A/B Quartus receipts remain from producer
 `918145ebb4efd6c6d3decd039a5f69468b3bf0f0`.
 
-The [profile guide](../../../boards/de25nano/link-proof/zx81-ram/README.md)
-describes this opt-in RAM-only diagnostic. It keeps the actual ZX81/NMOS CPU,
+The [profile guide](https://github.com/fes-system/fes/blob/cb430f05/sources/misteross/boards/de25nano/link-proof/zx81-ram/README.md)
+described this opt-in RAM-only diagnostic. It keeps the actual ZX81/NMOS CPU,
 firmware and 1 KiB RAM static, and switches an empty slot or actual
 `zx81_ram_pack` 16 KiB persona. The shared core source, counter profile,
 production packages and runtime admission stay unchanged.
