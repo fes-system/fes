@@ -415,7 +415,7 @@ its unsigned 64-bit little-endian length.
   (identifier lookup key; no binary assets are embedded in `.fcore`).
 - `[firmware]`: requires `slots` (1 through 8 tables). Each slot has required
   `id` (unique identifier), `required` (bool), `delivery` (`rom-link | rom-load
-  | mister-ioctl | mister-neogeo-pack`), and `files` (1..8 tables), plus
+  | mister-ioctl | mister-neogeo-pack | mister-snes-chip`), and `files` (1..8 tables), plus
   optional `when_extensions` (1..16 unique strings matching `^\.[a-z0-9]{1,15}$`)
   and `region_keyed` (bool). Each file has required `role` (unique identifier
   within its slot), `target_index` (0..255), and `sizes` (1..8 distinct integers

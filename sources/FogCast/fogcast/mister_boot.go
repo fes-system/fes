@@ -163,6 +163,16 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	if err != nil {
 		return nil, err
 	}
+	if hasSNESChipSlots(descriptor) {
+		chip, whole, err := snesChipPrefix(descriptor, files, media.ReadCloser, media.size)
+		if err != nil {
+			return nil, err
+		}
+		prefix = chip
+		read := *media
+		read.ReadCloser = prefixedReadCloser{Reader: whole, Closer: media.ReadCloser}
+		media = &read
+	}
 	if len(prefix) == 0 {
 		return media, nil
 	}
