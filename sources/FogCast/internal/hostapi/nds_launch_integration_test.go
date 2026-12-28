@@ -53,6 +53,8 @@ func TestNDSPairedLibraryLaunch(t *testing.T) {
 	a := httptest.NewServer(dev)
 	defer a.Close()
 	var probes, uploads, loads atomic.Int32
+	var installed, selected atomic.Bool
+	choice := protocol.KitCoreSelection{CoreID: protocol.NDSCore, PackageID: pkg.PackageID}
 	var binding atomic.Pointer[protocol.LibraryMachineBinding]
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+kit.token {
@@ -66,6 +68,30 @@ func TestNDSPairedLibraryLaunch(t *testing.T) {
 		}
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/core-packages":
+			got, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(got, raw) || installed.Swap(true) {
+				t.Error("expected one install of the verified package")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreInstall{Package: pkg, Created: true})
+		case "GET /v1/core-selections":
+			selections := []protocol.KitCoreSelection{}
+			if selected.Load() {
+				selections = append(selections, choice)
+			}
+			_ = json.NewEncoder(w).Encode(selections)
+		case "PUT /v1/core-selections/fes.nds":
+			var req protocol.KitCoreSelectionRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageID != pkg.PackageID ||
+				req.ExpectedPackageID != "" || !installed.Load() || selected.Swap(true) {
+				t.Error("expected one selection of the installed package")
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(choice)
 		case "GET /v1/display/frame":
 			kit.mu.Lock()
 			p := kit.status.CorePackage
@@ -154,9 +180,6 @@ target_id = %q
 		t.Fatal(err)
 	}
 	defer service.Close()
-	if _, _, err := service.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw)); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +201,22 @@ target_id = %q
 		t.Fatal("mismatched pairing accepted")
 	}
 	client := pairedExpansionClient(server, launcherTokenB, launcherIDB)
+	// The launcher can discover the card before installing a core.
+	// Follow the same import and target selection as the catalog.
+	if before, err := client.NDSLaunchOptions(ctx, id); err != nil || before.CardSHA256 != digest || len(before.Packages) != 0 {
+		t.Fatalf("before installation %+v %v", before, err)
+	}
+	imported, err := client.ImportCorePackageWithVideoParts(ctx, raw, nil)
+	if err != nil || imported.PackageID != pkg.PackageID {
+		t.Fatalf("import %q %v", imported.PackageID, err)
+	}
+	if got, err := client.SelectTargetCorePackage(ctx, protocol.NDSCore, imported.PackageID); err != nil || got != choice {
+		t.Fatalf("select %+v %v", got, err)
+	}
+	selections, err := client.TargetCoreSelections(ctx)
+	if err != nil || len(selections) != 1 || selections[0] != choice || probes.Load() != 0 || uploads.Load() != 0 || loads.Load() != 0 {
+		t.Fatalf("selection before launch %+v %v", selections, err)
+	}
 	opts, err := client.NDSLaunchOptions(ctx, id)
 	if err != nil || opts.CardSHA256 != digest || opts.GameID != id || len(opts.Packages) != 1 || opts.Packages[0] != (hostclient.NDSPackage{ID: pkg.PackageID, Version: pkg.Descriptor.Core.Version}) {
 		t.Fatalf("options %+v %v", opts, err)
