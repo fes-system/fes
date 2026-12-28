@@ -58,6 +58,10 @@ func ArcadeCoreID(libraryRoot, mraPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return mraCoreID(decoder)
+}
+
+func mraCoreID(decoder *xml.Decoder) (string, error) {
 	inside := false
 	for {
 		token, err := decoder.RawToken()

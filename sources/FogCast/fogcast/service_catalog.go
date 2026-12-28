@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -469,6 +470,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 	windower, ok := s.catalog.(windowCatalog)
 	if !ok {
 		return catalog.WindowPage{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	if len(query.CoreIDs) != 0 && query.CoreEntryKind == "" &&
+		(len(query.Platforms) == 0 || slices.Contains(query.Platforms, protocol.ArcadePlatform)) {
+		ids, err := s.arcadeGameIDs(ctx, query.CoreIDs)
+		if err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		query.CoreGameIDs = ids
 	}
 	page, err := windower.QueryWindow(ctx, query)
 	if err != nil {
