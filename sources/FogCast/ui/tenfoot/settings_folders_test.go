@@ -27,6 +27,7 @@ type fakeFolderHostServer struct {
 	scanStarts  int
 	scanPolls   int
 	patchBodies []string
+	pagePIN     string // set: the host serves the games page with this PIN
 }
 
 func (f *fakeFolderHostServer) handler() http.Handler {
@@ -73,6 +74,10 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 			f.scanPolls++
 			_ = json.NewEncoder(w).Encode(f.scan)
 			f.mu.Unlock()
+		case r.URL.Path == "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 0, "disk_total_bytes": 1 << 20})
+		case r.URL.Path == "/api/v1/content-page" && f.pagePIN != "":
+			_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": f.pagePIN, "pin_required": true})
 		default:
 			http.NotFound(w, r)
 		}
@@ -1437,12 +1442,16 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 			{RootID: "root-nes", System: "nes", State: "done", Games: 2},
 			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 41},
 		}},
+		pagePIN: "042517",
 	}
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
 	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	// A kit's own screen, restarted after setup: Settings › Storage hasn't
+	// fetched the games page yet, so Add games must.
+	app.SetKitDisplay("fes-kit-test")
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
@@ -1463,7 +1472,7 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 		shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
 			return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "WHERE ARE YOUR GAMES?") &&
 				roomTextHas(s, "Done") && !roomTextHas(s, "Skip for now") && !roomTextHas(s, "CONTROLS") && !roomTextHas(s, "SETUP") &&
-				roomTextHas(s, "See what FES found")
+				roomTextHas(s, "See what FES found") && roomTextHas(s, "042517")
 		})
 		saveSettingsShot(t, shot, "settings-add-games")
 	}

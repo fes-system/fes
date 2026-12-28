@@ -76,6 +76,10 @@ func (a *App) openGamesPlacesLocked() {
 	}
 	a.closeSettingsLocked()
 	a.gamesPlacesFromSettings = true
+	// The games page card names the page's address and PIN, which Settings
+	// › Storage may not have fetched yet; the games room's status tick
+	// publishes them once they arrive.
+	a.refreshSettingsStorageLocked()
 	if a.room != nil {
 		a.openNestedRoomLocked(gamesPlacesRoomID, "")
 	} else {
