@@ -198,6 +198,15 @@ func TestSNESGameTakesOnlyItsOwnChip(t *testing.T) {
 	if !errors.As(canonicalRemoteError(err, protocol.CodeInternal), &relayed) || !relayed.ForUser || relayed.Message != missing.Message {
 		t.Fatalf("missing chip relayed as %+v", relayed)
 	}
+	// A launch answers with corePackageRequestFailure, and the command line
+	// prints the message of an admission refusal only.
+	var launched *protocol.APIError
+	if !errors.As(corePackageRequestFailure(err), &launched) || !launched.ForUser || launched.Phase != "admission" || launched.Message != missing.Message {
+		t.Fatalf("missing chip launched as %+v", launched)
+	}
+	if !errors.As(corePackageRequestFailure(protocol.FirmwareAdmissionError("other")), &launched) || launched.Phase != "request" {
+		t.Fatalf("another refusal launched as %+v", launched)
+	}
 	if _, err = launch(map[string]string{"snes_dsp1b": files["snes_dsp2"]}, kart); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "not a DSP-1B chip ROM") {
 		t.Fatalf("wrong chip file: %v", err)
 	}
