@@ -2932,6 +2932,10 @@ explicit `GOMEMLIMIT` overrides either default. These limits make Go collect
 and scavenge temporary decode heaps sooner; they are not hard RSS caps. Desktop
 SDL retains the normal runtime policy. Frame construction follows the paint
 gate. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
+While a machine has the controls, evdev input is also read every 4 ms
+(`playInputInterval`). A mouse's reports from one read go out as one as long as
+its buttons stay the same. When the kernel drops a mouse's events, the launcher
+keeps the mouse open and reads its buttons again; the lost motion stays lost.
 The runtime menu backend is selected as `menu-display` or `menudisplay`.
 Its kit frame trace records the duration and outcome of actual `FrameCache`
 scene-command comparisons separately from whole-render and worker-present timings; see
