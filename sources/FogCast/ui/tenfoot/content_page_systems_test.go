@@ -17,7 +17,7 @@ type recordingContentSystems struct {
 	sent [][]string
 }
 
-func (r *recordingContentSystems) SetContentPageSystems(_ context.Context, systems []string) error {
+func (r *recordingContentSystems) SetContentPageSystems(_ context.Context, systems []string, _ map[string]string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, append([]string(nil), systems...))
@@ -40,9 +40,12 @@ func TestContentPageSystemsFollowTheInstalledCores(t *testing.T) {
 		{Core: corecatalog.CoreV2{CoreID: "fes.atari-st", System: "atari-st"}},
 		{Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes"}},
 	})
-	got, err := a.contentPageSystems(t.Context())
+	got, coreSystems, err := a.contentPageSystems(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(coreSystems) != 2 || coreSystems["fes.atari-st"] != "atari-st" || coreSystems["mister.gameboy"] != "gb" {
+		t.Fatalf("core systems = %v", coreSystems)
 	}
 	// The Game Boy core also plays Game Boy Color files.
 	if want := []string{"atari-st", "gb", "gbc"}; !slices.Equal(got, want) {

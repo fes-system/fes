@@ -490,17 +490,16 @@ Error De25Model3Loader::WriteSpan(std::uint32_t dst_addr, const De25Model3Image&
 	return {};
 }
 
-Error De25Model3Loader::WriteBankBytes(std::uint32_t bank_offset, const std::uint8_t* data,
-	std::size_t length, std::uint64_t deadline_ms)
+Error De25Model3Loader::WriteBackupRam(const std::uint8_t* data, std::uint64_t deadline_ms)
 {
-	if ((bank_offset & 3u) != 0 || (length & 3u) != 0)
-		return {ErrorCode::invalid_request, "unaligned Bank B write", "save"};
-	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, bank_offset);
+	static_assert((FesDe25Model3LoaderBackupRamOffset | FesDe25Model3LoaderBackupRamBytes) % 4 == 0,
+		"Backup RAM must use whole Bank B words");
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, FesDe25Model3LoaderBackupRamOffset);
 	if (!err.ok()) return err;
-	for (std::size_t off = 0; off < length; off += 4) {
+	for (std::size_t off = 0; off < FesDe25Model3LoaderBackupRamBytes; off += 4) {
 		if ((off & 0xFFFFu) == 0 && clock_.NowMs() >= deadline_ms)
 			return {ErrorCode::io_failed, "timed out writing Model 3 Backup RAM", "save"};
-		err = mmio_.Write32(FesDe25Model3LoaderDataOffset, ReadLE32(data + off));
+		err = mmio_.Write32(FesDe25Model3LoaderDataOffset, data ? ReadLE32(data + off) : 0u);
 		if (!err.ok()) return err;
 	}
 	return WaitBridgeIdle(deadline_ms, nullptr);
@@ -598,6 +597,14 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		std::this_thread::sleep_for(kPollSleep);
 	}
 
+	// CLR! preserves Backup RAM across games. Without a save, clear it
+	// before the stream so an image can still supply initial contents.
+	const bool restore_backup = saved && saved->has_backup_ram;
+	if (!restore_backup) {
+		err = WriteBackupRam(nullptr, deadline_ms);
+		if (!err.ok()) return err;
+	}
+
 	// Stream each FESM3R1 region (+ optional mirror) from file into Bank B.
 	std::uint64_t file_off = FesDe25Model3LoaderStreamHeaderBytes;
 	for (const auto& r : h.regions) {
@@ -610,10 +617,9 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		file_off += r.byte_len;
 	}
 
-	// Restore 128 KiB Backup RAM while stopped if present.
-	if (saved && saved->has_backup_ram) {
-		err = WriteBankBytes(FesDe25Model3LoaderBackupRamOffset,
-			saved->backup_ram.data(), saved->backup_ram.size(), deadline_ms);
+	// A game-specific save takes precedence over any image defaults.
+	if (restore_backup) {
+		err = WriteBackupRam(saved->backup_ram.data(), deadline_ms);
 		if (!err.ok()) return err;
 	}
 

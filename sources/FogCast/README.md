@@ -496,7 +496,8 @@ second requests Stop. Each kit pad applies the profile `tenfoot.json` saves
 under its GUID (`ui/inputmap`: the `swap-ab` preset, single-control bindings,
 and step-by-step `mapping` configured through **Settings › Controllers** or the
 first-run Controllers step). On the Linux kit, evdev gamepads allocate the two
-local controller ports (`P1..P2`, leaving additional pads menu-only) and
+local controller ports (`P1..P2`, leaving additional pads menu-only; **Settings
+› Controllers › Player** chooses which pad is which and is remembered) and
 synchronize kernel sysfs player LEDs (`:player-1..5`, `:rgb:indicator`,
 `:red/:green/:blue`, and `xpad<N>`) with their assigned port (off when
 unassigned) across attach, detach, and yielding-fixture handoffs; desktop SDL3
