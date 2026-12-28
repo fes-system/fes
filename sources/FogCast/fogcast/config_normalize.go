@@ -311,6 +311,9 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if path := raw.N64Boot; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware n64_boot must be a clean absolute path")
 	}
+	if path := raw.NDSSystemDir; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+		return FirmwareConfig{}, fmt.Errorf("firmware nds_system_dir must be a clean absolute path")
+	}
 	if raw.DreamcastBIOS == "" && raw.DreamcastFlash != "" {
 		return FirmwareConfig{}, fmt.Errorf("firmware dreamcast_flash requires dreamcast_bios")
 	}
@@ -336,7 +339,8 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 		mister[id] = path
 	}
 	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard,
-		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, N64Boot: raw.N64Boot, PsxBIOS: raw.PsxBIOS, DreamcastBIOS: raw.DreamcastBIOS, DreamcastFlash: raw.DreamcastFlash, Mister: mister}, nil
+		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, N64Boot: raw.N64Boot, PsxBIOS: raw.PsxBIOS, DreamcastBIOS: raw.DreamcastBIOS, DreamcastFlash: raw.DreamcastFlash,
+		NDSSystemDir: raw.NDSSystemDir, Mister: mister}, nil
 }
 
 func normalizeMidi(raw *fileMidi) (MidiConfig, error) {

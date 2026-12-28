@@ -245,6 +245,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		n64Boot:                  config.Firmware.N64Boot,
 		psxBIOS:                  config.Firmware.PsxBIOS,
 		dreamcastBIOS:            config.Firmware.DreamcastBIOS,
+		ndsSystemDir:             config.Firmware.NDSSystemDir,
 		dreamcastFlash:           config.Firmware.DreamcastFlash,
 		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,

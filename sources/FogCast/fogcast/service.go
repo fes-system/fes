@@ -294,6 +294,7 @@ type Service struct {
 	n64Boot           string
 	psxBIOS           string
 	dreamcastBIOS     string
+	ndsSystemDir      string
 	dreamcastFlash    string
 	misterBootROMs    map[string]string
 	// bundledDisks are the imported disks, at most one per core.

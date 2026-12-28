@@ -81,10 +81,11 @@ func (s *HTTPBridgeStarter) Start(ctx context.Context, spec BridgeSpec) (BridgeH
 		return nil, ErrRemoteInputInvalid
 	}
 	requestBody := struct {
-		Session uint64 `json:"session"`
-		Token   string `json:"token"`
-		Core    string `json:"core"`
-	}{Session: spec.Session, Token: hex.EncodeToString(spec.Token), Core: spec.Core}
+		Session  uint64                         `json:"session"`
+		Token    string                         `json:"token"`
+		Core     string                         `json:"core"`
+		NDSTouch *protocol.RuntimeInputIdentity `json:"nds_touch,omitempty"`
+	}{Session: spec.Session, Token: hex.EncodeToString(spec.Token), Core: spec.Core, NDSTouch: spec.NDSTouch}
 	var response struct {
 		Ready         bool `json:"ready"`
 		LocalKeyboard *struct {

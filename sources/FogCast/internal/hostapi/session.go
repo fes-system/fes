@@ -140,6 +140,7 @@ type sessionCoordinator struct {
 }
 
 type sessionInputBinding struct {
+	ndsTouch    protocol.RuntimeInputIdentity
 	core        string
 	packageID   string
 	generation  uint64

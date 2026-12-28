@@ -17,35 +17,52 @@ type programmingPanel struct {
 	dev         gfx.Device
 	labels      map[string]gpuTexture
 	used        map[string]struct{}
-	machine     string
+	machine     string // family used for input
+	variant     string // active case used for keycaps and legends
 	accent, lit gfx.Color
 }
 
 func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	k, picture := snap.Programming, snap.Surround.Picture
-	p := programmingPanel{dev: dev, labels: labels, used: used, machine: k.Machine}
-	rows := spectrumKeyboard
-	p.accent, p.lit = gfx.RGB(124, 230, 214), gfx.RGB(255, 226, 101)
-	if p.machine == "c64" {
+	p := programmingPanel{dev: dev, labels: labels, used: used, machine: k.Machine, variant: snap.Surround.Machine}
+	// The compositor grants a viewport per family. Case art can change
+	// legends and key positions, never the USB matrix or the picture grant.
+	var rows [][]guestKey
+	legends := k.Machine
+	switch p.machine {
+	case "c64":
 		if picture != image.Rect(256, 0, 1024, 544) {
 			return
 		}
 		rows = c64Keyboard
 		p.accent, p.lit = gfx.RGB(158, 218, 234), gfx.RGB(255, 215, 106)
-	} else if p.machine == "zx81" {
+		p.drawC64Case(picture)
+	case "zx81":
 		if picture != image.Rect(280, 0, 1000, 540) {
 			return
 		}
-		rows = zx81Keyboard
+		switch p.variant {
+		case "zx80", "ts1000", "ts1500":
+			legends = p.variant
+		default:
+			p.variant = "zx81"
+		}
+		rows = sinclairProgrammingRows(legends)
 		p.accent, p.lit = gfx.RGB(150, 203, 255), gfx.RGB(255, 204, 94)
-	} else if k.Machine != "spectrum" || picture != image.Rect(320, 0, 960, 480) {
+		p.drawSinclairCase(picture)
+	case "spectrum":
+		if picture != image.Rect(320, 0, 960, 480) {
+			return
+		}
+		p.accent, p.lit = gfx.RGB(124, 230, 214), gfx.RGB(255, 226, 101)
+		if p.variant == "spectrum-plus3" {
+			p.drawPlus3Keyboard(k, picture, snap.Surround.Medium)
+			return
+		}
+		rows = spectrumKeyboard
+		p.drawSpectrumCase(picture, k.Model)
+	default:
 		return
-	}
-
-	if p.machine == "c64" {
-		p.drawC64Case(picture)
-	} else {
-		p.drawCase(picture, k.Model)
 	}
 	held := programmingKeys(k.Machine, k.Held)
 	pressed := programmingKeys(k.Machine, k.Pressed)
@@ -59,7 +76,7 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 	for row, keys := range rows {
 		for col, key := range keys {
 			r := p.keyRect(picture.Max.Y, row, col)
-			p.keycap(r, key, layer.legend(k.Machine, col, key), false, false)
+			p.keycap(r, key, layer.legend(legends, col, key), false, false)
 		}
 	}
 	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
@@ -74,24 +91,33 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 				clear := r
 				clear.Max.Y += 4 // include the old shadow
 				p.drawBed(picture.Max.Y, clear)
-				p.keycap(r, key, layer.legend(k.Machine, col, key), down, remember)
+				p.keycap(r, key, layer.legend(legends, col, key), down, remember)
 			}
 		}
 	}
-	label, legend := last.readout(k.Machine, rows)
-	if p.machine == "c64" && label == "" {
+	label, legend := last.readout(legends, rows)
+	p.drawReadout(picture, label, legend)
+}
+
+func (p programmingPanel) drawReadout(picture image.Rectangle, label, legend string) {
+	if p.machine != "spectrum" && label == "" {
 		label = "—"
 	}
 	if label != "" {
 		x, y := (picture.Max.X+menudisplay.Width)/2, picture.Max.Y*52/100
+		w := menudisplay.Width - picture.Max.X - 30
+		if p.machine != "spectrum" {
+			w = min(w, 204) // inset readout
+		} else if p.variant == "spectrum-plus3" {
+			w = min(w, 262)
+		}
 		size := 77
-		if n := utf8.RuneCountInString(label); n > 1 {
+		if utf8.RuneCountInString(label) > 1 {
 			size = 31
-			if n > 11 {
-				size = 23
+			if width := gfx.MeasureTextWeight(label, size, gfx.WeightBold); width > w {
+				size = max(15, size*w/width)
 			}
 		}
-		w := menudisplay.Width - picture.Max.X - 30
 		p.text(x, y-62, w, 17, "LAST KEY", gfx.RGB(177, 186, 193), 0)
 		p.text(x, y-3, w, size, label, p.lit, 0)
 		p.text(x, y+59, w, 25, legend, p.accent, 0)
@@ -102,6 +128,9 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 // for align -1, 0 or 1 respectively. y is the centre of the ink.
 func (p programmingPanel) text(x, y, w, size int, value string, ink gfx.Color, align int) {
 	if value == "" {
+		return
+	}
+	if p.variant == "zx80" && p.drawZX80Graphic(x, y, size, value, ink, align) {
 		return
 	}
 	if value == "↵" {
@@ -142,7 +171,7 @@ var spectrumKeyLight = sync.OnceValue(func() *gfx.Mask {
 	return m
 })
 
-func (p programmingPanel) drawCase(picture image.Rectangle, model string) {
+func (p programmingPanel) drawSpectrumCase(picture image.Rectangle, model string) {
 	const w, h = menudisplay.Width, menudisplay.Height
 	bottom := picture.Max.Y
 	dev := p.dev
@@ -171,12 +200,6 @@ func (p programmingPanel) drawCase(picture image.Rectangle, model string) {
 	y := bottom * 42 / 100
 	white := gfx.RGB(248, 248, 246)
 	p.drawBed(bottom, image.Rect(0, bottom, w, h))
-	if p.machine == "zx81" {
-		p.text(left, y+32, 100, 64, "ZX", white, -1)
-		p.text(left+85, y+32, 100, 64, "81", gfx.RGB(255, 68, 62), -1)
-		fillRectI(dev, image.Rect(0, bottom, w, bottom+2), gfx.RGB(66, 67, 72))
-		return
-	}
 	drawShape(dev, zxMark(), left, y+5, white)
 	drawShape(dev, spectrumMark(), left, y+52, white)
 	p.text(left, y+114, 180, 18, model, gfx.RGB(170, 175, 184), -1)
@@ -203,7 +226,7 @@ func (p programmingPanel) drawBed(top int, area image.Rectangle) {
 		return
 	}
 	if p.machine == "zx81" {
-		fillRectI(p.dev, area, gfx.RGB(16, 17, 22))
+		fillRectI(p.dev, area, p.sinclairBed())
 		return
 	}
 	for i := (area.Min.Y - top) / 10; top+i*10 < area.Max.Y; i++ {
@@ -237,18 +260,14 @@ func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string,
 		face, rim, sub = gfx.RGB(176, 42, 54), gfx.RGB(232, 85, 94), gfx.RGB(255, 237, 234)
 	}
 	if p.machine == "zx81" {
-		radius = 3
-		face, rim = gfx.RGB(31, 36, 43), gfx.RGB(181, 195, 204)
-		if shift {
-			face, rim = gfx.RGB(173, 36, 39), gfx.RGB(255, 87, 75)
-		}
+		face, rim, ink, sub, radius = p.sinclairCap(shift)
 	}
 	if down {
 		r = r.Add(image.Pt(0, 3))
 		face, rim = p.lit, gfx.RGB(255, 246, 193)
 		ink, sub = gfx.RGB(22, 23, 28), gfx.RGB(56, 44, 8)
 		drawRoundRect(p.dev, r.Inset(-2), radius+2, gfx.RGBA(255, 217, 96, 42))
-	} else if p.machine != "zx81" {
+	} else if p.machine != "zx81" || p.variant == "ts1500" {
 		drawRoundRect(p.dev, r.Add(image.Pt(0, 4)), radius, gfx.RGB(8, 9, 13))
 	}
 	if last && !down {
@@ -269,6 +288,9 @@ func (p programmingPanel) keycap(r image.Rectangle, key guestKey, legend string,
 		drawShape(p.dev, spectrumKeyLight(), body.Min.X, body.Min.Y, lighten(face, 12))
 	} else {
 		drawRoundRect(p.dev, body, radius-1, face)
+		if p.variant == "ts1500" && !down {
+			drawRoundRect(p.dev, image.Rect(body.Min.X+3, body.Min.Y+1, body.Max.X-3, body.Min.Y+4), 1, lighten(face, 27))
+		}
 	}
 
 	x, y := r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2
