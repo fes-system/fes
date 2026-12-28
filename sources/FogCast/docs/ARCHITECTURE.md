@@ -4436,8 +4436,13 @@ BIOS and the 32X SH-2 ROMs) work the same way where `[firmware.mister]` has
 no entry for the slot (`misterBootFiles`): the BIOS folders of the launched
 game's system and the port's systems are searched first, then any other
 BIOS folder for a file the slot names, or the only file there of its size.
-Such a system is launchable once its BIOS folder exists, and a launch with a
-file missing says which file to put there. The page lists each part, and
+Such a system is launchable once it has a games folder (or its setting is
+set), with or without a BIOS folder: Play then always reaches the host, whose
+launch says which file is missing and where to put it, and reads the folder
+again at each launch, so a file uploaded since needs no restart. Before, a
+system without a BIOS folder was browse-only, and the kit fell back to
+starting its scanned games as plain cartridges, without the BIOS and
+without a word. The page lists each part, and
 each port boot ROM, as its own row marked `auto` (nothing to choose on the
 TV). A core the host opens this way gets no row for its package's own firmware
 ROM, which that launch never reads. `PUT /api/bios` for one takes a plain file under one of its names, or

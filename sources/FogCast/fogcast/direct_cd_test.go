@@ -130,8 +130,13 @@ func TestPceCDScannedDE25DiscStreams(t *testing.T) {
 	if err != nil || len(games) != 2 {
 		t.Fatalf("scanned %+v, %v", games, err)
 	}
-	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "BIOS folder of your PC Engine CD games folder") || s.PlatformLaunchable(protocol.PceCDPlatform) {
+	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "BIOS folder of your PC Engine CD games folder") {
 		t.Fatalf("launched without System Card: %v", err)
+	}
+	// The games folder alone makes the discs launchable, so Play reaches
+	// the host and that error names the System Card.
+	if !s.PlatformLaunchable(protocol.PceCDPlatform) {
+		t.Fatal("PC Engine CD games folder is not launchable without a System Card")
 	}
 	s.pceCDSystemCard = filepath.Join(t.TempDir(), "syscard.pce")
 	write(s.pceCDSystemCard, card)
@@ -304,6 +309,39 @@ func TestAnN64CartridgeLaunchesOnTheMisterShellN64Port(t *testing.T) {
 	game.RelativePath = "Game.bin"
 	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeROMNotFound {
 		t.Fatalf("a .bin launched as a cartridge: %v", err)
+	}
+}
+
+// An N64 games folder with no boot ROM yet: its cartridges go to the host,
+// whose launch names the file, and a boot ROM put in the BIOS folder later
+// (as the games page does) is used at the next Play, with no restart.
+func TestAnN64GamesFolderNamesTheMissingBootROMAndTakesItLater(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{misterShellPort("n64", protocol.MisterN64Core, true)}}
+	folder := filepath.Join(t.TempDir(), "N64")
+	root := catalog.Root{ID: "n64", System: protocol.N64Platform, Path: folder}
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	game := catalog.Game{ID: "n64-cart", Title: "Game", System: protocol.N64Platform, RelativePath: "Game.z64",
+		Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true}
+
+	if !s.PlatformLaunchable(protocol.N64Platform) {
+		t.Fatal("an N64 games folder without a boot ROM is not launchable, so Play would skip the host")
+	}
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeBadRequest ||
+		!strings.Contains(err.Error(), "boot.rom or pif.ntsc.rom") || !strings.Contains(err.Error(), "BIOS folder of your N64 games folder") {
+		t.Fatalf("launch without a boot ROM: %v", err)
+	}
+	writeSized(t, filepath.Join(folder, catalog.BIOSFolder, "boot.rom"), 2<<10)
+	entry, err := s.directCDEntry(ctx, game)
+	if err != nil || entry.PackageID != "n64" {
+		t.Fatalf("launch after the boot ROM arrived: %+v, %v", entry, err)
 	}
 }
 
