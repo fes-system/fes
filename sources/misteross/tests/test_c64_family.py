@@ -46,6 +46,14 @@ class C64FamilyTest(unittest.TestCase):
                          ("FES_C64_PACKAGE_DIR", "FES_C64_PACKAGE_SELECTION"))
         self.assertEqual(de25["producer_module"], "boards.de25nano.producers.build_c64_package")
         self.assertEqual(de25["toolchain"], "quartus")
+        self.assertEqual(de10["selection_filename"], "fes-c64.package-selection.toml")
+        self.assertEqual(de10["quartus_role"], "no oracle required")
+
+    def test_joystick_port_bench_runs_in_the_full_c64_suite(self):
+        makefile = (ROOT / "cores/fes-c64/core.mk").read_text()
+        group = next(line for line in makefile.splitlines()
+                     if line.startswith("sim-fes-c64-system-group:"))
+        self.assertIn(" sim-fes-c64-joyports ", group + " ")
 
     def test_pnr_recipe_lock_and_argv_goldens(self):
         test_pnr_recipes.check_lock(self, self.rows()["de10-nano"], LOCK_SHA256)

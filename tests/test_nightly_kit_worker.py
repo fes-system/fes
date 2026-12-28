@@ -966,8 +966,8 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
 
     def test_de25_network_video_prefers_cbl_and_keeps_menu_on_hdmi(self):
         from unittest import mock
-        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
-        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        pcxt = nq.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcxt)["kits"], core=pcxt.core_id)
         self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
         with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
             raw, error, _, _ = self.invoke()
@@ -980,14 +980,14 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.ramtest", "hil": {"video": True}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": pcxt.core_id, "hil": {"video": "network"}}), "network")
 
         # Also verify explicit hdmi / env opt-out and dynamic 3rd kit discovery.
-        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "hdmi"}}), "hdmi")
         with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "0"}):
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": True}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "hdmi")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "network"}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "network"}}), "network")
 
     def test_de25_cpu_hdmi_cores_default_to_network_video(self):
         from unittest import mock
@@ -997,7 +997,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
             for core in ("fes.menu", "fes.ramtest"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "hdmi")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "hdmi"}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": False}}), "none")
             self.assertEqual(worker.cell_video_mode({"board": "de10-nano", "core": "fes.pc386", "hil": {"video": True}}), "none")
         pcp5 = nq.recipes.recipe_for("fes.pcp5", board="de25-nano")
@@ -1010,8 +1010,8 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
 
     def test_de25_dynamic_third_kit_runs_network_video(self):
         from unittest import mock
-        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
-        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        pcxt = nq.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcxt)["kits"], core=pcxt.core_id)
         (self.kit_status / "de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
         (self.kit_status / "de25-TRWU8CBL-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
         (self.kit_status / "de25-TRWU8K03-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-k03\n")
@@ -1023,7 +1023,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
 
     def test_a_joined_kit_takes_a_cell_before_the_capture_kit(self):
-        self.configure(board="de25-nano", kits=("DE25",), core="fes.c64")
+        self.configure(board="de25-nano", kits=("DE25",), core="fes.pcxt-dos")
         self.set_status("CBL", "## KIT D25 IN USE — busy")
         self.set_status("D25", "## KIT D25 FREE")
         (self.kit_status / "joined-de25-NET254461-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-461\n")

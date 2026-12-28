@@ -392,7 +392,7 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-pcxt']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-pc386', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
@@ -411,7 +411,7 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
             build.mkdir()
             (build / 'seal.result').write_text('FAIL CANCELLED by Lander operator stop\n')
             entry = {'pr': pr, 'head': head, 'seal_producer': 'de25:auto',
-                     'paths': ['sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'],
+                     'paths': ['sources/misteross/boards/de25nano/pcxt/fes_de25_pcxt_standard.v'],
                      'labels': ['core:de25-ALL']}
             hilq.arm_seal(entry, root)
             self.assertNotIn('seal_producer', entry)
@@ -665,7 +665,6 @@ def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
         'fes.zx81': {None: ids()},
-        'fes.c64': {'c64': ids()},
         'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
@@ -690,19 +689,19 @@ class PrScopeTests(unittest.TestCase):
         self.assertFalse(scope['capped'])
         self.assertEqual(len(scope['selection']), 1)
 
-    def test_c64_cpu_change_plans_only_that_core(self):
-        cpu = 'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'
+    def test_machine_cpu_change_plans_only_that_core(self):
+        cpu = 'sources/misteross/boards/de25nano/pcxt/fes_de25_pcxt_standard.v'
         jobs, _ = self.jobs([cpu])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'c64')])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.pcxt-dos', 'xt')])
         # Shared scanout and fes-common ride along on the same PR and must not add cores.
         mixed, scope = self.jobs([
             cpu,
-            'sources/misteross/boards/de25nano/producers/build_c64_package.py',
+            'sources/misteross/boards/de25nano/producers/build_pcxt_package.py',
             'sources/misteross/boards/de25nano/scanout/machine_findings.py',
-            'sources/misteross/boards/de25nano/c64/fes_c64_core.v',
+            'sources/misteross/cores/fes-pcxt/rtl/pcxt_cpu.sv',
             'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
             'sources/misteross/boards/de25nano/machine/board.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'c64')])
+        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.pcxt-dos', 'xt')])
         self.assertFalse(scope['capped'])
 
     def test_pcp5_core_rtl_only_plans_only_fes_pcp5(self):
@@ -738,24 +737,24 @@ class PrScopeTests(unittest.TestCase):
     def test_cap_truncates_and_records_the_drop(self):
         paths = [
             'sources/misteross/boards/de25nano/pcxt/build.py',
-            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv',
             'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
-                         [('fes.c64', 'c64'), ('fes.pc386', '486sx')])
+                         [('fes.pc386', '486sx'), ('fes.pcp5', None)])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
         self.assertEqual(scope['dropped'], ['fes.pcxt-dos@xt'])
         self.assertIn(sp.CAP_BANNER, scope['note'])
         self.assertIn('nightly', scope['note'])
         jobs, scope = self.jobs(paths, cap=4)
-        self.assertEqual([j['core_id'] for j in jobs], ['fes.c64', 'fes.pc386', 'fes.pcxt-dos'])
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.pc386', 'fes.pcp5', 'fes.pcxt-dos'])
         self.assertFalse(scope['capped'])
         with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
             scoped = sp.pr_selection(paths, self.recipes,
                                      {core: self.head[core]['models'] for core in self.head})
         self.assertEqual(scoped['cap'], 1)
-        self.assertEqual(scoped['jobs'], ['fes.c64@c64'])
+        self.assertEqual(scoped['jobs'], ['fes.pc386@486sx'])
         self.assertTrue(scoped['capped'])
 
     def test_nightly_full_plan_is_unchanged(self):
@@ -782,7 +781,7 @@ class PrScopeTests(unittest.TestCase):
     def test_scope_record_is_not_a_package_line(self):
         _, scope = self.jobs([
             'sources/misteross/boards/de25nano/pcxt/build.py',
-            'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
+            'sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv',
             'sources/misteross/cores/fes-pc386/rtl/cpu.v'])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
