@@ -81,7 +81,6 @@ _BROAD_COMPONENTS = frozenset({'core:ALL', 'core:de25-ALL', 'UNRECOGNISED'})
 # Board and core directories whose recipe id is not the directory name.
 _BOARD_DIR_ALIASES = {
     'pcxt': 'fes.pcxt-dos',
-    'zx81-hps': 'fes.zx81',
     'ramtest_managed': 'fes.ramtest',
 }
 _CORE_DIR_ALIASES = {

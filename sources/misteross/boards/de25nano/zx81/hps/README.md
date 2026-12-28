@@ -14,7 +14,7 @@ original firmware inputs and do not qualify the current firmware.
 
 The GHRD's HPS/LPDDR4 configuration, debug paths, inherited DDR probe and boot
 data remain selected. The DE25 machine/clock copies live in
-`../shared-rtl/`; the new computer path adds no DMA master or DDR access.
+`../../shared-rtl/`; the new computer path adds no DMA master or DDR access.
 It runs entirely on the existing 100 MHz peripheral clock, using 13/200
 enables for the unchanged 6.5 MHz ULA and 3.25 MHz CPU. HDMI uses its separate
 74.25 MHz PLL. Transport readiness crosses a two-stage pixel-clock
@@ -85,7 +85,7 @@ The build ID is a source/vendor/recipe fingerprint, not a sealed package ID.
 JTAG loading requires a complete SOF with the preserved Terasic SPL. After an
 HPS cold reset, FPGA-first JTAG cannot redeliver that loader automatically;
 reload the exact complete SOF as documented in the
-[cold-reset investigation](../../../../../docs/validation/2026-10-30-de25-reboot/README.md).
+[cold-reset investigation](../../../../../../docs/validation/2026-10-30-de25-reboot/README.md).
 This starts a new FPGA/client epoch and does not admit warm reset or HPS DMA.
 
 The endpoint sits at peripheral-relative offset `0x10300`, span 32 bytes.
@@ -94,11 +94,11 @@ The existing fabric JTAG master also reaches the peripheral bridge at
 Generation verifies the actual elaborated route, full 32-byte span and
 translated address map. This is an explicit maintenance path; it establishes
 no CPU physical address or production MMIO admission.
-The [physical control diagnostic](../../../../../docs/validation/2026-10-30-de25-zx81-hardware/README.md)
+The [physical control diagnostic](../../../../../../docs/validation/2026-10-30-de25-zx81-hardware/README.md)
 records the actual AArch64 client reaching this FPGA path, including identity
 refusal, CRC tape delivery/eject, HID and HOLD/RUN. BASIC/HDMI output remains a
 separate observed-picture check.
-[DE25 computer](../../../../mister-packages/docs/de25-computer.md) owns its
+[DE25 computer](../../../../../mister-packages/docs/de25-computer.md) owns its
 register contract. It accepts exactly one full-word GPO submission with a new
 request toggle; the host waits for the matching GPI ACK before another command.
 There is no old-toggle preload write. Cold MMIO admission needs two system
@@ -173,7 +173,7 @@ injections alter read results or report uncertain writes after real RTL
 transactions; the reset cases assert the actual endpoint reset. This proves
 client/RTL integration, without modeling HPS bridge accesses, SDM programming,
 physical memory primitives or a hardware bus-access deadline.
-The [native/AArch64 client proof](../../../../../docs/validation/2026-10-30-de25-zx81-load-roundtrip/README.md)
+The [native/AArch64 client proof](../../../../../../docs/validation/2026-10-30-de25-zx81-load-roundtrip/README.md)
 records the complete session, uncertainty cases and frozen source/tool hashes.
 The functional session types `1 PRINT 7`, captures the real ROM SAVE emitter,
 loads and runs that image, accepts a `2 REM` edit, then reloads and reruns without
@@ -196,11 +196,11 @@ The exact Terasic pin and IO-standard assignments are the bring-up baseline.
 Serial/DHCP/SSH Linux boot is a separate
 first-board check. No image, device tree or installed bundle is changed here.
 
-[Validation and exact artifact](../../../docs/validation/2026-10-29-de25-zx81-hps/README.md)
+[Validation and exact artifact](../../../../docs/validation/2026-10-29-de25-zx81-hps/README.md)
 records the successful producer, failed capacity candidate, simulation binding,
 software checks and the remaining physical acceptance gates.
 
-The [combined PR profile](../link-proof/zx81-computer/README.md) explicitly
+The [combined PR profile](../../link-proof/zx81-computer/README.md) explicitly
 selects this component's `EXTERNAL_RAM=1` parameter and its registered expansion
 conduit. It gates execution with PR RUNNING as well as the mailbox's RUN and
 transport health; freeze registers a complete idle memory request. This
@@ -261,7 +261,7 @@ require explicit authorization and a concrete rollback procedure.
 
 The existing FPGA-first SOF is rejected by PFG's HPS split with error 19921.
 Merely asking for a core-only RBF does not establish a valid Linux-loading pair;
-see [the failed hardware attempts](../../../../../docs/validation/2026-10-30-de25-linux-fpga/README.md).
+see [the failed hardware attempts](../../../../../../docs/validation/2026-10-30-de25-linux-fpga/README.md).
 
 The current endpoint is fabric1.1. It exports board video readiness through
 read-only offset24: vendor HDMI configuration completion and the complete-line
@@ -297,4 +297,4 @@ in `fes_de25_min_scanout`, removing `zx81_video_720p_de25`, `fes_menu_reader`, `
 `fes_mem_cdc`. Raw monochrome frames (`328x270`, `INDEX8`, 2-entry white/black palette, white-padded for NTSC models)
 stream into the `fes.fabric.de25-hps-window` DDR ring for `fes.capture.de25-native` (`FVI1`) CPU-HDMI scaling and
 presentation. Simulate locally with
-`python3 sources/misteross/boards/de25nano/zx81-hps/sim.py --bench min-standard`.
+`python3 sources/misteross/boards/de25nano/zx81/hps/sim.py --bench min-standard`.

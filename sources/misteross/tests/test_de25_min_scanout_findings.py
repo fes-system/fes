@@ -310,8 +310,8 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         self.write_record(extra_inputs={})
         record = json.loads((self.root.parent / 'build-inputs.json').read_text())
         record['parameters']['standard_core'] = True
-        std_sdc = self.scanout_dir.parent / 'zx81-hps/standard-min-clocks.sdc'
-        record['source_inputs']['boards/de25nano/zx81-hps/standard-min-clocks.sdc'] = _sha(std_sdc)
+        std_sdc = self.scanout_dir.parent / 'zx81/hps/standard-min-clocks.sdc'
+        record['source_inputs']['boards/de25nano/zx81/hps/standard-min-clocks.sdc'] = _sha(std_sdc)
         (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
         (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
         entries = min_scanout_findings.findings(
@@ -394,7 +394,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         self.assertFalse(evidence['package_timing_admission'])
 
     def test_standard_core_minimal_scanout_binds_standard_sdc_and_display_memory_hierarchy(self):
-        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81-hps/standard-min-clocks.sdc'
+        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81/hps/standard-min-clocks.sdc'
         (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
         record = {
             'format': 2,
@@ -408,7 +408,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             'source_inputs': {
                 'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
                 'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
-                'boards/de25nano/zx81-hps/standard-min-clocks.sdc': _sha(std_sdc),
+                'boards/de25nano/zx81/hps/standard-min-clocks.sdc': _sha(std_sdc),
             },
         }
         (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
@@ -425,7 +425,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             min_scanout_findings.findings(self.root, drc)
 
     def test_standard_core_allows_cdc_50001_passing_with_zero_violations(self):
-        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81-hps/standard-min-clocks.sdc'
+        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81/hps/standard-min-clocks.sdc'
         (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
         record = {
             'format': 2,
@@ -439,7 +439,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             'source_inputs': {
                 'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
                 'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
-                'boards/de25nano/zx81-hps/standard-min-clocks.sdc': _sha(std_sdc),
+                'boards/de25nano/zx81/hps/standard-min-clocks.sdc': _sha(std_sdc),
             },
         }
         (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
@@ -532,7 +532,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
                 min_scanout_findings.findings(self.root, bad)
 
     def test_admits_single_row_cdc_50001_subset_for_menu_and_standard_core(self):
-        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81-hps/standard-min-clocks.sdc'
+        std_sdc = Path(__file__).resolve().parents[1] / 'boards/de25nano/zx81/hps/standard-min-clocks.sdc'
         proof = {
             'vendor_hdmi_reference': {'policy': producer.async_inputs.vendor_reference.POLICY,
                                       'independent_pcb_timing_qualified': False},
@@ -556,7 +556,7 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
                     'source_inputs': {
                         'boards/de25nano/scanout/fes_de25_min_scanout.v': _sha(self.rtl_src),
                         'boards/de25nano/scanout/clocks_min.sdc': _sha(self.sdc_src),
-                        'boards/de25nano/zx81-hps/standard-min-clocks.sdc': _sha(std_sdc),
+                        'boards/de25nano/zx81/hps/standard-min-clocks.sdc': _sha(std_sdc),
                     },
                 }
                 (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
