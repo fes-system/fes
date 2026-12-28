@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -152,5 +153,28 @@ func TestPlanFolderSaysWhenItRanOutOfTime(t *testing.T) {
 	cancel()
 	if plan := PlanFolder(ctx, root, planOrder, planExts, 100); !plan.TimedOut {
 		t.Fatalf("plan after time ran out = %+v", plan)
+	}
+}
+
+func TestPlanFolderStopsWaitingForAStalledListing(t *testing.T) {
+	root := planTree(t, "NES/mario.nes", "SNES/mario.sfc")
+	stall := make(chan struct{})
+	defer close(stall)
+	planReadDir = func(dir string) ([]os.DirEntry, error) {
+		if filepath.Base(dir) == "SNES" {
+			<-stall // a share that stops answering
+		}
+		return os.ReadDir(dir)
+	}
+	defer func() { planReadDir = os.ReadDir }()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	plan := PlanFolder(ctx, root, planOrder, planExts, 100)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("plan waited %v for a stalled listing", took)
+	}
+	if !plan.TimedOut {
+		t.Fatalf("plan = %+v, want TimedOut", plan)
 	}
 }

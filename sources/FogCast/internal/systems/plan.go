@@ -56,25 +56,10 @@ const planWalkLimit = 20000
 func PlanFolder(ctx context.Context, root string, order []protocol.System, extensions map[protocol.System][]string, maxCount int) FolderPlan {
 	var plan FolderPlan
 	truncated := false
-	listed := map[string][]os.DirEntry{}
-	readDir := func(dir string) ([]os.DirEntry, error) {
-		if entries, ok := listed[dir]; ok {
-			return entries, nil
-		}
-		if err := ctx.Err(); err != nil {
-			truncated = true
-			plan.TimedOut = true
-			return nil, err
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		listed[dir] = entries
-		return entries, nil
-	}
+	fsys := &planFolders{ctx: ctx, readDir: planReadDir, listed: map[string][]os.DirEntry{}}
 	root = filepath.Clean(strings.TrimSpace(root))
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+	if info, err := fsys.Stat(root); err != nil || !info.IsDir() {
+		plan.TimedOut = fsys.timedOut
 		return plan
 	}
 	if maxCount <= 0 {
@@ -100,11 +85,11 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		order = nil // no folder below it is another system's
 	}
 	for _, sys := range order {
-		for _, m := range matchSuggestedFolders(readDir, root, sys, nil, extensions[sys], maxCount) {
+		for _, m := range matchSuggestedFolders(fsys, root, sys, nil, extensions[sys], maxCount) {
 			if _, taken := folderOf[m.Path]; taken {
 				continue
 			}
-			if m.GameCount <= 0 && !holdsArchive(readDir, m.Path) {
+			if m.GameCount <= 0 && !holdsArchive(fsys, m.Path) {
 				continue
 			}
 			folderOf[m.Path] = sys
@@ -132,7 +117,7 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	seen := map[protocol.System]int{}
 	var walk func(dir string, depth int, in protocol.System, ignored bool)
 	walk = func(dir string, depth int, in protocol.System, ignored bool) {
-		entries, err := readDir(dir)
+		entries, err := fsys.ReadDir(dir)
 		if err != nil {
 			return
 		}
@@ -204,8 +189,9 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	// this system's: none in another system's folder, hidden or of a type
 	// other systems read too, no zip outside its own folder, and nothing
 	// the walk did not reach.
+	plan.TimedOut = fsys.timedOut
 	safeRoot := func(sys protocol.System) bool {
-		if truncated {
+		if truncated || fsys.timedOut {
 			return false
 		}
 		for _, f := range files {
@@ -265,11 +251,11 @@ func folderNameSystem(name string, order []protocol.System) (protocol.System, bo
 
 // holdsArchive reports whether dir holds a zip, up to two levels down: the
 // scanner reads a zip in any system's folder.
-func holdsArchive(readDir readDirFunc, dir string) bool {
+func holdsArchive(fsys folderReader, dir string) bool {
 	found := false
 	var look func(string, int)
 	look = func(d string, depth int) {
-		entries, err := readDir(d)
+		entries, err := fsys.ReadDir(d)
 		if err != nil {
 			return
 		}
@@ -286,4 +272,59 @@ func holdsArchive(readDir readDirFunc, dir string) bool {
 	}
 	look(dir, 0)
 	return found
+}
+
+// planFolders reads each folder once and waits for the disk no longer than
+// ctx allows. A share can stall a listing for a minute or more, so the read
+// runs on its own goroutine: when ctx ends, the plan goes on without it and
+// the read finishes, or fails, by itself.
+// planReadDir is os.ReadDir; a test swaps in a listing that stalls.
+var planReadDir = os.ReadDir
+
+type planFolders struct {
+	ctx      context.Context
+	readDir  func(string) ([]os.DirEntry, error)
+	listed   map[string][]os.DirEntry
+	timedOut bool
+}
+
+func (p *planFolders) ReadDir(dir string) ([]os.DirEntry, error) {
+	if entries, ok := p.listed[dir]; ok {
+		return entries, nil
+	}
+	read := p.readDir
+	entries, err := waitFor(p, func() ([]os.DirEntry, error) { return read(dir) })
+	if err != nil {
+		return nil, err
+	}
+	p.listed[dir] = entries
+	return entries, nil
+}
+
+func (p *planFolders) Stat(path string) (os.FileInfo, error) {
+	return waitFor(p, func() (os.FileInfo, error) { return os.Stat(path) })
+}
+
+func waitFor[T any](p *planFolders, read func() (T, error)) (T, error) {
+	var zero T
+	if err := p.ctx.Err(); err != nil {
+		p.timedOut = true
+		return zero, err
+	}
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := read()
+		done <- result{v, err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-p.ctx.Done():
+		p.timedOut = true
+		return zero, p.ctx.Err()
+	}
 }
