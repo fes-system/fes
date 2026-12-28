@@ -53,13 +53,15 @@ def menu_screen(ocr):
 
     A first-run setup step counts when the header's step tabs are read: "SETUP"
     together with at least two of "1 CONTROLS", "2 NETWORK", "3 UPDATE",
-    "4 START" and "5 READY". A room error does not.
+    "4 GAMES", "5 SYSTEMS" and "6 READY" (older kit software reads "4 START"
+    and "5 READY"). A room error does not.
     """
     text = ' '.join(ocr.lower().split())
     if re.search(r'room failed|script exceeded|callback:|budget .?elapsed|deadline exceeded', text):
         raise ValueError('MENU shows a room error')
-    tabs = sum(1 for tab in (r'1\s*controls', r'2\s*network', r'3\s*update', r'4\s*start', r'5\s*ready')
-               if re.search(r'\b' + tab + r'\b', text))
+    tab_names = (r'1\s*controls', r'2\s*network', r'3\s*update', r'4\s*(?:start|games)',
+                 r'5\s*(?:ready|systems)', r'6\s*ready')
+    tabs = sum(1 for tab in tab_names if re.search(r'\b' + tab + r'\b', text))
     if re.search(r'\bsetup\b', text) and tabs >= 2:
         return 'setup'
     if re.search(r'\bfes\b', text) and re.search(r'(?im)^\s*home\s*$', ocr):

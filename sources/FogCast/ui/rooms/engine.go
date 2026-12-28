@@ -355,8 +355,12 @@ type asyncResult struct {
 	foldersState   *foldersStatePayload
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
-	hardwareRead   bool
-	hardwareSave   bool
+	// plain is a result already in JSON shape (maps, slices, strings,
+	// numbers, bools), turned into Lua tables as it is.
+	plain        any
+	hasPlain     bool
+	hardwareRead bool
+	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string
