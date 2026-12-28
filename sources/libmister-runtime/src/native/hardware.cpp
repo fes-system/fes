@@ -138,9 +138,15 @@ Error CheckCpsMedia(const std::string& core, const std::vector<std::uint8_t>& by
 
 bool RequiresFesGamepad(const CoreDescriptor& descriptor)
 {
-	for (const CoreInterface& interface : descriptor.interfaces)
-		if (interface.id == generated::FesGpInterfaceGamepadID && interface.required)
+	const bool model3 = DeclaresDe25Model3Loader(descriptor);
+	for (const CoreInterface& interface : descriptor.interfaces) {
+		if (!interface.required) continue;
+		if (interface.id == generated::FesGpInterfaceGamepadID)
 			return true;
+		if (model3 && interface.id == generated::FesComputerInterfaceGamepadPortsID &&
+			interface.major == 1 && interface.minor == 0)
+			return true;
+	}
 	return false;
 }
 
@@ -409,7 +415,9 @@ InputRecipe Model3GamepadRecipe(std::uint32_t input_mode)
 	recipe.l = kModel3InputL;
 	recipe.r = kModel3InputR;
 	recipe.analog_stick = (input_mode == generated::FesDe25Model3LoaderInputModeBass ||
-		input_mode == generated::FesDe25Model3LoaderInputModeBassUpright);
+		input_mode == generated::FesDe25Model3LoaderInputModeBassUpright ||
+		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShift4 ||
+		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown);
 	return recipe;
 }
 
