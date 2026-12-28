@@ -37,6 +37,7 @@ var cardSHA = map[string]string{
 	"regatta":   "d1bebb6dbffc01ffc76c42222bfe3147658f4f20b072ef1e852d89e50dd01886",
 	"ribbons":   "7257235797a1017fb98146ff1363f3e8bd2b7536a579858a75aa5f52bfde6b11",
 	"capacity":  "aa75916c8af32856fd4117e3fc39667a31170dfec122a4fd5675b24171e91bad",
+	"clock":     "5d7dcf6ec4c04abafaa50f0dd86b0eaa391563d91c4944f6742ddb8ea9eec42c",
 	"loopback":  "00d8e96f41733b94ba7a9bb2063ce1820f365e48f1c866a25bcb8ef86ab15d45",
 }
 
@@ -130,6 +131,7 @@ var (
 	}
 	kitesRGB    = "fb4ec63dd9bb07038e93261338231d9e8a50eb1d3e7a96ae52d2c7dc56906521"
 	capacityRGB = "1bfad1a75e97c49c4c2c9cf2154a2265ccd1c9fbe68b1287df698ae495d13a63" // 64 MiB, 13E0 and 7C04 in RGB555
+	clockRGB    = "654ea7c9f64f76dad98f865f51aedf9c84c044d4e27c4d51ae1801d8e66b5634" // cyan above, magenta below
 	ribbonsRGB  = "207bd543226bbb16f0dedb6df85471c37f71286e888251af20acf78f4f7a8cd8"
 )
 
@@ -266,6 +268,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"loopback", "loopback", green},
 		{"capacity", "capacity", capacityRGB},
 		{"regatta", "regatta", regattaRGB[0]},
+		{"clock", "clock", clockRGB},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -435,7 +438,7 @@ func main() {
 		"core_id": protocol.NDSCore, "archive_sha256": digest, "card_sha256": cardSHA["touch"], "save_card_sha256": cardSHA["save"],
 		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
-		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"],
+		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"], "clock_card_sha256": cardSHA["clock"],
 		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
 		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}

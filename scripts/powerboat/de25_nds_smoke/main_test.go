@@ -32,7 +32,7 @@ var launches = [...]struct{ name, card string }{
 	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
 	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
 	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"}, {"capacity", "capacity"},
-	{"regatta", "regatta"},
+	{"regatta", "regatta"}, {"clock", "clock"},
 }
 
 func mockCard(name string) []byte {
@@ -80,7 +80,7 @@ func TestReadCards(t *testing.T) {
 	}
 	got, err := readCards(dir)
 	if err != nil || len(got) != len(cardSHA) || !bytes.Equal(got["companion"], mockCard("companion")) {
-		t.Fatal("expected eight cards and the derived companion", err)
+		t.Fatal("expected nine cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -347,6 +347,9 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "capacity":
 			line := append(bytes.Repeat([]byte{0, 255, 33}, 256), bytes.Repeat([]byte{33, 0, 255}, 256)...)
 			data = bytes.Repeat(line, 192)
+		case "clock":
+			line := append(bytes.Repeat([]byte{0, 255, 255}, 256), bytes.Repeat([]byte{255, 0, 255}, 256)...)
+			data = bytes.Repeat(line, 192)
 		case "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
 		case "save", "companion", "flash":
@@ -416,7 +419,8 @@ func TestRun(t *testing.T) {
 		"flash-reload-stale", "flash-reload-generation", "flash-reload-restarted",
 		"kites-generation", "kites-wrong", "ribbons-stale", "ribbons-wrong", "loopback-stale", "loopback-wrong",
 		"capacity-stale", "capacity-red", "capacity-wrong", "regatta-stale", "regatta-wrong",
-		"regatta-wave-stale", "regatta-wave-wrong", "regatta-wave-repeat", "regatta-wave-stuck", "regatta-stop"} {
+		"regatta-wave-stale", "regatta-wave-wrong", "regatta-wave-repeat", "regatta-wave-stuck", "regatta-stop",
+		"clock-generation", "clock-stale", "clock-red", "clock-wrong", "clock-stop"} {
 		t.Run(fault, func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
@@ -484,6 +488,13 @@ func TestRun(t *testing.T) {
 						}
 					}
 					continue
+				}
+				if step.name == "clock" {
+					_, statErr := os.Stat(filepath.Join(s.out, "clock.ppm"))
+					if s.report["lease_free"] != true || (g.sequence == 0) != (fault == "clock-generation") ||
+						(captured && statErr != nil) || (!captured && !os.IsNotExist(statErr)) {
+						t.Fatal("incorrect Clock evidence or cleanup after", fault, g.sequence, statErr)
+					}
 				}
 				if fault == step.name+"-stop" {
 					if !captured || idle {

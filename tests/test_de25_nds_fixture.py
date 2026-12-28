@@ -23,7 +23,8 @@ class TestNDSFixture(unittest.TestCase):
         self.staged = self.work / "prebuilt"
         self.staged.mkdir()
         self.manifest()
-        self.images = {name: name.encode() for name in ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta")}
+        guests = ("touch", "save", "flash", "kites", "ribbons", "loopback", "capacity", "regatta", "clock")
+        self.images = {name: name.encode() for name in guests}
         self.assertEqual(set(self.images), set(fixture.CARDS))
         for name, data in self.images.items():
             (self.staged / (name + ".nds")).write_bytes(data)
@@ -103,6 +104,19 @@ class TestNDSFixture(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             fixture.prepare(self.package, self.output)
         self.assertEqual(prior.read_bytes(), b"existing")
+
+
+class TestClockFixture(unittest.TestCase):
+    def test_clock_entry_points(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(subprocess, "run") as run:
+            work = Path(work)
+            (work / "clock.nds").write_bytes(b"clock")
+            self.assertEqual(fixture.build(work, "clock"), b"clock")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(("arm-none-eabi-as", "-o", "clock9.o", "clock9.S"), commands)
+        self.assertIn(("arm-none-eabi-as", "--defsym", "ARM7=1", "-o", "clock7.o", "clock9.S"), commands)
+        self.assertIn(("arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", "clock7.o", "clock7.bin"), commands)
+        self.assertEqual(commands[-1][-4:], ("image.py", "clock9.bin", "clock7.bin", "clock.nds"))
 
 
 class TestBeaconSmoke(unittest.TestCase):

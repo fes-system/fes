@@ -296,8 +296,8 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies thirteen source files at the
-package's family revision and builds eight original diagnostics with ARM
+Before activating software, the runner verifies fourteen source files at the
+package's family revision and builds nine original diagnostics with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -308,7 +308,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the eight programs fails preflight.
+of the nine programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -317,7 +317,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers twelve launches of the same archive and sixteen raw
+One target lease covers thirteen launches of the same archive and seventeen raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -371,15 +371,21 @@ Each Stop must return idle and a second status read must confirm it.
     the opposite phase at a higher capture sequence in the same
     generation. The guest changes phase every eight VBlanks. The two
     reference pictures differ at 1,008 upper and 216 lower pixels.
+13. Clock must show cyan above (RGB555 0x7FE0) and magenta below
+    (0x7C1F) by frame 2 in simulation. ARM7 sets a leap date, rolls
+    it back and checks the RTC interrupt gate. ARM9 checks both date
+    snapshots after the IPC reply. A mismatch or missing reply leaves
+    both panels red. Both processors use `clock9.S`. Assemble it with
+    `--defsym ARM7=1` for ARM7 and extract `.text` without linking.
 
-For Kites, Ribbons, Loopback, Capacity and Regatta select a 512-byte
-backup, give no input
-and use the same FV56 conversion as for Beacon. Keep `boot.ppm`,
+For Kites, Ribbons, Loopback, Capacity, Regatta and Clock select a
+512-byte backup, give no input and use the same FV56 conversion as
+for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
-`loopback.ppm`, `capacity.ppm`, `regatta.ppm` and `regatta-wave.ppm`
-as private 512×192 raw evidence.
+`loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm` and
+`clock.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
