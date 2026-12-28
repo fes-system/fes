@@ -350,6 +350,47 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(output.split(), [str(Path(tmp) / "config/cores.toml"), "['mister.nes']",
                                               str(Path(tmp) / "config/catalog-v2/official.toml")])
 
+    def test_check_validates_format_6_slots_in_a_fresh_interpreter(self):
+        # A previous producer import in this process can mask a missing package
+        # when CI invokes scripts/cores.py directly.
+        metadata = PORT_TOML + """
+[[media.slots]]
+id = "cart"
+kind = "cartridge"
+transport = "mister-ioctl"
+target_index = 64
+required = true
+hot_swap = false
+writable = false
+min_bytes = 1
+max_bytes = 4194304
+
+[[firmware.slots]]
+id = "boot"
+required = false
+delivery = "mister-ioctl"
+files = [{role = "bios", target_index = 6, sizes = [2048]}]
+"""
+        for field, text in (("", metadata),
+                            ("media", metadata.replace("target_index = 64", "target_index = 256")),
+                            ("firmware", metadata.replace("target_index = 6,", "target_index = 256,"))):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp, LocalForks(tmp) as forks:
+                commit, _ = forks.make("NES_MiSTer", port_files(**{"fes/port.toml": text}))
+                target = Path(tmp) / "config"
+                target.mkdir()
+                self.registry(target, self.ROW.replace("a" * 40, commit))
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/cores.py"), "check"],
+                                        env=dict(os.environ, FES_DISTRIBUTION=tmp, PYTHONPATH=""),
+                                        cwd=tmp, capture_output=True, text=True)
+                if field:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"{field}.slots[0]", result.stderr)
+                    self.assertIn("target_index", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"mister.nes: {commit} ok", result.stdout)
+
     def test_registry_no_longer_carries_producer_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = self.registry(tmp).with_name("old.toml")

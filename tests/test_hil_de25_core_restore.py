@@ -1177,7 +1177,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
     def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
-        # de25-baseline-auto.sh and hil-de25-watch.sh run a copy at
+        # hil-de25-watch.sh runs a copy at
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
         # directory, not scripts/. The copy must find the checkout helper
         # and refuse a missing one before the kit claim.

@@ -264,7 +264,7 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/c64/hdmi_pr_persona/c64_pr_disk_store.v',
             'boards/de25nano/c64/hdmi_pr_persona/persona_c64_wrapper.v',
             'boards/de25nano/c64/derive.py',
-            'boards/de25nano/shared-rtl/fes_c64_firmware_rom.v',
+            'boards/de25nano/c64/fes_c64_firmware_rom.v',
             'cores/fes-c64/rtl/c64_machine.sv',
             'cores/fes-c64/rtl/c64_vic.v',
             'cores/fes-c64/rtl/c64_d64_medium.sv',

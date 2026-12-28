@@ -40,6 +40,29 @@ def calibration(model):
 """
 
 
+def pcm_reports(directory, bits):
+    for i, model in enumerate(sorted(video_outputs.MODELS)):
+        for kind, field, delay, sdc in [
+            ('setup', 'Max Delay Exception', '10.000', '47: set_max_delay'),
+            ('hold', 'Min Delay Exception', '0.000', '48: set_min_delay'),
+            ('data', 'Max Delay Exception (Datapath Only)', '10.000', '45: set_data_delay'),
+        ]:
+            text = 'Snapshot:\n    final\n'
+            for bit in bits:
+                text += f"""; Path Summary ;
+; From Node ; fes_audio_inst|audio|held_sample[{bit}] ;
+; To Node ; fes_audio_inst|audio|pcm[{bit}] ;
+; Launch Clock ; {bank.BUS} ;
+; Latch Clock ; fes_audio_pll|iopll_0_outclk0 ;
+; Worst-Case Operating Conditions ; {model} ;
+; SDC Exception ; nds-clocks.sdc:{sdc} -from [get_registers {{fes_audio_inst|audio|held_sample[*]}}] -to [get_registers {{fes_audio_inst|audio|pcm[*]}}] {delay} ;
+; {field} ; {delay} ;
+; Slack ; 0.002 (MET) ;
+; Statistics ;
+"""
+            (directory / f'pcm-{i}-{kind}.rpt').write_text(text)
+
+
 def fixture(directory, retimed=False):
     edges, paths = [], []
 
@@ -85,7 +108,9 @@ def fixture(directory, retimed=False):
     for node in ('reduce_nor_3~0_R4', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
         release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
                 node + '_X76_Y40_N0_I13_dff', reset=False)
-    release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
+    for bit in range(32):
+        release(bank.PORT, f'fes_audio_inst|audio|held_sample[{bit}]', reset=False)
+    pcm_reports(directory, range(32))
     bridge = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
     for name in ('cmd_read', 'wr_reg_waitrequest'):
         release(bank.PORT, bridge + name, reset=False)
@@ -139,7 +164,10 @@ foreach name {load_package project_open create_timing_netlist update_timing_netl
 proc read_sdc {} {uplevel 1 {set pins(board) keep; set clear_pins(board) keep}}
 proc get_collection_size c {llength $c}
 proc foreach_in_collection {var items body} {uplevel 1 [list foreach $var $items $body]}
-proc get_registers {flag node} {list $node}
+proc get_registers {flag node} {
+    if {[string first {fes_audio_inst|audio|} $node] == 0} {return [lrepeat 32 $node]}
+    return [list $node]
+}
 proc get_pins args {return clear}
 proc get_fanouts args {}
 proc get_fanins {node args} {if {$node eq "clear"} {return source}}
@@ -147,7 +175,10 @@ proc get_node_info {flag node} {return $node}
 proc get_available_operating_conditions {} {return {a b c d}}
 proc get_operating_conditions_info {flag corner} {return $corner}
 proc get_timing_paths args {}
-proc report_timing args {return 1}
+proc report_timing args {
+    if {[lsearch -exact $args 33] >= 0} {return 32}
+    return 1
+}
 source $query
 if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins changed"}
 """)
@@ -156,6 +187,44 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         rows = (self.base / 'topology.tsv').read_text().splitlines()
         self.assertEqual(len(set(rows)), 6)
         self.assertTrue(all(row.startswith('clear\t') for row in rows))
+
+    def test_stereo_requires_complete_direct_or_attenuated_lanes(self):
+        models = sorted(video_outputs.MODELS)
+        direct = [*range(6, 16), *range(22, 32)]
+        for bits in (direct, list(range(32)), direct[:-1], direct[1:] + [5], list(range(31))):
+            pcm_reports(self.reports, bits)
+            held = {f'fes_audio_inst|audio|held_sample[{i}]' for i in bits}
+            with self.subTest(bits=bits):
+                if bits in (direct, list(range(32))):
+                    result = bank.pcm_timing(self.reports, held, models)
+                    self.assertEqual(result['bits'], bits)
+                    self.assertEqual(result['path_count'], 12 * len(bits))
+                    self.assertEqual(result['worst_slack_ns']['hold'], '0.002')
+                else:
+                    with self.assertRaisesRegex(BuildError, 'stereo register inventory'):
+                        bank.pcm_timing(self.reports, held, models)
+        pcm_reports(self.reports, direct)
+        with self.assertRaisesRegex(BuildError, 'stereo paths'):
+            bank.review_reports(self.reports)
+
+    def test_stereo_rejects_bad_path_and_effective_exceptions(self):
+        for kind in ('setup', 'hold', 'data'):
+            report = self.reports / f'pcm-2-{kind}.rpt'
+            original = report.read_text()
+            for old, new in [
+                ('final', 'synthesis'), ('0.002', '-0.001'), ('0.002', 'NaN'),
+                ('pcm[21]', 'pcm[20]'), ('held_sample[1]', 'held_sample[11]'),
+                ('audio_pll', 'other_pll'), ('Launch Clock', 'Latch Clock'),
+                ('nds-clocks.sdc', 'other.sdc'), ('[get_registers', '[get_pins'),
+                ('Delay Exception', 'Delay Limit'), ('Statistics', 'Other'),
+                ('; Slack ;', '; Slack ; 0.001 ;\n; Slack ;'),
+                ('; Slack ;', '; Min Delay Exception ; 0.000 ;\n; Slack ;'),
+                (sorted(video_outputs.MODELS)[2], sorted(video_outputs.MODELS)[1]),
+            ]:
+                with self.subTest(kind=kind, old=old), self.assertRaises(BuildError):
+                    report.write_text(original.replace(old, new, 1))
+                    bank.review_reports(self.reports)
+            report.write_text(original)
 
     def test_audio_calibration_and_phy_timing_cannot_be_omitted(self):
         master = 'fes_audio_pll|iopll_0_outclk0'
