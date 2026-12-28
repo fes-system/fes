@@ -1630,8 +1630,9 @@ before running the guarded reboot command. `targetclient.Client.RebootKit`
 automatically acquires the kit lease when the kit is idle and refuses if
 another session holds the lease. `POST /v1/kit/shutdown` is the same route for
 `/sbin/poweroff` and answers `{"shutting_down":true}`. It arms no reboot
-backstop, because the watchdog would start the kit again. Neither board can
-switch off its own power: a kit that shut down stays halted until its power is
+backstop, because the watchdog would start the kit again, and runs the command
+five seconds after the answer, so the menu can say when the power may go off.
+Neither board can switch off its own power: a kit that shut down stays halted until its power is
 switched off and on. A host on the kit offers both to its own menu
 (Settings > Power) as `POST /api/v1/kit/power` with `{"action":"restart"}` or
 `{"action":"shutdown"}`. It refuses while another host holds the lease, then

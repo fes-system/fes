@@ -17,6 +17,10 @@ const (
 	settingsPowerShutDown = "power-shutdown"
 )
 
+// powerActionOff follows settingsPowerShutDown once the game is saved and
+// closed and the FES has agreed to shut down.
+const powerActionOff = "power-off"
+
 // powerReplyLost is how long the power screen stays up when the host went
 // away without an answer. A restart that was accepted ends this launcher well
 // before that.
@@ -71,6 +75,11 @@ func (a *App) selectPowerLocked(id string) {
 	go func() {
 		err := request(ctx)
 		if err == nil {
+			if id == settingsPowerShutDown {
+				a.mu.Lock()
+				a.powerAction = powerActionOff
+				a.mu.Unlock()
+			}
 			return
 		}
 		var answer *hostclient.HTTPStatusError
@@ -109,9 +118,13 @@ func powerFailure(id string, err error) string {
 }
 
 // powerScreenText is what the power screen says. Neither board can switch its
-// own power off, so the shutdown screen says what to do.
+// own power off, so the shutdown screen says when to do it: not before the
+// game is saved, which can take minutes.
 func powerScreenText(action string) (title string, lines []string) {
-	if action == settingsPowerShutDown {
+	switch action {
+	case settingsPowerShutDown:
+		return "Shutting down", []string{"Keep the power on until this screen says you can switch it off."}
+	case powerActionOff:
 		return "Shutting down", []string{
 			"Wait 30 seconds, then you can switch off the power.",
 			"To start your FES again, switch the power off and on.",

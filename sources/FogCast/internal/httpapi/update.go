@@ -222,9 +222,12 @@ func decodeUpdateJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 // finishAcceptedResponse flushes 202 with accepted set to true, then runs finish.
 func finishAcceptedResponse(w http.ResponseWriter, r *http.Request, accepted string, finish func(context.Context) error) {
+	body := "{\"" + accepted + "\":true}\n"
 	w.Header().Set("Content-Type", "application/json")
+	// The length ends the reply here for the caller, not when finish returns.
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusAccepted)
-	_, err := io.WriteString(w, "{\""+accepted+"\":true}\n")
+	_, err := io.WriteString(w, body)
 	if err == nil {
 		err = http.NewResponseController(w).Flush()
 	}

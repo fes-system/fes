@@ -50,7 +50,11 @@ func accepted(w http.ResponseWriter, _ *http.Request) {
 }
 
 func TestSettingsPowerAsksTwiceThenCoversTheMenu(t *testing.T) {
-	app, requests := powerApp(t, 1280, 720, accepted)
+	saved := make(chan struct{})
+	app, requests := powerApp(t, 1280, 720, func(w http.ResponseWriter, r *http.Request) {
+		<-saved
+		accepted(w, r)
+	})
 	now := time.Now()
 
 	// Moving to the other row takes the question back.
@@ -73,6 +77,15 @@ func TestSettingsPowerAsksTwiceThenCoversTheMenu(t *testing.T) {
 	}
 	if snap := app.Snapshot(); snap.PowerAction != settingsPowerShutDown || !snap.Settings.Open || len(requests) != 0 {
 		t.Fatalf("power action %q, settings open %v, %d more requests", snap.PowerAction, snap.Settings.Open, len(requests))
+	}
+	// Only a finished save lets the player switch the power off.
+	if _, text := powerScreenText(app.Snapshot().PowerAction); strings.Contains(strings.Join(text, " "), "30 seconds") {
+		t.Fatalf("screen while the game is saved: %q", text)
+	}
+	close(saved)
+	waitFor(t, app, "the all clear", func(s Snapshot) bool { return s.PowerAction == powerActionOff })
+	if _, text := powerScreenText(powerActionOff); !strings.Contains(text[0], "30 seconds") {
+		t.Fatalf("screen after the save: %q", text)
 	}
 }
 
@@ -125,7 +138,7 @@ func TestPowerScreenRenders(t *testing.T) {
 		app.HandleCommand(CmdDown, time.Now())
 		app.HandleCommand(CmdSelect, time.Now())
 		shoot("confirm")
-		for _, action := range []string{settingsPowerRestart, settingsPowerShutDown} {
+		for _, action := range []string{settingsPowerRestart, settingsPowerShutDown, powerActionOff} {
 			app.mu.Lock()
 			app.powerAction = action
 			app.mu.Unlock()
