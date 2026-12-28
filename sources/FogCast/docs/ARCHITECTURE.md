@@ -5338,7 +5338,14 @@ disconnect or detach for the same execution lease and core; Stop, replacement
 and lease loss end it. Revocation
 cancels and drains admitted writes before neutralization; a queued event never
 advances to a replacement. Raw pad and mouse events share the connection and
-retain their state across keyboard binding changes. A keyboard reset retires
+retain their state across keyboard binding changes. They keep that connection
+also while no keyboard is plugged in, or one whose capabilities fail the
+snapshot check: the launcher then gives the snapshot permit back
+(`declineNativeKeyboardSnapshot`), leaves the guest keyboard quarantined and
+connects again only when a keyboard comes, goes or resynchronises. The agent
+adds up mouse reports that arrived while an earlier one was on its way to the
+core and have the same buttons (`mergeWaitingMouse`), so a slow runtime reply
+does not make them queue. A keyboard reset retires
 only the local keyboard contribution; failed neutral posts are reported and
 retried on the original binding until confirmed, replaced or revoked. Focus
 and Stop fences still apply. Frames are delivered only
