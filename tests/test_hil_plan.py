@@ -950,6 +950,14 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
             'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
+        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/cdi-clocks.sdc',
+                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
+            cdi = planner.plan(['sources/misteross/' + path], texts={})
+            self.assertEqual(cdi['decision'], 'OVERLAY core:de25-cdi', path)
+            self.assertEqual(cdi['kit_types'], ['DE25'])
+        for path in ('cores/fes-cdi/sim/cdi_main.cpp', 'boards/de25nano/cdi/sim.py', 'boards/de25nano/cdi/README.md'):
+            self.assertEqual(planner.plan(['sources/misteross/' + path], texts={})['decision'],
+                             'NO_DEPLOY_CHANGE', path)
         for de10_path, expected in (
                 ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
                 ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),

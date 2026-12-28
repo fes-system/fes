@@ -36,6 +36,9 @@ def load(path: Path = SPEC) -> dict:
     for core, entry in spec["cores"].items():
         if not re.fullmatch(r"(?:fes|mister)\.[a-z0-9-]+", core) or set(entry) - KEYS or not entry.get("files"):
             raise ValueError(f"{core}: unknown setting or no files")
+        if any(f.get("unzip", True) is not True and not (isinstance(f["unzip"], str) and f["unzip"])
+               for f in entry["files"]):
+            raise ValueError(f"{core}: unzip is true or the name of one file in the archive")
         names = [Path(f["to"]) for f in entry["files"]] + [Path(f["from"]) for f in entry["files"]]
         for key in ("firmware", "mister"):
             for name, value in entry.get(key, {}).items():
@@ -79,11 +82,12 @@ def fetch_mra(mra: dict) -> bytes:
     return data
 
 
-def unpack_one(source: Path, dest: Path, size: int | None = None) -> None:
+def unpack_one(source: Path, dest: Path, size: int | None = None, name: str | None = None) -> None:
+    """Copy the archive's only file, or the only one called name, to dest."""
     with zipfile.ZipFile(source) as archive:
-        members = [m for m in archive.infolist() if not m.is_dir()]
+        members = [m for m in archive.infolist() if not m.is_dir() and name in (None, m.filename)]
         if len(members) != 1:
-            raise GameError(f"{source} holds {len(members)} files, not one")
+            raise GameError(f"{source} holds {len(members)} files{f' named {name}' if name else ''}, not one")
         if size is not None and members[0].file_size != size:
             raise GameError(f"{source} must contain a {size}-byte image")
         # Never use the archive member's name as a path.
@@ -113,7 +117,7 @@ def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> d
             source, dest = present(games / item["from"]), library / item["to"]
             dest.parent.mkdir(parents=True, exist_ok=True)
             if item.get("unzip"):
-                unpack_one(source, dest)
+                unpack_one(source, dest, name=None if item["unzip"] is True else item["unzip"])
             else:
                 shutil.copyfile(source, dest)
         if "mra" in entry:

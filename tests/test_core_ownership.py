@@ -65,6 +65,12 @@ class OwnershipTest(unittest.TestCase):
         self.assertIn('sources/misteross/cores/fes-pcp5', paths)
         self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
 
+    def test_cdi_owns_its_core_and_board_directories(self):
+        paths = core_ownership.owned_paths(recipes.recipe_for('fes.cdi', board='de25-nano'))
+        self.assertEqual(paths, ['sources/misteross/' + path for path in (
+            'boards/de25nano/cdi', 'boards/de25nano/producers/build_cdi_package.py',
+            'boards/de25nano/quartus.lock', 'cores/fes-cdi')])
+
     def test_board_paths_add_to_the_core(self):
         de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))
         de10 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest'))

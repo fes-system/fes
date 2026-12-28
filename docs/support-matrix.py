@@ -451,10 +451,10 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
 
 
 def de25_cell(rows: list[dict], core_ids: set[str]) -> str:
-    # The PCP5 matrix row is still keyed `pcp5`; the registered DE25 recipe is
-    # `fes.pcp5`. Treat those as the same cell so the human table matches the
-    # recipe registry.
-    aliases = {'pcp5': 'fes.pcp5'}
+    # The PCP5 and CD-i matrix rows are keyed `pcp5` and `cdi`; the registered
+    # DE25 recipes are `fes.pcp5` and `fes.cdi`. Treat those as the same cell so
+    # the human table matches the recipe registry.
+    aliases = {'pcp5': 'fes.pcp5', 'cdi': 'fes.cdi'}
     available = [
         row['id'] for row in rows
         if row['id'] in core_ids or aliases.get(row['id']) in core_ids

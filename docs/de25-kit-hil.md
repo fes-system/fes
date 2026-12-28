@@ -272,6 +272,21 @@ a full image or boot-path change, build the exact DE25 image and run the
 corresponding boot checks as well; a package run does not qualify an image
 change.
 
+#### CD-i
+
+A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
+`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
+it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
+`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
+the seal selection to build the CD-i.
+
+Nothing of Philips' or of a disc is in the repository or the package. The kit
+host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table
+(`~/lander-hilq/hil_rom.py`), and Ultra CD-i Soccer's CUE and BIN from the
+archive that `config/de25-hil-games.toml` names. The steps move the pointer with
+the mouse and the pad on the player's own screen, then insert the disc live,
+and check that the picture changes and that it plays sound.
+
 #### Nintendo DS
 
 Use the exact-package job for `fes.nds` on any free DE25 kit. The kit runs
