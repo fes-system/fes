@@ -230,9 +230,7 @@ func (systemBackend) Mount(ctx context.Context, d Drive, target string) (string,
 	command, args := mountCommand(filesystem, source, target)
 	err = exec.CommandContext(ctx, command, args...).Run()
 	if err != nil {
-		// mount loads a filesystem module itself, so a format still missing
-		// from /proc/filesystems afterwards is one this kernel can't read.
-		if known, readErr := os.ReadFile("/proc/filesystems"); readErr == nil && !kernelHasFilesystem(string(known), kernelFilesystem(filesystem)) {
+		if known, readErr := os.ReadFile("/proc/filesystems"); readErr == nil && lacksKernelDriver(string(known), filesystem) {
 			return "", needsNewerCard(filesystem)
 		}
 		return "", errors.New("could not mount USB drive; check filesystem support and mount permissions")
@@ -281,6 +279,15 @@ func kernelHasFilesystem(procFilesystems, filesystem string) bool {
 		}
 	}
 	return false
+}
+
+// lacksKernelDriver reports, after a failed mount, that the kernel has no
+// driver for the format. mount loads a filesystem module itself, so a format
+// still missing from /proc/filesystems is one this kernel can't read. NTFS
+// goes through ntfs-3g in user space (formatSupported checks its FUSE
+// dependency), so its failures are the drive's own.
+func lacksKernelDriver(procFilesystems, filesystem string) bool {
+	return filesystem != "ntfs" && !kernelHasFilesystem(procFilesystems, kernelFilesystem(filesystem))
 }
 
 // formatSupported refuses, before any mount, a format this kit can't read

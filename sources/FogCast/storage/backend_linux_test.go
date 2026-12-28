@@ -98,6 +98,12 @@ func TestFormatsTheKernelCantReadNeedANewerCard(t *testing.T) {
 	if kernelHasFilesystem(proc, "exfat") {
 		t.Fatal("exfat found in a list without it")
 	}
+	if !lacksKernelDriver(proc, "exfat") || lacksKernelDriver(proc, "vfat") || lacksKernelDriver(proc, "ext3") {
+		t.Fatal("kernel driver check wrong for exfat, vfat or ext3")
+	}
+	if lacksKernelDriver(proc, "ntfs") {
+		t.Fatal("a failed ntfs-3g mount blamed on the kernel")
+	}
 	if err := formatSupported("ntfs", false, true); err == nil || !strings.Contains(err.Error(), "NTFS") || !strings.Contains(err.Error(), "newer SD card") {
 		t.Fatalf("ntfs without FUSE: %v", err)
 	}
