@@ -56,7 +56,7 @@ class RecipeRegistryTest(unittest.TestCase):
             "FES_QUARTUS_PRO_ROOTDIR": "/pro/quartus",
             "QUARTUS_ROOTDIR": "/ambient/quartus",
         }
-        lite = recipes.recipe_for("fes.zx81")
+        lite = recipes.recipe_for("fes.pcxt-dos")
         pro = recipes.recipe_for("fes.menu", board="de25-nano")
         self.assertEqual(recipes.producer_environment(env, lite)["QUARTUS_ROOTDIR"],
                          "/lite/quartus")
@@ -64,7 +64,7 @@ class RecipeRegistryTest(unittest.TestCase):
                          "/pro/quartus")
 
     def test_missing_or_empty_edition_root_preserves_ambient_value(self):
-        lite = recipes.recipe_for("fes.zx81")
+        lite = recipes.recipe_for("fes.pcxt-dos")
         for edition_root in (None, ""):
             for ambient in ("/ambient/quartus", ""):
                 with self.subTest(edition_root=edition_root, ambient=ambient):
@@ -78,7 +78,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def test_lite_does_not_fall_back_to_pro_root(self):
         env = {"FES_QUARTUS_PRO_ROOTDIR": "/pro/quartus"}
-        result = recipes.producer_environment(env, recipes.recipe_for("fes.zx81"))
+        result = recipes.producer_environment(env, recipes.recipe_for("fes.pcxt-dos"))
         self.assertNotIn("QUARTUS_ROOTDIR", result)
 
     def test_oss_recipe_leaves_quartus_root_untouched(self):
@@ -124,10 +124,6 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertIsNone(selected.pnr)
         with patch.dict(os.environ, {'BOARD': 'de25-nano', 'FES_TARGET_BOARD': 'de25-nano'}):
             self.assertIs(recipes.recipe_for('fes.menu'), default)
-        zx81 = recipes.recipe_for('fes.zx81', board='de25-nano')
-        self.assertEqual(zx81.producer_module, 'boards.de25nano.producers.build_zx81_package')
-        self.assertEqual(zx81.toolchain, 'quartus')
-        self.assertEqual(recipes.recipe_for('fes.zx81').board, 'de10-nano')
         for core, name in (('fes.pcxt-dos', 'pcxt'), ('fes.pc386', 'pc386')):
             machine = recipes.recipe_for(core, board='de25-nano')
             self.assertEqual(machine.producer_module, f'boards.de25nano.producers.build_{name}_package')
@@ -272,7 +268,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.zx81", "fes.coleco", "fes.pcxt-dos"}
+            {"fes.pong", "fes.coleco", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -315,17 +311,6 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertNotEqual(pong.lock_path, coleco.lock_path)
-        # ZX81 selects its Quartus Lite producer; its nextpnr table is
-        # advisory (advisory_recipes in its family file).
-        zx81 = recipes.recipe_for("fes.zx81")
-        self.assertEqual(zx81.toolchain, "quartus")
-        self.assertEqual(zx81.producer_script, "scripts/build_fes_zx81_quartus.py")
-        self.assertEqual(zx81.producer_module, "scripts.build_fes_zx81_quartus")
-        self.assertEqual(zx81.authenticate, "authenticate_tools")
-        self.assertEqual(zx81.lock_path, "cores/fes-zx81/quartus.lock")
-        self.assertEqual(zx81.producer_arguments, ())
-        self.assertEqual(zx81.quartus["seeds"], [1, 2, 3])
-        self.assertEqual(zx81.selection_filename, "fes-zx81.package-selection.toml")
         self.assertEqual(pong.cache_root, coleco.cache_root)
         with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
             recipes.recipe_for("fes.unknown")
@@ -334,8 +319,8 @@ class RecipeRegistryTest(unittest.TestCase):
         pong = {"fpga_packages": [{"core_id": "fes.pong"}]}
         self.assertEqual(build.selected_packages(pong, "native-integration-dev"), ("fes.pong",))
         self.assertEqual(build.selected_packages(
-            {"fpga_packages": [{"core_id": "fes.pong"}, {"core_id": "fes.zx81"}]},
-            "native-integration-dev"), ("fes.pong", "fes.zx81"))
+            {"fpga_packages": [{"core_id": "fes.pong"}, {"core_id": "fes.pcxt-dos"}]},
+            "native-integration-dev"), ("fes.pong", "fes.pcxt-dos"))
         self.assertEqual(build.selected_packages({}, "native-dev"), ())
         self.assertEqual(build.selected_packages(
             {"fpga_packages": [{"core_id": "fes.coleco"}]},
@@ -343,7 +328,7 @@ class RecipeRegistryTest(unittest.TestCase):
         cases = (
             ({"fpga_packages": [{"core_id": "fes.unknown"}]}, "unknown"),
             ({"fpga_packages": [{"core_id": "fes.pong"}, {"core_id": "fes.pong"}]}, "duplicate"),
-            ({"fpga_packages": [{"core_id": "fes.pong"}, "fes.zx81"]}, "entries"),
+            ({"fpga_packages": [{"core_id": "fes.pong"}, "fes.pcxt-dos"]}, "entries"),
         )
         for profile, needle in cases:
             with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, needle):
@@ -767,7 +752,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_package_miss_builds_selected_producer_once_and_reuse_builds_none(self):
         module = self.module()
-        recipe = recipes.recipe_for("fes.zx81")
+        recipe = recipes.recipe_for("fes.pcxt-dos")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             store = source / "build/packages"
@@ -776,7 +761,7 @@ class RecipeResolverTest(unittest.TestCase):
             payload_sha = __import__("hashlib").sha256(b"payload").hexdigest()
             inspected = {
                 "package_id": identity,
-                "manifest": {"core": {"id": "fes.zx81"},
+                "manifest": {"core": {"id": "fes.pcxt-dos"},
                              "payload": {"sha256": payload_sha},
                              "build": {"revision": "c" * 40}},
                 "manifest_sha256": __import__("hashlib").sha256(b"manifest").hexdigest(),
@@ -807,7 +792,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_mismatched_package_core_id_is_rejected(self):
         module = self.module()
-        recipe = recipes.recipe_for("fes.zx81")
+        recipe = recipes.recipe_for("fes.pcxt-dos")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             store = source / "build/packages"
@@ -833,7 +818,7 @@ class RecipeResolverTest(unittest.TestCase):
             with patch.object(module, "canonical_package_record", return_value=record), \
                  patch.object(module, "_inspect_package_candidate", return_value=inspected), \
                  patch.object(module, "_build_package", side_effect=AssertionError("unexpected build")):
-                with self.assertRaisesRegex(ValueError, "fes.zx81"):
+                with self.assertRaisesRegex(ValueError, "fes.pcxt-dos"):
                     module.resolve_core_package(
                         source, "d" * 40, source / recipe.selection_filename, recipe=recipe)
 
