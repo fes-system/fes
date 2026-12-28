@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+ROOT = HERE.parents[5]
 PORTABLE = ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_tape_store.v"
 
 

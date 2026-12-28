@@ -10,13 +10,14 @@ import time
 from build import load, retarget_ram, retarget_tape
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.verilator_waivers import lint_config  # noqa: E402
 ZX81 = ROOT / "cores/fes-zx81/rtl"
 SHARED_RTL = ROOT / "boards/de25nano/shared-rtl"
+ZX81_RTL = HERE.parent / "rtl"
 COMMON = ROOT / "cores/fes-common"
 Z80 = COMMON / "rtl/z80"
 
@@ -36,7 +37,7 @@ def prepare(bench, output=None):
         path = output / filename
         path.write_bytes(derive((ZX81 / filename).read_bytes())[0])
         adapted.append(path)
-    firmware = load(HERE.parent / "zx81/firmware.py", "de25_sim_firmware")
+    firmware = load(HERE.parent / "firmware.py", "de25_sim_firmware")
     captured = {name: (ROOT.parents[1] / name).read_bytes() for name in firmware.INPUTS}
     generated, record = firmware.generate(captured, output / "firmware")
     (output / "zx8x.hex").write_bytes(generated["zx8x.hex"])
@@ -45,7 +46,7 @@ def prepare(bench, output=None):
     (output / "fes_computer.hpp").write_bytes(runtime.read_bytes())
     sources = [HERE / "fes_de25_computer.v", HERE / "video.v",
                SHARED_RTL / "fes_de25_computer_transport.v", SHARED_RTL / "fes_computer_mailbox.v",
-               ZX81 / "zx81_keyboard.v", SHARED_RTL / "zx81_machine_clock.v",
+               ZX81 / "zx81_keyboard.v", ZX81_RTL / "zx81_machine_clock.v",
                ZX81 / "zx81_machine.sv", *adapted]
     sources += [Z80 / (name + ".sv") for name in
                 ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")]
@@ -100,13 +101,13 @@ def run_board():
 def run_min_standard():
     output, _ = prepare("min-standard")
     adapted = [output / "zx81_dpram.v", output / "zx81_tape_store.v"]
-    scanout = HERE.parent / "scanout"
+    scanout = HERE.parents[1] / "scanout"
     # 1. Unit-test fes_zx81_raw_capture (PAL 270, NTSC 254->270 pad, FAST skip).
     raw_dir = output / "raw-capture"
     raw_dir.mkdir()
     subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-O3", "-Wall",
                     "--top-module", "fes_zx81_raw_capture", "--Mdir", str(raw_dir),
-                    str(SHARED_RTL / "fes_zx81_raw_capture.v"), str(HERE / "raw_capture_tb.cpp"),
+                    str(ZX81_RTL / "fes_zx81_raw_capture.v"), str(HERE / "raw_capture_tb.cpp"),
                     "-CFLAGS", "-O2 -std=c++17"], cwd=ROOT, check=True)
     subprocess.run([str(raw_dir / "Vfes_zx81_raw_capture")], cwd=raw_dir, check=True)
 
@@ -114,8 +115,8 @@ def run_min_standard():
     sources = [
         HERE / "fes_de25_zx81_min_standard.v",
         SHARED_RTL / "fes_de25_computer_transport.v",
-        SHARED_RTL / "fes_zx81_min_core.v",
-        SHARED_RTL / "fes_zx81_raw_capture.v",
+        ZX81_RTL / "fes_zx81_min_core.v",
+        ZX81_RTL / "fes_zx81_raw_capture.v",
         SHARED_RTL / "fes_computer_mailbox.v",
         SHARED_RTL / "fes_display_plane.v",
         SHARED_RTL / "fes_menu_control.v",
@@ -128,7 +129,7 @@ def run_min_standard():
         scanout / "fes_de25_min_session_display.v",
         scanout / "fes_de25_min_scanout.v",
         ZX81 / "zx81_keyboard.v",
-        SHARED_RTL / "zx81_machine_clock.v",
+        ZX81_RTL / "zx81_machine_clock.v",
         ZX81 / "zx81_machine.sv",
         *adapted,
         *(Z80 / (name + ".sv") for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")),

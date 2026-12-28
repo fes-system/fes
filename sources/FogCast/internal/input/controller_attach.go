@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/bridge"
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // beginLifecycleTransition announces a queued lifecycle mutation before it
@@ -175,6 +176,18 @@ func (c *TargetController) attachLocked(ctx context.Context, spec Spec, lifetime
 		}
 		observation = &obs
 	}
+	var nds protocol.RuntimeInputIdentity
+	if spec.NDSTouch != nil {
+		nds = *spec.NDSTouch
+		if spec.Core != protocol.NDSCore || observation == nil || nds.Validate() != nil ||
+			nds != observation.ndsTarget() || !c.ports.touch.ready(ctx) {
+			return errNoCore
+		}
+	}
+	// A repeated attach cannot redirect an existing input stream.
+	if current != nil && current.session == spec.Session && current.ndsTouch != nds {
+		return errNoCore
+	}
 	// Runtime observation may block long enough for either the request or
 	// the admitting execution lease to end. Never confirm or replace an
 	// attachment after that authority has been lost.
@@ -227,7 +240,7 @@ func (c *TargetController) attachLocked(ctx context.Context, spec Spec, lifetime
 	if c.ports != nil {
 		// The host bridge releases only its own source. The retained sink
 		// still receives lease and core-replacement neutralization.
-		remote = &remoteSourceSink{ports: c.ports, matrix: matrixBinding, hid: keyboardBinding, controller: c}
+		remote = &remoteSourceSink{ndsTouch: nds, ports: c.ports, matrix: matrixBinding, hid: keyboardBinding, controller: c}
 		retained := retainedSink{Sink: remote}
 		if c.ports.hid != nil {
 			sink = retainedTapSink{retainedSink: retained, controller: c, hid: c.ports.hid, binding: keyboardBinding}
@@ -259,6 +272,7 @@ func (c *TargetController) attachLocked(ctx context.Context, spec Spec, lifetime
 	}
 	leaseCtx, cancel := context.WithCancel(lifetime)
 	candidate := &lease{
+		ndsTouch:            nds,
 		session:             spec.Session,
 		token:               append([]byte(nil), spec.Token...),
 		core:                spec.Core,

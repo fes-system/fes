@@ -63,7 +63,7 @@ def pcm_reports(directory, bits):
             (directory / f'pcm-{i}-{kind}.rpt').write_text(text)
 
 
-def fixture(directory, retimed=False):
+def fixture(directory, retimed=False, size_loads=None):
     edges, paths = [], []
 
     def path(role, source, target, clock, latch=None, reset=False):
@@ -96,7 +96,8 @@ def fixture(directory, retimed=False):
         release(bank.PORT, target, reset=False)
         edges.append(['in', target, bank.PORT + '[1]'])
     for i in range(30):
-        release(bank.PORT, bank.SESSION + f'loader|rom_bytes[{i}]', reset=False)
+        for suffix in (size_loads or {}).get(i, ('',)):
+            release(bank.PORT, bank.SESSION + f'loader|rom_bytes[{i}]' + suffix, reset=False)
     for i in range(64):
         release(bank.PORT, bank.SESSION + f'clocks[{i}]', reset=False)
     for flag in ('aw_pending', 'w_pending', 'abandoned', 'bad_read', 'guest|backing|discard'):
@@ -309,31 +310,76 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 bank.review_reports(self.reports)
 
     def test_port_size_bit_has_both_halves_or_one_complete_load(self):
-        originals = {self.reports / name: (self.reports / name).read_text()
-                     for name in ('topology.tsv', 'paths.tsv')}
+        for index, prefix in ((8, '~DUPLICATE'), (16, '~DUPLICATE'), (13, '~'), (14, '~'), (26, '~')):
+            fixture(self.reports, size_loads={index: (prefix + 'SCLR_dff', prefix + 'ENA_dff')})
+            with self.subTest(index=index):
+                bank.review_reports(self.reports)
+        # Multiple timed physical copies may accompany a complete data load.
+        fixture(self.reports, size_loads={4: ('~.comb', '~DUPLICATE', '~C4_X85_Y10_N0_I0_dff')})
+        bank.review_reports(self.reports)
 
-        def split(index, clear, enable):
-            bit = f'rom_bytes[{index}]'
-            for path, text in originals.items():
-                text = text.replace('rom_bytes[4]', 'rom_bytes[4]~.comb')
-                path.write_text(''.join(line.replace(bit, bit + '~' + clear) +
-                                        line.replace(bit, bit + '~' + enable) if bit in line else line
-                                        for line in text.splitlines(True)))
-
-        for index, prefix in ((8, 'DUPLICATE'), (26, '')):
+    def test_port_size_bit_rejects_mixed_incomplete_and_extra_controls(self):
+        for index, prefix in ((8, '~DUPLICATE'), (16, '~DUPLICATE'), (13, '~'), (14, '~'), (26, '~')):
             clear, enable = prefix + 'SCLR_dff', prefix + 'ENA_dff'
-            split(index, clear, enable)
-            bank.review_reports(self.reports)
-            for pair in ((clear, 'other'), ('other', enable), (clear, enable + '~DUPLICATE')):
-                split(index, *pair)
-                with self.subTest(index=index, pair=pair), self.assertRaisesRegex(BuildError, 'missing timed'):
+            other = '~' if prefix == '~DUPLICATE' else '~DUPLICATE'
+            for loads in ((clear,), (enable,), (clear, enable + '~DUPLICATE'),
+                          (clear, other + 'ENA_dff'), (other + 'SCLR_dff', enable),
+                          ('', enable), ('~.comb', clear), (clear, enable, '~other'),
+                          (other + 'SCLR_dff', other + 'ENA_dff')):
+                fixture(self.reports, size_loads={index: loads})
+                with self.subTest(index=index, loads=loads), self.assertRaisesRegex(BuildError, 'missing timed'):
                     bank.review_reports(self.reports)
-        for index, clear, enable in ((26, 'SCLR_dff', 'DUPLICATEENA_dff'),
-                                     (26, 'DUPLICATESCLR_dff', 'ENA_dff'),
-                                     (25, 'SCLR_dff', 'ENA_dff'),
-                                     (29, 'SCLR_dff', 'ENA_dff')):
-            split(index, clear, enable)
-            with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
+        for index in (12, 15, 25, 29):
+            fixture(self.reports, size_loads={index: ('~SCLR_dff', '~ENA_dff')})
+            with self.subTest(index=index), self.assertRaisesRegex(BuildError, 'missing timed'):
+                bank.review_reports(self.reports)
+
+    def test_each_split_control_requires_all_corners_and_the_port_clock(self):
+        pair = ('~SCLR_dff', '~ENA_dff')
+        fixture(self.reports, size_loads={13: pair, 14: pair, 16: ('~DUPLICATESCLR_dff', '~DUPLICATEENA_dff')})
+        bank.review_reports(self.reports)
+        paths = self.reports / 'paths.tsv'
+        text = paths.read_text()
+        for bit in (13, 14):
+            for suffix in pair:
+                target = f'loader|rom_bytes[{bit}]' + suffix
+                row = next(line for line in text.splitlines(True) if target in line and '\thold\t' in line)
+                for replacement in ('', row.replace(bank.BUS, bank.REF), row.replace('0.023', '-0.001')):
+                    self.assertNotEqual(row, replacement)
+                    paths.write_text(text.replace(row, replacement, 1))
+                    with self.subTest(target=target, replacement=replacement), self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+
+    def test_single_c4_routes_all_three_address_decoders(self):
+        prefix = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+        c4 = prefix + 'C4_X67_Y42_N0_I11_dff'
+        files = {self.reports / name: (self.reports / name).read_text().splitlines(True)
+                 for name in ('topology.tsv', 'paths.tsv')}
+
+        def write(*targets):
+            for path, lines in files.items():
+                with path.open('w') as stream:
+                    for line in lines:
+                        if prefix not in line:
+                            stream.write(line)
+                        elif prefix + 'R6' in line:
+                            for node in targets:
+                                stream.write(line.replace(prefix + 'R6_X76_Y40_N0_I13_dff', node))
+
+        write(c4)
+        bank.review_reports(self.reports)
+        report = self.reports / 'paths.tsv'
+        text = report.read_text()
+        hold = next(line for line in text.splitlines(True) if c4 in line and '\thold\t' in line)
+        for replacement in ('', hold.replace(bank.BUS, bank.REF, 1), hold.replace('0.023', '-0.001')):
+            report.write_text(text.replace(hold, replacement, 1))
+            with self.subTest(replacement=replacement), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+        for routes in ((c4.replace('Y42', 'Y43'),), (c4.replace('I11', 'I12'),),
+                       (c4, bank.ROUTER_R6), (c4, bank.ROUTER_C4, bank.ROUTER_R6),
+                       (c4, *bank.ROUTER_SPLIT), (bank.ROUTER_C4,)):
+            write(*routes)
+            with self.subTest(routes=routes), self.assertRaises(BuildError):
                 bank.review_reports(self.reports)
 
     def test_retimed_discard_and_router_require_the_complete_fitted_loads(self):

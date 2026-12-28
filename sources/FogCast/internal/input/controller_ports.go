@@ -48,6 +48,7 @@ type CoreObservation struct {
 	// KeyboardHID names the generation when fes.keyboard.hid 1.0 is active.
 	KeyboardHID *KeyboardHIDBinding
 	Mouse       *MouseBinding
+	NDSTouch    bool
 	Binding     *ControllerBinding
 }
 
@@ -65,6 +66,8 @@ type portLevel struct {
 }
 
 type controllerPortsSink struct {
+	touch       ndsTouchSink
+	ndsTarget   protocol.RuntimeInputIdentity
 	mu          sync.Mutex
 	publishOnce sync.Once
 	publish     sync.Cond
@@ -225,6 +228,7 @@ func (s *controllerPortsSink) updateObservationContext(ctx context.Context, obs 
 		s.coreGeneration = obs.Generation
 		s.keyboardHID = obs.KeyboardHID != nil && s.hid != nil
 	}
+	s.ndsTarget = obs.ndsTarget()
 	s.coreActive = obs.Active
 	// A negative result can still be cached once no neutral write is pending.
 	// Failed neutral writes return above with the cache invalidated.

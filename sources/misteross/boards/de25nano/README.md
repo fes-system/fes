@@ -28,7 +28,7 @@ The [dual fractional-clock test](clktest/README.md) demonstrates both Agilex 5
 fractional synthesis techniques (cascaded integer IOPLLs and HVIO `core_avl_*`
 Dynamic Phase Shifting) side-by-side on the managed 720p HDMI shell.
 
-The [HPS-controlled ZX81 diagnostic](zx81-hps/README.md) connects the preserved
+The [HPS-controlled ZX81 diagnostic](zx81/hps/README.md) connects the preserved
 GHRD lightweight bridge to the current computer mailbox for keyboard and
 CRC-checked tape delivery. Its computer/control runs at 100 MHz independently
 of the HDMI pixel clock. Production MMIO/runtime binding remains closed.
