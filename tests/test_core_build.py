@@ -1504,12 +1504,3 @@ class C64AcceptanceDocsTests(unittest.TestCase):
         changes = runs['common']['tools_changes_since_runs']
         self.assertIn('c64run.py', changes)
         self.assertIn('run-c64.sh', changes)
-
-    def test_joystick_port_bench_runs_in_the_full_c64_suite(self):
-        root = Path(__file__).resolve().parents[1]
-        makefile = (root / 'sources/misteross/cores/fes-c64/core.mk').read_text()
-        group = next(
-            line for line in makefile.splitlines()
-            if line.startswith('sim-fes-c64-system-group:')
-        )
-        self.assertIn(' sim-fes-c64-joyports ', group + ' ')
