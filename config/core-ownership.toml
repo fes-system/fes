@@ -21,11 +21,7 @@ version = 1
 "fes.pong" = ["cores/fes-pong"]
 "fes.zx81" = ["cores/fes-zx81"]
 "fes.coleco" = ["cores/fes-coleco"]
-"fes.sms" = ["cores/fes-sms"]
-"fes.sg1000" = ["cores/fes-sg1000"]
-"fes.apple2" = ["cores/fes-apple2"]
 "fes.c64" = ["cores/fes-c64"]
-"fes.riscv" = ["cores/fes-riscv"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.pc286" = ["cores/fes-pc286", "cores/fes-pc386/firmware/fes_at"]
@@ -35,7 +31,7 @@ version = 1
 
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
-"fes.zx81" = ["boards/de25nano/zx81", "boards/de25nano/zx81-hps"]
+"fes.zx81" = ["boards/de25nano/zx81"]
 "fes.c64" = ["boards/de25nano/c64"]
 "fes.pcxt-dos" = ["boards/de25nano/pcxt"]
 "fes.ramtest" = ["boards/de25nano/ramtest", "boards/de25nano/ramtest_managed"]

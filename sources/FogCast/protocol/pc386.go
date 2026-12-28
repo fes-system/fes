@@ -552,6 +552,7 @@ type LibraryMachineBinding struct {
 	GameID         string
 	DreamcastImage string
 	Model3Image    string
+	NDSCard        *NDSCard
 	Disk           *StagedDisk
 	Floppies       []StagedFloppy
 	CD             *StagedCD
@@ -560,6 +561,10 @@ type LibraryMachineBinding struct {
 }
 
 func (b LibraryMachineBinding) Valid() bool {
+	if b.NDSCard != nil {
+		return ValidMediaGameID(b.GameID) && b.NDSCard.Valid() && b.DreamcastImage == "" && b.Model3Image == "" &&
+			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
 			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
@@ -585,6 +590,9 @@ func (b LibraryMachineBinding) Valid() bool {
 // staged file's; the kit reads it, not a header.
 func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
+	if b.NDSCard != nil {
+		h.Set(NDSCardHeader, b.NDSCard.header())
+	}
 	if b.DreamcastImage != "" {
 		h.Set(DreamcastImageHeader, b.DreamcastImage)
 	}
@@ -625,6 +633,16 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
+	if cards := h.Values(NDSCardHeader); len(cards) != 0 {
+		if len(cards) != 1 || len(games) != 1 || len(gd)+len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 {
+			return nil, false
+		}
+		card, ok := parseNDSCard(cards[0])
+		if !ok || !ValidMediaGameID(games[0]) {
+			return nil, false
+		}
+		return &LibraryMachineBinding{GameID: games[0], NDSCard: card}, true
+	}
 	if len(gd) > 0 {
 		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
 			return nil, false

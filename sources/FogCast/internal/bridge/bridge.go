@@ -419,7 +419,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			continue
 		}
 		var accepted, gap bool
-		if f.Device == 2 {
+		if f.Device == 2 || f.Device == protocol.InputDeviceNDSTouch {
 			accepted, gap = tracker.ObserveTransient(f.Seq)
 		} else {
 			accepted, gap = tracker.Observe(f.Seq)

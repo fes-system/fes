@@ -59,11 +59,7 @@ HIGHLIGHTS = {
     'fes.ramtest': 'pad, HDMI',
     'fes.zx81': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
-    'fes.sms': 'cart, keys, HDMI',
-    'fes.sg1000': 'cart, pad, HDMI',
-    'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
-    'fes.riscv': 'pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
@@ -92,11 +88,7 @@ DETAILS = {
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
-    'fes.sms': ('sources/misteross/cores/fes-sms/README.md', 'README'),
-    'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
-    'fes.apple2': ('sources/misteross/cores/fes-apple2/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
@@ -123,22 +115,22 @@ FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 LADDER_QUOTES = (
     'Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386.',
     'non-blocking for DE10 pc386 tier 1. #1494 stays open;',
-    'Coleco, SMS, SG-1000 and Apple II are tier 2 once they meet the port',
-    'Pong, RAM Tester and RISC-V are utilities and demos, outside the ladder',
+    'Coleco is tier 2 once it meets the port',
+    'Pong and RAM Tester are utilities and demos, outside the ladder',
 )
 # Where the plan names a condition rather than a tier, the id names the
 # condition: it does not place the core at a tier the plan never gave it.
 LADDER_HEADING = '## Tiers'
 # The conditions the pending placements hang on. If the plan stops naming one,
 # that placement may have been decided and the rows need re-reading.
-LADDER_CONDITIONS = ('once they meet the port',)
+LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
         'fes.zx81',
         'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
     }),
-    '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
-    'utility': frozenset({'fes.pong', 'fes.ramtest', 'fes.riscv'}),
+    '2-pending': frozenset({'fes.coleco'}),
+    'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
 QUALITY_HEADING = 'Quality tier'

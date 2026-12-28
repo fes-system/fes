@@ -15,8 +15,7 @@ SHARED = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
 class PlannerTests(unittest.TestCase):
     def test_core_owned_changes_select_their_consumers(self):
         self.assertEqual(producer_tests([ZX81]), {'families': ['zx81'], 'modules': []})
-        # Coleco's directory is also compiled by SG-1000 and SMS.
-        self.assertEqual(producer_tests([COLECO])['families'], ['coleco', 'sg1000', 'sms'])
+        self.assertEqual(producer_tests([COLECO])['families'], ['coleco'])
         self.assertEqual(plan([ZX81])['producer_tests'], {'families': ['zx81'], 'modules': []})
 
     def test_edited_test_modules_run_themselves(self):

@@ -66,5 +66,5 @@ func (s *sessionCoordinator) replaceCartridge(ctx context.Context, id, mediaID s
 		return sessionResult{}, protocol.CartridgeIdentityError()
 	}
 	gameID := *status.GameID
-	return s.launchLocked(fogcast.WithCartridge(scoped, gameID, mediaID), gameID, s.target, clientStamp{})
+	return s.launchLocked(fogcast.WithCartridge(scoped, gameID, mediaID), gameID, s.target, clientStamp{}, nil)
 }

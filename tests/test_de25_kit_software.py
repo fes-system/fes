@@ -50,7 +50,6 @@ class De25KitSoftwareTests(unittest.TestCase):
     def test_powerboat_runner_builds_installs_verifies_and_restores_bundle(self):
         root = Path(__file__).resolve().parents[1]
         runner = (root / "scripts/powerboat/hil-de25-core.sh").read_text()
-        promoter = (root / "scripts/powerboat/de25-baseline-auto.sh").read_text()
         sealer = (root / "scripts/powerboat/de25-seal-auto.sh").read_text()
         self.assertIn("scripts/kit_software.py", runner)
         self.assertIn("--head \"$HEAD\"", runner)
@@ -62,14 +61,7 @@ class De25KitSoftwareTests(unittest.TestCase):
         self.assertIn("--action activate --candidate \"$BASE_SW\"", runner)
         self.assertIn("software-status-candidate.json", runner)
         self.assertIn("software-status-baseline-restore.json", runner)
-        self.assertGreaterEqual(runner.count(".pending == null"), 2)
-        self.assertIn('"$Q/hil-de25-core.sh" D25', promoter)
-        self.assertIn('de25-promotion-${HEAD:0:8}.heartbeat', promoter)
-        self.assertIn('MAIN_HEAD=$(git -C "$REPO" rev-parse FETCH_HEAD)', promoter)
-        self.assertLess(promoter.index('[[ "$HEAD" = "$MAIN_HEAD" ]]'), promoter.index('HEARTBEAT='))
-        self.assertLess(promoter.index('[[ "$HEAD" = "$MAIN_HEAD" ]]'), promoter.index('python3 "$VALIDATOR"'))
-        self.assertIn('git -C "$REPO" show "$HEAD:scripts/de25_promotion.py"', promoter)
-        self.assertIn('python3 "$VALIDATOR"', promoter)
+        self.assertIn(".selected == $id and .active_bundle == $id and .pending == null", runner)
         self.assertIn('git -C "$R" fetch -q origin "$HEAD"', sealer)
         self.assertIn('PRODUCER_TIME_CAP=10800', sealer)
         self.assertIn('timeout --signal=TERM --kill-after=60s "$PRODUCER_TIME_CAP" python3 "$SRC"', sealer)

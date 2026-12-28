@@ -22,6 +22,7 @@ type switch2Event struct {
 	Kind        switch2EventKind
 	Address     string
 	AdapterPath string
+	Bond        bool // a Connected event for a pad that has just paired
 	Err         error
 }
 
@@ -384,7 +385,7 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 			stopPairWatch()
 		}
 		log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
-		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
+		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath, Bond: target.Bond})
 	})
 
 	if stopPairWatch != nil {

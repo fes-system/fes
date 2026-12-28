@@ -87,7 +87,7 @@ func TestSystemExpansionSelectsOnlyMatchingSocketWithSavedCardCAS(t *testing.T) 
 	app.mu.Unlock()
 	waitCoreLibrary(t, app)
 	app.mu.Lock()
-	if app.coreLibrary.SystemExpansions.Selected[4] != next || !strings.Contains(app.coreLibrary.Status, "refresh saved setup") {
+	if app.coreLibrary.SystemExpansions.Selected[4] != next || !strings.Contains(strings.ToLower(app.coreLibrary.Status), "refresh saved setup") {
 		t.Fatalf("stale write replaced saved view: %+v", app.coreLibrary)
 	}
 	app.handleSystemExpansionLocked(FirmwarePickerRow{Kind: "system-remove:4", Selectable: true})

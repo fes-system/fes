@@ -50,9 +50,9 @@ type TargetConnection struct {
 	leaseSeen       bool
 	leaseOwned      bool
 	leaseGeneration string
-	// persistentMediaBound comes from this connection admission's existing
+	// saveOnStop comes from this connection admission's existing
 	// Status observation and selects only the Stop deadline.
-	persistentMediaBound bool
+	saveOnStop bool
 }
 
 type targetConnectionState struct {

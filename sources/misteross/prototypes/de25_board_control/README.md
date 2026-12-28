@@ -104,7 +104,8 @@ python3 sources/misteross/prototypes/de25_board_control/verify_rom.py --output o
 The standalone verifier below also runs that model for both ROM sizes. The
 new receiver is compiled with warnings fatal; the real-machine model uses the
 existing ZX81 simulator's source waivers. These checks perform no synthesis,
-timing qualification or hardware operation.
+timing qualification or hardware operation. It reads the ZX81 machine and its
+Z80 from the commit in `MACHINE_REVISION`, not from the working tree.
 
 `fes_embedded_rom_csr.sv` adds a relative 128-byte CPU-fed interface around that
 receiver. Its matching constants come from `fes.fabric.embedded-rom`. Identity
@@ -129,6 +130,8 @@ Platform Designer. It requires HPS-first, `--reader-memory hps-ddr`, and the
 reviewed board revision `79d616e85e19d65f0d645b67a85ffe7e142dcdfc`. It refreshes
 the machine, rational clock and mailbox from the committed overlay revision;
 the canonical source closure and snapshot identify those three files explicitly.
+Once the ZX81 has moved to its own repository, prepare a new `--external-rom`
+build from a commit that still has it.
 The machine retains the 52.224 MHz default ratio for other shells, while this
 board selects 13/200 at 100 MHz. The early WAIT/NMI declarations preserve the
 reviewed Quartus behavior rather than creating implicit input nets.

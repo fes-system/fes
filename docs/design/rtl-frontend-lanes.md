@@ -27,7 +27,7 @@ Legal combinations in the registry today:
 
 | front_end | toolchain | Edition / device | Where it is used |
 | --- | --- | --- | --- |
-| yosys | oss | nextpnr / Cyclone V | DE10 OSS producers (menu, pong, Coleco, SMS, SG-1000, Apple II, C64 family, RISC-V, RAM tester, Atari ST, Spectrum family) |
+| yosys | oss | nextpnr / Cyclone V | DE10 OSS producers (menu, pong, Coleco, C64 family, RAM tester, Atari ST, Spectrum family) |
 | yosys | quartus | Lite / Cyclone V | DE10 `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` |
 | quartus-lite | quartus | Lite / Cyclone V | DE10 ZX81 family (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) |
 | quartus-pro | quartus | Pro / Agilex 5 | Most DE25 recipes, including MENU, ZX81 family, Spectrum 48K, Atari ST, C64, PC/XT, RAM tester |

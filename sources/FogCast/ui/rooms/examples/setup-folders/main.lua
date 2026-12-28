@@ -637,10 +637,19 @@ local function chip_fill(t, bg)
   return t.bevel_light
 end
 
-function draw()
+-- The line under the heading that names the kit's games page, or nil.
+local function games_page_line()
+  if phase ~= "configure" then return nil end
+  local st = room.setup_status()
+  if (st.games_page or "") == "" then return nil end
+  local line = "Or add games from a computer: open " .. st.games_page
+  if (st.games_page_pin or "") ~= "" then line = line .. "  ·  PIN " .. st.games_page_pin end
+  return line
+end
+
+local function draw_screen(list, page_line)
   local g = S.grid()
   local t = room.theme
-  local list = buttons()
 
   local legend = "A Choose   B Back   D-pad Move"
   if phase == "configure" and section == "rows" then
@@ -671,13 +680,8 @@ function draw()
   y = S.text(g, sub, x, y, w, { color = err_note ~= "" and t.highlight or t.secondary, dim = err_note == "", max_lines = 2 })
   -- The kit's own web page takes games from a computer's browser, so
   -- nobody has to type a folder address on a pad.
-  if phase == "configure" then
-    local st = room.setup_status()
-    if (st.games_page or "") ~= "" then
-      local line = "Or add games from a computer: open " .. st.games_page
-      if (st.games_page_pin or "") ~= "" then line = line .. "  ·  PIN " .. st.games_page_pin end
-      y = S.text(g, line, x, y, w, { color = t.highlight, max_lines = 1 })
-    end
+  if page_line then
+    y = S.text(g, page_line, x, y, w, { color = t.highlight, max_lines = 1 })
   end
   y = y + 4
 
@@ -731,4 +735,22 @@ function draw()
   end
 
   S.buttons(g, x, buttons_y, list, (section == "buttons") and btn_focus or 0)
+end
+
+-- An unchanged screen keeps the frame already presented. The key holds
+-- everything the page shows: a full draw of this page can overrun the
+-- frame budget on a busy DE25, and a page that repaints every frame then
+-- overruns every frame.
+function draw()
+  local list = buttons()
+  local page_line = games_page_line()
+  local parts = { phase, section, row_focus, btn_focus, list_top, fits, err_note, page_line or "", #SPECS }
+  for _, b in ipairs(list) do parts[#parts + 1] = b.label end
+  for _, spec in ipairs(SPECS) do
+    local detail, chip_label, chip_bg = row_info(spec)
+    parts[#parts + 1] = table.concat({ spec.label, detail or "", chip_label or "", chip_bg or "", tostring(F.icon(spec.fam) ~= nil) }, "\2")
+  end
+  if S.reuse(table.concat(parts, "\1")) then return end
+  draw_screen(list, page_line)
+  S.painted()
 end

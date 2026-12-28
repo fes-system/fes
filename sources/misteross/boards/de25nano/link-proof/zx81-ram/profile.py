@@ -21,9 +21,9 @@ interface = {
         "freeze": "drain-diagnostic-then-four-reset-settle-cycles-flush-bus",
         "selection": "resets-machine-no-program-survival"}}
 CORE = MISTEROSS / "cores/fes-zx81/rtl"
-SHARED_RTL = MISTEROSS / "boards/de25nano/shared-rtl"
+ZX81_RTL = MISTEROSS / "boards/de25nano/zx81/rtl"
 Z80 = MISTEROSS / "cores/fes-common/rtl/z80"
-FILES = {"zx81_machine_clock.v": SHARED_RTL / "zx81_machine_clock.v"}
+FILES = {"zx81_machine_clock.v": ZX81_RTL / "zx81_machine_clock.v"}
 FILES.update({name: CORE / name for name in ("zx81_machine.sv", "zx81_dpram.v",
     "zx81_ram_pack.v", "zx81_bus_pack.vh", "zx81_model.vh")}
 )
