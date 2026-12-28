@@ -49,7 +49,7 @@ release_scope = "held-back"
 core_id = "mister.nes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NES_MiSTer"
-commit = "2ebc552ec220c1c6ea2d471ada5b3145414cda3f"
+commit = "6f41c8fa63f5925f21162563a43d0021dd0fdce9"
 boards = ["de25-nano"]
 release_scope = "v2"
 
