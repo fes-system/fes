@@ -1,0 +1,62 @@
+# The ZX81 family's contract with fes (ADR 0013, docs/native-core-repos.md).
+# In-tree until fes-system/fes-zx81 exists, so it has no fes_ref. Its recipes
+# left config/core-recipes.toml and its simulations left
+# scripts/ci_simulations.py; both read them from here.
+version = 1
+family = "zx81"
+cores = ["fes.zx81"]
+# DE25 HDMI+PR shell personas this family supplies (paths from sources/misteross).
+hdmi_pr_personas = ["boards/de25nano/zx81/hdmi_pr_persona/persona_zx81.py"]
+
+# What the DE25 seal gate needs to know about this family's packages: its
+# producer and the input review profile. It needs no signoff basis table.
+[de25]
+producer = "boards/de25nano/producers/build_zx81_package.py"
+input_profile = "computer"
+
+[simulations.zx81]
+full = ["sim-fes-zx81"]
+smoke = ["sim-fes-zx81-smoke"]
+
+[[recipes]]
+core_id = "fes.zx81"
+identity_version = 2
+toolchain = "quartus"
+front_end = "quartus-lite"
+producer_script = "scripts/build_fes_zx81_quartus.py"
+producer_module = "scripts.build_fes_zx81_quartus"
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-zx81/quartus.lock"
+selection_filename = "fes-zx81.package-selection.toml"
+package_dir_env = "FES_ZX81_PACKAGE_DIR"
+package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
+quartus_role = "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 4
+
+[[recipes]]
+core_id = "fes.zx81"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_zx81_package.py"
+producer_module = "boards.de25nano.producers.build_zx81_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-zx81.package-selection.toml"
+package_dir_env = "FES_ZX81_PACKAGE_DIR"
+package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
+quartus_role = "primary DE25 BRAM ZX81 package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
