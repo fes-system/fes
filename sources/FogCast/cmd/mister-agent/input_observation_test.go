@@ -142,7 +142,9 @@ func TestNDSControllerBinding(t *testing.T) {
 	status.ActivePackage.Descriptor.Interfaces = d.Interfaces[1:] // same core ID, missing the DS loader
 	observe(basic, ports)
 	status.ActivePackage.Descriptor = d
-	status.ActivePackage.Descriptor.Core.ID = "fes.sms"
+	status.ActivePackage.Descriptor.Core.ID = "org.custom-nds"
+	observe(&input.ControllerBinding{PackageID: id, Generation: generation, XY: true, Shoulders: true}, ports)
+	status.ActivePackage.Descriptor.Core.ID = ""
 	observe(basic, ports)
 }
 
