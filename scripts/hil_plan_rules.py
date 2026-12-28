@@ -176,6 +176,9 @@ RULES = [
     )],
     ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
     ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
+    ('sources/misteross/boards/de25nano/cdi/**', 'overlay', 'core:de25-cdi'),
+    ('sources/misteross/boards/de25nano/producers/build_cdi_package.py', 'overlay', 'core:de25-cdi'),
+    ('sources/misteross/boards/de25nano/shared-rtl/fes_cdi_core.sv', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.
@@ -288,9 +291,10 @@ RULES = [
     ('sources/misteross/scripts/*slot_card*', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
     ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
-    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so
-    # its deployed RTL routes to core:de25-pcp5 rather than a DE10 core.
+    # fes.pcp5 and fes.cdi are registered only for de25-nano in
+    # config/core-recipes.toml, so their deployed RTL routes to a DE25 core.
     ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
+    ('sources/misteross/cores/fes-cdi/**', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),

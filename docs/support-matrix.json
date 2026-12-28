@@ -802,7 +802,7 @@
       "oss_lock": null,
       "board": "none",
       "router": "DE25-Nano development source targeting Agilex 5.",
-      "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed; no recipe is registered.",
+      "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed. The registered DE25 recipe `fes.cdi` uses it for builds and kit tests.",
       "features": "The first-party SCC68070, MCD212 picture, MCD221 CD and sound, clock and non-volatile RAM, and the Digital Video board (MPEG-1 video and Layer II sound), with memory in board SDRAM. The disc is `fes.media.atapi-cd`. Input: `fes.mouse.relative` and `fes.gamepad.ports`, as the player's two pointing devices. No light gun, CD audio discs or saved non-volatile RAM.",
       "notes": "Written from the parts' documents; the board is the Philips CDI 490. Development builds have run ten CD-i titles on DE25-Nano kits, watched and not played: those builds had no pointer. It has no library entry. No Philips ROM is in the repository; the user supplies the 640 KiB firmware at launch.",
       "evidence": [
