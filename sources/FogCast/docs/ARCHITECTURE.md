@@ -2444,9 +2444,10 @@ presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
 lists the family's models and then other installed cores of a `system` the
-family's models play from other families, ports after native cores, a `mister-port` model
-tagged PRT. The machine card on the left has the mark, label, an FES or PORT
-badge from the core's origin, the readiness word and at most five facts, with
+family's models play from other families, ports after native cores. A model that is
+not FES's own is tagged with the project it comes from. The machine card on
+the left has the mark, label, a badge naming that project (FES, MiSTer,
+JTCORES; `corecatalog.OriginName` reads it from the entry's `source`), the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
 Return to play and Stop while it runs). The right column has the drive row and
 the games for the selected model. Each model launches

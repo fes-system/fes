@@ -197,17 +197,17 @@ func tileLine(t *testing.T, f Frame) []string {
 }
 
 // A tile never cuts its game count short: "1..." for 120 games would be
-// another number. Without room for the words it has the number alone, and the
-// PORT badge gives way to a number that needs its place.
+// another number. Without room for the words it has the number alone. The
+// origin has a band of its own, so it never takes the count's place.
 func TestHomeTileShowsItsWholeCount(t *testing.T) {
 	for _, tc := range []struct {
 		class string
 		games int
 		want  []string
 	}{
-		{"handheld", 0, []string{"0", "PORT"}},
-		{"handheld", 1, []string{"1", "PORT"}},
-		{"handheld", 9999, []string{"9999", "PORT"}},
+		{"handheld", 0, []string{"No games"}},
+		{"handheld", 1, []string{"1 game"}},
+		{"handheld", 9999, []string{"9999"}},
 		{"handheld", 12345, []string{"12345"}},
 		{"computer", 0, []string{"No games"}},
 		{"computer", 12, []string{"12 games"}},
@@ -238,7 +238,7 @@ func TestHomeTileShowsItsWholeCount(t *testing.T) {
 			var got []string
 			stepUntil(t, r, func(f Frame) bool {
 				got = tileLine(t, f)
-				return len(got) > 0 && got[0] != "PORT" // the badge alone: not counted yet
+				return len(got) > 0
 			})
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("the tile says %q, want %q", got, tc.want)

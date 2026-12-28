@@ -1036,6 +1036,11 @@ func TestCoreScreenSpectrumPlus3ShowsBothSlotsAndRoutesByUnit(t *testing.T) {
 	}
 }
 
+// portSource is a port's source record: a fork that follows upstream.
+func portSource(upstream string) *corecatalog.SourceV2 {
+	return &corecatalog.SourceV2{Repo: "https://github.com/fes-system/fork", UpstreamRepo: "https://github.com/" + upstream}
+}
+
 // spectrumWithPort is the Spectrum family plus a MiSTer port of the 48K in
 // a family of its own: same system, another family.
 func spectrumWithPort() []corecatalog.CoreV2 {
@@ -1048,6 +1053,7 @@ func spectrumWithPort() []corecatalog.CoreV2 {
 		if c.CoreID == "fes.spectrum" {
 			port := c
 			port.CoreID, port.FamilyID, port.Origin = "mister.spectrum", "mister-spectrum", corecatalog.OriginMiSTerPort
+			port.Source = portSource("jotego/jtspectrum")
 			p := *c.Presentation
 			p.FamilyLabel, p.Model = "ZX Spectrum port", "48K"
 			p.Facts = nil
@@ -1062,7 +1068,7 @@ func spectrumWithPort() []corecatalog.CoreV2 {
 }
 
 // A port of the machine from another family joins the model row after the
-// native models, tagged PRT. Choosing it keeps the row and its order, so
+// native models, tagged with the project it comes from. Choosing it keeps the row and its order, so
 // LB returns to the native models.
 func TestCoreScreenListsASameSystemPortAfterTheNativeModels(t *testing.T) {
 	port := preparedComputer("port-game", "Port Title", "mister.spectrum")
@@ -1070,8 +1076,9 @@ func TestCoreScreenListsASameSystemPortAfterTheNativeModels(t *testing.T) {
 	games := append(spectrumGames(), port)
 	r := loadCoreScreen(t, &fakeServices{games: games}, "", "fes.spectrum", Options{CorePresentations: spectrumWithPort})
 	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHasHit(f, "model:mister.spectrum") })
-	if !frameHas(f, "PRT") {
-		t.Fatalf("the port model is not tagged:\n%s", frameText(f))
+	// The FES model on the card is badged FES; the port's tab names its project.
+	if !frameHas(f, "JTCORES") || !frameHas(f, "FES") || frameHas(f, "MiSTer") {
+		t.Fatalf("the models do not name the projects they come from:\n%s", frameText(f))
 	}
 	for i := 0; i < 4; i++ {
 		r.Input("filter_next")
@@ -1112,7 +1119,7 @@ func TestCoreScreenAboutScrollsToItsLastLine(t *testing.T) {
 	if frameHas(f, "Machine") {
 		t.Fatalf("scrolling to the end still shows the first line:\n%s", frameText(f))
 	}
-	if !frameHas(f, "MiSTer port") && !r.Modal() {
+	if !r.Modal() {
 		t.Fatal("About closed while scrolling")
 	}
 }
