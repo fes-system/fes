@@ -96,7 +96,8 @@ file's page total and free pages in one read transaction. `RemoveUnusedMedia`
 deletes, under the writer transaction, every object that nothing references
 (`mediaUnreferenced`, the same rule remote-cache cleanup uses) and that was not
 imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
-that is still being created survive. SQLite keeps the freed pages for later
+that is still being created survive. `RemoveUnusedMediaObject` applies the same
+rule to one object and refuses with `ErrCoreMediaInUse`. SQLite keeps the freed pages for later
 imports; the file does not shrink.
 
 Schema 32 moves per-entry media selections out of `core_entries` into

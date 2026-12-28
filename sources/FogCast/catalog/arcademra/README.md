@@ -10,11 +10,11 @@ beside it (`catalog/arcade_builtin.go`).
 | Core | Fork, at commit | Files |
 | --- | --- | --- |
 | `mister.arkanoid` | `Arcade-Arkanoid_MiSTer` 6f2de7f0d9f0 | Arkanoid |
-| `mister.ladybug` | `Arcade-LadyBug_MiSTer` 015ad07a76d8 | Cosmic Avenger, Dorodon, Lady Bug, Snap Jack |
-| `mister.pacman` | `Arcade-Pacman_MiSTer` 9319fed97a8d | all but Pac-Manic Miner, which reads no zip |
-| `mister.pengo` | `Arcade-Pengo_MiSTer` 6c204c20a075 | Pengo |
+| `mister.ladybug` | `Arcade-LadyBug_MiSTer` e59ccc75e5b1 | Cosmic Avenger, Dorodon, Lady Bug, Snap Jack |
+| `mister.pacman` | `Arcade-Pacman_MiSTer` 74cfbff5c5e9 | all but Pac-Manic Miner, which reads no zip |
+| `mister.pengo` | `Arcade-Pengo_MiSTer` 6b3c996a85af | Pengo |
 | `mister.taitosj` | `Arcade-TaitoSystemSJ_MiSTer` 28a347bf9dba | the main games, without `_alt` and `_non working` |
-| `mister.timepilot` | `Arcade-TimePilot_MiSTer` f72a3665bbdf | Time Pilot |
+| `mister.timepilot` | `Arcade-TimePilot_MiSTer` ad3f2915cb96 | Time Pilot |
 
 A new arcade port adds its files here in the PR that pins it. No two files may
 name the same zip.

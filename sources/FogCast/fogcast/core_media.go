@@ -481,6 +481,8 @@ func mapCoreMediaError(err error) error {
 		return canonicalError(protocol.CodeBadRequest, nil)
 	case errors.Is(err, catalog.ErrCoreMediaNotFound):
 		return canonicalError(protocol.CodeROMNotFound, nil)
+	case errors.Is(err, catalog.ErrCoreMediaInUse):
+		return canonicalError(protocol.CodeBusy, nil)
 	default:
 		return mapCoreEntryError(err)
 	}

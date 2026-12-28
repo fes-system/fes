@@ -80,6 +80,9 @@ func (s *mouseSink) postLocked(ctx context.Context, dx, dy int16) error {
 		s.cancelReconciliationLocked()
 	} else if mouseBusy(err) {
 		s.scheduleReconciliationLocked()
+	} else if mouseRetired(err) {
+		s.unconfirmed = false
+		s.cancelReconciliationLocked()
 	} else {
 		// An ambiguous transport failure must not start an automatic retry.
 		s.cancelReconciliationLocked()
@@ -90,6 +93,21 @@ func (s *mouseSink) postLocked(ctx context.Context, dx, dy int16) error {
 func mouseBusy(err error) bool {
 	var rejected *protocol.APIError
 	return errors.As(err, &rejected) && rejected.Code == protocol.CodeBusy
+}
+
+// mouseRetired reports that the runtime refused a report because its core is no
+// longer running. That core has no mouse left to release.
+func mouseRetired(err error) bool {
+	var rejected *protocol.APIError
+	return errors.As(err, &rejected) && rejected.Code == protocol.CodeBadRequest
+}
+
+// releaseLocked posts the buttons that remain held, with no motion.
+func (s *mouseSink) releaseLocked(ctx context.Context) error {
+	if err := s.postLocked(ctx, 0, 0); err != nil && !mouseRetired(err) {
+		return err
+	}
+	return nil
 }
 
 func (s *mouseSink) cancelReconciliationLocked() {
@@ -184,7 +202,7 @@ func (s *mouseSink) releaseSourceContext(ctx context.Context, source inputSource
 	if !changed && !s.unconfirmed {
 		return nil
 	}
-	return s.postLocked(ctx, 0, 0)
+	return s.releaseLocked(ctx)
 }
 func (s *mouseSink) releaseAll() {
 	_ = s.releaseAllContext(context.Background())
@@ -198,7 +216,7 @@ func (s *mouseSink) releaseAllContext(ctx context.Context) error {
 	dirty := s.buttons[0]|s.buttons[1] != 0 || s.unconfirmed
 	s.buttons = [sourceCount]uint8{}
 	if dirty {
-		if err := s.postLocked(ctx, 0, 0); err != nil {
+		if err := s.releaseLocked(ctx); err != nil {
 			return err
 		}
 	}
@@ -219,7 +237,7 @@ func (s *mouseSink) neutral(ctx context.Context) error {
 	dirty := s.buttons[0]|s.buttons[1] != 0 || s.unconfirmed
 	s.buttons = [sourceCount]uint8{}
 	if dirty {
-		return s.postLocked(ctx, 0, 0)
+		return s.releaseLocked(ctx)
 	}
 	return nil
 }

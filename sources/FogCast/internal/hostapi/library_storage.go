@@ -11,6 +11,7 @@ import (
 type libraryStorageService interface {
 	LibraryStorage(context.Context) (fogcast.LibraryStorage, error)
 	RemoveUnusedMedia(context.Context) (fogcast.UnusedMediaCleanup, error)
+	RemoveUnusedMediaObject(context.Context, string) (fogcast.UnusedMediaCleanup, error)
 }
 
 type dataPartitionExpandService interface {
@@ -38,6 +39,16 @@ func registerLibraryStorage(mux *http.ServeMux, service Service) {
 	}))
 	mux.HandleFunc("POST /api/v1/library/storage/unused-media/cleanup", withStorage(func(w http.ResponseWriter, r *http.Request, s libraryStorageService) {
 		result, err := s.RemoveUnusedMedia(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}))
+	// A route of its own: a host without it answers 404, where a list in the
+	// cleanup's body would be ignored and everything unused deleted.
+	mux.HandleFunc("DELETE /api/v1/library/storage/unused-media/{id}", withStorage(func(w http.ResponseWriter, r *http.Request, s libraryStorageService) {
+		result, err := s.RemoveUnusedMediaObject(r.Context(), r.PathValue("id"))
 		if err != nil {
 			writeCoreLibraryError(w, err)
 			return
