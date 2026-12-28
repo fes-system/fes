@@ -126,7 +126,7 @@ func powerScreenText(action string) (title string, lines []string) {
 		return "Shutting down", []string{"Keep the power on until this screen says you can switch it off."}
 	case powerActionOff:
 		return "Shutting down", []string{
-			"Wait 30 seconds, then you can switch off the power.",
+			"Wait a minute, then you can switch off the power.",
 			"To start your FES again, switch the power off and on.",
 		}
 	}

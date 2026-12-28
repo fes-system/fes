@@ -79,12 +79,12 @@ func TestSettingsPowerAsksTwiceThenCoversTheMenu(t *testing.T) {
 		t.Fatalf("power action %q, settings open %v, %d more requests", snap.PowerAction, snap.Settings.Open, len(requests))
 	}
 	// Only a finished save lets the player switch the power off.
-	if _, text := powerScreenText(app.Snapshot().PowerAction); strings.Contains(strings.Join(text, " "), "30 seconds") {
+	if _, text := powerScreenText(app.Snapshot().PowerAction); strings.Contains(strings.Join(text, " "), "Wait a minute") {
 		t.Fatalf("screen while the game is saved: %q", text)
 	}
 	close(saved)
 	waitFor(t, app, "the all clear", func(s Snapshot) bool { return s.PowerAction == powerActionOff })
-	if _, text := powerScreenText(powerActionOff); !strings.Contains(text[0], "30 seconds") {
+	if _, text := powerScreenText(powerActionOff); !strings.Contains(text[0], "Wait a minute") {
 		t.Fatalf("screen after the save: %q", text)
 	}
 }
