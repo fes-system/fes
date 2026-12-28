@@ -72,6 +72,12 @@ core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
+# optional: a nextpnr row for a core whose DE10 producer is Quartus. Same
+# schema as an OSS [[recipes]] row. Only the nextpnr tools read it; packages
+# and images never select it.
+# [[advisory_recipes]]
+# core_id = "fes.spectrum"
+
 [simulations.spectrum]   # simulation family -> make targets per CI tier
 full = ["sim-fes-spectrum"]          # nightly and manual runs
 smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full
@@ -115,6 +121,35 @@ bit, a different combination of bits or a mismatch stops export.
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
 reads that file from the family repository at its pin.
+
+## `fes/firmware.toml`
+
+A family that writes its own free ROM can offer it to the
+[firmware catalog](bundled-firmware.md) from
+`cores/fes-<family>/fes/firmware.toml`. The file is optional and has one table
+per ROM. Its paths are from `sources/misteross`:
+
+```toml
+[[firmware]]
+id = "fes-open-zx81"
+name = "FES Open ZX81 and ZX80 ROMs"
+version = "1.0"
+core_id = "fes.zx81"           # one of the family's cores
+rom_id = "machine-rom"         # the ROM input of its package
+file = "zx81-family-openrom.bin"
+size = 12288
+builder = "scripts/build_zx81_openrom.py"   # writes the whole image to --image <file>
+sources = ["cores/fes-zx81/openrom", "scripts/z80asm.py"]   # a folder means its .asm and .inc files
+licence = "GPL-2.0-or-later"
+licence_name = "GNU General Public License v2 or later"
+licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]    # joined into LICENSE.txt
+notice = "An original ROM written for FES."
+```
+
+`scripts/nightly_catalog.py` builds it in the family's assembled tree, when the
+catalog spec lists `generated-firmware/<id>`. The published source list names
+the family's files in the family's repository at the pin, and the other files
+in fes at `fes_ref`.
 
 ## Assembly
 

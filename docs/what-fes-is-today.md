@@ -116,9 +116,9 @@ the core only under Show all cores.
 
 The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
 System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
-2026. Commit `031009ae` is the last one with the source of all four. The
-published DE10 RISC-V and Apple II packages stay in the catalogs until those are
-changed; the other two were never in one.
+2026. Commit `031009ae` still has the source of all four. The DE10 RISC-V and
+Apple II packages left both catalogs on 28 December; the other two were never in
+one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -189,6 +189,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Compose the preserved DE25 GHRD with HPS-controlled ZX81; never program it."""
 from __future__ import annotations
+
+# Tells scripts/quartus_jobs.py that this build unpacks the Terasic archive.
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import argparse
 import ast
 from decimal import Decimal

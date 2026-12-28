@@ -407,11 +407,20 @@ per-title save directories under the supplied data root. CPU HDMI stacks the
 two screens. `set_nds_touch` addresses the lower screen in physical
 HDMI coordinates and checks the active generation.
 
+Direct entry stages a plain card ID for 8 to 512 MiB ROMs, including
+trimmed images. Matching card reads require a DS package that samples the
+staged ID. Host tests cover the boot records and loader readback.
+
 The native loader and simulator take touchscreen calibration from the
-selected user settings at launch. Supplied firmware stores screen points
+selected user settings at launch. Both profiles store screen points
 starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-emu.github.io/gbatek/#touchscreen-position).
-The built-in FES profile starts at (0,0) and retains its original ADC
-mapping. Both paths preserve the settings bytes presented to the guest.
+The built-in profile maps LCD pixels to the same raw coordinates as
+before, X = 256 + 14x and Y = 256 + 18y. Its second stored point is
+(255,191), so the last column and row extrapolate by one pixel.
+The loader uses the newest valid firmware settings record for boot RAM.
+If both CRC or counter checks fail it marks the settings bad and uses the
+built-in calibration. SPI reads always return the supplied flash bytes
+when firmware is present.
 Later writes to the guest RAM copy leave the host calibration unchanged.
 
 Host tests use synthetic media, mock registers and simulated display

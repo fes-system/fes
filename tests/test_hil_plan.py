@@ -129,6 +129,7 @@ class HilPlanTest(unittest.TestCase):
             'config/de25-conformance.json',
             'config/de25-hil-games.toml',
             'scripts/de25_conformance.py',
+            'scripts/de25_nds_fixture.py',
             'scripts/de25_pc386_smoke.py',
             'scripts/de25_quake_benchmark.py',
             'scripts/pcxt_game_audio_capture.py',
@@ -139,6 +140,10 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['class'], 'none')
                 mixed = planner.plan([path, 'image/buildroot/config'], texts={})
                 self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+
+    def test_unknown_ds_fixture_script_still_requires_image_checks(self):
+        plan = hil_module().plan(['scripts/de25_nds_fixture_alt.py'], texts={})
+        self.assertEqual(plan['decision'], 'FULL_IMAGE')
 
     def test_pyproject_toml_has_no_deployed_consumer(self):
         planner = hil_module()

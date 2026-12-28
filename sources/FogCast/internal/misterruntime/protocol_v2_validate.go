@@ -22,8 +22,14 @@ func validProtocol2Response(response Protocol2Response) bool {
 			return false
 		}
 		declared := protocol.DeclaredCoreMediaCapabilities(response.ActivePackage.Descriptor)
-		if len(declared) != 1 || declared[0].Interface != protocol.MediaStreamInterface() {
+		if len(declared) == 0 {
 			return false
+		}
+		// Slots for different kinds of file share the one stream.
+		for _, slot := range declared {
+			if slot.Interface != protocol.MediaStreamInterface() {
+				return false
+			}
 		}
 	}
 	if len(response.Capabilities.MediaUnits) != 0 && !validMediaUnits(response) {

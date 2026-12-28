@@ -29,7 +29,7 @@ func registerNetworkShares(mux *http.ServeMux, service Service) {
 	})
 }
 
-func networkShares(w http.ResponseWriter, service Service) (networkShareService, bool) {
+func networkShares(w http.ResponseWriter, service any) (networkShareService, bool) {
 	shares, ok := service.(networkShareService)
 	if !ok {
 		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", fogcast.ErrNetworkSharesUnavailable.Error())
@@ -55,7 +55,7 @@ func writeNetworkShareError(w http.ResponseWriter, err error) {
 }
 
 // handleListNetworkShares answers GET /api/v1/library/network-shares.
-func handleListNetworkShares(w http.ResponseWriter, r *http.Request, service Service) {
+func handleListNetworkShares(w http.ResponseWriter, r *http.Request, service any) {
 	if err := rejectBody(w, r); err != nil || len(r.URL.Query()) != 0 {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "listing network shares takes no parameters")
 		return
@@ -85,7 +85,7 @@ type addNetworkShareRequest struct {
 
 // handleAddNetworkShare answers POST /api/v1/library/network-shares: it
 // mounts the share and remembers it, password included, once that worked.
-func handleAddNetworkShare(w http.ResponseWriter, r *http.Request, service Service) {
+func handleAddNetworkShare(w http.ResponseWriter, r *http.Request, service any) {
 	var req addNetworkShareRequest
 	if err := decodeSingleJSON(w, r, &req); err != nil {
 		return
@@ -110,7 +110,7 @@ func handleAddNetworkShare(w http.ResponseWriter, r *http.Request, service Servi
 }
 
 // handleRemoveNetworkShare answers DELETE /api/v1/library/network-shares/{id}.
-func handleRemoveNetworkShare(w http.ResponseWriter, r *http.Request, service Service) {
+func handleRemoveNetworkShare(w http.ResponseWriter, r *http.Request, service any) {
 	if err := rejectBody(w, r); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "removing a network share takes no body")
 		return
