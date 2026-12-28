@@ -464,7 +464,26 @@ lst.slot_set_disk = function(slot, k)
   if item then return item.media_id, item.media_name end
   return nil, nil
 end
+-- A set counts disks, whichever floppy drive they go in.
+lst.set_word = function(slot)
+  return slot and slot.role == "floppy" and "Disk" or lst.slot_word(slot)
+end
+lst.set_noun = function(slot)
+  return slot and slot.role == "floppy" and "disk" or lst.slot_noun(slot)
+end
+lst.holds_set = function(slot)
+  return slot.role == "disk" or slot.role == "cassette" or slot.role == "floppy"
+end
 lst.slot_in_drive = function(slot)
+  -- A drive that keeps changes reports its disk by ID, which settles it.
+  for _, u in ipairs((live and live.media_units) or {}) do
+    if slot and u.unit == (slot.unit or 0) and u.media_id then
+      for k = 1, lst.slot_set_size(slot) do
+        if lst.slot_set_disk(slot, k) == u.media_id then return k end
+      end
+      return nil
+    end
+  end
   local name = lst.unit_name(slot and slot.unit or 0)
   if name == "" then return 1 end
   for k = 1, lst.slot_set_size(slot) do
@@ -503,8 +522,8 @@ local function game_sub(g)
     for _, slot in ipairs(slots) do
       local w = string.lower(lst.slot_word(slot))
       local n = lst.slot_set_size(slot)
-      if n > 1 and (slot.role == "disk" or slot.role == "cassette") then
-        parts[#parts + 1] = n .. " " .. w .. "s"
+      if n > 1 and lst.holds_set(slot) then
+        parts[#parts + 1] = n .. " " .. string.lower(lst.set_word(slot)) .. "s"
       elseif w ~= "" then
         parts[#parts + 1] = w
       end
@@ -512,7 +531,7 @@ local function game_sub(g)
     if #parts > 0 then return table.concat(parts, " + ") end
   end
   local n = set_size(g)
-  if n > 1 then return n .. " " .. string.lower(media_word(g)) .. "s" end
+  if n > 1 then return n .. " " .. string.lower(lst.set_word(slots[1])) .. "s" end
   return string.lower(media_word(g))
 end
 local function focused()
@@ -747,7 +766,7 @@ lst.next_slot_disk = function(slot)
   local k = lst.slot_in_drive(slot) or 0
   local id, name = lst.slot_set_disk(slot, k % n + 1)
   if not id or name == "" then
-    local word = lst.slot_noun(slot)
+    local word = lst.set_noun(slot)
     message = "This " .. word .. " can't be put in from here. Choose it with Change the " .. word .. "."
     return
   end
@@ -845,13 +864,13 @@ local function menu_items()
   if not this_machine() and not start_disk(game) then
     local eligible = {}
     for _, slot in ipairs((game and game.media) or {}) do
-      if (slot.role == "disk" or slot.role == "cassette") and slot.media_id and slot.media_id ~= "" and lst.slot_set_size(slot) < 16 then
+      if lst.holds_set(slot) and slot.media_id and slot.media_id ~= "" and lst.slot_set_size(slot) < 16 then
         eligible[#eligible + 1] = slot
       end
     end
     if #eligible == 1 then
       local s = eligible[1]
-      local noun = lst.slot_noun(s)
+      local noun = lst.set_noun(s)
       out[#out + 1] = {id = "add_disk", label = "Add a " .. noun .. " to this game", enabled = can_change_media(game),
         fn = function()
           menu = nil
@@ -859,7 +878,8 @@ local function menu_items()
         end}
     elseif #eligible > 1 then
       for _, s in ipairs(eligible) do
-        local noun = lst.slot_noun(s)
+        -- Two floppy drives need their names to tell the rows apart.
+        local noun = s.role == "floppy" and "disk for " .. systems.floppy_name(spec(), s.unit):match("%S+$") or lst.set_noun(s)
         local unit = s.unit or 0
         out[#out + 1] = {id = "add_disk:" .. unit, label = "Add a " .. noun .. " to this game", enabled = can_change_media(game),
           fn = function()
@@ -1101,7 +1121,11 @@ local function drive_part()
       local n = lst.slot_set_size(slot)
       if u.state ~= "empty" and n > 1 then
         local k = lst.slot_in_drive(slot)
-        if k then sub = lst.slot_word(slot) .. " " .. k .. " of " .. n end
+        if k then
+          sub = lst.set_word(slot) .. " " .. k .. " of " .. n
+          local _, set_name = lst.slot_set_disk(slot, k)
+          if loaded == "" and u.state == "ready" and u.media_id and set_name ~= "" then name = set_name end
+        end
       end
       bevel(x, y, w, rh, T.bevel_light, true)
       local lead_w = text_width(lead, 8, BODY) + 12
@@ -1123,7 +1147,7 @@ local function drive_part()
       control(cid, x, y, w, rh, can_change, function() session.open_tape(live, unit) end)
       y = y + rh + 4
       if n > 1 then
-        local next_label = "Next " .. lst.slot_noun(slot)
+        local next_label = "Next " .. lst.set_noun(slot)
         local nid = i == 1 and "next_disk" or ("next_disk:" .. unit)
         button(nid, next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, function() lst.next_slot_disk(slot) end, true)
         y = y + 20
@@ -1149,7 +1173,7 @@ local function drive_part()
       local sub = name and "for next start" or ""
       local n = lst.slot_set_size(slot)
       if name and n > 1 then
-        sub = lst.slot_word(slot) .. " 1 of " .. n .. ", for next start"
+        sub = lst.set_word(slot) .. " 1 of " .. n .. ", for next start"
       end
       bevel(x, y, w, rh, T.bevel_light, true)
       local lead_w = text_width(lead, 8, BODY) + 12
@@ -1187,7 +1211,7 @@ local function drive_part()
     local n = set_size(game)
     if name and n > 1 then
       local k = live_here and disk_in_drive(game) or 1
-      local which = k and (media_word(game) .. " " .. k .. " of " .. n) or ""
+      local which = k and (lst.set_word(game.media[1]) .. " " .. k .. " of " .. n) or ""
       sub = live_here and which or (which .. ", for next start")
     end
     bevel(x, y, w, rh, T.bevel_light, true)
@@ -1209,7 +1233,7 @@ local function drive_part()
     y = y + rh + 4
     -- While a set's game runs, its next disk is one press away.
     if live_here and n > 1 then
-      local next_label = "Next " .. media_noun(game)
+      local next_label = "Next " .. lst.set_noun(game.media[1])
       button("next_disk", next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, next_disk, true)
       y = y + 20
     end
