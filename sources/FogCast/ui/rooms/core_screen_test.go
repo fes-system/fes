@@ -933,6 +933,73 @@ func TestCoreScreenShowsADiskSetAndChangesToTheNextDisk(t *testing.T) {
 	}
 }
 
+// An Amiga game's disks read as disks, not as the drive they go in, and the
+// drive's own disk ID says which one is in, since a floppy insert keeps no name.
+func TestCoreScreenChangesAnAmigaGamesDisks(t *testing.T) {
+	disk1, disk2 := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	game := preparedComputer("amiga-game", "Copper Canyon", "fes.amiga")
+	game.CoreEntryKind, game.PackageID = "title", strings.Repeat("ab", 32)
+	game.Media = []hostclient.SlotMedia{{
+		Unit: 1, Role: "floppy", MediaID: disk1, Name: "Canyon1.adf",
+		More: []hostclient.SetMedia{{MediaID: disk2, MediaName: "Canyon2.adf"}},
+	}}
+	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
+	opts := Options{CorePresentations: amigaPresentations}
+	r := loadCoreScreen(t, host, game.ID, game.CoreID, opts)
+	text := frameText(stepUntil(t, r, coreScreenSettled))
+	for _, want := range []string{"2 disks\n", "Disk 1 of 2, for next start"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("stopped set is missing %q:\n%s", want, text)
+		}
+	}
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Add a disk to this game") })
+	r.Activate("add_disk")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareAddDisk || acts[0].ExpectedMediaID != disk1 {
+		t.Fatalf("add disk: %+v", acts)
+	}
+	floppy, noSave := protocol.PcFloppyInterface(), false
+	for _, step := range []struct{ inDrive, want, name, nextID, nextName string }{
+		{disk1, "Disk 1 of 2", "Canyon1.adf", disk2, "Canyon2.adf"},
+		{disk2, "Disk 2 of 2", "Canyon2.adf", disk1, "Canyon1.adf"},
+	} {
+		unit := func(n uint8) protocol.MediaUnitStatus {
+			return protocol.MediaUnitStatus{Unit: n, Interface: floppy, MinBytes: uint32(protocol.AdfBytes),
+				MaxBytes: uint32(protocol.AdfBytes), ChunkBytes: 512, State: protocol.MediaUnitEmpty, Saveable: &noSave}
+		}
+		units := []protocol.MediaUnitStatus{unit(1), unit(2)}
+		units[0].State = protocol.MediaUnitReady
+		units[0].Persistence = &protocol.MediaDataStatus{Mode: "persistent", GameID: game.ID, BaseMediaID: step.inDrive, Revision: "absent"}
+		host.snap.Session = &hostclient.SessionResult{
+			ID: "amiga-session", GameID: game.ID, State: "active", Target: "kit-a",
+			CorePackage: &hostclient.SessionCorePackage{
+				PackageID: game.PackageID, Generation: 4, ABI: hostclient.SessionCoreABI{ID: "fes.computer", Major: 1, Minor: 1},
+				ActiveInterfaces: []hostclient.SessionCoreInterface{{ID: floppy.ID, Major: floppy.Major, Minor: floppy.Minor}},
+				MediaUnits:       units,
+			},
+		}
+		r := loadCoreScreen(t, host, game.ID, game.CoreID, opts)
+		w := &workMeter{}
+		r.work = w
+		r.SetSessionState("active")
+		text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Next disk") }))
+		for _, c := range w.calls {
+			if c.kind == "draw" && c.instructions > 8800 {
+				t.Fatalf("a running set's draw ran %d instructions", c.instructions)
+			}
+		}
+		if !strings.Contains(text, step.want) || !strings.Contains(text, step.name) {
+			t.Fatalf("running set: want %q and %q:\n%s", step.want, step.name, text)
+		}
+		r.Activate("next_disk")
+		acts := r.TakeActions()
+		if len(acts) != 1 || acts[0].Kind != ActionChangeDisk || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 ||
+			acts[0].MediaID != step.nextID || acts[0].MediaName != step.nextName {
+			t.Fatalf("next disk from %s: %+v", step.want, acts)
+		}
+	}
+}
+
 // A core with no catalog presentation still gets a working system view:
 // named by its core id, with its games, its drive and Start.
 func TestCoreScreenServesACoreWithNoPresentation(t *testing.T) {

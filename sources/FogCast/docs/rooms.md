@@ -646,10 +646,12 @@ observed session binding.
 `session.change_disk(snapshot.session, media_id, media_name [, unit])` puts one
 library medium in the running machine's drive through the live media change,
 by its media ID and the file name it was imported under: the core screen's Next
-disk. The session's `media_names` table maps unit number to the last confirmed
+disk. A PC or Amiga floppy drive takes it through the floppy insert instead,
+with the game's saved changes to that disk. The session's `media_names` table maps unit number to the last confirmed
 basename put in during play (and `media_name` continues to report unit 0);
 `media_units` lists the running core's live-changeable `{unit, interface, state,
-label}` slots. Game rows carry `media` as a list of `{unit, role, media_id,
+label, media_id?}` slots, where `media_id` is the library disk in a drive that
+keeps its changes. Game rows carry `media` as a list of `{unit, role, media_id,
 name, more}` slots, where `more` lists `{media_id, media_name}` for disks 2 to N
 in that slot.
 `hardware.firmware_info({core_id=..., family_id=..., family_label=...,
