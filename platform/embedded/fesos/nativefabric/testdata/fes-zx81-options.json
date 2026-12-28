@@ -1,0 +1,31 @@
+{
+  "layout": "fes.machine.model",
+  "options": [
+    {
+      "group": "Machine",
+      "key": "model",
+      "word": 0,
+      "label": "Model",
+      "help": "The computer to run. A ZX80 needs ZX80 programs (.o); the others run ZX81 programs (.p).",
+      "default": "zx81",
+      "choices": [
+        {"id": "zx81", "label": "Sinclair ZX81", "value": 0},
+        {"id": "zx80", "label": "Sinclair ZX80", "value": 1},
+        {"id": "ts1000", "label": "Timex Sinclair 1000", "value": 2},
+        {"id": "ts1500", "label": "Timex Sinclair 1500", "value": 3}
+      ]
+    },
+    {
+      "group": "Machine",
+      "key": "memory",
+      "word": 1,
+      "label": "Memory",
+      "help": "16K runs most programs. As sold gives the ZX81 and ZX80 1K, the TS1000 2K and the TS1500 16K.",
+      "default": "16k",
+      "choices": [
+        {"id": "16k", "label": "16K", "value": 0},
+        {"id": "stock", "label": "As sold", "value": 1}
+      ]
+    }
+  ]
+}
