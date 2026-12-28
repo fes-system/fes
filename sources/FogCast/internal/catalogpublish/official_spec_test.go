@@ -137,6 +137,11 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 			continue
 		}
 		base.Archive, base.Compatibility = c.Archive, c.Compatibility
+		if c.MediaProfile.FirmwareFile == "" {
+			// A board's package may build its ROM in and take none, as the
+			// DE25 ZX81 does.
+			base.MediaProfile.FirmwareFile = ""
+		}
 		if !reflect.DeepEqual(base, c) {
 			t.Errorf("%s DE25 row differs from its DE10 row beyond the expected platform-specific fields", c.CoreID)
 		}

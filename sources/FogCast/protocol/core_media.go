@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
@@ -274,4 +275,31 @@ func RequiresCoreMedia(descriptor corepackage.Descriptor) bool {
 		}
 	}
 	return false
+}
+
+// FolderTapes is the cassette media a computer package loads: a kit host
+// can start a tape found in a games folder by inserting it in that unit.
+func FolderTapes(descriptor corepackage.Descriptor) []CoreMediaCapability {
+	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+		return nil
+	}
+	var out []CoreMediaCapability
+	for _, c := range declaredComputerMedia(descriptor) {
+		if c.Role == CassetteRole && c.Unit != nil && len(c.Extensions) > 0 {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// FolderTapeFor is the cassette of descriptor that takes a file with
+// extension (without the dot), if there is one.
+func FolderTapeFor(descriptor corepackage.Descriptor, extension string) (CoreMediaCapability, bool) {
+	ext := "." + strings.ToLower(strings.TrimPrefix(extension, "."))
+	for _, c := range FolderTapes(descriptor) {
+		if slices.Contains(c.Extensions, ext) {
+			return c, true
+		}
+	}
+	return CoreMediaCapability{}, false
 }

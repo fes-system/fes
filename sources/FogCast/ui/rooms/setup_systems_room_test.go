@@ -274,3 +274,23 @@ func TestSetupSystemsRoomKeepsTheFocusedSystemAsTheScanGoesOn(t *testing.T) {
 		t.Fatalf("installed %v", svc.installed)
 	}
 }
+
+// A ROM the kit already holds (the Spectrum's comes with the kit software)
+// needs nothing from the person, so the system starts ticked.
+func TestSetupSystemsRoomTicksASystemWhoseROMTheKitHolds(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.spectrum", System: "spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", Status: "ready", FirmwareFile: "a 48K ROM", FirmwareOnKit: true},
+		{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "ROMs"},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	frame := stepUntil(t, inst, func(f Frame) bool {
+		return strings.Contains(frameText(f), "ZX Spectrum") && strings.Contains(frameText(f), "Commodore 64")
+	})
+	text := frameText(frame)
+	if !strings.Contains(text, "Install 1") || strings.Count(text, "Needs your ROM files") != 1 {
+		t.Fatalf("frame:\n%s", text)
+	}
+}

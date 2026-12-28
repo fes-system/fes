@@ -152,6 +152,22 @@ func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error)
 	return out, nil
 }
 
+// FirmwareCores is the cores the host holds a ROM image for, bundled with
+// the kit software or installed from the catalog.
+func (c *Client) FirmwareCores(ctx context.Context) (map[string]bool, error) {
+	list, err := c.bundledObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, fw := range list.Firmware {
+		if fw.CoreID != "" {
+			out[fw.CoreID] = true
+		}
+	}
+	return out, nil
+}
+
 // InstallCatalogFirmware hands the host one catalog firmware archive, which
 // the caller has checked against its entry's digest.
 func (c *Client) InstallCatalogFirmware(ctx context.Context, id string, archive []byte) error {

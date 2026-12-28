@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -432,5 +433,61 @@ func TestKitHostEntrySkipsRetainedUserTitle(t *testing.T) {
 	saves, err := store.ListZX81Saves(ctx, user.GameID)
 	if err != nil || len(saves) != 1 || saves[0].Name != "Retained save" {
 		t.Fatalf("retained saves=%+v err=%v", saves, err)
+	}
+}
+
+// A computer that loads cassettes starts a tape found in a games folder: the
+// entry holds it in the tape unit under its file name.
+func TestKitHostEntryLoadsAScannedTape(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "zx81", System: protocol.System("zx81"), Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "Mazogs.p"), bytes.Repeat([]byte{0x76}, 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, "Notes.txt"), []byte("not a tape"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	archive, _ := hardwareZX81ContractFixture(t, false, false, "fes.computer", "fes.media.zx81-tape", strings.Repeat("2", 40))
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(protocol.FolderTapes(pkg.Descriptor)) == 0 || corepackage.TakesCartridge(pkg.Descriptor) {
+		t.Fatalf("fixture tapes=%+v", protocol.FolderTapes(pkg.Descriptor))
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tape catalog.Game
+	for _, g := range games {
+		if g.RelativePath == "Mazogs.p" {
+			tape = g
+		}
+	}
+	if tape.ID == "" {
+		t.Fatalf("games=%+v", games)
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, tape.ID)
+	if err != nil || entry.Title != "Mazogs" || len(entry.Media) != 1 {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	if m := entry.Media[0]; m.Unit != protocol.Zx81TapeUnit || m.Role != protocol.CassetteRole || m.Name != "Mazogs.p" {
+		t.Fatalf("media=%+v", m)
+	}
+	if again, err := s.KitHostEntry(ctx, pkg.PackageID, tape.ID); err != nil || again.GameID != entry.GameID {
+		t.Fatalf("again=%+v err=%v", again, err)
 	}
 }

@@ -84,9 +84,13 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	// What the kit holds is asked of its host only on a refresh, after the
 	// firmware it lacked was installed above; nil means not known.
 	var heldFirmware map[string]string
+	var firmwareCores map[string]bool
 	if refresh && a.Manager.firmware != nil {
 		if have, err := a.Manager.firmware.CatalogFirmware(ctx); err == nil {
 			heldFirmware = have
+		}
+		if cores, err := a.Manager.firmware.FirmwareCores(ctx); err == nil {
+			firmwareCores = cores
 		}
 	}
 	installedRooms := map[string]rooms.Pack{}
@@ -195,6 +199,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				ArtifactKind:       string(c.Artifact.Kind),
 				FirmwareFile:       c.MediaProfile.FirmwareFile,
 				Firmware:           firmwareItems(*st.Index, c.CoreID, heldFirmware),
+				FirmwareOnKit:      firmwareCores[c.CoreID],
 			})
 		}
 		if a.Manager.starter != nil {
