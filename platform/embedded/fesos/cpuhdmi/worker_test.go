@@ -349,6 +349,56 @@ func TestWorkerStripeInterlacedWaitsForCommit(t *testing.T) {
 	}
 }
 
+func TestWorkerStripeFallsBackToCommittedField(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	ctx := context.Background()
+	if err := w.Start(ctx, Config{Mode: ModeStripe, Scale: ScaleNearest, Stripes: 4, PollUS: 200}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	fillSlot := func(slot int, fill uint32) {
+		fb.mu.Lock()
+		for y := 0; y < 8; y++ {
+			base := y * CaptureStrideWordsBGRX
+			for x := 0; x < 16; x++ {
+				fb.capSlots[slot][base+x] = fill
+			}
+		}
+		fb.mu.Unlock()
+	}
+	publishField := func(slot int, seq uint32, fieldOdd bool) {
+		fillSlot(slot, 0x00aabbcc)
+		fb.capTrailers[slot][trailerDimsWord].Store(PackCaptureDims(16, 8, true, fieldOdd))
+		fb.capTrailers[slot][trailerMagicWord].Store(CaptureMagicBGRX)
+		fb.capTrailers[slot][trailerSeqWord].Store(seq)
+	}
+	publishProgress := func(slot int, seq uint32) {
+		hi := uint32(1<<31) | uint32(1<<30) | (uint32(8) << 20) | (uint32(16) << 10) | uint32(4)
+		fb.capTrailers[slot][formatTokenWord].Store(seq)
+		fb.capTrailers[slot][formatMagicWord].Store(CaptureMagicBGRX)
+		fb.capTrailers[slot][progressLoWord].Store(seq)
+		fb.capTrailers[slot][progressHiWord].Store(hi)
+	}
+
+	publishField(0, 1, false)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 1 }, "first committed field")
+
+	// Field 2 is committed while field 3 is already being written. Stripe
+	// mode must present field 2 instead of waiting for field 3 to finish.
+	publishField(1, 2, true)
+	fillSlot(2, 0x00ddeeff)
+	publishProgress(2, 3)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 2 }, "committed field while next is live")
+	if seq := w.Status().LastSourceSequence; seq != 2 {
+		t.Fatalf("presented sequence %d, want committed field 2", seq)
+	}
+
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestWorkerInterlacedFieldsPresent(t *testing.T) {
 	fb := newFakeWorkerBackend(t)
 	w := NewWorker(nil, fb)

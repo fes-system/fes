@@ -29,9 +29,11 @@
 // its width and height are the previous field's, so the first field after a
 // change is not sent. Interlaced pictures are sent a field at a time.
 // The MCD212 keeps 240 or 280 active lines in both fields; interlace adds
-// one blanked line to the even field. This shell counts every line of the
-// field, including blanking, and marks the capture interlaced when
-// successive fields differ by one line. The shorter field is the odd one.
+// one blanked line after the even field's active window. This shell counts
+// lines from one active-window end to the next, so the extra line is
+// measured with the following field. Successive counts that differ by one
+// mark the capture interlaced. The longer count belongs to the odd field,
+// whose predecessor was the longer even field.
 //
 // The sound. cdi_490's two channels are held between its samples; the board
 // serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM and the board's
@@ -351,8 +353,9 @@ module fes_cdi_core #(
                 cap_frame_beats <= width[9:2];
                 if (field_pair) begin
                     cap_frame_interlaced <= 1'b1;
-                    // The odd field is the shorter one.
-                    cap_frame_field <= field_lines_now < prev_field_lines;
+                    // The count includes the previous field's trailing
+                    // blank line, so the longer count is the odd field.
+                    cap_frame_field <= field_lines_now > prev_field_lines;
                 end else if (saw_field_lines && field_lines_now == prev_field_lines) begin
                     cap_frame_interlaced <= 1'b0;
                     cap_frame_field <= 1'b0;

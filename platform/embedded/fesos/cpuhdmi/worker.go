@@ -605,8 +605,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if found && frame.inProgress && (frame.interlaced || lastInterlaced || !hasLastFrame) {
 			// Interlace flags live in the committed dims word. Until a
 			// committed frame classifies the stream, and for every field
-			// of a 480i session, wait for that commit before scaling.
-			found = false
+			// of a 480i session, do not stripe a live field. Keep the
+			// newest committed field so a capture that has already
+			// started cannot hide the field that just finished.
+			frame, found = chooseNewestFrame(w.backend, &initial, lastPresented)
 		}
 		if !found {
 			serviceFrameWaiters(hasActiveSlot)
