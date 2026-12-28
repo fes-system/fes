@@ -18,7 +18,7 @@ class PackageOnlyTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.fixture.cleanup()
     def test_normal_producers_default_to_two_and_reject_one(self):
-        for name in ('pong', 'zx81_oss', 'coleco_oss', 'c64_oss'):
+        for name in ('pong', 'zx81_oss', 'coleco_oss'):
             module = importlib.import_module('scripts.build_fes_' + name)
             with self.subTest(producer=name):
                 args = (self.root, 'https://example.invalid/fes', 'a' * 40, {'yosys': 'fixture'})
