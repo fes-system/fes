@@ -23,24 +23,26 @@ const (
 )
 
 type contentSystemsSender interface {
-	SetContentPageSystems(context.Context, []string) error
+	SetContentPageSystems(context.Context, []string, map[string]string) error
 }
 
 // contentPageSystems are the systems the installed cores play, sorted: each
 // core's catalog system and the systems its file types also play
-// (systems.Played). Cores with no catalog entry add nothing.
-func (a *App) contentPageSystems(ctx context.Context) ([]string, error) {
+// (systems.Played), and each core's own catalog system. Cores with no
+// catalog entry add nothing.
+func (a *App) contentPageSystems(ctx context.Context) ([]string, map[string]string, error) {
 	a.mu.Lock()
 	local, info := a.localCores, a.coreInfo
 	a.mu.Unlock()
 	if local == nil || info == nil {
-		return nil, fmt.Errorf("kit inventory unavailable")
+		return nil, nil, fmt.Errorf("kit inventory unavailable")
 	}
 	cores, err := local.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seen := map[string]bool{}
+	coreSystems := map[string]string{}
 	for _, c := range cores {
 		if c.CoreID == "" || c.PackageID == "" {
 			continue
@@ -49,6 +51,7 @@ func (a *App) contentPageSystems(ctx context.Context) ([]string, error) {
 		if err != nil || !ok || entry.Core.System == "" {
 			continue
 		}
+		coreSystems[c.CoreID] = entry.Core.System
 		for _, system := range systems.Played(protocol.System(entry.Core.System), entry.Core.MediaProfile.Extensions) {
 			seen[string(system)] = true
 		}
@@ -58,7 +61,7 @@ func (a *App) contentPageSystems(ctx context.Context) ([]string, error) {
 		out = append(out, system)
 	}
 	slices.Sort(out)
-	return out, nil
+	return out, coreSystems, nil
 }
 
 // followContentPageSystems sends the page's systems until ctx ends.
@@ -68,12 +71,12 @@ func (a *App) followContentPageSystems(ctx context.Context, host contentSystemsS
 	var sent string
 	var sentAt time.Time
 	for {
-		list, err := a.contentPageSystems(ctx)
+		list, coreSystems, err := a.contentPageSystems(ctx)
 		if err == nil {
-			key := strings.Join(list, ",")
+			key := strings.Join(list, ",") + "|" + fmt.Sprint(coreSystems)
 			if key != sent || time.Since(sentAt) >= contentSystemsResend {
 				callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				err = host.SetContentPageSystems(callCtx, list)
+				err = host.SetContentPageSystems(callCtx, list, coreSystems)
 				cancel()
 				if err == nil {
 					sent, sentAt = key, time.Now()

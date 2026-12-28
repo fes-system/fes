@@ -65,7 +65,16 @@ type CatalogFirmwareItem struct {
 	Version     string
 	Licence     string
 	LicenceName string
+	// State is CatalogFirmwareHeld or CatalogFirmwareMissing after a refresh,
+	// or "" when what this FES holds isn't known.
+	State string
 }
+
+// States of a CatalogFirmwareItem.
+const (
+	CatalogFirmwareHeld    = "held"
+	CatalogFirmwareMissing = "missing"
+)
 
 // CatalogStarterGameItem is one free game the catalog offers for a system.
 type CatalogStarterGameItem struct {
@@ -413,6 +422,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 			item.RawSetString("version", lua.LString(fw.Version))
 			item.RawSetString("licence", lua.LString(fw.Licence))
 			item.RawSetString("licence_name", lua.LString(fw.LicenceName))
+			item.RawSetString("state", lua.LString(fw.State))
 			firmware.Append(item)
 		}
 		row.RawSetString("firmware", firmware)

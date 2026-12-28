@@ -236,10 +236,13 @@ startup, surfacing a Settings › Bluetooth section only on platforms that provi
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 `App.SetPlayerPortController` similarly attaches an optional local
-`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
-selector in **Settings › Controllers** so players can swap or reassign attached
-pads between Player 1..4 (updating physical player LEDs on the backend;
-implementations must never call back into `App`).
+`PlayerPortController` before startup, surfacing a **Player** selector in **Settings › Controllers** so players can
+swap or reassign attached pads (updating physical player LEDs on the backend;
+implementations must never call back into `App`). FesOS offers Player 1..4. A
+Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
+`pad_players`, keyed by the pad's own serial number or Bluetooth address, or by
+its GUID where it reports neither
+([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
@@ -4234,6 +4237,21 @@ the list in memory, drops systems the library can't scan, and both
 the page offers the systems that already have a games folder. Cores without a
 catalog entry (sideloaded) add no system.
 
+The page also has a BIOS part. Tenfoot's list carries `core_systems` (core id
+to catalog system), and the host joins it with the installed packages' firmware
+ROMs (`[rom]` and `[[roms]]` with role `firmware`): for each core on an offered
+system, `GET /api/state` `bios` lists the sizes the core takes
+(`protocol.ROMFileSizes`), the fitting files already in the system's
+`<games folder>/BIOS/` folder (`internal/romfiles`, which also accepts a ZIP
+holding exactly one fitting file), and the free firmware FES uses instead when
+there is one (`BundledFirmware` `fits_installed`). `PUT /api/bios`
+(`core`, `rom`, `name`, optional `replace=1`) writes one file there. A plain
+file must be a size the core takes, and a ZIP is checked after the upload,
+before it is kept. The library scanner skips a root's top-level `BIOS` folder
+(any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
+uploaded file is only offered: the person still chooses it in the system's
+Set up on the TV.
+
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
 games in library folders with their file sizes), `PUT /api/upload`
@@ -6835,7 +6853,9 @@ rewrites fail with `409 STALE_REVISION` (including across host restarts).
 `catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
 and `firmware` (the catalog's firmware entries for that core), and the snapshot
 lists the catalog's `starter_games` where the kit installs them
-(`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
+(`can_install_starter_games`, managed kits only). Its opening refresh also
+installs catalog firmware listed after a system's core was installed, and each
+firmware item then says whether this kit holds it. `RoomsAdapter` implements
 `rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
 a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
 digest-checked), unpacks a copy to check its manifest against the signed
