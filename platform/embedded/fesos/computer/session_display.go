@@ -255,7 +255,7 @@ func (e *gpRejectionError) Unwrap() error {
 	return ErrProtocol
 }
 
-// The DE25 ZX81 board (zx81-hps/min_standard_tb.cpp) uses bit 1 for
+// The DE25 ZX81 board (zx81/hps/min_standard_tb.cpp) uses bit 1 for
 // crop and echoes the selected mode. Other boards use bit 2 and ACK zero.
 // Select the encoding before issuing the command. Never probe or replay it.
 func (o *operation) setCPUHDMIControl(arg uint16) error {

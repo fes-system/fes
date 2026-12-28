@@ -636,6 +636,59 @@ static void exceptions(Rig &r) {
     expect("write SPSR",r.status(),0x1f);
 }
 
+static void region_registers(Rig &r) {
+    r.reset();
+    if (!v5) {
+        r.step(0xee050f50,true); // MCR p15,0,r0,c5,c0,2
+        r.step(0xee151f10,true); // MRC p15,0,r1,c5,c0,0
+        return;
+    }
+    auto write = [&](unsigned crn, unsigned op2, u32 value, unsigned crm = 0) {
+        r.set(0,value);
+        r.step(0xee000f10 | (crn << 16) | (op2 << 5) | crm);
+    };
+    auto read = [&](unsigned crn, unsigned op2, unsigned crm = 0) {
+        r.step(0xee101f10 | (crn << 16) | (op2 << 5) | crm);
+        return r.get(1);
+    };
+    // Two encodings of the same eight fields per side. Exercise every
+    // standard value in every position and both extended read-only values.
+    for (unsigned side : {0,1}) {
+        const unsigned ext = side+2;
+        write(5,ext^1,0x56102356);
+        for (unsigned n = 0; n < 8; ++n) {
+            for (u32 permission : {5u,6u,0u,1u,2u,3u}) {
+                const u32 wide = permission << (4*n);
+                const u32 narrow = (permission & 3) << (2*n);
+                write(5,ext,wide);
+                expect("extended permission",read(5,ext),wide);
+                expect("standard permission view",read(5,side),narrow);
+                write(5,side,0xffff0000 | narrow);
+                expect("standard permission",read(5,side),narrow);
+                expect("standard clears extension",read(5,ext),(permission & 3) << (4*n));
+                expect("other access permissions",read(5,ext^1),0x56102356);
+            }
+        }
+        write(5,ext,0x56565656);
+        write(5,side,0xe4e4);
+        expect("replace all eight permissions",read(5,ext),0x32103210);
+    }
+
+    write(2,0,0xffffff96);
+    write(2,1,0xffffff69);
+    write(3,0,0xffffffc3);
+    for (unsigned n = 0; n < 8; ++n)
+        write(6,0,0x02000fd7 | (n << 12),n); // 4 KiB regions, reserved bits set
+    expect("data cacheable",read(2,0),0x96);
+    expect("instruction cacheable",read(2,1),0x69);
+    expect("bufferable",read(3,0),0xc3);
+    for (unsigned n = 0; n < 8; ++n)
+        expect("region descriptor",read(6,0,n),0x02000017 | (n << 12));
+    r.reset();
+    for (unsigned n = 0; n < 8; ++n)
+        expect("region disabled at reset",read(6,0,n) & 1,0);
+}
+
 static void control(Rig &r) {
     r.reset();
     if (!v5) {
@@ -755,6 +808,7 @@ int main() {
     thumb(rig);
     exceptions(rig);
     control(rig);
+    region_registers(rig);
     load_pc(rig);
     paired_writes(rig);
     pc_operands(rig);

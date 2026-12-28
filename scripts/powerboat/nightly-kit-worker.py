@@ -408,7 +408,10 @@ def accept(binding):
                                    not all(re.fullmatch("[a-f0-9]{40}", native[k])
                                            for k in ("commit", "fes_ref", "assembled"))):
             raise ValueError("invalid native build location")
-        candidate_arguments(build / "prepared.json", provenance, native=native)
+        if native is not None and core == "fes.nds":
+            candidate_arguments(build / "prepared.json", provenance, native=native)
+        else:
+            candidate_arguments(build / "prepared.json", provenance)
         built = native["assembled"] if native else head
         if (prepared["sources"]["misteross"] != built or
                 any(req[k] != provenance[k] for k in ("package_id", "prepared_sha256", "archive_sha256")) or

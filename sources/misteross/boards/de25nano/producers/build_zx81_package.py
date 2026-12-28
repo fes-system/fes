@@ -43,11 +43,11 @@ SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
                       'cores/fes-zx81/rtl/zx81_model.vh',
                       'cores/fes-zx81/rtl/zx81_bus_pack.vh',
-                      'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
-                      'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+                      'boards/de25nano/zx81/rtl/fes_zx81_min_core.v',
+                      'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
                       'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
                       'boards/de25nano/shared-rtl/fes_menu_control.v',
-                      'boards/de25nano/shared-rtl/zx81_machine_clock.v',
+                      'boards/de25nano/zx81/rtl/zx81_machine_clock.v',
                       'boards/de25nano/scanout/fes_de25_min_scanout.v',
                       'boards/de25nano/scanout/fes_de25_min_session_display.v',
                       'boards/de25nano/scanout/clocks_min.sdc',
@@ -57,10 +57,10 @@ SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-common/rtl/fes_hps_ddr_guard.v',
                       'boards/de25nano/shared-rtl/generated/fes_de25_hps_window.vh',
                       'boards/de25nano/machine/board.py',
-                      'boards/de25nano/zx81-hps/min_build.py',
-                      'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v',
-                      'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl',
-                      'boards/de25nano/zx81-hps/standard-min-clocks.sdc',
+                      'boards/de25nano/zx81/hps/min_build.py',
+                      'boards/de25nano/zx81/hps/fes_de25_zx81_min_standard.v',
+                      'boards/de25nano/zx81/hps/fes_de25_zx81_min_standard_hw.tcl',
+                      'boards/de25nano/zx81/hps/standard-min-clocks.sdc',
                       *COMMON_LIBRARY_INPUTS])
 REVIEW_INPUTS = (*common.REVIEW_INPUTS, 'boards/de25nano/scanout/audio_reference.py',
                  'boards/de25nano/scanout/audio_clocks.tcl',
@@ -94,7 +94,7 @@ def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, AB
 
 
 def computer(root):
-    spec = importlib.util.spec_from_file_location('de25_canonical_zx81', Path(root) / 'boards/de25nano/zx81-hps/min_build.py')
+    spec = importlib.util.spec_from_file_location('de25_canonical_zx81', Path(root) / 'boards/de25nano/zx81/hps/min_build.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

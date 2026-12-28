@@ -98,8 +98,8 @@ func (ins *nativeInputs) deviceKind(fd int) (InputKind, bool) {
 }
 
 // freePlayer is the lowest controller port no connected pad holds. Ports
-// follow the order pads are opened (path order at startup, then hotplug). A
-// pad retains its port until unplugged unless it is a yielding fixture.
+// follow the order pads are opened (path order at startup, then hotplug); placePad
+// says when a pad gives its port up.
 func (ins *nativeInputs) freePlayer() int8 {
 	var taken [localControllerPorts]bool
 	for _, in := range ins.devices {

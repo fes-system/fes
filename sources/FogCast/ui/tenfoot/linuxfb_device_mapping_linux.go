@@ -89,6 +89,17 @@ func nativeDeviceName(fd int) string {
 	return strings.TrimRight(string(name[:]), "\x00")
 }
 
+// nativeDeviceSerial reads EVIOCGUNIQ: a pad's serial number or Bluetooth
+// address, or empty where it reports none.
+func nativeDeviceSerial(fd int) string {
+	var serial [256]byte
+	const request = uintptr(0x80000000 | (256 << 16) | ('E' << 8) | 0x08)
+	if _, _, err := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), request, uintptr(unsafe.Pointer(&serial[0]))); err != 0 {
+		return ""
+	}
+	return unix.ByteSliceToString(serial[:])
+}
+
 // nativeGamepadMapper gives the controller mapper the pad's identity, its
 // EVIOCGBIT key/axis capabilities and the range of every reported axis. It
 // also returns the pad's identity.

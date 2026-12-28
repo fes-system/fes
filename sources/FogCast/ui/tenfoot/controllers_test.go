@@ -407,6 +407,23 @@ func TestWriteControllersSheet(t *testing.T) {
 	app.HandleCommand(CmdRight, now)
 	app.HandleCommand(CmdSelect, now)
 	write("ports-1080", app)
+
+	app = newTestApp(nil, 1280, 720)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	if err := app.SetPlayerPortController(&twoPlayerPorts{}); err != nil {
+		t.Fatal(err)
+	}
+	app.SetPadInfo(9, PadInfo{Name: "DualSense Wireless Controller", GUID: "ds", ID: "ds", Vendor: 0x054c, Product: 0x0ce6, Family: gfx.PromptPlayStation, Recognised: true, Player: 2})
+	openControllersApp(t, app)
+	for _, cmd := range []Command{CmdDown, CmdDown, CmdDown, CmdRight, CmdRight} {
+		app.HandleCommand(cmd, now)
+	}
+	write("two-players", app)
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdDown, now)
+	write("two-players-choose", app)
+	app.HandleCommand(CmdSelect, now)
+	write("two-players-swapped", app)
 	for _, th := range []theme.Theme{theme.Paper(), theme.Arcade(), theme.Night()} {
 		app = controllersApp(t)
 		app.SetTheme(th)
@@ -804,6 +821,38 @@ func (f *fakePlayerPortController) SetPlayerPort(padID int, player int) error {
 	return f.err
 }
 
+type twoPlayerPorts struct{ fakePlayerPortController }
+
+func (*twoPlayerPorts) PlayerPorts() int { return 2 }
+
+// A backend with two ports offers two players, and a choice that can't be
+// kept says so.
+func TestTwoPlayerPicker(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	if err := app.SetPlayerPortController(&twoPlayerPorts{}); err != nil {
+		t.Fatal(err)
+	}
+	app.SetPadInfo(9, PadInfo{Name: "Twin", GUID: "twin", ID: "twin", Player: 2})
+	app.SetPadInfo(7, PadInfo{Name: "Twin", GUID: "twin", ID: "twin", Player: 1})
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.controllers.open = true
+	app.controllers.pad = 7
+	app.controllers.portPicker.open = true
+	for i := 0; i < 5; i++ {
+		app.handleControllerPortPickerLocked(CmdDown)
+	}
+	if app.controllers.portPicker.index != 1 {
+		t.Fatalf("picker index = %d", app.controllers.portPicker.index)
+	}
+	app.handleControllerPortPickerLocked(CmdSelect)
+	if app.pads[7].Player != 2 || app.pads[9].Player != 1 || len(app.padPlayers) != 0 ||
+		!strings.Contains(app.controllers.status, "can't tell these two pads apart") {
+		t.Fatalf("pads = %+v, saved = %v, status = %q", app.pads, app.padPlayers, app.controllers.status)
+	}
+}
+
 func TestSetPlayerPortControllerValidationAndHiddenWithoutBackend(t *testing.T) {
 	app := newTestApp(nil, 1280, 720)
 	if err := app.SetPlayerPortController(nil); err == nil {
@@ -907,7 +956,7 @@ func TestControllersPlayerPortSwapMovePromoteAndErrors(t *testing.T) {
 		snap.Tabs[1].Label != "P2" || snap.Tabs[1].Name != "USB gamepad" {
 		t.Fatalf("unexpected tabs after swap: %+v", snap)
 	}
-	if !strings.Contains(snap.Status, "swapped with USB gamepad on Player 2") {
+	if !strings.Contains(snap.Status, "now Player 1, swapped with USB gamepad") {
 		t.Fatalf("unexpected swap status: %q", snap.Status)
 	}
 

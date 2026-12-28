@@ -83,6 +83,16 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
     <tbody id="games"></tbody>
   </table>
   <input id="replace-file" type="file" class="hidden">
+
+  <div id="bios-part" class="hidden">
+    <h2>BIOS files</h2>
+    <p class="muted">Some systems need a BIOS or system ROM from the real machine. Upload yours here (a ZIP holding it works too), then choose it on the TV in the system's Set up.</p>
+    <table>
+      <thead><tr><th>System</th><th>Takes</th><th>On this FES</th><th></th></tr></thead>
+      <tbody id="bios"></tbody>
+    </table>
+    <input id="bios-file" type="file" class="hidden">
+  </div>
   </div>
 
   <div id="tab-maint" class="hidden">
@@ -134,6 +144,7 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
 let replacing = null;
+let biosFor = null;
 let refreshTimer = 0;
 let activeTab = "games";
 let shotURL = "";
@@ -207,7 +218,10 @@ async function refresh() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   render();
+  // While scanning, follow it closely. With no systems yet, keep checking
+  // so a system installed from Get More on the TV turns uploads on here.
   if (state.scanning) refreshTimer = setTimeout(refresh, 2000);
+  else if (!state.systems.length) refreshTimer = setTimeout(refresh, 5000);
 }
 
 function render() {
@@ -267,8 +281,33 @@ function render() {
     remove.onclick = () => deleteGame(game);
     actions.append(replace, " ", remove);
   }
+  const bios = state.bios || [];
+  $("bios-part").classList.toggle("hidden", !bios.length);
+  const biosBody = $("bios");
+  biosBody.replaceChildren();
+  for (const need of bios) {
+    const row = biosBody.insertRow();
+    row.insertCell().textContent = need.core;
+    const takes = row.insertCell();
+    takes.className = "muted";
+    takes.textContent = need.sizes.map(size).join(" or ");
+    const here = row.insertCell();
+    if (need.files.length) {
+      here.textContent = need.files.join(", ");
+    } else {
+      here.className = "muted";
+      here.textContent = need.built_in ? "None yet · FES uses " + need.built_in : "None yet";
+    }
+    const actions = row.insertCell();
+    actions.className = "actions";
+    const add = document.createElement("button");
+    add.textContent = "Upload";
+    add.disabled = busy;
+    add.onclick = () => { biosFor = need; $("bios-file").value = ""; $("bios-file").click(); };
+    actions.append(add);
+  }
   $("scanning").textContent = state.scanning ? "· scanning…" : "";
-  $("upload").disabled = busy;
+  $("upload").disabled = busy || !state.systems.length;
 
   const m = state.maintenance;
   const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
@@ -287,6 +326,10 @@ function render() {
 
 function showTypes() {
   const system = state && state.systems.find((s) => s.id === $("system").value);
+  if (state && !state.systems.length) {
+    $("types").textContent = "No systems on your FES yet. Add systems from Get More on the TV, then their games can go here.";
+    return;
+  }
   $("types").textContent = system
     ? "Files: " + system.extensions.join(" ") + (system.folder ? "  ·  into " + system.folder : "  ·  makes a new folder for this system")
     : "";
@@ -294,10 +337,10 @@ function showTypes() {
 
 function setBusy(value) { busy = value; if (state) render(); }
 
-function upload(file, query) {
+function upload(file, query, route) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("PUT", "/api/upload?" + query);
+    request.open("PUT", (route || "/api/upload") + "?" + query);
     request.setRequestHeader("X-FES-Content", "1");
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) say("Uploading " + file.name + ": " + Math.round(100 * event.loaded / event.total) + "%");
@@ -348,6 +391,28 @@ async function replaceChosen() {
   try {
     await upload(file, new URLSearchParams({ game: game.id, name: file.name }).toString());
     say(game.title + " replaced.");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function biosChosen() {
+  const file = $("bios-file").files[0];
+  const need = biosFor;
+  biosFor = null;
+  if (!file || !need) return;
+  setBusy(true);
+  try {
+    const query = new URLSearchParams({ core: need.core_id, rom: need.rom_id, name: file.name });
+    if (need.files.includes(file.name)) {
+      if (!confirm("Replace " + file.name + " in the BIOS folder?")) return;
+      query.set("replace", "1");
+    }
+    await upload(file, query.toString(), "/api/bios");
+    say(file.name + " added for " + need.core + ". Choose it on the TV in the system's Set up.");
   } catch (err) {
     say(err.message, true);
   } finally {
@@ -510,7 +575,9 @@ $("restore-apply").onclick = () => submitRestore(false);
 $("system").onchange = showTypes;
 $("upload").onclick = uploadChosen;
 $("replace-file").onchange = replaceChosen;
+$("bios-file").onchange = biosChosen;
 $("cleanup").onclick = cleanup;
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state) refresh(); });
 refresh();
 </script>
 </body>

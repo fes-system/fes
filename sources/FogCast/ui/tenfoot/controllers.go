@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"sort"
 
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -13,8 +14,13 @@ import (
 
 // PadInfo is what the kit's input layer knows about an attached pad.
 type PadInfo struct {
-	Name            string
-	GUID            string
+	Name string
+	GUID string
+	// ID names the pad itself across restarts and reconnects: its own
+	// serial number or Bluetooth address where it reports one, else its
+	// GUID. It is empty where the input backend does not keep a pad's
+	// chosen player.
+	ID              string
 	Vendor, Product uint16
 	Family          gfx.PromptFamily
 	// Recognised is a pad GameControllerDB has a mapping for.
@@ -168,7 +174,8 @@ type ControllerPortOption struct {
 
 // PlayerPortController reassigns or swaps a connected pad's player port (1..4)
 // on the local input backend (including updating physical player LEDs).
-// Implementations must not call back into App.
+// Implementations must not call back into App. One with fewer than four ports
+// also has a PlayerPorts() int method that says how many.
 type PlayerPortController interface {
 	SetPlayerPort(padID int, player int) error
 }
@@ -185,6 +192,10 @@ func (a *App) SetPlayerPortController(ports PlayerPortController) error {
 		return fmt.Errorf("tenfoot player port controller must be set before Start")
 	}
 	a.padPorts = ports
+	a.padPortCount = controllerPlayerPortCount
+	if limited, ok := ports.(interface{ PlayerPorts() int }); ok {
+		a.padPortCount = limited.PlayerPorts()
+	}
 	return nil
 }
 
@@ -330,7 +341,16 @@ func (a *App) padProfilesLocked() map[string]inputmap.Profile {
 	for guid, profile := range prefs.Controllers {
 		a.padProfiles[guid] = profile
 	}
+	a.padPlayers = maps.Clone(prefs.PadPlayers)
 	return a.padProfiles
+}
+
+// padPlayer is the player chosen for a pad in Settings › Controllers, or 0.
+func (a *App) padPlayer(id string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.padProfilesLocked()
+	return a.padPlayers[id]
 }
 
 // padRemapLocked compiles a pad's saved profile. A profile that does not

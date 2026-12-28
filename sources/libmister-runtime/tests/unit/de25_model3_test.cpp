@@ -40,6 +40,7 @@ public:
 	std::uint32_t adc_hi = 0x80808080u;
 	std::uint32_t cfg = 0;
 	bool supports_step15 = true;
+	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
 	std::uint32_t eep_wdata = 0;
 	std::array<std::uint16_t, FesDe25Model3LoaderEepromWords> eeprom{};
@@ -85,6 +86,8 @@ public:
 			if (cursor & FesDe25Model3LoaderRegPageBit) {
 				RegWrite(cursor & 0xFFu, value);
 			} else {
+				if (fail_backup_write && cursor == FesDe25Model3LoaderBackupRamOffset + 4)
+					return {ErrorCode::io_failed, "injected backup write failure"};
 				bank_b[cursor] = value;
 				if (offset == FesDe25Model3LoaderDataOffset) cursor += 4u;
 			}
@@ -158,7 +161,7 @@ std::string MakeTempDir()
 	return std::string(dir);
 }
 
-std::string WriteSyntheticStream(const std::string& dir)
+std::string WriteSyntheticStream(const std::string& dir, std::uint32_t mirror = 0x06300000u)
 {
 	const std::string path = dir + "/game.fesm3";
 	std::vector<std::uint8_t> data(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
@@ -170,10 +173,10 @@ std::string WriteSyntheticStream(const std::string& dir)
 	WriteLE32(data.data() + 24, 0x00008080u);
 	WriteLE32(data.data() + 28, 0x80808080u);
 	WriteLE32(data.data() + 32, 1u);
-	// Region 0: 16 bytes at 0x06200000 mirrored to 0x06300000.
+	// Region 0: 16 bytes at 0x06200000 plus a configurable mirror.
 	WriteLE32(data.data() + 64, 0x06200000u);
 	WriteLE32(data.data() + 68, 16u);
-	WriteLE32(data.data() + 72, 0x06300000u);
+	WriteLE32(data.data() + 72, mirror);
 	WriteLE32(data.data() + 76, 0u);
 	for (std::uint32_t i = 0; i < 4; ++i) {
 		WriteLE32(data.data() + FesDe25Model3LoaderStreamHeaderBytes + i * 4, 0xA0B0C000u + i);
@@ -389,6 +392,76 @@ int main()
 		rmdir(save_dir.c_str());
 		rmdir((dir + "/nested/fes.model3").c_str());
 		rmdir((dir + "/nested").c_str());
+		rmdir(dir.c_str());
+
+		// The hardware clear preserves Backup RAM across games. With no
+		// save, a new launch must overwrite every word before RUN!.
+		constexpr auto base = FesDe25Model3LoaderBackupRamOffset;
+		constexpr auto size = FesDe25Model3LoaderBackupRamBytes;
+		bridge.bank_b[base - 4] = 0x11223344u;
+		bridge.bank_b[base + size] = 0x55667788u;
+		bridge.bridge_status |= FesDe25Model3LoaderBridgeStatusExecHold;
+		for (std::uint32_t off = 0; off < size; off += 4)
+			bridge.bank_b[base + off] = 0xDEADBEEFu;
+		assert(loader.LoadImage(img, 500).ok());
+		assert(!loader.active());
+		for (std::uint32_t off = 0; off < size; off += 4)
+			assert(bridge.bank_b.at(base + off) == 0);
+		assert(bridge.bank_b.at(base - 4) == 0x11223344u);
+		assert(bridge.bank_b.at(base + size) == 0x55667788u);
+
+		// An EEPROM-only save must not import stale RAM from either
+		// the previous guest or the unused bytes in the save object.
+		bridge.bank_b[base + size - 4] = 0x76543210u;
+		Model3Persistence eeprom_only;
+		eeprom_only.has_eeprom = true;
+		eeprom_only.eeprom[0] = 0x4321u;
+		eeprom_only.backup_ram.fill(0xABu);
+		assert(loader.LoadImage(img, 500, &eeprom_only).ok());
+		bridge.bridge_status &= ~FesDe25Model3LoaderBridgeStatusExecHold;
+		assert(loader.StartGuest(500, &eeprom_only).ok());
+		Model3Persistence blank;
+		assert(loader.StopAndSave(500, &blank).ok());
+		assert(blank.has_eeprom && blank.eeprom[0] == 0x4321u);
+		assert(blank.has_backup_ram);
+		for (auto byte : blank.backup_ram) assert(byte == 0);
+
+		// A partial clear must fail the load. The first game's saved
+		// image can still be restored intact on a subsequent load.
+		bridge.bridge_status |= FesDe25Model3LoaderBridgeStatusExecHold;
+		bridge.fail_backup_write = true;
+		assert(!loader.LoadImage(img, 500).ok());
+		assert(!loader.active() && !(bridge.status & FesDe25Model3LoaderStatusRunning));
+		bridge.fail_backup_write = false;
+		assert(loader.LoadImage(img, 500, &reloaded).ok());
+		bridge.bridge_status &= ~FesDe25Model3LoaderBridgeStatusExecHold;
+		assert(loader.StartGuest(500, &reloaded).ok());
+		Model3Persistence restored;
+		assert(loader.StopAndSave(500, &restored).ok());
+		assert(restored.backup_ram == saved.backup_ram && restored.eeprom == saved.eeprom);
+	}
+
+	// 4. An image may seed part of Backup RAM. Only a save overrides it.
+	{
+		constexpr auto base = FesDe25Model3LoaderBackupRamOffset;
+		const std::string dir = MakeTempDir();
+		const std::string path = WriteSyntheticStream(dir, base + 4);
+		De25Model3Image img;
+		assert(img.Open(path).ok());
+		FakeModel3Bridge bridge;
+		FakeClock clock;
+		De25Model3Loader loader(bridge, clock);
+		bridge.bank_b[base] = 0xFFFFFFFFu;
+		assert(loader.LoadImage(img, 500).ok());
+		assert(bridge.bank_b.at(base) == 0);
+		assert(bridge.bank_b.at(base + 4) == 0xA0B0C000u);
+		assert(bridge.bank_b.at(base + 16) == 0xA0B0C003u);
+		Model3Persistence saved;
+		saved.has_backup_ram = true;
+		saved.backup_ram[4] = 0x5Au;
+		assert(loader.LoadImage(img, 500, &saved).ok());
+		assert(bridge.bank_b.at(base + 4) == 0x5Au && bridge.bank_b.at(base + 16) == 0);
+		unlink(path.c_str());
 		rmdir(dir.c_str());
 	}
 

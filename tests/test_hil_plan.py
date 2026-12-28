@@ -494,7 +494,6 @@ class HilPlanTest(unittest.TestCase):
         scripts = 'sources/misteross/scripts/'
         texts = plan.script_texts()
         producers = (
-            'build_apple2_slot_card.py',
             'build_c64_slot_card.py', 'build_coleco_bus_diagnostic.py',
             'build_coleco_sgm.py', 'build_zx81_bus_validation_cart.py',
         )
@@ -505,7 +504,6 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
 
         for path in (
-            'cores/fes-apple2/expansions/probe_rom.vh',
             'cores/fes-c64/expansions/probe.v',
             'cores/fes-coleco/expansions/diagnostic.v',
             'cores/fes-coleco/expansions/sgm_ay.v',
@@ -529,8 +527,7 @@ class HilPlanTest(unittest.TestCase):
                       result['rows'][0]['rule'])
 
         # Shared helpers also affect the archive producer that imports them.
-        for name, producer in (('apple2_slots.py', 'build_apple2_slot_card.py'),
-                               ('c64_slots.py', 'build_c64_slot_card.py')):
+        for name, producer in (('c64_slots.py', 'build_c64_slot_card.py'),):
             with self.subTest(helper=name):
                 result = plan.plan([scripts + name], texts)
                 self.assertEqual(result['decision'], 'FULL_IMAGE')
@@ -811,11 +808,18 @@ class HilPlanTest(unittest.TestCase):
     def test_nightly_release_tooling_set_does_not_request_hardware(self):
         planner = hil_module()
         paths = ['scripts/bundle.py', 'scripts/core_catalog.py',
-                 'scripts/nightly_qualification.py']
+                 'scripts/nightly_qualification.py', 'scripts/native_core.py']
         result = planner.plan(paths, texts={})
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         self.assertEqual(result['kit_targets'], [])
         self.assertTrue(all(row['class'] == 'none' for row in result['rows']))
+        # Assembling a checkout is host work. Changing a producer still
+        # requires the package it builds, even in the same diff.
+        producer = 'sources/misteross/boards/de25nano/producers/build_ramtest_package.py'
+        self.assertEqual(planner.plan([*paths, producer], texts={})['decision'],
+                         'OVERLAY core:de25-ramtest')
+        self.assertEqual(planner.plan([*paths, 'image/buildroot/config'], texts={})['decision'],
+                         'FULL_IMAGE')
 
     def test_go_vet_gate_change_set_does_not_request_hardware(self):
         planner = hil_module()
@@ -877,8 +881,8 @@ class HilPlanTest(unittest.TestCase):
                 ('ramtest/sdram.v', 'core:de25-ALL'),
                 ('ramtest_managed/build.py', 'core:de25-ramtest'),
                 ('producers/build_ramtest_package.py', 'core:de25-ramtest'),
-                ('zx81-hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
-                ('zx81-hps/standard-min-clocks.sdc', 'core:de25-zx81'),
+                ('zx81/hps/fes_de25_zx81_min_standard.v', 'core:de25-zx81'),
+                ('zx81/hps/standard-min-clocks.sdc', 'core:de25-zx81'),
                 ('zx81/build.py', 'core:de25-zx81'),
                 ('scanout/fes_de25_min_session_display.v', 'core:de25-ALL'),
                 ('scanout/generated/fes_de25_scanout.vh', 'core:de25-ALL'),
@@ -891,7 +895,7 @@ class HilPlanTest(unittest.TestCase):
                 result = planner.plan(['sources/misteross/boards/de25nano/' + name], texts={})
                 self.assertEqual(result['decision'], 'OVERLAY ' + component)
                 self.assertNotIn('core:ALL', result['components'])
-        for name in ('zx81-hps/sim.py', 'scanout/test_build.py'):
+        for name in ('zx81/hps/sim.py', 'scanout/test_build.py'):
             with self.subTest(name=name):
                 self.assertEqual(planner.plan([
                     'sources/misteross/boards/de25nano/' + name], texts={})['class'], 'none')
@@ -900,7 +904,7 @@ class HilPlanTest(unittest.TestCase):
         import importlib.util
         planner = hil_module()
         board = ROOT / 'sources/misteross/boards/de25nano'
-        for relative, capture in (('zx81-hps/min_build.py', 'capture_standard_board'),
+        for relative, capture in (('zx81/hps/min_build.py', 'capture_standard_board'),
                                   ('scanout/build.py', 'capture')):
             spec = importlib.util.spec_from_file_location('hil_de25_closure', board / relative)
             module = importlib.util.module_from_spec(spec)
@@ -953,7 +957,7 @@ class HilPlanTest(unittest.TestCase):
     def test_board_local_de25_inputs_select_their_package_consumers(self):
         planner = hil_module()
         for path, component in (
-                ('boards/de25nano/shared-rtl/fes_zx81_core.v', 'core:de25-zx81'),
+                ('boards/de25nano/zx81/rtl/fes_zx81_core.v', 'core:de25-zx81'),
                 ('boards/de25nano/shared-rtl/fes_menu_reader.v', 'core:de25-menu')):
             with self.subTest(path=path):
                 row = planner.classify_path('sources/misteross/' + path)

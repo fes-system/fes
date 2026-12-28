@@ -16,7 +16,7 @@ on this board:
 
 | DE10 | DE25 |
 | --- | --- |
-| BASIC, KERNAL, character and 1541 ROMs linked into 36 placed blank M10K lanes at install (format 3) | `../shared-rtl/fes_c64_firmware_rom.v`: block RAM filled at launch through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md), one 36,864-byte image in `c64_rom`'s order |
+| BASIC, KERNAL, character and 1541 ROMs linked into 36 placed blank M10K lanes at install (format 3) | `fes_c64_firmware_rom.v`: block RAM filled at launch through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md), one 36,864-byte image in `c64_rom`'s order |
 | 52.224 MHz system PLL on the fabric | `../machine/machine_pll.ip` on `CLOCK1_50`: 52.222222 MHz for the machine and 12.287582 MHz for audio (both -34 ppm, in the DE10 ratio) |
 
 The firmware RAM keeps `c64_rom`'s read ports and latencies: two clocks for
@@ -33,7 +33,7 @@ its track builder while SDRAM keeps refreshing the committed image.
 Both cartridge sockets are vacant
 (an all-zero response), as the DE10 shell's are without a linked card.
 
-`../shared-rtl/fes_c64_core.v` is the portable core: firmware front end,
+`fes_c64_core.v` is the portable core: firmware front end,
 mailbox and machine, with the picture scanned out in the pixel clock as on
 the DE10 and handed to the session display. `derive.py` makes the only source
 changes, at build time and with exact anchors, and a changed anchor fails the

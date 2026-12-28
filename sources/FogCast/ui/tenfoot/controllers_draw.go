@@ -439,19 +439,19 @@ func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 		settingsVal = "Select+Start"
 	}
 	if page.CanAssignPort {
-		drawControllerButton(dev, labels, used, s, 40, 556, 212, "Swap A / B", swap, page.Focus == controllersFocusSwap)
-		resetX := 264.0
+		drawControllerButton(dev, labels, used, s, 40, 556, 252, "Swap A / B", swap, page.Focus == controllersFocusSwap)
+		resetX := 304.0
 		if page.CanLearn {
-			drawControllerButton(dev, labels, used, s, 264, 556, 232, "Map step by step", "", page.Focus == controllersFocusLearn)
-			resetX = 508
+			drawControllerButton(dev, labels, used, s, 304, 556, 232, "Map step by step", "", page.Focus == controllersFocusLearn)
+			resetX = 548
 		}
-		drawControllerButton(dev, labels, used, s, resetX, 556, 216, "Reset this pad", "", page.Focus == controllersFocusReset)
-		drawControllerButton(dev, labels, used, s, resetX+228, 556, 272, "Settings", settingsVal, page.Focus == controllersFocusSettingsChord)
+		drawControllerButton(dev, labels, used, s, resetX, 556, 208, "Reset this pad", "", page.Focus == controllersFocusReset)
+		drawControllerButton(dev, labels, used, s, resetX+220, 556, 272, "Settings", settingsVal, page.Focus == controllersFocusSettingsChord)
 		portVal := "Menu"
 		if page.Player > 0 {
 			portVal = fmt.Sprintf("P%d", page.Player)
 		}
-		drawControllerButton(dev, labels, used, s, resetX+512, 556, 220, "Player port", portVal, page.Focus == controllersFocusPlayerPort)
+		drawControllerButton(dev, labels, used, s, resetX+504, 556, 188, "Player", portVal, page.Focus == controllersFocusPlayerPort)
 	} else {
 		drawControllerButton(dev, labels, used, s, 40, 556, 232, "Swap A / B", swap, page.Focus == controllersFocusSwap)
 		resetX := 286.0
@@ -596,7 +596,8 @@ func drawControllerPortPicker(dev gfx.Device, snap Snapshot, labels map[string]g
 		now = fmt.Sprintf("Now: Player %d.", page.Player)
 	}
 	sheetSide(dev, labels, used, s, "PLAYER PORT", now,
-		"Choose Player 1 through Player 4 for this controller. Choosing a port another pad already holds swaps the two pads and updates their player LEDs.")
+		fmt.Sprintf("Choose Player 1 to Player %d for this controller. ", len(page.PortPicker.Options))+
+			"Choosing a port another pad already holds swaps the two pads and updates their player LEDs.")
 
 	sheetPanel(dev, s, 510, 72, 730, 568)
 	sheetText(dev, labels, used, s, 536, 104, 680, sheetBody, s.look.ink, "Controller ports")
