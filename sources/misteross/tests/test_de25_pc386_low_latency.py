@@ -1722,7 +1722,9 @@ int main(int argc, char** argv) {
             mdir = work / 'obj'
             subprocess.run([
                 'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
-                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public', '--top-module', 'pc386_vga_scanout',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC',
+                # --public costs optimization on purpose; 5.054 warns, 5.032 rejects the waiver.
+                *(('-Wno-UNOPTPUBLIC',) if lint_config() else ()), '--public', '--top-module', 'pc386_vga_scanout',
                 '-GNATIVE_CAPTURE=1',
                 '--Mdir', str(mdir),
                 str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
