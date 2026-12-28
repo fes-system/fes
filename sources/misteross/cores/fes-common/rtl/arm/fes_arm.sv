@@ -429,12 +429,21 @@ module fes_arm #(
     // c0,c0,2 gives each physical size as 512 bytes shifted by its field.
     localparam logic [31:0] TCM_ID = 32'h00140180; // 16 KiB data, 32 KiB code
     logic [31:0] regions [0:7];
-    logic [31:0] attributes [0:6];
+    logic [1:0][7:0] cacheable;
+    logic [7:0] bufferable;
+    logic [1:0][31:0] permissions;
     logic [1:0][31:0] lockdown;
     logic [31:0] cp_read;
     wire [2:0] cp_op = op[7:5];
-    wire [2:0] attrib = rn == 2 ? {2'd0,cp_op[0]} :
-                        rn == 3 ? 3'd2 : 3'd3 + {1'b0,cp_op[1:0]};
+    // The standard and extended c5 encodings address the same eight
+    // regions. A standard write clears both high bits in every field.
+    wire [31:0] extended_ap = permissions[cp_op[0]];
+    wire [15:0] standard_ap;
+    wire [31:0] expanded_ap;
+    for (genvar n = 0; n < 8; n++) begin : g_access
+        assign standard_ap[n*2+:2] = extended_ap[n*4+:2];
+        assign expanded_ap[n*4+:4] = {2'd0,rd_value[n*2+:2]};
+    end
     always_comb begin
         case (rn)
             0: case (cp_op)
@@ -443,7 +452,9 @@ module fes_arm #(
                 default: cp_read = 32'h41059461;
             endcase
             1: cp_read = cp15_control;
-            2,3,5: cp_read = attributes[attrib];
+            2: cp_read = {24'd0,cacheable[cp_op[0]]};
+            3: cp_read = {24'd0,bufferable};
+            5: cp_read = cp_op[1] ? extended_ap : {16'd0,standard_ap};
             6: cp_read = regions[rm[2:0]];
             9: case ({rm,cp_op})
                 7'b0000_000,7'b0000_001: cp_read = lockdown[cp_op[0]];
@@ -514,7 +525,9 @@ module fes_arm #(
             pending.valid <= 0;
             for (integer k = 0; k < 5; k = k+1) spsr[k] <= 0;
             for (integer k = 0; k < 8; k = k+1) regions[k] <= 0;
-            for (integer k = 0; k < 7; k = k+1) attributes[k] <= 0;
+            cacheable <= 0;
+            bufferable <= 0;
+            permissions <= 0;
         end else if (ce) case (state)
             SLEEP: if (irq || fiq) state <= FETCH;
             FETCH: if (ready) begin
@@ -665,8 +678,10 @@ module fes_arm #(
                             // ARM946E-S c1 has fixed ones in [6:3] and fixed
                             // zeros in [31:20], [11:8] and [1] (DDI 0201D, Table 2-9).
                             1: cp15_control <= (rd_value & 32'h000f_f085) | 32'h78;
-                            2,3,5: attributes[attrib] <= rd_value;
-                            6: regions[rm[2:0]] <= rd_value;
+                            2: cacheable[cp_op[0]] <= rd_value[7:0];
+                            3: bufferable <= rd_value[7:0];
+                            5: permissions[cp_op[0]] <= cp_op[1] ? rd_value : expanded_ap;
+                            6: regions[rm[2:0]] <= rd_value & 32'hffff_f03f;
                             7: if (rm == 0 && cp_op == 4) state <= SLEEP;
                             15: if (rm == 8 && cp_op == 2) state <= SLEEP;
                             9: case ({rm,cp_op})

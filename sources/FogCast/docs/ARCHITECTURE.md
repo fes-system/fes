@@ -171,6 +171,13 @@ available. Returning to play leaves the session plane shown with machine
 focus, even with TV surround off. The picture, keyboard, and last chord
 share a single overlay revision bound to the active package and generation.
 Held keys follow input, and presses between frames get a short visible pulse.
+The dock uses the same running model as the gameplay surround. The ZX80
+shows its 4K BASIC keywords and Shift graphics. The ZX81 and Timex Sinclair
+1000 and 1500 share the same switches, with ENTER and DELETE on the Timex
+machines. The Spectrum +3 shows its built-in drive and 58 keycaps. Its extra
+keys light alongside the corresponding two-switch chords. The C64C uses
+cream keys and grey function keys. These layouts leave the USB mapping,
+the focused keyboard controls and the per-core preference unchanged.
 On C64, Alt acts as the Commodore key. Hold it or Ctrl for color legends.
 The two Shift keys light independently. Left, Up and the even function
 keys light the same two switches the C64 core uses. RESTORE and SHIFT
@@ -236,10 +243,13 @@ startup, surfacing a Settings › Bluetooth section only on platforms that provi
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 `App.SetPlayerPortController` similarly attaches an optional local
-`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
-selector in **Settings › Controllers** so players can swap or reassign attached
-pads between Player 1..4 (updating physical player LEDs on the backend;
-implementations must never call back into `App`).
+`PlayerPortController` before startup, surfacing a **Player** selector in **Settings › Controllers** so players can
+swap or reassign attached pads (updating physical player LEDs on the backend;
+implementations must never call back into `App`). FesOS offers Player 1..4. A
+Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
+`pad_players`, keyed by the pad's own serial number or Bluetooth address, or by
+its GUID where it reports neither
+([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
@@ -1278,8 +1288,17 @@ downloaded, on its own or from Settings. A factory release without the time
 is of unknown age, so its update is offered in Settings but not automatic.
 After an automatic download the bundle's own commit time is checked the same way before
 it is queued. It never retries a release whose switch was recovered
-or cancelled. Settings > Kit software shows the offer and installs it on
-request (requester `catalog-updater`).
+or cancelled. Settings > Updates > FES software shows the offer and installs
+it on request (requester `catalog-updater`).
+
+While Settings or setup's Update step is on screen and an update runs or
+waits, Tenfoot asks the catalog and the kit again every two seconds
+(`tickUpdatesLocked`). Update all, FES software and System image each show the
+download, then what a switch waits for (the kit going idle, a game ending or
+a restart), then the result or the reason it failed. A switch restarts
+Tenfoot, so it stores the bundle and base image it last ran on in
+`tenfoot.json` (`last_software`, `last_image`) and says at the next start that
+the update went in.
 
 The host forwards the kit's appliance release store the same way, so a Linux
 kit can follow its channel's OS image ([ADR 0012](../../../docs/adr/0012-os-images-follow-update-channels.md)).
@@ -2750,7 +2769,7 @@ theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
 `example.setup-update`, `example.setup-start`, `example.setup-systems`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided steps (Pick your systems unless offline, then Games folders), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`): Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -4291,6 +4310,32 @@ PIN back on ends every session. A missing or unreadable file asks for the PIN.
 only where it is present (FesOS doesn't have it yet). First-run setup's games
 folder step names the page's address, and its PIN while it has one
 (`room.setup_status()` `games_page` / `games_page_pin`).
+
+On Linux the page offers games only for the systems the kit's installed
+cores play. A package names no system (its catalog entry does), so Tenfoot
+works the list out from its installed cores' catalog entries (each core's
+`system` plus what its file types also play, `systems.Played`) and sends it
+with loopback `PUT /api/v1/content-page` `{"systems": [...]}` whenever it
+changes and every five minutes, in case the host restarted. The host keeps
+the list in memory, drops systems the library can't scan, and both
+`GET /api/state` and `PUT /api/upload` use it. Until Tenfoot has sent a list,
+the page offers the systems that already have a games folder. Cores without a
+catalog entry (sideloaded) add no system.
+
+The page also has a BIOS part. Tenfoot's list carries `core_systems` (core id
+to catalog system), and the host joins it with the installed packages' firmware
+ROMs (`[rom]` and `[[roms]]` with role `firmware`): for each core on an offered
+system, `GET /api/state` `bios` lists the sizes the core takes
+(`protocol.ROMFileSizes`), the fitting files already in the system's
+`<games folder>/BIOS/` folder (`internal/romfiles`, which also accepts a ZIP
+holding exactly one fitting file), and the free firmware FES uses instead when
+there is one (`BundledFirmware` `fits_installed`). `PUT /api/bios`
+(`core`, `rom`, `name`, optional `replace=1`) writes one file there. A plain
+file must be a size the core takes, and a ZIP is checked after the upload,
+before it is kept. The library scanner skips a root's top-level `BIOS` folder
+(any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
+uploaded file is only offered: the person still chooses it in the system's
+Set up on the TV.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
@@ -6456,7 +6501,7 @@ transition lock:
   `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`Picture filter`, `Scaling`, `Latency`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. The output size is fixed at 1280×720, so Settings shows no Resolution row. On a kit, Settings shows the rows only some cores need while an installed core needs them (the local core inventory's `video_parts`, `cpu_picture` and `midi`, from the package's video part socket, `fes.capture.pc386-native` / `fes.capture.de25-native`, and the pc386 machine): **Video preference**, **Screen FX** and **PC MIDI synth**; Screen FX also shows while the running core draws through the CPU, and before the first inventory every such row shows. Kit targets (Network) never show on the kit itself, the versions show once (in Updates), and Diagnostics and Catalog sources show on a kit only in developer mode (and on a kit without developer mode). CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -6894,7 +6939,9 @@ rewrites fail with `409 STALE_REVISION` (including across host restarts).
 `catalog.snapshot` core rows carry `firmware_file` (the file a person brings)
 and `firmware` (the catalog's firmware entries for that core), and the snapshot
 lists the catalog's `starter_games` where the kit installs them
-(`can_install_starter_games`, managed kits only). `RoomsAdapter` implements
+(`can_install_starter_games`, managed kits only). Its opening refresh also
+installs catalog firmware listed after a system's core was installed, and each
+firmware item then says whether this kit holds it. `RoomsAdapter` implements
 `rooms.CatalogStarterGames` (`catalog.install_starter_game(source_id, id, cb)`):
 a `starter-game` job fetches the archive (`corecatalog.FetchStarterGameArchive`,
 digest-checked), unpacks a copy to check its manifest against the signed
@@ -6927,7 +6974,7 @@ on `Service.Close`), and `SuggestLibraryFolders` (the five computer families fir
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. In `ui/rooms`,
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). `GET /api/v1/library/folder-plan?root=<folder>` (`PlanGamesFolder`, also host-local, `hostclient.PlanGamesFolder`) sorts one games folder holding many systems without changing anything (`systems.PlanFolder`): a folder itself named for a system (one of its folder aliases) is that system's folder; otherwise each system's folder by its folder aliases, as suggestions match them, then loose files by a file type only one system reads, which plan the root itself as that system's games folder (`loose`). Archives (`.zip`, `.7z`) and types several systems read count as `unplaced` unless a folder name places them; a `BIOS` folder, hidden entries and links are skipped, and the walk outside matched folders stops after 20,000 entries. Adding the planned folders is the caller's job, with the library settings route. Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's step

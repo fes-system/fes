@@ -595,8 +595,8 @@ print(json.dumps({
     def test_zx81_roots_cover_the_files_its_staging_copies(self):
         roots = producer.persona_source_roots('zx81')
         for path in ('boards/de25nano/pc386/derive.py',
-                     'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
-                     'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
+                     'boards/de25nano/zx81/rtl/fes_zx81_min_core.v',
+                     'boards/de25nano/zx81/rtl/fes_zx81_raw_capture.v',
                      'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
                      'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
                      'cores/fes-common/rtl/fes_hps_ddr_guard.v'):

@@ -234,6 +234,21 @@ python3 scripts/card_download.py --image /path/card/card.img --board de25-nano \
   --version 0.3.0 --revision FES_COMMIT --output /path/download
 ```
 
+To assemble and pack a **FesOS-first dual-boot DE25-Nano card** (Linux kept as
+recovery, per [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)), pass the
+selector and FesOS U-Boot builds:
+
+```sh
+python3 scripts/card_download.py --image /path/linux-card/card.img --board de25-nano \
+  --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago \
+  --version 0.3.0 --revision FES_COMMIT --output /path/download
+```
+
+Dual-boot packing defaults `--default-os` to `fesos` (pass `--default-os linux`
+to override), supports optional `--fesos-staging`, `--boot-splash`, and
+`--no-boot-splash`, records `dualboot` metadata in `release.json`, checks the
+input Linux card before assembly, and re-checks the assembled card afterward.
+
 The new directory holds `fes-BOARD-VERSION.img.gz`, its `.sha256` file, a short
 `README.txt` for the user, and `release.json` with the sizes and digests of the
 download, the image and every file on the card's boot volume. Raspberry Pi
@@ -241,10 +256,12 @@ Imager and balenaEtcher write `.img.gz` files directly.
 
 It refuses an image that belongs to one card: an agent or launcher
 configuration, a target ID, developer mode settings, SSH host keys or
-authorized keys, a FesOS identity, token, boot seed or static network
-configuration, a stored Ethernet address, a data partition, or a credential
-anywhere in the raw image, including deleted files. It reads the packed file
-back and compares it with the checked image. It uploads nothing.
+authorized keys, a FesOS identity, token, boot seed, static network
+configuration, preferences, trial/rollback/fsck state, a `next=` dual-boot
+override, a partial dual-boot layout, a stored Ethernet address, a data
+partition, or a credential anywhere in the raw image, including deleted files.
+It reads the packed file back and compares it with the checked image. It
+uploads nothing.
 
 The appliance layout `de10-nano-appliance-1g-v1` expands FAT partition 1 to 1 GiB
 and places the unchanged A2 boot partition immediately after it. FAT starts at

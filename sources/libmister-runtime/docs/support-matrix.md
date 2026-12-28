@@ -442,7 +442,10 @@ packages continue to accept Step 1.0 streams). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves/restores 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. Host unit coverage is in `de25_model3_test`; hardware
+header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
+on clean stop. The loader clears the entire Backup RAM window before loading
+the image if the game has no RAM save, including when only an EEPROM save
+exists. A RAM save is restored after the image while the guest is stopped.
+Host unit coverage is in `de25_model3_test`; hardware
 qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
 on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.

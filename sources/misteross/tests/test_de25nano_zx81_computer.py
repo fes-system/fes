@@ -18,7 +18,7 @@ def builder():
 class CombinedComputerTests(unittest.TestCase):
     def test_selected_source_closure_and_profile_drift(self):
         b=builder();frozen=b.capture()
-        required=('zx81-hps/fes_de25_computer.v','zx81-hps/video.v','link-proof/zx81-ram/personas.v','link-proof/zx81-ram/timing.tcl','link-proof/zx81-computer/profile.py')
+        required=('zx81/hps/fes_de25_computer.v','zx81/hps/video.v','link-proof/zx81-ram/personas.v','link-proof/zx81-ram/timing.tcl','link-proof/zx81-computer/profile.py')
         for name in required:self.assertIn('sources/misteross/boards/de25nano/'+name,frozen['files'])
         self.assertNotEqual(b.PROFILE.identity,b.INTERFACE['name'])
         b.PROFILE.selected_source_bytes+=b'\n'

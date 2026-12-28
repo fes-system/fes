@@ -685,7 +685,7 @@ back slot or commits a frame. Both paths are local diagnostics.
 `Clock` interfaces with resource-relative offsets. The client owns no Linux device opener or independent daemon operation;
 its selected driver and production binding supply MMIO/lifecycle ownership.
 Its software proofs include scripted-register tests and the native/AArch64
-DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81-hps/client_proof.py`.
+DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81/hps/client_proof.py`.
 That test connects the actual client to the endpoint/machine RTL, with explicit
 simulation-time advances and separately labeled observation/transport faults.
 The production factory binds the same client only after the explicit DE25
@@ -770,7 +770,7 @@ constructed by the production factory or exposed by the runtime daemon.
 `Clock` interfaces with resource-relative offsets. There is no Linux MMIO
 constructor, physical base, daemon operation or platform/profile admission for
 this client. Its callers are scripted-register unit tests and the native/AArch64
-DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81-hps/client_proof.py`.
+DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81/hps/client_proof.py`.
 That test connects the actual client to the endpoint/machine RTL, with explicit
 simulation-time advances and separately labeled observation/transport faults.
 The production factory and its exact ARMv7/DE10 guard above are unchanged.
