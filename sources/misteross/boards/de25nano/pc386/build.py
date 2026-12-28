@@ -110,6 +110,7 @@ LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v",
                "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
                "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv",
+               "generated/fes_pc386_serial.vh", "pc386_uart_bridge.sv",
                "generated/fes_pc386_net.vh", "pc386_net_bridge.sv")
 # The DE25 HPS window's control block and contract header, shared with the other DE25 machines.
 WINDOW_FILES = ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
@@ -383,8 +384,7 @@ DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
-           {BOARD + "machine/transport.py", BOARD + "zx81-hps/fes_de25_computer.v",
-            "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
+           {"sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
            {MISTEROSS + path for path in (sealer.FIRMWARE_LOCK, sealer.LOCK, "scripts/yosys_netlist.py",
                                           "scripts/pc386_quartus.py", "scripts/fit_i386_device.py")})
@@ -626,6 +626,7 @@ def elaboration(sources, model=None):
     system, derived["pc386_system.sv"] = derive.retarget_system(
         sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
+    uart, derived["pc386_uart.sv"] = derive.retarget_uart(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_uart.sv"])
     io_dec, derived["pc386_io.sv"] = derive.retarget_io(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_io.sv"])
     port2, derived["pc386_port2.sv"] = derive.retarget_port2(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_port2.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
@@ -636,7 +637,8 @@ def elaboration(sources, model=None):
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_io.sv": io_dec, "pc386_port2.sv": port2,
+             "pc386_uart.sv": uart, "pc386_io.sv": io_dec, "pc386_port2.sv": port2,
+             "pc386_uart_bridge.sv": sources[BOARD + "pc386/pc386_uart_bridge.sv"],
              "pc386_net_bridge.sv": sources[BOARD + "pc386/pc386_net_bridge.sv"],
              "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
              "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
@@ -658,7 +660,6 @@ def elaboration(sources, model=None):
 def component_files(sources, model=None):
     """The machine's own component files for a model; the board adds the shared shell."""
     model = selected(model)
-    transport = board.module(sources, BOARD + "machine/transport.py", "pc386_selected_transport")
     files = {}
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
@@ -681,8 +682,6 @@ def component_files(sources, model=None):
     if model == DX_MODEL:
         derived["pc386_system.v"].update(model=model, X87_PRESENT=1, cpu=dx.TOP, x87={"x87_present": "X87_PRESENT = 1"},
                                          forks={upstream: fork for upstream, (fork, _) in dx.FORKS.items()})
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 

@@ -7,7 +7,7 @@ and board. On DE10-Nano, PC/XT (`fes.pcxt-dos`) and `fes.pc386` select their
 Quartus Lite (Yosys front-end) producers, and the ZX81 family selects its
 Quartus Lite package producer under Deano's 15 November 2026 decision to use
 Quartus wherever nextpnr timing closure is hard (archive DeanoC/fes#1873); its nextpnr
-table stays advisory in `config/advisory-pnr-recipes.toml`. On DE25-Nano,
+table stays advisory, as `advisory_recipes` in its family file. On DE25-Nano,
 explicit selection uses Quartus Pro 26.3 for six registered recipes (`fes.menu`,
 `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`) through
 the same package resolver. General same-board dual-variant catalog selection
@@ -204,9 +204,8 @@ For compatibility, readers may interpret a missing `build.variant` as `oss`
 only for a legacy package identified as the output of its registered OSS
 functional-cache producer and validated against that producer's functional
 input record. Absence alone does not identify a lane. The existing Quartus
-sealers in `build_fes_coleco.py`, `build_fes_sms.py`, `build_fes_sg1000.py`
-and `build_fes_ramtest_quartus.py` emit manifests without the field and are not
-functional-cache outputs. The first three use format-1 build-input records,
+sealers in `build_fes_coleco.py` and `build_fes_ramtest_quartus.py` emit manifests without the field and are not
+functional-cache outputs. The first uses format-1 build-input records,
 which `artifact_cache.functional_key` does not hash; RAM Tester has a separate
 Quartus sealer. Their legacy manifests must not be
 classified as OSS just because the field is absent. Package identity includes
@@ -402,15 +401,15 @@ Each step is one scope, one PR.
    add the lane and Quartus metadata fields to the strict manifest schema,
    writer, readers and consumers. Require every `encode_manifest` caller to
    supply the lane explicitly: OSS producers pass `oss`; the existing Quartus
-   sealers in `scripts/build_fes_coleco.py`, `scripts/build_fes_sms.py`,
-   `scripts/build_fes_sg1000.py`, `cores/fes-pc386/tools/build_pc386_product.py`,
+   sealers in `scripts/build_fes_coleco.py`,
+   `cores/fes-pc386/tools/build_pc386_product.py`,
    `scripts/build_fes_zx81_quartus.py` and
    `scripts/build_fes_ramtest_quartus.py` pass `quartus`. Do not default the
    field to `oss` in the shared encoder. Interpret an absent variant as `oss`
    only for a legacy package identified as the output of its registered OSS
    functional-cache producer and validated against that producer's functional
    input record. The existing Quartus sealers are not functional-cache outputs:
-   the Coleco, SMS, SG-1000 and pc386 sealers use format-1 build-input
+   the Coleco and pc386 sealers use format-1 build-input
    records, and RAM Tester has a separate Quartus sealer. Keep those legacy
    manifests readable without treating absence as an OSS lane.
    Extend `Format2Recipe` and `scripts/recipes.py` to select an exact recipe

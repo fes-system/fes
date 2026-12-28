@@ -45,8 +45,12 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 			var result protocol.DiskImageStatus
 			var apiErr *protocol.APIError
 			if upload {
-				if !exactContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-					writeBadRequest(w, r, "disk image upload requires a raw image of at least 1 MiB in whole sectors")
+				validSize := protocol.AdmitStagedDiskImageSize(r.ContentLength)
+				if roles := r.Header.Values(protocol.ImageRoleHeader); len(roles) != 0 {
+					validSize = len(roles) == 1 && roles[0] == string(protocol.NDSPlatform) && protocol.AdmitNDSCardSize(r.ContentLength)
+				}
+				if !exactContentType(r, "application/octet-stream") || !validSize {
+					writeBadRequest(w, r, "invalid image size or role for upload")
 					return
 				}
 				deadline := time.Now().Add(diskImageUploadBudget(r.ContentLength))

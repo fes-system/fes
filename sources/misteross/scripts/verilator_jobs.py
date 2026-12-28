@@ -489,7 +489,9 @@ def job_processes(token: str, root: int | None = None, adopted_except: set[int] 
             continue
         found.add(pid)
         pending.extend(children.get(pid, ()))
-    return {pid: rss[pid] for pid in found}
+    # A process can exit between stat and statm. Keep the parent links and
+    # lease coverage for this scan, counting only RSS we could sample.
+    return {pid: rss.get(pid, 0) for pid in found}
 
 
 def _reap_adopted(keep: set[int]) -> None:

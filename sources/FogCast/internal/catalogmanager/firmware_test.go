@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type fakeFirmwareKit struct {
@@ -143,6 +144,17 @@ func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
 	kit.fail = errors.New("disk full")
 	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.atari-st": "p1"}, ""); err == nil {
 		t.Fatal("a failed firmware install was not reported")
+	}
+}
+
+func TestFirmwareItemsSayWhatTheKitHolds(t *testing.T) {
+	idx := corecatalog.IndexV2{Firmware: []corecatalog.FirmwareV2{{ID: "a", CoreID: "fes.x"}, {ID: "b", CoreID: "fes.x"}, {ID: "c", CoreID: "fes.y"}}}
+	got := firmwareItems(idx, "fes.x", map[string]string{"a": "1"})
+	if len(got) != 2 || got[0].State != rooms.CatalogFirmwareHeld || got[1].State != rooms.CatalogFirmwareMissing {
+		t.Fatalf("known: %+v", got)
+	}
+	if got := firmwareItems(idx, "fes.x", nil); got[0].State != "" || got[1].State != "" {
+		t.Fatalf("not known: %+v", got)
 	}
 }
 

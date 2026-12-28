@@ -153,7 +153,18 @@ back to the host.
 Tenfoot gives the first two gamepads it opens controller ports 1 and 2 and
 logs each assignment: pads present at startup in `/dev/input` order, then pads
 as they are plugged in, each taking the lowest free port. A pad keeps its port
-until it is unplugged. The exception is the kits' fixture pad, the generic
+until it is unplugged, unless the player moves it or one of the two rules below
+does.
+
+**Settings › Controllers › Player** makes a pad Player 1 or 2; a pad already
+there takes the other's place. The choice survives a restart and the pad
+dropping out: a pad chosen for a port takes it back from one that was not
+chosen for it. Port 1 fills first, so a pad chosen as Player 2 is Player 1
+while it is the only pad and moves over when another arrives. A pad is known by
+its serial number or Bluetooth address, the same over USB and Bluetooth. Two
+pads of one model that report neither can be swapped, but the swap is not kept.
+
+The kits' fixture pad also moves unless a player was chosen for it. It is the generic
 `081f:e401` USB pad: when another pad arrives and would otherwise take a
 higher port or no port, the fixture gives it the lower port and moves to the
 next free port, or goes menu only. Its old port is released first. Held hat

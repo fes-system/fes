@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/raw_cd_file.hpp"
 #include "native/hardware.hpp"
+#include "native/mister_pce_cd.hpp"
 #include "native/sha256.hpp"
 
 #include <algorithm>
@@ -34,6 +35,25 @@ bool ReadAt(int fd, std::uint8_t* out, std::size_t size, std::uint32_t offset)
 	return true;
 }
 
+Error VerifyDisc(int fd, std::uint32_t base, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, const Error& invalid)
+{
+	Sha256 hash;
+	std::vector<std::uint8_t> block(128u << 10);
+	for (std::uint32_t offset = base; offset < size;) {
+		const auto n = std::min<std::size_t>(block.size(), size - offset);
+		if (clock.NowMs() >= deadline)
+			return {ErrorCode::io_failed, "CD verification timed out", "request"};
+		if (!ReadAt(fd, block.data(), n, offset)) return invalid;
+		hash.Update(block.data(), n);
+		offset += n;
+	}
+	if (Sha256Hex(hash.Final()) != digest) return invalid;
+	return {};
+}
+
+constexpr std::uint32_t kPceIsoHeaderBytes = 20;
+constexpr std::uint32_t kPceIsoOffset = kPceIsoHeaderBytes + kPceCdBiosBytes;
 } // namespace
 
 RawCdFile::~RawCdFile()
@@ -101,17 +121,8 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 	// Bind the entire original CD stream (including the CD BIOS). Optional
 	// boot ROMs are not part of the disc's save identity. All reads use
 	// the same descriptor, retained after the agent unlinks the staged file.
-	Sha256 hash;
-	std::vector<std::uint8_t> block(128u << 10);
-	for (std::uint32_t offset = base; offset < size;) {
-		const auto n = std::min<std::size_t>(block.size(), size - offset);
-		if (clock.NowMs() >= deadline)
-			return {ErrorCode::io_failed, "CD verification timed out", "request"};
-		if (!ReadAt(fd, block.data(), n, offset)) return invalid;
-		hash.Update(block.data(), n);
-		offset += n;
-	}
-	if (Sha256Hex(hash.Final()) != digest) return invalid;
+	const auto error = VerifyDisc(fd, base, size, digest, clock, deadline, invalid);
+	if (!error.ok()) return error;
 	*output = std::move(disc);
 	return {};
 }
@@ -120,6 +131,45 @@ bool RawCdFile::Read(std::uint32_t lba, std::uint8_t* out, std::size_t size, std
 {
 	if (lba >= sectors_ || offset > kRawSectorBytes || size > kRawSectorBytes - offset) return false;
 	return ReadAt(raw_fd_, out, size, raw_offset_ + lba * kRawSectorBytes + offset);
+}
+
+PceIsoFile::~PceIsoFile()
+{
+	if (fd_ >= 0) close(fd_);
+}
+
+Error PceIsoFile::Open(const std::string& path, std::uint32_t size, const std::string& digest,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* card, std::unique_ptr<PceIsoFile>* output)
+{
+	const Error invalid{ErrorCode::invalid_request, "PC Engine CD requires a System Card and a bound Mode 1 ISO", "request"};
+	if (size <= kPceIsoOffset || size > kPceCdMaximumBytes || (size - kPceIsoOffset) % kPceCdSectorBytes)
+		return invalid;
+	std::unique_ptr<PceIsoFile> disc(new PceIsoFile(size - kPceIsoOffset));
+	disc->fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (disc->fd_ < 0) return invalid;
+	// Exactly one FESBOOT1 ROM for file index zero. The library digest is
+	// the ISO's, independent of the user's System Card.
+	struct stat file{};
+	std::array<std::uint8_t, kPceIsoHeaderBytes> header{};
+	if (fstat(disc->fd_, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size ||
+		!ReadAt(disc->fd_, header.data(), header.size(), 0) ||
+		!std::equal(header.begin(), header.begin() + 8, "FESBOOT1") ||
+		Little32(header.data() + 8) != 1 || Little32(header.data() + 12) != 0 ||
+		Little32(header.data() + 16) != kPceCdBiosBytes)
+		return invalid;
+	const auto error = VerifyDisc(disc->fd_, kPceIsoOffset, size, digest, clock, deadline, invalid);
+	if (!error.ok()) return error;
+	card->resize(kPceCdBiosBytes);
+	if (!ReadAt(disc->fd_, card->data(), card->size(), kPceIsoHeaderBytes)) return invalid;
+	*output = std::move(disc);
+	return {};
+}
+
+Error PceIsoFile::Read(std::uint64_t offset, std::uint8_t* out, std::size_t length) const
+{
+	if (offset > size_ || length > size_ - offset || !ReadAt(fd_, out, length, kPceIsoOffset + offset))
+		return {ErrorCode::io_failed, "PC Engine ISO block unavailable", "transport"};
+	return {};
 }
 
 } // namespace native

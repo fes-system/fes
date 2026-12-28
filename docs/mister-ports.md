@@ -14,7 +14,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v4` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v8` | FES |
 
 ## Steps
 
@@ -132,7 +132,8 @@ sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. PSX
 launches discs
 ([core package library](../sources/FogCast/docs/core-package-library.md)).
 Neo Geo launches `.neo` cartridges and MAME set zips only with the user's own
-BIOS folder (FogCast `[firmware] neogeo_bios`); FES never ships the BIOS.
+BIOS: the `BIOS` folder of the Neo Geo games folder, which the games page fills
+from MAME's `neogeo.zip`, or FogCast `[firmware] neogeo_bios`; FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
@@ -209,7 +210,7 @@ keeps the crossing's constraint in `fes/port.sdc` either way.
 
 ### Check, pin and sync
 
-Forks call the reusable workflows at tag `port-workflows-v4`:
+Forks call the reusable workflows at tag `port-workflows-v8`:
 
 | Workflow | Role |
 | --- | --- |
@@ -217,7 +218,7 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
 | `.github/workflows/port-pin.yml` | On push to `fes`, open a draft fes PR that moves the pin |
 
-`port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
+`port-ci.yml` defaults `fes_ref` to `port-workflows-v8`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
 `FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
 

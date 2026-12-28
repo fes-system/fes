@@ -12,6 +12,17 @@
 
 namespace mister { namespace daemon {
 
+// The server must have joined every peer before this check. A DS
+// backup lives in Bank B until Stop drains it and publishes it to disk.
+// Leave other guests to the existing board-specific shutdown policy.
+inline Error StopNdsForShutdown(Runtime& runtime)
+{
+    const auto status = runtime.status();
+    if (status.state != State::running_development || status.declared_core != "fes.nds")
+        return {};
+    return runtime.Stop();
+}
+
 // Block before runtime workers start. Only this normal thread consumes the
 // signals; no hardware, allocator or mutex operation runs in a signal handler.
 class ShutdownSignals {

@@ -47,6 +47,8 @@ func TestLaunchStopStatusUsePersistentHostSessionAPI(t *testing.T) {
 		body   string
 	}{
 		{name: "launch", args: []string{"launch", "fixture"}, method: http.MethodPost, path: "/api/v1/session/launch", body: `{"game_id":"fixture"}`},
+		{name: "nds", args: []string{"launch", "fixture", "--nds", strings.Repeat("a", 64), strings.Repeat("b", 64), "65536"},
+			method: http.MethodPost, path: "/api/v1/session/launch", body: `{"game_id":"fixture","nds":{"package_id":"` + strings.Repeat("a", 64) + `","card_sha256":"` + strings.Repeat("b", 64) + `","save_bytes":65536}}`},
 		{name: "stop", args: []string{"stop"}, method: http.MethodPost, path: "/api/v1/session/stop"},
 		{name: "status", args: []string{"status"}, method: http.MethodGet, path: "/api/v1/session"},
 	} {
@@ -233,5 +235,36 @@ func assertHostSessionJSON(t *testing.T, data []byte) {
 	}
 	if _, ok := session["content"]; ok {
 		t.Fatalf("legacy launch content wrapper present: %s", data)
+	}
+}
+
+func TestNDSLaunchRefusesInvalidSelections(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, args := range [][]string{
+		{"launch", "game", "--nds", id, id}, {"launch", "game", "--nds", id, id, "1024"},
+		{"launch", "game", "--nds", id, id, "4294967808"}, {"launch", "game", "--nds", id, "image.nds", "512"},
+		{"launch", "game", "--nds", "bad", id, "8192"}, {"launch", "game", "--wrong", id, id, "512"},
+	} {
+		if validCommand(args) && runHostSessionCommand(context.Background(), "", args).exit != 2 {
+			t.Fatalf("accepted DS launch %v", args)
+		}
+	}
+}
+
+func TestNDSLaunchInvalidCLIInput(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("invalid selection sent to the host") }))
+	defer server.Close()
+	for _, tc := range []struct{ card, save, want string }{
+		{id, "0", "65536"}, {id, "4294967808", "65536"}, {"private/game.nds", "512", "SHA-256"},
+	} {
+		var out bytes.Buffer
+		args := []string{"--api", server.URL, "--json", "launch", "game", "--nds", id, tc.card, tc.save}
+		code := Run(t.Context(), args, &out, &out, failOpen(t))
+		var result errorResult
+		if code == 0 || json.Unmarshal(out.Bytes(), &result) != nil || result.Error.Code != protocol.CodeBadRequest ||
+			result.Error.Phase != "nds-launch" || !strings.Contains(result.Error.Message, tc.want) || strings.Contains(out.String(), "private/") {
+			t.Errorf("exit %d %q", code, out.String())
+		}
 	}
 }

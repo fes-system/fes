@@ -160,14 +160,6 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 				snap.Masked = true
 				snap.Buffer = shared.MaskSecret(a.settingsOSKField.Buffer)
 			}
-		case settingsOSKLibraryPath:
-			snap.Prompt = "Library path"
-		case settingsOSKFamilyFolder:
-			if label := a.settingsFolderLabelLocked(a.settingsFamilyOSKSystem); label != "" {
-				snap.Prompt = label + " games folder"
-			} else {
-				snap.Prompt = "Games folder path"
-			}
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
 		case settingsOSKKitName:
@@ -344,6 +336,11 @@ func (a *App) detailPlayLocked() rooms.Destination {
 		// Details for one chosen edition describes that edition.
 		game = a.roomDetail
 		d := a.gamePlayDestinationLocked(game)
+		if a.canSetUpNDSLocked() && !a.pairedKitStatusUnavailableLocked() && !a.foreignKitLeaseLocked() {
+			d.Availability = rooms.AvailNeedsChoice
+			d.Status = "Set up Nintendo DS"
+			d.Action = "Choose an installed core and the card's save size."
+		}
 		if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() && d.Confirm() == rooms.ConfirmLaunch {
 			d.Status = colecoRunningDestinationStatus
 			d.Action = colecoRunningDestinationAction

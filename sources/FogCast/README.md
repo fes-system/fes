@@ -92,8 +92,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   changes families; title editions remain a separate choice. It chooses
   installed package versions and sealed ROMs, saves declared media for the next
   start, and imports/selects expansion cards using the package's real sockets.
-  Installed-package setup needs no published catalogue. **Settings → Systems**
-  and **Browse published systems** also install and set up published packages.
+  Installed-package setup needs no published catalogue. On a PC
+  launcher, **Settings → Systems** and **Browse published systems** also install
+  and set up published packages; an FES installs its cores from
+  **Settings → Updates → Get More** instead.
   Gamepad, keyboard and pointer use the existing file picker and on-screen
   keyboard; BIOS replacement is explicit. ZX81 keeps its specialist expansion
   shelf and starter cassettes. Live media controls follow the active package's
@@ -292,8 +294,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   local core while the menu is suppressed. Automatic gamepad discovery requires
   a readable physical bus and device name; it rejects unknown and virtual
   gamepad identities. A paired Bluetooth HID or HoG pad is an evdev node on
-  that bus: the base-image `fes-bluetooth` daemon auto-reconnects bonded pads and
-  serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
+  that bus: the base-image `fes-bluetooth` daemon lets bonded pads connect
+  when their button is pressed, never calls one that is merely disconnected (it
+  may be in use on another console), and serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
   open a bounded 30-second discovery/pairing window and forget paired devices
   while the adapter stays non-pairable and non-discoverable when idle. Switch 2
   Pro Controllers (`057e:2069`) are also recognized via BlueZ Nintendo
@@ -357,7 +360,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 - A separate reproducible `native-dev` image that packages the native runtime,
   native agent backend, one locked idle RBF and a selected set of validated
   format-2, format-3, or format-4 packages (`fes.menu`, `fes.pong`,
-  `fes.zx81`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.spectrum`, and
+  `fes.zx81`, `fes.coleco`, `fes.spectrum`, and
   `fes.ramtest`, `fes.atari-st`) through the closed package selection described
   in [the development guide](docs/DEVELOPMENT.md). The factory `fes.coleco`
   package uses format 4. The earlier Mega Drive image lane
@@ -494,7 +497,8 @@ second requests Stop. Each kit pad applies the profile `tenfoot.json` saves
 under its GUID (`ui/inputmap`: the `swap-ab` preset, single-control bindings,
 and step-by-step `mapping` configured through **Settings › Controllers** or the
 first-run Controllers step). On the Linux kit, evdev gamepads allocate the two
-local controller ports (`P1..P2`, leaving additional pads menu-only) and
+local controller ports (`P1..P2`, leaving additional pads menu-only; **Settings
+› Controllers › Player** chooses which pad is which and is remembered) and
 synchronize kernel sysfs player LEDs (`:player-1..5`, `:rgb:indicator`,
 `:red/:green/:blue`, and `xpad<N>`) with their assigned port (off when
 unassigned) across attach, detach, and yielding-fixture handoffs; desktop SDL3

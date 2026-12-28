@@ -240,13 +240,8 @@ def bindings(directory, *, retained_source_inputs=None):
     fields = json.loads(record)
     params = fields['parameters']
     selection = {'fes.menu': ('scanout', 'boards/de25nano/producers/build_menu_package.py'),
-                 'fes.zx81': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
-                 'fes.zx80': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
-                 'fes.ts1000': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
-                 'fes.ts1500': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.pc386': ('computer', 'boards/de25nano/producers/build_pc386_package.py'),
                  'fes.pcp5': ('computer', 'boards/de25nano/producers/build_pcp5_package.py'),
-                 'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
                  'fes.core-pilot': ('computer', 'boards/de25nano/producers/build_core_pilot_package.py'),

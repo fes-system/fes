@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "daemon/protocol_internal.hpp"
+#include "native/pc386_serial.hpp"
 #include "native/pc386_net.hpp"
 
 #include <utility>
@@ -141,6 +142,40 @@ Error ParseLibraryMidi(const json::Value& midi, Request* parsed)
 	}
 	parsed->midi = std::move(cfg);
 	parsed->has_midi = true;
+	return {};
+}
+
+Error ParseLibrarySerial(const json::Value& serial, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"mode", "remote", "listen_port", "turbo_baud"};
+	if (serial.type != json::Type::object || !HasOnly(serial, keys, 4, &error))
+		return Invalid("invalid serial configuration");
+	Pc386SerialConfig cfg;
+	const std::string* mode = nullptr;
+	if (!StringMember(serial, "mode", &mode, &error))
+		return Invalid("serial.mode must be string");
+	cfg.mode = *mode;
+	if (const auto* remote = Find(serial, "remote")) {
+		if (remote->type != json::Type::string)
+			return Invalid("serial.remote must be string");
+		cfg.remote = remote->string_value;
+	}
+	if (const auto* listen_port = Find(serial, "listen_port")) {
+		if (!BoundedInteger(listen_port, 0, 65535))
+			return Invalid("serial.listen_port must be 0..65535");
+		cfg.listen_port = static_cast<std::uint16_t>(listen_port->integer_value);
+	}
+	if (const auto* turbo = Find(serial, "turbo_baud")) {
+		if (turbo->type != json::Type::boolean)
+			return Invalid("serial.turbo_baud must be boolean");
+		cfg.turbo_baud = turbo->boolean_value;
+	}
+	std::string validation_error;
+	if (!native::ValidatePc386SerialConfig(cfg, &validation_error))
+		return Invalid(validation_error);
+	parsed->serial = std::move(cfg);
+	parsed->has_serial = true;
 	return {};
 }
 
@@ -682,14 +717,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	if (update && machine + pcxt_machine + machine_model > 1)
 		return Invalid("settings update carries one machine layout");
 	const bool load = operation == "load_library_core";
-	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "net")))
-		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi or net");
+	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "serial") || Find(root, "net")))
+		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi, serial or net");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
 		machine_model ? "machine_model" : pcxt_machine ? "pcxt_machine" : machine ? "machine" : "paddle_speed"};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
-		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "net", "initial_media"};
-	if (!(load ? HasOnly(root, load_fields, 12, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
+		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "serial", "net", "initial_media"};
+	if (!(load ? HasOnly(root, load_fields, 13, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
 		return error;
 	if (const auto* initial = Find(root, "initial_media")) {
 		error = ParseLibraryInitialMedia(*initial, parsed);
@@ -705,6 +740,10 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	}
 	if (const auto* midi = Find(root, "midi")) {
 		error = ParseLibraryMidi(*midi, parsed);
+		if (!error.ok()) return error;
+	}
+	if (const auto* serial = Find(root, "serial")) {
+		error = ParseLibrarySerial(*serial, parsed);
 		if (!error.ok()) return error;
 	}
 	if (const auto* net = Find(root, "net")) {

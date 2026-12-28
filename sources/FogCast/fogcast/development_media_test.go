@@ -46,6 +46,28 @@ func TestDevelopmentMediaServiceBindsCurrentGenerationWithoutReplacingExecution(
 	}
 }
 
+func TestPceCDRefusesAnOlderKitBeforeSendingMedia(t *testing.T) {
+	active := &protocol.CorePackageStatus{
+		PackageID: strings.Repeat("a", 64), Generation: 9, CoreID: protocol.MisterFesPCECore,
+		ABI:                protocol.RuntimeContract{ID: "fes.mister-shell", Major: 1, Minor: 12},
+		ProgrammingProfile: protocol.MisterShellProfile,
+		ActiveInterfaces:   []protocol.RuntimeInterface{{ID: "fes.media.blob", Major: 1}, {ID: "fes.media.blob-stream", Major: 1}},
+		MediaStream: &protocol.MediaStreamCapability{
+			Interface: protocol.MediaStreamInterface(), MinBytes: 1, ChunkBytes: 512, MaxBytes: 36 << 20,
+		},
+	}
+	status := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: active}
+	client := &mediaServiceClient{fakeServiceClient: fakeServiceClient{statusResult: status}}
+	s := newTestService(&fakeServiceCatalog{}, &fakeServicePreparer{}, client)
+	s.activeExecution = ExecutionFPGADevelopment
+	b := protocol.DevelopmentMediaBinding{PackageID: active.PackageID, Generation: active.Generation, Target: "dev",
+		Stream: true, GameID: "pcecd-disc", BaseMediaID: strings.Repeat("b", 64), Extension: "pcd"}
+	if _, err := s.loadDevelopmentMediaReaderLocked(t.Context(), 1<<20, nil, b); apiCode(err) != protocol.CodeUnsupportedOperation ||
+		!strings.Contains(err.Error(), "DE25 kit software") || client.calls != 0 {
+		t.Fatalf("older kit got %d calls, error %v", client.calls, err)
+	}
+}
+
 func TestDevelopmentMediaRejectsTargetSwitchWithCollidingPackageGeneration(t *testing.T) {
 	status := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: &protocol.CorePackageStatus{PackageID: strings.Repeat("a", 64), Generation: 9, ABI: protocol.RuntimeContract{ID: "fes.simple-computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: "fes.media.blob", Major: 1}}}}
 	client := &mediaServiceClient{fakeServiceClient: fakeServiceClient{statusResult: status}}

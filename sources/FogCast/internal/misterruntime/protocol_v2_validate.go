@@ -22,8 +22,14 @@ func validProtocol2Response(response Protocol2Response) bool {
 			return false
 		}
 		declared := protocol.DeclaredCoreMediaCapabilities(response.ActivePackage.Descriptor)
-		if len(declared) != 1 || declared[0].Interface != protocol.MediaStreamInterface() {
+		if len(declared) == 0 {
 			return false
+		}
+		// Slots for different kinds of file share the one stream.
+		for _, slot := range declared {
+			if slot.Interface != protocol.MediaStreamInterface() {
+				return false
+			}
 		}
 	}
 	if len(response.Capabilities.MediaUnits) != 0 && !validMediaUnits(response) {
@@ -587,6 +593,9 @@ func descriptorMediaWrite(d corepackage.Descriptor) bool {
 }
 
 func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaUnitStatus) bool {
+	if d.Core.ID == protocol.NDSCore {
+		return protocol.DeclaresNDS(d) && len(units) == 0
+	}
 	// Every bound unit must be one the descriptor makes durable: pc386 can
 	// bind its hard disk and both floppy drives at once.
 	bound := false
@@ -642,7 +651,9 @@ func protocol2MediaStatus(active Protocol2ActivePackage, capabilities Protocol2C
 		interfaces[index] = protocol.RuntimeInterface{ID: value.ID, Major: value.Major, Minor: value.Minor}
 	}
 	return &protocol.CorePackageStatus{
-		ABI:              protocol.RuntimeContract{ID: active.Descriptor.ABI.ID, Major: uint16(active.Descriptor.ABI.Major), Minor: uint16(active.Descriptor.ABI.Minor)},
-		ActiveInterfaces: interfaces, MediaUnits: capabilities.MediaUnits, PersistenceMode: active.PersistenceMode,
+		CoreID:             active.Descriptor.Core.ID,
+		ProgrammingProfile: active.Descriptor.Target.ProgrammingProfile,
+		ABI:                protocol.RuntimeContract{ID: active.Descriptor.ABI.ID, Major: uint16(active.Descriptor.ABI.Major), Minor: uint16(active.Descriptor.ABI.Minor)},
+		ActiveInterfaces:   interfaces, MediaUnits: capabilities.MediaUnits, PersistenceMode: active.PersistenceMode,
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
@@ -1199,19 +1200,17 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		core    localcores.Core
-		builtIn []string
 		hostErr error
 		setUp   bool
 		want    string
 	}{
-		{"writable tape", tape, nil, nil, true, "Set up the "},
-		{"writable tape, host down", tape, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
-		{"firmware the host has", rom, []string{"fes.atari-st"}, nil, true, "Set up the "},
-		{"firmware the user adds", rom, nil, nil, true, "Needs its firmware files before it can start."},
-		{"firmware, host down", rom, nil, errors.New("host unreachable"), false, "Can't check this computer right now."},
+		{"writable tape", tape, nil, true, "Set up the "},
+		{"writable tape, host down", tape, errors.New("host unreachable"), false, "Can't check this computer right now."},
+		{"firmware the user adds", rom, nil, true, "Needs its firmware files before it can start."},
+		{"firmware, host down", rom, errors.New("host unreachable"), false, "Can't check this computer right now."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &homeServices{builtIn: tc.builtIn, hardwareErr: tc.hostErr}
+			svc := &homeServices{hardwareErr: tc.hostErr}
 			r := loadCoreScreen(t, svc, "", tc.core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{tc.core}}})
 			f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.want) })
 			if tc.setUp && (frameHas(f, tc.core.Block) || !frameHas(f, "Set up the ")) {
@@ -1227,6 +1226,24 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A core whose firmware the host has needs no setup: Start launches it, and
+// setup stays in the menu for a ROM of the player's own.
+func TestCoreScreenStartsACoreWithBuiltInFirmware(t *testing.T) {
+	st := localcores.Core{CoreID: "fes.atari-st", PackageID: coreZXID, Name: "Atari ST", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware"}
+	svc := &homeServices{builtIn: []string{"fes.atari-st"}}
+	r := loadCoreScreen(t, svc, "", st.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{st}}})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Ready") })
+	if frameHas(f, "Set up the ") || frameHas(f, st.Block) {
+		t.Fatalf("asks for setup:\n%s", frameText(f))
+	}
+	r.Activate("start")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore || acts[0].PackageID != coreZXID {
+		t.Fatalf("Start = %+v", acts)
+	}
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Set up system") })
 }
 
 // A kit inventory read before the cartridge core was listed does not stick:
@@ -1270,5 +1287,37 @@ func TestCoreScreenStartsAnInstalledCoreWithNoLibraryEntry(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 0 {
 		t.Fatalf("Start on a blocked core = %+v", acts)
+	}
+}
+
+// The local package action cannot supply the DS card or its backup size.
+// Even with a reachable host the player needs to pick a game first.
+func TestCoreScreenNDSRequiresCardSelection(t *testing.T) {
+	d := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: protocol.NDSCore, Name: "Nintendo DS"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.NDSProfile},
+		ABI:    corepackage.Contract{ID: protocol.ComputerABIID, Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: protocol.NDSLoaderInterface, Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+		},
+	}
+	if !protocol.DeclaresNDS(d) {
+		t.Fatal("missing DS package contract")
+	}
+	core := localcores.FromInspection(corepackage.Inspection{PackageID: coreZXID, Descriptor: d}, "/installed/package")
+	local := &fakeLocalCores{cores: []localcores.Core{core}}
+	r := loadCoreScreen(t, &homeServices{}, "", protocol.NDSCore, Options{Local: local})
+	f := stepUntil(t, r, coreScreenSettled)
+	if core.Launchable || !frameHas(f, "paired launcher") || frameHas(f, "Ready") ||
+		frameHas(f, "Cassette") || frameHas(f, "Set it up") {
+		t.Errorf("DS package with no card: %+v\n%s", core, frameText(f))
+	}
+	r.Activate("start")
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("DS start without a card: %+v", acts)
 	}
 }

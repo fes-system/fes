@@ -245,21 +245,17 @@ class ScanoutBuildTests(unittest.TestCase):
             "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
         others = ("soc_inst|rst_controller_001", "soc_inst|subsys_periph|fes_ctrl_cdc|fifo|read_reset_sync",
                   "soc_inst|subsys_debug|fpga_m|rst_controller")
-        for selected in (B.TIMED_RESET_INSTANCES, B.TIMED_RESET_INSTANCES[:2]):
-            changed = B.timed_vendor_reset_sdc(raw, timed_instances=selected).decode()
-            conditions = re.findall(r"(?m)^if \{(\$(?:aclr|clrn)_counter > 0 && .+)\} \{$", changed)
-            self.assertEqual(len(conditions), 2)
-            script = ["proc get_current_instance {} {return $::scope}", "set aclr_counter 1", "set clrn_counter 1"]
-            for condition in conditions:
-                for scope in (*B.TIMED_RESET_INSTANCES, *others):
-                    script += ["set scope {" + scope + "}", "if {" + condition + "} {puts cut} else {puts timed}"]
-            result = subprocess.run([shutil.which("tclsh")], input="\n".join(script), text=True,
-                                    capture_output=True, check=True, timeout=10)
-            expected = ["timed" if scope in selected else "cut" for scope in (*B.TIMED_RESET_INSTANCES, *others)] * 2
-            self.assertEqual(result.stdout.splitlines(), expected)
-        for selected in ((), B.TIMED_RESET_INSTANCES[:1], (*B.TIMED_RESET_INSTANCES, "other")):
-            with self.assertRaisesRegex(ValueError, "unreviewed.*receiver"):
-                B.timed_vendor_reset_sdc(raw, timed_instances=selected)
+        changed = B.timed_vendor_reset_sdc(raw).decode()
+        conditions = re.findall(r"(?m)^if \{(\$(?:aclr|clrn)_counter > 0 && .+)\} \{$", changed)
+        self.assertEqual(len(conditions), 2)
+        script = ["proc get_current_instance {} {return $::scope}", "set aclr_counter 1", "set clrn_counter 1"]
+        for condition in conditions:
+            for scope in (*B.TIMED_RESET_INSTANCES, *others):
+                script += ["set scope {" + scope + "}", "if {" + condition + "} {puts cut} else {puts timed}"]
+        result = subprocess.run([shutil.which("tclsh")], input="\n".join(script), text=True,
+                                capture_output=True, check=True, timeout=10)
+        self.assertEqual(result.stdout.splitlines(),
+                         (["timed"] * len(B.TIMED_RESET_INSTANCES) + ["cut"] * len(others)) * 2)
 
     def test_compile_refuses_regenerated_reset_cuts_before_linux_conversion(self):
         output, directory, hps = self.reset_timing_fixture()
@@ -345,24 +341,6 @@ class ScanoutBuildTests(unittest.TestCase):
         controller.write_bytes(controller.read_bytes() + b"\n")
         with self.assertRaisesRegex(ValueError, "derived source changed"):
             B.verify_hdmi_inputs(project, inputs, hps)
-
-    def test_bram_computer_board_without_the_edid_reader_is_accepted(self):
-        output, _, hps, _ = self.prepare()
-        project = output / "combined/hps/project"
-        inputs = json.loads((project.parent / "inputs.json").read_text())
-        inputs["computer"] = inputs["scanout"]
-        zx81 = B.HERE.parent / "zx81-hps"
-        generated = B.load(zx81 / "managed_bram.py", "bram_board_test").hdmi_board(
-            (zx81 / "board.v").read_text(), (B.HERE / "fes_de25_scanout_board.v").read_text())
-        board = project / "fes_mailbox/board.v"
-        board.write_text(generated)
-        def check():
-            return B.verify_hdmi_inputs(project, inputs, hps, profile="computer", board_file="board.v")
-        self.assertEqual(check()["input_stages"], 2)
-        for changed in ("HDMI_TX_INT", "hdmi_int_sync[1] || edid_busy"):
-            board.write_text(generated.replace("hdmi_int_sync[1])", changed + ")", 1))
-            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "bypassed synchronizer"):
-                check()
 
     def test_hdmi_derivation_refuses_unknown_raw_reads_and_incomplete_handshake(self):
         output, _, _, _ = self.prepare()

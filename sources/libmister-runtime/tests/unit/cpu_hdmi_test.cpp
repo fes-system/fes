@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/cpu_hdmi.hpp"
+#include "native/de25_nds_display.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -2509,6 +2510,119 @@ void TestWorkerTurnsThePicture()
 	}
 }
 
+void TestNdsPanels()
+{
+	using mister::CpuHdmiNdsLayout;
+	CpuHdmiWorker worker;
+	for (auto layout : {CpuHdmiNdsLayout::stacked, CpuHdmiNdsLayout::side_by_side}) {
+		const bool stacked = layout == CpuHdmiNdsLayout::stacked;
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::beam;
+		req.scale = CpuHdmiScaleMode::bilinear;
+		req.crt = CpuHdmiCrtMode::crt_full;
+		req.realtime = false;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)),
+			&status, false, layout).ok());
+		assert(status.mode == CpuHdmiDeliveryMode::frame && status.scale == CpuHdmiScaleMode::nearest);
+		assert(status.crt == CpuHdmiCrtMode::none);
+		const auto picture = worker.Picture();
+		assert(picture.x == (stacked ? 400 : 160) && picture.y == (stacked ? 0 : 180));
+		assert(picture.w == (stacked ? 480 : 960) && picture.h == (stacked ? 720 : 360));
+
+		// In-progress lines, another format and a malformed FV56 frame are
+		// all ineligible, even if newer than the committed pair of LCDs.
+		rig.SetFormatTrailer(0, 1, kCaptureMagicRgb565);
+		rig.SetCaptureProgress(0, 1, true, 512, 192, 160);
+		rig.CommitCapture(1, 2, 512, 192, kCaptureMagic);
+		rig.CommitCapture(2, 3, 512, 191, kCaptureMagicRgb565);
+		std::future<mister::CapturedFrame> raw, automatic;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::auto_select, &automatic).ok());
+		assert(raw.wait_for(std::chrono::milliseconds(10)) == std::future_status::timeout);
+		assert(rig.present_calls == 0);
+
+		// Differentiate left from right and odd from even pixels. Poison
+		// the unused pitch so a tightly packed source cannot pass.
+		auto pixel = [](unsigned x, unsigned y) {
+			return ((x * 37 + y * 289 + 1) & 0x7fffu) | ((x >> 8) << 15);
+		};
+		for (unsigned y = 0; y < 192; ++y) {
+			auto* row = rig.capture_mem.data() + y * CpuHdmiScaler::kCaptureRgb565StrideWords;
+			std::fill_n(row, CpuHdmiScaler::kCaptureRgb565StrideWords, 0xdeadbeefu);
+			for (unsigned x = 0; x < 512; x += 2)
+				row[x / 2] = pixel(x, y) | (pixel(x + 1, y) << 16);
+		}
+		rig.CommitCapture(0, 1, 512, 192, kCaptureMagicRgb565);
+		auto front = [&](unsigned count) {
+			for (unsigned i = 0; i < 1000 && rig.present_calls < count; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(rig.present_calls == count);
+			return rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords;
+		};
+		const auto* packed = front(1);
+		assert(rig.last_presented_crop);
+		assert(raw.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
+		assert(automatic.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
+		const auto original = raw.get(), shown = automatic.get();
+		assert(original.error.ok() && original.width == 512 && original.height == 192);
+		assert(original.capture_format == "fv56" && original.sequence == 1);
+		assert(shown.error.ok() && shown.width == (stacked ? 256u : 512u));
+		assert(shown.height == (stacked ? 384u : 192u) && shown.stride == shown.width * 3);
+		for (unsigned y = 0; y < 192; ++y) for (unsigned panel = 0; panel < 2; ++panel) {
+			const auto offset = (2 * y + panel) * 768;
+			assert(original.rgb24.compare(offset, 768, shown.rgb24,
+				stacked ? (192 * panel + y) * 768 : offset, 768) == 0);
+		}
+
+		// An overlay over a stopped capture must switch to full scanout
+		// without moving the picture. Pixel 0 is in the left pillarbox.
+		worker.SetOverlayVisible(true);
+		int fd;
+		assert(worker.DupOverlayFd(&fd).ok());
+		std::uint8_t slot;
+		assert(worker.OverlayBackSlot(&slot).ok());
+		void* map = mmap(nullptr, CpuHdmiScaler::kOverlaySlotBytes, PROT_READ | PROT_WRITE,
+			MAP_SHARED, fd, slot * CpuHdmiScaler::kOverlaySlotBytes);
+		close(fd);
+		assert(map != MAP_FAILED);
+		static_cast<std::uint32_t*>(map)[0] = 0xffc0ffee;
+		assert(munmap(map, CpuHdmiScaler::kOverlaySlotBytes) == 0);
+		MenuDisplayInfo info;
+		assert(worker.PublishOverlaySlot(slot, &info).ok());
+		const auto* full = front(2);
+		assert(!rig.last_presented_crop && full[0] == 0xffc0ffee);
+		using mister::native::De25NdsTouchPixel;
+		unsigned px, py;
+		assert(!De25NdsTouchPixel({160, 0, 960, 720}, 720, 440, &px, &py));
+		assert(!De25NdsTouchPixel(picture, 720, 440, nullptr, &py));
+		assert(!De25NdsTouchPixel(picture, 720, 440, &px, nullptr));
+		assert(!De25NdsTouchPixel(picture, -1, 440, &px, &py));
+		for (int y = 0; y < 720; ++y) for (int x = 0; x < 1280; ++x) {
+			const int dx = x - picture.x, dy = y - picture.y;
+			const bool touched = De25NdsTouchPixel(picture, x, y, &px, &py);
+			unsigned expected = 0xff000000u;
+			if (dx >= 0 && dx < picture.w && dy >= 0 && dy < picture.h) {
+				const unsigned panel = stacked ? dy / 360 : dx / 480;
+				const unsigned sx = (dx % 480) * 8 / 15, sy = (dy % 360) * 8 / 15;
+				assert(touched == (panel == 1));
+				if (touched) assert(px == sx && py == sy);
+				const unsigned p = pixel(sx + panel * 256, sy);
+				const unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+				expected |= ((r * 8 + r / 4) << 16) | ((g * 4 + g / 16) << 8) | (b * 8 + b / 4);
+			} else {
+				assert(!touched);
+			}
+			if (x >= 160 && x < 1120) assert(packed[y * 960 + x - 160] == expected);
+			if (x || y) assert(full[y * 1280 + x] == expected);
+		}
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 int main()
 {
 	TestScalerModesAndResolutions();
@@ -2533,6 +2647,7 @@ int main()
 	TestWorkerFollowsThePictureShape();
 	TestRotatedFrames();
 	TestWorkerTurnsThePicture();
+	TestNdsPanels();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
 	TestDisplayCaptureLeavesThePresenterAlone();

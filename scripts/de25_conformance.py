@@ -5,12 +5,9 @@ hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
-FogCast CLI commands (a fixture:<name> argument is that fixture's path, a
-game:<name> argument a file of the core's staged test game, and a local:<name>
-argument the file <name> in the directory that FES_DE25_LOCAL_MEDIA names, for
-media that may not be put in the repository, such as a game disc: without it
-the step fails), pad buttons, and host API steps, which read a path or put a
-JSON body to it.  A step
+FogCast CLI commands (a fixture:<name> argument is that fixture's path, and a
+game:<name> argument a file of the core's staged test game), pad buttons, and
+host API steps, which read a path or put a JSON body to it.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
@@ -58,8 +55,6 @@ import de25_boot_screen  # noqa: E402
 
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
 MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
-LOCAL_MEDIA_ENV = "FES_DE25_LOCAL_MEDIA"
-LOCAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HID_BASE = 0x1000
 COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.", "fes.machine.")
 
@@ -73,7 +68,7 @@ TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equa
 # Pad button codes of the host's input events. "coin" is the R button: the
 # MiSTer arcade cores name R as their default for Coin ("jn,...,R").
 PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
-               "coin": 112}
+               "x": 109, "coin": 112}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
 
@@ -1087,8 +1082,6 @@ def load_spec(path: Path = SPEC) -> dict:
             for arg in step.get("cli", []):
                 if arg.startswith("fixture:") and arg[len("fixture:"):] not in FIXTURES:
                     raise ValueError(f"{core}: unknown fixture {arg}")
-                if arg.startswith("local:") and not LOCAL_NAME.fullmatch(arg[len("local:"):]):
-                    raise ValueError(f"{core}: a local media name is one plain file name, not {arg}")
             expect = step.get("expect", {})
             if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
                                "saved_tapes_now", "boot_screen"}:
@@ -1111,16 +1104,6 @@ def load_spec(path: Path = SPEC) -> dict:
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
-
-
-def local_media(name: str) -> Path:
-    """The operator's copy of media that stays out of the repository: the
-    file `name` in the directory FES_DE25_LOCAL_MEDIA names."""
-    root = os.environ.get(LOCAL_MEDIA_ENV, "")
-    path = Path(root) / name
-    if not root or not LOCAL_NAME.fullmatch(name) or not path.is_file():
-        raise FixtureError(f"local media {name} not supplied: {LOCAL_MEDIA_ENV} names no directory holding it")
-    return path
 
 
 def reply_field(value: object, field: str) -> str:
@@ -1827,8 +1810,6 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                                 text = stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr)
                                 raise FixtureError(f"fixture {fixture.name} not built: {exc} {text[-300:]}") from exc
                             args.append(str(fixture))
-                        elif arg.startswith("local:"):
-                            args.append(str(local_media(arg[len("local:"):])))
                         elif arg.startswith("game:"):
                             args.append(str((games or Path()) / arg[len("game:"):]))
                         else:

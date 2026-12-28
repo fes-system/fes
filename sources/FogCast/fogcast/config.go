@@ -71,6 +71,7 @@ type Config struct {
 	Firmware            FirmwareConfig
 	Midi                MidiConfig
 	Net                 protocol.NetSettings
+	Serial              protocol.SerialSettings
 	CorePackages        CorePackagesConfig
 	FolderWatch         FolderWatchConfig
 	Metadata            MetadataConfig
@@ -194,6 +195,7 @@ type FirmwareConfig struct {
 	N64Boot        string
 	PsxBIOS        string
 	DreamcastBIOS  string
+	NDSSystemDir   string
 	DreamcastFlash string
 	// Mister is the user's own boot ROM files for MiSTer ports
 	// ([firmware.mister], keyed as misterBootROMs declares), each a clean
@@ -259,6 +261,7 @@ type fileConfig struct {
 	Firmware           *fileFirmware         `toml:"firmware"`
 	Midi               *fileMidi             `toml:"midi"`
 	Net                *fileNet              `toml:"net"`
+	Serial             *fileSerial           `toml:"serial"`
 	CorePackages       *fileCorePackages     `toml:"core_packages"`
 	Metadata           *fileMetadata         `toml:"metadata"`
 	LibraryMedia       []fileLibraryMedia    `toml:"library_media"`
@@ -274,6 +277,7 @@ type fileFirmware struct {
 	NeoGeoBIOS      string            `toml:"neogeo_bios"`
 	N64Boot         string            `toml:"n64_boot"`
 	PsxBIOS         string            `toml:"psx_bios"`
+	NDSSystemDir    string            `toml:"nds_system_dir"`
 	DreamcastBIOS   string            `toml:"dreamcast_bios"`
 	DreamcastFlash  string            `toml:"dreamcast_flash"`
 	Mister          map[string]string `toml:"mister"`
@@ -297,6 +301,13 @@ type fileNet struct {
 	Remote     string `toml:"remote"`
 	ListenPort uint16 `toml:"listen_port"`
 	Mac        string `toml:"mac"`
+}
+
+type fileSerial struct {
+	Mode       string `toml:"mode"`
+	Remote     string `toml:"remote"`
+	ListenPort uint16 `toml:"listen_port"`
+	TurboBaud  bool   `toml:"turbo_baud"`
 }
 
 type fileCorePackages struct {
@@ -425,6 +436,7 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, err
 	}
 	netCfg, err := normalizeNet(raw.Net)
+	serial, err := normalizeSerial(raw.Serial)
 	if err != nil {
 		return Config{}, err
 	}
@@ -488,6 +500,7 @@ func LoadConfig(path string) (Config, error) {
 		Firmware:            firmware,
 		Midi:                midi,
 		Net:                 netCfg,
+		Serial:              serial,
 		CorePackages:        corePackagesFrom(raw.CorePackages),
 		FolderWatch:         folderWatch,
 		Metadata:            metadata,

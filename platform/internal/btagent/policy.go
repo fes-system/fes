@@ -29,6 +29,9 @@ const (
 
 	attemptGap = 30 * time.Second
 	attemptMax = 3
+	// callWindow is how long the agent may connect a device after it paired
+	// or answered a scan. It allows one attempt, not a retry loop.
+	callWindow = attemptGap
 	// attemptCooldown expires the pairing lockout after repeated failures.
 	attemptCooldown = 5 * time.Minute
 )

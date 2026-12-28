@@ -326,6 +326,9 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	if !(protocol.MediaSlot{Unit: unit, Role: role}).Valid() || protocol.ValidateDigest(id) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
+	if de25PCE(descriptor) && (protocol.PceDiscExtension(protocol.MediaExtension(name)) || catalog.IsPceCDImage(name)) {
+		return nil, directCDPackageError("scan the disc in a PC Engine CD games folder, with its System Card in that folder's BIOS folder")
+	}
 	capability, ok := declaredCapabilityForSlot(descriptor, unit, role)
 	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -398,7 +401,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
 	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), extension: protocol.MediaExtension(name), unit: capability.Unit}
-	withBoot, err := withMisterBootROMs(descriptor, s.misterBootROMs, entryMedia)
+	withBoot, err := withMisterBootROMs(descriptor, s.misterBootFiles(descriptor), entryMedia)
 	if err != nil {
 		return nil, errors.Join(err, entryMedia.Close())
 	}

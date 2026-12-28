@@ -117,9 +117,62 @@ SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTE
           (b"    pc386_disk disk (\n",
            b"    pc386_de25_ata_paged disk (\n", 1))
 
+MACHINE_SERIAL = (
+    (b"    wire mpu_read, mpu_write, mpu_waitrequest, mpu_readdatavalid;\n",
+     b"    wire mpu_read, mpu_write, mpu_waitrequest, mpu_readdatavalid;\n"
+     b"    wire [28:0] ser_address;\n"
+     b"    wire ser_read, ser_write, ser_waitrequest, ser_readdatavalid;\n"
+     b"    wire [63:0] ser_writedata;\n"
+     b"    wire [7:0] ser_byteenable;\n"
+     b"    wire uart_tx_valid, uart_dtr, uart_rts, uart_rx_valid, uart_rx_ready;\n"
+     b"    wire uart_cts, uart_dsr, uart_ri, uart_dcd, uart_turbo_baud;\n"
+     b"    wire [7:0] uart_tx_byte, uart_rx_byte;\n", 1),
+    (b"        .mpu_uart_mode(mpu_uart_mode),\n",
+     b"        .mpu_uart_mode(mpu_uart_mode),\n"
+     b"        .uart_tx_valid(uart_tx_valid), .uart_tx_byte(uart_tx_byte),\n"
+     b"        .uart_dtr(uart_dtr), .uart_rts(uart_rts),\n"
+     b"        .uart_rx_valid(uart_rx_valid), .uart_rx_byte(uart_rx_byte), .uart_rx_ready(uart_rx_ready),\n"
+     b"        .uart_cts(uart_cts), .uart_dsr(uart_dsr), .uart_ri(uart_ri), .uart_dcd(uart_dcd),\n"
+     b"        .uart_turbo_baud(uart_turbo_baud),\n", 1),
+    (b"        .midi_left(midi_left), .midi_right(midi_right)\n    );\n",
+     b"        .midi_left(midi_left), .midi_right(midi_right)\n    );\n"
+     b"\n"
+     b"    /* verilator lint_off PINCONNECTEMPTY */\n"
+     b"    pc386_uart_bridge uart_bridge (\n"
+     b"        .clk(clk), .reset(port2_reset), .hold(cd_hold), .busy_out(),\n"
+     b"        .tx_valid(uart_tx_valid), .tx_byte(uart_tx_byte), .dtr_in(uart_dtr), .rts_in(uart_rts),\n"
+     b"        .rx_valid(uart_rx_valid), .rx_byte(uart_rx_byte), .rx_ready(uart_rx_ready),\n"
+     b"        .cts_out(uart_cts), .dsr_out(uart_dsr), .ri_out(uart_ri), .dcd_out(uart_dcd),\n"
+     b"        .turbo_baud_out(uart_turbo_baud),\n"
+     b"        .mem_address(ser_address), .mem_read(ser_read), .mem_write(ser_write),\n"
+     b"        .mem_writedata(ser_writedata), .mem_byteenable(ser_byteenable),\n"
+     b"        .mem_waitrequest(ser_waitrequest), .mem_readdatavalid(ser_readdatavalid),\n"
+     b"        .mem_readdata(p2_readdata)\n"
+     b"    );\n"
+     b"    /* verilator lint_on PINCONNECTEMPTY */\n", 1),
+    (b"        .mpu_waitrequest(mpu_waitrequest), .mpu_readdatavalid(mpu_readdatavalid),\n",
+     b"        .mpu_waitrequest(mpu_waitrequest), .mpu_readdatavalid(mpu_readdatavalid),\n"
+     b"        .ser_address(ser_address), .ser_read(ser_read), .ser_write(ser_write),\n"
+     b"        .ser_writedata(ser_writedata), .ser_byteenable(ser_byteenable),\n"
+     b"        .ser_waitrequest(ser_waitrequest), .ser_readdatavalid(ser_readdatavalid),\n", 1),
+)
+
 AT_CORE = (
     (b"    output wire mpu_uart_mode,\n",
      b"    output wire mpu_uart_mode,\n"
+     b"    // COM1 NS16550A UART (3F8h-3FFh, IRQ 4) bridge side\n"
+     b"    output wire uart_tx_valid,\n"
+     b"    output wire [7:0] uart_tx_byte,\n"
+     b"    output wire uart_dtr,\n"
+     b"    output wire uart_rts,\n"
+     b"    input wire uart_rx_valid,\n"
+     b"    input wire [7:0] uart_rx_byte,\n"
+     b"    output wire uart_rx_ready,\n"
+     b"    input wire uart_cts,\n"
+     b"    input wire uart_dsr,\n"
+     b"    input wire uart_ri,\n"
+     b"    input wire uart_dcd,\n"
+     b"    input wire uart_turbo_baud,\n"
      b"    // Paravirtualized Ethernet frame ring (300h-30Fh, IRQ 10) bridge side\n"
      b"    output wire net_access,\n"
      b"    output wire net_write,\n"
@@ -128,6 +181,26 @@ AT_CORE = (
      b"    output wire [15:0] net_wdata,\n"
      b"    input wire [15:0] net_rdata,\n"
      b"    input wire net_irq,\n", 1),
+    (b"    /* verilator lint_off PINCONNECTEMPTY */\n"
+     b"    pc386_uart #(.US_N(US_N), .US_D(US_D)) uart (\n"
+     b"        .clk(clk), .reset(reset),\n"
+     b"        .access(access && select_uart), .write(cycle_write), .address(port[2:0]),\n"
+     b"        .wdata(cycle_wdata[7:0]), .rdata(uart_data), .irq(irq4),\n"
+     b"        .rx_valid(1'b0), .rx_byte(8'h00),\n"
+     b"        .cts_in(1'b0), .dsr_in(1'b0), .ri_in(1'b0), .dcd_in(1'b0),\n"
+     b"        .tx_valid(), .tx_byte(), .dtr_out(), .rts_out()\n"
+     b"    );\n"
+     b"    /* verilator lint_on PINCONNECTEMPTY */\n",
+     b"    pc386_uart #(.US_N(US_N), .US_D(US_D)) uart (\n"
+     b"        .clk(clk), .reset(reset),\n"
+     b"        .access(access && select_uart), .write(cycle_write), .address(port[2:0]),\n"
+     b"        .wdata(cycle_wdata[7:0]), .rdata(uart_data), .irq(irq4),\n"
+     b"        .rx_valid(uart_rx_valid), .rx_byte(uart_rx_byte), .rx_ready(uart_rx_ready),\n"
+     b"        .cts_in(uart_cts), .dsr_in(uart_dsr), .ri_in(uart_ri), .dcd_in(uart_dcd),\n"
+     b"        .turbo_baud(uart_turbo_baud),\n"
+     b"        .tx_valid(uart_tx_valid), .tx_byte(uart_tx_byte),\n"
+     b"        .dtr_out(uart_dtr), .rts_out(uart_rts)\n"
+     b"    );\n", 1),
     (b"    wire select_mpu401 = io_cycle && port[15:1] == 15'h0198;\n",
      b"    wire select_mpu401 = io_cycle && port[15:1] == 15'h0198;\n"
      b"    wire select_net = io_cycle && port[15:4] == 12'h030;\n", 1),
@@ -546,7 +619,7 @@ def retarget_machine(source):
             raise ValueError("pc386 machine block changed")
         result = result[:first] + after + result[last:]
         changes.append({"removed_sha256": pinned, "removed_bytes": len(removed), "after": after.decode()})
-    for before, after, count in (*MACHINE_PAGED, *MACHINE_EXTRA, *MACHINE_NET):
+    for before, after, count in (*MACHINE_PAGED, *MACHINE_EXTRA, *MACHINE_SERIAL, *MACHINE_NET):
         if result.count(before) != count:
             raise ValueError("pc386 machine anchor changed")
         result = result.replace(before, after)
@@ -560,7 +633,7 @@ def retarget_system(source):
 
 
 def retarget_at_core(source):
-    """pc386_at_core with DE25 demand-paged ATA and paravirt Ethernet I/O wiring."""
+    """pc386_at_core with DE25 demand-paged ATA, COM1 UART, and paravirt Ethernet I/O wiring."""
     return _apply_replacements(source, AT_CORE, "DE25 pc386 AT core")
 
 
@@ -569,9 +642,94 @@ def retarget_io(source):
     return _apply_replacements(source, IO_NET, "DE25 pc386 IO decoder")
 
 
+UART_SERIAL = (
+    (b"    output wire       dtr_out,\n    output wire       rts_out\n);",
+     b"    output wire       dtr_out,\n    output wire       rts_out,\n"
+     b"    output wire       rx_ready,\n    input  wire       turbo_baud\n);", 1),
+    (b"    wire bit_tick = baud_base_tick && (baud_cnt == 16'd0);\n",
+     b"    wire bit_tick = turbo_baud ? us_tick : (baud_base_tick && (baud_cnt == 16'd0));\n", 1),
+    (b"    wire rx_pop  = rd_rbr && (rx_count != 5'd0) && !rx_clr;\n",
+     b"    assign rx_ready = fcr_en ? (rx_count < 5'd12) : (rx_count == 5'd0);\n"
+     b"    wire rx_pop  = rd_rbr && (rx_count != 5'd0) && !rx_clr;\n", 1),
+)
+
+
+def retarget_uart(source):
+    """pc386_uart with rx_ready backpressure and turbo_baud mode for DE25 serial bridge."""
+    return _apply_replacements(source, UART_SERIAL, "DE25 pc386 UART")
+
+
+PORT2_BRIDGES = (
+    (b"    output wire mpu_readdatavalid,\n    // Port 2\n",
+     b"    output wire mpu_readdatavalid,\n"
+     b"    // COM1 serial bridge: single-beat reads and writes\n"
+     b"    input wire [28:0] ser_address,\n"
+     b"    input wire ser_read, ser_write,\n"
+     b"    input wire [63:0] ser_writedata,\n"
+     b"    input wire [7:0] ser_byteenable,\n"
+     b"    output wire ser_waitrequest,\n"
+     b"    output wire ser_readdatavalid,\n"
+     b"    // Paravirtualized Ethernet frame ring bridge: single-beat reads and writes\n"
+     b"    input wire [28:0] net_address,\n"
+     b"    input wire net_read, net_write,\n"
+     b"    input wire [63:0] net_writedata,\n"
+     b"    input wire [7:0] net_byteenable,\n"
+     b"    output wire net_waitrequest,\n"
+     b"    output wire net_readdatavalid,\n"
+     b"    // Port 2\n", 1),
+    (b"    localparam [3:0] PLANE = 4'd0, PRESENT = 4'd1, CAPTURE = 4'd2, EMS = 4'd3, AUX = 4'd4, FDC = 4'd5, ATAPI = 4'd6, CDDA = 4'd7, MPU = 4'd8;\n",
+     b"    localparam [3:0] PLANE = 4'd0, PRESENT = 4'd1, CAPTURE = 4'd2, EMS = 4'd3, AUX = 4'd4, FDC = 4'd5, ATAPI = 4'd6, CDDA = 4'd7, MPU = 4'd8, SER = 4'd9, NET = 4'd10;\n", 1),
+    (b"    wire mpu_asks = mpu_read || mpu_write;\n",
+     b"    wire mpu_asks = mpu_read || mpu_write;\n"
+     b"    wire ser_asks = ser_read || ser_write;\n"
+     b"    wire net_asks = net_read || net_write;\n", 1),
+    (b"    wire [3:0] storage_choice =\n"
+     b"        (storage_rr == 3'd0) ? (aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : MPU) :\n"
+     b"        (storage_rr == 3'd1) ? (fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : AUX) :\n"
+     b"        (storage_rr == 3'd2) ? (atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : aux_asks ? AUX : FDC) :\n"
+     b"        (storage_rr == 3'd3) ? (cdda_asks ? CDDA : mpu_asks ? MPU : aux_asks ? AUX : fdc_asks ? FDC : ATAPI) :\n"
+     b"                               (mpu_asks ? MPU : aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : CDDA);\n",
+     b"    wire [3:0] storage_choice =\n"
+     b"        (storage_rr == 3'd0) ? (aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : ser_asks ? SER : NET) :\n"
+     b"        (storage_rr == 3'd1) ? (fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : ser_asks ? SER : net_asks ? NET : AUX) :\n"
+     b"        (storage_rr == 3'd2) ? (atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : ser_asks ? SER : net_asks ? NET : aux_asks ? AUX : FDC) :\n"
+     b"        (storage_rr == 3'd3) ? (cdda_asks ? CDDA : mpu_asks ? MPU : ser_asks ? SER : net_asks ? NET : aux_asks ? AUX : fdc_asks ? FDC : ATAPI) :\n"
+     b"        (storage_rr == 3'd4) ? (mpu_asks ? MPU : ser_asks ? SER : net_asks ? NET : aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : CDDA) :\n"
+     b"        (storage_rr == 3'd5) ? (ser_asks ? SER : net_asks ? NET : aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : MPU) :\n"
+     b"                               (net_asks ? NET : aux_asks ? AUX : fdc_asks ? FDC : atapi_asks ? ATAPI : cdda_asks ? CDDA : mpu_asks ? MPU : SER);\n", 1),
+    (b"               aux_asks || fdc_asks || atapi_asks || cdda_asks || mpu_asks;\n",
+     b"               aux_asks || fdc_asks || atapi_asks || cdda_asks || mpu_asks || ser_asks || net_asks;\n", 1),
+    (b"                      owner == CDDA ? cdda_address : owner == MPU ? mpu_address : aux_address;\n",
+     b"                      owner == CDDA ? cdda_address : owner == MPU ? mpu_address : owner == SER ? ser_address : owner == NET ? net_address : aux_address;\n", 1),
+    (b"                        owner == MPU ? (mpu_write ? 8'd1 : mpu_burstcount) :\n",
+     b"                        owner == MPU ? (mpu_write ? 8'd1 : mpu_burstcount) :\n"
+     b"                        (owner == SER || owner == NET) ? 8'd1 :\n", 1),
+    (b"                              owner == MPU ? mpu_read : owner == AUX && aux_read);\n",
+     b"                              owner == MPU ? mpu_read : owner == SER ? ser_read : owner == NET ? net_read : owner == AUX && aux_read);\n", 1),
+    (b"                               owner == CDDA ? cdda_write : owner == MPU ? mpu_write :\n",
+     b"                               owner == CDDA ? cdda_write : owner == MPU ? mpu_write : owner == SER ? ser_write : owner == NET ? net_write :\n", 1),
+    (b"                       owner == MPU ? mpu_writedata : owner == EMS ? ems_writedata : capture_writedata;\n",
+     b"                       owner == MPU ? mpu_writedata : owner == SER ? ser_writedata : owner == NET ? net_writedata : owner == EMS ? ems_writedata : capture_writedata;\n", 1),
+    (b"                        owner == MPU ? mpu_byteenable : owner == EMS ? ems_byteenable : 8'hff;\n",
+     b"                        owner == MPU ? mpu_byteenable : owner == SER ? ser_byteenable : owner == NET ? net_byteenable : owner == EMS ? ems_byteenable : 8'hff;\n", 1),
+    (b"    assign mpu_waitrequest = !(granted && owner == MPU) || waitrequest;\n",
+     b"    assign mpu_waitrequest = !(granted && owner == MPU) || waitrequest;\n"
+     b"    assign ser_waitrequest = !(granted && owner == SER) || waitrequest;\n"
+     b"    assign net_waitrequest = !(granted && owner == NET) || waitrequest;\n", 1),
+    (b"    assign mpu_readdatavalid = readdatavalid && head[11:8] == MPU;\n",
+     b"    assign mpu_readdatavalid = readdatavalid && head[11:8] == MPU;\n"
+     b"    assign ser_readdatavalid = readdatavalid && head[11:8] == SER;\n"
+     b"    assign net_readdatavalid = readdatavalid && head[11:8] == NET;\n", 1),
+    (b"                    else if (choice == MPU) storage_rr <= 3'd0;\n",
+     b"                    else if (choice == MPU) storage_rr <= 3'd5;\n"
+     b"                    else if (choice == SER) storage_rr <= 3'd6;\n"
+     b"                    else if (choice == NET) storage_rr <= 3'd0;\n", 1),
+)
+
+
 def retarget_port2(source):
-    """pc386_port2 with single-beat paravirt Ethernet bridge client."""
-    return _apply_replacements(source, PORT2_NET, "DE25 pc386 port 2")
+    """pc386_port2 with single-beat COM1 serial and paravirt Ethernet bridge clients."""
+    return _apply_replacements(source, PORT2_BRIDGES, "DE25 pc386 port 2")
 
 
 def _apply_replacements(source, replacements, label):

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // BeginSessionDisplay waits for local delivery and keyboard posts, then keeps
@@ -38,6 +40,11 @@ func (c *TargetController) BeginSessionDisplay(ctx context.Context, launcher boo
 	}
 	if launcher {
 		if err := c.ports.setDisplayFocusContext(ctx, true); err != nil {
+			c.lifecycle.Unlock()
+			return nil, err
+		}
+		if err := c.ports.touch.release(ctx, protocol.RuntimeInputIdentity{}); err != nil {
+			c.ports.finishDisplayFocus(false)
 			c.lifecycle.Unlock()
 			return nil, err
 		}
@@ -89,6 +96,9 @@ func (s *controllerPortsSink) finishDisplayFocus(focused bool) {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	if focused && !wasFocused {
+		_ = s.touch.release(ctx, protocol.RuntimeInputIdentity{})
+	}
 	settleLater := func() {
 		if focused && !wasFocused && s.hid != nil && binding != nil {
 			go func() {

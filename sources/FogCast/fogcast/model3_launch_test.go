@@ -38,6 +38,16 @@ func TestModel3ContractAndHeaders(t *testing.T) {
 	if !protocol.DeclaresModel3(desc) {
 		t.Fatalf("expected DeclaresModel3=true for %+v", desc)
 	}
+	alt := desc
+	alt.Core.ID = "org.model3-alt"
+	if !protocol.DeclaresModel3(alt) || !directCDPackageTakesDisc(alt) {
+		t.Fatal("expected non-fes.model3 core ID with Model 3 profile and loader interface accepted")
+	}
+	emptyID := desc
+	emptyID.Core.ID = ""
+	if protocol.DeclaresModel3(emptyID) || directCDPackageTakesDisc(emptyID) {
+		t.Fatal("expected empty core ID rejected for Model 3")
+	}
 	if !directCDPackageTakesDisc(desc) {
 		t.Fatal("expected directCDPackageTakesDisc=true for model3 package")
 	}

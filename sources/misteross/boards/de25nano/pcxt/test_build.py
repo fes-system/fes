@@ -60,8 +60,7 @@ class Derivations(unittest.TestCase):
                 self.assertNotIn(b"altddio", data, name)
                 self.assertNotIn(b"altsyncram", data, name)
                 self.assertNotIn(b"cyclonev_", data, name)
-        self.assertEqual(set(derived), {"pcxt_system_de25.sv", "sdram_addon_port_de25.v",
-                                        "fes_de25_computer_transport.v"})
+        self.assertEqual(set(derived), {"pcxt_system_de25.sv", "sdram_addon_port_de25.v"})
         # The DE10 machine sources are staged unchanged.
         for name in build.MACHINE_FILES:
             self.assertEqual(files[Path(name).name], (ROOT / "cores/fes-pcxt" / name).read_bytes(), name)

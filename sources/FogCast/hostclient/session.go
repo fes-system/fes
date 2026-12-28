@@ -80,6 +80,8 @@ type SessionCorePackage struct {
 	MediaUnits      []protocol.MediaUnitStatus `json:"media_units,omitempty"`
 	PersistenceMode string                     `json:"persistence_mode,omitempty"`
 	Composition     *SessionComposition        `json:"composition,omitempty"`
+	// The Stop deadline depends on the active native package profile.
+	ProgrammingProfile string `json:"programming_profile,omitempty"`
 	// ExpansionSocket is "empty" when the kit staged and its runtime echoed no
 	// composition for the rear socket on this load. Absent means not reported, not empty.
 	ExpansionSocket   string                       `json:"expansion_socket,omitempty"`

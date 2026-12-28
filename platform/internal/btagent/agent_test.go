@@ -654,8 +654,9 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 						return err
 					}
 					// After idle setup on owner :1.1, announce an existing stale-bonded
-					// pad so Connect fails with Key missing -> RemoveDevice without
-					// starting discovery while idle. After BlueZ owner :1.2 takes over,
+					// pad. It must not be called until the pairing window's scan sees
+					// it; then Connect fails with Key missing -> RemoveDevice. After
+					// BlueZ owner :1.2 takes over,
 					// verify setup counts and end cleanly.
 					if discoverableSets == 1 && !bonded && !devicePresent {
 						signal := &Message{
@@ -670,6 +671,7 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 						if err := writeMessage(conn, signal, encodeDeviceAddedState(gamepadPath, true)); err != nil {
 							return err
 						}
+						go postStartPairing()
 					} else if discoverableSets == 3 {
 						if registerCount != 2 || poweredSets != 3 || pairableSets != 6 || discoverableSets != 3 {
 							return fmt.Errorf("BlueZ restart setup counts: register=%d powered=%d pairable=%d discoverable=%d", registerCount, poweredSets, pairableSets, discoverableSets)
@@ -702,7 +704,21 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 				return err
 			}
 			startDiscoveryCount++
-			_ = startDiscoveryCount
+			if startDiscoveryCount == 1 {
+				if connectCount != 0 {
+					return errors.New("paired pad was called before a pairing window opened")
+				}
+				if err := writeDeviceProperties(conn, next(), gamepadPath, propRSSI(-50)); err != nil {
+					return err
+				}
+			}
+		case "StopDiscovery":
+			if !pairCompleted {
+				return errors.New("pairing window closed before a device had paired")
+			}
+			if err := reply(conn, next(), msg.Serial, "", nil); err != nil {
+				return err
+			}
 		case "GetManagedObjects":
 			body := sampleObjects()
 			if err := reply(conn, next(), msg.Serial, "a{oa{sa{sv}}}", body); err != nil {
@@ -819,7 +835,6 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 			if err := writeMessage(conn, &Message{Type: msgSignal, Serial: next(), Path: "/", Iface: objectsIface, Member: "InterfacesAdded", Signature: "oa{sa{sv}}"}, encodeDeviceAddedState(gamepadPath, false)); err != nil {
 				return err
 			}
-			go postStartPairing()
 		case "Connect":
 			if msg.Path != gamepadPath {
 				return errors.New("connected " + msg.Path)
@@ -989,8 +1004,10 @@ func TestSlowReconnectDoesNotBlockAnotherController(t *testing.T) {
 	}()
 	startSecond := make(chan struct{})
 	go func() {
+		a.allowCall(sleeping)
 		a.act(ctx, devInfo{Path: sleeping, Class: 0x508, Paired: true})
 		<-startSecond
+		a.allowCall(awake)
 		a.act(ctx, devInfo{Path: awake, Class: 0x508, Paired: true})
 	}()
 	for i, want := range []string{sleeping, awake} {
@@ -1046,6 +1063,7 @@ func TestBlueZOwnerLossCancelsReconnectWithoutRemovingNewOwnerBond(t *testing.T)
 		close(started)
 	}()
 	pad := devInfo{Path: gamepadPath, Class: 0x508, Paired: true}
+	a.allowCall(pad.Path)
 	a.act(ctx, pad)
 	select {
 	case <-started:
@@ -1078,6 +1096,7 @@ func TestBlueZOwnerLossCancelsReconnectWithoutRemovingNewOwnerBond(t *testing.T)
 func TestReconnectLimitDoesNotConsumeDeviceAttempt(t *testing.T) {
 	a := &agent{attempts: newAttempts(), bluezOwner: ":1.1", reconnects: maxReconnects}
 	pad := devInfo{Path: gamepadPath, Class: 0x508, Paired: true}
+	a.allowCall(pad.Path)
 	a.act(context.Background(), pad)
 	if !a.attempts.Start(pad, time.Now(), actionConnect) {
 		t.Fatal("full reconnect capacity consumed the waiting controller's retry")
@@ -1310,5 +1329,69 @@ func TestStaleBondRemovalClearsDeviceImmediately(t *testing.T) {
 	}
 	if a.pairDisconnected[gamepadPath] {
 		t.Fatal("pairDisconnected was not cleared after RemoveDevice")
+	}
+}
+
+func TestPairedPadIsCalledOnlyWhenDiscoverableInPairingWindow(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	pad := devInfo{Path: gamepadPath, Class: 0x508, Paired: true, Connected: true}
+	newAgent := func(window bool) *agent {
+		client, server := net.Pipe()
+		t.Cleanup(func() { client.Close(); server.Close() })
+		a := &agent{
+			bus: newBus(bufio.NewReader(client), client), attempts: newAttempts(), logged: map[string]time.Time{},
+			bluezOwner: ":1.1", devices: map[string]devInfo{gamepadPath: pad},
+			reconnectDone: make(chan reconnectResult, maxReconnects),
+			now:           func() time.Time { return now },
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // The started calls themselves are not under test.
+		a.reconnectCtx = ctx
+		if window {
+			a.pairingUntil = now.Add(time.Minute)
+		}
+		return a
+	}
+	signal := func(a *agent, props ...fixtureProp) {
+		t.Helper()
+		if err := a.onSignal(context.Background(), &Message{Path: gamepadPath, Member: "PropertiesChanged", Body: devicePropsBody(props...)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropped, seen := propBool("Connected", false), propRSSI(-50)
+
+	// The pad went to another console: neither the drop nor any later refresh
+	// may take it back.
+	a := newAgent(false)
+	signal(a, dropped)
+	signal(a, seen)
+	for range 20 {
+		now = now.Add(15 * time.Second)
+		a.act(context.Background(), a.devices[gamepadPath])
+	}
+	if a.reconnects != 0 {
+		t.Fatalf("dropped pad was called %d times with no pairing window", a.reconnects)
+	}
+
+	// A pairing window for some other pad does not take it back either.
+	a = newAgent(true)
+	signal(a, dropped)
+	a.act(context.Background(), a.devices[gamepadPath])
+	if a.reconnects != 0 {
+		t.Fatal("pad that no scan has seen was called in a pairing window")
+	}
+
+	// A pad the person put in pairing mode answers the scan and is called.
+	signal(a, seen)
+	if a.reconnects != 1 {
+		t.Fatalf("discoverable pad calls = %d, want 1", a.reconnects)
+	}
+	a.finishReconnect(context.Background(), <-a.reconnectDone)
+
+	// Being seen once does not start a retry loop.
+	now = now.Add(callWindow)
+	a.act(context.Background(), a.devices[gamepadPath])
+	if a.reconnects != 0 {
+		t.Fatal("pad was called again after its scan result expired")
 	}
 }

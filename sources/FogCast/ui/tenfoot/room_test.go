@@ -96,7 +96,7 @@ func TestRoomLaunchSelectsRequestedPackageBeforeOrdinaryLaunch(t *testing.T) {
 	}))
 	defer server.Close()
 	app := &App{client: NewClient(server.URL, server.Client()), launch: LaunchSnapshot{GameID: gameID, Phase: "launching"}}
-	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if len(calls) != 2 || calls[0] != "select" || calls[1] != "launch" {
 		t.Fatalf("launch order %v", calls)
 	}
@@ -329,7 +329,7 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 		launch:          LaunchSnapshot{GameID: gameID, Phase: "launching"},
 		launchPackageID: nextPackage, launchExpectedPackageID: oldPackage,
 	}
-	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if app.launch.Phase != "error" || !strings.Contains(app.launch.Message, "saved package selection changed") {
 		t.Fatalf("changed package was not reported as a conflict: %+v", app.launch)
 	}

@@ -74,17 +74,22 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 	})
 	mux.HandleFunc("POST /api/v1/session/launch", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			GameID       string `json:"game_id"`
-			Target       string `json:"target"`
-			ClientTsUTC  string `json:"client_ts_utc"`
-			ClientMonoMS *int64 `json:"client_mono_ms"`
-			FlightID     string `json:"flight_id"`
+			GameID       string                 `json:"game_id"`
+			Target       string                 `json:"target"`
+			NDS          *protocol.NDSSelection `json:"nds,omitempty"`
+			ClientTsUTC  string                 `json:"client_ts_utc"`
+			ClientMonoMS *int64                 `json:"client_mono_ms"`
+			FlightID     string                 `json:"flight_id"`
 		}
 		if err := decodeSingleJSON(w, r, &request); err != nil {
 			return
 		}
 		if protocol.ValidateGameID(request.GameID) != nil {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "game ID is invalid")
+			return
+		}
+		if request.NDS != nil && !request.NDS.Valid() {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid Nintendo DS card selection")
 			return
 		}
 		stamp := parseClientStamp(r, request.ClientTsUTC, request.ClientMonoMS, request.FlightID)
@@ -106,7 +111,7 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 			}
 		}
 		coordinator := requestSessionCoordinator(session, service, r, coordinatorTarget)
-		result, err := coordinator.launch(r.Context(), request.GameID, target, stamp)
+		result, err := coordinator.launch(r.Context(), request.GameID, target, stamp, request.NDS)
 		if err != nil {
 			writeSessionError(w, err)
 			return

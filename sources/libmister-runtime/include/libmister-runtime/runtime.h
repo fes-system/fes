@@ -271,6 +271,15 @@ struct Pc386MidiConfig {
     std::string soundfont_path;
 };
 
+// Optional DE25 pc386 COM1 serial bridge configuration (fes.fabric.pc386-serial).
+// mode: "off", "modem", "tcp_client", or "tcp_listen".
+struct Pc386SerialConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    bool turbo_baud = false;
+};
+
 // Optional DE25 pc386 paravirt Ethernet configuration (fes.fabric.pc386-net).
 // mode: "off", "nat", "ipx_client", "ipx_server", or "udp_l2".
 struct Pc386NetConfig {
@@ -782,6 +791,22 @@ struct DreamcastLaunchFiles {
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
+struct NdsLaunchFiles {
+    static bool ValidSaveBytes(std::uint32_t bytes)
+    {
+        return bytes == 512 || bytes == 8192 || bytes == 65536 || bytes == 262144 ||
+               bytes == 524288 || bytes == 1048576;
+    }
+
+    std::string image_path;
+    std::uint32_t save_bytes = 0;
+    std::string firmware_path;
+    std::string bios7_path;
+    std::string bios9_path;
+    std::string data_root;
+    std::string game_id;
+};
+
 struct Model3LaunchFiles {
     std::string image_path;
     std::string data_root;
@@ -997,6 +1022,9 @@ public:
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
+	// Optional DE25 pc386 COM1 serial bridge configuration.
+	virtual Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 serial is unavailable", "admission"}; }
 	// Optional DE25 pc386 paravirt Ethernet configuration.
 	virtual Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 net is unavailable", "admission"}; }
@@ -1004,6 +1032,8 @@ public:
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
+    virtual Error PrepareNds(AdmittedCorePackage*, const NdsLaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "DS loader unavailable", "admission"}; }
     virtual Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Model 3 loader unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
@@ -1098,6 +1128,11 @@ public:
 	virtual Error SendMouseRelative(std::int16_t, std::int16_t, std::uint8_t)
 	{
 		return {ErrorCode::unsupported_interface, "relative mouse is unavailable", "input"};
+	}
+	// Native lower LCD coordinates, already mapped by the presenter.
+	virtual Error SetNdsTouch(unsigned, unsigned, bool)
+	{
+		return {ErrorCode::unsupported_interface, "DS stylus is unavailable", "input"};
 	}
 	virtual Error SetKeyboardHid(const KeyboardHidRows&)
 	{
@@ -1285,6 +1320,8 @@ public:
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
+    Error LoadNdsCore(const std::string& directory, const std::string& package_id,
+        const NdsLaunchFiles&);
     Error LoadModel3Core(const std::string& directory, const std::string& package_id,
         const Model3LaunchFiles&);
 	Error LoadCore(const std::string& directory,
@@ -1296,6 +1333,7 @@ public:
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
 		const Pc386MidiConfig* midi = nullptr,
+		const Pc386SerialConfig* serial = nullptr,
 		const Pc386NetConfig* net = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
 	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
@@ -1356,6 +1394,9 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
+	// Absolute stylus snapshot on the physical 1280x720 HDMI surface.
+	Error SetNdsTouch(const std::string& instance, const std::string& package_id,
+		std::uint64_t generation, unsigned x, unsigned y, bool down);
 	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.

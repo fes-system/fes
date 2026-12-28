@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/input"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type observationControl struct {
@@ -99,6 +102,48 @@ func TestDreamcastControllerBinding(t *testing.T) {
 	observe(true, true)
 	status.ActivePackage.Descriptor.Target.ProgrammingProfile = "fes-gp-v1"
 	observe(true, false)
+}
+
+func TestNDSControllerBinding(t *testing.T) {
+	generation := uint64(4)
+	instance, id := strings.Repeat("1", 32), strings.Repeat("a", 64)
+	d := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: protocol.NDSCore, System: "nds"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.NDSProfile},
+		ABI:    corepackage.Contract{ID: "fes.computer", Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: protocol.NDSLoaderInterface, Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+			{ID: "fes.gamepad.ports", Major: 1, Required: true},
+		},
+	}
+	status := misterruntime.Protocol2Response{
+		OK: true, State: "running_development", Execution: "development",
+		RuntimeInstance: &instance, Generation: &generation,
+		ActivePackage: &misterruntime.Protocol2ActivePackage{PackageID: id, Descriptor: d},
+	}
+	observe := func(want *input.ControllerBinding, active ...misterruntime.Protocol2Interface) {
+		t.Helper()
+		status.Capabilities.ActiveInterfaces = active
+		rt := misterruntime.NewRuntime(observationControl{response: status}, "", 0, 0)
+		obs, err := observeRuntimeInput(context.Background(), rt)
+		if err != nil || !reflect.DeepEqual(obs.Binding, want) {
+			t.Fatalf("active %+v: binding %+v, error %v, want %+v", active, obs.Binding, err, want)
+		}
+	}
+	ports := misterruntime.Protocol2Interface{ID: "fes.gamepad.ports", Major: 1}
+	basic := &input.ControllerBinding{PackageID: id, Generation: generation}
+	observe(nil)
+	observe(nil, misterruntime.Protocol2Interface{ID: "fes.gamepad.ports", Major: 1, Minor: 1})
+	observe(basic, misterruntime.Protocol2Interface{ID: "fes.input.gamepad", Major: 1})
+	observe(&input.ControllerBinding{PackageID: id, Generation: generation, XY: true, Shoulders: true}, ports)
+	status.ActivePackage.Descriptor.Interfaces = d.Interfaces[1:] // same core ID, missing the DS loader
+	observe(basic, ports)
+	status.ActivePackage.Descriptor = d
+	status.ActivePackage.Descriptor.Core.ID = "fes.sms"
+	observe(basic, ports)
 }
 
 func TestObserveRuntimeInputDirectDevelopmentKeepsRuntimeIdentity(t *testing.T) {

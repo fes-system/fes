@@ -143,11 +143,13 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	}
 	a.attempts.ForgetConnect(result.dev.Path)
 	a.resetStaleBondRemoval(result.dev.Path)
+	a.allowCall(result.dev.Path)
 	dev := result.dev
 	if existing, ok := a.devices[result.dev.Path]; ok {
 		dev = existing
 	}
 	dev.Paired = true
+	a.pairedAddress = deviceAddress(dev)
 	if result.trustErr != nil {
 		a.logf("trust:"+dev.Path, "bluetooth: trust %s: %v", dev.Path, result.trustErr)
 	}
@@ -167,7 +169,9 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	a.publishSnapshot()
 	if !dev.Connected {
 		a.act(ctx, dev)
+		return
 	}
+	a.endPairingAfterPair(ctx)
 }
 
 func (a *agent) applyPairOutcome(result pairResult) {

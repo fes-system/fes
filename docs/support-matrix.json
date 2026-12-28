@@ -313,99 +313,6 @@
       "quality_tier": "utility"
     },
     {
-      "id": "fes.zx81",
-      "label": "`fes.zx81`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [
-        "fes-zx81"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
-      "recipe_gpu_router": null,
-      "producer_script": "scripts/build_fes_zx81_quartus.py",
-      "library_standing": "supported",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "1eecf877"
-      },
-      "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Settings: model (ZX81, ZX80, TS1000 or TS1500) and memory (16K or as sold), `fes.machine.model`. Media: format-3 `machine-rom` (the 8 KiB ZX81 ROM, then the 4 KiB ZX80 ROM) plus `fes.media.zx81-tape` and tape-write (`.p`, `.o` as a ZX80). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `supported`. Not in the bootstrap image. One core for the ZX81, ZX80, TS1000 and TS1500.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "sources/misteross/scripts/build_fes_zx81_oss.py",
-        "sources/misteross/scripts/build_fes_zx81_quartus.py",
-        "sources/misteross/cores/fes-zx81/quartus.lock",
-        "config/advisory-pnr-recipes.toml"
-      ],
-      "tier_role": "play",
-      "family": "zx81",
-      "variant": "ZX81",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-25",
-        "last_rtl_sha": "6442d2ec0",
-        "last_rtl_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "6442d2ec0",
-        "last_host_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_hil_pass": "2026-10-22",
-        "hil_note": "docs/validation/2026-10-22-spectrum-tape-ddr.md",
-        "hil_scope": "kit pass for fes.zx81, no tape; not image acceptance",
-        "open_issues": [
-          "#370",
-          "#1239"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "supported"
-      },
-      "quality_tier": "1",
-      "quartus_lock": {
-        "path": "sources/misteross/cores/fes-zx81/quartus.lock",
-        "version": "17.0.2 Build 602"
-      },
-      "primary_toolchain": "quartus",
-      "variants": [
-        {
-          "name": "ZX81",
-          "kind": "model"
-        },
-        {
-          "name": "ZX80",
-          "kind": "model"
-        },
-        {
-          "name": "TS1000",
-          "kind": "model"
-        },
-        {
-          "name": "TS1500",
-          "kind": "model"
-        }
-      ]
-    },
-    {
       "id": "fes.coleco",
       "label": "`fes.coleco`",
       "tier": "aging",
@@ -483,364 +390,6 @@
         "note": "Work toward Current is in progress and still needs work (media handling and the wider Coleco work)."
       },
       "quality_tier": "2-pending"
-    },
-    {
-      "id": "fes.sms",
-      "label": "`fes.sms`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-sms"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "bring-up/check oracle",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_sms_oss.py",
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-sms/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "9128800f"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-sms-quartus` is the Quartus 17.0.2 oracle, not the installed package. Do not use `fes.mastersystem`.",
-      "features": "Media: format-3 exact 32 KiB `cartridge-rom`. No mapper. Input: `fes.keyboard`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Outside the first-party catalog and bootstrap image. Named kit audio notes do not accept a later bitstream.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-sms/toolchain.lock",
-        "sources/misteross/scripts/build_fes_sms_oss.py"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-06",
-        "last_rtl_sha": "162e91d35",
-        "last_rtl_subject": "SMS: synchronous cartridge M10K lanes (no async M10K) (#545)",
-        "last_host_change": "2026-10-13",
-        "last_host_sha": "17afa0c4d",
-        "last_host_subject": "Retry a cancelled SMS digest fill on the next catalog load (#689)",
-        "last_hil_pass": "2026-09-29",
-        "hil_note": "docs/validation/2026-09-29-sms-shared-audio-hil.md",
-        "hil_scope": "kit diagnostic of one 32 KiB ROM; not commercial games",
-        "open_issues": [],
-        "media_gen": "linked-rom",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": "2-pending"
-    },
-    {
-      "id": "fes.sg1000",
-      "label": "`fes.sg1000`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-sg1000"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "bring-up/check oracle",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_sg1000_oss.py",
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "9128800f"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-sg1000-quartus` is the Quartus 17.0.2 oracle, not the installed package.",
-      "features": "Media: format-3 exact 16 KiB `cartridge-rom`. No startup media blob on the OSS producer. Input: `fes.gamepad.ports`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. Audio: SN76489 into HDMI I2S. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Outside the first-party catalog and bootstrap image. The earlier 1.2.0 and 1.3.0 kit diagnostics do not qualify the 1.4.0 application-ABI package.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "sources/misteross/scripts/build_fes_sg1000_oss.py"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-06",
-        "last_rtl_sha": "3afe947c7",
-        "last_rtl_subject": "SG-1000: synchronous cartridge M10K lanes (no async M10K) (#546)",
-        "last_host_change": "2026-10-03",
-        "last_host_sha": "d1965db1f",
-        "last_host_subject": "FogCast: kit-local pad drives SMS/Coleco/SG-1000 keyboard joystick matrix (#172) (#453)",
-        "last_hil_pass": "2026-09-29",
-        "hil_note": "docs/validation/2026-09-29-sg1000-shared-audio-hil.md",
-        "hil_scope": "kit diagnostic of one 16 KiB ROM; not commercial games",
-        "open_issues": [
-          "#495",
-          "#477"
-        ],
-        "media_gen": "linked-rom",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": "2-pending"
-    },
-    {
-      "id": "fes.apple2",
-      "label": "`fes.apple2`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-apple2"
-      ],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/cpu6502"
-      ],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_apple2_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-apple2/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "5fe55f3d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `apple2-firmware` plus read-only Disk II (`fes.media.apple2-floppy`), live-swappable 143,360-byte image. No write interface on the producer. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 shell raster. Display plane is Planned in `docs/display-pipeline.md`. CPU: shared `cpu6502`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Optional slot cards. Not in the bootstrap image. Core status says the shared-pin HIP seal on this lock remains open. No Apple ROM is shipped.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-apple2/toolchain.lock",
-        "sources/misteross/scripts/build_fes_apple2_oss.py",
-        "sources/misteross/cores/fes-common/rtl/cpu6502/README.md"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-06",
-        "last_rtl_sha": "03b040d02",
-        "last_rtl_subject": "Apple II: synchronous firmware and font M10Ks (no async M10K) (#549)",
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": "2026-09-27",
-        "hil_note": "docs/validation/2026-09-27-apple2-kit-diagnostic.md",
-        "hil_scope": "kit diagnostic with linked firmware and a live disk; not image acceptance",
-        "open_issues": [
-          "#773"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "2-pending"
-    },
-    {
-      "id": "fes.c64",
-      "label": "`fes.c64`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [
-        "fes-c64"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_c64_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Settings: model (PAL, NTSC, early NTSC or PAL-N C64, PAL or NTSC C64C), `fes.machine.model`. Media: read-only D64 (`fes.media.c64-disk`) and linked `c64-firmware`. No disk-write interface on the producer. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60. The producer requires `fes.video.session-display` and `fes.fabric.video.display-plane`, and `cores/fes-c64/rtl/top.v` instantiates `fes_display_plane`. `docs/display-pipeline.md` still lists this shell's plane as Planned. CPU: shared `cpu6502`, plus a native 1541. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Not in the bootstrap image. Dated kit notes accept only the packages they name. No Commodore ROM is shipped. One core for the PAL, NTSC, early NTSC and PAL-N C64 with the MOS6581 and the PAL and NTSC C64C with the MOS8580.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-c64/toolchain.lock",
-        "sources/misteross/cores/fes-c64/README.md",
-        "sources/misteross/scripts/build_fes_c64_oss.py",
-        "sources/misteross/cores/fes-c64/rtl/top.v"
-      ],
-      "tier_role": "play",
-      "family": "c64",
-      "variant": "PAL",
-      "display": "C64 (PAL, NTSC, early NTSC, PAL-N, C64C)",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-23",
-        "last_rtl_sha": "4c3562c1d",
-        "last_rtl_subject": "c64: support in-session disk selection through the shared display plane (#1032)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "045cbc707",
-        "last_host_subject": "Add a Commodore 64 setup room (#1052)",
-        "last_hil_pass": "2026-10-25",
-        "hil_note": "docs/validation/2026-10-24-c64-hps-ddr-reseal.md",
-        "hil_scope": "kit A BASIC screen on the resealed PAL package this core replaces; not image acceptance",
-        "open_issues": [
-          "#750",
-          "#775",
-          "#804"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "1",
-      "variants": [
-        {
-          "name": "PAL",
-          "kind": "model"
-        },
-        {
-          "name": "NTSC",
-          "kind": "model"
-        },
-        {
-          "name": "early NTSC",
-          "kind": "model"
-        },
-        {
-          "name": "PAL-N",
-          "kind": "model"
-        },
-        {
-          "name": "C64C",
-          "kind": "model"
-        }
-      ]
-    },
-    {
-      "id": "fes.riscv",
-      "label": "`fes.riscv`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-riscv"
-      ],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/riscv"
-      ],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_riscv.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "8f453ebc"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_riscv.py`); `make` forwards `GPU_ROUTER=`.",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: none. The package runs hand-assembled demonstration firmware. Input: `fes.gamepad`. No audio interface on the producer. HDMI: 160x120 framebuffer in the shared 720p raster. Display plane is Planned in `docs/display-pipeline.md`. CPU: `fes_rv32_cpu` in `cores/fes-common/rtl/riscv`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Not in the bootstrap image. Kit loads cited in core status accept only the packages they name.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "sources/misteross/scripts/build_fes_riscv.py",
-        "sources/misteross/cores/fes-common/rtl/riscv/README.md"
-      ],
-      "tier_role": "play",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-05",
-        "last_rtl_sha": "71d8ce600",
-        "last_rtl_subject": "Add an original RV32I CPU and the fes.riscv package on the HIP nextpnr lane (#525)",
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": "2026-10-04",
-        "hil_note": "docs/validation/2026-10-04-riscv-kit-a.md",
-        "hil_scope": "kit A development load; not image acceptance",
-        "open_issues": [],
-        "media_gen": "none",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "utility"
     },
     {
       "id": "sim.pong",
@@ -1160,7 +709,7 @@
       "oss_lock": null,
       "board": "none",
       "router": "DE25-Nano development source targeting Agilex 5.",
-      "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed; no recipe is registered.",
+      "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed. The registered DE25 recipe `fes.cdi` uses it for builds and kit tests.",
       "features": "The first-party SCC68070, MCD212 picture, MCD221 CD and sound, clock and non-volatile RAM, and the Digital Video board (MPEG-1 video and Layer II sound), with memory in board SDRAM. The disc is `fes.media.atapi-cd`. Input: `fes.mouse.relative` and `fes.gamepad.ports`, as the player's two pointing devices. No light gun, CD audio discs or saved non-volatile RAM.",
       "notes": "Written from the parts' documents; the board is the Philips CDI 490. Development builds have run ten CD-i titles on DE25-Nano kits, watched and not played: those builds had no pointer. It has no library entry. No Philips ROM is in the repository; the user supplies the 640 KiB firmware at launch.",
       "evidence": [
@@ -1354,8 +903,8 @@
       "oss_lock": null,
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
-      "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco, SMS and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), Coleco, SMS, SG-1000 and the Spectrum. No product core selects `fes_z80_fast`.",
+      "quartus": "No Quartus flow for the shared CPU. Coleco and RAM Tester have their own oracle targets.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for Coleco, and for the ZX81 and the Spectrum in their family repositories. No product core selects `fes_z80_fast`.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -1444,9 +993,9 @@
       "in_bootstrap_image": false,
       "oss_lock": null,
       "board": "none",
-      "router": "No place-and-route producer. Apple II and C64 authenticate their own locks.",
+      "router": "No place-and-route producer. The C64 authenticates its own lock.",
       "quartus": "No Quartus flow for this CPU.",
-      "features": "Not a system package. Verilog NMOS 6502 used by Apple II, C64 and the development 1541.",
+      "features": "Not a system package. Verilog NMOS 6502 used by the C64 and the development 1541.",
       "notes": "First-party FES RTL with an optional SO input for the 1541. Each machine needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/cpu6502/README.md",
@@ -1769,7 +1318,7 @@
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared library. Each consumer qualifies it in its own build.",
       "features": "Not a system package. Shared AY-3-8912 / YM2149 sound engine (`zonx_ay`, `YM2149` parameter): three tones, noise and envelopes, used by the ZX81 ZonX expansion, the Spectrum 128 AY and the Atari ST YM2149.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/ay` (moved from `cores/fes-zx81/expansions` for ADR 0013), checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/ay`, checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
       "evidence": [
         "sources/misteross/tests/test_zonx_ay.py"
       ],
@@ -1833,28 +1382,17 @@
     "quality_tier is not an input to the tier rule. It cites the forward plan's ladder."
   ],
   "needs_deano": [
-    "SMS and SG-1000 are outside the first-party catalog; their development recipes remain registered. Tier aging uses owned RTL on 2026-10-06 and kit diagnostics on 2026-09-29. The catalog flag was not used.",
     "Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.",
-    "Apple II kit diagnostic is 2026-09-27. Owned RTL is 2026-10-06 (#549). No later kit note was found.",
     "Open issues on each row are title matches, not a full blocker audit.",
     "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
-    "SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.",
-    "fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.",
-    "Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.",
+    "Revisit the pending tier 2 placement when Coleco meets the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
-  "display_groups": [
-    {
-      "label": "ZX81 (ZX81, ZX80, TS1000, TS1500)",
-      "ids": [
-        "fes.zx81"
-      ]
-    }
-  ],
+  "display_groups": [],
   "quality_policy": {
     "ladder_source": "docs/plans/forward-plan.md",
     "note": [
-      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco, SMS, SG-1000 and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.",
+      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco is a tier 2 candidate pending its port. The freshness tier is derived independently from dates.",
       "Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it."
     ],
     "quality_tiers": [
@@ -1866,12 +1404,12 @@
       {
         "id": "2-pending",
         "label": "Tier 2 pending",
-        "meaning": "The plan puts Coleco, SMS, SG-1000 and Apple II at tier 2 once they meet the port, and names no tier before that."
+        "meaning": "The plan puts Coleco at tier 2 once it meets the port, and names no tier before that."
       },
       {
         "id": "utility",
         "label": "Outside the ladder",
-        "meaning": "Utilities and demos: Pong, RAM Tester and RISC-V."
+        "meaning": "Utilities and demos: Pong and RAM Tester."
       }
     ]
   },
@@ -1903,32 +1441,6 @@
       }
     ],
     "machines": [
-      {
-        "label": "ZX81 family",
-        "cells": {
-          "fes.zx81": "builds"
-        },
-        "issues": [
-          2262,
-          1568,
-          1875,
-          2527,
-          2659
-        ],
-        "proven": "nothing for the one core yet. The four packages it replaces, one per model with stock RAM, passed claim K12, 4–5 December 2026 (`docs/validation/2026-12-05-de25-zx81-family-k12/`): ZX81, ZX80 and TS1500 were kit-accepted and TS1000 was sealed.",
-        "missing": "a smoke and conformance run of the one core, then the game corpus on its models. The 2 KiB TS1000 dropped typed keys in K12 (#2659), and one TS1500 smoke `home_after_stop` was black in K12s7. Zon X and 16K carts wait on expansions."
-      },
-      {
-        "label": "C64",
-        "cells": {
-          "fes.c64": "builds"
-        },
-        "issues": [
-          2262
-        ],
-        "proven": "nothing for the one core yet. The PAL package it replaces had an HDMI frame and D64 mount (#2234) and passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
-        "missing": "a smoke and conformance run of the one core; typed keyboard input; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review."
-      },
       {
         "label": "PC/XT",
         "cells": {

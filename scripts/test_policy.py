@@ -85,10 +85,9 @@ DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
 DE25_COMBINED_PROOF_FILES = (
     'sources/misteross/boards/de25nano/link-proof/fpga/shell.v',
     'sources/misteross/boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
-    'sources/misteross/boards/de25nano/machine/transport.py',
     'sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v',
-    'sources/misteross/boards/de25nano/zx81-hps/fes_de25_computer.v',
-    'sources/misteross/boards/de25nano/zx81-hps/generated/fes_de25_computer.vh',
+    'sources/misteross/boards/de25nano/shared-rtl/fes_de25_computer_transport.v',
+    'sources/misteross/boards/de25nano/shared-rtl/generated/fes_de25_computer.vh',
     'sources/misteross/cores/fes-common/generated/fes_computer.vh',
     'sources/libmister-runtime/include/libmister-runtime/runtime.h',
     'sources/libmister-runtime/src/native/de25_computer.cpp',
@@ -152,8 +151,7 @@ VIDEO_FILES = frozenset({
 VIDEO_ROOTS = ('sources/misteross/scripts', 'sources/misteross/expansion',
                'sources/misteross/toolchain.lock', 'sources/misteross/toolchains',
                'sources/misteross/cores/fes-common', 'sources/misteross/cores/fes-coleco',
-               'sources/misteross/cores/fes-c64',
-               'sources/misteross/cores/fes-ramtest', 'sources/misteross/cores/fes-zx81',
+               'sources/misteross/cores/fes-ramtest',
                'sources/FogCast/corepackage', 'sources/FogCast/corecatalog')
 # Host consumers of package/video admission; their *_test.go files stay routine.
 VIDEO_CONSUMER_ROOTS = ('sources/FogCast/catalog', 'sources/FogCast/fogcast')

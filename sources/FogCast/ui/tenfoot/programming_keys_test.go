@@ -1,6 +1,94 @@
 package tenfoot
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+)
+
+func TestProgrammingSinclairLegends(t *testing.T) {
+	for _, variant := range []string{"zx80", "zx81", "ts1000", "ts1500"} {
+		rows := sinclairProgrammingRows(variant)
+		for i, row := range zx81Keyboard {
+			for j, key := range row {
+				if got := rows[i][j]; got.usage != key.usage || got.width != key.width {
+					t.Errorf("%s changed the physical key at %d,%d to %+v", variant, i, j, got)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		variant       string
+		mods, usage   uint8
+		label, legend string
+	}{
+		{"zx80", 0, 0x14, "Q", "NEW"},
+		{"zx80", 0, 0x1a, "W", "LOAD"},
+		{"zx80", 0, 0x12, "O", "PRINT"},
+		{"zx80", 0, 0x13, "P", ""},
+		{"zx80", 0, 0x04, "A", "LIST"},
+		{"zx80", 0, 0x16, "S", "STOP"},
+		{"zx80", 0, 0x28, "NEWLINE", "↵"},
+		{"zx80", 2, 0x28, "SHIFT + NEWLINE", "EDIT"},
+		{"zx80", 2, 0x1e, "SHIFT + 1", "NOT"},
+		{"zx80", 2, 0x26, "SHIFT + 9", "HOME"},
+		{"zx80", 2, 0x13, "SHIFT + P", "*"},
+		{"zx80", 0x20, 0x1c, "SHIFT + Y", "\""},
+		{"zx80", 2, 0x05, "SHIFT + B", "OR"},
+		{"zx80", 0, 0x2a, "SHIFT + 0", "RUBOUT"},
+		{"ts1000", 0, 0x28, "ENTER", "↵"},
+		{"ts1000", 2, 0x28, "SHIFT + ENTER", "FUNCTION"},
+		{"ts1000", 0, 0x2a, "SHIFT + 0", "DELETE"},
+		{"ts1500", 0, 0x28, "ENTER", "↵"},
+		{"ts1500", 0, 0x2a, "SHIFT + 0", "DELETE"},
+		{"ts1500", 0, 0x13, "P", "PRINT"},
+		{"zx81", 2, 0x28, "SHIFT + NEWLINE", "FUNCTION"},
+		{"zx81", 0, 0x2a, "SHIFT + 0", "RUBOUT"},
+	} {
+		hid := programmingChord{8: uint16(tc.mods)}
+		hid.press(tc.usage)
+		last := programmingKeys("zx81", hid)
+		label, legend := last.readout(tc.variant, sinclairProgrammingRows(tc.variant))
+		if label != tc.label || legend != tc.legend {
+			t.Errorf("%s modifiers %#x usage %#x read %q (%q), want %q (%q)", tc.variant, tc.mods, tc.usage, label, legend, tc.label, tc.legend)
+		}
+	}
+}
+
+func TestProgrammingZX80ShiftGraphics(t *testing.T) {
+	dev, err := gfx.NewSoftware(48, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	p := programmingPanel{dev: dev, variant: "zx80"}
+	shift := programmingChord{8: guestShiftBit}
+	// Each row is an 8x8 glyph from the open ROM in keyboard order.
+	for i, want := range [...]uint64{
+		0xf0f0f0f0f0f0f0f0, 0x00000000ffffffff, 0xf0f0f0f000000000, 0x0f0f0f0f00000000, 0x00000000aa55aa55,
+		0xaa55aa55aa55aa55, 0x0f0f0f0ff0f0f0f0, 0x00000000f0f0f0f0, 0x000000000f0f0f0f, 0xaa55aa5500000000,
+	} {
+		key := zx80Keyboard[1+i/5][i%5] // QWERT and ASDFG
+		legend := shift.legend("zx80", i%5, key)
+		for _, size := range []int{16, 25} { // keycap and last key readout
+			dev.Clear(gfx.Color{})
+			p.text(24, 24, 40, size, legend, gfx.RGB(255, 255, 255), 0)
+			scale := size / 8
+			var got uint64
+			for y := range 8 {
+				for x := range 8 {
+					got <<= 1
+					if rgba(dev.Framebuffer(), 24+(x-4)*scale+1, 24+(y-4)*scale+1)[3] != 0 {
+						got |= 1
+					}
+				}
+			}
+			if got != want {
+				t.Errorf("Shift+%s size %d rendered %016x, want %016x", key.label, size, got, want)
+			}
+		}
+	}
+}
 
 func TestProgrammingChordReadout(t *testing.T) {
 	for _, tc := range []struct {

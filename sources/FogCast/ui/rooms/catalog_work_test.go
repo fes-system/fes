@@ -104,9 +104,9 @@ func testCatalogRoomDraws(t *testing.T, early bool) {
 		}
 	}
 	r.work.calls = nil
-	r.Input("filter_next")
+	r.Activate("tab:2")
 	draws("empty tab", 1)
-	r.Input("filter_prev")
+	r.Activate("tab:1")
 	draws("back", 1)
 	svc.mu.Lock()
 	svc.snap.Jobs = []CatalogJobItem{{ID: "job", Kind: "core", TargetID: "fes.core2", Label: "Computer number 2", Phase: "downloading", Downloaded: 40, Total: 100}}

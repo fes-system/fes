@@ -54,7 +54,7 @@ struct Rig {
         tick(false, false, 0);
         cpu.reset = 0;
         cpu.eval();
-        expect("reset pc",cpu.pc,entry & ~1u);
+        expect("reset pc",cpu.pc,entry & (entry & 1 ? ~1u : ~3u));
         expect("reset T",cpu.thumb,entry & 1);
         expect("reset fetch",cpu.valid && cpu.fetch,1);
         expect("CP15 reset",cpu.cp15_control,v5 ? 0x78 : 0);
@@ -244,6 +244,43 @@ static void shift_counts(Rig &r) {
     r.issue(0xe0802830,false); // ADD r2,r0,r0,LSR r8
     r.tick(true,false,0);
     expect("forwarded shift count",r.get(2),value + (value >> 21));
+}
+
+// GBATEK, Mis-aligned LDRH,LDRSH. Use the same word and offsets for
+// ARM and Thumb. On an odd address ARM7 rotates the unsigned result
+// and sign-extends a byte for LDRSH. ARM9 aligns both reads down.
+static void halfword_reads(Rig &r) {
+    constexpr u32 word = 0x7f3b81a5;
+    constexpr u32 half[] = {0x81a5, v5 ? 0x81a5 : 0xa5000081, 0x7f3b, v5 ? 0x7f3b : 0x3b00007f};
+    constexpr u32 sign[] = {0xffff81a5, v5 ? 0xffff81a5 : 0xffffff81, 0x7f3b, v5 ? 0x7f3b : 0x7f};
+    for (u32 offset=0; offset<4; ++offset) {
+        r.reset(0x102); // ARM reset must discard bit 1.
+        r.mem[128] = word;
+        r.set(0,0x200);
+        r.set(1,offset);
+        r.step(0xe19020b1); // LDRH r2,[r0,r1]
+        expect("ARM LDRH register",r.get(2),half[offset]);
+        r.step(0xe19020f1); // LDRSH r2,[r0,r1]
+        expect("ARM LDRSH register",r.get(2),sign[offset]);
+        r.step(0xe1d020b0 | offset);
+        expect("ARM LDRH immediate",r.get(2),half[offset]);
+        r.step(0xe1d020f0 | offset);
+        expect("ARM LDRSH immediate",r.get(2),sign[offset]);
+
+        for (u32 start : {0x101u,0x103u}) {
+            r.reset(start);
+            r.mem[128] = word;
+            r.step(0x2080); // MOVS r0,#128
+            r.step(0x0080); // LSLS r0,r0,#2
+            r.step(0x2100 | offset);
+            r.step(0x5a42); // LDRH r2,[r0,r1]
+            r.step(0x601a); // STR r2,[r3]
+            r.step(0x5e42); // LDRSH r2,[r0,r1]
+            r.step(0x605a); // STR r2,[r3,#4]
+            expect("Thumb LDRH",r.mem[0],half[offset]);
+            expect("Thumb LDRSH",r.mem[1],sign[offset]);
+        }
+    }
 }
 
 static void memory(Rig &r) {
@@ -636,6 +673,59 @@ static void exceptions(Rig &r) {
     expect("write SPSR",r.status(),0x1f);
 }
 
+static void region_registers(Rig &r) {
+    r.reset();
+    if (!v5) {
+        r.step(0xee050f50,true); // MCR p15,0,r0,c5,c0,2
+        r.step(0xee151f10,true); // MRC p15,0,r1,c5,c0,0
+        return;
+    }
+    auto write = [&](unsigned crn, unsigned op2, u32 value, unsigned crm = 0) {
+        r.set(0,value);
+        r.step(0xee000f10 | (crn << 16) | (op2 << 5) | crm);
+    };
+    auto read = [&](unsigned crn, unsigned op2, unsigned crm = 0) {
+        r.step(0xee101f10 | (crn << 16) | (op2 << 5) | crm);
+        return r.get(1);
+    };
+    // Two encodings of the same eight fields per side. Exercise every
+    // standard value in every position and both extended read-only values.
+    for (unsigned side : {0,1}) {
+        const unsigned ext = side+2;
+        write(5,ext^1,0x56102356);
+        for (unsigned n = 0; n < 8; ++n) {
+            for (u32 permission : {5u,6u,0u,1u,2u,3u}) {
+                const u32 wide = permission << (4*n);
+                const u32 narrow = (permission & 3) << (2*n);
+                write(5,ext,wide);
+                expect("extended permission",read(5,ext),wide);
+                expect("standard permission view",read(5,side),narrow);
+                write(5,side,0xffff0000 | narrow);
+                expect("standard permission",read(5,side),narrow);
+                expect("standard clears extension",read(5,ext),(permission & 3) << (4*n));
+                expect("other access permissions",read(5,ext^1),0x56102356);
+            }
+        }
+        write(5,ext,0x56565656);
+        write(5,side,0xe4e4);
+        expect("replace all eight permissions",read(5,ext),0x32103210);
+    }
+
+    write(2,0,0xffffff96);
+    write(2,1,0xffffff69);
+    write(3,0,0xffffffc3);
+    for (unsigned n = 0; n < 8; ++n)
+        write(6,0,0x02000fd7 | (n << 12),n); // 4 KiB regions, reserved bits set
+    expect("data cacheable",read(2,0),0x96);
+    expect("instruction cacheable",read(2,1),0x69);
+    expect("bufferable",read(3,0),0xc3);
+    for (unsigned n = 0; n < 8; ++n)
+        expect("region descriptor",read(6,0,n),0x02000017 | (n << 12));
+    r.reset();
+    for (unsigned n = 0; n < 8; ++n)
+        expect("region disabled at reset",read(6,0,n) & 1,0);
+}
+
 static void control(Rig &r) {
     r.reset();
     if (!v5) {
@@ -755,9 +845,11 @@ int main() {
     thumb(rig);
     exceptions(rig);
     control(rig);
+    region_registers(rig);
     load_pc(rig);
     paired_writes(rig);
     pc_operands(rig);
+    halfword_reads(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }

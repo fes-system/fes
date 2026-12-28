@@ -354,7 +354,7 @@ def qualified_cells(store):
                 or qualification["receipt"].get("hil_check_sha256") != request.get("hil", {}).get("sha256")):
             raise ValueError("DE10 pc386 object needs FreeDOS kit acceptance and verified restore: " + identity)
         provenance = {}
-        candidate_arguments(root / "prepared.json", provenance)
+        candidate_arguments(root / "prepared.json", provenance, native=request.get("native"))
         if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
                 board, core, provenance["package_id"], provenance["prepared_sha256"]):
             raise ValueError("qualification and package identities differ for " + name)
@@ -431,6 +431,21 @@ def family_options(scratch, registry=cores.REGISTRY):
     return paths
 
 
+def family_firmware(scratch, registry=cores.REGISTRY):
+    """The open ROMs the pinned native families declare: (native, entry) pairs, read at each pin."""
+    import native_core
+    found = []
+    for native in cores.natives(registry):
+        work = Path(scratch) / native.family
+        family = cores.check_native(native, work)
+        name = f"cores/fes-{native.family}/{bundled_firmware.FAMILY_FIRMWARE}"
+        if name in family["files"]:
+            text = native_core.blob(work, native.commit, name).decode()
+            found += [(native, entry) for entry in
+                      bundled_firmware.read_family_firmware(text, f"{native.repo} {name}", family["cores"])]
+    return found
+
+
 def official_spec(spec_path):
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
@@ -447,34 +462,55 @@ def official_spec(spec_path):
 
 
 def build_firmware(spec_path, spec, scratch):
-    """Build only generated-firmware/<id> entries, in private publisher scratch."""
+    """Build only generated-firmware/<id> entries, in private publisher scratch.
+
+    A pinned family's ROM is built in the tree assembled from its repository.
+    """
+    import native_core
     catalog = Path(spec_path).resolve().parent
     generated = catalog / "generated-firmware"
-    recipes = {entry["id"]: entry for entry in bundled_firmware.CATALOG_FIRMWARE}
+    wanted = [item for item in spec.get("firmware", []) if Path(item["dir"]).is_relative_to(generated)]
+    if not wanted:
+        return []
+    scratch = Path(scratch).resolve()
+    pins = scratch / "firmware-pins"
+    pins.mkdir()
+    recipes = {}
+    for native, entry in [*((None, entry) for entry in bundled_firmware.catalog_firmware(ROOT)),
+                          *family_firmware(pins)]:
+        if entry["id"] in recipes:
+            raise ValueError(f"two declarations of generated firmware {entry['id']}")
+        recipes[entry["id"]] = (native, entry)
     selected = {}
-    for item in spec.get("firmware", []):
+    for item in wanted:
         directory = Path(item["dir"])
-        if not directory.is_relative_to(generated):
-            continue
         name = directory.name
         if directory.parent != generated or name not in recipes:
             raise ValueError(f"unknown generated firmware directory: {directory}")
         if name in selected:
             raise ValueError(f"duplicate generated firmware: {name}")
         selected[name] = item
-    if not selected:
-        return []
 
     pin = tomllib.loads((catalog.parent / "fes.toml").read_text()).get("commit")
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True,
                           capture_output=True, text=True).stdout.strip()
     if pin != head:
         raise ValueError(f"generated firmware requires the pinned FES checkout {pin}, got {head}")
-    output = Path(scratch).resolve() / "generated-firmware"
-    manifests = bundled_firmware.stage_catalog(output, root=ROOT, commit=head,
-                                               firmware=[recipes[name] for name in selected])
-    for name, item in selected.items():
-        item["dir"] = str(output / name)
+    # One stage per source: this checkout, then each family's assembled tree.
+    sources = {}
+    for name in selected:
+        native, entry = recipes[name]
+        sources.setdefault(native, []).append(entry)
+    manifests = []
+    for native, entries in sources.items():
+        root, commit = ROOT, head
+        output = scratch / "generated-firmware" / (native.family if native else "fes")
+        if native:
+            root = scratch / "assembled" / native.family
+            commit = native_core.assemble(ROOT, native.repo, native.commit, root)["assembled_commit"]
+        manifests += bundled_firmware.stage_catalog(output, root=root, commit=commit, firmware=entries)
+        for entry in entries:
+            selected[entry["id"]]["dir"] = str(output / entry["id"])
     return manifests
 
 

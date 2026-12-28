@@ -318,13 +318,9 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.saveSettingsTargetsLocked()
 		}
-	case "add-library":
+	case settingsAddGamesID:
 		if cmd == CmdSelect {
-			a.addSettingsLibraryLocked()
-		}
-	case "save-libraries":
-		if cmd == CmdSelect {
-			a.saveSettingsLibrariesLocked()
+			a.openGamesPlacesLocked()
 		}
 	case "rescan-folders":
 		if cmd == CmdSelect {
@@ -403,8 +399,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
-		} else if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
-			a.handleSettingsFamilyFolderRowLocked(cmd, sysID)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
@@ -486,7 +480,7 @@ func (a *App) openCatalogRoomLocked() {
 		return
 	}
 	a.settingsOpen = false
-	a.openRoomLocked("example.catalog")
+	a.openRoomLocked(catalogRoomID)
 }
 
 func clampSettingsIdle(seconds int) int {

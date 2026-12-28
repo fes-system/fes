@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -65,6 +66,29 @@ func TestDeclaredCoreMediaCapabilitiesFormat6CartridgePlusDisk(t *testing.T) {
 	slots := DeclaredMediaSlots(d)
 	if len(slots) != 2 || slots[0] != (MediaSlot{Unit: 0, Role: CartridgeRole}) || slots[1] != (MediaSlot{Unit: 1, Role: DiskRole}) {
 		t.Fatalf("DeclaredMediaSlots = %+v", slots)
+	}
+}
+
+// A MiSTer core's menu entries for different types of one kind of file are one
+// place to put a file. Slots with their own limits stay apart.
+func TestDeclaredFormat6SlotsForMoreFileTypesAreOneSelection(t *testing.T) {
+	slot := func(id string, index, maximum int64, extensions ...string) corepackage.MediaSlotDescriptor {
+		return corepackage.MediaSlotDescriptor{ID: id, Kind: "cartridge", Transport: "mister-ioctl", TargetIndex: index,
+			Extensions: extensions, MinBytes: 1, MaxBytes: maximum}
+	}
+	d := corepackage.Descriptor{Format: 6, ABI: corepackage.Contract{ID: "fes.mister-shell", Major: 1, Minor: 1},
+		Media: &corepackage.MediaDeclaration{Slots: []corepackage.MediaSlotDescriptor{
+			slot("cartridge", 1, 1<<20, ".col", ".bin"), slot("sg1000_cartridge", 2, 1<<20, ".sg")}}}
+	caps := DeclaredCoreMediaCapabilities(d)
+	if len(caps) != 1 || caps[0].Role != CartridgeRole || !slices.Equal(caps[0].Extensions, []string{".col", ".bin", ".sg"}) {
+		t.Fatalf("capabilities = %+v", caps)
+	}
+	if got := d.Media.Slots[0].Extensions; !slices.Equal(got, []string{".col", ".bin"}) {
+		t.Fatalf("the package's own slot changed: %v", got)
+	}
+	d.Media.Slots[1].MaxBytes = 48 << 10
+	if caps := DeclaredCoreMediaCapabilities(d); len(caps) != 2 {
+		t.Fatalf("slots with other limits were joined: %+v", caps)
 	}
 }
 

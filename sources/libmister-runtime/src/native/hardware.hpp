@@ -35,11 +35,13 @@ class MenuDisplay;
 class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
+class De25NdsLoader;
 class De25Model3Loader;
 struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
 class Pc386NetService;
+class Pc386SerialService;
 
 class Clock {
 public:
@@ -142,6 +144,7 @@ public:
 	// offers none, the interface stays refused as on a DE10 without the boot
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
+	void SetNdsLoader(De25NdsLoader* loader) { nds_loader_ = loader; }
 	void SetModel3Loader(De25Model3Loader* loader) { model3_loader_ = loader; }
 	void SetPrShellDriver(CoreDriver* driver) { pr_shell_driver_ = driver; }
 	Error AttachPersistentShellDriver(CoreDriver* driver,
@@ -194,6 +197,7 @@ public:
 	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
 	Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&) override;
+	Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -209,6 +213,7 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
 	Error QueueDreamcastFrame(std::future<DreamcastFrame>*) override;
 	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
+	Error PrepareNds(AdmittedCorePackage*, const NdsLaunchFiles&) override;
 	Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
@@ -224,6 +229,7 @@ public:
 	Error LoadComputerMediaLive(const std::string& path) override;
 	Error ClearComputerMedia() override;
 	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge = {}) override;
+	Error SetNdsTouch(unsigned x, unsigned y, bool down) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override;
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
 	bool KeyboardPending() override { return keyboard_pending_; }
@@ -257,6 +263,7 @@ private:
  MenuMemory* menu_window_;
  DiskWindow* disk_window_;
  De25HpsWindow* hps_window_ = nullptr;
+ De25NdsLoader* nds_loader_ = nullptr;
  De25Model3Loader* model3_loader_ = nullptr;
  std::string model3_save_dir_;
  std::unique_ptr<Model3Persistence> model3_pending_save_;
@@ -441,6 +448,11 @@ private:
 	// include closure unchanged.
 	std::unique_ptr<Pc386NetService> net_service_;
 	void StopNetService();
+	// Optional DE25 pc386 COM1 serial bridge (fes.fabric.pc386-serial,
+	// [0x02580000, 0x02590000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386SerialService> serial_service_;
+	void StopSerialService();
 };
 
 } // namespace native

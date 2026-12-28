@@ -77,6 +77,11 @@ func (s *Service) loadDevelopmentMediaReaderLocked(ctx context.Context, size int
 		return prior, protocol.DevelopmentMediaIdentityError()
 	}
 	if !b.AcceptsSize(prior, size) {
+		if protocol.MisterShellActive(prior.CorePackage) && prior.CorePackage.CoreID == protocol.MisterFesPCECore &&
+			protocol.PceDiscExtension(b.Extension) && int64(prior.CorePackage.MediaStream.MaxBytes) < protocol.PceCDMaxBytes {
+			return prior, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
+				Message: "update the DE25 kit software to use the read-only PC Engine CD drive"}
+		}
 		return prior, protocol.DevelopmentMediaRequestError()
 	}
 	status, err := loader.LoadDevelopmentMedia(ctx, size, body, b)

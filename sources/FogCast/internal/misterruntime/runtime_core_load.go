@@ -298,6 +298,24 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if (staged.Descriptor.ROM != nil && staged.ROMLink == nil) || (staged.Descriptor.Format == 4 && staged.ROMLinks == nil) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "ROM-bearing package requires selected ROM input", Phase: "admission"}
 	}
+	nds := machine != nil && machine.NDSCard != nil
+	var card NDSLaunchFiles
+	if nds {
+		if !machine.Valid() || !protocol.DeclaresNDS(staged.Descriptor) || libraryID == "" || composed || parts ||
+			romInit != nil || staged.ROMLink != nil || staged.ROMLinks != nil || staged.InitialMedia != nil {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "DS card needs a matching DE25 library package", Phase: "admission"}
+		}
+		if _, ok := r.control.(ndsControl); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+		card, apiErr = r.ndsFiles(admission, *machine)
+		if apiErr != nil {
+			return CoreActivation{}, false, apiErr
+		}
+		defer card.removeSnapshots()
+	} else if staged.Descriptor.Core.ID == protocol.NDSCore {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS launch requires a card and backup capacity", Phase: "admission"}
+	}
 	// A Dreamcast launch installs firmware before releasing the CPU.
 	gd := machine != nil && machine.DreamcastImage != ""
 	var gdPath string
@@ -328,8 +346,8 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if apiErr != nil {
 			return CoreActivation{}, false, apiErr
 		}
-	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.Model3Core {
-		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 needs a supported Step 1.0 ROM set", Phase: "admission"}
+	} else if libraryID != "" && protocol.DeclaresModel3(staged.Descriptor) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 needs a supported ROM set", Phase: "admission"}
 	}
 	// A machine without a settings record binds the game to its disks alone.
 	// Only a machine with a settings record uses it for core data too.
@@ -339,7 +357,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	perGame := pc386 || pcxt || model
 	disksOnly := machine != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil) &&
 		protocol.DeclaresLaunchDisks(staged.Descriptor) && !perGame && staged.InitialMedia == nil
-	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3) ||
+	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -349,7 +367,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil && machine.Disk != nil && !protocol.DeclaresAtaDisk(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no hard disk", Phase: "admission"}
 	}
-	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || machine.Net != nil || staged.InitialMedia.GameID != machine.GameID) {
+	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || machine.Serial != nil || machine.Net != nil || staged.InitialMedia.GameID != machine.GameID) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "initial media does not match the library game binding", Phase: "admission"}
 	}
 	if machine != nil && len(machine.Floppies) != 0 && !protocol.DeclaresPcFloppy(staged.Descriptor) {
@@ -357,6 +375,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	}
 	if machine != nil && machine.CD != nil && !protocol.DeclaresAtapiCd(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no ATAPI CD-ROM drive", Phase: "admission"}
+	}
+	if machine != nil && machine.Serial != nil && machine.Serial.Mode != "off" && !protocol.DeclaresPc386Serial(staged.Descriptor) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no pc386 serial bridge", Phase: "admission"}
 	}
 	if machine != nil && machine.Net != nil && machine.Net.Mode != "off" && !protocol.DeclaresPc386Net(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no pc386 paravirt Ethernet interface", Phase: "admission"}
@@ -377,6 +398,20 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if midiErr != nil {
 		return CoreActivation{}, false, midiErr
 	}
+	var serial *serialRequest
+	if machine != nil && machine.Serial != nil {
+		if !machine.Serial.Valid() {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "serial binding is invalid", Phase: "admission"}
+		}
+		if machine.Serial.Mode != "off" {
+			serial = &serialRequest{
+				Mode:       machine.Serial.Mode,
+				Remote:     machine.Serial.Remote,
+				ListenPort: machine.Serial.ListenPort,
+				TurboBaud:  machine.Serial.TurboBaud,
+			}
+		}
+	}
 	var netCfg *netRequest
 	if machine != nil && machine.Net != nil {
 		if !machine.Net.Valid() {
@@ -391,7 +426,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			}
 		}
 	}
-	if machine != nil && !gd && !m3 {
+	if machine != nil && !gd && !m3 && !nds {
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
 		_, uploads := r.control.(protocol2FirmwareDisksControl)
@@ -447,7 +482,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		}
 		expectedMode = data.CoreData.Mode
 	}
-	if staged.InitialMedia != nil || disk != nil || slices.ContainsFunc(floppies, func(f floppyRequest) bool { return !f.WriteProtected }) {
+	if nds || staged.InitialMedia != nil || disk != nil || slices.ContainsFunc(floppies, func(f floppyRequest) bool { return !f.WriteProtected }) {
 		expectedMode = "persistent"
 	}
 	var before *Protocol2Response
@@ -461,6 +496,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			return CoreActivation{}, false, unavailableError()
 		}
 		before = &status
+	}
+	if nds && !ndsReady(before) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBusy, Message: "DS launch requires a confirmed runtime session", Phase: "admission"}
 	}
 	if gd && (before == nil || before.State != "idle") {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBusy, Message: "stop the current core before launching Dreamcast", Phase: "admission"}
@@ -506,7 +544,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if pcxtInitial && machine != nil {
 			m := staged.InitialMedia
 			initial := &InitialMediaRequest{Path: m.Path, Size: uint32(m.Size), Unit: m.Unit, DataRoot: MediaDataRoot, GameID: m.GameID, BaseMediaID: m.BaseMediaID}
-			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil, nil)
+			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil, nil, nil)
 			r.noteDispatch("load_library_core", callErr == nil)
 		} else if pcxtInitial {
 			response, callErr = r.loadInitialCore(operationOwner, staged)
@@ -591,11 +629,14 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	} else if gd {
 		response, callErr = r.control.(dreamcastControl).LoadDreamcastCore(operationOwner, staged.Directory, staged.PackageID, gdPath)
 		r.noteDispatch("load_dreamcast_core", callErr == nil)
+	} else if nds {
+		response, callErr = r.control.(ndsControl).LoadNDSCore(operationOwner, staged.Directory, staged.PackageID, card)
+		r.noteDispatch("load_nds_core", callErr == nil)
 	} else if m3 {
 		response, callErr = r.control.(model3Control).LoadModel3Core(operationOwner, staged.Directory, staged.PackageID, m3Path, CoreDataRoot, machine.GameID)
 		r.noteDispatch("load_model3_core", callErr == nil)
 	} else if machine != nil {
-		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi, netCfg)
+		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi, serial, netCfg)
 		r.noteDispatch("load_library_core", callErr == nil)
 	} else if libraryID != "" {
 		response, callErr = r.control.(protocol2LibraryControl).LoadLibraryCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot)
@@ -663,7 +704,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			apiErr.Phase = "admission"
 		}
 		if response.Error != nil && response.Error.Code == "save_failed" {
-			preserveInput = before != nil && sameProtocol2RuntimeState(*before, response) && (response.State == "running_development" || response.State == "idle")
+			preserveInput = before != nil && (!nds || equalOptionalString(before.RuntimeInstance, response.RuntimeInstance)) && sameProtocol2RuntimeState(*before, response) && (response.State == "running_development" || response.State == "idle")
 			attempted = !preserveInput
 			if attempted {
 				apiErr.Phase = "recovery"
@@ -681,6 +722,14 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			apiErr.Phase = "recovery"
 		}
 		return CoreActivation{}, attempted, apiErr
+	}
+	if nds && (!equalOptionalString(before.RuntimeInstance, response.RuntimeInstance) || runtimeInputIdentity(response) == nil || (before.Generation != nil && *response.Generation <= *before.Generation)) {
+		preserveInput = equalOptionalString(before.RuntimeInstance, response.RuntimeInstance) && sameProtocol2RuntimeState(*before, response)
+		if !preserveInput {
+			r.retainRetired(staged)
+			cleanupStaged = false
+		}
+		return CoreActivation{}, !preserveInput, unavailableError()
 	}
 	if response.State != "running_development" || response.Execution != "development" ||
 		response.ActivePackage == nil || response.ActivePackage.PackageID != staged.PackageID ||

@@ -100,14 +100,14 @@ var table = []Row{
 		Extensions: []string{".pce"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "turbografx16--1", Name: "TurboGrafx-16/PC Engine"}},
 	},
-	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
+	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Sega CD", PlatformID: protocol.MegaCDPlatform, Label: "Sega CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
 	{FolderAlias: "NeoGeo", PlatformID: protocol.NeoGeoPlatform, Label: "Neo Geo", Extensions: []string{".neo"}, Capability: CapabilityCatalog},
 	{PlatformID: protocol.Sega32XPlatform, Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
 	{PlatformID: "saturn", Label: "Saturn", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{FolderAlias: "Dreamcast", PlatformID: protocol.DreamcastPlatform, Label: "Dreamcast", Extensions: []string{".gdi", ".cdi", ".chd"}, Capability: CapabilityCatalog},
 	{PlatformID: "psp", Label: "PSP", Extensions: []string{".iso", ".cso", ".pbp"}, Capability: CapabilityCatalog},
-	{PlatformID: "nds", Label: "Nintendo DS", Extensions: []string{".nds"}, Capability: CapabilityCatalog},
+	{FolderAlias: "Nintendo DS", PlatformID: protocol.NDSPlatform, Label: "Nintendo DS", Extensions: []string{".nds"}, Capability: CapabilityCatalog},
 	{PlatformID: protocol.ArcadePlatform, Label: "Arcade", Extensions: []string{".mra"}, Capability: CapabilityCatalog},
 	{
 		FolderAlias: "Model3", PlatformID: protocol.Model3Platform, Label: "Sega Model 3",
@@ -125,6 +125,11 @@ var table = []Row{
 		Tags:       []string{"cpu:z80", "vdp:tms9918", "vdp:tms9918-family", "audio:sn76489"},
 		Extensions: []string{".col", ".bin", ".rom"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "colecovision", Name: "ColecoVision"}},
+	},
+	{
+		FolderAlias: "SG-1000", PlatformID: protocol.SystemSG1000, LaunchSystem: protocol.SystemSG1000, Label: "SG-1000",
+		Tags:       []string{"cpu:z80", "vdp:tms9918", "vdp:tms9918-family", "audio:sn76489"},
+		Extensions: []string{".sg"}, Capability: CapabilityCatalog, PlayedBy: protocol.SystemColecoVision,
 	},
 	{
 		FolderAlias: "AtariLynx", PlatformID: protocol.SystemAtariLynx, LaunchSystem: protocol.SystemAtariLynx, Label: "Atari Lynx",

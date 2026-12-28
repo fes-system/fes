@@ -187,6 +187,9 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		if err := service.openNetworkShares(context.Background()); err != nil {
 			return fail("open network shares", err)
 		}
+		if err := service.openUSBGameDrives(context.Background()); err != nil {
+			return fail("open USB games drives", err)
+		}
 		service.corePackages = kitpackages.NewView(openKitCorePackages, kitpackages.NewFactory(kitpackages.FactoryRoot))
 	} else {
 		packageRoot := paths.CorePackages
@@ -242,11 +245,13 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		n64Boot:                  config.Firmware.N64Boot,
 		psxBIOS:                  config.Firmware.PsxBIOS,
 		dreamcastBIOS:            config.Firmware.DreamcastBIOS,
+		ndsSystemDir:             config.Firmware.NDSSystemDir,
 		dreamcastFlash:           config.Firmware.DreamcastFlash,
 		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,
 		midiSoundFont:            config.Midi.SoundFont,
 		net:                      config.Net,
+		serial:                   config.Serial,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {
@@ -284,6 +289,9 @@ func (s *Service) Close() error {
 		}
 		if s.networkShares != nil {
 			_ = s.networkShares.Close()
+		}
+		if s.usbGames != nil {
+			_ = s.usbGames.Close()
 		}
 		if s.monitorCancel != nil {
 			s.monitorCancel()

@@ -3290,6 +3290,88 @@
         }
       ]
     },
+    "mister.colecovision": {
+      "no_media_video": "the ColecoVision port with no game has no picture of its own; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_imported",
+          "cli": [
+            "core-media-install",
+            "game:donkey-kong.col"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Coleco game {stamp}",
+            "{package_id}",
+            "0:cartridge",
+            "{rom}=donkey-kong.col"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 16
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "x"
+          ],
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
     "mister.svi328": {
       "no_media_video": "the SVI-328 port with no game shows a black screen; the launcher offers it only with a game",
       "steps": [
@@ -3384,6 +3466,116 @@
         {
           "name": "game_listed",
           "api": "/api/v1/games?q=Final%20Fight",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "credits",
+          "pad": [
+            "select",
+            "select"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "start",
+          "pad": [
+            "start"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "choose_player",
+          "pad": [
+            "right",
+            "a",
+            "a"
+          ],
+          "settle": 3
+        },
+        {
+          "name": "confirm",
+          "pad": [
+            "a",
+            "b",
+            "a",
+            "a"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "right",
+            "a",
+            "b",
+            "a"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.jtcps15": {
+      "no_media_video": "CPS-1.5 stays in reset until the game MRA supplies the program ROM",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Cadillacs%20and%20Dinosaurs",
           "bind": {
             "game": "games.0.id"
           }
@@ -3877,7 +4069,7 @@
       ]
     },
     "fes.cdi": {
-      "note": "The disc is the operator's copy (local:, FES_DE25_LOCAL_MEDIA); no disc goes in the repository. Before it goes in, the player's own screen shows the pointer that the mouse and the first pad move. It goes in live, as the runtime puts a disc in without the tray, and the player starts it by itself.",
+      "note": "The disc is the kit host's own (config/de25-hil-games.toml); no disc goes in the repository. Before it goes in, the player's own screen shows the pointer that the mouse and the first pad move. It goes in live, as the runtime puts a disc in without the tray, and the player starts it by itself.",
       "steps": [
         {
           "name": "session_game",
@@ -3918,7 +4110,7 @@
           "name": "disc_imported",
           "cli": [
             "core-cd-install",
-            "local:cdi-disc.cue"
+            "game:Ultra CD-i Soccer (Europe).cue"
           ],
           "bind": {
             "disc": "media_id"

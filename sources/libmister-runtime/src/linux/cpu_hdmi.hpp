@@ -21,6 +21,9 @@ struct CpuHdmiMapping {
 	std::uint32_t* scanout_slots[2] = {nullptr, nullptr};
 };
 
+// The session chooses a layout from its admitted DS loader contract.
+enum class CpuHdmiNdsLayout { none, stacked, side_by_side };
+
 // How the CPU turns the captured picture, as a MiSTer core's screen_rotate
 // asks (the shell's ASPECT register).
 enum class CpuHdmiRotation : std::uint8_t {
@@ -315,7 +318,8 @@ public:
 	CpuHdmiWorker& operator=(const CpuHdmiWorker&) = delete;
 
 	Error Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
-		CpuHdmiStatus* result, bool initial_overlay_visible = false);
+		CpuHdmiStatus* result, bool initial_overlay_visible = false,
+		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none);
 	CpuHdmiStatus Status() const;
 	CpuHdmiStatus Stop();
 	bool Running() const;
@@ -349,6 +353,7 @@ private:
 	std::thread thread_;
 	std::atomic<bool> stop_requested_{false};
 	std::atomic<bool> running_{false};
+	std::atomic<CpuHdmiNdsLayout> nds_layout_{CpuHdmiNdsLayout::none};
 	std::atomic<unsigned> picture_width_{CpuHdmiScaler::kPictureWidth};
 	std::uint64_t start_ns_ = 0;
 	std::uint64_t end_ns_ = 0;

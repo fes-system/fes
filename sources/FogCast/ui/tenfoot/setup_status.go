@@ -18,10 +18,14 @@ func (a *App) tickSetupLocked(now time.Time) {
 	// person left them until setup is back on screen.
 	a.followSetupPairingLocked(now, a.setupRoomOpenLocked() && !a.settingsOpen)
 	if !a.setupRoomOpenLocked() {
+		// The games screen opened from Settings shows the games page
+		// address and PIN from room.setup_status() too.
+		if a.room != nil && a.room.ID() == gamesPlacesRoomID && now.Sub(a.setup.statusAt) >= setupStatusEvery {
+			a.publishSetupStatusLocked(now)
+		}
 		return
 	}
 	a.growDataPartitionForSetupLocked()
-	a.followSetupUpdatesLocked(now)
 	if now.Sub(a.setup.statusAt) >= setupStatusEvery {
 		a.publishSetupStatusLocked(now)
 	}
@@ -83,20 +87,6 @@ func (a *App) closeSetupPairingLocked() {
 			log.Printf("tenfoot: setup bluetooth pairing stop: %v", err)
 		}
 	}()
-}
-
-// followSetupUpdatesLocked asks the catalog again while the Update step
-// shows downloads running, so it sees them finish or fail.
-func (a *App) followSetupUpdatesLocked(now time.Time) {
-	i := a.setup.step
-	if setupSteps[i].id != "update" || a.updatesLoading || a.updatesBulkBusy || now.Sub(a.setup.updatesAt) < setupUpdatesEvery {
-		return
-	}
-	if state, _ := a.setupCoresLocked(); state != "busy" {
-		return
-	}
-	a.setup.updatesAt = now
-	a.refreshSettingsUpdatesLocked(false)
 }
 
 func (a *App) growDataPartitionForSetupLocked() {
@@ -207,8 +197,8 @@ func (a *App) setupKitSoftwareLocked() (string, string) {
 	if a.kitSoftware == nil {
 		return "none", ""
 	}
-	if a.kitSoftwareBusy {
-		return "busy", "Downloading FES software..."
+	if progress := a.kitSoftwareProgressLocked(); progress != "" {
+		return "busy", "FES software: " + progress + "."
 	}
 	if !a.kitSoftwareHaveView {
 		if a.kitSoftwareErr != "" {
@@ -221,6 +211,9 @@ func (a *App) setupKitSoftwareLocked() (string, string) {
 	case "current":
 		return "current", "FES software " + versionOr(v.RunningVersion) + " is up to date."
 	case "available":
+		if text := v.outcomeText(); text != "" {
+			return "available", text + " Try again."
+		}
 		return "available", "FES software " + v.Version + " is ready to install."
 	case "pending":
 		return "pending", "FES software " + v.Version + " switches over when your FES is idle. Setup carries on afterwards."
@@ -232,8 +225,8 @@ func (a *App) setupOSImageLocked() (string, string) {
 	if a.osImage == nil {
 		return "none", ""
 	}
-	if a.osImageBusy {
-		return "busy", "Working on the system image..."
+	if progress := a.osImageProgressLocked(); progress != "" {
+		return "busy", "System image: " + progress + "."
 	}
 	if !a.osImageHaveView {
 		if a.osImageErr != "" {
@@ -283,6 +276,8 @@ func (a *App) setupCoresLocked() (string, string) {
 		return "available", "1 update for what is installed."
 	case n > 1:
 		return "available", fmt.Sprintf("%d updates for what is installed.", n)
+	case a.updateRun.active():
+		return "busy", a.updateRun.text() + "."
 	case active > 0:
 		return "busy", fmt.Sprintf("%d downloads running.", active)
 	}

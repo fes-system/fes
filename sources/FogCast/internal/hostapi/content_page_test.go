@@ -1,15 +1,18 @@
 package hostapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,6 +145,7 @@ func contentPageFixture(t *testing.T) (*ContentPage, *contentFake, *contentClien
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	return page, fake, &contentClient{t: t, server: server}, games
@@ -394,6 +398,7 @@ func TestContentPageDoesNotCreateMissingFolderThroughEscapingSymlink(t *testing.
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	client := &contentClient{t: t, server: server}
@@ -474,6 +479,7 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	contentServer := httptest.NewServer(page.Handler())
 	t.Cleanup(contentServer.Close)
 	apiServer := httptest.NewServer(New(service))
@@ -675,5 +681,305 @@ func TestContentPageAsksForThePINByDefault(t *testing.T) {
 	page, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), path)
 	if err != nil || !page.pinRequired() {
 		t.Fatalf("unreadable choice: %v required=%v", err, page.pinRequired())
+	}
+}
+
+func contentStateSystems(t *testing.T, client *contentClient) []protocol.System {
+	t.Helper()
+	response := client.do(http.MethodGet, "/api/state", nil, true)
+	var state contentState
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+		t.Fatalf("state = %d", response.StatusCode)
+	}
+	var ids []protocol.System
+	for _, system := range state.Systems {
+		ids = append(ids, system.ID)
+	}
+	return ids
+}
+
+func TestContentPageOffersOnlyTheSystemsTheCoresPlay(t *testing.T) {
+	page, fake, client, games := contentPageFixture(t)
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	// Until the launcher says, only systems with a games folder show.
+	page.mu.Lock()
+	page.offered, page.offeredKnown = nil, false
+	page.mu.Unlock()
+	fake.mu.Lock()
+	fake.libraries = []catalog.Root{{ID: "nes", System: protocol.SystemNES, Path: filepath.Join(games, "NES")}}
+	fake.mu.Unlock()
+	if got := contentStateSystems(t, client); !slices.Equal(got, []protocol.System{protocol.SystemNES}) {
+		t.Fatalf("systems before the launcher's list = %v", got)
+	}
+	// The launcher's list wins; ids the library can't scan are dropped.
+	body := `{"systems":["snes","atari-st","pc386","nes"]}`
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put systems = %d %s", recorder.Code, recorder.Body.String())
+	}
+	want := []protocol.System{"atari-st", protocol.SystemNES, protocol.SystemSNES}
+	if got := contentStateSystems(t, client); !slices.Equal(got, want) {
+		t.Fatalf("systems = %v, want %v (label order)", got, want)
+	}
+	if response := client.do(http.MethodPut, "/api/upload?system=gba&name=A.gba", []byte("x"), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("upload for a system no core plays = %d", response.StatusCode)
+	}
+	// Setting systems leaves the PIN alone.
+	if !page.pinRequired() {
+		t.Fatal("systems PUT turned the PIN off")
+	}
+}
+
+type contentBIOSFake struct {
+	*contentFake
+	packages []fogcast.InstalledCorePackage
+	bundled  protocol.BundledFirmwareList
+}
+
+func (f *contentBIOSFake) CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error) {
+	return f.packages, nil
+}
+
+func (f *contentBIOSFake) BundledFirmware(context.Context) (protocol.BundledFirmwareList, error) {
+	return f.bundled, nil
+}
+
+func zipHolding(t *testing.T, name string, size int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, err := w.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+	games := t.TempDir()
+	stDir := filepath.Join(games, "atari-st")
+	if err := os.MkdirAll(stDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkg := fogcast.InstalledCorePackage{}
+	pkg.Descriptor.Core = corepackage.Core{ID: "fes.atari-st", Name: "Atari ST"}
+	pkg.Descriptor.ROM = &corepackage.ROM{ID: "machine-rom", Role: protocol.FirmwareRole, SourceSize: 8192}
+	nes := fogcast.InstalledCorePackage{}
+	nes.Descriptor.Core = corepackage.Core{ID: "mister.nes", Name: "NES"}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "st", System: "atari-st", Path: stDir}}},
+		packages:    []fogcast.InstalledCorePackage{pkg, nes},
+		bundled: protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{
+			{Name: "EmuTOS", CoreID: "fes.atari-st", ROMID: "machine-rom", Size: 8192, FitsInstalled: true}}},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	body := `{"systems":["atari-st","nes"],"core_systems":{"fes.atari-st":"atari-st","mister.nes":"nes"}}`
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	readBIOS := func() []contentBIOS {
+		response := client.do(http.MethodGet, "/api/state", nil, true)
+		var state contentState
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+			t.Fatalf("state = %d", response.StatusCode)
+		}
+		return state.BIOS
+	}
+	bios := readBIOS()
+	// The NES port's Famicom Disk System BIOS is a boot ROM the host finds in
+	// the BIOS folder by itself.
+	if len(bios) != 2 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
+		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") ||
+		bios[1].CoreID != "mister.nes" || !bios[1].Auto || bios[1].Label != "Famicom Disk System BIOS" || bios[1].ROMID != "nes_fds_bios" {
+		t.Fatalf("bios = %+v", bios)
+	}
+	// Wrong size: refused, nothing kept.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos.img", make([]byte, 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong size = %d", response.StatusCode)
+	}
+	// A ZIP without a fitting file: refused after the upload, nothing kept.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=bad.zip", zipHolding(t, "x.img", 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad zip = %d", response.StatusCode)
+	}
+	// A zipped TOS and a plain one both land in BIOS.
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos100.zip", zipHolding(t, "tos100.img", 8192), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("zip = %d", response.StatusCode)
+	}
+	if response := client.do(http.MethodPut, "/api/bios?core=fes.atari-st&rom=machine-rom&name=tos206.img", make([]byte, 8192), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("plain = %d", response.StatusCode)
+	}
+	entries, _ := os.ReadDir(filepath.Join(stDir, "BIOS"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"tos100.zip", "tos206.img"}) {
+		t.Fatalf("BIOS folder = %v", names)
+	}
+	if bios := readBIOS(); !slices.Equal(bios[0].Files, []string{"tos100.zip", "tos206.img"}) {
+		t.Fatalf("files = %v", bios[0].Files)
+	}
+	// A core the page doesn't list is refused.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.nes&rom=machine-rom&name=a.img", make([]byte, 8192), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other core = %d", response.StatusCode)
+	}
+	// The upload starts no library scan: a BIOS is not a game.
+	fake.mu.Lock()
+	scans := fake.scans
+	fake.mu.Unlock()
+	if scans != 0 {
+		t.Fatalf("scans = %d", scans)
+	}
+}
+
+func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+	games := t.TempDir()
+	neoDir := filepath.Join(games, "neogeo")
+	if err := os.MkdirAll(neoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	neo := fogcast.InstalledCorePackage{}
+	neo.Descriptor.Core = corepackage.Core{ID: "mister.neogeo", Name: "MiSTer Neo Geo"}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "neo", System: "neogeo", Path: neoDir}}},
+		packages:    []fogcast.InstalledCorePackage{neo},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["neogeo"],"core_systems":{"mister.neogeo":"neogeo"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	readBIOS := func() []contentBIOS {
+		response := client.do(http.MethodGet, "/api/state", nil, true)
+		var state contentState
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+			t.Fatalf("state = %d", response.StatusCode)
+		}
+		return state.BIOS
+	}
+	bios := readBIOS()
+	var parts []string
+	for _, need := range bios {
+		if need.CoreID != "mister.neogeo" || !need.Auto || len(need.Files) != 0 || need.Core != "Neo Geo" {
+			t.Fatalf("need = %+v", need)
+		}
+		parts = append(parts, need.ROMID+"="+strings.Join(need.Names, "|"))
+	}
+	if !slices.Equal(parts, []string{"system=sp-s2.sp1|neo-epo.sp1", "lo=000-lo.lo", "sfix=sfix.sfix|sfix.sfx"}) || !strings.Contains(bios[0].Hint, "neogeo.zip") {
+		t.Fatalf("parts = %v hint %q", parts, bios[0].Hint)
+	}
+	// A plain file under another name is refused: the host looks for names.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=lo&name=lo.bin", make([]byte, 128<<10), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong name = %d", response.StatusCode)
+	}
+	// MAME's neogeo.zip as it is: the three parts come out of it, by name.
+	var zipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	for name, size := range map[string]int{"sp-s2.sp1": 128 << 10, "000-lo.lo": 128 << 10, "SFIX.SFIX": 128 << 10, "sm1.sm1": 128 << 10, "uni-bios_4_0.rom": 128 << 10} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=neogeo.zip", zipped.Bytes(), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("neogeo.zip = %d", response.StatusCode)
+	}
+	entries, _ := os.ReadDir(filepath.Join(neoDir, "BIOS"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"000-lo.lo", "sfix.sfix", "sp-s2.sp1"}) {
+		t.Fatalf("BIOS folder = %v", names)
+	}
+	for _, need := range readBIOS() {
+		if len(need.Files) != 1 {
+			t.Fatalf("after zip: %+v", need)
+		}
+	}
+	// A ZIP with none of them says which files it wanted.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=other.zip", zipHolding(t, "x.bin", 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other zip = %d", response.StatusCode)
+	}
+}
+
+// A PlayStation BIOS uploaded through the package's own firmware row (older
+// kit software) sits in the PlayStation folder's BIOS folder: the page lists
+// only the part the host reads, and finds that file.
+func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
+	games := t.TempDir()
+	psxDir := filepath.Join(games, "psx")
+	if err := os.MkdirAll(filepath.Join(psxDir, catalog.BIOSFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(psxDir, catalog.BIOSFolder, "scph1001.bin"), make([]byte, 512<<10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	psx := fogcast.InstalledCorePackage{}
+	psx.Descriptor.Core = corepackage.Core{ID: protocol.MisterPsxCore, Name: "MiSTer PSX"}
+	psx.Descriptor.ROM = &corepackage.ROM{ID: "bios", Role: protocol.FirmwareRole, SourceSize: 512 << 10}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "psx", System: protocol.PsxPlatform, Path: psxDir}}},
+		packages:    []fogcast.InstalledCorePackage{psx},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["psx"],"core_systems":{"`+protocol.MisterPsxCore+`":"psx"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	bios, err := page.biosState(t.Context())
+	if err != nil || len(bios) != 1 || !bios[0].Auto || bios[0].ROMID != "bios" || len(bios[0].Files) != 1 {
+		t.Fatalf("bios = %+v err=%v", bios, err)
 	}
 }

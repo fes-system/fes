@@ -97,7 +97,7 @@ func (c *machineLoadControl) LoadCore(context.Context, string, string) (Protocol
 func (c *machineLoadControl) LoadCoreWithInitialMedia(context.Context, string, string, *InitialMediaRequest) (Protocol2Response, error) {
 	return Protocol2Response{}, io.ErrUnexpectedEOF
 }
-func (c *machineLoadControl) LoadLibraryMachineCore(_ context.Context, _, _, _, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, _ []floppyRequest, _ *cdImageRequest, _ *midiRequest, _ *netRequest) (Protocol2Response, error) {
+func (c *machineLoadControl) LoadLibraryMachineCore(_ context.Context, _, _, _, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, _ []floppyRequest, _ *cdImageRequest, _ *midiRequest, _ *serialRequest, _ *netRequest) (Protocol2Response, error) {
 	c.loads++
 	c.loadGame = gameID
 	c.loadDisk = disk
@@ -480,4 +480,28 @@ toolchain = "synthetic fixture generator 1.0 (test-only)"
 		t.Fatalf("reconciled diskless PC/XT status = %+v", status)
 	}
 	assertTargetClientAcceptsStatus(t, status)
+}
+
+func TestSerialBindingRejectedWithoutInterface(t *testing.T) {
+	ctx := context.Background()
+	idle, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-pc386-responses.jsonl")[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := &machineLoadControl{pc386FixtureControl: pc386FixtureControl{response: idle}, t: t,
+		refusal: Protocol2Error{Code: "io_failed", Message: "should not reach load", Phase: "input"}}
+	r := NewRuntime(control, "", time.Millisecond, time.Second, WithCorePackageRoot(t.TempDir()))
+	archive := pc386FixtureArchive(t, protocol.PersistenceWordsInterface().ID, protocol.Pc386MachineInterface().ID)
+	inspection, apiErr := r.InspectCore(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	_, attempted, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, int64(len(archive)), bytes.NewReader(archive), inspection.PackageID,
+		protocol.LibraryMachineBinding{GameID: "doom", Serial: &protocol.SerialSettings{Mode: "modem"}})
+	if attempted || apiErr == nil || apiErr.Code != protocol.CodeUnsupportedOperation {
+		t.Fatalf("got attempted=%v apiErr=%+v, want unsupported_operation without mutation", attempted, apiErr)
+	}
+	if control.loads != 0 {
+		t.Fatalf("control.loads = %d, want 0", control.loads)
+	}
 }

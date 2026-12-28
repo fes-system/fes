@@ -144,9 +144,14 @@ never kit software. `--catalog` stages them instead of the bundled set:
 python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
 ```
 
-It assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the
-one 12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
-[`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
+It takes a core family's own ROMs from the family's
+[`fes/firmware.toml`](native-core-repos.md#fesfirmwaretoml), so a family in its
+own repository keeps its ROM there.
+
+For the ZX81, in [fes-zx81](https://github.com/fes-system/fes-zx81), it
+assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the one
+12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
+[`build_zx81_openrom.py`](https://github.com/fes-system/fes-zx81/blob/main/scripts/build_zx81_openrom.py),
 which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
 text beside the image; `origins` and `sources` are the commit's assembler
 files, font and build scripts on GitHub, each with its SHA-256. The commit
@@ -155,7 +160,9 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 
 ### FES Open C64
 
-`--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
+The C64 family declares [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
+in its `fes/firmware.toml`, and `--catalog` builds it with
+[`build_c64_openrom.py`](https://github.com/fes-system/fes-c64/blob/main/scripts/build_c64_openrom.py)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.
@@ -290,6 +297,13 @@ notice, or which file each other model needs and that it is chosen in
 source and the full licence text) when anything is built in, or system setup
 when nothing is. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
+
+On an FES, a core that lacks only firmware the host supplies needs no setup:
+**Start** on its system view makes its library entry with the bundled image and
+starts it. **Y Menu › Set up system** adds an entry with a ROM of the player's
+own. The ROM's page there lists the built-in image, then the files in that
+system's library folders whose size fits, plain or as the only fitting file in
+a zip, then the folders. It has no path to type.
 
 Host and kit software ship separately. Tenfoot reads the list from the new
 route; a host without it answers 404, and tenfoot then claims no built-in

@@ -101,6 +101,7 @@ MACHINE = Pc386Machine(
                            'BIOS and Super VGA BIOS, all memory in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False),
+        ('fes.fabric.pc386-serial', 1, 0, False),
         ('fes.fabric.pc386-net', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
 

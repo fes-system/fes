@@ -1,6 +1,8 @@
 # FES NMOS 6502
 
-First-party FES RTL for Apple II, the C64 motherboard and its 1541.
+First-party FES RTL for the C64 motherboard and its 1541.
+The C64 lives in [fes-c64](https://github.com/fes-system/fes-c64); the
+`make sim-fes-c64-*` checks below run in that repository's assembled tree.
 The motherboard supplies the 6510 port separately. The shared CPU uses
 a synchronous bus sequencer and a combinational binary/decimal ALU.
 Each enabled edge issues a bus access and consumes the previous response.
@@ -62,7 +64,7 @@ the first publication after the next opcode enters decode. It requires a
 phase-qualified SO input and
 is enabled only by the 1541 wrapper. Its default is zero, preserving the
 asynchronous interface used by the standalone SO test.
-Apple II and the C64 motherboard tie SO high. Only the drive enables it.
+The C64 motherboard ties SO high. Only the drive enables it.
 `make sim-fes-c64-so` checks BVC polling, status pushes, CLV under a held-low
 pin and the disabled mode. The drive's phase and CLV-inhibit tests use pinned
 NMOS transistor-netlist observations. Analogue sampling margins and other

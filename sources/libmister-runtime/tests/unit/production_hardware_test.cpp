@@ -45,6 +45,8 @@ void TestKnownDe10PreservesDriverLoadPolicy()
 		assert(midi_res.code == mister::ErrorCode::invalid_request && midi_res.phase == "admission");
 		const auto net_res = hardware->PreparePc386Net(nullptr, mister::Pc386NetConfig{});
 		assert(net_res.code == mister::ErrorCode::invalid_request && net_res.phase == "admission");
+		const auto serial_res = hardware->PreparePc386Serial(nullptr, mister::Pc386SerialConfig{});
+		assert(serial_res.code == mister::ErrorCode::invalid_request && serial_res.phase == "admission");
 		std::vector<mister::ConsoleLine> lines;
 		assert(hardware->ServiceConsole(&lines).ok() && lines.empty());
 		assert(!mister::RequiresProductionShutdown(*hardware));

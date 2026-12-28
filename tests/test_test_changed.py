@@ -76,7 +76,7 @@ class TestChangedTest(unittest.TestCase):
         self.change("sources/misteross/cores/fes-common/sim/z80/cpu_tb.cpp")
         self.change("sources/misteross/scripts/sim_fes_z80.py")
         result = self.plan()
-        # SG-1000, Spectrum and ZX81 consume the Z80; the nightly suite covers them.
+        # ColecoVision consumes the Z80; the nightly suite covers it.
         self.assertEqual(result["impact"]["cores"], ["z80"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
@@ -97,7 +97,7 @@ class TestChangedTest(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result["impact"]["cores"], ["menu"])
         self.assertTrue(any("sim-fes-menu" in c["argv"] for c in result["commands"]))
-        self.assertFalse(any("sim-fes-zx81" in c["argv"] for c in result["commands"]))
+        self.assertFalse(any("sim-fes-coleco-board" in c["argv"] for c in result["commands"]))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -339,18 +339,15 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
 
-    def test_vdp_change_runs_each_shared_consumer_and_oss_lane(self):
+    def test_vdp_change_runs_every_consumer(self):
         self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
         result = self.plan()
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
         # No unit bench compiles the VDP, so every consumer still runs.
-        self.assertEqual(set(targets), {"sim-fes-coleco", "sim-fes-sg1000",
+        self.assertEqual(set(targets), {"sim-fes-coleco",
                                       "sim-fes-native-video", "sim-fes-coleco-native",
-                                      "sim-fes-native-socket", "sim-fes-coleco-session",
-                                      "sim-fes-sg1000-oss", "sim-fes-sg1000-rom-link",
-                                      "sim-fes-sg1000-gp-audio",
-                                      "sim-fes-sms", "sim-fes-sms-oss"})
+                                      "sim-fes-native-socket", "sim-fes-coleco-session"})
 
     def test_staged_and_untracked_changes_are_included_without_mutation(self):
         self.change("sources/FogCast/new.go")
