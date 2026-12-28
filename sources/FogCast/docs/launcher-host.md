@@ -320,7 +320,11 @@ the game on HDMI. Audio stays on the kit.
 
 Click or hold the left mouse button on the lower screen to touch it.
 Drag while holding the button to move the stylus. Leaving the lower
-screen ends the stroke. Start a new press to touch again.
+screen ends the stroke. Start a new press to touch again. For games that
+read the stylus once per frame, the launcher holds the last tap position
+for at least 50 ms and leaves at least 20 ms between a confirmed lift
+and the next press. Button changes on the same control also have a
+20 ms minimum interval. Losing focus cancels queued taps.
 
 With player one's gamepad, move the right stick to aim on the lower
 screen. Squeeze the right trigger to touch and hold it while dragging.

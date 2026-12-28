@@ -794,8 +794,12 @@ when the runtime identity or target changes. A successful presentation of
 that frame binds the lower-screen mouse rectangle. The client discards
 input on a change of window geometry, lease, play or attachment. It sends
 the pen and player-one digital controls on one acknowledged input stream
-and releases the claim after idle. The kit's local controls stay on
-their existing socket.
+and releases the claim after idle. Games may sample inputs once per
+VBlank. The queue keeps 20 ms between confirmed changes on the same
+button and after a confirmed lift before a new contact. A stroke remains
+down for at least 50 ms after its last position unless canceled. Drag
+motion can replace pending motion, while presses and lifts keep their
+order. The kit's local controls stay on their existing socket.
 
 The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
 on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the

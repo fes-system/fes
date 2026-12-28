@@ -55,6 +55,7 @@ type ndsPreview struct {
 	shown    time.Time
 	screen   Screen
 	pen      *ndsStroke
+	lifted   time.Time // last acknowledged lift, including a previous stream's final lift
 	failed   bool
 }
 

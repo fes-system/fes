@@ -238,6 +238,116 @@ func TestNDSSleepLid(t *testing.T) {
 	})
 }
 
+// Delay the first lift receipt independently of when the user lets go.
+type ndsInputRecord struct {
+	streams [][]remoteinput.Event
+	times   []time.Time
+}
+
+func ndsDelayLift(a *App, receipt <-chan struct{}, dropLift bool) *ndsInputRecord {
+	record := new(ndsInputRecord)
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		id := len(record.streams)
+		record.streams = append(record.streams, nil)
+		reader, writer := io.Pipe()
+		go func() {
+			defer r.Body.Close()
+			defer writer.Close()
+			fmt.Fprintln(writer, `{"ready":true,"receipts":true,"session_id":"ab"}`)
+			decoder := json.NewDecoder(r.Body)
+			for {
+				var msg struct {
+					Sequence int
+					Event    remoteinput.Event
+				}
+				if decoder.Decode(&msg) != nil {
+					return
+				}
+				// These short streams should need no keepalives.
+				if msg.Sequence == 0 {
+					return
+				}
+				record.streams[id] = append(record.streams[id], msg.Event)
+				record.times = append(record.times, time.Now())
+				if id == 0 && msg.Event.Kind == remoteinput.KindNDSTouch && msg.Event.Code == 0 {
+					select {
+					case <-receipt:
+					case <-r.Context().Done():
+						return
+					}
+					if dropLift {
+						return
+					}
+				}
+				fmt.Fprintf(writer, "{\"sequence\":%d,\"status\":\"accepted\"}\n", msg.Sequence)
+			}
+		}()
+		return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+	})
+	a.client = NewClient("http://bench", &http.Client{Transport: launcherAuthTransport{targetID: "paired", token: "test", base: transport}})
+	return record
+}
+
+func TestNDSQuickTaps(t *testing.T) {
+	for _, loseFocus := range []bool{false, true} {
+		t.Run(fmt.Sprintf("focus-lost=%v", loseFocus), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := ndsInputFixture(t, nil)
+				defer a.cancel()
+				receipt := make(chan struct{})
+				record := ndsDelayLift(a, receipt, false)
+				a.nds.shown = time.Now()
+				r := ndsLCDs(a.screen)
+				tap := func(x int) {
+					for _, down := range []bool{true, false} {
+						if !a.ndsPointer(1, x, r.Max.Y-1, true, down) {
+							t.Fatal("tap rejected")
+						}
+					}
+				}
+				tap(r.Min.X)
+				time.Sleep(15 * time.Millisecond)
+				tap(r.Max.X - 1)
+				time.Sleep(80 * time.Millisecond)
+				synctest.Wait()
+				if len(record.times) != 2 || len(record.streams) != 1 {
+					t.Fatal("second press overtook lift", record.streams)
+				}
+				if record.times[1].Sub(record.times[0]) < 50*time.Millisecond {
+					t.Fatal("first tap too short")
+				}
+				close(receipt)
+				lifted := time.Now()
+				if loseFocus {
+					time.Sleep(10 * time.Millisecond)
+					a.releaseNDSPen(0, true)
+				}
+				time.Sleep(260 * time.Millisecond)
+				synctest.Wait()
+				if a.nds.pen != nil || a.nds.failed || len(record.streams) != 1 {
+					t.Fatal("stream did not drain", record.streams)
+				}
+				events := record.streams[0]
+				if loseFocus {
+					if len(events) != 2 {
+						t.Fatal("queued tap survived focus loss", events)
+					}
+					return
+				}
+				if len(events) != 4 || events[0].Code != 1 || events[1].Code != 0 || events[2].Code != 1 || events[3].Code != 0 || events[0].Value == events[2].Value {
+					t.Fatal("wrong taps", events)
+				}
+				if gap := record.times[2].Sub(lifted); gap < 20*time.Millisecond || gap >= 40*time.Millisecond {
+					t.Fatalf("next press sent %s after lift receipt", gap)
+				}
+				if record.times[3].Sub(record.times[2]) < 50*time.Millisecond {
+					t.Fatal("second tap too short")
+				}
+			})
+		})
+	}
+}
+
 // A focus round-trip can finish before the host acknowledges the previous
 // pen's lift. Keep the same preview and delay the receipt on the wire.
 func TestNDSInputDuringCanceledLift(t *testing.T) {
@@ -246,39 +356,8 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := ndsInputFixture(t, nil)
 				defer a.cancel()
-				var streams [][]remoteinput.Event
 				receipt := make(chan struct{})
-				transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-					id := len(streams)
-					streams = append(streams, nil)
-					reader, writer := io.Pipe()
-					go func() {
-						defer r.Body.Close()
-						defer writer.Close()
-						fmt.Fprintln(writer, `{"ready":true,"receipts":true,"session_id":"ab"}`)
-						decoder := json.NewDecoder(r.Body)
-						var msg struct {
-							Sequence int
-							Event    remoteinput.Event
-						}
-						for decoder.Decode(&msg) == nil {
-							streams[id] = append(streams[id], msg.Event)
-							if id == 0 && msg.Event.Kind == remoteinput.KindNDSTouch && msg.Event.Code == 0 {
-								select {
-								case <-receipt:
-								case <-r.Context().Done():
-									return
-								}
-								if scenario == "missing receipt" {
-									return
-								}
-							}
-							fmt.Fprintf(writer, "{\"sequence\":%d,\"status\":\"accepted\"}\n", msg.Sequence)
-						}
-					}()
-					return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
-				})
-				a.client = NewClient("http://bench", &http.Client{Transport: launcherAuthTransport{targetID: "paired", token: "test", base: transport}})
+				record := ndsDelayLift(a, receipt, scenario == "missing receipt")
 				a.nds.shown = time.Now()
 				r := ndsLCDs(a.screen)
 				a.handlePlayHIDScancode(1, "z", 29, true, time.Now())
@@ -294,12 +373,15 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 				lift := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
 				touch := lift
 				touch.Code, touch.Value = 1, 400|360<<16
-				if len(streams) != 1 || !slices.Equal(streams[0], []remoteinput.Event{down, touch, lift}) {
-					t.Fatalf("expected a pending lift, got %+v", streams)
+				if len(record.streams) != 1 || !slices.Equal(record.streams[0], []remoteinput.Event{down, touch, lift}) {
+					t.Fatalf("expected a pending lift, got %+v", record.streams)
 				}
 				a.mu.Lock()
 				a.ndsUnfocused = false
 				a.mu.Unlock()
+				// Queue the pen first so button spacing cannot mask a
+				// missing release interval during a stream handover.
+				a.ndsPointer(2, r.Min.X+r.Dx()/2, r.Max.Y-r.Dy()/4, true, true)
 				// Return and Z contribute to A. The old Z release must not
 				// lift the new Return press or mask either of its edges.
 				a.handlePlayHIDScancode(1, "return", 40, true, time.Now())
@@ -312,13 +394,11 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 				a.mu.Lock()
 				a.ndsButtonsLocked(pad)
 				a.mu.Unlock()
-				for _, press := range []bool{true, false} {
-					a.ndsPointer(2, r.Min.X+r.Dx()/2, r.Max.Y-r.Dy()/4, true, press)
-				}
+				a.ndsPointer(2, r.Min.X+r.Dx()/2, r.Max.Y-r.Dy()/4, true, false)
 				time.Sleep(180 * time.Millisecond)
 				synctest.Wait()
-				if len(streams) != 1 || len(streams[0]) != 3 {
-					t.Fatalf("input overtook the final lift: %+v", streams)
+				if len(record.streams) != 1 || len(record.streams[0]) != 3 {
+					t.Fatalf("input overtook the final lift: %+v", record.streams)
 				}
 				switch scenario {
 				case "focus lost again":
@@ -333,20 +413,57 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 					a.mu.Unlock()
 				}
 				close(receipt)
+				lifted := time.Now()
 				time.Sleep(400 * time.Millisecond)
 				synctest.Wait()
 				if scenario != "resume" {
-					if len(streams) != 1 || a.nds.pen != nil {
-						t.Fatalf("unexpected successor after %s: %+v", scenario, streams)
+					if len(record.streams) != 1 || a.nds.pen != nil {
+						t.Fatalf("unexpected successor after %s: %+v", scenario, record.streams)
 					}
 					return
 				}
 				touch.Value = 640 | 540<<16
-				want := []remoteinput.Event{down, remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), pad[0], pad[1], touch, lift}
-				if len(streams) != 2 || !slices.Equal(streams[1], want) || a.nds.pen != nil || a.nds.failed {
-					t.Fatalf("fresh input lost or duplicated: got %+v, want successor %+v", streams, want)
+				want := []remoteinput.Event{touch, down, remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), pad[0], pad[1], lift}
+				if len(record.streams) != 2 || !slices.Equal(record.streams[1], want) || a.nds.pen != nil || a.nds.failed {
+					t.Fatalf("fresh input lost or duplicated: got %+v, want successor %+v", record.streams, want)
+				}
+				if gap := record.times[len(record.streams[0])].Sub(lifted); gap < 20*time.Millisecond || gap >= 40*time.Millisecond {
+					t.Errorf("fresh stream hid final lift after %s", gap)
 				}
 			})
 		})
 	}
+}
+
+// Buttons can arrive while a stroke is being acknowledged. The launcher
+// must preserve their edges even if the entire chord is already queued.
+func TestNDSQueuedButtons(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := ndsInputFixture(t, nil)
+		defer a.cancel()
+		a.nds.shown = time.Now()
+		record := ndsDelayLift(a, nil, false)
+		down := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
+		up := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease)
+		b := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)
+		events := []remoteinput.Event{down, b, up, down, up, remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease)}
+		a.mu.Lock()
+		a.ndsButtonsLocked(events)
+		a.mu.Unlock()
+		time.Sleep(260 * time.Millisecond)
+		synctest.Wait()
+		if a.nds.pen != nil || a.nds.failed || len(record.streams) != 1 || !slices.Equal(record.streams[0], events) {
+			t.Fatal("wrong button sequence", record.streams)
+		}
+		if !record.times[0].Equal(record.times[1]) {
+			t.Fatal("presses on distinct buttons were delayed")
+		}
+		last := record.times[0]
+		for _, edge := range record.times[2:5] {
+			if elapsed := edge.Sub(last); elapsed < 20*time.Millisecond || elapsed >= 40*time.Millisecond {
+				t.Fatalf("A changed again after %s", elapsed)
+			}
+			last = edge
+		}
+	})
 }

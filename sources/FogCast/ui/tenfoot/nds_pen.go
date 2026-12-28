@@ -28,6 +28,7 @@ type ndsStroke struct {
 	pending []ndsReport
 	cancel  context.CancelFunc // nil while waiting for the previous claim to drain
 	retired bool
+	contact time.Time // last confirmed position while touching, owned by the worker
 }
 
 func (p *ndsStroke) retire() {
@@ -260,6 +261,11 @@ func (a *App) runNDSPen(ctx context.Context, v *ndsPreview, pen *ndsStroke) {
 	err := a.driveNDSInput(ctx, v, pen)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !pen.contact.IsZero() && err == context.Canceled {
+		// RunNDSInput confirmed the final lift while closing the stream.
+		// A fresh queue may already be waiting for this same screen.
+		v.lifted = time.Now()
+	}
 	next := v.pen
 	v.pen = nil
 	v.failed = err != nil && err != context.Canceled
@@ -303,7 +309,11 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 		tick := time.NewTicker(8 * time.Millisecond)
 		defer tick.Stop()
 		var last image.Point
-		var contact, sent time.Time
+		// A guest polling once per VBlank needs both edges of a tap.
+		// Leave just over one nominal 16.7 ms frame after each receipt.
+		const pollGap = 20 * time.Millisecond
+		changed := make(map[remoteinput.Code]time.Time)
+		var sent time.Time
 		for {
 			a.mu.Lock()
 			now := time.Now()
@@ -319,9 +329,15 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 			var e ndsReport
 			if pending {
 				e = pen.pending[0]
-				if e.lift && time.Since(contact) < 50*time.Millisecond {
-					pending = false
-				} else {
+				switch {
+				case e.button.Kind == remoteinput.KindButton:
+					pending = now.Sub(changed[e.button.Code]) >= pollGap
+				case e.lift:
+					pending = now.Sub(pen.contact) >= 50*time.Millisecond
+				case !e.motion:
+					pending = now.Sub(v.lifted) >= pollGap
+				}
+				if pending {
 					pen.pending = pen.pending[1:]
 				}
 			}
@@ -340,8 +356,8 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 					continue
 				}
 				err = input.Touch(e.point)
-				last, contact = e.point, time.Now()
-			case time.Since(sent) >= 300*time.Millisecond:
+				last = e.point
+			case !sent.IsZero() && time.Since(sent) >= 300*time.Millisecond:
 				err = input.KeepAlive()
 			default:
 				select {
@@ -356,6 +372,15 @@ func (a *App) driveNDSInput(ctx context.Context, v *ndsPreview, pen *ndsStroke) 
 			}
 			if pending {
 				a.mu.Lock()
+				switch {
+				case e.button.Kind == remoteinput.KindButton:
+					changed[e.button.Code] = time.Now()
+				case e.lift:
+					pen.contact = time.Time{}
+					v.lifted = time.Now()
+				default:
+					pen.contact = time.Now()
+				}
 				// Holds reflect all queued changes. Only trust them after the
 				// last report was confirmed on this exact transport.
 				pen.lidOnly = len(pen.pending) == 0 && !pen.down && len(pen.buttons) == 1 && pen.buttons[remoteinput.ButtonL3] != 0
