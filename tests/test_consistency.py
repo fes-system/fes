@@ -116,6 +116,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/fabric/fes_fabric_pc386_atapi_cd.yaml',
             'packages/fabric/fes_fabric_de25_save_memory.yaml',
             'packages/fabric/fes_fabric_pc386_mpu401.yaml',
+            'packages/fabric/fes_fabric_pc386_serial.yaml',
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ramtest.yaml',
             'packages/fabric/fes_fabric_de25_pr_control.yaml',

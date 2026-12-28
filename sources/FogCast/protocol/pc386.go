@@ -596,6 +596,7 @@ type LibraryMachineBinding struct {
 	CD             *StagedCD
 	MidiEnabled    *bool
 	SoundFont      *StagedSoundFont
+	Serial         *SerialSettings
 }
 
 func (b LibraryMachineBinding) Valid() bool {
@@ -605,15 +606,16 @@ func (b LibraryMachineBinding) Valid() bool {
 	}
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
-			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil && b.Serial == nil
 	}
 	if b.Model3Image != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.Model3Image) == nil &&
-			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil && b.Serial == nil
 	}
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
 		(b.CD != nil && !b.CD.Valid()) || (b.SoundFont != nil && !b.SoundFont.Valid()) ||
-		(b.SoundFont != nil && b.MidiEnabled != nil && !*b.MidiEnabled) {
+		(b.SoundFont != nil && b.MidiEnabled != nil && !*b.MidiEnabled) ||
+		(b.Serial != nil && !b.Serial.Valid()) {
 		return false
 	}
 	for i, f := range b.Floppies {
@@ -657,6 +659,7 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	if b.SoundFont != nil {
 		h.Set(SoundFontHeader, b.SoundFont.SHA256)
 	}
+	setSerialHeaders(h, b.Serial)
 }
 
 // LibraryMachineHeaders reads an optional binding. It returns nil and true
@@ -671,8 +674,9 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
+	hasSerial := hasSerialHeaders(h)
 	if cards := h.Values(NDSCardHeader); len(cards) != 0 {
-		if len(cards) != 1 || len(games) != 1 || len(gd)+len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 {
+		if len(cards) != 1 || len(games) != 1 || len(gd)+len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || hasSerial {
 			return nil, false
 		}
 		card, ok := parseNDSCard(cards[0])
@@ -682,7 +686,7 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 		return &LibraryMachineBinding{GameID: games[0], NDSCard: card}, true
 	}
 	if len(gd) > 0 {
-		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
+		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || hasSerial || gd[0] == "" {
 			return nil, false
 		}
 		b := &LibraryMachineBinding{GameID: games[0], DreamcastImage: gd[0]}
@@ -692,7 +696,7 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 		return b, true
 	}
 	if len(m3) > 0 {
-		if len(m3) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || m3[0] == "" {
+		if len(m3) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || hasSerial || m3[0] == "" {
 			return nil, false
 		}
 		b := &LibraryMachineBinding{GameID: games[0], Model3Image: m3[0]}
@@ -701,7 +705,7 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 		}
 		return b, true
 	}
-	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 && len(midiVals) == 0 && len(soundFonts) == 0 {
+	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 && len(midiVals) == 0 && len(soundFonts) == 0 && !hasSerial {
 		return nil, true
 	}
 	if len(floppies) > 2 || len(cds) > 1 || len(soundFonts) > 1 {
@@ -711,10 +715,14 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	if !midiOK {
 		return nil, false
 	}
+	serial, serialOK := parseSerialHeaders(h)
+	if !serialOK {
+		return nil, false
+	}
 	if len(games) != 1 || !ValidMediaGameID(games[0]) || len(images) != len(geometries) || len(images) > 1 {
 		return nil, false
 	}
-	binding := &LibraryMachineBinding{GameID: games[0], MidiEnabled: midiEnabled}
+	binding := &LibraryMachineBinding{GameID: games[0], MidiEnabled: midiEnabled, Serial: serial}
 	if len(images) == 1 {
 		geometry, ok := ParseDiskGeometry(geometries[0])
 		if !ok || ValidateDigest(images[0]) != nil {

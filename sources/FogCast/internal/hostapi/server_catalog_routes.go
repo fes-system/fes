@@ -107,6 +107,7 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		handleLibrarySettings(w, r, service)
 	})
 	registerMidiSettingsRoutes(mux, service)
+	registerSerialSettingsRoutes(mux, service)
 	mux.HandleFunc("GET /api/v1/games/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if id == "" || strings.Contains(id, "/") || protocol.ValidateGameID(id) != nil {

@@ -35,6 +35,8 @@ GENERATED = (
     ('emit-go', 'packages/fabric/fes_fabric_de25_save_memory.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_save_memory.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'misteross', 'cores/fes-common/generated/fes_pc386_mpu401.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_mpu401.hpp'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_pc386_serial.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_pc386_serial.vh'),
+    ('emit-cpp', 'packages/fabric/fes_fabric_pc386_serial.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_serial.hpp'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_model3_loader.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_model3_loader.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_model3_loader.yaml', 'FogCast', 'protocol/internal/generated/fes_de25_model3_loader.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_nds_loader.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_nds_loader.vh'),
