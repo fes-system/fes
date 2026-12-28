@@ -117,7 +117,7 @@ What is wired up:
 - A catalog object wins over a bundled one for the same core and ROM.
 - [`scripts/bundled_firmware.py --catalog`](../scripts/bundled_firmware.py)
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
-  [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md) image.
+  [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
   selection uses it by default.
 

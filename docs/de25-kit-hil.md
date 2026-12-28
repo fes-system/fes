@@ -311,9 +311,9 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies fifteen source files at the
+Before activating software, the runner verifies sixteen source files at the
 package's family revision and the FES controller probe in
-`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds eleven cards with ARM
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds twelve cards with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -324,7 +324,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the ten family programs fails preflight.
+of the eleven family programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -333,7 +333,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers fifteen launches of the same archive and 49 raw
+One target lease covers sixteen launches of the same archive and 51 raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -427,15 +427,26 @@ Each Stop must return idle and a second status read must confirm it.
     of all twelve buttons, and six changes combining the pen, L on
     port 0 and Y on port 1. Releasing L must preserve Y and contact.
     Lifting the pen must preserve Y. The last release returns to neutral.
+16. Parquet fills each polygon list with 2,048 polygons and 6,144 vertices.
+    The lower LCD holds a capture of the first list, with each 8×6 cell
+    split diagonally into two colored triangles. The upper LCD shows the
+    second list live. Each cell contains two 4×6 quads. Together they
+    exercise 6,144 stored triangles across the two banks. Check all 98,304
+    pixels again at least 30 FV56 sequences later in the same generation.
+    This tests the repeated front list and both panels down to the final
+    row. It does not measure guest speed or count dropped polygons.
+    To check either raw capture independently, use the package's family
+    revision and run `python3 cores/fes-nds/sim/parquet.py --fv56 frame.ppm`.
 
-For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock, WDepth and Parquet select a
 512-byte backup, give no input and use the same FV56 conversion as
 for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
 `loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
-`clock.ppm`, `wdepth.ppm`, `buttons.ppm` and the `key-*`, `release-*`
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm`, `parquet.ppm`,
+`parquet-repeat.ppm` and the `key-*`, `release-*`
 and `chord-*` pictures as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require

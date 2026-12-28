@@ -52,12 +52,24 @@ type contentBIOS struct {
 	// BuiltIn names the free firmware FES uses when none of the person's
 	// own is chosen.
 	BuiltIn string `json:"built_in,omitempty"`
+	// Auto is set for a system whose BIOS FES reads from the BIOS folder by
+	// itself (protocol.SystemBIOSes): nothing to choose on the TV. Label
+	// names the part, Names the file names it must have (any name when
+	// empty), Hint where people usually have it.
+	Auto     bool     `json:"auto,omitempty"`
+	Label    string   `json:"label,omitempty"`
+	Names    []string `json:"names,omitempty"`
+	Optional bool     `json:"optional,omitempty"`
+	Hint     string   `json:"hint,omitempty"`
 }
 
 type contentBIOSNeed struct {
 	coreID, core, romID string
 	system              protocol.System
 	sizes               []int64
+	// part is set for a system BIOS the host reads by itself.
+	part *protocol.SystemBIOSPart
+	hint string
 }
 
 // biosNeeds are the installed cores' firmware ROMs on systems the page
@@ -89,23 +101,60 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentBIOSNeed, error) 
 		if !offered[system] {
 			continue
 		}
+		// A system the host opens itself reads its BIOS parts (below), never
+		// the package's own firmware ROM, so that ROM gets no row: a file
+		// uploaded for it would never be used.
+		hostOpened := slices.ContainsFunc(protocol.SystemBIOSes, func(spec protocol.SystemBIOS) bool { return slices.Contains(spec.Cores, d.Core.ID) })
 		var roms []struct {
 			id   string
 			size int64
 		}
-		if rom := d.ROM; rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+		if rom := d.ROM; !hostOpened && rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
 			roms = append(roms, struct {
 				id   string
 				size int64
 			}{rom.ID, rom.SourceSize})
 		}
 		for _, rom := range d.ROMs {
-			if rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+			if !hostOpened && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
 				roms = append(roms, struct {
 					id   string
 					size int64
 				}{rom.ID, rom.SourceSize})
 			}
+		}
+		for _, spec := range protocol.SystemBIOSes {
+			if !slices.Contains(spec.Cores, d.Core.ID) || !offered[spec.System] {
+				continue
+			}
+			for i := range spec.Parts {
+				part := spec.Parts[i]
+				key := "system-bios\x00" + string(spec.System) + "\x00" + part.ID
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				hint := ""
+				if i == 0 {
+					hint = spec.Hint
+				}
+				needs = append(needs, contentBIOSNeed{coreID: d.Core.ID, core: spec.Name, romID: part.ID,
+					system: spec.System, sizes: part.Sizes, part: &part, hint: hint})
+			}
+		}
+		bootName := d.Core.Name
+		if bootName == "" {
+			bootName = d.Core.ID
+		}
+		for _, part := range fogcast.MisterBootROMParts(d) {
+			key := d.Core.ID + "\x00boot\x00" + part.ID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			part := part
+			needs = append(needs, contentBIOSNeed{coreID: d.Core.ID, core: bootName, romID: part.ID,
+				system: system, sizes: part.Sizes, part: &part})
 		}
 		for _, rom := range roms {
 			key := d.Core.ID + "\x00" + rom.id
@@ -123,9 +172,12 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentBIOSNeed, error) 
 			needs = append(needs, contentBIOSNeed{coreID: d.Core.ID, core: name, romID: rom.id, system: system, sizes: sizes})
 		}
 	}
-	sort.Slice(needs, func(i, j int) bool {
+	sort.SliceStable(needs, func(i, j int) bool {
 		if needs[i].core != needs[j].core {
 			return needs[i].core < needs[j].core
+		}
+		if needs[i].part != nil || needs[j].part != nil {
+			return false // a system BIOS keeps its parts' order
 		}
 		return needs[i].romID < needs[j].romID
 	})
@@ -151,10 +203,19 @@ func (p *ContentPage) biosState(ctx context.Context) ([]contentBIOS, error) {
 	for _, need := range needs {
 		item := contentBIOS{CoreID: need.coreID, Core: need.core, System: need.system, ROMID: need.romID,
 			Sizes: need.sizes, Files: []string{}, BuiltIn: builtIn[[2]string{need.coreID, need.romID}]}
+		if part := need.part; part != nil {
+			item.Auto, item.Label, item.Names, item.Optional, item.Hint = true, part.Label, part.Names, part.Optional, need.hint
+		}
 		if games, ok, err := p.existingSystemFolder(need.system); err == nil && ok {
 			item.Folder = filepath.Join(games, contentBIOSFolder)
-			for _, file := range romfiles.Find(ctx, item.Folder, need.sizes) {
-				item.Files = append(item.Files, filepath.Base(file.Path))
+			if need.part != nil {
+				if file := fogcast.FindSystemBIOSPart(item.Folder, *need.part); file != "" {
+					item.Files = append(item.Files, filepath.Base(file))
+				}
+			} else {
+				for _, file := range romfiles.Find(ctx, item.Folder, need.sizes) {
+					item.Files = append(item.Files, filepath.Base(file.Path))
+				}
 			}
 		}
 		out = append(out, item)
@@ -192,6 +253,10 @@ func (p *ContentPage) uploadBIOS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	zipped := romfiles.IsZIP(name)
+	if need.part != nil {
+		p.uploadSystemBIOS(w, r, *need, needs, name, zipped)
+		return
+	}
 	if !zipped && !slices.Contains(need.sizes, r.ContentLength) {
 		writeError(w, http.StatusBadRequest, "WRONG_SIZE", fmt.Sprintf("this file is %s; %s needs %s", contentSize(r.ContentLength), need.core, contentSizes(need.sizes)))
 		return

@@ -21,7 +21,7 @@ func ValidateGameID(id string) error {
 func ValidateSystem(system System) error {
 	switch system {
 	case SystemPong, SystemMegaDrive, SystemSNES, SystemNES, SystemSMS, SystemGameBoy, SystemGameBoyColor,
-		SystemGBA, SystemPCE, SystemGameGear, SystemAtari2600, SystemAtari7800, SystemColecoVision,
+		SystemGBA, SystemPCE, SystemGameGear, SystemAtari2600, SystemAtari7800, SystemColecoVision, SystemSG1000,
 		SystemAtariLynx, SystemWonderSwan, SystemWonderSwanColor, SystemIntellivision:
 		return nil
 	default:

@@ -58,7 +58,7 @@ Spectrum, Atari ST and ZX81 have sealed packages for independent installation.
 The MiSTer ports and their release scopes are listed in
 [What FES is today](what-fes-is-today.md#mister-ports).
 C64 remains registered and package-only. The separately built
-[FES Open C64 firmware](../sources/misteross/cores/fes-c64/openrom/README.md)
+[FES Open C64 firmware](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 uses the existing 36 KiB ROM input. Earlier package and game tests used
 different firmware and do not qualify this replacement. The shared-pin retirement
 is complete on the recorded CUDA seal, package `1d599353eaef5502…` (build

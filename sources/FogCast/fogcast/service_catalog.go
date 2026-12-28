@@ -484,11 +484,21 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform || system == protocol.ArcadePlatform || system == protocol.Model3Platform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
-		(system == protocol.Sega32XPlatform && s.misterBootROMs["sega32xcart"] != "") ||
-		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
-		(system == protocol.N64Platform && s.n64Boot != "") ||
-		(system == protocol.PsxPlatform && s.psxBIOS != "") || (system == protocol.DreamcastPlatform && s.dreamcastBIOS != "")
+	switch system {
+	case catalog.CorePlatform, protocol.ArcadePlatform, protocol.Model3Platform:
+		return true
+	case protocol.Sega32XPlatform:
+		return s.sega32xBootROMs() != ""
+	}
+	configured := map[protocol.System]string{protocol.DreamcastPlatform: s.dreamcastBIOS, protocol.PceCDPlatform: s.pceCDSystemCard, protocol.MegaCDPlatform: s.megaCDBIOS,
+		protocol.NeoGeoPlatform: s.neoGeoBIOS, protocol.N64Platform: s.n64Boot, protocol.PsxPlatform: s.psxBIOS}
+	path, ok := configured[system]
+	if !ok {
+		return false
+	}
+	// The BIOS folder of the system's games folder stands in for a setting;
+	// a launch names any file still missing from it.
+	return path != "" || len(s.SystemBIOSFolders(system)) > 0
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

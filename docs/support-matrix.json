@@ -392,99 +392,6 @@
       "quality_tier": "2-pending"
     },
     {
-      "id": "fes.c64",
-      "label": "`fes.c64`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [
-        "fes-c64"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_c64_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Settings: model (PAL, NTSC, early NTSC or PAL-N C64, PAL or NTSC C64C), `fes.machine.model`. Media: read-only D64 (`fes.media.c64-disk`) and linked `c64-firmware`. No disk-write interface on the producer. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60. The producer requires `fes.video.session-display` and `fes.fabric.video.display-plane`, and `cores/fes-c64/rtl/top.v` instantiates `fes_display_plane`. `docs/display-pipeline.md` still lists this shell's plane as Planned. CPU: shared `cpu6502`, plus a native 1541. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Not in the bootstrap image. Dated kit notes accept only the packages they name. No Commodore ROM is shipped. One core for the PAL, NTSC, early NTSC and PAL-N C64 with the MOS6581 and the PAL and NTSC C64C with the MOS8580.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-c64/toolchain.lock",
-        "sources/misteross/cores/fes-c64/README.md",
-        "sources/misteross/scripts/build_fes_c64_oss.py",
-        "sources/misteross/cores/fes-c64/rtl/top.v"
-      ],
-      "tier_role": "play",
-      "family": "c64",
-      "variant": "PAL",
-      "display": "C64 (PAL, NTSC, early NTSC, PAL-N, C64C)",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-23",
-        "last_rtl_sha": "4c3562c1d",
-        "last_rtl_subject": "c64: support in-session disk selection through the shared display plane (#1032)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "045cbc707",
-        "last_host_subject": "Add a Commodore 64 setup room (#1052)",
-        "last_hil_pass": "2026-10-25",
-        "hil_note": "docs/validation/2026-10-24-c64-hps-ddr-reseal.md",
-        "hil_scope": "kit A BASIC screen on the resealed PAL package this core replaces; not image acceptance",
-        "open_issues": [
-          "#750",
-          "#775",
-          "#804"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "1",
-      "variants": [
-        {
-          "name": "PAL",
-          "kind": "model"
-        },
-        {
-          "name": "NTSC",
-          "kind": "model"
-        },
-        {
-          "name": "early NTSC",
-          "kind": "model"
-        },
-        {
-          "name": "PAL-N",
-          "kind": "model"
-        },
-        {
-          "name": "C64C",
-          "kind": "model"
-        }
-      ]
-    },
-    {
       "id": "sim.pong",
       "label": "`cores/pong` simulation",
       "tier": "reference",
@@ -1534,17 +1441,6 @@
       }
     ],
     "machines": [
-      {
-        "label": "C64",
-        "cells": {
-          "fes.c64": "builds"
-        },
-        "issues": [
-          2262
-        ],
-        "proven": "nothing for the one core yet. The PAL package it replaces had an HDMI frame and D64 mount (#2234) and passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
-        "missing": "a smoke and conformance run of the one core; typed keyboard input; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review."
-      },
       {
         "label": "PC/XT",
         "cells": {
