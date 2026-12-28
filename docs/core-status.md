@@ -51,11 +51,10 @@ skip flags, and does not rewrite `unavailable-cores.json`.
 `FES_REQUIRE_ALL_CORES=1` on verify rejects an image that left an optional core
 out.
 
-The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
-`fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
+The image selector supports eight IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
+`fes.coleco`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
 `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. The Spectrum, Atari ST and ZX81 recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum), [fes-atari-st](https://github.com/fes-system/fes-atari-st) and [fes-zx81](https://github.com/fes-system/fes-zx81). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
-`fes.sms` and `fes.sg1000` no longer have a recipe or source here, so no image can
-be built with them. Spectrum, Atari ST and ZX81 have sealed packages for independent installation.
+Spectrum, Atari ST and ZX81 have sealed packages for independent installation.
 The MiSTer ports and their release scopes are listed in
 [What FES is today](what-fes-is-today.md#mister-ports).
 C64 remains registered and package-only. The separately built

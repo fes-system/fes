@@ -216,6 +216,11 @@ func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
 		return
 	}
 	game.CoreID = id.coreID
+	// Older DS entries remain visible for removal. Only a scanned raw
+	// card can supply the selection required by a DS launch.
+	if id.coreID == protocol.NDSCore {
+		game.Launchable = false
+	}
 	if id.packageID != "" {
 		game.PackageID = id.packageID
 	}
@@ -245,9 +250,9 @@ func enrichLaunchable(ctx context.Context, service Service, result gameResult) g
 }
 
 // gameRowLaunchable reports the catalog platform/target gate for one row.
-// Installed FPGA packages stay launchable even when their browse system
-// (Coleco, for example) is not launchable as a raw cartridge. Raw rows
-// still follow PlatformLaunchable / catalog.Launchable.
+// Installed FPGA packages pass this gate even when their browse system
+// (Coleco, for example) is not launchable as a raw cartridge. stampCoreID
+// applies core-specific exclusions once the package identity is known.
 func gameRowLaunchable(service Service, result gameResult) bool {
 	if result.Kind == catalog.SourceKindCorePackage || result.System == catalog.CorePlatform {
 		return true

@@ -40,7 +40,26 @@ PAD_DRIVERS = ("LEDS_CLASS_MULTICOLOR", "HID_PLAYSTATION", "PLAYSTATION_FF")
 # FUSE, built in so /dev/fuse exists: FES mounts network-share games folders
 # through it. New kernel builds only, for the same reason as PAD_DRIVERS.
 SHARE_MOUNTS = ("FUSE_FS",)
-NEW_BUILD_ONLY = (*PAD_DRIVERS, *SHARE_MOUNTS)
+# USB drives for games. Large sticks and drives come formatted as exFAT; NTFS
+# goes through ntfs-3g and FUSE, and FAT and ext4 are in the vendor
+# configuration. UAS is the fast mode of newer USB 3 drives. NLS_UTF8 is for
+# mounts that name utf8 as their character set.
+USB_DRIVES = ("EXFAT_FS", "USB_UAS", "NLS_UTF8")
+# The other pads the DE10 kernel supports, for USB and Bluetooth. The first row
+# is Xbox, Switch and PS3; the second is Steam, Wii and adapters whose buttons
+# or second player are wrong without their own driver. INPUT_JOYSTICK only
+# opens the menu that holds the Xbox driver.
+MORE_PADS = ("INPUT_JOYSTICK", "JOYSTICK_XPAD", "JOYSTICK_XPAD_FF", "JOYSTICK_XPAD_LEDS",
+             "HID_NINTENDO", "NINTENDO_FF", "HID_SONY", "SONY_FF",
+             "HID_STEAM", "HID_WIIMOTE", "HID_DRAGONRISE", "HID_GEMBIRD", "HID_ICADE",
+             "HID_MAYFLASH", "HID_PANTHERLORD", "HID_RETRODE", "HID_SAITEK",
+             "HID_SMARTJOYPLUS", "HID_XINMO")
+# Keyboards and mice the DE10 kernel supports whose keys, buttons or wheel are
+# wrong or missing with the generic driver.
+KEYBOARDS_AND_MICE = ("HID_CORSAIR", "HID_ELECOM", "HID_HOLTEK", "HID_KEYTOUCH", "HID_KYE",
+                      "HID_LENOVO", "HID_MAGICMOUSE", "HID_ORTEK", "HID_PRIMAX",
+                      "HID_SPEEDLINK", "HID_SUNPLUS")
+NEW_BUILD_ONLY = (*PAD_DRIVERS, *SHARE_MOUNTS, *USB_DRIVES, *MORE_PADS, *KEYBOARDS_AND_MICE)
 DISABLED = ("LOCALVERSION_AUTO", "FES_DE25_DMA_KUNIT_TEST")
 # All non-FPGA users of the pinned service controller, including FCS consumers
 # which can select its HAL. A client reference is not an idle-transaction proof.
@@ -249,8 +268,9 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     symbols = (build / "System.map").read_text()
     for name in ("fes_de25_owner_probe", "fes_de25_dma_create", "s10_probe", "of_fpga_region_probe",
                  "simple_pm_bus_probe", "hci_register_dev", "btusb_probe", "rfkill_register",
-                 "uhid_misc_init", "uinput_misc_init", "ps_probe", "ddebug_proc_open",
-                 "ddebug_exec_queries"):
+                 "uhid_misc_init", "uinput_misc_init", "ps_probe", "xpad_probe",
+                 "nintendo_hid_probe", "sony_probe", "exfat_fill_super", "uas_probe",
+                 "ddebug_proc_open", "ddebug_exec_queries"):
         if not re.search(r" [tT] " + name + r"(?:\.[^\s]+)?$", symbols, re.M):
             raise ValueError("required built-in symbol missing: " + name)
     files = {"Image": build / "arch/arm64/boot/Image", "kernel.config": config,

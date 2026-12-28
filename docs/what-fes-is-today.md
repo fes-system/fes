@@ -119,9 +119,9 @@ the core only under Show all cores.
 
 The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
 System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
-2026. Commit `031009ae` is the last one with the source of all four. The
-published DE10 RISC-V and Apple II packages stay in the catalogs until those are
-changed; the other two were never in one.
+2026. Commit `031009ae` still has the source of all four. The DE10 RISC-V and
+Apple II packages left both catalogs on 28 December; the other two were never in
+one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -145,11 +145,13 @@ In development, with no registered recipe and in no published catalog:
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
-  Original programs exercise both screens, 3D rendering, sound, touch,
-  interrupts, DMA, the calendar and saved data in simulation. The
-  [first routed board diagnostic](https://github.com/fes-system/fes-nds/pull/15)
-  to meet the 100 MHz setup requirement still had 11 groups of unreviewed
-  findings. A diagnostic does not establish a release or game compatibility.
+  A [sealed development package on DE25](https://github.com/fes-system/fes/pull/1388#issuecomment-8125630309)
+  ran two original cards. Beacon responded to buttons and pen input.
+  The EEPROM test reloaded a 64 KiB save after Stop. All six raw
+  captures matched simulation. The [paired SDL launcher](../sources/FogCast/docs/launcher-host.md#ds-play-in-the-paired-sdl-launcher)
+  can select an installed core and a raw card, display both screens
+  and send stylus input. The DS core remains outside the catalog.
+  Commercial game compatibility is unqualified.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their
@@ -192,6 +194,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |

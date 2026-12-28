@@ -187,6 +187,9 @@ type Options struct {
 	// Released reports whether a core's catalog entry puts it in a planned
 	// release. Nil releases nothing.
 	Released func(coreID string) bool
+	// ReleaseLabel supplies an optional setup hint on the releases worker.
+	// Its display text has no effect on a game's launch eligibility.
+	ReleaseLabel func(context.Context, hostclient.Game) string
 	// CoreName names a core from its catalog entry, falling back to the
 	// package's own name. Nil uses the package name.
 	CoreName func(coreID, fallback string) string
@@ -325,6 +328,7 @@ type asyncResult struct {
 	transient      bool
 	more           bool
 	games          []hostclient.Game
+	releaseLabels  []string
 	homeFamily     bool
 	titleCount     *int
 	cancelled      *atomic.Bool
