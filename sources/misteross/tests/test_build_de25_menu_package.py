@@ -163,7 +163,7 @@ class DE25MenuPackageTests(unittest.TestCase):
 
     def async_reports(self, directory):
         fixture = json.loads(gzip.decompress((Path(__file__).parent /
-            'fixtures/de25_menu_async_inputs.json.gz').read_bytes()))
+            'fixtures/de25_async_inputs.json.gz').read_bytes()))
         directory.mkdir(parents=True, exist_ok=True)
         for name, text in fixture.items():
             (directory / name).write_text(text)
@@ -208,7 +208,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         self.async_reports(directory)
         proof = producer.async_inputs.review_reports(directory)
         self.assertEqual(set(proof), {'HDMI_I2C_SDA', 'HDMI_TX_INT'})
-        self.assertEqual(proof['HDMI_I2C_SDA']['timing']['hold']['slack_ns'], '0.102')
+        self.assertEqual(proof['HDMI_I2C_SDA']['timing']['hold']['slack_ns'], '0.138')
         self.assertEqual(proof['HDMI_TX_INT']['modeled_worst_case_mtbf_years'], 'Greater than 1 Billion')
         mutations = [
             ('inventory.tsv', 'HDMI_I2C_SDA\tinput-fanout\tfes_video_inst|hdmi_sda_sync[0]',
@@ -217,9 +217,9 @@ class DE25MenuPackageTests(unittest.TestCase):
              'HDMI_TX_INT\tstage0-fanout\tunreviewed_consumer'),
             ('inventory.tsv', 'fes_video_inst|hdmi_config|nacked', 'other_ack'),
             ('inventory.tsv', 'fes_video_inst|hdmi_config|done', 'other_state'),
-            ('inventory.tsv', 'FF_X74_Y10_N28', 'FF_X75_Y10_N28'),
-            ('hdmi_sda_sync-setup.rpt', '; 19.590 ', '; -0.001 '),
-            ('hdmi_sda_sync-hold.rpt', '; 0.102 ', '; NaN '),
+            ('inventory.tsv', 'FF_X114_Y20_N19', 'FF_X115_Y20_N19'),
+            ('hdmi_sda_sync-setup.rpt', '; 19.496 ', '; -0.001 '),
+            ('hdmi_sda_sync-hold.rpt', '; 0.138 ', '; NaN '),
             ('hdmi_int_sync-setup.rpt', 'No SDC Exception on Path', 'False Path'),
             ('hdmi_int_sync-hold.rpt', 'Snapshot:\n    final', 'Snapshot:\n    synthesized'),
             ('metastability.rpt', '; Yes ', '; No '),
