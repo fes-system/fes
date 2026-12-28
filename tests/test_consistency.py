@@ -138,16 +138,17 @@ class ConsistencyTest(unittest.TestCase):
         (runtime / 'src/native/hardware.cpp').write_text(
             'const Pc386FloppyFormat kPc386FloppyFormats[] = {\n'
             '\t{368640, 40, 2, 9, kDriveB}, {901120, 80, 2, 11, kDrivesAdf}, {1474560, 80, 2, 18, kDriveA},\n'
-            '\t{2949120, 80, 2, 36, 0}};\n')
+            '\t{2752512, 84, 2, 32, kDrivesTracks}, {2949120, 80, 2, 36, 0}};\n')
         (runtime / 'src/native/media_data.hpp').write_text(
             'inline bool PcFloppySizeAdmitted(std::size_t bytes) {\n'
-            '    for (std::size_t size : {368640u, 901120u, 1474560u, 2949120u})\n')
-        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true, false},\n'
-              '\t{901120, 80, 2, 11, false, false, true},\n'
-              '\t{1474560, 80, 2, 18, true, false, false},\n\t{2949120, 80, 2, 36, false, false, false},\n}\n')
+            '    for (std::size_t size : {368640u, 901120u, 1474560u, 2752512u, 2949120u})\n')
+        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true, false, false},\n'
+              '\t{901120, 80, 2, 11, false, false, true, false},\n'
+              '\t{1474560, 80, 2, 18, true, false, false, false},\n\t{2752512, 84, 2, 32, false, false, false, true},\n'
+              '\t{2949120, 80, 2, 36, false, false, false, false},\n}\n')
         (fogcast / 'protocol/pc_floppy.go').write_text(go)
-        self.assertEqual(self.module._pc_floppy_formats(self.sources), 4)
-        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('18, true, false, false}', '18, true, true, false}'))
+        self.assertEqual(self.module._pc_floppy_formats(self.sources), 5)
+        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('18, true, false, false, false}', '18, true, true, false, false}'))
         with self.assertRaisesRegex(ValueError, 'floppy formats differ'):
             self.module._pc_floppy_formats(self.sources)
         (fogcast / 'protocol/pc_floppy.go').write_text(go)
