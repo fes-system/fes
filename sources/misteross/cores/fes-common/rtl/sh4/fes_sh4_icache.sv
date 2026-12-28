@@ -440,7 +440,7 @@ module fes_icache_validity_banks (
     // (0.08% utilization each), freeing 15 M20Ks inside the 200 MHz CPU.
     // Global invalidation and reset advance epoch in one cycle; only an
     // epoch wrap (every 1,048,575 invalidations) triggers a 256-cycle sweep.
-    logic [19:0] epoch = 20'd1;
+    logic [19:0] epoch;
     logic clear_pending;
     logic [7:0] clear_index;
     logic wrap_clearing;
@@ -491,7 +491,7 @@ module fes_icache_validity_banks (
         if (snoop) clear_index <= snoop_index;
         if (lookup) zero_q <= read_zero;
     end
-    assign lookup_value = !zero_q && (ram_q == epoch);
+    assign lookup_value = !zero_q && (epoch != 20'd0) && (ram_q == epoch);
 
     // The parent never issues a lookup and local validity update on the
     // same edge.

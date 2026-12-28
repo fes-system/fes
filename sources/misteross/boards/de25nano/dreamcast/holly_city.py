@@ -547,7 +547,7 @@ BURST_RTL = {
     SH4 + "fes_sh4_fp_arithmetic.sv": "18661338c9badc5a43948da08e8378e9fe6f6929a57404752bb2ca794ac0fcda",
     SH4 + "fes_sh4_fp_dot.sv": "039a00e81342350f95ee37f0b1b27727df15d28dd8aeb0cbd5bcd26cd489923b",
     SH4 + "fes_sh4_fpu_regs.sv": "e245cd8b12ee9710a0fdb203e40b888eefde3c0c6870048a6d3590dce29b91c6",
-    SH4 + "fes_sh4_icache.sv": "df964b9bd6b1e180f2cfabb4522783522f1bb8c936d37323420667aba6927f4a",
+    SH4 + "fes_sh4_icache.sv": "e1bc8057dcb857f276fac0802ebb68f64b0f0c1d007d7240fede9cd2d4050382",
     SH4 + "fes_sh4_integer.sv": "3ee5f04fe680e3058167e527b28f888f5936865ca5780fc6df07deb288ce6ec3",
     SH4 + "fes_sh4_mmu.sv": "0ffb3a4cc2cb8dd16ea551db348a3f9bd2808c8d2b3d455c726406c461c45003",
     SH4 + "fes_sh7091.sv": "5c0b7352ccf78076024c48600d76be02bc45840cb83438bc7287058d3e59782b",
@@ -560,7 +560,7 @@ BURST_CPU_HDMI_SOURCES = {
     **BURST_RTL,
     BOARD + "cpu_capture.py": "93110d72a58754737129483889e784cf94c12e266da467f18b68f796bdf9b45f",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "f595bd9ef681ed89f4bc892c7fb7c9cac1fc4d8fc1a7b13894bb20d7184cf68a",
+    BOARD + "build.py": "d86497c6c8123d66d6d52ba9759e071d9d511eee3634fcafb40781b61c13778b",
 }
 BURST_SYSTEM_SHA256 = "511775cba1dc67ee2af52ad6351f5619bc7c5fcdcb063431920980e9170a132a"
 BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, *PREVIOUS_BURST_SOURCE_VARIANTS)
