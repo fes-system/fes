@@ -25,6 +25,8 @@ type nativeInput struct {
 	// player is this pad's controller port, or noLocalPlayer. Keyboards and
 	// mice never hold one.
 	player int8
+	// id is the pad's PadInfo.ID.
+	id string
 	// yields marks a pad that gives its port to any other pad (yieldsPort).
 	yields   bool
 	pending  []byte
@@ -101,6 +103,13 @@ type nativeInputs struct {
 	// padID stands in for EVIOCGID where kindOf does: it gives a test pad's
 	// vendor and product. Nil reads every test pad as 0000:0000.
 	padID func(fd int) (vendor, product uint16)
+	// padSerial stands in for EVIOCGUNIQ where kindOf does.
+	padSerial func(fd int) string
+	// padPlayer reads the player chosen for a pad's id, or 0. Nil keeps no
+	// choices.
+	padPlayer func(id string) int
+	// ports are the player changes Settings › Controllers asked for.
+	ports padPortRequests
 	// sysClassInput overrides /sys/class/input in tests for deterministic LED checks.
 	sysClassInput string
 	// Nil in production until a reviewed authority/snapshot integration
@@ -292,6 +301,14 @@ func (ins *nativeInputs) openPath(app *App, path string) error {
 			vendor, product = ins.padID(fd)
 		}
 		in.yields = yieldsPort(vendor, product)
+		serial := ""
+		if ins.padSerial != nil {
+			serial = ins.padSerial(fd)
+		} else if ins.kindOf == nil {
+			serial = nativeDeviceSerial(fd)
+		}
+		in.id = padIdentity(vendor, product, serial, in.info.GUID)
+		in.info.ID = in.id
 	}
 	// A pad takes a controller port. So does a node named with -input that
 	// the classifier could not place; automatic mode never keeps one.
@@ -300,29 +317,12 @@ func (ins *nativeInputs) openPath(app *App, path string) error {
 		if kind == InputNone {
 			what = "input"
 		}
-		in.player = ins.freePlayer()
-		yielder := ins.yieldingPad(in)
-		var directions []yieldedDirection
-		if yielder != nil {
-			directions = yielder.yieldedDirections(app)
-			ins.releasePort(app, yielder)
-			in.player = yielder.player
-			yielder.player = noLocalPlayer
-		}
+		ins.devices = append(ins.devices, in)
+		ins.placePad(app, in)
 		if in.player == noLocalPlayer {
 			fmt.Fprintf(os.Stderr, "%s: %s %s: both controller ports are taken; menu only\n", ins.label, what, path)
 		} else {
 			fmt.Fprintf(os.Stderr, "%s: %s %s: controller port %d\n", ins.label, what, path, in.player+1)
-		}
-		ins.devices = append(ins.devices, in)
-		if yielder != nil {
-			yielder.player = ins.freePlayer()
-			yielder.restoreYieldedDirections(app, directions)
-			if yielder.player == noLocalPlayer {
-				fmt.Fprintf(os.Stderr, "%s: gamepad %s: gave its controller port to %s; menu only\n", ins.label, yielder.path, path)
-			} else {
-				fmt.Fprintf(os.Stderr, "%s: gamepad %s: gave its controller port to %s; controller port %d\n", ins.label, yielder.path, path, yielder.player+1)
-			}
 		}
 	} else {
 		ins.devices = append(ins.devices, in)

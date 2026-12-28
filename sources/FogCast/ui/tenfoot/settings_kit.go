@@ -220,6 +220,7 @@ func (a *App) factoryResetLocked() {
 	}
 	a.padProfiles = map[string]inputmap.Profile{}
 	a.padProfilesUnread = false
+	a.padPlayers = nil
 	a.padProfileGen++
 	for id := range a.pads {
 		a.refreshPadPromptsLocked(id)
