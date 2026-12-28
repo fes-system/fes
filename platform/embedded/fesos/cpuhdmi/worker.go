@@ -26,6 +26,8 @@ type capturedFrame struct {
 	inProgress bool
 	writeLine  int
 	format     CaptureFormat
+	interlaced bool
+	fieldOdd   bool
 }
 
 type captureProgress struct {
@@ -143,18 +145,19 @@ func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresent
 		if !ok {
 			continue
 		}
-		w := int(dims & 0xFFFF)
-		h := int(dims >> 16)
+		w, h, interlaced, fieldOdd := ParseCaptureDims(dims)
 		if w <= 0 || w > smp.CpuHdmiMaxSrcWidth || h <= 0 || h > smp.CpuHdmiMaxSrcHeight {
 			continue
 		}
 		best = capturedFrame{
-			slotIndex: i,
-			sequence:  seq,
-			width:     w,
-			height:    h,
-			writeLine: h,
-			format:    fmtVal,
+			slotIndex:  i,
+			sequence:   seq,
+			width:      w,
+			height:     h,
+			writeLine:  h,
+			format:     fmtVal,
+			interlaced: interlaced,
+			fieldOdd:   fieldOdd,
 		}
 		found = true
 	}
@@ -197,6 +200,10 @@ func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPre
 		if completed {
 			wl = prog.height
 		}
+		interlaced, fieldOdd := false, false
+		if completed {
+			_, _, interlaced, fieldOdd = ParseCaptureDims(b.ReadTrailerWord(i, trailerDimsWord))
+		}
 		frame = capturedFrame{
 			slotIndex:  i,
 			sequence:   prog.token,
@@ -205,6 +212,8 @@ func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPre
 			inProgress: !completed,
 			writeLine:  wl,
 			format:     fmtVal,
+			interlaced: interlaced,
+			fieldOdd:   fieldOdd,
 		}
 		found = true
 	}
@@ -355,6 +364,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 
 	scaler := NewScaler(w.pool)
+	deint := newDeinterlacer()
 	doneCh := make(chan struct{})
 
 	w.mu.Lock()
@@ -375,7 +385,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 	w.mu.Unlock()
 
-	go w.runLoop(cfg, mapping, initial, scaler, doneCh)
+	go w.runLoop(cfg, mapping, initial, scaler, deint, doneCh)
 	return nil
 }
 
@@ -404,7 +414,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, doneCh chan struct{}) {
+func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, deint *deinterlacer, doneCh chan struct{}) {
 	cropSupported := true
 	cropArmed := false
 	defer func() {
@@ -417,6 +427,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 		_ = w.backend.SetPresenterSuppressed(false)
 		scaler.Close()
+		deint.Close()
 		w.backend.Close()
 		close(doneCh)
 	}()
@@ -434,6 +445,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		lastPresented        uint32
 		lastFrame            capturedFrame
 		hasLastFrame         bool
+		lastInterlaced       bool
 		framePalette         [256]uint32
 		lastFramePalette     [256]uint32
 		raster               rasterEstimator
@@ -590,6 +602,12 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		overlayOnlyRefresh := false
+		if found && frame.inProgress && (frame.interlaced || lastInterlaced) {
+			// Interlace flags live in the committed dims word. Stripe an
+			// in-progress field only after that commit, and keep a 480i
+			// session from scaling a half-written field as 240p.
+			found = false
+		}
 		if !found {
 			serviceFrameWaiters(hasActiveSlot)
 			overlayDirty := lastRenderedOvGen != overlayGenSeen
@@ -722,10 +740,60 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activePalette = &framePalette
 		}
 
-		if cfg.Mode == ModeFrame || overlayOnlyRefresh {
+		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
+		scaleStride := capStride
+		scaleH := frame.height
+		scaleFmt := frame.format
+		scalePal := activePalette
+		if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
+			if overlayOnlyRefresh && deint.wovenH > 0 && deint.lastSeq == frame.sequence &&
+				deint.wovenW == frame.width {
+				scaleSrc = deint.wovenBase()
+				scaleStride = uint64(frame.width)
+				scaleH = deint.wovenH
+				scaleFmt = FormatBGRX8888
+				scalePal = nil
+				lastInterlaced = true
+			} else {
+				curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+				curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+				if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
+					w.mu.Lock()
+					w.status.SlotRaces++
+					w.mu.Unlock()
+					continue
+				}
+				if !decodeCaptureFieldBGRX(scaleSrc, frame.format, frame.width, frame.height, activePalette, deint.scratchField()) {
+					failureMessage = "cpuhdmi: interlaced field decode failed"
+					break
+				}
+				if w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
+					w.mu.Lock()
+					w.status.SlotRaces++
+					w.mu.Unlock()
+					continue
+				}
+				wovenH, ok := deint.Process(frame.sequence, frame.width, frame.height, frame.fieldOdd, deint.scratchField())
+				if !ok {
+					failureMessage = "cpuhdmi: interlaced field deinterlace failed"
+					break
+				}
+				scaleSrc = deint.wovenBase()
+				scaleStride = uint64(frame.width)
+				scaleH = wovenH
+				scaleFmt = FormatBGRX8888
+				scalePal = nil
+				lastInterlaced = true
+			}
+		} else {
+			deint.reset()
+			lastInterlaced = false
+		}
+
+		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced {
 			if err := scaler.ScaleBand(
-				mapping.CaptureSlots[frame.slotIndex], capStride,
-				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
+				scaleSrc, scaleStride,
+				frame.width, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
 				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
 				0, PictureHeight, needPillarboxes, activeOverlay,
 			); err != nil {
@@ -841,7 +909,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		for s := 0; s < stripes; s++ {
 			oy0 := (s * dstH) / stripes
 			oy1 := ((s + 1) * dstH) / stripes
-			sy0, sy1 := SourceRowsForBand(frame.height, dstH, cfg.Scale, cfg.CRT, oy0, oy1)
+			sy0, sy1 := SourceRowsForBand(scaleH, dstH, cfg.Scale, cfg.CRT, oy0, oy1)
 			if s == stripes-1 && needPillarboxes {
 				oy1 = OutHeight // Include the dock in the final band of a dirty slot.
 			}
@@ -944,8 +1012,8 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			margin := beamSafetyMargin(estV, st.oyBegin, st.oyEnd)
 			sStart := nowNS()
 			if err := scaler.ScaleBand(
-				mapping.CaptureSlots[frame.slotIndex], capStride,
-				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
+				scaleSrc, scaleStride,
+				frame.width, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
 				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
 				st.oyBegin, st.oyEnd, needPillarboxes, activeOverlay,
 			); err != nil {

@@ -282,6 +282,31 @@ func TestWorkerCropUnsupportedStripeAndFormats(t *testing.T) {
 	}
 }
 
+func TestWorkerInterlacedFieldsPresent(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	ctx := context.Background()
+	if err := w.Start(ctx, Config{Mode: ModeFrame, Scale: ScaleNearest, PollUS: 1000}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	publish := func(slot int, seq uint32, fieldOdd bool, fill uint32) {
+		fb.publishCapturedFrame(slot, seq, 16, 8, CaptureMagicBGRX, fill)
+		fb.capTrailers[slot][trailerDimsWord].Store(PackCaptureDims(16, 8, true, fieldOdd))
+	}
+	publish(0, 1, false, 0x00112233)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 1 }, "even field")
+	publish(1, 2, true, 0x00112233)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 2 }, "odd field")
+	publish(2, 3, false, 0x00112233)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 3 }, "woven even field")
+	if w.Status().SourceHeight != 8 {
+		t.Fatalf("source height = %d, want field height 8", w.Status().SourceHeight)
+	}
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestWorkerBeamModeOverlayRefreshUsesBackSlot(t *testing.T) {
 	fb := newFakeWorkerBackend(t)
 

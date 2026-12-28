@@ -164,6 +164,7 @@ struct Bus {
         dut.hold = 1;
         dut.grant_valid = 0;
         dut.fb_enable = 0;
+        dut.field_number = 0;
         Tick();
         Tick();
         dut.reset = 0;
@@ -211,7 +212,10 @@ struct Bus {
         const unsigned words = width / 4 * std::max(2u, depth + 1);
         const unsigned start = slot * kWordsPerSlot;
         const auto* trailer = slots.data() + start + kCommitWord;
-        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | width));
+        assert(trailer[0] == sequence);
+        assert((trailer[1] & 0x3ffu) == width && ((trailer[1] >> 16) & 0x3ffu) == rows);
+        if (rows == 480) assert((trailer[1] & 0xc00u) == 0);
+        if (woven) assert((trailer[1] & 0x400u) != 0);
         assert(trailer[4] == (depth <= 1 ? kMagic565 : depth == 2 ? kMagic24 : kMagic32));
         assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
         for (unsigned y = 0; y < rows; ++y) {

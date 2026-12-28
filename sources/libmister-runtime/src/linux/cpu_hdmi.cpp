@@ -335,8 +335,10 @@ bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
 		const std::uint32_t dims = trailer[1];
 		CpuHdmiCaptureFormat fmt = CpuHdmiCaptureFormat::bgrx8888;
 		if (!CaptureFormatFromMagic(trailer[4], &fmt)) continue;
-		const unsigned w = dims & 0xFFFFu;
-		const unsigned h = dims >> 16;
+		// Trailer word 1: bits 9:0 width, bit 10 interlaced, bit 11 field
+		// odd, bits 25:16 height. Older bitstreams leave the flag bits zero.
+		const unsigned w = dims & 0x3FFu;
+		const unsigned h = (dims >> 16) & 0x3FFu;
 		if (w == 0 || w > CpuHdmiScaler::kMaxSourceWidth ||
 			h == 0 || h > CpuHdmiScaler::kMaxSourceHeight)
 			continue;

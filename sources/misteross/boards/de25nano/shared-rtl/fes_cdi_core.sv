@@ -28,6 +28,10 @@
 // 128-bit beat, pixel 0 in the low word. Each field is a frame of its own:
 // its width and height are the previous field's, so the first field after a
 // change is not sent. Interlaced pictures are sent a field at a time.
+// Interlace is inferred from alternating J and J+1 field heights so this
+// shell does not need the MCD212 PA pin (discarded inside cores/fes-cdi).
+// The even field is the taller one; field parity is published with the
+// same one-field delay as width and height.
 //
 // The sound. cdi_490's two channels are held between its samples; the board
 // serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM and the board's
@@ -76,6 +80,8 @@ module fes_cdi_core #(
     output reg  [9:0]   cap_frame_width = 10'd0,
     output reg  [9:0]   cap_frame_height = 10'd0,
     output reg  [7:0]   cap_frame_beats = 8'd0,
+    output reg          cap_frame_interlaced = 1'b0,
+    output reg          cap_frame_field = 1'b0,
     output wire signed [15:0] audio_left,
     output wire signed [15:0] audio_right,
     output wire         display_request,
@@ -288,8 +294,11 @@ module fes_cdi_core #(
     reg        hblank_q = 1'b1, vblank_q = 1'b1;
     reg [9:0]  x = 10'd0, y = 10'd0;
     reg [9:0]  width = 10'd0;
+    reg [9:0]  prev_height = 10'd0;
+    reg        saw_height = 1'b0;
     reg [95:0] pixels = 96'd0;
     wire       shown = pixel_ce && !hblank && !vblank;
+    wire       height_pair = saw_height && ((y == prev_height + 10'd1) || (prev_height == y + 10'd1));
     always @(posedge clk) begin
         hblank_q <= hblank;
         vblank_q <= vblank;
@@ -298,6 +307,10 @@ module fes_cdi_core #(
         if (machine_reset) begin
             x <= 10'd0;
             y <= 10'd0;
+            prev_height <= 10'd0;
+            saw_height <= 1'b0;
+            cap_frame_interlaced <= 1'b0;
+            cap_frame_field <= 1'b0;
         end else begin
             if (shown) begin
                 pixels <= {8'h00, red, green, blue, pixels[95:32]};
@@ -315,12 +328,27 @@ module fes_cdi_core #(
                 if (y == 10'd0) width <= x;
                 x <= 10'd0;
             end
+            if (!vblank && vblank_q && cap_frame_interlaced) begin
+                // Next field starts: toggle published parity so the live
+                // capture of this field matches the field being scanned.
+                cap_frame_field <= ~cap_frame_field;
+            end
             if (vblank && !vblank_q) begin
                 // A field has ended.
                 cap_frame_done <= 1'b1;
                 cap_frame_width <= width;
                 cap_frame_height <= y;
                 cap_frame_beats <= width[9:2];
+                if (height_pair) begin
+                    cap_frame_interlaced <= 1'b1;
+                    // MCD212 even fields carry J+1 lines; odd fields carry J.
+                    cap_frame_field <= y < prev_height;
+                end else if (saw_height && y == prev_height) begin
+                    cap_frame_interlaced <= 1'b0;
+                    cap_frame_field <= 1'b0;
+                end
+                prev_height <= y;
+                saw_height <= 1'b1;
                 y <= 10'd0;
                 x <= 10'd0;
             end

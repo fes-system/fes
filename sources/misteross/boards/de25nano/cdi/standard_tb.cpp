@@ -534,10 +534,10 @@ struct Board {
             for (uint32_t y = 0; y < 280; ++y)
                 for (uint32_t x = 0; x < 768; ++x)
                     wrong += capture_word(slot, y * kLineBytes + x * 4u) != kPixel;
-            std::cout << what << ": frame " << seq << " " << (dims & 0xffff) << "x" << (dims >> 16) << ", "
+            std::cout << what << ": frame " << seq << " " << (dims & 0x3ff) << "x" << ((dims >> 16) & 0x3ff) << ", "
                       << wrong << " pixels not the colour (pixel 0 " << std::hex << capture_word(slot, 0)
                       << std::dec << ") at machine clock " << machine_clocks << '\n';
-            if (dims == ((280u << 16) | 768u) && wrong == 0) return;
+            if ((dims & 0x3ff) == 768u && ((dims >> 16) & 0x3ff) == 280u && wrong == 0) return;
         }
         fail(std::string(what) + ": no frame of the colour shown");
     }

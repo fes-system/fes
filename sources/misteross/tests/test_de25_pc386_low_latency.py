@@ -1096,8 +1096,8 @@ int main(int argc, char** argv) {
     require(fvi1.sig_crc == fvc1.sig_crc, "FVI1 SIGNATURE CRC32 != FVC1 CRC32");
 
     // Verify FVI1 palette-expanded pixels match FVC1 bit-for-bit and contain non-zero pixels!
-    uint32_t width = fvi1.dims & 0xffffu;
-    uint32_t height = (fvi1.dims >> 16) & 0xffffu;
+    uint32_t width = fvi1.dims & 0x3ffu;
+    uint32_t height = (fvi1.dims >> 16) & 0x3ffu;
     require(width > 0 && height > 0, "invalid captured frame dimensions");
     uint32_t nonzero_px = 0;
     for (uint32_t y = 0; y < height; ++y) {

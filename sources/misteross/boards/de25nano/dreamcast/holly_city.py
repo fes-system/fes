@@ -510,8 +510,8 @@ BURST_RTL = {
     HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
     HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
-    BOARD + "fes_dreamcast_frame_export.sv": "6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
-    BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
+    BOARD + "fes_dreamcast_frame_export.sv": "47d047c3d03eba3a7ba281dbd14e77af165adacf61c22c280ae131b338f2551b",
+    BOARD + "fes_dreamcast_frame_capture_window.sv": "a4ca6ea219f7cf9b8df7a6b3c3335788b0199b81bd3ee3f461ad41b3442c7624",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
     BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",
@@ -556,7 +556,7 @@ BURST_RTL = {
 BURST_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
     **BURST_RTL,
-    BOARD + "cpu_capture.py": "93110d72a58754737129483889e784cf94c12e266da467f18b68f796bdf9b45f",
+    BOARD + "cpu_capture.py": "e5e126d45d7a8b3e9e950f784f2da592649b2a29cf1a93e7f6621d1454ad248e",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
     BOARD + "build.py": "12367ac073defe5babebde15cbd11fd3a6729c6b8bb88bafa1148cb3c0eb7fa4",
 }
