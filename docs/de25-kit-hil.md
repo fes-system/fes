@@ -332,6 +332,15 @@ Each Stop must return idle and a second status read must confirm it.
    left, widen green as in `nds_display.sv`, and expand RGB565 by bit
    replication as in `cpu_hdmi.cpp`. Review the source pins, card digests
    and full RGB24 hashes together when changing a guest.
+   For each input, keep one FESA stream open from the same package and
+   generation. Require uninterrupted 128-pair PCM2 blocks at 48 kHz,
+   including 100 ms of silence before input. Read at least 700 ms after
+   input. A and pen each start one frame of centered noise on channel 14.
+   The 10-bit DAC rounds down to −1024 and +960. Require 797–803 contiguous
+   equal-channel pairs starting negative, 83 sign changes and at least
+   100 ms of trailing silence. B stays silent. Keep only the measurements
+   in `result.json`. This checks the captured stream. HDMI needs a separate
+   test.
 2. The EEPROM diagnostic must turn both panels green after programming and
    checking two pages in an erased 64 KiB backup. The runner generates a
    fresh game ID so an earlier save cannot satisfy this check.

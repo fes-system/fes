@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -204,6 +205,99 @@ func (g *guest) SendEvent(_ context.Context, e remoteinput.Event, _ time.Time) e
 	return nil
 }
 
+// A PCM2 burst spans more than one batched payload. Split it across
+// chunks to exercise continuity at the press and within the noise.
+func (g *guest) audio(w *httptest.ResponseRecorder, r *http.Request) {
+	if !g.claimed || !g.running || r.URL.Query().Get("format") != "fesa" {
+		g.t.Fatal("audio outside Beacon input")
+	}
+	id := g.active.RuntimeInput
+	m := protocol.AudioChunkMetadata{Source: "pcm2", SampleRate: 48000, Channels: 2, SampleFormat: "s16le", CoreID: protocol.NDSCore, PackageID: id.PackageID, Generation: id.Generation, Sequence: 8}
+	switch g.fault {
+	case "audio-header":
+		m.Sequence++
+	case "audio-origin":
+		m.Source = "other"
+	case "audio-package":
+		m.PackageID = strings.Repeat("b", 64)
+	case "audio-generation":
+		m.Generation++
+	}
+	protocol.SetAudioStreamHeaders(w.Header(), m)
+	// Open each stream before sending A, pen or B, while the score is
+	// respectively 0, 1 or 2. First five chunks form the silent lead-in.
+	hit := g.score < 2
+	if g.fault == "audio-no-pen" && g.score == 1 {
+		hit = false
+	}
+	if g.fault == "audio-reset" && g.score == 2 {
+		hit = true
+	}
+	for n := 0; n < 38; n++ {
+		if g.fault == "audio-truncated" && n == 7 {
+			return
+		}
+		h := protocol.RawAudioStreamHeader{SampleRate: 48000, Channels: 2, PayloadBytes: 4096, FirstSequence: uint32(8*n + 1), Sequence: uint32(8*n + 8), MonoNS: uint64(n + 1)}
+		if n == 5 {
+			switch g.fault {
+			case "audio-time":
+				h.MonoNS = 1
+			case "audio-repeat":
+				h.Sequence -= 8
+				h.FirstSequence -= 8
+			case "audio-gap":
+				h.Sequence += 1
+				h.FirstSequence += 1
+			case "audio-length":
+				h.Sequence--
+			case "audio-format":
+				h.Channels = 1
+			case "audio-rate":
+				h.SampleRate = 44100
+			}
+		}
+		header, err := protocol.EncodeRawAudioStreamHeader(h)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		w.Write(header[:])
+		data := make([]byte, 4096)
+		for i := 0; i < 1024; i++ {
+			pos := n*1024 + i - 5900
+			if g.fault == "audio-tail" {
+				pos -= 31000
+			}
+			var level int16
+			if hit && pos >= 0 && pos < 800 && g.fault != "audio-muted" {
+				level = -1024
+				if (pos*84/800)%2 == 1 && g.fault != "audio-dc" {
+					level = 960
+				}
+				if g.fault == "audio-reversed" {
+					level = -64 - level
+				}
+				if g.fault == "audio-short" && pos >= 700 {
+					level = 0
+				}
+				if g.fault == "audio-gain" {
+					level /= 2
+				}
+				if g.fault == "audio-hole" && pos == 512 {
+					level = 0
+				}
+			}
+			if g.fault == "audio-early" && pos == -3000 || g.fault == "audio-late" && pos == 31900 {
+				level = 960
+			}
+			binary.LittleEndian.PutUint16(data[4*i:], uint16(level))
+			if g.fault != "audio-left-only" {
+				binary.LittleEndian.PutUint16(data[4*i+2:], uint16(level))
+			}
+		}
+		w.Write(data)
+	}
+}
+
 func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 	w := httptest.NewRecorder()
 	reply := func(v any) {
@@ -302,6 +396,8 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, io.ErrUnexpectedEOF
 		}
 		reply(g.active)
+	case "/v1/audio/stream":
+		g.audio(w, r)
 	case "/v1/display/frame":
 		if (g.loads == 1 && !g.claimed) || !g.running || r.URL.Query().Get("source") != "raw" || r.URL.Query().Get("format") != "raw" {
 			g.t.Fatal("wrong capture")
@@ -413,6 +509,8 @@ func TestRun(t *testing.T) {
 		beaconRGB[i] = digestOf(picture(i))
 	}
 	for _, fault := range []string{"ok", "foreign", "beacon-lost", "scaled", "stale", "restart", "dirty", "lift", "stop", "lease",
+		"audio-header", "audio-tail", "audio-short", "audio-format", "audio-reversed", "audio-origin", "audio-package", "audio-generation", "audio-time", "audio-repeat", "audio-gap", "audio-rate",
+		"audio-length", "audio-early", "audio-muted", "audio-left-only", "audio-reset", "audio-no-pen", "audio-dc", "audio-gain", "audio-hole", "audio-truncated", "audio-late",
 		"save-write-red", "save-reload-unsaved", "save-reload-generation", "save-reload-restarted",
 		"companion-write-shared", "companion-reload-unsaved", "companion-reload-stale",
 		"flash-write-red", "flash-write-collision", "flash-write-stop", "flash-reload-lost", "flash-reload-unsaved",
@@ -457,6 +555,11 @@ func TestRun(t *testing.T) {
 			}
 			if !strings.HasSuffix(events, "stop release") {
 				t.Fatal(events)
+			}
+			if strings.HasPrefix(fault, "audio-") {
+				if g.loads != 1 || s.report["beacon_idle"] != true || s.report["lease_free"] != true || s.report["stopped_idle"] != nil || !strings.Contains(err.Error(), "audio") {
+					t.Fatal("wrong audio failure or cleanup", fault, err, events)
+				}
 			}
 			if fault == "stale" && events != "104:1 104:0 stop release" {
 				t.Fatal(events)
@@ -508,6 +611,16 @@ func TestRun(t *testing.T) {
 				t.Fatal("companion never observed the first card's save")
 			}
 			if fault == "ok" {
+				for _, action := range []string{"a-score", "pen-score", "b-reset"} {
+					metric, ok := s.report[action+"_audio"].(beaconAudio)
+					want := 800
+					if action == "b-reset" {
+						want = 0
+					}
+					if !ok || metric.FirstBlock != 1 || metric.LastBlock != 304 || metric.Quiet != 5120 || metric.Observed != 33792 || metric.Samples != want {
+						t.Fatal("missing audio check", action)
+					}
+				}
 				files, err := os.ReadDir(s.out)
 				if err != nil || len(files) != len(launches)+4 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
 					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", len(launches))+" release" ||

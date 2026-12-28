@@ -8,9 +8,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -328,6 +330,120 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 	return err
 }
 
+// PCM2 reports 128 stereo pairs per tap block. The agent can batch
+// adjacent blocks in one FESA chunk. Keep the stream open across the
+// input so a one-frame hit is still present when its picture arrives.
+type beaconAudio struct {
+	FirstBlock, LastBlock                    uint32
+	Quiet, Observed, Start, Samples, Changes int
+}
+
+func (s *smoke) checkAudio(ctx context.Context, id protocol.RuntimeInputIdentity, action string, hit bool, press func() error) error {
+	stream, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	response, err := s.client.OpenAudioStream(stream, protocol.AudioStreamOptions{Format: protocol.AudioStreamFormatFESA})
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	headers := response.Header
+	if headers.Get(protocol.AudioStreamSourceHeader) != "pcm2" ||
+		headers.Get(protocol.DisplayFrameCoreIDHeader) != protocol.NDSCore ||
+		headers.Get(protocol.DisplayFramePackageIDHeader) != id.PackageID ||
+		headers.Get(protocol.DisplayFrameGenerationHeader) != fmt.Sprint(id.Generation) ||
+		headers.Get(protocol.AudioStreamSampleRateHeader) != "48000" ||
+		headers.Get(protocol.AudioStreamChannelsHeader) != "2" ||
+		headers.Get(protocol.AudioStreamSampleFormatHeader) != "s16le" {
+		return errors.New("wrong PCM2 source, session or format")
+	}
+	var a beaconAudio
+	if err := a.measure(response.Body, headers.Get(protocol.AudioStreamSequenceHeader), hit, press); err != nil {
+		return err
+	}
+	live, err := s.client.Status(ctx)
+	if err != nil || !session(live, s.in) || *live.RuntimeInput != id {
+		return fmt.Errorf("lost DS generation after PCM2 check: %v", err)
+	}
+	s.report[action+"_audio"] = a
+	return nil
+}
+
+func (a *beaconAudio) measure(body io.Reader, sequence string, hit bool, press func() error) error {
+	var last protocol.RawAudioStreamHeader
+	var previous int16
+	const quietPairs = protocol.AudioSampleRate / 10
+	for a.Observed < 7*quietPairs {
+		var raw [protocol.RawAudioStreamHeaderBytes]byte
+		if _, err := io.ReadFull(body, raw[:]); err != nil {
+			return err
+		}
+		h, err := protocol.DecodeRawAudioStreamHeader(raw)
+		if err != nil {
+			return err
+		}
+		if h.SampleRate != protocol.AudioSampleRate || h.Channels != 2 || h.MonoNS == 0 || h.FirstSequence == 0 ||
+			h.Sequence < h.FirstSequence || uint64(h.Sequence-h.FirstSequence+1)*512 != uint64(h.PayloadBytes) {
+			return fmt.Errorf("invalid PCM2 batch %+v", h)
+		}
+		if last.Sequence == 0 {
+			if sequence != fmt.Sprint(h.Sequence) {
+				return errors.New("stale first PCM2 chunk")
+			}
+			a.FirstBlock = h.FirstSequence
+		} else if !h.Follows(last) || h.MonoNS < last.MonoNS {
+			return fmt.Errorf("PCM2 gap or stale chunk after block %d", last.Sequence)
+		}
+		last = h
+		a.LastBlock = h.Sequence
+		data := make([]byte, h.PayloadBytes)
+		if _, err := io.ReadFull(body, data); err != nil {
+			return err
+		}
+		if a.Quiet < quietPairs {
+			if len(bytes.Trim(data, "\x00")) != 0 {
+				return errors.New("not silent before input")
+			}
+			a.Quiet += len(data) / 4
+			if a.Quiet >= quietPairs {
+				if err := press(); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		for i := 0; i < len(data); i += 4 {
+			l := int16(binary.LittleEndian.Uint16(data[i:]))
+			r := int16(binary.LittleEndian.Uint16(data[i+2:]))
+			a.Observed++
+			if l == 0 && r == 0 {
+				continue
+			}
+			// Centered noise at 1/16 volume, rounded down by the 10-bit DAC.
+			if !hit || l != r || (l != -1024 && l != 960) {
+				return fmt.Errorf("unexpected stereo pair (%d,%d)", l, r)
+			}
+			if a.Samples == 0 {
+				if l >= 0 {
+					return errors.New("wrong noise polarity")
+				}
+				a.Start = a.Observed
+			} else if a.Observed != a.Start+a.Samples {
+				return errors.New("interrupted or repeated hit")
+			} else if l != previous {
+				a.Changes++
+			}
+			a.Samples++
+			previous = l
+		}
+	}
+	// One guest frame yields about 800 pairs. The oscillator changes
+	// sign 83 times. Allow the mixer and 48 kHz tap to differ in phase.
+	if hit && (a.Samples < 797 || a.Samples > 803 || a.Changes != 83 || a.Observed-(a.Start+a.Samples-1) < quietPairs) {
+		return fmt.Errorf("wrong hit duration, sign changes or trailing silence %+v", a)
+	}
+	return nil
+}
+
 func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (err error) {
 	if err = s.pad.AttachInput(ctx, host.RemoteInputAttachment{Core: protocol.NDSCore, Ports: true, NDSTouch: id}); err != nil {
 		return err
@@ -362,15 +478,18 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 		{"pen-score", down, up, 2},
 		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 0},
 	} {
-		if err = source.SendEvent(ctx, step.press, time.Now()); err != nil {
-			return err
-		}
-		f, err = s.observe(ctx, id, step.name, beaconRGB[step.score], f.Meta.Sequence)
-		release, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err = errors.Join(err, source.SendEvent(release, step.release, time.Now()))
-		cancel()
+		err = s.checkAudio(ctx, id, step.name, step.score != 0, func() error {
+			if err := source.SendEvent(ctx, step.press, time.Now()); err != nil {
+				return err
+			}
+			next, err := s.observe(ctx, id, step.name, beaconRGB[step.score], f.Meta.Sequence)
+			release, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			f = next
+			return errors.Join(err, source.SendEvent(release, step.release, time.Now()))
+		})
 		if err != nil {
-			return err
+			return fmt.Errorf("%s input, picture or audio: %w", step.name, err)
 		}
 	}
 	return nil
