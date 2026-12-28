@@ -7,28 +7,28 @@ import (
 
 // Game is one catalog row from GET /api/v1/games.
 type Game struct {
-	Kind               string `json:"kind,omitempty"`
-	ID                 string `json:"id"`
-	Title              string `json:"title"`
-	System             string `json:"system"`
+	Kind               string      `json:"kind,omitempty"`
+	ID                 string      `json:"id"`
+	Title              string      `json:"title"`
+	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
 	PackageID          string      `json:"package_id,omitempty"`
 	PackageUnavailable bool        `json:"package_unavailable,omitempty"`
 	Media              []SlotMedia `json:"media,omitempty"`
 	Cover              string      `json:"cover,omitempty"`
-	Genre        string     `json:"genre,omitempty"`
-	Year         string     `json:"year,omitempty"`
-	Region       string     `json:"region,omitempty"`
-	State        string     `json:"state"`
-	RootOnline   bool       `json:"root_online"`
-	Launchable   bool       `json:"launchable"`
-	ROMCached    *bool      `json:"rom_cached,omitempty"`
-	Favorite     bool       `json:"favorite,omitempty"`
-	PlayCount    int64      `json:"play_count,omitempty"`
-	LastPlayedAt int64      `json:"last_played_at,omitempty"`
-	Collections  []string   `json:"collections,omitempty"`
-	Series       string     `json:"series,omitempty"`
-	VariantCount int        `json:"variant_count,omitempty"`
+	Genre              string      `json:"genre,omitempty"`
+	Year               string      `json:"year,omitempty"`
+	Region             string      `json:"region,omitempty"`
+	State              string      `json:"state"`
+	RootOnline         bool        `json:"root_online"`
+	Launchable         bool        `json:"launchable"`
+	ROMCached          *bool       `json:"rom_cached,omitempty"`
+	Favorite           bool        `json:"favorite,omitempty"`
+	PlayCount          int64       `json:"play_count,omitempty"`
+	LastPlayedAt       int64       `json:"last_played_at,omitempty"`
+	Collections        []string    `json:"collections,omitempty"`
+	Series             string      `json:"series,omitempty"`
+	VariantCount       int         `json:"variant_count,omitempty"`
 	// GameKey names the game across systems; a ByGame window sets it.
 	GameKey  string `json:"game_key,omitempty"`
 	Variants []Game `json:"variants,omitempty"`
@@ -565,6 +565,13 @@ type GameWindowPage struct {
 	Total         int            `json:"total"`
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
+	ArcadeSets    []ArcadeSet    `json:"arcade_sets,omitempty"`
+}
+
+// ArcadeSet is a game the host knows by its MAME zip alone.
+type ArcadeSet struct {
+	Title string `json:"title"`
+	File  string `json:"file"`
 }
 
 // FacetValues is GET /api/v1/library/facets. The host does not return regions.
@@ -634,6 +641,9 @@ type LibrarySettingsPatch struct {
 	AddLibrary                *LibraryAddition      `json:"add_library,omitempty"`
 	ExpectedLibrariesRevision *string               `json:"expected_libraries_revision,omitempty"`
 	PrepareTarget             *string               `json:"prepare_target,omitempty"`
+	// ScanInBackground asks the host to answer once saved and scan the
+	// changed folders afterwards (follow LibraryScanStatus).
+	ScanInBackground bool `json:"scan_in_background,omitempty"`
 }
 
 func (p LibrarySettingsPatch) payload() (map[string]any, error) {
@@ -682,6 +692,9 @@ func (p LibrarySettingsPatch) payload() (map[string]any, error) {
 	}
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("settings patch is empty")
+	}
+	if p.ScanInBackground {
+		raw["scan_in_background"] = true
 	}
 	return raw, nil
 }

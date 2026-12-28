@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,6 +103,7 @@ func (s *Service) scanLocked(ctx context.Context) (catalog.ScanReport, error) {
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	_ = s.ScanMedia(ctx)
 	return report, nil
 }
@@ -153,6 +155,7 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	return report, nil
 }
 
@@ -470,6 +473,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 	if !ok {
 		return catalog.WindowPage{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
+	if len(query.CoreIDs) != 0 && query.CoreEntryKind == "" &&
+		(len(query.Platforms) == 0 || slices.Contains(query.Platforms, protocol.ArcadePlatform)) {
+		ids, err := s.arcadeGameIDs(ctx, query.CoreIDs)
+		if err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		query.CoreGameIDs = ids
+	}
 	page, err := windower.QueryWindow(ctx, query)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -496,9 +507,22 @@ func (s *Service) PlatformLaunchable(system protocol.System) bool {
 	if !ok {
 		return false
 	}
-	// The BIOS folder of the system's games folder stands in for a setting;
-	// a launch names any file still missing from it.
-	return path != "" || len(s.SystemBIOSFolders(system)) > 0
+	// The BIOS folder of the system's games folder stands in for a setting.
+	// A games folder is enough: a launch names any BIOS file still missing,
+	// and picks up one uploaded since without a restart. Without this, a
+	// scanned game would fall to the kit's plain cartridge start, which
+	// starts the core with no BIOS and says nothing.
+	return path != "" || s.hasGamesFolder(system)
+}
+
+// hasGamesFolder reports whether a games folder is set for system.
+func (s *Service) hasGamesFolder(system protocol.System) bool {
+	for _, root := range s.LibrarySettings().Libraries {
+		if root.System == system {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

@@ -14,12 +14,16 @@ import (
 )
 
 func TestIsModel3Set(t *testing.T) {
-	for _, okName := range []string{"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip", "vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915", "vs215.zip"} {
+	for _, okName := range []string{
+		"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip",
+		"vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915", "vs215.zip",
+		"scud.zip", "scud.zip#scudau", "scud.zip#scuddx", "scud.zip#scudplus", "scud.zip#scudplusa", "lemans24.zip",
+	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "scud.zip", "vs2.zip", "vs298.zip", "vs2v991.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815"} {
+	for _, badName := range []string{"vf3.bin", "daytona2.zip", "vs2.zip", "vs298.zip", "vs2v991.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -45,8 +49,8 @@ func TestModel3ScannerRecognition(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bassdx.zip"), []byte("not-a-zip"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Unknown zip in model3 library -> ignored (not a supported Step 1.0 set).
-	if err := os.WriteFile(filepath.Join(dir, "scud.zip"), []byte("ignored"), 0o600); err != nil {
+	// Unknown zip in model3 library -> ignored (not a supported Step 1.0/1.5 set).
+	if err := os.WriteFile(filepath.Join(dir, "daytona2.zip"), []byte("ignored"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store := openScannerStore(t)
@@ -70,8 +74,8 @@ func TestModel3ScannerRecognition(t *testing.T) {
 	if !ok || b.State != SourceStateInvalid || b.Reason != reasonZIPCorrupt {
 		t.Fatalf("bassdx.zip game = %+v (ok=%v)", b, ok)
 	}
-	if _, ok := byPath["scud.zip"]; ok {
-		t.Fatalf("scud.zip should not be listed as a supported Step 1.0 game")
+	if _, ok := byPath["daytona2.zip"]; ok {
+		t.Fatalf("daytona2.zip should not be listed as a supported Step 1.0/1.5 game")
 	}
 }
 
@@ -265,6 +269,68 @@ func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
 		}
 		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != model3.InputModeSoccer {
 			t.Fatalf("%s stepping/mode = (%d, %d), want (%d, %d)", relPath, hdr.Stepping, hdr.InputMode, model3.Stepping15, model3.InputModeSoccer)
+		}
+	}
+}
+
+func TestModel3MergedStep15RacingScanAndOpen(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	for _, name := range []string{"scud.zip", "lemans24.zip"} {
+		if _, err := os.Stat(filepath.Join(romDir, name)); err != nil {
+			t.Skipf("real ROM %s absent: %v", name, err)
+		}
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3-racing", System: protocol.Model3Platform, Path: romDir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	// MAME 0.256 scud.zip omits 5 scuddxo CROMs, so scuddxo must not be emitted.
+	if g, ok := byPath["scud.zip#scuddxo"]; ok {
+		t.Fatalf("incomplete scud.zip#scuddxo should not be scanned: %+v", g)
+	}
+	cases := []struct {
+		relPath string
+		mode    uint32
+		initP1  uint32
+	}{
+		{"scud.zip", model3.InputModeVehicleShift4, model3.VehicleShift4InitSysP1},
+		{"scud.zip#scudau", model3.InputModeVehicleShift4, model3.VehicleShift4InitSysP1},
+		{"scud.zip#scuddx", model3.InputModeVehicleShift4, model3.VehicleShift4InitSysP1},
+		{"scud.zip#scudplus", model3.InputModeVehicleShift4, model3.VehicleShift4InitSysP1},
+		{"scud.zip#scudplusa", model3.InputModeVehicleShift4, model3.VehicleShift4InitSysP1},
+		{"lemans24.zip", model3.InputModeVehicleShiftUpDown, model3.VehicleShiftUpDownInitSysP1},
+	}
+	for _, tc := range cases {
+		g, ok := byPath[tc.relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", tc.relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, tc.relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", tc.relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", tc.relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", tc.relPath, err)
+		}
+		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != tc.mode || hdr.InitSysP1 != tc.initP1 || hdr.InitAdcLo != model3.VehicleInitAdcLo {
+			t.Fatalf("%s header = (step=%d, mode=%d, p1=0x%08x, adcLo=0x%08x)", tc.relPath, hdr.Stepping, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo)
 		}
 	}
 }

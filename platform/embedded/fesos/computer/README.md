@@ -54,6 +54,7 @@ The same mailbox transport and generated opcodes drive all native DE25 cores:
 | ZX81 / ZX80 | Held ROM via `cpu-csr-v1` / mailbox | Unit-0 tape via `LoadTape` / `EjectTape` |
 | Spectrum 48K (`--shared-core-shell`) | 16 KiB `gp-firmware-upload-v1` (`LoadInitialFirmware`, 8,192 word writes while held) | Spectrum tape (`format: "spectrum-tape"`, converted to PZX via shared FogCast converter while SD is owned, capped at 64 KiB) |
 | C64 (`--shared-core-shell`) | 36 KiB firmware upload while held | Optional read-only 35-track D64 disk image |
+| C64 (standalone) | 36 KiB firmware upload while held | Unit 0 accepts a 35-track D64. `fes.media.c64-disk-write` adds snapshot and restore. `fes.media.c64-tape` adds TAP playback on unit 1. |
 
 Under `--shared-core-shell`, the FPGA scanout reader pins display grants to the
 two native DDR slots and routes normal Tenfoot Stop through scanout drain +

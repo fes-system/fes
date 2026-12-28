@@ -188,7 +188,9 @@ waived only as an ordinary development-milestone blocker.
 | `fes.media.atapi-cd` [reads of any length in pieces of 75 sectors](computer-io.md#atapi-cd-read-ahead-and-delay-events) (READ(10), READ(12), READ CD, READ CD MSF), with an error after the first piece reported at the end | host test `atapi_cd_test` (`TestLongReadsComeInPieces`) | None: not yet run on a kit |
 | `fes.computer` HID keyboard rows and controller ports; key/modifier row ordering | covered by software tests; row snapshots remain non-atomic | hardware acceptance of the updated ordering pending |
 | Runtime-instance-bound keyboard matrix and HID writes | host protocol and lifecycle tests cover instance, package and generation matching and failed startup | no new hardware support claimed; exact-artifact kit acceptance remains pending |
+| Generation-bound relative mouse (`send_mouse_relative`): `invalid_request` when no core runs or the package or generation differs, so a client can finish its mouse cleanup; busy during another hardware request or a pending fault | `runtime_test` covers the rejection before a load, for another generation and after a fault returns to idle | no new hardware support claimed; kit check of mouse cleanup after a core ends pending |
 | `fes.computer` live media units (insert/eject without reset hold) | covered | none |
+| C64 1.1 media extensions on standalone DE10 and DE25. Unit 0 binds a 35-track D64 to a game, saves all 683 sectors and restores them on launch. Unit 1 plays C64 TAP v0/v1. | Admission, live media, independent unit state, snapshot and record tests | Existing read-only C64 run receipts do not cover the new interfaces |
 | `fes.computer` Spectrum snapshot metadata reported from declared optional interfaces | covered by runtime activation tests | none |
 | `fes.computer` Spectrum disk on media unit 1 beside the unit-0 cassette: discovery, admission with the cassette and HPS DDR, and unit-addressed transfers | covered by runtime and mailbox simulation tests | none |
 | Computer media-unit admission, including ZX81 insert/eject and SAVE capture/acknowledgement, uses the existing bounded frame fence; SAVE retains frozen dirty bytes until durable-host acknowledgement and blocks Stop while pending | host tests cover in-flight frames and stale package-generation rejection before insert/eject/capture/ack hardware calls | none; exact-artifact hardware acceptance pending |
@@ -435,7 +437,7 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
@@ -446,14 +448,14 @@ headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5
 programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`) before clearing and populating
 Bank B while `guest_hold` is asserted, and refuses Step 1.5 streams cleanly
 with `unsupported_target` if `CFG` readback does not latch bit 0 (existing 1.0
-packages continue to accept Step 1.0 streams). It starts the guest after
+and 1.1 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
-inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
-`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. The loader clears the entire Backup RAM window before loading
-the image if the game has no RAM save, including when only an EEPROM save
-exists. A RAM save is restored after the image while the guest is stopped.
-Host unit coverage is in `de25_model3_test`; hardware
-qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
-on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.
+inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
+`InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
+sticky 4-speed shifter, and `InputModeVehicleShiftUpDown` with momentary
+sequential shifting) while preserving header DSW bits, and saves the 93C46
+EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
+entire Backup RAM window before loading the image if the game has no RAM save,
+including when only an EEPROM save exists. A RAM save is restored after the
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing (`scud`, `scudplus`, `lemans24`) pending baseline promotion.

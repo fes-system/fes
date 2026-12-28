@@ -1403,12 +1403,14 @@ class CoreBuildTest(unittest.TestCase):
 
 
 class C64AcceptanceDocsTests(unittest.TestCase):
-    def test_core_status_describes_the_current_accepted_package(self):
+    def test_core_status_distinguishes_media_support_from_game_acceptance(self):
         root = Path(__file__).resolve().parents[1]
         status = (root / 'docs/core-status.md').read_text()
         preamble = status.split('## Matrix', 1)[0]
 
-        self.assertIn('current 0.5.0 native-drive core', preamble)
+        self.assertIn('The 1.2.0 core sources add writable', preamble)
+        self.assertIn('The 0.5.0 native-drive core is sealed as HIP', preamble)
+        self.assertNotIn('current 0.5.0', preamble)
         self.assertIn('exact-artifact game acceptance on Kit B', preamble)
         self.assertIn('live eject in two launches and measured audio/video cadence', preamble)
         self.assertIn('does not qualify the 0.5.0 package', preamble)
@@ -1419,6 +1421,9 @@ class C64AcceptanceDocsTests(unittest.TestCase):
             line for line in status.splitlines()
             if line.startswith('| `fes.c64` |')
         )
+        self.assertTrue(c64_row.startswith('| `fes.c64` | 1.2.0 |'))
+        self.assertIn('`fes.media.c64-disk-write` 1.0', c64_row)
+        self.assertIn('`fes.media.c64-tape` 1.0', c64_row)
         self.assertIn('Ctrl+U reached LEVEL 002 in both launches', c64_row)
         self.assertIn('live eject in both launches of the 8 Nov rerun `mw3`', c64_row)
         self.assertIn('no audio dropouts', c64_row)

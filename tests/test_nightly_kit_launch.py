@@ -38,6 +38,28 @@ class FrozenWorkerTest(unittest.TestCase):
             )
             self.assertEqual(result, b"frozen/frozen")
 
+    def test_needs_image_answer_reaches_the_client(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worker = root / "scripts/powerboat/nightly-kit-worker.py"
+            worker.parent.mkdir(parents=True)
+            (root / "scripts/core_dev_accept.py").write_text("")
+            worker.write_text(
+                "NEEDS_IMAGE_EXIT = 5\n"
+                "class NeedsImage(Exception): pass\n"
+                "def accept(binding): raise NeedsImage('needs image: the kit image boots another MENU')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c",
+                 "import runpy, sys\nfrom pathlib import Path\n"
+                 "run = runpy.run_path(sys.argv[1])['run_snapshot']\n"
+                 "run(Path.cwd(), Path.cwd(), 'request')", LAUNCHER],
+                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            )
+            self.assertEqual(result.returncode, 5, result.stderr)
+            self.assertEqual(result.stdout, b"needs image: the kit image boots another MENU\n")
+            self.assertEqual(result.stderr, b"")
+
     def test_replacement_runs_protected_policy_with_original_validator(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

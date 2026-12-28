@@ -15,8 +15,7 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// shelfHost is a host whose disk shelf the picker reads and changes: the
-// Atari ST's, or with core set the PC/XT's.
+// shelfHost serves the Atari ST, PC/XT or C64 shelf that the picker reads and changes.
 type shelfHost struct {
 	t         *testing.T
 	mu        sync.Mutex
@@ -39,8 +38,10 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	core, format := "fes.atari-st", "atari-st-floppy"
-	if h.core != "" {
-		core, format = h.core, "pcxt-floppy"
+	if h.core == "fes.c64" {
+		core, format = h.core, hostclient.ShelfDriveC64
+	} else if h.core != "" {
+		core, format = h.core, hostclient.ShelfDrivePcxt
 	}
 	base := "/api/v1/library/disk-shelves/" + core
 	var body map[string]any
@@ -123,7 +124,9 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == base {
 		w.WriteHeader(http.StatusCreated)
 		d := made(text("title"), strings.Repeat("1", 64))
-		if h.core != "" {
+		if h.core == "fes.c64" {
+			d.Size = protocol.C64DiskBytes
+		} else if h.core != "" {
 			d.Size = 368640
 		} else {
 			d.Size = int64(body["tracks"].(float64)) * int64(body["heads"].(float64)) * int64(body["sectors"].(float64)) * 512
@@ -574,6 +577,27 @@ func TestDiskShelfOnAnOlderHostSaysSo(t *testing.T) {
 	waitCoreLibrary(t, a)
 	if snap := shelfSnap(a); len(snap.Rows) != 0 || !strings.Contains(snap.Status, "doesn't have the disk shelf yet") {
 		t.Fatalf("older host: %+v", snap)
+	}
+}
+
+func TestC64ShelfMakesA35TrackDisk(t *testing.T) {
+	a, h := newShelfAppFor(t, &shelfHost{core: "fes.c64", keptKnown: true,
+		sizes: [2]int64{protocol.C64DiskBytes, protocol.C64DiskBytes}})
+	shelfPick(t, a, "shelf-new")
+	shelfPick(t, a, "shelf-size")
+	if rows := shelfSnap(a).Rows; len(rows) != 3 || rows[1].Name != "Size · 1541 · 35 tracks" {
+		t.Fatalf("wrong C64 disk form: %+v", rows)
+	}
+	shelfPick(t, a, "shelf-name")
+	shelfType(t, a, "My BASIC")
+	shelfPick(t, a, "shelf-make")
+	want := `{"contents":"blank","package_id":"` + h.pkg + `","title":"My BASIC"}`
+	calls := h.snapshotCalls()
+	if len(calls) < 2 || calls[len(calls)-2] != " "+want {
+		t.Fatalf("C64 disk request: %q", calls)
+	}
+	if snap := shelfSnap(a); len(snap.Rows) != 2 || snap.Rows[1].Name != "My BASIC · 1541 · 35 tracks" {
+		t.Fatalf("shelf after making: %+v", snap.Rows)
 	}
 }
 

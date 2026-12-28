@@ -105,6 +105,8 @@ type nativeInputs struct {
 	padID func(fd int) (vendor, product uint16)
 	// padSerial stands in for EVIOCGUNIQ where kindOf does.
 	padSerial func(fd int) string
+	// mouseKeys stands in for the EVIOCGKEY ioctl on a test mouse.
+	mouseKeys func(fd int, request uintptr, bitmap []byte) (int, error)
 	// padPlayer reads the player chosen for a pad's id, or 0. Nil keeps no
 	// choices.
 	padPlayer func(id string) int

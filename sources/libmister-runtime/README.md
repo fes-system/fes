@@ -264,11 +264,12 @@ name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
 restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
 without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
-`fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
+`fes.c64` (the shell plus `fes.media.c64-disk` 1.0, with
+`fes.media.c64-disk-write` and `fes.media.c64-tape` on the standalone
+family package) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
-`fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). A core that holds a whole machine family adds
+`fes.pcxt.machine` 1.0 on `fes.computer` 1.1). A core that holds a whole machine family adds
 `fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
 saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.

@@ -18,6 +18,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Linux statfs(2) values. x/sys/unix defines them for Linux only, and the
+// macOS fogcast client links this package.
+const (
+	msdosSuperMagic = uint32(0x4d44)
+	tmpfsMagic      = uint32(0x01021994)
+	ramfsMagic      = uint32(0x858458f6)
+	stRdonly        = 0x1
+)
+
 // CapacityContext is a non-mutating pre-upload check, not a reservation.
 // When an unprotected image exists the estimate may be inaccurate (for
 // example because of sparse files or hard links), so it does not reject based
@@ -53,6 +62,12 @@ func (s *Store) CapacityContext(ctx context.Context, hash string, size int64) (r
 	if err != nil {
 		return release.Capacity{}, err
 	}
+	// Stage gives up the previous image when nothing else makes enough room.
+	previous, err := s.releasablePrevious()
+	if err != nil {
+		return release.Capacity{}, err
+	}
+	delete(keep, previous)
 	entries, err := os.ReadDir(filepath.Join(s.root, "images"))
 	if err != nil {
 		return release.Capacity{}, err
@@ -129,7 +144,7 @@ func (s *Store) CapacityContext(ctx context.Context, hash string, size int64) (r
 		// Only use the bound to reject on FAT, the release filesystem. Other
 		// filesystems can have different allocation/metadata semantics; there
 		// the estimate is informational and Stage decides.
-		if kind, err := s.filesystemType(s.root); err == nil && kind == uint32(unix.MSDOS_SUPER_MAGIC) {
+		if kind, err := s.filesystemType(s.root); err == nil && kind == msdosSuperMagic {
 			result.ReclaimUpper = fatUpper
 			result.UpperKnown = true
 			result.Possible = addCapacity(result.Available, fatUpper) >= result.Required
@@ -282,7 +297,9 @@ func verifyImage(ctx context.Context, f *os.File, m release.Manifest) error {
 // Stage verifies the upload on a different non-memory filesystem before
 // deleting anything. That spill filesystem needs the image plus the 1 MiB
 // margin; the splash reserve stays on the release volume. A truncated or
-// corrupt upload removes only that temporary file. After publication, Stage
+// corrupt upload removes only that temporary file. When unreferenced images
+// don't free enough, Stage gives up the previous image, but only after it has
+// verified the good and factory images. After publication, Stage
 // keeps the current good image, one verified fallback, the new staged image,
 // in-progress selections, the boot-ticket image, and loop-backed images. It
 // removes other releases oldest first without touching boot files. If no
@@ -361,7 +378,11 @@ func (s *Store) Stage(ctx context.Context, m release.Manifest, size int64, r io.
 		return e
 	}
 	defer os.Remove(spilled)
-	if e = s.ensureSpace(ctx, size); e != nil {
+	e = s.ensureSpace(ctx, size)
+	if errors.Is(e, ErrInsufficientStorage) {
+		e = s.releasePrevious(ctx, size)
+	}
+	if e != nil {
 		return e
 	}
 	in, e := regularOpen(spilled)
@@ -573,7 +594,7 @@ func admissionFilesystem(fs unix.Statfs_t, dev, rootDev, need uint64) bool {
 	if memoryFilesystem(uint32(fs.Type)) {
 		return false
 	}
-	if fs.Flags&unix.ST_RDONLY != 0 {
+	if fs.Flags&stRdonly != 0 {
 		return false
 	}
 	if fs.Bsize <= 0 {
@@ -583,7 +604,7 @@ func admissionFilesystem(fs unix.Statfs_t, dev, rootDev, need uint64) bool {
 }
 
 func memoryFilesystem(kind uint32) bool {
-	return kind == uint32(unix.TMPFS_MAGIC) || kind == uint32(unix.RAMFS_MAGIC)
+	return kind == tmpfsMagic || kind == ramfsMagic
 }
 
 func spillInsideRelease(root, dir string) error {

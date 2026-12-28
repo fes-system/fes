@@ -384,7 +384,7 @@ one over SSH, and writes the restore record, the status file and
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
-  pass brings it up to date. After a failed restore the kit stays out until its
+  pass brings it up to date, and the pool does the same just before a job gets the kit. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
   delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
 - **Its status file** has the `joined-` prefix so that older copies of
@@ -459,7 +459,8 @@ file. Bundle install-then-restore is pre-approved.
 moves the DE25 test kits to the kit software of `main` once a day. It tests that
 software on one kit first, then updates each kit in turn and moves its restore
 record. All of it goes through the kit queue. It names a kit only for that kit's
-own update. It never changes an image, a boot file or the flash.
+own update, and its test never uses a kit that joined by itself. It never
+changes an image, a boot file or the flash.
 
 It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 
@@ -478,7 +479,7 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 - While updates fail, one GitHub issue is open. A pass that succeeds closes it.
 - Replace the test core when the software no longer accepts its shell version.
   Take one that a nightly has passed with network capture, such as the ZX81: the
-  test may land on any DE25 kit, and only J8G has HDMI capture.
+  test may land on any registered DE25 kit, and only J8G has HDMI capture.
 
 Install `de25_kit_update.py` in `~/lander-hilq` next to `de25_pool.py` and
 `kit_join.py`, with the systemd user service `lander-de25-kit-update.service`

@@ -271,7 +271,7 @@ seeds = [5, 1, 2]
                                 f'repo = "{repo}"\ncommit = "{commit}"\n')
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as scratch, \
                     mock.patch.object(native_core.cores, "NATIVE_REPOSITORY", str(repo)):
-                pinned = nightly_catalog.family_options(scratch, registry)
+                pinned = nightly_catalog.family_options(scratch, nightly_catalog.cores.natives(registry))
                 row = nightly_catalog.nightly_spec(spec, cells, pinned_options=pinned)[0]["cores"][0]
                 path = row.get("options_file")
                 self.assertEqual(path and Path(path).read_text(), expected)

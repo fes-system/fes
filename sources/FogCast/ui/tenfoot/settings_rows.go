@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -114,6 +115,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsStorageRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
+	case settingsSectionPower:
+		return a.settingsPowerRowsLocked()
 	case settingsSectionDiagnostics:
 		return a.settingsDiagnosticRowsLocked()
 	case settingsSectionBrowse:
@@ -150,6 +153,9 @@ func (a *App) settingsSectionsLocked() []string {
 	ids = append(ids, settingsSectionUpdates, settingsSectionAbout)
 	if a.allCores {
 		ids = append(ids, settingsSectionBrowse)
+	}
+	if a.settingsPowerAvailableLocked() {
+		ids = append(ids, settingsSectionPower)
 	}
 	return ids
 }
@@ -228,6 +234,8 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		return "Name, setup, reset"
 	case settingsSectionBrowse:
 		return "Layout, Home, attract, regions"
+	case settingsSectionPower:
+		return "Restart, shut down"
 	}
 	return ""
 }
@@ -482,6 +490,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	rows = append(rows,
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
+	if src, ok := a.findCatalogSourceLocked(corecatalog.ExperimentalSourceID); ok {
+		value := "Off"
+		if src.Enabled {
+			value = "On  ·  untested builds, in Get More"
+		}
+		rows = append(rows, SettingsRow{ID: "experimental-cores", Label: "Experimental cores", Value: value})
+	}
 	if a.kitSoftware != nil {
 		rows = append(rows, SettingsRow{ID: "kit-software", Label: "FES software", Value: a.settingsKitSoftwareValueLocked()})
 	}
@@ -719,14 +734,32 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
-	if _, ok := parseSettingsLibraryRowID(id); ok {
-		if a.settingsLibrariesDirty {
-			return settingsRemoveHint(kind, "save", "Left/Right system", leave)
+	if _, choice, ok := parseSettingsFolderChoiceID(id); ok {
+		switch {
+		case choice == settingsFolderSystem && a.settingsLibrariesDirty:
+			return settingsActionHint(kind, "save", "Left/Right system", leave)
+		case choice == settingsFolderSystem:
+			return "Left/Right system  " + backWord(kind) + " " + leave
+		case choice == settingsFolderChange:
+			return settingsActionHint(kind, "pick a folder", "", leave)
+		default:
+			return settingsActionHint(kind, "remove", "", leave)
 		}
-		return "Left/Right system  " + westWord(kind) + " remove  " + backWord(kind) + " " + leave
+	}
+	if index, ok := parseSettingsLibraryRowID(id); ok {
+		if a.settingsLibrariesDirty {
+			return settingsActionHint(kind, "save", "", leave)
+		}
+		if a.settingsFolderOpen == index+1 {
+			return settingsRemoveHint(kind, "hide choices", "", leave)
+		}
+		return settingsRemoveHint(kind, "change", "", leave)
 	}
 	if _, ok := parseSettingsFirmwareRowID(id); ok {
 		return settingsActionHint(kind, "details", "", leave)
+	}
+	if strings.HasPrefix(id, settingsSystemBIOSRowPrefix) {
+		return backWord(kind) + " " + leave
 	}
 	if _, ok := parseSettingsBluetoothDeviceRowID(id); ok {
 		if a.settingsConfirm == id {
@@ -797,6 +830,15 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "erase settings", "Up/Down cancel", leave)
 		}
 		return settingsActionHint(kind, "reset", "", leave)
+	case settingsPowerRestart, settingsPowerShutDown:
+		action := "restart"
+		if id == settingsPowerShutDown {
+			action = "shut down"
+		}
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, action, "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, action, "", leave)
 	case "add-target":
 		return settingsActionHint(kind, "add target", "", leave)
 	case "save-targets":

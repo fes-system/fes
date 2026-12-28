@@ -288,6 +288,34 @@ func TestInitialSTDiskLaunchRequiresReadySelectedBinding(t *testing.T) {
 	}
 }
 
+func TestC64MachineLaunchAcceptsOnlyItsInitialDisk(t *testing.T) {
+	game, base := "first-save", strings.Repeat("a", 64)
+	source := coreLoadSource{machine: &protocol.LibraryMachineBinding{GameID: game}, machineModel: true,
+		initialMedia: &corepackage.InitialMedia{InterfaceID: protocol.C64DiskInterface().ID, GameID: game, BaseMediaID: base}}
+	unit := protocol.MediaUnitStatus{Interface: protocol.C64DiskInterface(), MinBytes: uint32(protocol.C64DiskBytes), MaxBytes: uint32(protocol.C64DiskBytes), ChunkBytes: 512,
+		State: protocol.MediaUnitReady, Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: game, BaseMediaID: base, Revision: "absent"}}
+	status := &protocol.CorePackageStatus{CoreID: "fes.c64",
+		ABI:              protocol.RuntimeContract{ID: protocol.ComputerABIID, Major: 1, Minor: 1},
+		ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.C64DiskInterface().ID, Major: 1}, {ID: protocol.C64DiskWriteInterface().ID, Major: 1}, {ID: protocol.MachineModelInterface().ID, Major: 1}},
+		PersistenceMode:  "persistent", MediaUnits: []protocol.MediaUnitStatus{unit}}
+	if !source.matchesLoadedIdentity(status) {
+		t.Fatal("model and disk rejected on launch")
+	}
+	source.machine.GameID = "second-save"
+	if source.matchesLoadedIdentity(status) {
+		t.Fatal("accepted someone else's disk")
+	}
+	source.machine.GameID = game
+	unit.Persistence.BaseMediaID = strings.Repeat("c", 64)
+	if source.matchesLoadedIdentity(status) {
+		t.Fatal("accepted a different base image")
+	}
+	source.initialMedia = nil
+	if source.matchesLoadedIdentity(status) {
+		t.Fatal("accepted a disk on empty launch")
+	}
+}
+
 func TestMachineModelLaunchIdentityAcceptsItsOwnEmptyUnit(t *testing.T) {
 	tape := protocol.MediaUnitStatus{Unit: 0, Interface: protocol.Zx81TapeInterface(), MinBytes: 1, MaxBytes: 16375,
 		ChunkBytes: 512, State: protocol.MediaUnitEmpty}

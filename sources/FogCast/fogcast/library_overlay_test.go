@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -908,5 +909,61 @@ func TestPatchLibrarySettingsAddLibraryAndRevisionCAS(t *testing.T) {
 		ExpectedLibrariesRevision: &initialRev,
 	}); !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeStaleRevision {
 		t.Fatalf("stale revision err = %v, want STALE_REVISION", err)
+	}
+}
+
+// The games screen saves with ScanInBackground: the patch answers once
+// saved, and the scan (here failing) shows in the scan status instead.
+func TestLibrarySettingsPatchCanScanInBackground(t *testing.T) {
+	oldRoot := catalog.Root{ID: "old-snes", System: protocol.SystemSNES, Path: t.TempDir()}
+	newRoot := catalog.Root{ID: "new-nes", System: protocol.SystemNES, Path: t.TempDir()}
+	scanner := &fakeServiceScanner{err: errors.New("fixture scan failure")}
+	service := newService(
+		Config{
+			Libraries: []catalog.Root{oldRoot},
+			Library:   LibraryConfig{AttractIdleSeconds: 60, PreferredRegions: []string{"usa"}}, RequestTimeout: time.Second, UploadTimeout: time.Second,
+		},
+		Paths{Staging: t.TempDir()}, &fakeServiceCatalog{}, scanner, &fakeServicePreparer{}, &fakeServiceClient{},
+	)
+	t.Cleanup(func() { _ = service.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{Libraries: &[]catalog.Root{newRoot}, ScanInBackground: true})
+	cancel() // the request ending must not stop the scan
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := service.libraryRootsSnapshot(); len(got) != 1 || got[0].ID != "new-nes" {
+		t.Fatalf("roots = %+v", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status := service.LibraryScanStatus()
+		if !status.Running && status.Generation > 0 {
+			if status.Error == "" {
+				t.Fatalf("scan status = %+v, want the scan failure", status)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("scan still running: %+v", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSuggestionsDoNotSearchAboveANetworkShareFolder(t *testing.T) {
+	service := &Service{}
+	local := t.TempDir()
+	got := service.resolveSuggestionSearchRoots(nil, []catalog.Root{
+		{ID: "share", System: protocol.SystemNES, Path: kitNetworkShareMountDir + "/abc/Games/NES"},
+		{ID: "local", System: protocol.SystemNES, Path: filepath.Join(local, "NES")},
+	})
+	for _, root := range got {
+		if onNetworkShare(root) {
+			t.Fatalf("search roots = %v", got)
+		}
+	}
+	if !slices.Contains(got, local) {
+		t.Fatalf("search roots = %v, want %s", got, local)
 	}
 }

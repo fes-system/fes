@@ -64,6 +64,10 @@ type nativeRawEdge struct {
 type nativeKeyboardBoundary interface {
 	requestNativeKeyboardQuarantine(nativeKeyboardFault)
 	nativeKeyboardSnapshotPermit() (generation uint64, permitted bool)
+	// declineNativeKeyboardSnapshot gives an unused permit back: there is no
+	// keyboard to take a snapshot of, or one that cannot be trusted. The guest
+	// keyboard stays quarantined and the connection stays up for pads and mice.
+	declineNativeKeyboardSnapshot(generation uint64)
 	publishNativeKeyboardBoundary(generation uint64, boundary nativeRawBoundary) error
 	recordNativeKeyboardEdge(generation uint64, edge nativeRawEdge) (nativeEdgeDecision, error)
 	recordNativeKeyboardRepeat(generation uint64, id localhid.DeviceID, rawCode uint16) (nativeUIDisposition, uint64, error)

@@ -967,7 +967,17 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 // defaultUSBGameCopyDest maps known FESDATA3 media extensions to a directory
 // scanned by nativefabric.fesData3SystemScans so copied USB games appear in
 // Tenfoot after `packages refresh`.
-func defaultUSBGameCopyDest(name string) (string, bool) {
+func defaultUSBGameCopyDest(src string) (string, bool) {
+	name := path.Base(src)
+	// Both machines use .tap. Respect C64 folders on the source drive
+	// without guessing the encoding or reading a file on the UI thread.
+	if strings.EqualFold(path.Ext(name), ".tap") {
+		for _, part := range strings.Split(path.Dir(src), "/") {
+			if strings.EqualFold(part, "c64") || strings.EqualFold(part, "Commodore 64") || strings.EqualFold(part, "Commodore64") {
+				return "/fesdata3/games/c64/" + name, true
+			}
+		}
+	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".gdi":
 		return "/fesdata3/games/dc/" + name, true
@@ -1958,35 +1968,35 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 	for i, w := range d.windows {
 		active := i == len(d.windows)-1
 		ws := DesktopWindowSnapshot{
-			ID:         w.ID,
-			Kind:       w.Kind,
-			Title:      w.Title,
-			X:          w.X,
-			Y:          w.Y,
-			W:          w.W,
-			H:          w.H,
-			Active:     active,
-			Zoomed:     w.Zoomed,
-			Scroll:     w.Scroll,
-			Busy:       w.Busy,
-			Status:     w.Status,
-			ErrorMsg:   w.ErrorMsg,
-			Path:       w.Path,
-			Selected:   w.Selected,
-			SortBySize: w.SortBySize,
-			FilePath:   w.FilePath,
-			HexMode:    w.HexMode,
-			Binary:     w.Binary,
-			Truncated:  w.Truncated,
-			Modified:   w.Modified,
-			CursorLine: w.CursorLine,
-			CursorCol:  w.CursorCol,
-			HorizOff:   w.HorizOff,
-			Tab:        w.Tab,
-			CheckTag:   w.CheckTag,
-			Filter:     w.Filter,
-			FindMode:   w.FindMode,
-			Image:      w.Image,
+			ID:          w.ID,
+			Kind:        w.Kind,
+			Title:       w.Title,
+			X:           w.X,
+			Y:           w.Y,
+			W:           w.W,
+			H:           w.H,
+			Active:      active,
+			Zoomed:      w.Zoomed,
+			Scroll:      w.Scroll,
+			Busy:        w.Busy,
+			Status:      w.Status,
+			ErrorMsg:    w.ErrorMsg,
+			Path:        w.Path,
+			Selected:    w.Selected,
+			SortBySize:  w.SortBySize,
+			FilePath:    w.FilePath,
+			HexMode:     w.HexMode,
+			Binary:      w.Binary,
+			Truncated:   w.Truncated,
+			Modified:    w.Modified,
+			CursorLine:  w.CursorLine,
+			CursorCol:   w.CursorCol,
+			HorizOff:    w.HorizOff,
+			Tab:         w.Tab,
+			CheckTag:    w.CheckTag,
+			Filter:      w.Filter,
+			FindMode:    w.FindMode,
+			Image:       w.Image,
 			ImgW:        w.ImgW,
 			ImgH:        w.ImgH,
 			ImgNative:   w.ImgNative,

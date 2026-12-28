@@ -548,7 +548,7 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
 	const auto& slots = slots_val->as_array(std::nothrow);
 	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
-	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack"};
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip"};
 	std::set<std::string> seen_slots;
 	for (const toml::value& item : slots) {
 		if (!item.is_table()) return Invalid("firmware slot must be a table");
@@ -1422,6 +1422,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool zx81_tape_write = false;
 		bool spectrum_tape = false;
 		bool spectrum_disk = false;
+		bool c64_disk = false, c64_write = false, c64_tape = false;
 		bool second_word = false;
 		bool ata_disk = false, pc_floppy = false, atapi_cd = false;
 		int keyboards = 0;
@@ -1444,6 +1445,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfaceKeyboardEventsID ||
 				interface.id == FesComputerInterfaceMouseRelativeID ||
 				interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID ||
+				interface.id == FesComputerInterfaceMediaC64DiskWriteID ||
+				interface.id == FesComputerInterfaceMediaC64TapeID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID ||
 				interface.id == FesComputerInterfaceMediaZx81TapeWriteID ||
 				interface.id == FesComputerInterfaceMediaSpectrumDiskID ||
@@ -1485,9 +1488,14 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (interface.id == FesComputerInterfaceMediaZx81TapeWriteID) zx81_tape_write = true;
 			if (interface.id == FesComputerInterfaceMediaSpectrumTapeID) spectrum_tape = true;
 			if (interface.id == FesComputerInterfaceMediaSpectrumDiskID) spectrum_disk = true;
+			if (interface.id == FesComputerInterfaceMediaC64DiskID) c64_disk = true;
+			if (interface.id == FesComputerInterfaceMediaC64DiskWriteID) c64_write = true;
+			if (interface.id == FesComputerInterfaceMediaC64TapeID) c64_tape = true;
 			// Capability bits 16..31 are identity word 16, which only 1.1 has.
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyID ||
+				interface.id == FesComputerInterfaceMediaC64DiskWriteID ||
+				interface.id == FesComputerInterfaceMediaC64TapeID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID ||
 				interface.id == FesComputerInterfacePersistenceWordsID ||
 				interface.id == FesComputerInterfacePc386MachineID ||
@@ -1524,6 +1532,10 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		if (!pairing.ok()) return pairing;
 		if ((writable || geometry) && !st_medium) return CompatibilityError(ErrorCode::unsupported_interface, "Atari ST media extensions require the base floppy interface");
 		if (pcxt_writable && !pcxt_medium) return CompatibilityError(ErrorCode::unsupported_interface, "PC/XT write requires the base floppy interface");
+		if ((c64_write || c64_tape) && !c64_disk)
+			return CompatibilityError(ErrorCode::unsupported_interface, "C64 media extensions require a D64 unit");
+		if (c64_tape && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface, "C64 tape requires HPS DDR");
 		if (zx81_tape_write && !zx81_tape)
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"ZX81 tape write requires the base tape interface");

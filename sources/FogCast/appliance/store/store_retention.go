@@ -55,6 +55,93 @@ func (s *Store) ensureSpace(ctx context.Context, size int64) error {
 	}
 }
 
+// releasablePrevious names the previous image when only its role as an older
+// fallback protects it, or "". An update under way, a kept image, a running or
+// mounted image and the good and factory images are never releasable.
+func (s *Store) releasablePrevious() (string, error) {
+	st, corrupt, err := s.readState()
+	if err != nil {
+		return "", err
+	}
+	if corrupt {
+		return "", ErrCorruptState
+	}
+	if st.Previous == "" || st.Pending != "" || st.TrialImage != "" {
+		return "", nil
+	}
+	reasons, err := s.protectedImageReasons()
+	if err != nil {
+		return "", err
+	}
+	for _, reason := range reasons[st.Previous] {
+		if reason != "previous" && reason != "boot_fallback" {
+			return "", nil
+		}
+	}
+	return st.Previous, nil
+}
+
+// releasePrevious gives up the previous image so that a verified upload fits.
+// Confirming that upload makes the present good image the previous one and
+// drops this image anyway; until then good and factory are the way back, so
+// both are verified first. The boot ticket and then the selection stop naming
+// the image before it is deleted. The selection goes last because it is how a
+// retry finds the image again after a failed write.
+func (s *Store) releasePrevious(ctx context.Context, size int64) error {
+	previous, err := s.releasablePrevious()
+	if err != nil {
+		return err
+	}
+	if previous == "" {
+		return ErrInsufficientStorage
+	}
+	path, err := s.ImagePath(previous)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrInsufficientStorage
+	}
+	if err != nil {
+		return err
+	}
+	free, err := s.availableBytes(s.root)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || addCapacity(free, uint64(info.Size())) < releaseStorageNeed(size) {
+		return ErrInsufficientStorage
+	}
+	st, corrupt, err := s.readState()
+	if err != nil {
+		return err
+	}
+	if corrupt {
+		return ErrCorruptState
+	}
+	for _, hash := range []string{st.Good, s.factory.ImageSHA256} {
+		if _, err = s.verifyContext(ctx, hash); err != nil {
+			return fmt.Errorf("refusing to release the previous image: %w", err)
+		}
+	}
+	ticket, err := s.readBootTicket()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && ticket.FallbackImageSHA256 == previous {
+		if err = writeBootTicketWithSync(filepath.Join(s.root, "boot.json"), ticket.BootID, ticket.ImageSHA256,
+			ticket.Trial, s.factory.ImageSHA256, s.syncFile, s.syncDirectory); err != nil {
+			return err
+		}
+	}
+	st.Previous = ""
+	if err = s.writeState(st); err != nil {
+		return err
+	}
+	return s.ensureSpace(ctx, size)
+}
+
 func (s *Store) protectedImages() (map[string]struct{}, error) {
 	reasons, err := s.protectedImageReasons()
 	if err != nil {

@@ -26,6 +26,7 @@ const (
 	settingsSectionUpdates        = "updates"
 	settingsSectionCatalogSources = "catalog-sources"
 	settingsSectionAbout          = "about"
+	settingsSectionPower          = "power"
 	settingsSectionDiagnostics    = "diagnostics"
 	settingsSectionBrowse         = "browse"
 	settingsSectionOverrides      = "overrides"
@@ -44,6 +45,7 @@ var settingsSectionTitles = map[string]string{
 	settingsSectionUpdates:        "Updates",
 	settingsSectionCatalogSources: "Catalog sources",
 	settingsSectionAbout:          "About & help",
+	settingsSectionPower:          "Power",
 	settingsSectionDiagnostics:    "Diagnostics",
 	settingsSectionBrowse:         "Attract",
 	settingsSectionOverrides:      "Active overrides",
@@ -522,6 +524,9 @@ func settingsRowWaitsOnHost(id string) bool {
 	if _, _, ok := parseSettingsTargetRowID(id); ok {
 		return true
 	}
+	if _, _, ok := parseSettingsFolderChoiceID(id); ok {
+		return true
+	}
 	_, ok := parseSettingsLibraryRowID(id)
 	return ok
 }
@@ -569,7 +574,8 @@ func (a *App) openSettingsSectionLocked(id string) {
 	} else if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
 		a.refreshCoreOptionsLocked()
 	}
-	if id == settingsSectionStorage {
+	if id == settingsSectionStorage || id == settingsSectionFirmware {
+		// Firmware names the games page for the BIOS files it lists.
 		a.refreshSettingsStorageLocked()
 	}
 }

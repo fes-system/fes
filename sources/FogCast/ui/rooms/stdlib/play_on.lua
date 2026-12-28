@@ -5,8 +5,9 @@
 -- each release with a core from room.core_presentations(): a core-package
 -- release names its core_id; any other release pairs with every installed
 -- core that plays the release's system (`systems`). Rows are
--- {game, core_id, system, label, model, origin, port, ready, word}, FES
--- native cores before ports, then by label. A release is Ready when the
+-- {game, core_id, system, label, model, origin, origin_name, port, ready, word}, FES
+-- native cores before ports, then by label. origin_name is the project the
+-- core comes from, "" when unknown. A release is Ready when the
 -- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
 -- with an installed core that boots a cartridge. A release needing manual
 -- setup can have a setup label instead of Unavailable. It stays unready
@@ -54,6 +55,7 @@ local function row_for(game, core, system)
     label = core and (core.family_label or core.label) or (game.system or ""),
     model = core and (core.model or core.label) or "",
     origin = origin,
+    origin_name = core and core.origin_name or "",
     port = origin == "mister-port",
     ready = ready,
     word = ready and "Ready" or game.setup_label or "Unavailable",

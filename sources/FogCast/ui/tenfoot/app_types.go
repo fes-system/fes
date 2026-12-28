@@ -84,15 +84,17 @@ type HealthSnapshot struct {
 
 // Snapshot is a frame-loop readable copy of launcher state.
 type Snapshot struct {
-	Screen     Screen
-	Status     string
-	Covers     map[string]*image.RGBA
-	Launch     LaunchSnapshot
-	Gamepads   int
-	Keyboards  int
-	Mice       int
-	Affinity   InputKind
-	AffinityID int
+	Screen Screen
+	Status string
+	// PowerAction is the restart or shutdown that covers the menu, or "".
+	PowerAction string
+	Covers      map[string]*image.RGBA
+	Launch      LaunchSnapshot
+	Gamepads    int
+	Keyboards   int
+	Mice        int
+	Affinity    InputKind
+	AffinityID  int
 	// Prompts draws gamepad hints with the affinity pad's glyphs. Nil
 	// keeps button words.
 	Prompts     PadPrompts

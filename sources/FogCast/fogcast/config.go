@@ -147,6 +147,10 @@ type LibraryConfigPatch struct {
 	ExpectedLibrariesRevision *string
 	Targets                   *[]TargetConfig
 	SelectedTarget            *string
+	// ScanInBackground answers once the settings are saved and scans the
+	// changed roots afterwards, as StartLibraryScan does: a network share
+	// can take minutes, and the launcher follows the scan's progress.
+	ScanInBackground bool
 }
 
 // MetadataConfig contains opt-in provider-scoped presentation enrichment.

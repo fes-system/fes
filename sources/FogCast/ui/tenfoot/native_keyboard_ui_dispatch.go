@@ -228,6 +228,7 @@ func (a *App) requestNativeKeyboardQuarantineLocked(reason nativeKeyboardFault) 
 		a.nativePadFenceMappingLocked()
 	}
 	a.nativeGuestSnapshotAllowed = false
+	a.nativeGuestSnapshotDeclined = false
 	a.nativeGuest.invalidate()
 	a.nativeKeyboardQuarantined = true
 	a.nativeUIActions = nil

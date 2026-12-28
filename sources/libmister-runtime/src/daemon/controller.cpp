@@ -193,7 +193,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_rom_composed_core:
 		result = request.rom_links.sources.empty() ?
 			runtime_.LoadROMComposedCore(request.package_path, request.package_id,
-				request.composition_request, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+				request.composition_request, request.programmed_path, request.rom_link,
+				request.has_initial_media ? &request.initial_media : nullptr, request.data_root, request.game_id) :
 			runtime_.LoadROMsComposedCore(request.package_path, request.package_id,
 				request.composition_request, request.programmed_path, request.rom_links);
 		break;

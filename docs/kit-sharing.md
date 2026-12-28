@@ -95,7 +95,9 @@ A DE25 kit running Linux then joins the pool by itself within a few minutes
 
 Holding keeps new test jobs off the kit until **Release kit**. It does not stop
 a job that already has the kit; the footer shows that job until it finishes.
-The hold survives a restart.
+The hold survives a restart. A job already waiting for a kit can take up to a
+minute to notice **Release kit**, because all waiting jobs together ask a held
+kit only once a minute.
 
 SSH runs only in developer mode, because every image has the same root
 password. Turning the mode off stops new connections at once; an open session

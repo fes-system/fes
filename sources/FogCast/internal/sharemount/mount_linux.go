@@ -63,6 +63,11 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 			DirectMountFlags:  syscall.MS_RDONLY | syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC | syscall.MS_NOATIME,
 			DirectMountStrict: true,
 			MaxReadAhead:      128 << 10,
+			// With READDIRPLUS the kernel looks up every file a listing
+			// names, one SMB call each: on a share of thousands of games a
+			// listing then takes minutes. Plain listings carry the type,
+			// which is all a walk needs.
+			DisableReadDirPlus: true,
 		},
 		EntryTimeout:    &timeout,
 		AttrTimeout:     &timeout,

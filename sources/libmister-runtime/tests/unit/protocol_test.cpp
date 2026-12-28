@@ -1586,6 +1586,23 @@ void TestSlotCompositionProtocol()
 	assert(Parse(with_disk, &request).ok() && request.has_initial_media);
 	assert(request.operation == Operation::load_rom_composed_core && request.composition_request.expansions.size() == 2);
 
+	// A slotted family machine binds its settings to the same game as
+	// its optional initial disk. A half binding is never a plain load.
+	auto bind = [](const std::string& base, const std::string& fields) {
+		return base.substr(0, base.size() - 1) + "," + fields + "}";
+	};
+	const std::string root = R"("data_root":"/core-data")";
+	const std::string game = R"("game_id":"st-game")";
+	assert(Parse(bind(rom, root + "," + game), &request).ok());
+	assert(request.operation == Operation::load_rom_composed_core && request.data_root == "/core-data" &&
+		request.game_id == "st-game" && request.composition_request.expansions.size() == 2);
+	assert(Parse(bind(with_disk, root + "," + game), &request).ok() && request.has_initial_media);
+	assert(request.initial_media.binding.game_id == request.game_id);
+	for (const auto& fields : {root, game, root + R"(,"game_id":"other-game")",
+			root + R"(,"game_id":"../bad")", R"("data_root":"relative",)" + game})
+		assert(!Parse(bind(with_disk, fields), &request).ok());
+	assert(!Parse(bind(composed, root + "," + game), &request).ok());
+
 	const std::string initialized = "{\"protocol\":2,\"operation\":\"load_initialized_composed_core\","
 		"\"package_path\":\"/base\",\"package_id\":\"" + id + "\",\"expansions\":" + paths +
 		",\"payload_path\":\"/composition/linked.rbf\",\"composition\":" + SlotTuple(id, slots) +
