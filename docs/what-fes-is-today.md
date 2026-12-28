@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -169,10 +169,11 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The DE25 Linux catalog lists the two experimental Capcom ports by default
-once they qualify. CPS-1 and CPS-2 share one JTFRAME revision. Each has
-its own package and uses matching JTCPS1 or JTCPS2 MRA metadata with the
-user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
+The three experimental Capcom ports share one JTFRAME revision. On DE25
+Linux the catalog lists CPS-1 and CPS-2 by default once they qualify.
+CPS-1.5 is held back. Each has its own package and uses matching JTCPS1,
+JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
+CPS-2 also need the QSound data named by the MRA.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -193,6 +194,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
+| `mister.jtcps15` | Capcom CPS-1.5 | held-back |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
