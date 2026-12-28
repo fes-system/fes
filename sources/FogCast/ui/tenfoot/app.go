@@ -574,6 +574,7 @@ type App struct {
 	localInstalled                    map[string]string // core id -> selected package id
 	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
 	localInstalledAt                  time.Time         // when localInstalled was read
+	localUses                         localCoreUses     // what installed cores use, for Settings rows only some need
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
