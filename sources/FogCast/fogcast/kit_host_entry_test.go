@@ -491,3 +491,52 @@ func TestKitHostEntryLoadsAScannedTape(t *testing.T) {
 		t.Fatalf("again=%+v err=%v", again, err)
 	}
 }
+
+// A tape may be larger than any cartridge: the unit's own bound applies.
+func TestKitHostEntryTakesATapeLargerThanACartridge(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "spectrum", System: protocol.System("spectrum"), Path: t.TempDir()}
+	// TAP blocks of a flag, data and XOR checksum, past the cartridge limit.
+	var tap bytes.Buffer
+	for tap.Len() <= maxLocalCartridgeBytes {
+		block := append([]byte{0xff}, bytes.Repeat([]byte{0x13}, 60000)...)
+		sum := byte(0)
+		for _, b := range block {
+			sum ^= b
+		}
+		block = append(block, sum)
+		tap.Write([]byte{byte(len(block)), byte(len(block) >> 8)})
+		tap.Write(block)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, "Long.tap"), tap.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	raw := spectrumPlus3MultiSlotPackage(t)
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tape, ok := protocol.FolderTapeFor(pkg.Descriptor, "tap"); !ok || tape.MaxBytes <= maxLocalCartridgeBytes {
+		t.Fatalf("fixture tape = %+v %v", tape, ok)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games=%+v err=%v", games, err)
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, games[0].ID)
+	if err != nil || len(entry.Media) != 1 || entry.Media[0].Unit != protocol.SpectrumTapeUnit || entry.Media[0].Name != "Long.tap" {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+}

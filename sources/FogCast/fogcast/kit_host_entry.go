@@ -60,8 +60,17 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	unit := uint8(0)
 	if gameID != "" {
 		cartridge := corepackage.TakesCartridge(pkg.Descriptor)
-		if !cartridge && len(protocol.FolderTapes(pkg.Descriptor)) == 0 {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+		limit := int64(maxLocalCartridgeBytes)
+		if !cartridge {
+			// A cassette may be larger than any cartridge: bound it by the
+			// package's largest tape unit, and by its own unit below.
+			limit = 0
+			for _, tape := range protocol.FolderTapes(pkg.Descriptor) {
+				limit = max(limit, tape.MaxBytes)
+			}
+			if limit == 0 {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
 		}
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
@@ -70,8 +79,8 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > maxLocalCartridgeBytes) ||
-			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > maxLocalCartridgeBytes || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > maxLocalCartridgeBytes)) {
+		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > limit) ||
+			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		root, ok := s.libraryRoot(game.LibraryID)
@@ -83,7 +92,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, err
 		}
 		defer prepared.Remove()
-		if prepared.Content.Size < 1 || prepared.Content.Size > maxLocalCartridgeBytes {
+		if prepared.Content.Size < 1 || prepared.Content.Size > limit {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		reader, err := prepared.Open()
