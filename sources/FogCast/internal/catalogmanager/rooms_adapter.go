@@ -186,6 +186,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				CoreID:             c.CoreID,
 				System:             c.System,
 				FamilyID:           c.FamilyID,
+				FamilyLabel:        familyLabel(c),
 				Label:              c.Label,
 				Description:        c.Description,
 				CoreClass:          string(c.CoreClass),
@@ -658,4 +659,12 @@ func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 		Error:      j.Error,
 		PackageID:  j.PackageID,
 	}
+}
+
+// familyLabel is the catalog's name for the core's family, or "".
+func familyLabel(c corecatalog.CoreV2) string {
+	if c.Presentation == nil {
+		return ""
+	}
+	return c.Presentation.FamilyLabel
 }

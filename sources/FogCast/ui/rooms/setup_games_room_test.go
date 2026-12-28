@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"context"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +313,42 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("destination = %+v, want setup_continue", d)
+	}
+}
+
+func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: false},
+		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+		plans: map[string]hostclient.GamesFolderPlan{
+			"/run/fogcast/usb/stick": {Root: "/run/fogcast/usb/stick", Systems: []hostclient.GamesFolderPlanned{
+				{System: "zx81", Path: "/run/fogcast/usb/stick/ZX81", GameCount: 5},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 5}}}
+	// No ZX81 is installed yet (games come before systems), so the name
+	// comes from the catalog, which lists the TS1000 first; both are the
+	// ZX81 family.
+	cat := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.ts1000", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Timex Sinclair 1000", CoreClass: "computer", Status: "ready"},
+		{SourceID: "official", CoreID: "fes.zx81", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Sinclair ZX81", CoreClass: "computer", Status: "ready"},
+	}}}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Catalog: cat, Setup: Setup{Step: 4, Steps: 6, ID: "folders"},
+		CorePresentations: func() []corecatalog.CoreV2 { return nil }})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "SANDISK\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON SANDISK", "This folder is empty.")
+	press(t, r, "down") // to Use this folder
+	press(t, r, "select")
+	text := waitText(t, r, "FES FOUND", "Sinclair ZX81")
+	if strings.Contains(text, "Timex") {
+		t.Fatalf("found screen names the ZX81 by one model:\n%s", text)
 	}
 }
 
