@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -81,5 +82,81 @@ func TestSystemBIOSPrefersAFolderWithTheWholeSet(t *testing.T) {
 	writeSized(t, filepath.Join(second, catalog.BIOSFolder, "pif.ntsc.rom"), 2<<10)
 	if got, want := s.n64BootDir(), filepath.Join(second, catalog.BIOSFolder); got != want {
 		t.Fatalf("n64BootDir = %q, want %q", got, want)
+	}
+}
+
+func TestMisterBootROMsComeFromTheGamesFolder(t *testing.T) {
+	gba, other := t.TempDir(), t.TempDir()
+	s := &Service{roots: []catalog.Root{
+		{ID: "gba", System: "gba", Path: gba},
+		{ID: "x", System: "c64", Path: other},
+	}}
+	port := corepackage.Descriptor{Core: corepackage.Core{ID: "mister.gba", Name: "Game Boy Advance"}}
+	if got := s.misterBootFiles(port); got["gba_bios"] != "" {
+		t.Fatalf("boot ROMs with no BIOS folder = %v", got)
+	}
+	_, err := misterBootPrefix(corepackage.Descriptor{Core: corepackage.Core{ID: "mister.nes", Name: "NES"}, ABI: corepackage.Contract{ID: "fes.mister-shell"}}, s.misterBootFiles(port), "fds")
+	if err == nil || !strings.Contains(err.Error(), "BIOS folder of its games folder") {
+		t.Fatalf("missing FDS BIOS error = %v", err)
+	}
+	// Outside the port's own folders, a nameless file counts only when it is
+	// the only one of its size.
+	writeSized(t, filepath.Join(other, catalog.BIOSFolder, "a.rom"), 16<<10)
+	if got := s.misterBootFiles(port)["gba_bios"]; got != filepath.Join(other, catalog.BIOSFolder, "a.rom") {
+		t.Fatalf("lone 16 KiB file elsewhere = %q", got)
+	}
+	writeSized(t, filepath.Join(gba, catalog.BIOSFolder, "gba_bios.bin"), 16<<10)
+	if got := s.misterBootFiles(port)["gba_bios"]; got != filepath.Join(gba, catalog.BIOSFolder, "gba_bios.bin") {
+		t.Fatalf("gba_bios = %q", got)
+	}
+	s.misterBootROMs = map[string]string{"gba_bios": "/firmware/gba.bin"}
+	if got := s.misterBootFiles(port)["gba_bios"]; got != "/firmware/gba.bin" {
+		t.Fatalf("configured gba_bios = %q", got)
+	}
+
+	// A slot of several named files resolves to the folder holding them all.
+	cd := t.TempDir()
+	s = &Service{roots: []catalog.Root{{ID: "32x", System: protocol.Sega32XPlatform, Path: cd}}}
+	tower := corepackage.Descriptor{Format: 6, Core: corepackage.Core{ID: protocol.MisterMegaCDCore}, Firmware: &corepackage.FirmwareDeclaration{
+		Slots: []corepackage.FirmwareSlotDescriptor{{ID: "sega32xcart", Required: true, Delivery: "mister-ioctl", Files: []corepackage.FirmwareFileDescriptor{
+			{Role: "master", Candidates: []string{"32X_M_BIOS.BIN"}, Sizes: []int64{2048}},
+			{Role: "slave", Candidates: []string{"32X_S_BIOS.BIN"}, Sizes: []int64{1024}},
+		}}}}}
+	bios := filepath.Join(cd, catalog.BIOSFolder)
+	writeSized(t, filepath.Join(bios, "32X_M_BIOS.BIN"), 2048)
+	if got := s.misterBootFiles(tower)["sega32xcart"]; got != "" {
+		t.Fatalf("half a 32X set = %q", got)
+	}
+	if s.sega32xBootROMs() != bios || !s.PlatformLaunchable(protocol.Sega32XPlatform) {
+		t.Fatal("32X not launchable with a BIOS folder")
+	}
+	writeSized(t, filepath.Join(bios, "32X_S_BIOS.BIN"), 1024)
+	if got := s.misterBootFiles(tower)["sega32xcart"]; got != bios {
+		t.Fatalf("sega32xcart = %q, want %q", got, bios)
+	}
+	if parts := MisterBootROMParts(tower); len(parts) != 2 || parts[0].Label != "32X boot ROM (master)" || parts[0].Optional {
+		t.Fatalf("parts = %+v", parts)
+	}
+}
+
+func TestDreamcastAndDSFirmwareComeFromTheGamesFolder(t *testing.T) {
+	dc, nds := t.TempDir(), t.TempDir()
+	s := &Service{roots: []catalog.Root{
+		{ID: "dc", System: protocol.DreamcastPlatform, Path: dc},
+		{ID: "nds", System: protocol.NDSPlatform, Path: nds},
+	}}
+	writeSized(t, filepath.Join(dc, catalog.BIOSFolder, "dc_boot.bin"), 2<<20)
+	writeSized(t, filepath.Join(dc, catalog.BIOSFolder, "dc_flash.bin"), 128<<10)
+	if s.dreamcastBIOSFile() != filepath.Join(dc, catalog.BIOSFolder, "dc_boot.bin") || s.dreamcastFlashFile() != filepath.Join(dc, catalog.BIOSFolder, "dc_flash.bin") {
+		t.Fatalf("dreamcast = %q %q", s.dreamcastBIOSFile(), s.dreamcastFlashFile())
+	}
+	if !s.PlatformLaunchable(protocol.DreamcastPlatform) {
+		t.Fatal("Dreamcast not launchable with its BIOS")
+	}
+	writeSized(t, filepath.Join(nds, catalog.BIOSFolder, "bios7.bin"), int(protocol.NDSBIOS7Bytes))
+	writeSized(t, filepath.Join(nds, catalog.BIOSFolder, "bios9.bin"), int(protocol.NDSBIOS9Bytes))
+	writeSized(t, filepath.Join(nds, catalog.BIOSFolder, "firmware.bin"), int(protocol.NDSFirmwareBytes))
+	if got := s.ndsSystemFolder(); got != filepath.Join(nds, catalog.BIOSFolder) {
+		t.Fatalf("nds = %q", got)
 	}
 }

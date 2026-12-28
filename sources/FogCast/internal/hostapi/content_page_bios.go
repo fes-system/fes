@@ -138,6 +138,20 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentBIOSNeed, error) 
 					system: spec.System, sizes: part.Sizes, part: &part, hint: hint})
 			}
 		}
+		bootName := d.Core.Name
+		if bootName == "" {
+			bootName = d.Core.ID
+		}
+		for _, part := range fogcast.MisterBootROMParts(d) {
+			key := d.Core.ID + "\x00boot\x00" + part.ID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			part := part
+			needs = append(needs, contentBIOSNeed{coreID: d.Core.ID, core: bootName, romID: part.ID,
+				system: system, sizes: part.Sizes, part: &part})
+		}
 		for _, rom := range roms {
 			key := d.Core.ID + "\x00" + rom.id
 			if seen[key] {

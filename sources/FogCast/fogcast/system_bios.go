@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -96,19 +97,42 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 // systemBIOSFile is configured, else the first fitting file in system's
 // BIOS folders, else "".
 func (s *Service) systemBIOSFile(system protocol.System, configured string) string {
+	return s.systemBIOSPartFile(system, 0, configured)
+}
+
+// systemBIOSPartFile is configured, else the first file in system's BIOS
+// folders that fills its part'th part, else "".
+func (s *Service) systemBIOSPartFile(system protocol.System, part int, configured string) string {
 	if configured != "" {
 		return configured
 	}
 	spec, _ := protocol.SystemBIOSFor(system)
-	if len(spec.Parts) == 0 {
+	if part >= len(spec.Parts) {
 		return ""
 	}
 	for _, dir := range s.SystemBIOSFolders(system) {
-		if path := FindSystemBIOSPart(dir, spec.Parts[0]); path != "" {
+		if path := FindSystemBIOSPart(dir, spec.Parts[part]); path != "" {
 			return path
 		}
 	}
 	return ""
+}
+
+func (s *Service) dreamcastBIOSFile() string {
+	return s.systemBIOSFile(protocol.DreamcastPlatform, s.dreamcastBIOS)
+}
+
+// dreamcastFlashFile is the flash setting, else one in the BIOS folder only
+// when the BIOS also came from there.
+func (s *Service) dreamcastFlashFile() string {
+	if s.dreamcastBIOS != "" {
+		return s.dreamcastFlash
+	}
+	return s.systemBIOSPartFile(protocol.DreamcastPlatform, 1, s.dreamcastFlash)
+}
+
+func (s *Service) ndsSystemFolder() string {
+	return s.systemBIOSDir(protocol.NDSPlatform, s.ndsSystemDir)
 }
 
 func (s *Service) neoGeoBIOSDir() string {
@@ -159,4 +183,175 @@ func sizesText(sizes []int64) string {
 		}
 	}
 	return strings.Join(parts, " or ")
+}
+
+// misterBootSystems are the systems whose games a MiSTer port runs, for the
+// ports that take a boot ROM, so their BIOS folders are searched first.
+var misterBootSystems = map[string][]protocol.System{
+	"mister.gba":              {"gba"},
+	"mister.nes":              {"nes", "fds"},
+	"mister.svi328":           {"svi328"},
+	protocol.MisterMegaCDCore: {protocol.Sega32XPlatform, protocol.MegaCDPlatform, "megadrive", "genesis"},
+}
+
+// misterBootFiles is the boot ROM file or folder for each of descriptor's
+// slots: the [firmware.mister] setting where set, otherwise what the BIOS
+// folders of the games folders hold. systems (such as the launched game's)
+// are searched first, then the core's own, then any other folder for a
+// file it names or the one file there of its size.
+func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...protocol.System) map[string]string {
+	out := make(map[string]string, len(s.misterBootROMs))
+	for id, path := range s.misterBootROMs {
+		out[id] = path
+	}
+	slots := declaredMisterBootSlots(descriptor)
+	if len(slots) == 0 {
+		return out
+	}
+	systems = append(systems, protocol.System(descriptor.Core.System))
+	systems = append(systems, misterBootSystems[descriptor.Core.ID]...)
+	var first, rest []string
+	seen := map[string]bool{}
+	for _, system := range systems {
+		if system == "" {
+			continue
+		}
+		for _, dir := range s.SystemBIOSFolders(system) {
+			if !seen[dir] {
+				seen[dir] = true
+				first = append(first, dir)
+			}
+		}
+	}
+	for _, root := range s.LibrarySettings().Libraries {
+		dir := filepath.Join(root.Path, catalog.BIOSFolder)
+		if info, err := os.Stat(dir); err == nil && info.IsDir() && !seen[dir] {
+			seen[dir] = true
+			rest = append(rest, dir)
+		}
+	}
+	for _, slot := range slots {
+		if slot.Delivery != "mister-ioctl" || out[slot.ID] != "" || len(slot.Files) == 0 {
+			continue
+		}
+		if path := findMisterBootSlot(slot, first, true); path != "" {
+			out[slot.ID] = path
+		} else if path := findMisterBootSlot(slot, rest, false); path != "" {
+			out[slot.ID] = path
+		}
+	}
+	return out
+}
+
+// findMisterBootSlot is the file (one-file slot) or folder (several files)
+// in dirs that fills slot. Outside the core's own folders (own false) a file
+// without names counts only when it is the only one of its size there.
+func findMisterBootSlot(slot corepackage.FirmwareSlotDescriptor, dirs []string, own bool) string {
+	part := func(f corepackage.FirmwareFileDescriptor) protocol.SystemBIOSPart {
+		return protocol.SystemBIOSPart{Names: f.Candidates, Sizes: f.Sizes}
+	}
+	if len(slot.Files) == 1 {
+		file := slot.Files[0]
+		var found []string
+		for _, dir := range dirs {
+			if path := FindSystemBIOSPart(dir, part(file)); path != "" {
+				if own || len(file.Candidates) > 0 {
+					return path
+				}
+				found = append(found, path)
+			}
+		}
+		if len(found) == 1 {
+			return found[0]
+		}
+		return ""
+	}
+	for _, dir := range dirs {
+		complete := true
+		for _, file := range slot.Files {
+			if len(file.Candidates) == 0 || FindSystemBIOSPart(dir, part(file)) == "" {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			return dir
+		}
+	}
+	return ""
+}
+
+// sega32xBootROMs is the 32X boot ROM setting, or a BIOS folder that may
+// hold the files (the launch names any that are missing), or "".
+func (s *Service) sega32xBootROMs() string {
+	if path := s.misterBootROMs["sega32xcart"]; path != "" {
+		return path
+	}
+	for _, system := range misterBootSystems[protocol.MisterMegaCDCore] {
+		if folders := s.SystemBIOSFolders(system); len(folders) > 0 {
+			return folders[0]
+		}
+	}
+	return ""
+}
+
+// missingMisterBootROM is the launch error for a required boot ROM that is
+// neither set nor in a BIOS folder: which file to put where.
+func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.FirmwareSlotDescriptor) error {
+	name := descriptor.Core.Name
+	if name == "" {
+		name = descriptor.Core.ID
+	}
+	var files []string
+	for _, file := range slot.Files {
+		if len(file.Candidates) > 0 {
+			files = append(files, strings.Join(file.Candidates, " or "))
+		} else {
+			files = append(files, "a "+sizesText(file.Sizes)+" "+file.Role+" file")
+		}
+	}
+	return protocol.FirmwareAdmissionError(name + " needs your own boot ROM (" + slot.ID + "): put " + strings.Join(files, ", ") +
+		" in the BIOS folder of its games folder (the games page can upload it)")
+}
+
+// misterBootLabels name the boot ROM slots people meet on the games page.
+var misterBootLabels = map[string]string{
+	"gba_bios":          "GBA BIOS",
+	"nes_fds_bios":      "Famicom Disk System BIOS",
+	"svi328_basic":      "BASIC ROM",
+	"svi328_sv806_font": "SV-806 80-column font ROM",
+	"sega32x":           "32X boot ROM",
+	"sega32xcart":       "32X boot ROM",
+}
+
+// MisterBootROMParts are the boot ROM files a MiSTer port's package takes
+// (its mister-ioctl firmware slots), as parts the games page lists and the
+// host finds in a BIOS folder. A file two slots share is listed once.
+func MisterBootROMParts(descriptor corepackage.Descriptor) []protocol.SystemBIOSPart {
+	var parts []protocol.SystemBIOSPart
+	index := map[string]int{}
+	for _, slot := range declaredMisterBootSlots(descriptor) {
+		if slot.Delivery != "mister-ioctl" {
+			continue
+		}
+		label := misterBootLabels[slot.ID]
+		if label == "" {
+			label = strings.ReplaceAll(slot.ID, "_", " ") + " boot ROM"
+		}
+		for _, file := range slot.Files {
+			key := file.Role + "\x00" + strings.Join(file.Candidates, "\x00")
+			if i, ok := index[key]; ok {
+				parts[i].Optional = parts[i].Optional && !slot.Required
+				continue
+			}
+			part := protocol.SystemBIOSPart{ID: slot.ID, Label: label, Names: file.Candidates, Sizes: file.Sizes, Optional: !slot.Required}
+			if len(slot.Files) > 1 {
+				part.ID += "/" + file.Role
+				part.Label += " (" + file.Role + ")"
+			}
+			index[key] = len(parts)
+			parts = append(parts, part)
+		}
+	}
+	return parts
 }

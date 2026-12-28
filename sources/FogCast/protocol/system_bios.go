@@ -2,8 +2,9 @@ package protocol
 
 import "slices"
 
-// Neo Geo, N64, PlayStation, Mega CD and PC Engine CD games are opened by the
-// host itself, which needs the person's own BIOS beside them. Where the
+// Neo Geo, N64, PlayStation, Mega CD, PC Engine CD, Dreamcast and Nintendo DS
+// games are opened by the host itself, which needs the person's own BIOS
+// beside them. Where the
 // host's [firmware] setting for one is empty (as on every kit), the host
 // reads it from the BIOS folder of that system's games folder
 // (fogcast/system_bios.go); the games page and Settings name the files.
@@ -47,6 +48,17 @@ var SystemBIOSes = []SystemBIOS{
 		Parts: []SystemBIOSPart{{ID: "bios", Label: "BIOS", Sizes: []int64{512 << 10}}}},
 	{System: MegaCDPlatform, Cores: []string{MisterMegaCDCore}, Name: "Mega CD",
 		Parts: []SystemBIOSPart{{ID: "bios", Label: "BIOS", Sizes: []int64{128 << 10}}}},
+	{System: DreamcastPlatform, Cores: []string{DreamcastCore}, Name: "Dreamcast",
+		Parts: []SystemBIOSPart{
+			{ID: "bios", Label: "BIOS", Sizes: []int64{2 << 20}},
+			{ID: "flash", Label: "flash, for your saved settings", Sizes: []int64{128 << 10}, Optional: true},
+		}},
+	{System: NDSPlatform, Cores: []string{NDSCore}, Name: "Nintendo DS",
+		Parts: []SystemBIOSPart{
+			{ID: "bios7", Label: "ARM7 BIOS", Names: []string{"bios7.bin"}, Sizes: []int64{NDSBIOS7Bytes}},
+			{ID: "bios9", Label: "ARM9 BIOS", Names: []string{"bios9.bin"}, Sizes: []int64{NDSBIOS9Bytes}},
+			{ID: "firmware", Label: "firmware", Names: []string{"firmware.bin"}, Sizes: []int64{NDSFirmwareBytes}},
+		}},
 	{System: PceCDPlatform, Cores: []string{"mister.pce", MisterFesPCECore}, Name: "PC Engine CD",
 		Parts: []SystemBIOSPart{{ID: "card", Label: "System Card", Sizes: []int64{256 << 10}}}},
 }

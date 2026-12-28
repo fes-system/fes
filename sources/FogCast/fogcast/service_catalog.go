@@ -488,11 +488,9 @@ func (s *Service) PlatformLaunchable(system protocol.System) bool {
 	case catalog.CorePlatform, protocol.ArcadePlatform, protocol.Model3Platform:
 		return true
 	case protocol.Sega32XPlatform:
-		return s.misterBootROMs["sega32xcart"] != ""
-	case protocol.DreamcastPlatform:
-		return s.dreamcastBIOS != ""
+		return s.sega32xBootROMs() != ""
 	}
-	configured := map[protocol.System]string{protocol.PceCDPlatform: s.pceCDSystemCard, protocol.MegaCDPlatform: s.megaCDBIOS,
+	configured := map[protocol.System]string{protocol.DreamcastPlatform: s.dreamcastBIOS, protocol.PceCDPlatform: s.pceCDSystemCard, protocol.MegaCDPlatform: s.megaCDBIOS,
 		protocol.NeoGeoPlatform: s.neoGeoBIOS, protocol.N64Platform: s.n64Boot, protocol.PsxPlatform: s.psxBIOS}
 	path, ok := configured[system]
 	if !ok {
