@@ -64,6 +64,15 @@ class WantedTest(unittest.TestCase):
         self.assertTrue(self.wanted(replace(port, commit=NEWER), tried(3)))
 
 
+class SpareSlotsTest(unittest.TestCase):
+    def test_one_free_slot_is_left(self):
+        for fits, spare in (((1, 2), 2), ((1, 0), 0), ((0, 0), 0)):
+            # A free slot on a host that can't take the build doesn't count.
+            answer = dict(probes=[dict(free=3, fits=count) for count in fits] + [dict(free=1), dict(error="unreachable")])
+            with patch.object(experimental.subprocess, "check_output", return_value=json.dumps(answer)):
+                self.assertEqual(experimental.spare_slots(), spare)
+
+
 class HeadRegistryTest(unittest.TestCase):
     def test_pins_move_to_their_branch_heads(self):
         def row(first, origin, repo):
@@ -103,6 +112,7 @@ class RunTest(unittest.TestCase):
         self.unpublishable = set()  # Packages the publisher refuses.
         self.live, self.gone, self.down = None, [], False
         self.official = {}
+        self.spare = 9  # Quartus slots the job may take without filling the pool.
 
         def targets(home, sha, registry, commits, unread):
             (home / "assemblies").mkdir(exist_ok=True)
@@ -137,6 +147,7 @@ class RunTest(unittest.TestCase):
         for owner, name, value in (
                 (experimental, "targets", targets), (experimental, "head_registry", lambda path: ({}, set())),
                 (experimental, "say", lambda *words: None),
+                (experimental, "spare_slots", lambda: self.spare),
                 (experimental, "candidate_arguments",
                  lambda path, provenance, **kwargs: provenance.update(json.loads(path.read_text()))),
                 (experimental, "catalog_row",
@@ -201,14 +212,41 @@ class RunTest(unittest.TestCase):
             self.run_once()
         self.assertEqual(self.live, {"mister.nes": NEW})
 
-    def test_the_core_tried_longest_ago_goes_first(self):
+    def test_a_fresh_push_goes_before_the_first_round(self):
         for core in ("mister.gba", "mister.nes", "mister.snes"):
             self.source(core)
         self.run_once(jobs=2)
         self.assertEqual(set(self.live), {"mister.gba", "mister.nes"})
         self.source("mister.gba", NEWER)
         self.run_once(jobs=1)
-        self.assertEqual(self.live, {"mister.gba": NEW, "mister.nes": NEW, "mister.snes": NEW})
+        self.assertEqual(self.live, {"mister.gba": NEWER, "mister.nes": NEW})
+        self.run_once(jobs=1)
+        self.assertEqual(set(self.live), {"mister.gba", "mister.nes", "mister.snes"})
+
+    def test_a_failed_commit_waits_behind_the_first_round(self):
+        for core in ("mister.gba", "mister.nes"):
+            self.source(core)
+        self.broken.add("mister.gba")
+        self.run_once(jobs=1)
+        self.broken.clear()
+        with patch.object(experimental, "RETRY_SECONDS", 0):
+            self.run_once(jobs=1)
+            self.assertEqual(set(self.live), {"mister.nes"})
+            self.run_once(jobs=1)
+        self.assertEqual(set(self.live), {"mister.gba", "mister.nes"})
+
+    def test_only_a_fresh_push_takes_the_last_free_slot(self):
+        for core in ("mister.gba", "mister.nes", "mister.snes"):
+            self.source(core)
+        self.spare = 0
+        self.run_once()
+        self.assertIsNone(self.live)
+        self.source("mister.snes", NEWER)
+        self.run_once()
+        self.assertEqual(self.live, {"mister.snes": NEWER})
+        self.spare = 1
+        self.run_once()
+        self.assertEqual(set(self.live), {"mister.gba", "mister.snes"})
 
     def test_new_cores_take_turns_by_repository(self):
         for core in ("fes.amiga", "fes.amiga-600", "fes.amiga-cd32"):

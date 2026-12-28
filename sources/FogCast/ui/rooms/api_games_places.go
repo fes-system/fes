@@ -32,6 +32,11 @@ var errNoGamesPlaces = errors.New("network shares and USB drives are not availab
 // two seconds, and a slow share can take a while to list.
 const gamesPlaceCallTimeout = 30 * time.Second
 
+// slowShareCallTimeout is longer, for calls that list a share: the host
+// plans a folder for up to 40 s and counts a listing's folders for up to
+// 20 s after listing it, and hostclient waits 60 s for either answer.
+const slowShareCallTimeout = 70 * time.Second
+
 func (r *Instance) installGamesPlacesAPI(t *lua.LTable) {
 	r.L.SetFuncs(t, map[string]lua.LGFunction{
 		"network_shares": r.libraryNetworkShares,
@@ -42,6 +47,7 @@ func (r *Instance) installGamesPlacesAPI(t *lua.LTable) {
 		"use_usb":        r.libraryUseUSB,
 		"browse":         r.libraryBrowse,
 		"plan_folder":    r.libraryPlanFolder,
+		"cancel_plan":    r.libraryCancelPlan,
 	})
 }
 
@@ -53,14 +59,21 @@ func (r *Instance) gamesPlaces() (GamesPlaceServices, bool) {
 // gamesPlaceCall runs call off the frame and hands its result, in JSON
 // shape, to the Lua callback.
 func (r *Instance) gamesPlaceCall(api string, cb *lua.LFunction, call func(context.Context, GamesPlaceServices) (any, error)) {
+	r.gamesPlaceCallWithin(api, gamesPlaceCallTimeout, cb, call)
+}
+
+func (r *Instance) gamesPlaceCallWithin(api string, timeout time.Duration, cb *lua.LFunction, call func(context.Context, GamesPlaceServices) (any, error)) {
+	r.gamesPlaceCallIn(r.ctx, api, timeout, cb, call)
+}
+
+func (r *Instance) gamesPlaceCallIn(ctx context.Context, api string, timeout time.Duration, cb *lua.LFunction, call func(context.Context, GamesPlaceServices) (any, error)) {
 	svc, ok := r.gamesPlaces()
 	if !ok {
 		r.deliver(asyncResult{api: api, cb: cb, err: errNoGamesPlaces})
 		return
 	}
-	ctx := r.ctx
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, gamesPlaceCallTimeout)
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		value, err := call(ctx, svc)
 		if err != nil {
@@ -196,7 +209,10 @@ func (r *Instance) libraryUseUSB(L *lua.LState) int {
 func (r *Instance) libraryBrowse(L *lua.LState) int {
 	path := L.CheckString(1)
 	cb := L.CheckFunction(2)
-	r.gamesPlaceCall("library.browse", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+	// Opening a folder means the plan of the folder before is no longer
+	// wanted; on a share it would hold up this listing.
+	r.stopPlan()
+	r.gamesPlaceCallWithin("library.browse", slowShareCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		return svc.BrowseGamesFolder(ctx, path)
 	})
 	return 0
@@ -207,10 +223,29 @@ func (r *Instance) libraryBrowse(L *lua.LState) int {
 func (r *Instance) libraryPlanFolder(L *lua.LState) int {
 	path := L.CheckString(1)
 	cb := L.CheckFunction(2)
-	r.gamesPlaceCall("library.plan_folder", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+	r.stopPlan()
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.planCancel = cancel
+	r.gamesPlaceCallIn(ctx, "library.plan_folder", slowShareCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		defer cancel()
 		return svc.PlanGamesFolder(ctx, path)
 	})
 	return 0
+}
+
+// library.cancel_plan() stops the folder plan under way: its callback then
+// gets an error, which the room ignores. The host stops listing once the
+// request ends.
+func (r *Instance) libraryCancelPlan(L *lua.LState) int {
+	r.stopPlan()
+	return 0
+}
+
+func (r *Instance) stopPlan() {
+	if r.planCancel != nil {
+		r.planCancel()
+		r.planCancel = nil
+	}
 }
 
 // rawString is a string field as given: a password keeps its spaces.

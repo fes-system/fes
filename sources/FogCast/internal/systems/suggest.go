@@ -145,11 +145,28 @@ func MatchExistingFolders(rootDir string, system protocol.System, extra []string
 // relative paths in extra) matching system case-insensitively, counting
 // matching game files up to maxCount.
 func MatchSuggestedFolders(rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
+	return matchSuggestedFolders(osFolders{}, rootDir, system, extra, extensions, maxCount)
+}
+
+// folderReader lists folders and looks up paths. PlanFolder passes one that
+// reads each folder once and stops waiting when its time runs out;
+// MatchSuggestedFolders reads the disk directly.
+type folderReader interface {
+	ReadDir(dir string) ([]os.DirEntry, error)
+	Stat(path string) (os.FileInfo, error)
+}
+
+type osFolders struct{}
+
+func (osFolders) ReadDir(dir string) ([]os.DirEntry, error) { return os.ReadDir(dir) }
+func (osFolders) Stat(path string) (os.FileInfo, error)     { return os.Stat(path) }
+
+func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
 	rootDir = strings.TrimSpace(rootDir)
 	if rootDir == "" {
 		return nil
 	}
-	rootInfo, err := os.Stat(rootDir)
+	rootInfo, err := fsys.Stat(rootDir)
 	if err != nil || !rootInfo.IsDir() {
 		return nil
 	}
@@ -166,7 +183,7 @@ func MatchSuggestedFolders(rootDir string, system protocol.System, extra []strin
 	var seenInfos []os.FileInfo
 	seenPaths := make(map[string]struct{})
 	for _, segments := range candidates {
-		absPath, relPath, info, ok := resolveRelDirCaseInsensitive(rootDir, segments)
+		absPath, relPath, info, ok := resolveRelDirCaseInsensitive(fsys, rootDir, segments)
 		if !ok {
 			continue
 		}
@@ -186,7 +203,7 @@ func MatchSuggestedFolders(rootDir string, system protocol.System, extra []strin
 		}
 		seenPaths[cleanAbs] = struct{}{}
 		seenInfos = append(seenInfos, info)
-		count := countMatchingGames(cleanAbs, extSet, maxCount, 0)
+		count := countMatchingGames(fsys, cleanAbs, extSet, maxCount, 0)
 		matches = append(matches, FolderMatch{
 			Path:      cleanAbs,
 			RelPath:   relPath,
@@ -256,12 +273,12 @@ func parseSafeRelSegments(raw string) ([]string, bool) {
 	return out, len(out) > 0
 }
 
-func resolveRelDirCaseInsensitive(rootDir string, segments []string) (string, string, os.FileInfo, bool) {
+func resolveRelDirCaseInsensitive(fsys folderReader, rootDir string, segments []string) (string, string, os.FileInfo, bool) {
 	cur := rootDir
 	actualSegs := make([]string, 0, len(segments))
 	var lastInfo os.FileInfo
 	for _, seg := range segments {
-		entries, err := os.ReadDir(cur)
+		entries, err := fsys.ReadDir(cur)
 		if err != nil {
 			return "", "", nil, false
 		}
@@ -279,7 +296,7 @@ func resolveRelDirCaseInsensitive(rootDir string, segments []string) (string, st
 			return "", "", nil, false
 		}
 		cur = filepath.Join(cur, found)
-		info, err := os.Stat(cur)
+		info, err := fsys.Stat(cur)
 		if err != nil || !info.IsDir() {
 			return "", "", nil, false
 		}
@@ -313,11 +330,11 @@ func normalizeExtensions(extensions []string) map[string]struct{} {
 	return out
 }
 
-func countMatchingGames(dir string, extSet map[string]struct{}, maxCount, depth int) int {
+func countMatchingGames(fsys folderReader, dir string, extSet map[string]struct{}, maxCount, depth int) int {
 	if maxCount <= 0 {
 		return 0
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fsys.ReadDir(dir)
 	if err != nil {
 		return 0
 	}
@@ -329,7 +346,7 @@ func countMatchingGames(dir string, extSet map[string]struct{}, maxCount, depth 
 		}
 		if e.IsDir() {
 			if depth < 2 {
-				count += countMatchingGames(filepath.Join(dir, name), extSet, maxCount-count, depth+1)
+				count += countMatchingGames(fsys, filepath.Join(dir, name), extSet, maxCount-count, depth+1)
 				if count >= maxCount {
 					return maxCount
 				}
