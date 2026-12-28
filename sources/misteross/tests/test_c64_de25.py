@@ -8,12 +8,16 @@ import unittest
 from boards.de25nano.producers import build_c64_package as c64
 from scripts import quartus_jobs
 from tests import (test_build_de25_machine_package as machine_package, test_de25_machine_constraints,
-                   test_de25_machine_findings, test_de25_window_latency, test_de25nano_machines)
+                   test_de25_machine_findings, test_de25_quartus_tools, test_de25_window_latency, test_de25nano_machines)
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT / "boards/de25nano"
 C64Derivations = test_de25nano_machines.suite("de25_c64_build_tests", "c64")
 MEDIA = {"fes.media.c64-disk", "fes.persistence.words", "fes.machine.model"}
+
+
+class C64QuartusToolLookupTests(test_de25_quartus_tools.QuartusToolLookupTests):
+    producers = (c64,)
 
 
 class C64MachineTest(unittest.TestCase):
