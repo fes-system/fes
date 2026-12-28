@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -413,10 +414,18 @@ func (a *App) updateAllCompatibleLocked() {
 	}()
 }
 
+// snapshotSourceErrors counts the sources whose list could not be read and gives
+// the first reason. The experimental cores feed is left out: it carries no
+// guarantee, so it must not hold back updates from the other sources. A core
+// installed from it is not offered another source's build meanwhile (see
+// catalogmanager), and Catalog sources still shows its error.
 func snapshotSourceErrors(snap rooms.CatalogSnapshot) (int, string) {
 	count := 0
 	first := ""
 	for _, src := range snap.Sources {
+		if src.ID == corecatalog.ExperimentalSourceID {
+			continue
+		}
 		if msg := strings.TrimSpace(src.Error); msg != "" {
 			count++
 			if first == "" {

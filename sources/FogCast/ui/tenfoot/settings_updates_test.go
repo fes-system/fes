@@ -1071,6 +1071,11 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81")}}, "1 update found. Select again to install it."},
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81"), ready("fes.c64")}}, "2 updates found. Select again to install them."},
 		{rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "org.fes.official", Error: "no network"}}}, "Catalog check failed: no network"},
+		// The experimental cores feed holds back nothing from the others.
+		{rooms.CatalogSnapshot{
+			Sources: []rooms.CatalogSourceItem{{ID: corecatalog.OfficialSourceID}, {ID: corecatalog.ExperimentalSourceID, Error: "not found"}},
+			Cores:   []rooms.CatalogCoreItem{ready("fes.zx81")},
+		}, "1 update found. Select again to install it."},
 	} {
 		svc := &fakeUpdatesCatalogSvc{}
 		app := newTestApp(nil, 1280, 720)

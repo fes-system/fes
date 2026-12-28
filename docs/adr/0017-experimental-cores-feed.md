@@ -31,6 +31,8 @@ OS image together. The `v2/experimental` path holds test OS images.
   Experimental cores** turns it on. An installed core gets updates only from
   the catalog it was installed from. Installing the other catalog's row in Get
   More switches it.
+- A feed that can't be read holds back no updates from the other catalogs.
+  Catalog sources shows its error.
 - The build host signs the feed with its own online key. The root key certifies
   that key for this publisher and the `experimental` channel only.
 
