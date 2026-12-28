@@ -810,8 +810,11 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 		return state.BIOS
 	}
 	bios := readBIOS()
-	if len(bios) != 1 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
-		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") {
+	// The NES port's Famicom Disk System BIOS is a boot ROM the host finds in
+	// the BIOS folder by itself.
+	if len(bios) != 2 || bios[0].CoreID != "fes.atari-st" || bios[0].BuiltIn != "EmuTOS" || len(bios[0].Files) != 0 ||
+		!slices.Equal(bios[0].Sizes, []int64{8192}) || bios[0].Folder != filepath.Join(stDir, "BIOS") ||
+		bios[1].CoreID != "mister.nes" || !bios[1].Auto || bios[1].Label != "Famicom Disk System BIOS" || bios[1].ROMID != "nes_fds_bios" {
 		t.Fatalf("bios = %+v", bios)
 	}
 	// Wrong size: refused, nothing kept.

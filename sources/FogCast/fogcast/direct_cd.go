@@ -40,13 +40,13 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
-		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.misterBootROMs["sega32xcart"], "cartridge"
+		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.sega32xBootROMs(), "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOSDir(), "cartridge"
 	case protocol.N64Platform:
 		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64BootDir(), "cartridge"
 	case protocol.DreamcastPlatform:
-		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
+		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOSFile()
 	case protocol.Model3Platform:
 		core, profile, name, media = protocol.Model3Core, protocol.Model3Profile, "Sega Model 3", "arcade set"
 	case protocol.PsxPlatform:
@@ -197,8 +197,9 @@ func directCDPackageError(message string) error {
 }
 
 func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*catalog.PceCDImage, error) {
-	if s.dreamcastBIOS == "" {
-		return nil, protocol.FirmwareAdmissionError("configure firmware.dreamcast_bios")
+	bios, flash := s.dreamcastBIOSFile(), s.dreamcastFlashFile()
+	if bios == "" {
+		return nil, missingSystemBIOS(protocol.DreamcastPlatform)
 	}
 	var folder, name string
 	if disc {
@@ -212,7 +213,7 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 		}
 		folder, name = root.Path, game.RelativePath
 	}
-	image, err := catalog.OpenDreamcast(ctx, folder, name, s.dreamcastBIOS, s.dreamcastFlash)
+	image, err := catalog.OpenDreamcast(ctx, folder, name, bios, flash)
 	if err != nil {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
 	}
@@ -271,7 +272,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 				Message: "could not prepare 32X cartridge: " + err.Error(), Cause: err}
 		}
-		media, err := withMisterBootROMs(core, s.misterBootROMs, &coreEntryMedia{
+		media, err := withMisterBootROMs(core, s.misterBootFiles(core, game.System), &coreEntryMedia{
 			ReadCloser: image, size: image.Size, stream: true, extension: "32x"})
 		if err != nil {
 			image.Close()
@@ -331,7 +332,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		media.extension = "pcd"
 	}
 	if game.System == protocol.MegaCDPlatform {
-		media, err = withMegaCDBootROMs(core, s.misterBootROMs, game.RelativePath, media)
+		media, err = withMegaCDBootROMs(core, s.misterBootFiles(core, game.System), game.RelativePath, media)
 		if err != nil {
 			image.Close()
 			return nil, "", err
