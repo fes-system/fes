@@ -456,10 +456,25 @@ card in 16 KiB chunks and checks each region, including BIOS slots, before
 returning. It never issues RUN or STOP. A failed transfer leaves execution held.
 The caller owns the grant, the deadline and any save transaction.
 
+The four boot ID words use the [DS header capacity](https://mgba-emu.github.io/gbatek/#ds-cartridge-header)
+at offset `0x14`. A trimmed card can report its full capacity. If the
+declaration is outside 8 to 512 MiB or the file is larger, the host uses
+the smallest power of two in that range that fits the file. Only the
+[chip size byte](https://mgba-emu.github.io/gbatek/#ds-cartridge-protocol)
+changes. The loader still transfers the original bytes and exact length.
+
+The host checks both [firmware settings records](https://mgba-emu.github.io/gbatek/#ds-firmware-user-settings)
+before copying either to boot RAM. A valid record has a matching CRC16
+over its first 112 bytes and a 16-bit counter in the range 0–127. With
+two valid records the second wins only if its counter follows the first
+modulo 128. A single valid record wins regardless of its counter. If
+neither passes, direct entry sets the bad-settings word at `0x027ff864`
+and supplies the built-in profile. The SPI flash stays byte-for-byte intact.
+
 The host snapshots the two calibration points when it loads the user
-profile. For supplied firmware, screen coordinates start at (1,1). The
-host converts them to zero-based LCD coordinates before interpolation.
-The synthetic profile already uses zero-based coordinates. The native
+profile. Both supplied firmware and the built-in SPI profile count
+screen coordinates from (1,1). The host subtracts one from each
+coordinate before interpolating over zero-based LCD pixels. The native
 loader builds its two ADC tables from that snapshot. The simulator uses
 the same points even if the guest reuses its settings area in main RAM.
 
