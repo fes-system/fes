@@ -193,6 +193,7 @@ type FirmwareConfig struct {
 	N64Boot        string
 	PsxBIOS        string
 	DreamcastBIOS  string
+	NDSSystemDir   string
 	DreamcastFlash string
 	// Mister is the user's own boot ROM files for MiSTer ports
 	// ([firmware.mister], keyed as misterBootROMs declares), each a clean
@@ -272,6 +273,7 @@ type fileFirmware struct {
 	NeoGeoBIOS      string            `toml:"neogeo_bios"`
 	N64Boot         string            `toml:"n64_boot"`
 	PsxBIOS         string            `toml:"psx_bios"`
+	NDSSystemDir    string            `toml:"nds_system_dir"`
 	DreamcastBIOS   string            `toml:"dreamcast_bios"`
 	DreamcastFlash  string            `toml:"dreamcast_flash"`
 	Mister          map[string]string `toml:"mister"`

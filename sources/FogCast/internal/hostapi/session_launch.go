@@ -12,21 +12,21 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func (s *sessionCoordinator) launch(ctx context.Context, id, target string, stamp clientStamp) (sessionResult, error) {
+func (s *sessionCoordinator) launch(ctx context.Context, id, target string, stamp clientStamp, nds *protocol.NDSSelection) (sessionResult, error) {
 	if !s.begin() {
 		return sessionResult{}, busyError()
 	}
 	defer s.end()
 	s.observationMu.Lock()
 	defer s.observationMu.Unlock()
-	return s.launchLocked(ctx, id, target, stamp)
+	return s.launchLocked(ctx, id, target, stamp, nds)
 }
 
 // launchLocked performs a launch while the caller holds coordinator
 // admission and observationMu. Cartridge replacement uses the same guarded
 // path so a Stop or another launch cannot replace the admitted machine after
 // its status check and before this launch begins.
-func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string, stamp clientStamp) (sessionResult, error) {
+func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string, stamp clientStamp, nds *protocol.NDSSelection) (sessionResult, error) {
 	ctx = s.scoped(ctx)
 	if target != "" {
 		ctx = fogcast.WithSessionTarget(ctx, s.target)
@@ -46,8 +46,22 @@ func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string
 	if game, err := s.service.Game(ctx, id); err == nil && (game.Kind == catalog.SourceKindCorePackage || protocol.IsDirectMediaPlatform(game.System)) {
 		packageLaunch = true
 	}
-	if packageLaunch {
-		response, err := s.launchGame(ctx, id, target, nil)
+	if packageLaunch || nds != nil {
+		var response protocol.CachedLaunchResponse
+		var err error
+		if nds != nil {
+			launcher, ok := s.service.(interface {
+				LaunchNDS(context.Context, fogcast.NDSLaunchRequest) (protocol.CachedLaunchResponse, error)
+			})
+			if !ok {
+				return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "Nintendo DS launch unavailable"}
+			}
+			response, err = launcher.LaunchNDS(ctx, fogcast.NDSLaunchRequest{
+				GameID: id, Target: target, PackageID: nds.PackageID, Card: nds.NDSCard,
+			})
+		} else {
+			response, err = s.launchGame(ctx, id, target, nil)
+		}
 		placed := response.Status.State == protocol.StateActive || response.Status.State == protocol.StateLaunching
 		owner := s
 		if target == "" {

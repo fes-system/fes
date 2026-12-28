@@ -32,32 +32,7 @@ func drawPlus3Panel(dev gfx.Device, cx int, right, badges bool, medium string) {
 		caseInk(dev, cx, 633, plus3Mark(), blue)
 		return
 	}
-	// Recessed 3-inch slot, eject button and moulded finger notch.
-	drive := image.Rect(cx-54, 206, cx+54, 344)
-	drawRoundRect(dev, drive.Add(image.Pt(0, 2)), 5, lip)
-	drawRoundRect(dev, drive, 5, gfx.RGB(13, 14, 18))
-	drawRoundRect(dev, drive.Inset(3), 3, gfx.RGB(42, 44, 50))
-	caseLegend(dev, cx, 240, "DRIVE A", 17, ivory)
-	fillRectI(dev, image.Rect(cx-47, 261, cx+47, 278), lip)
-	fillRectI(dev, image.Rect(cx-47, 260, cx+47, 276), gfx.RGB(7, 8, 11))
-	drawRoundRect(dev, image.Rect(cx-19, 252, cx+19, 284), 6, gfx.RGB(7, 8, 11))
-	if medium == "disk" || medium == "tape+disk" {
-		fillRectI(dev, image.Rect(cx-43, 264, cx+43, 272), gfx.RGB(163, 159, 147))
-		fillRectI(dev, image.Rect(cx-34, 264, cx+34, 272), ivory)
-		fillRectI(dev, image.Rect(cx+15, 264, cx+30, 272), gfx.RGB(218, 66, 46))
-	}
-	button := image.Rect(cx+4, 299, cx+43, 325)
-	drawRoundRect(dev, button.Add(image.Pt(0, 3)), 3, shadow)
-	drawRoundRect(dev, button, 3, lip)
-	drawRoundRect(dev, button.Inset(1), 2, gfx.RGB(82, 83, 87))
-	eject := shapeMask("plus3-eject", 14, 12, func(v *vector.Rasterizer) {
-		v.MoveTo(0, 8)
-		v.LineTo(7, 0)
-		v.LineTo(14, 8)
-		v.ClosePath()
-	})
-	drawShape(dev, eject, cx+16, 306, ivory)
-	fillRectI(dev, image.Rect(cx+16, 316, cx+30, 318), ivory)
+	drawPlus3Drive(dev, cx, 206, medium)
 	switch medium {
 	case "tape", "tape+disk":
 		drawMountedMedium(dev, cx, 374, "tape")
@@ -67,6 +42,37 @@ func drawPlus3Panel(dev gfx.Device, cx int, right, badges bool, medium string) {
 	for i, c := range [...]gfx.Color{gfx.RGB(224, 66, 65), gfx.RGB(249, 200, 66), gfx.RGB(66, 190, 117), blue} {
 		fillRectI(dev, image.Rect(cx-48, 591+i*12, cx+48, 601+i*12), c)
 	}
+}
+
+func drawPlus3Drive(dev gfx.Device, cx, y int, medium string) {
+	ivory := gfx.RGB(241, 238, 220)
+	shadow, lip := gfx.RGB(27, 29, 34), gfx.RGB(115, 118, 124)
+	// Recessed 3-inch slot, eject button and moulded finger notch.
+	drive := image.Rect(cx-54, y, cx+54, y+138)
+	drawRoundRect(dev, drive.Add(image.Pt(0, 2)), 5, lip)
+	drawRoundRect(dev, drive, 5, gfx.RGB(13, 14, 18))
+	drawRoundRect(dev, drive.Inset(3), 3, gfx.RGB(42, 44, 50))
+	caseLegend(dev, cx, y+34, "DRIVE A", 17, ivory)
+	fillRectI(dev, image.Rect(cx-47, y+55, cx+47, y+72), lip)
+	fillRectI(dev, image.Rect(cx-47, y+54, cx+47, y+70), gfx.RGB(7, 8, 11))
+	drawRoundRect(dev, image.Rect(cx-19, y+46, cx+19, y+78), 6, gfx.RGB(7, 8, 11))
+	if medium == "disk" || medium == "tape+disk" {
+		fillRectI(dev, image.Rect(cx-43, y+58, cx+43, y+66), gfx.RGB(163, 159, 147))
+		fillRectI(dev, image.Rect(cx-34, y+58, cx+34, y+66), ivory)
+		fillRectI(dev, image.Rect(cx+15, y+58, cx+30, y+66), gfx.RGB(218, 66, 46))
+	}
+	button := image.Rect(cx+4, y+93, cx+43, y+119)
+	drawRoundRect(dev, button.Add(image.Pt(0, 3)), 3, shadow)
+	drawRoundRect(dev, button, 3, lip)
+	drawRoundRect(dev, button.Inset(1), 2, gfx.RGB(82, 83, 87))
+	eject := shapeMask("plus3-eject", 14, 12, func(v *vector.Rasterizer) {
+		v.MoveTo(0, 8)
+		v.LineTo(7, 0)
+		v.LineTo(14, 8)
+		v.ClosePath()
+	})
+	drawShape(dev, eject, cx+16, y+100, ivory)
+	fillRectI(dev, image.Rect(cx+16, y+110, cx+30, y+112), ivory)
 }
 
 func drawC64CPanel(dev gfx.Device, cx int, right, badges bool) {

@@ -36,9 +36,12 @@ func (c *mediaStopClient) StopWithMediaSave(ctx context.Context) (protocol.Statu
 	}
 }
 func TestStopSelectsDurableDiskBudgetAndPreservesCallerCancellation(t *testing.T) {
-	for _, mode := range []string{"bound", "volatile", "canceled"} {
+	for _, mode := range []string{"bound", "DS", "volatile", "canceled", "canceled-DS"} {
 		t.Run(mode, func(t *testing.T) {
 			p := &protocol.CorePackageStatus{PackageID: strings.Repeat("a", 64), Generation: 9, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.AtariStFloppyInterface().ID, Major: 1}, {ID: protocol.AtariStFloppyWriteInterface().ID, Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Interface: protocol.AtariStFloppyInterface(), MinBytes: 737280, MaxBytes: 737280, ChunkBytes: 512, State: protocol.MediaUnitReady, Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64), Revision: "absent"}}}}
+			if strings.HasSuffix(mode, "DS") {
+				p = ndsStopPackage()
+			}
 			if mode == "volatile" {
 				p.MediaUnits[0].Persistence = nil
 			}
@@ -46,7 +49,7 @@ func TestStopSelectsDurableDiskBudgetAndPreservesCallerCancellation(t *testing.T
 			s := &Service{requestTimeout: time.Second, uploadTimeout: 10 * time.Millisecond, selectedTarget: "kit", activeTarget: "kit", activeExecution: ExecutionFPGANative, plays: map[string]targetPlay{"kit": {execution: ExecutionFPGANative, packageID: p.PackageID, packageGeneration: p.Generation}}, targets: []TargetConfig{{Name: "kit", Enabled: true}}, targetClients: map[string]serviceClient{"kit": client}}
 			ctx := context.Background()
 			cancel := func() {}
-			if mode == "canceled" {
+			if strings.HasPrefix(mode, "canceled") {
 				ctx, cancel = context.WithTimeout(ctx, 5*time.Millisecond)
 			}
 			defer cancel()
@@ -55,7 +58,7 @@ func TestStopSelectsDurableDiskBudgetAndPreservesCallerCancellation(t *testing.T
 				if err != nil || client.stopCalls != 1 || client.savedCalls != 0 {
 					t.Fatal(status, err, client.stopCalls, client.savedCalls)
 				}
-			} else if mode == "bound" {
+			} else if mode == "bound" || mode == "DS" {
 				if err != nil || status.State != protocol.StateIdle || client.savedCalls != 1 || client.stopCalls != 0 || client.budget < 149*time.Second {
 					t.Fatal(status, err, client.budget)
 				}
@@ -69,9 +72,21 @@ func TestStopSelectsDurableDiskBudgetAndPreservesCallerCancellation(t *testing.T
 type discoveredStopTransport func(*http.Request) (*http.Response, error)
 
 func (f discoveredStopTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func ndsStopPackage() *protocol.CorePackageStatus {
+	return &protocol.CorePackageStatus{CoreID: protocol.NDSCore, ProgrammingProfile: protocol.NDSProfile,
+		PackageID: strings.Repeat("a", 64), Generation: 9, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1},
+		PersistenceMode: "persistent", ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.NDSLoaderInterface, Major: 1},
+			{ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.fabric.de25-hps-window", Major: 1}}}
+}
+
 func TestRecoveredDiskStopReusesDiscoveryStatusWithoutRememberedPackage(t *testing.T) {
-	const targetID = "f2bb8d43-3cf5-4407-9a11-dfb7cb0086aa"
 	p := &protocol.CorePackageStatus{PackageID: strings.Repeat("a", 64), Generation: 9, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.AtariStFloppyInterface().ID, Major: 1}, {ID: protocol.AtariStFloppyWriteInterface().ID, Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Interface: protocol.AtariStFloppyInterface(), MinBytes: 737280, MaxBytes: 737280, ChunkBytes: 512, State: protocol.MediaUnitReady, Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64), Revision: "absent"}}}}
+	t.Run("disk", func(t *testing.T) { checkDiscoveredSaveStop(t, p) })
+	t.Run("DS", func(t *testing.T) { checkDiscoveredSaveStop(t, ndsStopPackage()) })
+}
+
+func checkDiscoveredSaveStop(t *testing.T, p *protocol.CorePackageStatus) {
+	const targetID = "f2bb8d43-3cf5-4407-9a11-dfb7cb0086aa"
 	statuses, stops := 0, 0
 	var budget time.Duration
 	transport := discoveredStopTransport(func(r *http.Request) (*http.Response, error) {
@@ -149,7 +164,7 @@ func TestScopedDiskStopUsesOwnBindingWhileOtherKitPlayContinues(t *testing.T) {
 			s.targetClients["sibling"] = targetclient.NewClient(sibling, "secret", httpClient)
 			s.plays["sibling"] = targetPlay{execution: ExecutionFPGANative, packageID: p.PackageID, packageGeneration: p.Generation}
 			s.activeExecution, s.activeTarget, s.activeGameID = ExecutionFPGANative, "foreground", "foreground-game"
-			s.connection = TargetConnection{persistentMediaBound: !persistent}
+			s.connection = TargetConnection{saveOnStop: !persistent}
 			status, err := s.StopTarget(context.Background(), "sibling")
 			// The unidentified package is observed once for disk persistence and
 			// once for the generation-bound ZX81 SAVE safety check.
