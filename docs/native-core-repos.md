@@ -72,6 +72,12 @@ core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
+# optional: a nextpnr row for a core whose DE10 producer is Quartus. Same
+# schema as an OSS [[recipes]] row. Only the nextpnr tools read it; packages
+# and images never select it.
+# [[advisory_recipes]]
+# core_id = "fes.spectrum"
+
 [simulations.spectrum]   # simulation family -> make targets per CI tier
 full = ["sim-fes-spectrum"]          # nightly and manual runs
 smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full

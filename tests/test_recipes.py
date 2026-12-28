@@ -327,7 +327,7 @@ class RecipeRegistryTest(unittest.TestCase):
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertEqual(len({r.lock_path for r in (pong, coleco, c64)}), 3)
         # ZX81 selects its Quartus Lite producer; its nextpnr table is
-        # advisory (config/advisory-pnr-recipes.toml).
+        # advisory (advisory_recipes in its family file).
         zx81 = recipes.recipe_for("fes.zx81")
         self.assertEqual(zx81.toolchain, "quartus")
         self.assertEqual(zx81.producer_script, "scripts/build_fes_zx81_quartus.py")

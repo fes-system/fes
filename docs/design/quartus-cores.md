@@ -7,7 +7,7 @@ and board. On DE10-Nano, PC/XT (`fes.pcxt-dos`) and `fes.pc386` select their
 Quartus Lite (Yosys front-end) producers, and the ZX81 family selects its
 Quartus Lite package producer under Deano's 15 November 2026 decision to use
 Quartus wherever nextpnr timing closure is hard (archive DeanoC/fes#1873); its nextpnr
-table stays advisory in `config/advisory-pnr-recipes.toml`. On DE25-Nano,
+table stays advisory, as `advisory_recipes` in its family file. On DE25-Nano,
 explicit selection uses Quartus Pro 26.3 for six registered recipes (`fes.menu`,
 `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`) through
 the same package resolver. General same-board dual-variant catalog selection
