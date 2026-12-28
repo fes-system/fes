@@ -363,11 +363,19 @@ func (a *App) configureCatalogService(opts Options) {
 		go follower.followChannel(osImageCtx)
 		a.SetOSImageService(follower)
 	}
+	stopContentSystems := func() {}
+	if a.managedKitSoftware && hc != nil {
+		// The games page offers only the systems the installed cores play.
+		var contentCtx context.Context
+		contentCtx, stopContentSystems = context.WithCancel(context.Background())
+		go a.followContentPageSystems(contentCtx, hc)
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
 		stopKitSoftware()
 		stopOSImage()
+		stopContentSystems()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
