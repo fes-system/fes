@@ -934,6 +934,13 @@ local function paint_opening()
   gfx.paint(opening.rows)
 end
 
+-- The project a model comes from, for its tab: named only when it is not FES's
+-- own, to leave the row room for models.
+local function tab_origin(v)
+  local name = v.origin_name or ""
+  return name ~= "FES" and name or ""
+end
+
 local function models()
   local label = string.upper(opened.label)
   local tw = text_width(label, 16, TITLE)
@@ -944,7 +951,7 @@ local function models()
   -- Tabs that do not fit start from the selected one's neighbourhood.
   local widths, first = {}, 1
   for i, v in ipairs(list) do
-    widths[i] = text_width(model_name(v), 8, TITLE) + 10 + (v.origin == "mister-port" and text_width("PRT", 8, "pixel") + 10 or 0)
+    widths[i] = text_width(model_name(v), 8, TITLE) + 10 + (tab_origin(v) ~= "" and text_width(tab_origin(v), 8, "pixel") + 10 or 0)
     if v.id == selected_core then
       local room_w, j = W - 8 - x, i
       local used = widths[i]
@@ -962,8 +969,9 @@ local function models()
     local on = v.id == selected_core
     if on then select_bar(x, y, w, h) else bevel(x, y, w, h) end
     text(model_name(v), x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
-    if v.origin == "mister-port" then
-      badge("PRT", x + w - text_width("PRT", 8, "pixel") - 9, y + 1, class_color("arcade"))
+    local from = tab_origin(v)
+    if from ~= "" then
+      badge(from, x + w - text_width(from, 8, "pixel") - 9, y + 1, class_color("arcade"))
     end
     if on and focus == "model" and not menu then focus_mark(x, y, w, h) end
     hit("model:" .. v.id, x, y, w, h)
@@ -1007,10 +1015,6 @@ local function left_buttons()
   return out
 end
 
-local ORIGIN_WORDS = {
-  ["fes-native"] = "FES native", ["mister-port"] = "MiSTer port",
-  ["mister-rbf"] = "MiSTer core", community = "Community core",
-}
 local function machine_panel()
   local x, y, w, h = 8, TOP_Y, left_w(), bottom_y() - TOP_Y
   bevel(x, y, w, h)
@@ -1030,8 +1034,8 @@ local function machine_panel()
   end
   local tx = ix + bw + 6
   text(spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
-  local port = spec().origin == "mister-port"
-  badge(port and "PORT" or "FES", tx, yy + 15, class_color(port and "handhelds" or "computers"))
+  local from = spec().origin_name or ""
+  if from ~= "" then badge(from, tx, yy + 15, class_color(from == "FES" and "computers" or "handhelds")) end
   local state, line = readiness()
   local dot = state == "Ready" and class_color("handhelds") or (state == "Running" and T.highlight or class_color("consoles"))
   rect(tx, yy + 31, 6, 6, dot)
@@ -1374,7 +1378,7 @@ local function about_lines()
   add("Maker", row.maker)
   add("Year", row.year)
   add("Core", selected_core)
-  add("Origin", ORIGIN_WORDS[row.origin or ""] or row.origin)
+  add("Origin", row.origin_name)
   for _, fact in ipairs(row.facts or {}) do add(fact[1], fact[2]) end
   local e = about_entry
   if e then
