@@ -973,12 +973,34 @@ gba_bios = "/path/to/gba_bios.bin"
 | `mister.colecovision` (DE25-Nano) | `coleco_bios` | 8 KiB | nothing: a ColecoVision cartridge does not launch; an SG-1000 one (`.sg`) needs none |
 | `mister.svi328` (DE25-Nano) | `svi328_basic` | 32 KiB | nothing: no file launches |
 | `mister.svi328` (DE25-Nano) | `svi328_sv806_font` | 4 KiB | the SV-806 80-column card is left out |
+| `mister.snes` (DE25-Nano) | `snes_dsp1`, `snes_dsp1b`, `snes_dsp2`, `snes_dsp3`, `snes_dsp4`, `snes_st010` | see [SNES chips](#snes-chips) | a game with that chip does not launch; no other game needs one |
 
 At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
 (`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
 download index first. A file of another size is refused at launch. The file
 stays on your host. The boot ROM shares the 32 MiB media stream with the game,
 so a 32 MiB GBA cartridge launches only without `gba_bios`.
+
+### SNES chips
+
+Some SNES cartridges carry an NEC DSP chip with a program of its own. FES
+never ships those programs: a game that has the chip needs your own file of
+it, and Play names the file when it is missing. Put the files in the `BIOS`
+folder of your SNES games folder; the games page can upload them.
+
+| File | Bytes | Games |
+| --- | --- | --- |
+| `dsp1b.rom` or `dsp1.rom` | 8192 or 10240 | Super Mario Kart, Pilotwings and others. Either file runs all of them |
+| `dsp2.rom` | 8192 or 10240 | Dungeon Master |
+| `dsp3.rom` | 8192 or 10240 | SD Gundam GX |
+| `dsp4.rom` | 8192 or 10240 | Top Gear 3000 |
+| `st010.rom` | 53248 or 69632 | F1 ROC II (Exhaust Heat II) |
+
+The names can also end in `.bin`. The file holds the program and then the data
+table, in either byte order; the larger sizes are MAME's files. FogCast checks
+what is in the file, so one of another chip is refused by name. Other chips
+(Super FX, SA-1, Cx4, S-DD1, SPC7110, OBC1) need no file. The ST011 is not
+supported.
 
 ## Neo Geo cartridges
 

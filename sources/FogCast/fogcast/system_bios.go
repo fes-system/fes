@@ -242,7 +242,7 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 		}
 	}
 	for _, slot := range slots {
-		if slot.Delivery != "mister-ioctl" || out[slot.ID] != "" || len(slot.Files) == 0 {
+		if !userBootSlot(slot) || out[slot.ID] != "" || len(slot.Files) == 0 {
 			continue
 		}
 		if path := findMisterBootSlot(slot, first, true); path != "" {
@@ -252,6 +252,12 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 		}
 	}
 	return out
+}
+
+// userBootSlot reports whether slot is a file of the user's that the host
+// sends ahead of a game.
+func userBootSlot(slot corepackage.FirmwareSlotDescriptor) bool {
+	return slot.Delivery == "mister-ioctl" || slot.Delivery == snesChipDelivery
 }
 
 // findMisterBootSlot is the file (one-file slot) or folder (several files)
@@ -338,6 +344,12 @@ var misterBootLabels = map[string]string{
 	"svi328_sv806_font": "SV-806 80-column font ROM",
 	"sega32x":           "32X boot ROM",
 	"sega32xcart":       "32X boot ROM",
+	"snes_dsp1":         "DSP-1 chip",
+	"snes_dsp1b":        "DSP-1B chip",
+	"snes_dsp2":         "DSP-2 chip",
+	"snes_dsp3":         "DSP-3 chip",
+	"snes_dsp4":         "DSP-4 chip",
+	"snes_st010":        "ST010 chip",
 }
 
 // MisterBootROMParts are the boot ROM files a MiSTer port's package takes
@@ -347,7 +359,7 @@ func MisterBootROMParts(descriptor corepackage.Descriptor) []protocol.SystemBIOS
 	var parts []protocol.SystemBIOSPart
 	index := map[string]int{}
 	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if slot.Delivery != "mister-ioctl" {
+		if !userBootSlot(slot) {
 			continue
 		}
 		label := misterBootLabels[slot.ID]
