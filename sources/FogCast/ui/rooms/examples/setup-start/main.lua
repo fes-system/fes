@@ -1,5 +1,5 @@
 -- First-run setup, step 4: how to go on. Get me playing walks through the
--- guided steps (today: your games folders); Set up myself goes straight to
+-- guided steps (your games, then the systems they need); Set up myself goes straight to
 -- Ready, and Settings, Systems and Get More do the rest later.
 
 local S = require "setup"
@@ -9,8 +9,8 @@ local CHOICES = {
   {
     label = "Get me playing", action = "setup_guided", heading = "GET ME PLAYING",
     lines = {
-      "Point FES at your games folders.",
-      "FES finds the games and the machines they need.",
+      "Tell FES where your games are.",
+      "FES finds them and ticks the systems they need.",
       "Ready lists what you can play and which machines still need your system files.",
     },
   },

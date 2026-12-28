@@ -40,7 +40,30 @@ def calibration(model):
 """
 
 
-def fixture(directory, retimed=False):
+def pcm_reports(directory, bits):
+    for i, model in enumerate(sorted(video_outputs.MODELS)):
+        for kind, field, delay, sdc in [
+            ('setup', 'Max Delay Exception', '10.000', '47: set_max_delay'),
+            ('hold', 'Min Delay Exception', '0.000', '48: set_min_delay'),
+            ('data', 'Max Delay Exception (Datapath Only)', '10.000', '45: set_data_delay'),
+        ]:
+            text = 'Snapshot:\n    final\n'
+            for bit in bits:
+                text += f"""; Path Summary ;
+; From Node ; fes_audio_inst|audio|held_sample[{bit}] ;
+; To Node ; fes_audio_inst|audio|pcm[{bit}] ;
+; Launch Clock ; {bank.BUS} ;
+; Latch Clock ; fes_audio_pll|iopll_0_outclk0 ;
+; Worst-Case Operating Conditions ; {model} ;
+; SDC Exception ; nds-clocks.sdc:{sdc} -from [get_registers {{fes_audio_inst|audio|held_sample[*]}}] -to [get_registers {{fes_audio_inst|audio|pcm[*]}}] {delay} ;
+; {field} ; {delay} ;
+; Slack ; 0.002 (MET) ;
+; Statistics ;
+"""
+            (directory / f'pcm-{i}-{kind}.rpt').write_text(text)
+
+
+def fixture(directory, retimed=False, size_loads=None):
     edges, paths = [], []
 
     def path(role, source, target, clock, latch=None, reset=False):
@@ -73,7 +96,8 @@ def fixture(directory, retimed=False):
         release(bank.PORT, target, reset=False)
         edges.append(['in', target, bank.PORT + '[1]'])
     for i in range(30):
-        release(bank.PORT, bank.SESSION + f'loader|rom_bytes[{i}]', reset=False)
+        for suffix in (size_loads or {}).get(i, ('',)):
+            release(bank.PORT, bank.SESSION + f'loader|rom_bytes[{i}]' + suffix, reset=False)
     for i in range(64):
         release(bank.PORT, bank.SESSION + f'clocks[{i}]', reset=False)
     for flag in ('aw_pending', 'w_pending', 'abandoned', 'bad_read', 'guest|backing|discard'):
@@ -85,7 +109,9 @@ def fixture(directory, retimed=False):
     for node in ('reduce_nor_3~0_R4', 'reduce_nor_3~0_R6', 'reduce_nor_3~0_R12', 'i27~0_R12', 'i27~0_BLOCK_INPUT_MUX_PASSTHROUGH'):
         release(bank.PORT, 'soc_inst|subsys_periph|mm_interconnect_1|router|' +
                 node + '_X76_Y40_N0_I13_dff', reset=False)
-    release(bank.PORT, 'fes_audio_inst|audio|held_sample[30]', reset=False)
+    for bit in range(32):
+        release(bank.PORT, f'fes_audio_inst|audio|held_sample[{bit}]', reset=False)
+    pcm_reports(directory, range(32))
     bridge = 'soc_inst|subsys_periph|pb_cpu_0|altera_avalon_mm_bridge_inst|'
     for name in ('cmd_read', 'wr_reg_waitrequest'):
         release(bank.PORT, bridge + name, reset=False)
@@ -139,7 +165,10 @@ foreach name {load_package project_open create_timing_netlist update_timing_netl
 proc read_sdc {} {uplevel 1 {set pins(board) keep; set clear_pins(board) keep}}
 proc get_collection_size c {llength $c}
 proc foreach_in_collection {var items body} {uplevel 1 [list foreach $var $items $body]}
-proc get_registers {flag node} {list $node}
+proc get_registers {flag node} {
+    if {[string first {fes_audio_inst|audio|} $node] == 0} {return [lrepeat 32 $node]}
+    return [list $node]
+}
 proc get_pins args {return clear}
 proc get_fanouts args {}
 proc get_fanins {node args} {if {$node eq "clear"} {return source}}
@@ -147,7 +176,10 @@ proc get_node_info {flag node} {return $node}
 proc get_available_operating_conditions {} {return {a b c d}}
 proc get_operating_conditions_info {flag corner} {return $corner}
 proc get_timing_paths args {}
-proc report_timing args {return 1}
+proc report_timing args {
+    if {[lsearch -exact $args 33] >= 0} {return 32}
+    return 1
+}
 source $query
 if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins changed"}
 """)
@@ -156,6 +188,44 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         rows = (self.base / 'topology.tsv').read_text().splitlines()
         self.assertEqual(len(set(rows)), 6)
         self.assertTrue(all(row.startswith('clear\t') for row in rows))
+
+    def test_stereo_requires_complete_direct_or_attenuated_lanes(self):
+        models = sorted(video_outputs.MODELS)
+        direct = [*range(6, 16), *range(22, 32)]
+        for bits in (direct, list(range(32)), direct[:-1], direct[1:] + [5], list(range(31))):
+            pcm_reports(self.reports, bits)
+            held = {f'fes_audio_inst|audio|held_sample[{i}]' for i in bits}
+            with self.subTest(bits=bits):
+                if bits in (direct, list(range(32))):
+                    result = bank.pcm_timing(self.reports, held, models)
+                    self.assertEqual(result['bits'], bits)
+                    self.assertEqual(result['path_count'], 12 * len(bits))
+                    self.assertEqual(result['worst_slack_ns']['hold'], '0.002')
+                else:
+                    with self.assertRaisesRegex(BuildError, 'stereo register inventory'):
+                        bank.pcm_timing(self.reports, held, models)
+        pcm_reports(self.reports, direct)
+        with self.assertRaisesRegex(BuildError, 'stereo paths'):
+            bank.review_reports(self.reports)
+
+    def test_stereo_rejects_bad_path_and_effective_exceptions(self):
+        for kind in ('setup', 'hold', 'data'):
+            report = self.reports / f'pcm-2-{kind}.rpt'
+            original = report.read_text()
+            for old, new in [
+                ('final', 'synthesis'), ('0.002', '-0.001'), ('0.002', 'NaN'),
+                ('pcm[21]', 'pcm[20]'), ('held_sample[1]', 'held_sample[11]'),
+                ('audio_pll', 'other_pll'), ('Launch Clock', 'Latch Clock'),
+                ('nds-clocks.sdc', 'other.sdc'), ('[get_registers', '[get_pins'),
+                ('Delay Exception', 'Delay Limit'), ('Statistics', 'Other'),
+                ('; Slack ;', '; Slack ; 0.001 ;\n; Slack ;'),
+                ('; Slack ;', '; Min Delay Exception ; 0.000 ;\n; Slack ;'),
+                (sorted(video_outputs.MODELS)[2], sorted(video_outputs.MODELS)[1]),
+            ]:
+                with self.subTest(kind=kind, old=old), self.assertRaises(BuildError):
+                    report.write_text(original.replace(old, new, 1))
+                    bank.review_reports(self.reports)
+            report.write_text(original)
 
     def test_audio_calibration_and_phy_timing_cannot_be_omitted(self):
         master = 'fes_audio_pll|iopll_0_outclk0'
@@ -240,31 +310,76 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
                 bank.review_reports(self.reports)
 
     def test_port_size_bit_has_both_halves_or_one_complete_load(self):
-        originals = {self.reports / name: (self.reports / name).read_text()
-                     for name in ('topology.tsv', 'paths.tsv')}
+        for index, prefix in ((8, '~DUPLICATE'), (16, '~DUPLICATE'), (13, '~'), (14, '~'), (26, '~')):
+            fixture(self.reports, size_loads={index: (prefix + 'SCLR_dff', prefix + 'ENA_dff')})
+            with self.subTest(index=index):
+                bank.review_reports(self.reports)
+        # Multiple timed physical copies may accompany a complete data load.
+        fixture(self.reports, size_loads={4: ('~.comb', '~DUPLICATE', '~C4_X85_Y10_N0_I0_dff')})
+        bank.review_reports(self.reports)
 
-        def split(index, clear, enable):
-            bit = f'rom_bytes[{index}]'
-            for path, text in originals.items():
-                text = text.replace('rom_bytes[4]', 'rom_bytes[4]~.comb')
-                path.write_text(''.join(line.replace(bit, bit + '~' + clear) +
-                                        line.replace(bit, bit + '~' + enable) if bit in line else line
-                                        for line in text.splitlines(True)))
-
-        for index, prefix in ((8, 'DUPLICATE'), (26, '')):
+    def test_port_size_bit_rejects_mixed_incomplete_and_extra_controls(self):
+        for index, prefix in ((8, '~DUPLICATE'), (16, '~DUPLICATE'), (13, '~'), (14, '~'), (26, '~')):
             clear, enable = prefix + 'SCLR_dff', prefix + 'ENA_dff'
-            split(index, clear, enable)
-            bank.review_reports(self.reports)
-            for pair in ((clear, 'other'), ('other', enable), (clear, enable + '~DUPLICATE')):
-                split(index, *pair)
-                with self.subTest(index=index, pair=pair), self.assertRaisesRegex(BuildError, 'missing timed'):
+            other = '~' if prefix == '~DUPLICATE' else '~DUPLICATE'
+            for loads in ((clear,), (enable,), (clear, enable + '~DUPLICATE'),
+                          (clear, other + 'ENA_dff'), (other + 'SCLR_dff', enable),
+                          ('', enable), ('~.comb', clear), (clear, enable, '~other'),
+                          (other + 'SCLR_dff', other + 'ENA_dff')):
+                fixture(self.reports, size_loads={index: loads})
+                with self.subTest(index=index, loads=loads), self.assertRaisesRegex(BuildError, 'missing timed'):
                     bank.review_reports(self.reports)
-        for index, clear, enable in ((26, 'SCLR_dff', 'DUPLICATEENA_dff'),
-                                     (26, 'DUPLICATESCLR_dff', 'ENA_dff'),
-                                     (25, 'SCLR_dff', 'ENA_dff'),
-                                     (29, 'SCLR_dff', 'ENA_dff')):
-            split(index, clear, enable)
-            with self.subTest(index=index, clear=clear), self.assertRaisesRegex(BuildError, 'missing timed'):
+        for index in (12, 15, 25, 29):
+            fixture(self.reports, size_loads={index: ('~SCLR_dff', '~ENA_dff')})
+            with self.subTest(index=index), self.assertRaisesRegex(BuildError, 'missing timed'):
+                bank.review_reports(self.reports)
+
+    def test_each_split_control_requires_all_corners_and_the_port_clock(self):
+        pair = ('~SCLR_dff', '~ENA_dff')
+        fixture(self.reports, size_loads={13: pair, 14: pair, 16: ('~DUPLICATESCLR_dff', '~DUPLICATEENA_dff')})
+        bank.review_reports(self.reports)
+        paths = self.reports / 'paths.tsv'
+        text = paths.read_text()
+        for bit in (13, 14):
+            for suffix in pair:
+                target = f'loader|rom_bytes[{bit}]' + suffix
+                row = next(line for line in text.splitlines(True) if target in line and '\thold\t' in line)
+                for replacement in ('', row.replace(bank.BUS, bank.REF), row.replace('0.023', '-0.001')):
+                    self.assertNotEqual(row, replacement)
+                    paths.write_text(text.replace(row, replacement, 1))
+                    with self.subTest(target=target, replacement=replacement), self.assertRaises(BuildError):
+                        bank.review_reports(self.reports)
+
+    def test_single_c4_routes_all_three_address_decoders(self):
+        prefix = 'soc_inst|subsys_periph|mm_interconnect_1|router|reduce_nor_3~0_'
+        c4 = prefix + 'C4_X67_Y42_N0_I11_dff'
+        files = {self.reports / name: (self.reports / name).read_text().splitlines(True)
+                 for name in ('topology.tsv', 'paths.tsv')}
+
+        def write(*targets):
+            for path, lines in files.items():
+                with path.open('w') as stream:
+                    for line in lines:
+                        if prefix not in line:
+                            stream.write(line)
+                        elif prefix + 'R6' in line:
+                            for node in targets:
+                                stream.write(line.replace(prefix + 'R6_X76_Y40_N0_I13_dff', node))
+
+        write(c4)
+        bank.review_reports(self.reports)
+        report = self.reports / 'paths.tsv'
+        text = report.read_text()
+        hold = next(line for line in text.splitlines(True) if c4 in line and '\thold\t' in line)
+        for replacement in ('', hold.replace(bank.BUS, bank.REF, 1), hold.replace('0.023', '-0.001')):
+            report.write_text(text.replace(hold, replacement, 1))
+            with self.subTest(replacement=replacement), self.assertRaises(BuildError):
+                bank.review_reports(self.reports)
+        for routes in ((c4.replace('Y42', 'Y43'),), (c4.replace('I11', 'I12'),),
+                       (c4, bank.ROUTER_R6), (c4, bank.ROUTER_C4, bank.ROUTER_R6),
+                       (c4, *bank.ROUTER_SPLIT), (bank.ROUTER_C4,)):
+            write(*routes)
+            with self.subTest(routes=routes), self.assertRaises(BuildError):
                 bank.review_reports(self.reports)
 
     def test_retimed_discard_and_router_require_the_complete_fitted_loads(self):

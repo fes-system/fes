@@ -146,6 +146,10 @@ func (s *Service) Launch(ctx context.Context, gameID string, progress ProgressFu
 }
 
 func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress ProgressFunc) (protocol.CachedLaunchResponse, error) {
+	return s.launchOn(ctx, gameID, target, progress, nil)
+}
+
+func (s *Service) launchOn(ctx context.Context, gameID, target string, progress ProgressFunc, nds *NDSLaunchRequest) (protocol.CachedLaunchResponse, error) {
 	// Admit before Ensure so a canceled or malformed request never
 	// starts a pull. The same two checks run before the core-entry
 	// lookup when the seam is off, so that request returns before
@@ -172,7 +176,13 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	entry, entryErr := store.CoreEntry(ctx, gameID)
 	var disc directCDSelection
 	directDisc := false
-	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
+	if nds != nil {
+		if !errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
+			return protocol.CachedLaunchResponse{}, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		disc, entryErr = s.ndsEntry(ctx, *nds)
+		entry, directDisc = disc.CoreEntry, true
+	} else if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
 		game, err := s.catalog.Game(ctx, gameID)
 		if err != nil || !protocol.IsDirectMediaPlatform(game.System) {
 			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
@@ -488,6 +498,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
+			for _, image := range selected.nds {
+				if err := stageNDSImage(ctx, machine, image); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			if m3 := selected.model3; m3 != nil {
 				if err := stageDiskImage(ctx, machine, m3.Digest, m3.Size, m3); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
@@ -525,6 +540,9 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			return protocol.Status{}, preserveCorePackageError(retainedAdmissionDiagnostic(prior, err))
 		}
 		status, err = s.reconcileLostCoreLoad(parent, client, prior, err)
+		if selected.nds != nil && err == nil {
+			return protocol.Status{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "DS launch outcome is unavailable", Phase: "recovery"}
+		}
 		if err != nil {
 			if confirmedIdleCorePackageFailure(status, err) {
 				return s.retireExecutionAfterConfirmedIdleCorePackageFailure(ctx, status, err)
@@ -536,6 +554,9 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
 	}
 
+	if selected.nds != nil && !ndsSessionMatches(status, prior) {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeUnrecognizedCore, Message: "DS session was not confirmed", Phase: "recovery"}
+	}
 	var rejection *protocol.APIError
 	if selected.entry != nil && (status.CorePackage.PackageID != selected.entry.PackageID || !selected.matchesLoadedIdentity(status.CorePackage)) {
 		rejection = &protocol.APIError{Code: protocol.CodeUnrecognizedCore, Message: "activated package differs from selected library package", Phase: "identity", Expected: selected.entry.PackageID, Observed: status.CorePackage.PackageID}

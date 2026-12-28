@@ -60,6 +60,9 @@ func (r *RemoteInput) ensureLiveStreamLocked(ctx context.Context) error {
 	if r.bridge == nil || (r.state != RemoteInputAttached && r.state != RemoteInputReconnecting) {
 		return ErrRemoteInputNoStream
 	}
+	if r.endDisconnectedNDSLocked() {
+		return ErrRemoteInputNoStream
+	}
 	r.closeConnLocked()
 	if ctx == nil {
 		ctx = context.Background()
@@ -165,6 +168,22 @@ func (s *RemoteInputSource) Close() error {
 	if !s.validLocked() {
 		return nil
 	}
+	r.releaseSourceLocked()
+	return nil
+}
+
+// The bridge lifts the pen and releases all buttons on disconnect. A DS
+// drag is an absolute contact, so continuing it on another connection
+// would create a new press. Require a fresh claim before reconnecting.
+func (r *RemoteInput) endDisconnectedNDSLocked() bool {
+	if r.source != "launcher" || r.ndsGeneration == 0 {
+		return false
+	}
+	r.releaseSourceLocked()
+	return true
+}
+
+func (r *RemoteInput) releaseSourceLocked() {
 	r.closeConnLocked()
 	r.inputState.ReleaseAll()
 	r.colecoOutput = nil
@@ -173,5 +192,4 @@ func (s *RemoteInputSource) Close() error {
 	r.state = RemoteInputReconnecting
 	r.ready = false
 	r.metrics.releases++
-	return nil
 }

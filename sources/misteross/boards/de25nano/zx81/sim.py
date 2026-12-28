@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.verilator_waivers import lint_config  # noqa: E402
 ZX81 = ROOT / "cores/fes-zx81/rtl"
-SHARED_RTL = HERE.parent / "shared-rtl"
+ZX81_RTL = HERE / "rtl"
 Z80 = ROOT / "cores/fes-common/rtl/z80"
 
 
@@ -34,7 +34,7 @@ def main():
     (output / "zx81_firmware.hpp").write_bytes(firmware.simulation_header(record))
     sources = [HERE / "top.v", HERE / "sim_models.v",
                HERE.parent / "hps/fes_de25_top_reset.v",
-               HERE / "keyboard.v", SHARED_RTL / "zx81_machine_clock.v",
+               HERE / "keyboard.v", ZX81_RTL / "zx81_machine_clock.v",
                ZX81 / "zx81_machine.sv", ram, video]
     sources += [Z80 / (name + ".sv") for name in
                 ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")]

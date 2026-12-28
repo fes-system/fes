@@ -61,7 +61,7 @@ manifest to format 3 with the map's declared source size and exact digest/length
 Alternatively supply an already encoded format-3 manifest and `rom_map=path`.
 The CLI equivalents are `--rom-map`, `--rom-id`, and `--rom-role`. The map is
 snapshotted, validated, sealed read-only and compared during reuse alongside the
-manifest and RBF. Format-3 exporters are ZX81, Apple II, C64,
+manifest and RBF. Format-3 exporters are ZX81, C64,
 Spectrum and Atari ST. The factory Coleco and Coleco MegaCart development
 producers export format 4. ROM-less producers export format 2.
 

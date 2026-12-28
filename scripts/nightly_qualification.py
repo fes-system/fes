@@ -48,6 +48,7 @@ DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
 DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
+DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -339,6 +340,8 @@ def hil_requirements(recipe):
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
                 adapters += (DE25_MENU_SMOKE_PATH,)
+            elif recipe.core_id == "fes.nds":
+                adapters += DE25_NDS_SMOKE_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
                 adapters += PCXT_PROGRAM_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
@@ -564,6 +567,13 @@ def check_package_revision(manifest, main, native):
     if native:
         if recorded != native["assembled"]:
             raise ValueError("native package records a revision other than its assembled tree")
+        if manifest.get("core", {}).get("id") == "fes.nds":
+            # The smoke fetches the Beacon guest from the package's [source].
+            # Bind that public revision and the separate local assembly to the pin.
+            source, build = manifest.get("source", {}), manifest.get("build", {})
+            if (source.get("repository") != native["repo"] or source.get("revision") != native["commit"]
+                    or build.get("repository") != native["repo"] or build.get("revision") != native["assembled"]):
+                raise ValueError("DS source or build differs from the native pin")
     elif recorded != main and not is_ancestor(recorded, main):
         raise ValueError("package records a revision outside the nightly main")
     return recorded
@@ -604,7 +614,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
             sync_directory(candidate.parent)
     prepared = candidate / "prepared.json"
     provenance = {}
-    candidate_arguments(prepared, provenance, board=recipe.board)
+    candidate_arguments(prepared, provenance, board=recipe.board, native=native)
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
@@ -618,16 +628,25 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                 raise ValueError("damaged previous qualification")
             verify_evidence(store, read(prior / "qualification.json")["receipt"])
             return previous
-    # A native cell's package is built in its assembled tree; its kit runs the
-    # nightly main's host and kit software, like a MiSTer port's.
-    request = dict(hil=hil, main=sha if native else result["sources"]["misteross"], board=recipe.board,
+    # A retained candidate keeps the simulation receipt it was staged with.
+    # Its main and distribution pins must travel together (ADR 0015). A
+    # native package records the assembled tree as its producer revision.
+    raw = (candidate / "simulations.json").read_bytes()
+    receipt = json.loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid staged simulation receipt")
+    main = result["sources"]["misteross"]
+    if native:
+        main = receipt.get("main")
+        if (not isinstance(main, str) or not re.fullmatch("[0-9a-f]{40}", main)
+                or receipt.get("producers_sha") != main or not is_ancestor(native["fes_ref"], main)
+                or not is_ancestor(main, sha)):
+            raise ValueError("native candidate has an invalid simulation main")
+    request = dict(hil=hil, main=main, board=recipe.board,
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
-                   simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
-    # The kit reads this cell's recipe from the pins its receipt names (ADR
-    # 0015). A reused candidate keeps the receipt it was staged with, so the
-    # request names that receipt's distribution commit, not today's.
-    distribution = read(candidate / "simulations.json").get("distribution")
+                   simulations_sha256=digest(raw))
+    distribution = receipt.get("distribution")
     if distribution is not None:
         request["distribution"] = distribution
     if native:
@@ -672,14 +691,14 @@ def accept_staged(store, staged, accept, deadline=None):
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
-    candidate_arguments(prepared, board=recipe.board)
+    candidate_arguments(prepared, board=recipe.board, native=request.get("native"))
     if digest(prepared.read_bytes()) != request["prepared_sha256"]:
         raise ValueError("prepared identity changed during acceptance")
     with tempfile.TemporaryDirectory(dir=store / "objects") as tmp:
         root = Path(tmp) / "result"
         shutil.copytree(candidate, root, symlinks=True)
         copied = {}
-        candidate_arguments(root / "prepared.json", copied, board=recipe.board)
+        candidate_arguments(root / "prepared.json", copied, board=recipe.board, native=request.get("native"))
         if copied != provenance:
             raise ValueError("qualified copy differs from the tested candidate")
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
@@ -707,9 +726,9 @@ def selection(store, release, objects):
             raise ValueError("missing or corrupt qualified object " + identity)
         prepared = root / "prepared.json"
         provenance = {}
-        candidate_arguments(prepared, provenance, board=release["board"])
         qualification = read(root / "qualification.json")
         q = qualification["request"]
+        candidate_arguments(prepared, provenance, board=release["board"], native=q.get("native"))
         verify_evidence(store, qualification["receipt"])
         if (q["board"], q["core"], q["package_id"], q["prepared_sha256"]) != (
                 release["board"], core, provenance["package_id"], provenance["prepared_sha256"]):
@@ -798,7 +817,6 @@ SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
     "fes.coleco": ("coleco", *_AUDIO),
-    "fes.apple2": ("apple2", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),

@@ -124,6 +124,51 @@ class NativeCoreTest(unittest.TestCase):
             os.chdir(here)
         self.assertEqual(again["assembled_commit"], record["assembled_commit"])
 
+    def test_assembles_with_multiline_family_registry(self):
+        registry = """version = 1
+families = [
+    "sources/misteross/cores/fes-c64/fes/core.toml",
+    "sources/misteross/cores/fes-zx81/fes/core.toml",  # second family
+]
+
+[[recipes]]
+core_id = "fes.menu"
+seeds = [5, 1, 2]
+"""
+        self.fes_ref = commit_tree(self.root / "fes", {native_core.REGISTRY: registry})
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        expected = registry.replace("\n]\n", '\n    "sources/misteross/cores/fes-demo/fes/core.toml",\n]\n')
+        self.assertEqual((out / native_core.REGISTRY).read_text(), expected)
+        again, _ = self.assemble(repo, commit, self.root / "repeat")
+        self.assertEqual(again["assembled_commit"], record["assembled_commit"])
+
+    def test_registry_keeps_existing_inline_form(self):
+        path = self.root / "registry.toml"
+        demo = "sources/misteross/cores/fes-demo/fes/core.toml"
+        c64 = "sources/misteross/cores/fes-c64/fes/core.toml"
+        for comma in ("", ","):
+            with self.subTest(comma=comma):
+                path.write_text(f'families = ["{c64}"{comma}] # keep ] here\n')
+                native_core._list_family(path, demo)
+                self.assertEqual(path.read_text(), f'families = ["{c64}", "{demo}"] # keep ] here\n')
+
+    def test_registry_keeps_comments_and_rejects_duplicate_families(self):
+        path = self.root / "registry.toml"
+        demo = "sources/misteross/cores/fes-demo/fes/core.toml"
+        c64 = "sources/misteross/cores/fes-c64/fes/core.toml"
+        for before in ("", f'    "{c64}"  # ] in comment\n', f'    "{c64}",\n    # suffix\n'):
+            with self.subTest(before=before):
+                path.write_text(f"version = 1\nfamilies = [\n{before}]\n")
+                native_core._list_family(path, demo)
+                text = path.read_text()
+                self.assertEqual(tomllib.loads(text)["families"], [c64, demo] if before else [demo])
+                if "#" in before:
+                    self.assertIn(before[before.index("#"):], text)
+                with self.assertRaisesRegex(native_core.AssemblyError, "already lists"):
+                    native_core._list_family(path, demo)
+                self.assertEqual(path.read_text(), text)
+
     def test_registry_without_families_gains_the_list(self):
         fes = self.root / "fes"
         (fes / "config/core-recipes.toml").write_text('version = 1\n\n[[recipes]]\ncore_id = "fes.menu"\n')

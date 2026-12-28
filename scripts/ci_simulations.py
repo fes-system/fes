@@ -11,9 +11,8 @@ from scripts.cores import core_family, ROOT
 
 COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io', 'sprites')
 TARGETS = {
-    'application': ('sim-fes-application',),
+    'application': ('sim-fes-application', 'sim-fes-computer-mailbox'),
     'pong': ('sim-fes-pong',),
-    'zx81': ('sim-fes-zx81',),
     'coleco': tuple(
         'sim-fes-coleco-' + scenario + suffix
         for suffix in ('', '-oss')
@@ -21,7 +20,6 @@ TARGETS = {
     ) + ('sim-fes-coleco-expansion', 'sim-fes-coleco-diagnostic', 'sim-fes-video-parts') + tuple(
         'sim-fes-coleco-sgm-' + name for name in
         ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
-    'apple2': ('sim-fes-apple2',),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
     # The shared 6502's own tests (cores/fes-common/sim/cpu6502_*).
@@ -56,7 +54,6 @@ SMOKE_TARGETS = {
     # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
-    'zx81': ('sim-fes-zx81-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),

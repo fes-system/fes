@@ -272,7 +272,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.zx81", "fes.coleco", "fes.apple2", "fes.c64", "fes.pcxt-dos"}
+            {"fes.pong", "fes.zx81", "fes.coleco", "fes.c64", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -292,15 +292,6 @@ class RecipeRegistryTest(unittest.TestCase):
                 "authenticate": "authenticate_tools",
                 "package_dir_env": "FES_COLECO_PACKAGE_DIR",
                 "package_selection_env": "FES_COLECO_PACKAGE_SELECTION",
-            },
-            "fes.apple2": {
-                "producer_script": "scripts/build_fes_apple2_oss.py",
-                "producer_module": "scripts.build_fes_apple2_oss",
-                "lock_path": "cores/fes-apple2/toolchain.lock",
-                "selection_filename": "fes-apple2.package-selection.toml",
-                "authenticate": "_authenticate_apple2_tools",
-                "package_dir_env": "FES_APPLE2_PACKAGE_DIR",
-                "package_selection_env": "FES_APPLE2_PACKAGE_SELECTION",
             },
             "fes.c64": {
                 "producer_script": "scripts/build_fes_c64_oss.py",
@@ -327,12 +318,11 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipe.cache_root, recipes.TOOLCHAIN_CACHE_ROOT)
             self.assertEqual(recipe.quartus_role, {
                 "fes.pong": "check only when a twin exists",
-                "fes.apple2": "no oracle required",
                 "fes.c64": "no oracle required"}.get(core_id, "bring-up/check oracle"))
         pong = recipes.recipe_for("fes.pong")
         coleco = recipes.recipe_for("fes.coleco")
         c64 = recipes.recipe_for("fes.c64")
-        for core_id in ("fes.pong", "fes.coleco", "fes.apple2", "fes.c64"):
+        for core_id in ("fes.pong", "fes.coleco", "fes.c64"):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertEqual(len({r.lock_path for r in (pong, coleco, c64)}), 3)
@@ -407,7 +397,7 @@ class RecipeDataTest(unittest.TestCase):
         families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
                     if row.get('board') == 'de25-nano'}
         self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
-                         {'fes.menu', 'fes.zx81', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.

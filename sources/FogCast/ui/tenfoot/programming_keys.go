@@ -1,6 +1,9 @@
 package tenfoot
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // ProgrammingKeyboard mirrors keyboard input already delivered to the guest.
 // Held is the current HID matrix, Pressed keeps short taps visible and Last
@@ -36,6 +39,68 @@ var zx81Keyboard = [][]guestKey{
 		{"C", "CONT", 0x06, 10}, {"V", "CLS", 0x19, 10}, {"B", "SCROLL", 0x05, 10}, {"N", "NEXT", 0x11, 10},
 		{"M", "PAUSE", 0x10, 10}, {".", ",", 0x37, 10}, {"SPACE", "BREAK", 0x2c, 10},
 	},
+}
+
+// All four models share the same 40 switches. Build the alternative face
+// legends once without changing the ZX81 rows used by the interactive keyboard.
+var timexKeyboard = func() [][]guestKey {
+	rows := slices.Clone(zx81Keyboard)
+	rows[0], rows[2] = slices.Clone(rows[0]), slices.Clone(rows[2])
+	rows[0][9].legend = "DELETE"
+	rows[2][9].label = "ENTER"
+	return rows
+}()
+
+// The ZX80 4K BASIC keywords run from A (LIST) to Z in ROM token order.
+// Blank positions have no keyword. See openrom-zx80/tables.asm and edit.asm.
+var zx80Keyboard = func() [][]guestKey {
+	keywords := [...]string{
+		"LIST", "RET", "CLS", "DIM", "SAVE", "FOR", "GOTO", "POKE", "INPUT", "RAND",
+		"LET", "", "", "NEXT", "PRINT", "", "NEW", "RUN", "STOP", "CONT", "IF", "GOSUB",
+		"LOAD", "CLEAR", "REM", "",
+	}
+	rows := make([][]guestKey, len(zx81Keyboard))
+	for i, row := range zx81Keyboard {
+		rows[i] = slices.Clone(row)
+		for j, key := range row {
+			if key.usage >= 4 && key.usage <= 29 {
+				rows[i][j].legend = keywords[key.usage-4]
+			}
+		}
+	}
+	rows[0][0].legend = "NOT"
+	rows[0][8].legend = "HOME"
+	return rows
+}()
+
+func sinclairProgrammingRows(variant string) [][]guestKey {
+	switch variant {
+	case "zx80":
+		return zx80Keyboard
+	case "ts1000", "ts1500":
+		return timexKeyboard
+	default:
+		return zx81Keyboard
+	}
+}
+
+func zx80Legend(key guestKey, shifted bool) string {
+	if shifted {
+		// key_shift in openrom-zx80/tables.asm. The ZX80 types its ten
+		// block graphics directly with Shift, without a graphics mode.
+		switch {
+		case key.usage >= 4 && key.usage <= 29:
+			return [...]string{
+				"▒", "OR", "?", "▖", "▘", "▗", "🮎", "**", "(", "-", "+", "=", ">", "<",
+				")", "*", "▌", "▝", "▞", "🮏", "$", "/", "▄", ";", "\"", ":",
+			}[key.usage-4]
+		case key.usage == 0x28:
+			return "EDIT"
+		case key.usage == 0x2c:
+			return "£"
+		}
+	}
+	return key.legend
 }
 
 func zx81Legend(key guestKey, shifted bool) string {
@@ -125,14 +190,17 @@ func programmingKeys(machine string, rows [9]uint16) programmingChord {
 	return c
 }
 
-func (c programmingChord) legend(machine string, col int, key guestKey) string {
-	if machine == "c64" {
+func (c programmingChord) legend(layout string, col int, key guestKey) string {
+	if layout == "c64" {
 		return c.c64Legend(key, false)
 	}
-	if key.usage == 0x28 && !(machine == "zx81" && c.has(guestShift)) {
+	if key.usage == 0x28 && (layout == "spectrum" || !c.has(guestShift)) {
 		return "↵"
 	}
-	if machine == "zx81" {
+	switch layout {
+	case "zx80":
+		return zx80Legend(key, c.has(guestShift))
+	case "zx81", "ts1000", "ts1500":
 		return zx81Legend(key, c.has(guestShift))
 	}
 	k := GuestKeyboard{sticky: uint8(c[8])}
@@ -141,7 +209,7 @@ func (c programmingChord) legend(machine string, col int, key guestKey) string {
 
 // Name modifiers before their partner even when the partner comes first
 // in the physical layout. Use the original chord after Shift is released.
-func (c programmingChord) readout(machine string, rows [][]guestKey) (string, string) {
+func (c programmingChord) readout(layout string, rows [][]guestKey) (string, string) {
 	var labels []string
 	var legend string
 	for _, modifiers := range []bool{true, false} {
@@ -149,11 +217,11 @@ func (c programmingChord) readout(machine string, rows [][]guestKey) (string, st
 			for col, key := range row {
 				if (key.usage >= guestCtrl) == modifiers && c.has(key.usage) {
 					labels = append(labels, key.label)
-					if machine == "c64" {
+					if layout == "c64" {
 						// Only the keycap shows dormant alternatives like F2 on F1.
 						legend = c.c64Legend(key, true)
 					} else {
-						legend = c.legend(machine, col, key)
+						legend = c.legend(layout, col, key)
 					}
 				}
 			}

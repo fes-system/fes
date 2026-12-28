@@ -448,10 +448,10 @@ standard computer core at a 100 MHz system clock with unrelated 74.25 MHz pixels
 The latter uses a modeled DE10 DDR adapter to exercise the shared display plane;
 it does not qualify the DE25 allocation/transport adapters or a DE25 RBF.
 
-The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81-hps/build.py --standard-core`,
+The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81/hps/build.py --standard-core`,
 `prepare_standard_component`, `standard-clocks.sdc`, `zx81-standard` link-proof
 profile, and `--static-expansion` producer have been retired; the standalone DE25
-`fes.zx81` package builds through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
+`fes.zx81` package builds through `boards/de25nano/zx81/hps/min_build.py` and the Option-2 minimal-scanout
 CPU-HDMI (`FVI1`) path (`fes_de25_zx81_min_standard`).
 
 `fes_de25_audio.v` connects the standard coherent stereo PCM/I2S path to
@@ -481,24 +481,11 @@ DE25 currently uses the separate bring-up wrapper described below. Porting the
 standard core's board adapters replaces that reduced wrapper; adding more
 guest features to the bring-up implementation is not the standard-core path.
 
-`boards/de25nano/producers/build_zx81_package.py` provides the canonical format-2 BRAM ZX81
-recipe for explicit `fes.zx81`/`de25-nano` lookup. It binds captured machine,
-transport, ROM, board, producer and actual installed Quartus execution inputs
-before Qsys generation and uses that BUILD_ID in both the HDL parameter and
-the project macro. Its managed profile removes the DDR probe, external/JTAG
-masters, ACE5-Lite translator and unused F2SDRAM adapter. Supported
-`f2s_data_width=0` and `f2sdram_data_width=0` settings disable both fabric memory
-interfaces; `Rst_hps_warm_en=true` preserves the warm-reset conduit. Only those
-three original HPS parameters may change. HPS lightweight computer/mailbox
-control and HPS-to-OCM remain; the complete generated graph permits only those
-three CPU/relay initiators, no fabric ingress into HPS and no disabled parent
-ports. Preparation retains its raw QSF; generation may retire only the exact
-duplicate vendor version line and add the three declared mailbox/computer IP
-references. The resulting bytes are checked throughout compilation. The
-captured verifier and staged sources are checked before and after
-compilation. The existing firmware-only programming profile leaves the
-permanent Linux owner unavailable for DMA while retaining its programming
-exclusion; this BRAM package advertises no DDR or allocated scanout interface.
+`boards/de25nano/producers/build_zx81_package.py` provides the ZX81 recipe for
+explicit `fes.zx81`/`de25-nano` lookup. It binds captured machine, transport,
+ROM, board, producer and actual installed Quartus execution inputs before Qsys
+generation and uses that BUILD_ID in both the HDL parameter and the project
+macro. It builds on the managed scanout fabric, as every standard machine does.
 The current reviewed two-input HDMI derivation and fitted review apply. The
 board output policy uses the user-selected Terasic stock Linux/resources
 reference rather than inventing PCB delay values. It checks the locked rev-B
@@ -537,15 +524,14 @@ candidate. Firmware pairing, electrical/reset timing and native catalog
 launch/return/relaunch acceptance remain separate; this recipe supplies no
 in-play allocated display capability. The maintenance recipe keeps its
 diagnostic profile and cannot substitute for canonical source production.
-The canonical `timed-bram-system-reset-release-v1` profile removes the clear
-exceptions from the two generated 100 MHz top/peripheral reset receivers and
-the video owner's same-clock system release. Pixel reset ingress keeps its
-asynchronous exceptions. The six generated reset SDCs must match the reviewed
-Quartus 26.3 originals; preparation and generation retain the selected policy,
-original bytes and derived hashes, and compilation rechecks both the generated
-and board constraints before Linux phase conversion. This enables reset
-recovery/removal analysis; other reset findings and physical acceptance remain
-required. The standalone maintenance constraints keep their diagnostic profile.
+The `timed-system-reset-release-v3` profile removes the clear exceptions from
+the three generated 100 MHz reset receivers (top, peripheral and scanout
+bridge). Pixel reset ingress keeps its asynchronous exceptions. The generated
+reset SDCs must match the reviewed Quartus 26.3 originals; preparation and
+generation retain the selected policy, original bytes and derived hashes, and
+compilation rechecks the generated constraints before Linux phase conversion.
+This enables reset recovery/removal analysis; other reset findings and physical
+acceptance remain required.
 The renderer's two-stage pixel release is shared with the computer readiness
 crossing through `pixel_reset_n`. The duplicate release chain in the parent is
 removed, so these two consumers observe one physical reset release. Its raw
@@ -796,7 +782,7 @@ package, tape delivery or session-display plane. Both capture RAM ports use
 the same board clock; startup/collision/frame-coherence limitations remain. External
 IO timing and physical board acceptance remain open.
 
-[`boards/de25nano/zx81-hps/`](../../boards/de25nano/zx81-hps/README.md) composes
+[`boards/de25nano/zx81/hps/`](../../boards/de25nano/zx81/hps/README.md) composes
 the ZX81 with the preserved GHRD. A 32-bit Avalon endpoint at peripheral offset
 0x10300 stores one atomic GPO command and exposes coherent GPI/status words.
 It reuses the current `fes_computer_mailbox`, HID mapper and CRC-checked tape
@@ -835,7 +821,7 @@ row-count bus without cutting whole clocks. Digital simulation does not accept
 physical M20K timing, MTBF, clock recovery or HDMI.
 
 The same endpoint/machine also serves the native `De25Computer` client through
-the private-socket co-simulation in `zx81-hps/client_proof.py`. It snapshots the
+the private-socket co-simulation in `zx81/hps/client_proof.py`. It snapshots the
 actual runtime and RTL sources, runs native and static AArch64 clients against
 one Verilated model, and checks real BASIC/HID/tape/RAM behavior plus uncertain
 transactions and resets. Simulation controls advance clocks and inspect state;
@@ -843,7 +829,7 @@ they do not generate the client's mailbox commands. The existing board bench
 shares those clock and observation helpers. This remains software/RTL evidence
 with behavioral memory and no physical HPS/MMIO or programming backend.
 
-The endpoint/machine benches in `zx81-hps/sim.py` and the client proof in
+The endpoint/machine benches in `zx81/hps/sim.py` and the client proof in
 `reference-computer/proof.py` expose internal RTL state read-only
 through a generated Verilator configuration. Their C++ benches drive top-level
 pins. This preserves internal observations without turning every internal signal
@@ -951,16 +937,15 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 11
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 10
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
 `atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`,
-`apple2` emitting `persona_apple2_b2.slot0.rbf` -> `persona_apple2.rbf`,
 `pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and
 `coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`).
-Within that bundle, all ten non-idle personas write raw frames to the HPS DDR
+Within that bundle, all nine non-idle personas write raw frames to the HPS DDR
 window for CPU-HDMI scanout (`video_active = 1'b0`, manifest `capture` field;
 `fes.fabric.de25-scanout` `1.3` + `fes.video.session-display` `1.0`) while
 leaving the static `pr_base_b2` shell unchanged:
@@ -1011,14 +996,6 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=1`) +
   `fes_de25_hps_window_capture` (`persona_pong_b2.sdc`, `fes_video_720p.v`, and
   `fes_gp_crossing.v` removed).
-- `apple2` (`0xc003000a`, `fes.apple2`, `capture: "de25-native"`):
-  `fes.fabric.firmware-upload` `1.0` for an uploaded 16 KiB Apple II+ ROM,
-  143,360-byte M20K dual-bank Disk II store (`fes.media.apple2-disk`), and
-  single-clock 100 MHz `apple2_pr_raw_capture` (`560x192` NTSC) ->
-  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
-  `fes_de25_hps_window_capture` (`.ENABLE_SESSION_DISPLAY(1)` +
-  `.ENABLE_HPS_DDR_WINDOW(1)`, `caps=0x301f`; `persona_apple2_b2.sdc` and
-  `apple2_video.v` removed).
 - `coleco` (`0xc003000d`, `fes.coleco`, `capture: "de25-native"`):
   `fes.application` `1.0` (`caps=0x097e`) with built-in 8 KiB reset ROM, 32 KiB
   `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
@@ -1027,7 +1004,7 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_hps_window_capture` (`coleco_video_720p.v` removed;
   `coleco_video_dpram.v` retained for VDP line buffers).
 
-All 10 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
+All 9 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
 the fabric pixel-domain mux (`fes_hdmi_pr_video_mux`), `persona_idle_b2.sdc`,
 `persona_486sx_b2.sdc`, and the `pixel_clk`, `pixel_reset_n`, `machine_video`,
 and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -358,7 +359,10 @@ func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, force bool) (rooms.C
 		f.mu.Lock()
 	}
 	defer f.mu.Unlock()
-	return f.snap, nil
+	// Setup tests advance jobs while the UI still reads the last snapshot.
+	snap := f.snap
+	snap.Jobs = slices.Clone(snap.Jobs)
+	return snap, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
@@ -719,7 +723,7 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	app.mu.Unlock()
 	app.HandleCommand(CmdSelect, now.Add(time.Second))
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		return !s.Settings.Busy && strings.Contains(s.Settings.Status, "Queued 1 updates")
+		return !s.Settings.Busy && len(mgr.Jobs()) == 1
 	})
 	if jobs := mgr.Jobs(); len(jobs) != 1 || jobs[0].TargetID != "sunset" {
 		t.Fatalf("expected sunset update queued after force-retrying failed source, got jobs=%+v", jobs)
@@ -1043,6 +1047,7 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 	} {
 		svc := &fakeUpdatesCatalogSvc{}
 		app := newTestApp(nil, 1280, 720)
+		app.client.paired = true // as on a kit: no host settings fetch to fail over the result
 		app.SetCatalogService(svc)
 		now := time.Now()
 		app.HandleCommand(CmdSettings, now)

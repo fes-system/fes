@@ -366,6 +366,10 @@ func (r *RemoteInput) heartbeatLoop(ctx context.Context) {
 				ClientMonoNS: r.nextPingLocked(),
 			}
 			if err := r.writeFrameLocked(context.Background(), frame, time.Time{}); err != nil {
+				if r.endDisconnectedNDSLocked() {
+					r.mu.Unlock()
+					return
+				}
 				r.closeConnLocked()
 				r.state = RemoteInputReconnecting
 				r.ready = false

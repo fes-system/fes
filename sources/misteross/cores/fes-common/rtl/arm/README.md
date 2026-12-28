@@ -81,6 +81,22 @@ all other reserved bits read as zeros. Bit 15 disables instruction-set
 exchange on loads to PC, including Thumb POP. The default ARMv4T
 profile has no CP15 and holds all three configuration outputs at zero.
 
+Privileged CP15 transfers on ARMv5TE store configuration for eight
+regions. Register c2 holds two eight-bit cacheability maps, one each for
+data and instructions. Register c3 holds the eight bufferability bits.
+Each c6 descriptor retains its base in bits 31–12, size in 5–1 and
+enable in bit 0. Reserved bits read as zero.
+
+Register c5 has two views of the same access permissions on each side.
+The extended forms (opcode 2 or 3) use four bits per region. The
+standard forms (opcode 0 or 1) pack the low two bits of each field into
+bits 15–0 and clear the upper two bits of every field on write. Even
+opcodes select data and odd opcodes select instructions. See the
+[ARM946E-S manual, sections 2.3.8–9](https://documentation-service.arm.com/static/5e8e3ee588295d1e18d3aa82#page=45)
+and [GBATEK register layouts](https://mgba-emu.github.io/gbatek/#c2c00---cachability-bits-for-dataunified-protection-region-rw).
+These registers support configuration readback only. They do not
+restrict memory accesses.
+
 On ARMv5TE, privileged MRC and MCR instructions access these c9 registers.
 Writes retain the masked bits. Reserved bits read as zero.
 
@@ -116,6 +132,14 @@ CP15 and reset with varied clock enables and wait states. Paired write
 tests place an immediate consumer, interrupt or reset after a multiply
 or block load. They check the first vector instruction and banked values
 on return.
+
+Reset tests start ARM at a word boundary and Thumb in either half
+of a word, including an entry with bit 1 set in each mode. The
+[halfword load tests](https://mgba-emu.github.io/gbatek/#mis-aligned-ldrhldrsh-does-or-does-not-do-strange-things)
+check all four byte offsets with positive and negative values. On odd
+addresses ARM7 rotates the zero-extended halfword right by eight bits
+for `LDRH` and sign-extends the addressed byte for `LDRSH`. ARM9 reads
+the aligned halfword for both instructions.
 
 Hardware references include the
 [Arm instruction set tables](https://support.arm.com/documentation/ddi0406/b/Appendices/ARMv4-and-ARMv5-Differences/Instruction-set-support/ARM-instruction-set-support),

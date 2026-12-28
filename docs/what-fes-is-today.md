@@ -107,7 +107,6 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.coleco` | ColecoVision | DE10 | Held back |
-| `fes.apple2` | Apple II | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
@@ -115,10 +114,11 @@ so it waits for the DE25-Nano to reach tier 1.
 Boards are the ones with a registered recipe. "Held back" means the kit lists
 the core only under Show all cores.
 
-The RISC-V demo core (`fes.riscv`) and our own Master System (`fes.sms`) and
-SG-1000 (`fes.sg1000`) cores were removed on 27 December 2026. Commit `031009ae`
-is the last one with their source. The published DE10 RISC-V package stays in
-the catalogs until they are changed; the other two were never in one.
+The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
+System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
+2026. Commit `031009ae` is the last one with the source of all four. The
+published DE10 RISC-V and Apple II packages stay in the catalogs until those are
+changed; the other two were never in one.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -140,14 +140,13 @@ In development, with no registered recipe and in no published catalog:
   says what is untried.
 - **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
-  DE25 first. In the [host simulation](https://github.com/fes-system/fes-nds/pull/2),
-  one ARM program reads the buttons and pen state. The other receives the
-  sample through the simulated FIFO and draws it on both screens. That first test used software CPUs. FES now has a
-  [shared ARM and Thumb processor](../sources/misteross/cores/fes-common/rtl/arm/README.md)
-  with both instruction profiles under simulation. The family runs original
-  dual-CPU diagnostics. The [DS loader](../sources/libmister-runtime/src/native/de25_nds_stream.hpp)
-  tests upload and readback with execution held. DE25 board builds are
-  diagnostic. There is no qualified DS package yet.
+  DE25 first. Both guest processors run on the
+  [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
+  Original programs exercise both screens, 3D rendering, sound, touch,
+  interrupts, DMA, the calendar and saved data in simulation. The
+  [first routed board diagnostic](https://github.com/fes-system/fes-nds/pull/15)
+  to meet the 100 MHz setup requirement still had 11 groups of unreviewed
+  findings. A diagnostic does not establish a release or game compatibility.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
 DE25 evidence, and [core status](core-status.md) its ABI and interfaces. Their

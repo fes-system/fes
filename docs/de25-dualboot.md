@@ -139,6 +139,12 @@ Requires `mtools` (`mcopy`, `mmd`, `mdir`), and `dosfstools` (`fsck.fat`):
    720p60 HDMI loading screen early without changing QSPI or FesOS BL31
    containment.
 
+To pack a shareable **FesOS-first** public download card directly from an
+unprovisioned DE25 Linux card and the selector/FesOS U-Boot builds, see
+[`scripts/card_download.py`](appliance-releases.md#pack-a-card-for-public-download)
+(`--selector-uboot-build` + `--fesos-uboot-build`; defaults `--default-os` to
+`fesos`).
+
 ## Physical hardware qualification
 
 Bare-metal FesOS needs exact-head HIL on a DE25 kit (J8G `TRWU8J8G` or CBL

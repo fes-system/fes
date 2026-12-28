@@ -34,11 +34,21 @@ func TestStopBudgetAllowsPersistentMediaCapture(t *testing.T) {
 		name   string
 		bound  bool
 		ata    bool
+		nds    bool
 		segaCD bool
-	}{{name: "volatile"}, {name: "bound ST", bound: true}, {name: "bound ATA", bound: true, ata: true}, {name: "Sega CD", segaCD: true}} {
+	}{{name: "volatile"}, {name: "bound ST", bound: true}, {name: "bound ATA", bound: true, ata: true}, {name: "Sega CD", segaCD: true},
+		{name: "persistent DS", nds: true, bound: true}, {name: "volatile DS", nds: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := mediaStopPackage()
-			if tc.ata {
+			if tc.nds {
+				p.CoreID, p.ProgrammingProfile = protocol.NDSCore, protocol.NDSProfile
+				p.MediaUnits = nil
+				p.ActiveInterfaces = []protocol.RuntimeInterface{{ID: protocol.NDSLoaderInterface, Major: 1},
+					{ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.fabric.de25-hps-window", Major: 1}}
+				if tc.bound {
+					p.PersistenceMode = "persistent"
+				}
+			} else if tc.ata {
 				saveable := false
 				p.ABI.Minor = 1
 				p.PersistenceMode = "persistent"

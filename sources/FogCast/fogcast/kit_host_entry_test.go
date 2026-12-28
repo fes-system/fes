@@ -204,6 +204,31 @@ func TestKitHostEntryReusesBlankCore(t *testing.T) {
 	}
 }
 
+// A core that only lacks firmware the host supplies starts from its package:
+// its entry is made with that firmware, once.
+func TestKitHostEntryUsesBundledFirmware(t *testing.T) {
+	ctx := context.Background()
+	archive, _ := hardwareZX81ContractFixtureWithROMMapAndImage(t, true, true, "fes.computer", "fes.media.zx81-tape", strings.Repeat("6", 40), nil, bytes.Repeat([]byte{0x00}, 8192))
+	s, _, entry, _ := newCoreEntryLaunchFixture(t, archive, "Workshop ZX81")
+	s.kitHost = true
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.zx81", PackageID: entry.PackageID, Needs: "firmware"}}, nil
+	}
+	s.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", "machine-rom", bytes.Repeat([]byte{0x42}, 8192)), "")
+	first, err := s.KitHostEntry(ctx, entry.PackageID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compositions, err := s.CoreCompositions(ctx, []string{first.GameID})
+	if err != nil || !compositions[first.GameID].FirmwareReady {
+		t.Fatalf("compositions %+v err=%v", compositions, err)
+	}
+	again, err := s.KitHostEntry(ctx, entry.PackageID, "")
+	if err != nil || again.GameID != first.GameID {
+		t.Fatalf("first=%+v again=%+v err=%v", first, again, err)
+	}
+}
+
 // A cartridge of any scanned system becomes an entry for the package the
 // launcher picked for that system, not only Master System ones.
 func TestKitHostEntryPreparesAnySystemsCartridge(t *testing.T) {
