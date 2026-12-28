@@ -8,6 +8,11 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
+The [DE25 Model 3 loader](docs/support-matrix.md#de25-sega-model-3-fesfabricde25-model3-loader-10--11)
+initializes the 128 KiB Backup RAM on every launch. With no RAM save it
+starts from zero before applying image data. A saved RAM image takes
+precedence over image data. The 93C46 EEPROM has its own save file.
+
 The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCast/docs/core-package-library.md#dreamcast-gdi)
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
@@ -155,6 +160,15 @@ whose configuration string names SNES, `MisterSnesImage` first does what Main's
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
 mirrored up to a power of two. Like Main, it leaves the block empty for a
 Sufami Turbo cartridge loaded on its own at offset zero.
+
+The experimental DE25 Linux PC Engine port (`mister.fes-pce`) accepts
+a library disc and the user's headerless 256 KiB System Card. An ISO uses
+a single Mode 1 data track. BIN/CUE and CHD use a port with `S0,ISOPCD`
+and can contain both Mode 1 and audio tracks. The 900 MiB stream limit
+includes the card and disc metadata. The runtime keeps the disc read-only
+and serves sectors on demand. This launch path does not export backup RAM.
+Cartridges still use the ordinary file path.
+
 The experimental DE25 Linux Sega CD port (`mister.megacd`) uses the same
 bound `FESMCD1` stream as DE10. Supply a local 128 KiB BIOS and a BIN/CUE
 or CHD game through FogCast. The runtime services the drive through the
@@ -648,7 +662,7 @@ optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016
 `OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
 contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
 admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
-declared slots. For MiSTer shell cores other than PSX, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
+declared slots. For MiSTer shell cores other than PSX, PC Engine, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
 also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
 payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
 `ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the

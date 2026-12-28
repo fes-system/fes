@@ -94,7 +94,7 @@ published period-hardware results:
 ### Not in scope
 
 - Cycle-exact 386 bus or instruction timing. The
-  [PC/XT core](architecture/cores-x86-riscv.md#proposed-fes-ibm-pcxt-core) is the place for
+  [PC/XT core](architecture/cores-x86.md#proposed-fes-ibm-pcxt-core) is the place for
   cycle-exact early-PC behaviour; this CPU has the governor instead.
 - Pentium and later ISA: CPUID in the default profile, RDTSC, CMOV, MMX, CR4,
   VME, PSE.
@@ -488,14 +488,14 @@ PC/XT's FFh for unclaimed reads.
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Device | 5CSEBA6U23I7: 41,910 ALMs (83,820 COMB cells), 553 M10K, 112 DSP blocks | [RISC-V QoR](../cores/fes-riscv/qor.md); DSP count from the Cyclone V SE A6 device table |
+| Device | 5CSEBA6U23I7: 41,910 ALMs (83,820 COMB cells), 553 M10K, 112 DSP blocks | [RISC-V QoR](https://github.com/fes-system/fes/blob/031009ae28668e4fcf893de909e281118de8fd26/sources/misteross/cores/fes-riscv/qor.md); DSP count from the Cyclone V SE A6 device table |
 | Compilers | Yosys and nextpnr-mistral with the GPU router, one lock per core. The i386 routes in #1115, #1141 and #1143 use Yosys `238eac9a49`, nextpnr `bd7a1c0d` and Mistral `8fcc4cb4`. The lock now shares Yosys `a4f4f071` (bumped from `d273c1cb`, yosys#81; gcc-14/g++-14) with pc386 and the repository lock; full old/new lockstep and frontend checks cover the compiler move ([dated record](validation/2026-11-22-yosys81-pin-bump/README.md)) | [i386 lock on main](../cores/fes-common/rtl/i386/toolchain.lock), [Yosys pin record](./validation/2026-10-25-i386-yosys-238eac9a49.md) |
-| CPU clocks seen | Pipelined RV32I cores 79.7–83.6 MHz in the QoR harness; the sealed `fes.riscv` system 75–79 MHz | [RISC-V QoR](../cores/fes-riscv/qor.md) |
+| CPU clocks seen | Pipelined RV32I cores 79.7–83.6 MHz in the QoR harness; the sealed `fes.riscv` system 75–79 MHz | [RISC-V QoR](https://github.com/fes-system/fes/blob/031009ae28668e4fcf893de909e281118de8fd26/sources/misteross/cores/fes-riscv/qor.md) |
 | i386 Phase 1 spikes | Historical four-seed isolated endpoints, in MHz; F1–Q share the front-end route, D and AG share pre-DC D+AG, and M2 is separate. The #1095 ranges use the older Yosys `3a5accbd`. The later record-RTL reroute on Yosys `d4ac300d9d` measured F1 83.0–105.6, F2 82.6–87.8, L1 89.5–93.2, L2 89.2–94.5, Q 78.7–82.5, D 85.8–90.1 and AG 85.5–95.7. The M2 control spike is 97.8–106.5 MHz (one seed below 100); it was not re-routed for that RTL. These routes predate DC and the data-port freeze | archive DeanoC/fes#1095, [toolchain-lock record](validation/2026-10-25-i386-toolchain-lock.md) |
 | Memory clocks seen | HPS DDR and SDRAM domains ship at 100 MHz; RAM-test experiments reached about 117–118 MHz; 130 MHz is unresolved | [RAM tester](../cores/fes-ramtest/README.md), [dated records](README.md#dated-records) |
 | HPS DDR | 256 MiB core window at `0x30000000`; port 0 is 128-bit, ports 1 and 2 are 64-bit; about 1,570 MB/s measured on port 0 and 700 MB/s on each of the others at 100 MHz. Linear scaling gives about 1,250/560 MB/s at the 80 MHz target, 980–1,020/440–455 at the historical 62.6–64.8 MHz #1115 route, and 1,090–1,170/486–521 at the current 69.43–74.40 MHz far-transfer route | [HPS DDR](../../../docs/hps-ddr.md), [kit diagnostic](../../../docs/validation/2026-09-27-hps-ddr-kit-diagnostic.md), [far-transfer record](./validation/2026-10-26-i386-far.md#result) |
 | RAM rules | M10K reads are synchronous (producers reject asynchronous M10K); current producers forbid MLAB | [Architecture](architecture.md) |
-| DSP | A recipe may permit DSP cells, as the [Atari ST shell](../scripts/build_fes_atari_st_oss.py) does; the RISC-V recipe forbids them. This CPU's recipe permits them | Producer scripts |
+| DSP | A recipe may permit DSP cells, as the [Atari ST shell](https://github.com/fes-system/fes-atari-st/blob/main/scripts/build_fes_atari_st_oss.py) does. This CPU's recipe permits them | Producer scripts |
 
 Rules that follow, checked in review and against every routed critical path:
 
@@ -1038,7 +1038,7 @@ descriptor-cache write retires.
 
 - **GPRs:** eight 32-bit registers in flip-flops with byte-lane writes. Eight
   registers, byte writes and four read ports suit flip-flops, not the M10K
-  file the RISC-V uses. A byte or word write merges into the old value, which
+  file the removed RISC-V core used. A byte or word write merges into the old value, which
   is an implicit source.
 - **Segment registers:** six, each with selector, base, limit and attributes.
   At load time each also stores its limit already adjusted for 1-, 2- and
@@ -2701,7 +2701,7 @@ does not fit under 92%; whether transcendentals match Bochs or follow the
 
 ## Location
 
-The RTL goes in `cores/fes-common/rtl/i386/` beside `z80/` and `riscv/`, with
+The RTL goes in `cores/fes-common/rtl/i386/` beside `z80/`, with
 `fes_i386_cpu` as its top. The microcode source table and its generator go in
 `scripts/`, and the Verilator harness and oracle adapter go in
 `cores/fes-common/sim/`.

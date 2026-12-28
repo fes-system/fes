@@ -210,7 +210,7 @@ attached. Pointer input does not steal that session, and a foreign kit lease
 fails closed.
 
 Gamepad remains a supported control path: d-pad / left stick move, South/A
-confirms, East/B backs out, LB/RB switch the room's tabs, West/X is the
+confirms, East/B backs out, LB/RB step through the top bar (or a page's own tabs), West/X is the
 room's sort, North/Y opens details, Start quits and Guide opens settings.
 Sofa opens every SDL gamepad and reads the positions SDL's mapping gives it;
 to remap a pad here, give SDL a mapping in `SDL_GAMECONTROLLERCONFIG`. Text

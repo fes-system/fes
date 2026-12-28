@@ -107,10 +107,11 @@ class RegistryTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / "a" / "b"
-            (fake.parents[1] / "config").mkdir(parents=True)
-            text = (ROOT.parents[1] / "config/core-recipes.toml").read_text()
+            registry = fake.parents[1] / producer.REGISTRY
+            registry.parent.mkdir(parents=True)
+            text = (ROOT.parents[1] / producer.REGISTRY).read_text()
             shutil.copytree(ROOT / "cores/fes-zx81", fake / "cores/fes-zx81", dirs_exist_ok=True)
-            # The first match of each is the fes.zx81 row, the registry's first Lite row.
+            # The first match of each is the DE10 row, the family's only Lite row.
             for old, new, message in (
                     ('producer_script = "scripts/build_fes_zx81_quartus.py"',
                      'producer_script = "scripts/build_fes_zx81_oss.py"', "must select"),
@@ -120,7 +121,7 @@ class RegistryTests(unittest.TestCase):
                     ('front_end = "quartus-lite"', 'front_end = "yosys"', "must elaborate with Quartus Lite"),
                     ('device_family = "cyclonev"', 'device_family = "agilex5"', "edition or device family differs")):
                 self.assertIn(old, text)
-                (fake.parents[1] / "config/core-recipes.toml").write_text(text.replace(old, new, 1))
+                registry.write_text(text.replace(old, new, 1))
                 with self.subTest(message), self.assertRaisesRegex(BuildError, message):
                     producer.selected_recipe(fake)
 
@@ -141,7 +142,7 @@ class RegistryTests(unittest.TestCase):
             git(repo, "init", "-q")
             with self.assertRaisesRegex(BuildError, "not tracked"):
                 require_committed_parent_config(module, producer.REGISTRY)
-            registry.parent.mkdir()
+            registry.parent.mkdir(parents=True)
             registry.write_text("[[recipes]]\n")
             with self.assertRaisesRegex(BuildError, "not tracked"):
                 require_committed_parent_config(module, producer.REGISTRY)

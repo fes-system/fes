@@ -16,6 +16,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/internal/launchertest"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -228,6 +229,7 @@ func TestSealedNanoTenfootModel(t *testing.T) {
 			if err = app.SetPreferenceStore(preferences{}); err != nil {
 				t.Fatal(err)
 			}
+			launchertest.Use(t, app)
 			p := &scriptPlatform{app: app, backend: backend, entries: config.Entries, device: device}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()

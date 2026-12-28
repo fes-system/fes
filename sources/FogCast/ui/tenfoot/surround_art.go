@@ -9,7 +9,7 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// The two cases have the same shallow grooves and falloff towards the bottom.
+// The moulded cases share shallow grooves and falloff towards the bottom.
 // Tile one immutable strip across the margins so FrameCache sees the same
 // commands between changes of machine, picture bounds or mounted media.
 var caseShade = sync.OnceValue(func() *gfx.Mask {
@@ -33,15 +33,14 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 	s := snap.Surround
 	p := s.Picture
 	const w, h = menudisplay.Width, menudisplay.Height
-	if s.Machine != "c64" && s.Machine != "spectrum" {
-		return false
-	}
 	frame := image.Rect(0, 0, w, h)
 	if p.Empty() || !p.In(frame) || p == frame {
 		return false
 	}
 	const trim = 23
-	drawMachineCase(dev, p, s.Machine, trim)
+	if !drawMachineCase(dev, p, s.Machine, trim) {
+		return false
+	}
 
 	// A 4:3 picture leaves 137 pixels per side after trim. Center the
 	// details independently and leave a slim strip plain if they won't fit.
@@ -55,16 +54,33 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		}
 		cx := (x0 + x1) / 2
 		drawBadges := snap.GuestKeyboard.Machine == ""
-		if s.Machine == "c64" {
+		switch s.Machine {
+		case "c64":
 			drawC64Panel(dev, cx, right, drawBadges)
-		} else {
+		case "c64c":
+			drawC64CPanel(dev, cx, right, drawBadges)
+		case "spectrum":
 			drawSpectrumPanel(dev, cx, right, x0, drawBadges)
+		case "spectrum-plus3":
+			drawPlus3Panel(dev, cx, right, drawBadges, s.Medium)
+		default:
+			drawSinclairPanel(dev, s.Machine, cx, right, drawBadges)
 		}
-		if right && drawBadges {
-			if s.Medium == "tape+disk" {
+		if right && drawBadges && s.Machine != "spectrum-plus3" {
+			switch {
+			case s.Medium == "tape+disk":
 				drawMountedMedium(dev, cx, 213, "tape")
 				drawMountedMedium(dev, cx, 357, "disk")
-			} else {
+			case s.Medium == "d64" && s.Machine == "c64c":
+				draw1541II(dev, cx)
+			case s.Medium == "zx81-tape":
+				drawMachineMedium(dev, rectI{cx - 55, 292, 110, 91}, s.Medium)
+				ink := gfx.RGB(226, 225, 219)
+				if s.Machine == "zx80" || s.Machine == "ts1500" {
+					ink = gfx.RGB(38, 42, 48)
+				}
+				caseLegend(dev, cx, 413, "TAPE", 21, ink)
+			default:
 				drawMountedMedium(dev, cx, 292, s.Medium)
 			}
 		}
@@ -89,11 +105,28 @@ func drawMountedMedium(dev gfx.Device, cx, y int, medium string) {
 	caseLegend(dev, cx, y+121, label, 21, ink)
 }
 
-func drawMachineCase(dev gfx.Device, p image.Rectangle, machine string, trim int) {
+func drawMachineCase(dev gfx.Device, p image.Rectangle, machine string, trim int) bool {
 	const w, h = menudisplay.Width, menudisplay.Height
-	top, shade := gfx.RGB(204, 190, 165), gfx.RGB(133, 120, 103)
-	if machine == "spectrum" {
+	var top, shade gfx.Color
+	switch machine {
+	case "c64":
+		top, shade = gfx.RGB(204, 190, 165), gfx.RGB(133, 120, 103)
+	case "spectrum":
 		top, shade = gfx.RGB(52, 54, 61), gfx.RGB(20, 22, 28)
+	case "spectrum-plus3":
+		top, shade = gfx.RGB(85, 88, 95), gfx.RGB(44, 46, 52)
+	case "c64c":
+		top, shade = gfx.RGB(240, 235, 213), gfx.RGB(183, 177, 154)
+	case "zx81":
+		top, shade = gfx.RGB(48, 49, 51), gfx.RGB(21, 22, 24)
+	case "zx80":
+		top, shade = gfx.RGB(245, 241, 222), gfx.RGB(192, 190, 175)
+	case "ts1000":
+		top, shade = gfx.RGB(59, 56, 54), gfx.RGB(29, 28, 29)
+	case "ts1500":
+		top, shade = gfx.RGB(203, 207, 211), gfx.RGB(126, 132, 142)
+	default:
+		return false
 	}
 	dev.SetBlend(gfx.BlendNone)
 	mask := caseShade()
@@ -122,6 +155,7 @@ func drawMachineCase(dev gfx.Device, p image.Rectangle, machine string, trim int
 		loungeOutline(dev, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 1, c)
 	}
 	dev.SetBlend(gfx.BlendNone)
+	return true
 }
 
 func caseLegend(dev gfx.Device, cx, bottom int, text string, size int, color gfx.Color) {

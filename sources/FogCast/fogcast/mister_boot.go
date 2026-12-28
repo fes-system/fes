@@ -88,6 +88,13 @@ func misterTypedMedia(descriptor corepackage.Descriptor, launch []*coreEntryMedi
 	if descriptor.ABI.ID != "fes.mister-shell" {
 		return false
 	}
+	// The separate PC Engine disc library supplies the drive's transport
+	// extension even when the package only advertises cartridge slots.
+	if de25PCE(descriptor) && slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
+		return media != nil && media.stream && protocol.PceDiscExtension(media.extension)
+	}) {
+		return true
+	}
 	// The Mega-CD runtime uses the cartridge extension to choose the
 	// cartridge bus before it opens a drive or binds the disc backup.
 	if descriptor.Core.ID == protocol.MisterMegaCDCore && slices.ContainsFunc(launch, func(m *coreEntryMedia) bool {
@@ -167,8 +174,7 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 }
 
 func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string, extension string) ([]byte, error) {
-	var header bytes.Buffer
-	var roms [][]byte
+	var roms []resolvedBootFile
 	for _, slot := range declaredMisterBootSlots(descriptor) {
 		if slot.Delivery != "mister-ioctl" || !slotMatchesExtension(slot, extension) {
 			continue
@@ -185,10 +191,7 @@ func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string
 			return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 				Message: fmt.Sprintf("firmware.mister.%s is invalid: %v", slot.ID, err), Cause: err}
 		}
-		for _, item := range resolved {
-			roms = append(roms, item.data)
-			_ = binary.Write(&header, binary.LittleEndian, [2]uint32{item.index, uint32(len(item.data))})
-		}
+		roms = append(roms, resolved...)
 	}
 	if len(roms) == 0 {
 		return nil, nil
@@ -198,12 +201,19 @@ func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: fmt.Sprintf("%s resolved %d boot ROM files; FESBOOT1 accepts at most %d", descriptor.Core.ID, len(roms), maxMisterBootROMs)}
 	}
-	prefix := append([]byte(misterBootMagic), binary.LittleEndian.AppendUint32(nil, uint32(len(roms)))...)
-	prefix = append(prefix, header.Bytes()...)
-	for _, data := range roms {
-		prefix = append(prefix, data...)
+	return encodeMisterBootPrefix(roms), nil
+}
+
+func encodeMisterBootPrefix(roms []resolvedBootFile) []byte {
+	prefix := binary.LittleEndian.AppendUint32([]byte(misterBootMagic), uint32(len(roms)))
+	for _, rom := range roms {
+		prefix = binary.LittleEndian.AppendUint32(prefix, rom.index)
+		prefix = binary.LittleEndian.AppendUint32(prefix, uint32(len(rom.data)))
 	}
-	return prefix, nil
+	for _, rom := range roms {
+		prefix = append(prefix, rom.data...)
+	}
+	return prefix
 }
 
 func prependMisterBoot(media *coreEntryMedia, prefix []byte) *coreEntryMedia {

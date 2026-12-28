@@ -149,6 +149,16 @@ def _bind_compiled_sources(directory, record, *, nds=False):
                  'unreviewed DS clock constraints')
         digests[path.name] = audio_reference.NDS_SDC
         std_sdc_text = path.read_text()
+        project = json.loads((mailbox.parent.parent / 'inputs.json').read_bytes())
+        staged = project['standard_zx81']['staged_source_sha256']
+        for name in NDS_DIRECT_DAC:
+            path = mailbox / name
+            _require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(mailbox.resolve()),
+                     'missing or linked DS audio source ' + name)
+            digest = _sha(path.read_bytes())
+            _require(inputs.get('cores/fes-nds/rtl/' + name) == digest == staged.get('fes_mailbox/' + name),
+                     'unbound DS audio source ' + name)
+            digests[name] = digest
     elif params.get('standard_core') is True:
         pairs.append((
             'standard-clocks.sdc',
@@ -231,6 +241,8 @@ def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers, *,
         }
         if rule not in ('CDC-50001', 'CDC-50002'):
             entry['chain_length'] = int(row[4])
+        if rule == 'CDC-50102' and row[0] == NDS_PCM[0]:
+            entry['transfer_width'] = int(row[6])
         result.append(entry)
     return result
 
@@ -281,12 +293,19 @@ def _rule_reports_violations(drc, rule):
 # tables once, including width, direction, synchronizer depth and waivers.
 NDS_CAL = ('fpga_ddr|bank|calibration|calibrated', 'fpga_ddr|calibrated_sync[0]',
            'fes_video_inst|video_clock|iopll_0_refclk', SYS_CLOCK, 'Asynchronous transfer', '')
+# The original direct DAC alone has six constant bits per channel.
+# Any change to either side of the DAC interface requires all 32 bits.
+NDS_DIRECT_DAC = {
+    'nds_bus.sv': 'd5f78c91451c5ee031e39fa09d8f77bf7f18dcf55e711f31e92b415d8f37a849',
+    'nds_audio_mixer.sv': '2fd967021c36e7f3fc94a524abcbf8e61356f24157dd87d93a91b6d7c9a10a07',
+}
 NDS_PCM = ('fes_audio_inst|audio|held_sample[*]', 'fes_audio_inst|audio|pcm[*]',
-           SYS_CLOCK, 'fes_audio_pll|iopll_0_outclk0', '2', 'CE-Type CDC Bus', '20', '')
+           SYS_CLOCK, 'fes_audio_pll|iopll_0_outclk0', '2', 'CE-Type CDC Bus')
 NDS_PCM_QUALIFIER = (
     'fes_audio_output holds both channels until a new request has returned through the '
     'two-stage synchronizer. The audio domain samples after the two-stage acknowledge. '
-    'The reviewed nds-clocks.sdc bounds flight and skew to 10 ns, below one audio period.'
+    'The reviewed nds-clocks.sdc bounds flight and skew to 10 ns, below one audio period. '
+    'The timed source bits and all four corners must agree with the reported bus width.'
 )
 
 
@@ -339,7 +358,11 @@ def findings(directory, drc, *, bank=None, stereo=None):
         )
         rows_50102 = rows_50102[1:]
     if nds:
-        rows_50102 += (NDS_PCM,)
+        bits = bank.get('coverage', {}).get('pcm', {}).get('bits', [])
+        width = 20 if all(digests[name] == sha for name, sha in NDS_DIRECT_DAC.items()) else 32
+        _require(isinstance(bits, list) and all(type(bit) is int for bit in bits) and
+                 tuple(bits) == nds_bank.PCM_BITS[width], 'DS requires all timed stereo bits')
+        rows_50102 += ((*NDS_PCM, str(len(bits)), ''),)
     held_crossings = _verify_rule_table(
         drc, 'CDC-50102', CDC_50102_HEADER, rows_50102,
         {

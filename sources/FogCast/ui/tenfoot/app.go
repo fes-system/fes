@@ -137,8 +137,11 @@ type App struct {
 	// padProfiles is the saved profiles by GUID, read on first use.
 	// padProfilesUnread is a preferences file that could not be read, so a
 	// save would lose what it holds.
-	padProfiles          map[string]inputmap.Profile
-	padProfilesUnread    bool
+	padProfiles       map[string]inputmap.Profile
+	padProfilesUnread bool
+	// padPlayers is the player chosen for a pad by PadInfo.ID, read with
+	// padProfiles.
+	padPlayers           map[string]int
 	padProfileGen        uint64
 	padStateGen          uint64 // room.pads() changes: attach, leave, press, release, save
 	controllers          controllersState
@@ -194,6 +197,7 @@ type App struct {
 	settingsOpen              bool
 	settingsScopeChanged      bool
 	settingsIndex             int
+	settingsScopeFocus        bool
 	settingsGen               int
 	settingsWriteGen          int
 	settingsPatchSeq          int
@@ -345,6 +349,7 @@ type App struct {
 	menuDisplay              *gfx.MenuDisplay
 	nativeSessionDisplay     bool
 	nativeSessionPicture     func() image.Rectangle
+	runningMachineModel      func(string, string, uint64) (uint16, bool)
 	programming              programmingMode
 	guestKeyboard            GuestKeyboard
 	guestKeyTap              func(context.Context, string, uint64, uint8, uint8) error
@@ -600,8 +605,13 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// bluetoothPairing is set while a pairing window opened in Settings runs:
+	// the devices known when it opened, by address.
+	bluetoothPairing map[string]bool
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
+	// padPortCount is how many players padPorts can assign.
+	padPortCount int
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string

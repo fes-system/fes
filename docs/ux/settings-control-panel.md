@@ -44,7 +44,7 @@ three-tier **All Systems → System → Game** override cascade.
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ FES   GAMES   SYSTEMS                            Get More  [Settings]   │ Header (#080810 + #96DCFF)
 ├─────────────────────────────────────────────────────────────────────────┤
-│ SCOPE: [All Systems] › [System: <id>] › [Game: <id>]     [Overrides: N] │ Scope bar (LB/RB or focus)
+│ SCOPE: [All Systems] › [System: <id>] › [Game: <id>]     [Overrides: N] │ Scope bar (Up, then Left/Right)
 ├─────────────────────────────────────────────────────────────────────────┤
 │ HARDWARE & PICTURE                 Supports per-system & game overrides │
 │ [Display]    [Screen FX]  [Controllers] [Bluetooth]                     │ Row 1 (icon tiles)
@@ -57,7 +57,7 @@ three-tier **All Systems → System → Game** override cascade.
 │ │ <plain one-line description of what this section controls>          │ │
 │ └─────────────────────────────────────────────────────────────────────┘ │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ Arrows move · A open · LB/RB scope · B close                  FES name  │ Footer (#96DCFF + #080810)
+│ A open · LB/RB menu · B close                                 FES name  │ Footer (#96DCFF + #080810)
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -71,6 +71,11 @@ three-tier **All Systems → System → Game** override cascade.
   `select_bar` and blinking `▶` when focused, plus a 2-logical-px `#FFD640`
   focus frame), a compact live status readout, and any active alert or override
   count badge.
+- `LB`/`RB` step along the top bar (GAMES, SYSTEMS, Get More, Settings), as on
+  the other three places. A section opened from the Control Panel shows FES
+  SETTINGS there instead, and `LB`/`RB` pick the scope in Display and Screen FX.
+- `Up` from the top row of tiles moves to the scope bar, where `Left`/`Right`
+  pick the scope and `Down` returns to the tiles.
 - Moving with `Left`/`Right`/`Up`/`Down` traverses the 2D tile grid directly;
   `Tab`/`TabPrev` steps linearly through tiles for accessibility and keyboard
   compatibility.

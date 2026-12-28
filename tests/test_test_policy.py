@@ -108,8 +108,7 @@ class SelectTestModesTests(unittest.TestCase):
         for path in ('sources/misteross/tests/test_lockfile.py',
                      'sources/misteross/Makefile', 'sources/misteross/README.md',
                      'sources/misteross/experiments/570/tb.cpp',
-                     'sources/misteross/cores/fes-sms/rtl/sms_vdp.sv',
-                     'sources/misteross/cores/fes-apple2/rtl/top.sv'):
+                     'sources/misteross/cores/fes-pong/rtl/top.v'):
             with self.subTest(path=path):
                 self.assertEqual(test_policy.select_test_modes([path]), ALL_FALSE)
         for path in ('sources/misteross/scripts/new_helper.py',

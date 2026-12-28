@@ -239,6 +239,13 @@ session display and HID keyboard, and for ZX81 with CPU HDMI running. Tenfoot dr
 1280×720 plane that shows the surround during play. A short Select still goes
 to the guest. Home and the configured Stop chord retain their gameplay roles.
 
+For cores with `fes.machine.model`, Tenfoot gets the running model through
+`ProgramService.RunningMachineModel`. The service remembers the model the
+core accepted under reset after title and media overrides. A fresh launch
+without a restore starts at model zero. The lookup checks the running core,
+package and generation against the cached session view. It reads no settings
+and sends no mailbox commands during gameplay.
+
 While Tenfoot has focus, the input poller neutralizes the guest and routes
 physical keyboard and gamepad events to the UI. The local
 [`TapGuestKey`](fesos/nativefabric/program_guest_key.go) callback can then

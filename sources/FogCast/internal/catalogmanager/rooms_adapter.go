@@ -81,6 +81,14 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	if refresh && capabilitiesAvailable {
 		_ = a.Manager.RecordInstalledCores(ctx, installedCores, caps.Platform)
 	}
+	// What the kit holds is asked of its host only on a refresh, after the
+	// firmware it lacked was installed above; nil means not known.
+	var heldFirmware map[string]string
+	if refresh && a.Manager.firmware != nil {
+		if have, err := a.Manager.firmware.CatalogFirmware(ctx); err == nil {
+			heldFirmware = have
+		}
+	}
 	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
@@ -186,7 +194,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				UpdateAvailable:    updateAvail,
 				ArtifactKind:       string(c.Artifact.Kind),
 				FirmwareFile:       c.MediaProfile.FirmwareFile,
-				Firmware:           firmwareItems(*st.Index, c.CoreID),
+				Firmware:           firmwareItems(*st.Index, c.CoreID, heldFirmware),
 			})
 		}
 		if a.Manager.starter != nil {
@@ -325,10 +333,19 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 	return jobToRoomItem(j), nil
 }
 
-func firmwareItems(idx corecatalog.IndexV2, coreID string) []rooms.CatalogFirmwareItem {
+// firmwareItems is idx's firmware for coreID. held maps what the kit holds to
+// its version, or is nil when that isn't known.
+func firmwareItems(idx corecatalog.IndexV2, coreID string, held map[string]string) []rooms.CatalogFirmwareItem {
 	var out []rooms.CatalogFirmwareItem
 	for _, fw := range coreFirmware(idx, coreID) {
-		out = append(out, rooms.CatalogFirmwareItem{ID: fw.ID, Kind: fw.Kind, Name: fw.Name, Version: fw.Version, Licence: fw.Licence, LicenceName: fw.LicenceName})
+		state := ""
+		if held != nil {
+			state = rooms.CatalogFirmwareMissing
+			if _, ok := held[fw.ID]; ok {
+				state = rooms.CatalogFirmwareHeld
+			}
+		}
+		out = append(out, rooms.CatalogFirmwareItem{State: state, ID: fw.ID, Kind: fw.Kind, Name: fw.Name, Version: fw.Version, Licence: fw.Licence, LicenceName: fw.LicenceName})
 	}
 	return out
 }
