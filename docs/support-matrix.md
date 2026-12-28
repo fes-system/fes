@@ -4,7 +4,7 @@
 
 Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.
 
-Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st and fes-zx81 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.
+Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.
 
 Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).
 
@@ -43,7 +43,6 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 | `fes.pong` | Stale | OSS | — | pad, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.ramtest` | Current | OSS | Quartus | pad, HDMI | [README](../sources/misteross/cores/fes-ramtest/README.md) |
 | `fes.coleco` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-coleco/README.md) |
-| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current | OSS | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-c64/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
@@ -68,7 +67,7 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 
 The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. Show all cores adds held-back cores for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
-- **v1:** `fes.c64`
+- **v1:** none in fes; the v1 families are in their own repositories
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
 - **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.pc286`
 
@@ -88,11 +87,9 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 | Machine | DE25 state | Issues |
 | --- | --- | --- |
-| C64 | builds: `fes.c64` | #2262 |
 | PC/XT | kit-accepted: `fes.pcxt-dos` | #2182 |
 | pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
 
-- **C64.** Proven on Kit D25: nothing for the one core yet. The PAL package it replaces had an HDMI frame and D64 mount (#2234) and passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`). Missing for tier 1: a smoke and conformance run of the one core; typed keyboard input; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.
 - **PC/XT.** Proven on Kit D25: the package resealed under the ADV7513 Rev. B HDMI timing (`3c9dc0b2...`, `.fcore` SHA-256 `9bdd5181...`, main `3f0965afa`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, no HDMI dropouts (the only black frames are the guest's own CGA scroll blanking), and a 21/21 verified restore (`docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json`); every `fes.pcxt-dos` conformance step passes on it (`docs/validation/2026-11-30-de25-pcxt-conformance/conformance-receipt.json`) and Rogue moves in all eight directions key by key (`docs/validation/2026-11-30-de25-pcxt-rogue-directions/summary.md`); on the same bytes, in two further claims with smoke, conformance and 21/21 restores, the DE10 qualification set passed: DOS, library Save and readback, the unsaved write kept over Stop, Ctrl+Alt+Del, Paratrooper and Alley Cat play with game overs and restarts, Rogue play and Rogue save and restore; Paratrooper speed (+0.08%, +0.22%) and tones (within 2.7 cents), the 112-113-note Alley Cat title tune (within 3.3 cents) and its fixed gameplay tones (within 1.7 cents) match a MAME 0.276 `ibm5150` run measured the same way; and the SDRAM at the 100 MHz machine clock ran `FESMEM` for 40 minutes, 153 passes over 444 KB with 0 errors (`docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json`). Missing for tier 1: power loss and cold power cycle (need Deano at the kit); raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective and the Rogue stairs on this package (random, inconclusive); memory-bound code runs 1.68x slower than MAME (`FESMEM` 15.8 s against 9.4 s a pass), not yet compared with DE10; a reproducible Quartus compile.
 - **pc386.** Proven on Kit D25: warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `a1a002de...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted. Missing for tier 1: `486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`.
 
@@ -108,7 +105,7 @@ Cores are applications on the FES OS: a built core package stays in use until so
 | Tier 2 pending | The plan puts Coleco at tier 2 once it meets the port, and names no tier before that. |
 | Outside the ladder | Utilities and demos: Pong and RAM Tester. |
 
-- **Tier 1:** `fes.c64`, `fes.pcxt-dos`, `fes.pc386`
+- **Tier 1:** `fes.pcxt-dos`, `fes.pc386`
 - **Tier 2 pending:** `fes.coleco`
 - **Outside the ladder:** `fes.pong`, `fes.ramtest`
 

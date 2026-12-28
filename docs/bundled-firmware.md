@@ -160,9 +160,9 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 
 ### FES Open C64
 
-The C64 family declares [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md)
+The C64 family declares [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 in its `fes/firmware.toml`, and `--catalog` builds it with
-[`build_c64_openrom.py`](../sources/misteross/scripts/build_c64_openrom.py)
+[`build_c64_openrom.py`](https://github.com/fes-system/fes-c64/blob/main/scripts/build_c64_openrom.py)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.

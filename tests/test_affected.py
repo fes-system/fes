@@ -368,40 +368,35 @@ class AffectedTests(unittest.TestCase):
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
         for path, cores in (('machine/sdram.py', ['pcxt']),
-                            ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
-                            ('producers/build_c64_package.py', ['c64']),
                             ('pcxt/derive.py', ['pcxt']), ('pcxt/pcxt-clocks.sdc', ['pcxt']),
                             ('producers/build_pcxt_package.py', ['pcxt']),
                             ('pc386/derive.py', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
                             ('producers/build_cdi_package.py', ['cdi']),
-                            ('producers/build_machine_package.py', ['c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/board.py', ['c64', 'cdi', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/machine_pll.ip', ['c64', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('producers/build_machine_package.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/board.py', ['cdi', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/machine_pll.ip', ['pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
-                            ('c64/fes_c64_core.v', ['c64']),
-                            ('c64/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
-                            ('c64/fes_media_sdram.v', ['c64']),
-                            ('shared-rtl/generated/fes_firmware_upload.vh', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_firmware_upload.v', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_gp_crossing.v', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_de25_machine_audio.v', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_menu_reader.v', ['c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('shared-rtl/fes_menu_video.v', ['c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('shared-rtl/fes_menu_control.v', ['c64', 'cdi', 'menu', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_de25_computer_transport.v', ['c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/generated/fes_de25_computer.vh', ['c64', 'cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_computer_mailbox.v', ['c64', 'cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_display_plane.v', ['c64', 'pc386', 'pcp5', 'pcxt']),
-                            ('scanout/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('scanout/fes_de25_min_scanout.v', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('producers/__init__.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('display/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('combined/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('hps/build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('build.py', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('quartus.lock', ['c64', 'cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
+                            ('shared-rtl/generated/fes_firmware_upload.vh', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_firmware_upload.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_gp_crossing.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_de25_machine_audio.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_menu_reader.v', ['menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('shared-rtl/fes_menu_video.v', ['menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('shared-rtl/fes_menu_control.v', ['cdi', 'menu', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_de25_computer_transport.v', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/generated/fes_de25_computer.vh', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_computer_mailbox.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_display_plane.v', ['pc386', 'pcp5', 'pcxt']),
+                            ('scanout/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('scanout/fes_de25_min_scanout.v', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('producers/__init__.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('display/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('combined/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('hps/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('quartus.lock', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
             with self.subTest(path=path):
                 self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
@@ -714,10 +709,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco'},
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'menu', 'ramtest'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'coleco', 'c64',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'coleco',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'coleco', 'c64',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'coleco',
                                                     'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco'},
@@ -729,32 +724,24 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'application', 'menu', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'application', 'menu', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'application', 'menu', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
-            'cores/fes-menu/sim/ddr_model.v': {'application', 'menu', 'c64', 'coleco'},
+            'cores/fes-menu/sim/ddr_model.v': {'application', 'menu', 'coleco'},
             'scripts/sim_fes_menu.py': {'menu'},
             'scripts/sim_fes_display_plane.py': {'application'},
-            'scripts/build_c64_openrom.py': {'c64'},
-            'scripts/sim_c64_openrom.py': {'c64'},
-            'scripts/c64_tape.py': {'c64'},
-            'cores/fes-c64/openrom/keyboard.asm': {'c64'},
-            'cores/fes-c64/openrom/characters.py': {'c64'},
             'scripts/z80asm.py': {'de25-combined'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'application', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'application', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'application'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'application', 'menu', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
-            'cores/fes-common/rtl/cpu6502/cpu6502.v': {'6502', 'c64'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/cpu6502/cpu6502.v': {'6502'},
             'cores/fes-common/sim/cpu6502_arithmetic_tb.cpp': {'6502'},
             'cores/fes-common/sim/cpu6502_vectors.py': {'6502'},
             'cores/fes-common/sim/cpu6502_vectors_tb.cpp': {'6502'},
             'cores/fes-common/sim/cpu6502_functional_tb.cpp': {'6502'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'application', 'c64', 'pc286', 'pc386', 'pcp5', 'pcxt'},
-            'scripts/c64_slots.py': {'c64'},
-            'scripts/build_c64_slot_card.py': {'c64'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'application', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco'},
             'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco'},
             'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco'},
@@ -763,12 +750,11 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_z80.py': {'z80'},
             'scripts/benchmark_fes_z80.py': {'z80'},
             'scripts/test_fes_z80_vectors.py': {'z80'},
-            'cores/fes-c64/rtl/c64_system_pll.v': {'c64'},
             'cores/fes-common/rtl/ay/zonx_ay.v': set(),
             'cores/fes-ramtest/rtl/sdram_addon_port.v': {'ramtest', 'pcxt'},
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
-            'cores/fes-common/rtl/fes_machine_model.sv': {'application', 'c64', 'pc386'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'application', 'pc386'},
             'cores/fes-common/sim/machine_model_tb.sv': {'application'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},
@@ -837,7 +823,7 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual(result['cores'], [])
 
     def test_de25_local_producers_select_only_their_package_consumers(self):
-        standard = {'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
+        standard = {'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
         cases = {
             'boards/de25nano/producers/build_menu_package.py': {'menu', 'sh4', *standard},
             'boards/de25nano/producers/review_audio_clocks.py': {*standard},
@@ -1511,7 +1497,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 class PushSkewTests(unittest.TestCase):
     """A merged pull request reruns only lanes main's later changes also reach."""
     PC286 = 'sources/misteross/cores/fes-pc286/rtl/top.sv'
-    C64 = 'sources/misteross/cores/fes-c64/rtl/c64_top.v'
+    COLECO = 'sources/misteross/cores/fes-coleco/rtl/coleco_audio_mix.v'
     TENFOOT = 'sources/FogCast/internal/httpapi/server.go'
 
     def test_no_skew_reruns_nothing(self):
@@ -1529,7 +1515,7 @@ class PushSkewTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(result['test_modes']['full_race'])
         # Two core changes share the fpga lane but not a simulation.
-        result = skew_plan(plan([self.PC286]), [self.C64], 'a' * 40)
+        result = skew_plan(plan([self.PC286]), [self.COLECO], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
         self.assertEqual(result['cores'], [])
 
@@ -1552,10 +1538,10 @@ class PushSkewTests(unittest.TestCase):
         shared = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
         merged = plan([self.PC286])
         self.assertEqual(merged['producer_tests'], {'families': ['pc286'], 'modules': []})
-        # Main later changed another core: the fpga lane reruns, so c64's suites join pc286's.
-        result = skew_plan(merged, [self.C64], 'a' * 40)
+        # Main later changed another core: the fpga lane reruns, so coleco's suites join pc286's.
+        result = skew_plan(merged, [self.COLECO], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
-        self.assertEqual(result['producer_tests'], {'families': ['c64', 'pc286'], 'modules': []})
+        self.assertEqual(result['producer_tests'], {'families': ['coleco', 'pc286'], 'modules': []})
         # Main later changed shared RTL: every producer suite runs.
         result = skew_plan(merged, [shared], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
@@ -1564,7 +1550,7 @@ class PushSkewTests(unittest.TestCase):
         result = skew_plan(merged, [self.TENFOOT], 'a' * 40)
         self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
         # The merged pull request already ran every suite: stays 'all'.
-        result = skew_plan(plan([shared]), [self.C64], 'a' * 40)
+        result = skew_plan(plan([shared]), [self.COLECO], 'a' * 40)
         self.assertEqual(result['producer_tests'], 'all')
 
     def test_skew_exception_falls_back_to_the_full_push_plan(self):

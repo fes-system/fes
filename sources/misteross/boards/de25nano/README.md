@@ -45,8 +45,9 @@ signoff gate and package as candidates
 Both have since booted on Kit D25 (#1937, #2046). Their kit acceptance is in
 the [DE25 tier 1 progress](../../../../docs/support-matrix.md#de25-tier-1-progress).
 
-The [standard Commodore 64](c64/README.md) uses the same machine builder and
-uploaded firmware, with its producer `producers/build_c64_package.py`. Its RAM,
+The [standard Commodore 64](https://github.com/fes-system/fes-c64/blob/main/boards/de25nano/c64/README.md), in
+[fes-c64](https://github.com/fes-system/fes-c64), uses the same machine builder and
+uploaded firmware, with its own producer `producers/build_c64_package.py`. Its RAM,
 frame pages and D64 stay in block RAM as on the DE10, so it leaves the board
 SDRAM idle.
 
