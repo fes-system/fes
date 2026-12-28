@@ -111,12 +111,14 @@ type GamesFolderPlanned struct {
 	AlreadyAdded bool   `json:"already_added"`
 }
 
-// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder.
+// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder. The
+// host lists the folders of a share to plan it, which can take longer than
+// an ordinary request, so this waits as long as a launch does.
 func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
 	values := url.Values{}
 	values.Set("root", root)
 	var result GamesFolderPlan
-	if err := c.getJSON(ctx, "/api/v1/library/folder-plan?"+values.Encode(), &result); err != nil {
+	if err := c.doJSONWith(ctx, c.launchHTTP, http.MethodGet, "/api/v1/library/folder-plan?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
 		return GamesFolderPlan{}, err
 	}
 	if result.Systems == nil {

@@ -528,6 +528,10 @@ type GamesFolderPlanned struct {
 	AlreadyAdded bool            `json:"already_added"`
 }
 
+// planFolderBudget bounds how long PlanGamesFolder lists folders; it stays
+// under the launcher's wait (hostclient's launch timeout, 60 s).
+const planFolderBudget = 40 * time.Second
+
 // PlanGamesFolder sorts one games folder into systems, by folder name and
 // then by file type, without changing anything. root must be an absolute
 // folder; the caller adds the planned folders as games folders.
@@ -555,7 +559,11 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 		}
 		sort.Strings(exts[sys])
 	}
-	plan := systems.PlanFolder(clean, order, exts, defaultSuggestionMaxCount)
+	// A share answers each listing slowly: plan what can be read in time,
+	// so the launcher's request gets an answer.
+	planCtx, cancel := context.WithTimeout(ctx, planFolderBudget)
+	defer cancel()
+	plan := systems.PlanFolder(planCtx, clean, order, exts, defaultSuggestionMaxCount)
 	configured := s.libraryRootsSnapshot()
 	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced}
 	for _, p := range plan.Systems {

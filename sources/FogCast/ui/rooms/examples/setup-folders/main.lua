@@ -80,6 +80,10 @@ end
 local function said(err)
   local s = tostring(err or "")
   s = s:gsub("^host API %d+ [%u_]+: ", ""):gsub("^host API status %d+$", "The FES didn't answer.")
+  -- A request that ran out of time says so in Go's words.
+  if s:find("deadline exceeded", 1, true) or s:find("Client.Timeout", 1, true) then
+    return "That took too long to answer. Try again, or pick a folder further in."
+  end
   return s
 end
 

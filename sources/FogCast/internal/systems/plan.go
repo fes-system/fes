@@ -1,6 +1,7 @@
 package systems
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -46,8 +47,28 @@ const planWalkLimit = 20000
 // lists each system's file types; systems are tried in order and the first
 // folder that matches a system wins. A folder named BIOS, hidden entries and
 // links are skipped.
-func PlanFolder(root string, order []protocol.System, extensions map[protocol.System][]string, maxCount int) FolderPlan {
+//
+// Each folder is listed once, and once ctx ends no more are listed: the
+// plan then covers what was read, and adding a whole root is ruled out.
+func PlanFolder(ctx context.Context, root string, order []protocol.System, extensions map[protocol.System][]string, maxCount int) FolderPlan {
 	var plan FolderPlan
+	truncated := false
+	listed := map[string][]os.DirEntry{}
+	readDir := func(dir string) ([]os.DirEntry, error) {
+		if entries, ok := listed[dir]; ok {
+			return entries, nil
+		}
+		if err := ctx.Err(); err != nil {
+			truncated = true
+			return nil, err
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		listed[dir] = entries
+		return entries, nil
+	}
 	root = filepath.Clean(strings.TrimSpace(root))
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return plan
@@ -75,11 +96,11 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 		order = nil // no folder below it is another system's
 	}
 	for _, sys := range order {
-		for _, m := range MatchSuggestedFolders(root, sys, nil, extensions[sys], maxCount) {
+		for _, m := range matchSuggestedFolders(readDir, root, sys, nil, extensions[sys], maxCount) {
 			if _, taken := folderOf[m.Path]; taken {
 				continue
 			}
-			if m.GameCount <= 0 && !holdsArchive(m.Path) {
+			if m.GameCount <= 0 && !holdsArchive(readDir, m.Path) {
 				continue
 			}
 			folderOf[m.Path] = sys
@@ -105,10 +126,9 @@ func PlanFolder(root string, order []protocol.System, extensions map[protocol.Sy
 	// others' games. A walk that stops early only rules out adding a whole
 	// root.
 	seen := map[protocol.System]int{}
-	truncated := false
 	var walk func(dir string, depth int, in protocol.System, ignored bool)
 	walk = func(dir string, depth int, in protocol.System, ignored bool) {
-		entries, err := os.ReadDir(dir)
+		entries, err := readDir(dir)
 		if err != nil {
 			return
 		}
@@ -241,11 +261,11 @@ func folderNameSystem(name string, order []protocol.System) (protocol.System, bo
 
 // holdsArchive reports whether dir holds a zip, up to two levels down: the
 // scanner reads a zip in any system's folder.
-func holdsArchive(dir string) bool {
+func holdsArchive(readDir readDirFunc, dir string) bool {
 	found := false
 	var look func(string, int)
 	look = func(d string, depth int) {
-		entries, err := os.ReadDir(d)
+		entries, err := readDir(d)
 		if err != nil {
 			return
 		}
