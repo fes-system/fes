@@ -56,6 +56,11 @@ func TestPcFloppyAdf(t *testing.T) {
 	if !AdmitPcFloppyName("Workbench.ADF", true) || AdmitPcFloppyName("boot.img", true) || AdmitPcFloppyName("Workbench.adf", false) {
 		t.Fatal("names")
 	}
+	for name, want := range map[string]bool{"Workbench.ADF": true, "setup.vfd": true, "a/Workbench.adf": false} {
+		if AdmitLiveMediaName(name) != want {
+			t.Fatal("live name", name)
+		}
+	}
 	if PcFloppyDriveName(PcFloppyUnitA, true) != "DF0:" || PcFloppyDriveName(PcFloppyUnitB, true) != "DF1:" {
 		t.Fatal("drive names")
 	}

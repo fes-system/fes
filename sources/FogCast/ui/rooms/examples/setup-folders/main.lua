@@ -34,6 +34,8 @@ local screen = "ways"
 local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
+local planning = nil     -- the folder being planned, until its answer comes
+local cut_short = nil    -- the place whose plan ran out of time, for the Found screen
 
 local function changed() generation = generation + 1 end
 
@@ -80,6 +82,10 @@ end
 local function said(err)
   local s = tostring(err or "")
   s = s:gsub("^host API %d+ [%u_]+: ", ""):gsub("^host API status %d+$", "The FES didn't answer.")
+  -- A request that ran out of time says so in Go's words.
+  if s:find("deadline exceeded", 1, true) or s:find("Client.Timeout", 1, true) then
+    return "That took too long to answer. Try again, or pick a folder further in."
+  end
   return s
 end
 
@@ -411,7 +417,17 @@ local function go(to)
   changed(); publish()
 end
 
+-- Leaving a folder that is being planned stops the plan: on a share it
+-- would hold up every listing after it.
+local function stop_planning()
+  if not planning then return end
+  planning = nil
+  busy = false
+  library.cancel_plan()
+end
+
 local function open_folder(title, base, path, signed_in)
+  stop_planning()
   br = { title = title, base = base, path = path or base, signed_in = signed_in, loading = true }
   go("browse")
   local want = br
@@ -460,16 +476,25 @@ local function use_folder(path)
   busy = true
   note = "Looking through " .. place_name(path) .. "…"
   changed(); publish()
+  local want = {}
+  planning = want
   library.plan_folder(path, function(plan, err)
+    if planning ~= want then return end -- left, or another plan started
+    planning = nil
     if err then
       busy = false
       note = said(err)
       changed(); publish()
       return
     end
+    cut_short = plan.timed_out and place_name(path) or nil
     if #(plan.systems or {}) == 0 then
       busy = false
-      note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      if plan.timed_out then
+        note = place_name(path) .. " took too long to look through. Pick a folder further in."
+      else
+        note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      end
       changed(); publish()
       return
     end
@@ -769,6 +794,7 @@ local function activate_list()
 end
 
 local function back()
+  stop_planning()
   if screen == "keys" then
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then
@@ -1178,6 +1204,7 @@ local function draw_list(g, x, y, w, bottom, rows, focus_at)
 end
 
 local function folder_detail(f)
+  if f.uncounted then return "" end -- the share took too long to count it
   if (f.files or 0) > 0 then return plural(f.files, "file") end
   if (f.folders or 0) > 0 then return plural(f.folders, "folder") end
   return "empty"
@@ -1342,8 +1369,8 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local sub = total > 0 and ((cut_short and ("FES ran out of time in " .. cut_short .. ": add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = cut_short and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

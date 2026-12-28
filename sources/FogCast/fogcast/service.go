@@ -120,6 +120,7 @@ func WithSuggestionRoots(roots ...string) ServiceOption {
 }
 
 type Service struct {
+	arcade            arcadeCores
 	targetReset       func(string)
 	connectionMu      sync.Mutex
 	connection        TargetConnection

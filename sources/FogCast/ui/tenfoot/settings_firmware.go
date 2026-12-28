@@ -85,7 +85,59 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 	for i, family := range families {
 		rows = append(rows, SettingsRow{ID: fmt.Sprintf("firmware-%d", i), Label: family.Label, Value: a.settingsFirmwareValueLocked(family.Cores)})
 	}
+	for _, spec := range a.settingsSystemBIOSesLocked() {
+		rows = append(rows, SettingsRow{ID: settingsSystemBIOSRowPrefix + string(spec.System), Label: spec.Name,
+			Value: "Your own BIOS  ·  games page", Description: a.systemBIOSDescriptionLocked(spec)})
+	}
 	return rows
+}
+
+// settingsSystemBIOSRowPrefix starts the row of a system whose BIOS the host
+// reads from its games folder by itself (protocol.SystemBIOSes).
+const settingsSystemBIOSRowPrefix = "system-bios-"
+
+// settingsSystemBIOSesLocked are the systems whose BIOS the host reads from
+// the BIOS folder of their games folder, for the installed cores.
+func (a *App) settingsSystemBIOSesLocked() []protocol.SystemBIOS {
+	if a.coreInfo == nil {
+		return nil
+	}
+	var out []protocol.SystemBIOS
+	for _, spec := range protocol.SystemBIOSes {
+		for _, core := range spec.Cores {
+			if _, ok, err := a.coreInfo.Get(core); err == nil && ok && (a.allCores || a.coreReleased(core)) {
+				out = append(out, spec)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// systemBIOSDescriptionLocked says which files to put where, and where the
+// games page is.
+func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
+	var files []string
+	for _, part := range spec.Parts {
+		name := part.Label
+		if len(part.Names) > 0 {
+			name = strings.Join(part.Names, " or ")
+		}
+		if part.Optional {
+			name += " (optional)"
+		}
+		files = append(files, name)
+	}
+	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") +
+		". Add it from a browser on the games page"
+	if a.storage.page.Port != 0 {
+		text += ", " + a.contentPageValueLocked()
+	}
+	text += "."
+	if spec.Hint != "" {
+		text += " Tip: " + spec.Hint + "."
+	}
+	return text
 }
 
 // settingsFirmwareValueLocked says whether a family's models start with
@@ -129,10 +181,14 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 		return a.settingsFirmwareValueLocked(nil)
 	}
 	families := a.settingsFirmwareFamiliesLocked()
-	if len(families) == 0 {
+	bioses := a.settingsSystemBIOSesLocked()
+	if len(families) == 0 && len(bioses) == 0 {
 		return "No systems need firmware files"
 	}
 	var needs []string
+	for _, spec := range bioses {
+		needs = append(needs, spec.Name)
+	}
 	partial := 0
 	for _, family := range families {
 		switch value := a.settingsFirmwareValueLocked(family.Cores); {

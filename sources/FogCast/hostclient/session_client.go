@@ -356,6 +356,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, d
 // doJSONStatuses is doJSON for a route whose success is 200 or another
 // explicit status. Callers list only the statuses that route documents.
 func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payload any, dest any, statuses ...int) error {
+	return c.doJSONWith(ctx, c.httpClient, method, path, payload, dest, statuses...)
+}
+
+// doJSONWith is doJSONStatuses through httpClient, for a route that answers
+// slower than the ordinary timeout allows.
+func (c *Client) doJSONWith(ctx context.Context, httpClient *http.Client, method, path string, payload any, dest any, statuses ...int) error {
 	var bodyReader io.Reader = http.NoBody
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -372,7 +378,7 @@ func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payloa
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}

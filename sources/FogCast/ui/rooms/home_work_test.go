@@ -98,16 +98,16 @@ func TestHomeCallbackWorkCeiling(t *testing.T) {
 		instructions uint64
 		ops          int
 	}{
-		"main":        {3860, 0},  // 3087
-		"load":        {4540, 0},  // 3632
-		"async":       {2420, 0},  // 1935
-		"update":      {2900, 0},  // 2231-2288, by family answer order
-		"draw":        {6800, 94}, // 5443, 75
-		"on_input":    {1850, 0},  // 1477
-		"on_hover":    {470, 0},   // 376
-		"on_activate": {60, 0},    // 40
-		"on_resume":   {2680, 0},  // 2144
-		"check":       {40, 0},    // 26
+		"main":        {5040, 0},   // 4031
+		"load":        {4540, 0},   // 3632
+		"async":       {2420, 0},   // 1935
+		"update":      {2900, 0},   // 2231-2288, by family answer order
+		"draw":        {8650, 102}, // 6918, 81
+		"on_input":    {1850, 0},   // 1477
+		"on_hover":    {470, 0},    // 376
+		"on_activate": {60, 0},     // 40
+		"on_resume":   {2680, 0},   // 2144
+		"check":       {40, 0},     // 26
 	}
 	w := &workMeter{}
 	worst := map[string]callWork{}

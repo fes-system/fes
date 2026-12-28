@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
@@ -73,6 +74,9 @@ type GamesFolderEntry struct {
 	// entries left out; a count stops at browseCountLimit.
 	Folders int `json:"folders"`
 	Files   int `json:"files"`
+	// Uncounted is set when the listing ran out of time before it had
+	// counted this folder; Folders and Files are then 0.
+	Uncounted bool `json:"uncounted,omitempty"`
 }
 
 // GamesFolderListing is GET /api/v1/library/browse: a folder's folders.
@@ -87,6 +91,14 @@ type GamesFolderListing struct {
 // folder on a slow share answers quickly.
 const browseCountLimit = 5000
 
+// browseCountWorkers folders are counted at once: on a share each count
+// waits a few round trips, and the share session carries many at a time.
+const browseCountWorkers = 8
+
+// browseCountBudget is how long a listing spends counting what its folders
+// hold; folders not counted by then are listed without counts.
+var browseCountBudget = 20 * time.Second
+
 // ErrBrowseOutside is a path outside the places a person picks games from.
 var ErrBrowseOutside = errors.New("pick a folder on a network share, a USB drive or the card's games folder")
 
@@ -97,14 +109,14 @@ var kitBrowseBases = []string{appliancedata.DefaultLibraryFATRoot, kitNetworkSha
 
 // BrowseGamesFolder lists the folders in dir, which must be inside one of
 // the kit's games places, so the TV can walk to a games folder with a pad.
-func (s *Service) BrowseGamesFolder(dir string) (GamesFolderListing, error) {
+func (s *Service) BrowseGamesFolder(ctx context.Context, dir string) (GamesFolderListing, error) {
 	if s.networkShares == nil && s.usbGames == nil {
 		return GamesFolderListing{}, ErrUSBGamesUnavailable
 	}
-	return browseFolder(kitBrowseBases, dir)
+	return browseFolder(ctx, kitBrowseBases, dir)
 }
 
-func browseFolder(bases []string, dir string) (GamesFolderListing, error) {
+func browseFolder(ctx context.Context, bases []string, dir string) (GamesFolderListing, error) {
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) || !withinAny(bases, dir) {
 		return GamesFolderListing{}, ErrBrowseOutside
@@ -131,14 +143,63 @@ func browseFolder(bases []string, dir string) (GamesFolderListing, error) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		folders, files := countFolder(path)
-		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path, Folders: folders, Files: files})
+		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path})
 	}
+	countFolders(ctx, listing.Folders)
 	sort.Slice(listing.Folders, func(i, j int) bool {
 		return strings.ToLower(listing.Folders[i].Name) < strings.ToLower(listing.Folders[j].Name)
 	})
 	return listing, nil
 }
+
+// countFolders fills in what each folder holds, several at a time, until
+// ctx ends or browseCountBudget passes; a count still running then is left
+// to finish by itself and its folder is marked Uncounted.
+func countFolders(ctx context.Context, entries []GamesFolderEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, browseCountBudget)
+	defer cancel()
+	count := browseCount
+	type counted struct{ i, folders, files int }
+	jobs := make(chan int)
+	results := make(chan counted, len(entries))
+	paths := make([]string, len(entries))
+	for i := range entries {
+		paths[i] = entries[i].Path
+		entries[i].Uncounted = true
+	}
+	for w := 0; w < min(browseCountWorkers, len(entries)); w++ {
+		go func() {
+			for i := range jobs {
+				folders, files := count(paths[i])
+				results <- counted{i, folders, files}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for i := range paths {
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	for done := 0; done < len(entries); done++ {
+		select {
+		case r := <-results:
+			entries[r.i].Folders, entries[r.i].Files, entries[r.i].Uncounted = r.folders, r.files, false
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// browseCount is countFolder; a test swaps in a count that stalls.
+var browseCount = countFolder
 
 func countFolder(dir string) (folders, files int) {
 	f, err := os.Open(dir)

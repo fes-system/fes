@@ -60,7 +60,8 @@ class CheckGoVetTests(unittest.TestCase):
                 return 'internal/agent/x_test.go:10:2: copylocks'
             return ''
 
-        with patch.object(check_govet, 'vet_module', side_effect=fake_vet):
+        with patch.object(check_govet, 'vet_module', side_effect=fake_vet), \
+                patch.object(check_govet, 'build_mac_client', return_value='store_stage.go:132:79: undefined'):
             failures = check_govet.run_all(root)
         expected_calls = [
             (lane['GOARCH'], module)
@@ -68,7 +69,10 @@ class CheckGoVetTests(unittest.TestCase):
             for module in check_deadcode.MODULES
         ]
         self.assertEqual(calls, expected_calls)
-        self.assertEqual(failures, [('linux/arm', 'sources/FogCast', 'internal/agent/x_test.go:10:2: copylocks')])
+        self.assertEqual(failures, [
+            ('linux/arm', 'sources/FogCast', 'internal/agent/x_test.go:10:2: copylocks'),
+            ('darwin/arm64', 'sources/FogCast', 'store_stage.go:132:79: undefined'),
+        ])
 
     def test_main_returns_nonzero_and_prints_failures(self):
         err = io.StringIO()
