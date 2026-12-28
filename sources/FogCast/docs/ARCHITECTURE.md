@@ -3179,6 +3179,7 @@ bundle built for another base contract cannot go first, so it only reports
 that the image will hold that bundle back. It also requests an authenticated,
 read-only capacity estimate for the image size and hash before uploading. The
 agent reports current release-volume space, estimated unprotected image bytes
+(including a previous image that `Stage` may give up)
 and whether an independent FESDATA3 spill is available. It refuses early when
 the image cannot fit directly and either no spill or no prunable image exists.
 On FAT, it also refuses if an intentionally generous upper bound for all
@@ -3419,7 +3420,15 @@ volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are
 deleted; after a verified spill, unprotected images may already have been
-pruned before a remaining shortage is detected. Protected images stay intact.
+pruned before a remaining shortage is detected. Protected images stay intact,
+with one exception. When pruning is not enough, `Stage` gives up the previous
+image, which confirming the new image would drop anyway. It does so only when
+that makes enough room, the known-good and factory images both verify, no
+update, trial or rollback is pending, and the image is neither pinned nor
+loop-backed. The boot fallback is first rewritten to the factory image, then
+`state.json` stops naming the image, and only then is it deleted, so an
+interruption leaves a bootable selection and a retry can finish the release.
+Until the new image is confirmed, known-good and factory are the way back.
 `internal/appliancedata` owns the optional FESDATA3 bind at agent startup.
 The FES bootstrap owns fallback ordering, Linux mounts, loops, and the
 watchdog. The bootstrap records its selected image in
