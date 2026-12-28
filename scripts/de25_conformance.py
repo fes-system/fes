@@ -6,8 +6,8 @@ is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
 FogCast CLI commands (a fixture:<name> argument is that fixture's path, and a
-game:<name> argument a file of the core's staged test game), pad buttons, and host API steps, which read a path or put a
-JSON body to it.  A step
+game:<name> argument a file of the core's staged test game), pad buttons, and
+host API steps, which read a path or put a JSON body to it.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
