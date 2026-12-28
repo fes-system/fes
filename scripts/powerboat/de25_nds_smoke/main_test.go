@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/host"
@@ -605,7 +606,9 @@ func TestRun(t *testing.T) {
 		"clock-generation", "clock-stale", "clock-red", "clock-wrong", "clock-stop",
 		"wdepth-generation", "wdepth-stale", "wdepth-panels-wrong", "wdepth-status-wrong",
 		"wdepth-z-wrong", "wdepth-wrong", "wdepth-stop"} {
-		t.Run(fault, func(t *testing.T) {
+		// In-memory receipts consume no tap blocks. Keep them independent
+		// of host scheduling and run the observation timeouts in virtual time.
+		run := func(t *testing.T) {
 			var in inputs
 			in.PackageID = strings.Repeat("c", 64)
 			in.Descriptor.Build.ID = strings.Repeat("a", 32)
@@ -701,7 +704,7 @@ func TestRun(t *testing.T) {
 					offset := []uint32{0, 303, 700}[i]
 					metric, ok := s.report[action+"_audio"].(beaconAudio)
 					want := []int{800, 799, 0}[i]
-					if !ok || metric.FirstBlock != offset+1 || metric.LastBlock != offset+304 || metric.Quiet != 5120 || metric.Observed != 33792 || metric.Samples != want {
+					if !ok || metric.FirstBlock != offset+1 || metric.LastBlock != offset+304 || metric.Quiet != 5120 || metric.InFlight != 0 || metric.Observed != 33792 || metric.Samples != want {
 						t.Fatal("missing audio check", action)
 					}
 				}
@@ -742,6 +745,45 @@ func TestRun(t *testing.T) {
 				if err != nil || !bytes.Equal(raw, append([]byte("P6\n512 192\n255\n"), picture(1)...)) {
 					t.Fatal("missing raw frame")
 				}
+			}
+		}
+		t.Run(fault, func(t *testing.T) { synctest.Test(t, run) })
+	}
+}
+
+// The tap keeps recording while the input receipt is in flight. A reset
+// must stay silent for the full check even when the target is slow.
+func TestBeaconDelayedReceipt(t *testing.T) {
+	for _, noisy := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			const delay = 750 * time.Millisecond
+			var data bytes.Buffer
+			// 38 batches only cover the preroll and the first 704 ms.
+			for n := 0; n < 74; n++ {
+				h := protocol.RawAudioStreamHeader{SampleRate: 48000, Channels: 2, PayloadBytes: 4096, FirstSequence: uint32(n*8 + 1), Sequence: uint32(n*8 + 8), MonoNS: 1 + uint64(n)*1024*1000000000/48000}
+				raw, err := protocol.EncodeRawAudioStreamHeader(h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data.Write(raw[:])
+				var batch [4096]byte
+				if noisy && n == 41 {
+					batch[0], batch[2] = 1, 1
+				}
+				data.Write(batch[:])
+			}
+			var m beaconAudio
+			var presses int
+			err := m.measure(&data, "8", 0, false, func() error {
+				presses++
+				time.Sleep(delay)
+				return nil
+			})
+			if presses != 1 || noisy != (err != nil) || noisy && !strings.Contains(err.Error(), "unexpected stereo pair") {
+				t.Errorf("noisy=%v, presses=%d, result=%+v, error=%v", noisy, presses, m, err)
+			}
+			if !noisy && (m.InFlight != 36000 || m.Observed-m.InFlight < 33600) {
+				t.Errorf("only %d pairs after input including 36000 waiting on receipt", m.Observed)
 			}
 		})
 	}

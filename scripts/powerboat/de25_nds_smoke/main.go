@@ -337,8 +337,8 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 // adjacent blocks in one FESA chunk. Keep the stream open across the
 // input so a one-frame hit is still present when its picture arrives.
 type beaconAudio struct {
-	FirstBlock, LastBlock                    uint32
-	Quiet, Observed, Start, Samples, Changes int
+	FirstBlock, LastBlock                              uint32
+	Quiet, InFlight, Observed, Start, Samples, Changes int
 }
 
 func (s *smoke) checkAudio(ctx context.Context, id protocol.RuntimeInputIdentity, action string, hit bool, lastBlock *uint32, press func() error) error {
@@ -427,7 +427,8 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, lastBlock uint32,
 	edges := beaconEdges()
 	phase := tapPhase{high: beaconBusHz}
 	const quietPairs = protocol.AudioSampleRate / 10
-	for a.Observed < 7*quietPairs {
+	want := 7 * quietPairs
+	for a.Observed < want {
 		var raw [protocol.RawAudioStreamHeaderBytes]byte
 		if _, err := io.ReadFull(body, raw[:]); err != nil {
 			return err
@@ -462,9 +463,15 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, lastBlock uint32,
 			}
 			a.Quiet += len(data) / 4
 			if a.Quiet >= quietPairs {
+				// The tap continues while SendEvent waits for a receipt.
+				// Check those samples too, then allow the full 700 ms
+				// after the acknowledgement, even for a silent reset.
+				before := time.Now()
 				if err := press(); err != nil {
 					return err
 				}
+				a.InFlight = int((time.Since(before)*protocol.AudioSampleRate + time.Second - 1) / time.Second)
+				want += a.InFlight
 			}
 			continue
 		}
@@ -544,16 +551,23 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 		{"pen-score", down, up, 2},
 		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 0},
 	} {
+		// Beacon responds only to edges. Hold the input while reading
+		// the tap, then check the new score. A slow FV56 capture must
+		// not stall the stream. Release even on a bad sound or frame.
+		pressed := false
 		err = s.checkAudio(ctx, id, step.name, step.score != 0, &lastBlock, func() error {
-			if err := source.SendEvent(ctx, step.press, time.Now()); err != nil {
-				return err
-			}
-			next, err := s.observe(ctx, id, step.name, beaconRGB[step.score], f.Meta.Sequence)
-			release, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			f = next
-			return errors.Join(err, source.SendEvent(release, step.release, time.Now()))
+			sendErr := source.SendEvent(ctx, step.press, time.Now())
+			pressed = sendErr == nil
+			return sendErr
 		})
+		if err == nil {
+			f, err = s.observe(ctx, id, step.name, beaconRGB[step.score], f.Meta.Sequence)
+		}
+		if pressed {
+			release, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			err = errors.Join(err, source.SendEvent(release, step.release, time.Now()))
+			cancel()
+		}
 		if err != nil {
 			return fmt.Errorf("%s input, picture or audio: %w", step.name, err)
 		}

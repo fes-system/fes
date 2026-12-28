@@ -334,8 +334,12 @@ Each Stop must return idle and a second status read must confirm it.
    and full RGB24 hashes together when changing a guest.
    For each input, keep one FESA stream open from the same package and
    generation. Require uninterrupted 128-pair PCM2 blocks at 48 kHz,
-   including 100 ms of silence before input. Read at least 700 ms after
-   input. A and pen each start one frame of centered noise on channel 14.
+   including 100 ms of silence before input. Read the pairs recorded
+   while waiting for the press receipt (`InFlight`, rounded up at 48 kHz)
+   plus at least 700 ms more. Beacon scores on an edge, so hold the press
+   until after the audio check and the raw picture. Release even if
+   either check fails. A and pen each start one frame of centered noise
+   on channel 14.
    The 10-bit DAC rounds down to −1024 and +960. Require 797–803 contiguous
    equal-channel pairs starting negative. Check all 83 sign changes against
    the channel 14 noise sequence. Each bit lasts 2,048 guest bus ticks.
