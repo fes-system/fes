@@ -734,11 +734,26 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
-	if _, ok := parseSettingsLibraryRowID(id); ok {
-		if a.settingsLibrariesDirty {
-			return settingsRemoveHint(kind, "save", "Left/Right system", leave)
+	if _, choice, ok := parseSettingsFolderChoiceID(id); ok {
+		switch {
+		case choice == settingsFolderSystem && a.settingsLibrariesDirty:
+			return settingsActionHint(kind, "save", "Left/Right system", leave)
+		case choice == settingsFolderSystem:
+			return "Left/Right system  " + backWord(kind) + " " + leave
+		case choice == settingsFolderChange:
+			return settingsActionHint(kind, "pick a folder", "", leave)
+		default:
+			return settingsActionHint(kind, "remove", "", leave)
 		}
-		return "Left/Right system  " + westWord(kind) + " remove  " + backWord(kind) + " " + leave
+	}
+	if index, ok := parseSettingsLibraryRowID(id); ok {
+		if a.settingsLibrariesDirty {
+			return settingsActionHint(kind, "save", "", leave)
+		}
+		if a.settingsFolderOpen == index+1 {
+			return settingsRemoveHint(kind, "hide choices", "", leave)
+		}
+		return settingsRemoveHint(kind, "change", "", leave)
 	}
 	if _, ok := parseSettingsFirmwareRowID(id); ok {
 		return settingsActionHint(kind, "details", "", leave)

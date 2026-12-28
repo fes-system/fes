@@ -191,8 +191,18 @@ local function share_items()
   return items
 end
 
+-- Settings › Games folders › Change folder: the games folder this screen
+-- picks a new place for, or nil.
+local function replacing()
+  local st = room.setup_status() or {}
+  if (st.replace_id or "") == "" then return nil end
+  return { id = st.replace_id, system = st.replace_system or "", root = st.replace_root or "" }
+end
+
 local function drive_items()
   local items = {}
+  -- Changing a folder may move it back onto the card.
+  if replacing() then items[1] = { kind = "card" } end
   for _, d in ipairs(drives.list) do
     if d.present ~= false then items[#items + 1] = { kind = "drive", drive = d } end
   end
@@ -213,6 +223,8 @@ local function have_games()
 end
 
 local function way_buttons()
+  -- Changing one folder: leaving keeps the folder it had.
+  if replacing() then return { { label = "Cancel", action = "games_places_done" } } end
   local list = {}
   if have_games() then list[#list + 1] = { label = in_setup() and "Continue" or "See what FES found", op = "found" } end
   list[#list + 1] = in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE
@@ -275,7 +287,7 @@ local function screen_buttons()
   if screen == "found" then return found_buttons() end
   if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
   if screen == "browse" then
-    return { { label = "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+    return { { label = replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
   if screen == "shares" then return { { label = "Back", op = "back" } } end
   return {}
@@ -470,9 +482,49 @@ local function follow_scan(prev)
   end)
 end
 
+-- Change folder: the picked folder takes the place of that one, for the
+-- same system; then back to Settings, where its scan shows.
+local function replace_folder(path, r)
+  busy = true
+  note = "Saving…"
+  changed(); publish()
+  library.folders_state(function(state, state_err)
+    if state_err or not state then
+      busy = false
+      note = said(state_err or "Can't read the games folders right now.")
+      changed(); publish()
+      return
+    end
+    local roots, found = {}, false
+    for _, lib in ipairs(state.libraries or {}) do
+      if lib.id == r.id then
+        found = true
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = path }
+      else
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
+      end
+    end
+    if not found then roots[#roots + 1] = { system = r.system, root = path } end
+    library.save_folders(roots, function(_, save_err)
+      busy = false
+      if save_err then
+        note = said(save_err)
+        changed(); publish()
+        return
+      end
+      rooms.back()
+    end)
+  end)
+end
+
 -- Use this folder: sort it into systems and add those folders.
 local function use_folder(path)
   if busy then return end
+  local r = replacing()
+  if r then
+    replace_folder(path, r)
+    return
+  end
   busy = true
   note = "Looking through " .. place_name(path) .. "…"
   changed(); publish()
@@ -762,6 +814,9 @@ local function activate_ways()
     return true
   elseif item.kind == "server" then
     open_server(item.server.address, item.server.name or "", nil)
+    return true
+  elseif item.kind == "card" then
+    open_folder("This FES's card", FAT_GAMES, FAT_GAMES, nil)
     return true
   elseif item.kind == "drive" then
     pick_drive(item.drive)
@@ -1179,7 +1234,7 @@ local function draw_share_card(g, x, y, w, h)
 end
 
 local function draw_usb_card(g, x, y, w, h)
-  local cy = S.panel(g, x, y, w, h, "ON A USB DRIVE")
+  local cy = S.panel(g, x, y, w, h, replacing() and "ON A DRIVE" or "ON A USB DRIVE")
   local ix, iw = x + 8, w - 16
   if drives.unavailable then
     card_text(g, "USB drives for games work on a kit.", ix, cy + 4, iw, { on = "raised" })
@@ -1190,8 +1245,8 @@ local function draw_usb_card(g, x, y, w, h)
   local first, last = items_window(items, 3, room_for)
   cy = cy + 2
   for i = first, last do
-    local d = items[i].drive
-    local detail = (d.error or "") ~= "" and said(d.error) or (d.games and "Has games" or "No games found yet")
+    local d = items[i].drive or { label = "This FES's card" }
+    local detail = (d.error or "") ~= "" and said(d.error) or (not items[i].drive and "Its games folder") or (d.games and "Has games" or "No games found yet")
     plate(g, ix, cy, iw, ROW_H, string.upper((d.label ~= "" and d.label) or "USB drive"), detail, card_focus(3, i))
     retro.hit(g, "item:3:" .. i, ix, cy, iw, ROW_H)
     cy = cy + ROW_H + ROW_GAP
@@ -1289,8 +1344,12 @@ function draw()
   local list = screen_buttons()
 
   if screen == "ways" then
-    y = S.title(g, "WHERE ARE YOUR GAMES?", x, y, w)
-    y = S.text(g, note ~= "" and note or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local r = replacing()
+    local label = r and system_label(r.system) or ""
+    y = S.title(g, r and retro.fit(g, "A NEW FOLDER FOR " .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
+    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. FES reads it instead of " .. place_name(r.root) .. ".")
+      or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files."
+    y = S.text(g, note ~= "" and note or intro, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local gap = 8
     local cw = math.floor((w - 2 * gap) / 3)
     local ch = buttons_y - 10 - y

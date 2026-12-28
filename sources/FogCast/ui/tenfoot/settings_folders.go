@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,8 +66,27 @@ func (a *App) focusSettingsFolderSystemLocked() {
 // three ways in as setup's Games step (the games page, network shares, USB
 // drives), opened over Home. Done or B comes back here.
 func (a *App) openGamesPlacesLocked() {
-	if a.room != nil && a.room.ID() == gamesPlacesRoomID {
+	a.gamesPlacesReplace = nil
+	a.openGamesPlacesRoomLocked()
+}
+
+// changeSettingsFolderLocked is a games folder's Change folder: the games
+// screen picks a new place for it, keeping its system.
+func (a *App) changeSettingsFolderLocked(index int) {
+	if index < 0 || index >= len(a.settingsDraftLibraries) || a.settingsLibrariesDirty {
+		return
+	}
+	lib := a.settingsDraftLibraries[index]
+	a.gamesPlacesReplace = &lib
+	a.openGamesPlacesRoomLocked()
+}
+
+func (a *App) openGamesPlacesRoomLocked() {
+	if a.room != nil && a.room.ID() == gamesPlacesRoomID && a.gamesPlacesReplace == nil {
 		// Settings over that very screen: going back is the way there.
+		// Changing a folder opens the screen again on top of it (setup's
+		// Found screen opens Settings for that), and leaving that one comes
+		// back here.
 		a.closeSettingsLocked()
 		return
 	}
@@ -113,8 +133,16 @@ func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 		return
 	}
 	a.gamesPlacesFromSettings = false
+	replaced := a.gamesPlacesReplace
+	a.gamesPlacesReplace = nil
+	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
+	if replaced != nil {
+		// Back on the folder that was changed, once the folders arrive.
+		a.settingsFocusSystem = replaced.System
+		return
+	}
 	a.focusSettingsRowLocked(settingsAddGamesID)
 }
 
@@ -175,6 +203,13 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 			Value:       a.settingsFolderValueLocked(library),
 			Description: a.settingsFolderDescriptionLocked(library),
 		})
+		if a.settingsFolderOpen == i+1 {
+			rows = append(rows,
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
+			)
+		}
 	}
 	rescanVal := "Scan now"
 	if a.settingsScan.Running {
@@ -525,6 +560,64 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 			}
 		}
 	}()
+}
+
+// A games folder's choices, shown under it once it is picked.
+const (
+	settingsFolderChange = "change"
+	settingsFolderSystem = "system"
+	settingsFolderRemove = "remove"
+)
+
+func settingsFolderChoiceID(index int, choice string) string {
+	return fmt.Sprintf("library-%d-%s", index, choice)
+}
+
+func parseSettingsFolderChoiceID(id string) (int, string, bool) {
+	rest, ok := strings.CutPrefix(id, "library-")
+	if !ok {
+		return 0, "", false
+	}
+	num, choice, ok := strings.Cut(rest, "-")
+	if !ok {
+		return 0, "", false
+	}
+	index, err := strconv.Atoi(num)
+	if err != nil {
+		return 0, "", false
+	}
+	switch choice {
+	case settingsFolderChange, settingsFolderSystem, settingsFolderRemove:
+		return index, choice, true
+	}
+	return 0, "", false
+}
+
+// handleSettingsFolderChoiceLocked runs one of a games folder's choices.
+func (a *App) handleSettingsFolderChoiceLocked(cmd Command, index int, choice string) {
+	if !a.settingsHydrated || index < 0 || index >= len(a.settingsDraftLibraries) {
+		return
+	}
+	switch choice {
+	case settingsFolderChange:
+		if cmd == CmdSelect {
+			a.changeSettingsFolderLocked(index)
+		}
+	case settingsFolderSystem:
+		switch cmd {
+		case CmdLeft, CmdRight:
+			a.cycleSettingsFolderSystemLocked(index, cmd == CmdLeft)
+		case CmdSelect:
+			if a.settingsLibrariesDirty {
+				a.saveSettingsLibrariesLocked()
+			}
+		}
+	case settingsFolderRemove:
+		if cmd == CmdSelect {
+			a.settingsFolderOpen = 0
+			a.removeSettingsLibraryLocked(index)
+		}
+	}
 }
 
 // settingsFolderDescriptionLocked says what a folder is for and, for a system
