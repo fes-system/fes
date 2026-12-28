@@ -983,6 +983,13 @@ func (s *ProgramService) launchWithRetainer(
 				execTimeout = tb + controlTimeout
 			}
 		}
+		if prog.media1Format == packagestore.C64TapeFormat {
+			// A full TAP transfers after the D64. Neither transfer extends
+			// the other's ACK deadline.
+			if tb, err := computer.C64TapeTransferBudget(len(prog.disk), p.limits.Timeout); err == nil {
+				execTimeout += tb
+			}
+		}
 	}
 	controlDeadline := p.limits.Now().Add(execTimeout)
 	control, cancel := context.WithTimeout(ctx, execTimeout)
@@ -998,11 +1005,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	releaseStorage()
 	view.State, view.Held = ProgramRunning, false
-	if program := plan.state.program; program != nil && len(program.tape) != 0 {
+	if program := plan.state.program; program != nil && len(program.tape) != 0 && program.media0Format != packagestore.C64DiskFormat {
 		sum := sha256.Sum256(program.tape)
 		view.TapeSHA256, view.TapeBytes = hex.EncodeToString(sum[:]), len(program.tape)
 	}
-	if program := plan.state.program; program != nil && len(program.disk) != 0 {
+	if program := plan.state.program; program != nil && len(program.disk) != 0 && program.media1Format != packagestore.C64TapeFormat {
 		sum := sha256.Sum256(program.disk)
 		view.DiskSHA256, view.DiskBytes = hex.EncodeToString(sum[:]), len(program.disk)
 	}
@@ -1016,6 +1023,15 @@ func (s *ProgramService) launchWithRetainer(
 		romLink = &cp
 	}
 	p.viewMu.Lock()
+	// A restored D64 can differ from the immutable image in the launch plan.
+	if program := plan.state.program; program != nil && program.standardCore {
+		if disk := p.mediaUnits[protocol.C64DiskUnit]; disk.format == packagestore.C64DiskFormat {
+			view.DiskSHA256, view.DiskBytes = disk.sha256, disk.bytes
+		}
+		if tape := p.mediaUnits[protocol.C64TapeUnit]; tape.format == packagestore.C64TapeFormat {
+			view.TapeSHA256, view.TapeBytes = tape.sha256, tape.bytes
+		}
+	}
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
 		p.capabilities = c.Capabilities()

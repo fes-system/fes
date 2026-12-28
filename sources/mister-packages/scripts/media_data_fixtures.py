@@ -12,6 +12,7 @@ OUTPUT = ROOT / "testdata/media-data-v1/atari-st.json"
 
 RECORDS = {
     "atari-st": (b"FESDISK1", "fes.atari-st", "atari-st-desktop", b"fes.atari-st-floppy.image"),
+    "c64": (b"FESD6410", "fes.c64", "basic-lab", b"fes.c64-disk.image"),
     "pcxt": (b"FESPCXT1", "fes.pcxt-dos", "dos-game", b"fes.pcxt-floppy.image"),
     "save-memory": (b"FESSAVM1", "fes.amiga-cd32", "cd-game", b"fes.save-memory.image"),
 }
@@ -108,6 +109,7 @@ def main():
     args = parser.parse_args()
     for path, value in [(OUTPUT, lambda: fixture(737280)),
                         (OUTPUT.with_name("atari-st-geometry.json"), lambda: fixture(839680)),
+                        (OUTPUT.with_name("c64-disk.json"), lambda: fixture(174848, "c64")),
                         (OUTPUT.with_name("pcxt-floppy.json"), lambda: fixture(368640, "pcxt")),
                         (OUTPUT.with_name("save-memory.json"), lambda: fixture(1024, "save-memory")),
                         (OUTPUT.with_name("ata-disk-delta.json"), delta_fixture)]:

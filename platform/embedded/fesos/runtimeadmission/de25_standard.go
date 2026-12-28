@@ -95,6 +95,8 @@ var de25MachineInterfaces = []DE25MachineInterface{
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtariStFloppyWriteID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaAtariStFloppyID}},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtariStFloppyGeometryID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMediaAtariStFloppyID}},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaC64DiskID, Major: 1, Minor: 0, Required: true}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaC64DiskWriteID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaC64DiskID}},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaC64TapeID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaC64DiskID}},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcxtFloppyID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcxtFloppyWriteID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaPcxtFloppyID}},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
@@ -179,9 +181,12 @@ var de25StandardCores = []DE25StandardCore{
 		ID: "fes.c64",
 		Interfaces: []DE25StandardInterface{
 			{ID: c.FesComputerInterfaceMediaC64DiskID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfaceMediaC64DiskWriteID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfaceMediaC64TapeID, Major: 1, Minor: 0, Required: true},
 			{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true},
 		},
 		FirmwareBytes: [2]int64{36864, 0},
+		ABIMinor:      1,
 		Gamepad:       true,
 	},
 	{
@@ -328,6 +333,10 @@ func capabilityBitForInterface(ifaceID string) uint32 {
 		return c.FesComputerCapabilityVideoSessionDisplay
 	case c.FesComputerInterfaceMediaSpectrumTapeID:
 		return c.FesComputerCapabilityMediaSpectrumTape
+	case c.FesComputerInterfaceMediaC64DiskWriteID:
+		return c.FesComputerCapabilityMediaC64DiskWrite
+	case c.FesComputerInterfaceMediaC64TapeID:
+		return c.FesComputerCapabilityMediaC64Tape
 	case c.FesComputerInterfaceMediaC64DiskID:
 		return c.FesComputerCapabilityMediaC64Disk
 	case c.FesComputerInterfaceMediaAtariStFloppyID:
@@ -568,6 +577,7 @@ func CheckDE25DeclaredInterfaces(d corepackage.Descriptor) (uint16, error) {
 		{c.FesComputerInterfaceMediaSpectrumDiskID, c.FesComputerSpectrumDiskUnit},
 		{c.FesComputerInterfaceMediaZx81TapeID, c.FesComputerZx81TapeUnit},
 		{c.FesComputerInterfaceMediaC64DiskID, c.FesComputerC64DiskUnit},
+		{c.FesComputerInterfaceMediaC64TapeID, c.FesComputerC64TapeUnit},
 		{c.FesComputerInterfaceMediaPcxtFloppyID, c.FesComputerPcxtFloppyUnit},
 		{c.FesComputerInterfaceMediaAtariStFloppyID, c.FesComputerAtariStFloppyUnit},
 	}

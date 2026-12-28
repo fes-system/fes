@@ -375,7 +375,7 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 		source.machineModel = protocol.DeclaresMachineModel(descriptor)
 	}
 	source.initialMedia = initial
-	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && corepackage.DeclaresWritablePcxtFloppy(descriptor)) {
+	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && (corepackage.DeclaresWritablePcxtFloppy(descriptor) || corepackage.DeclaresWritableC64Disk(descriptor))) {
 		source.activationBudget = 300 * time.Second
 	}
 	if descriptor.Format == 4 {
@@ -449,6 +449,8 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 		expected := protocol.AtariStFloppyInterface()
 		if s.initialMedia.InterfaceID == protocol.PcxtFloppyInterface().ID {
 			expected = protocol.PcxtFloppyInterface()
+		} else if s.initialMedia.InterfaceID == protocol.C64DiskInterface().ID {
+			expected = protocol.C64DiskInterface()
 		} else if s.initialMedia.InterfaceID != "" && s.initialMedia.InterfaceID != expected.ID {
 			return false
 		}
@@ -475,8 +477,10 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 				return false
 			}
 		} else if s.machineModel {
-			// A family core keeps its own unit 0 medium, inserted after Start.
-			if status.PersistenceMode != "persistent" || (ok && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
+			// A writable C64 disk arrives with the model settings. Its
+			// identity and binding were checked above. Otherwise start empty.
+			if status.PersistenceMode != "persistent" || (s.initialMedia != nil && s.initialMedia.InterfaceID != protocol.C64DiskInterface().ID) ||
+				(s.initialMedia == nil && ok && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
 				return false
 			}
 		} else if ok && (u.Interface != protocol.AtaDiskInterface() || u.State != protocol.MediaUnitEmpty || u.Persistence != nil) {

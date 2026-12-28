@@ -181,6 +181,8 @@ func standardMediaTransferBudget(format string, size int, step time.Duration) (t
 			return 0, computer.ErrArgument
 		}
 		return 30 * time.Second, nil
+	case packagestore.C64TapeFormat:
+		return computer.C64TapeTransferBudget(size, step)
 	case packagestore.C64DiskFormat:
 		return computer.C64DiskTransferBudget(size, step)
 	default:
@@ -477,10 +479,13 @@ func (p *programService) setupStandardCore(
 		var canonicalLayout, canonicalGame, canonicalRev string
 		var canonicalPersistent bool
 		if unit == 0 && !p.skipPersistence && initGameID != "" && initBaseSHA != "" &&
-			(format == packagestore.AtariStFloppyFormat || format == packagestore.PcxtFloppyFormat) {
+			(format == packagestore.AtariStFloppyFormat || format == packagestore.PcxtFloppyFormat ||
+				(format == packagestore.C64DiskFormat && c.Capabilities()&cg.FesComputerCapabilityMediaC64DiskWrite != 0)) {
 			canonicalLayout = packagestore.LayoutAtariStFloppy
 			if format == packagestore.PcxtFloppyFormat {
 				canonicalLayout = packagestore.LayoutPcxtFloppy
+			} else if format == packagestore.C64DiskFormat {
+				canonicalLayout = packagestore.LayoutC64Disk
 			}
 			canonicalGame = initGameID
 			baseSHA = initBaseSHA
@@ -502,7 +507,7 @@ func (p *programService) setupStandardCore(
 				}
 				image = saved
 			}
-		} else if !p.skipPersistence && limit > 0 {
+		} else if !p.skipPersistence && limit > 0 && format != packagestore.C64TapeFormat {
 			key := p.mediaSaveKey(program.identity, unit, baseSHA)
 			if saved, ok, err := p.store.LoadSavedMedia(ctx, key, limit); err == nil && ok && len(saved) == len(image) {
 				image = saved
@@ -542,7 +547,7 @@ func (p *programService) setupStandardCore(
 		return nil
 	}
 
-	if err := loadUnit(0, program.media0Format, program.media0BaseSHA, program.tape, int64(len(program.tape)), false); err != nil {
+	if err := loadUnit(0, program.media0Format, program.media0BaseSHA, program.tape, int64(len(program.tape)), program.media0Format == packagestore.C64DiskFormat); err != nil {
 		return err
 	}
 	if p.launchOptions != nil && len(p.launchOptions.Floppies) > 0 {
@@ -565,7 +570,7 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 	} else if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat && program.media1Format != packagestore.AtapiCdFormat {
-		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), true); err != nil {
+		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), program.media1Format != packagestore.C64TapeFormat); err != nil {
 			return err
 		}
 	}
@@ -688,7 +693,15 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 			return c.LoadPcxtFloppy(ctx, data, false, deadline)
 		}
 		return c.InsertMedia(ctx, unit, data, 512, 3<<20, false, deadline)
+	case packagestore.C64TapeFormat:
+		if unit != protocol.C64TapeUnit || c.Capabilities()&cg.FesComputerCapabilityMediaC64Tape == 0 || !protocol.ValidC64Tape(data) {
+			return computer.ErrArgument
+		}
+		return c.InsertMedia(ctx, unit, data, cg.FesComputerC64TapeMinBytes, cg.FesComputerC64TapeMaxBytes, !live, deadline)
 	case packagestore.C64DiskFormat:
+		if unit != protocol.C64DiskUnit || c.Capabilities()&cg.FesComputerCapabilityMediaC64Disk == 0 {
+			return computer.ErrArgument
+		}
 		if live {
 			return c.InsertMedia(ctx, unit, data, cg.FesComputerC64DiskBytes, cg.FesComputerC64DiskBytes, false, deadline)
 		}
@@ -1193,10 +1206,28 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	if format == "" && libBinding != nil {
 		if isPCFloppy {
 			format = packagestore.PcFloppyFormat
+		} else if c.Capabilities()&cg.FesComputerCapabilityMediaC64Disk != 0 {
+			format = packagestore.C64DiskFormat
 		} else if c.Capabilities()&cg.FesComputerCapabilityMediaPcxtFloppy != 0 {
 			format = packagestore.PcxtFloppyFormat
 		} else {
 			format = packagestore.AtariStFloppyFormat
+		}
+	}
+	// Validate the unit, format and immutable source before freezing the old disk.
+	if c.Capabilities()&cg.FesComputerCapabilityMediaC64Disk != 0 {
+		switch unit {
+		case protocol.C64DiskUnit:
+			if format != packagestore.C64DiskFormat || int64(len(data)) != protocol.C64DiskBytes ||
+				(libBinding != nil && (c.Capabilities()&cg.FesComputerCapabilityMediaC64DiskWrite == 0 ||
+					libBinding.BaseMediaID != sha256HexBytes(data))) {
+				return computer.ErrArgument
+			}
+		case protocol.C64TapeUnit:
+			if libBinding != nil || c.Capabilities()&cg.FesComputerCapabilityMediaC64Tape == 0 ||
+				format != packagestore.C64TapeFormat || !protocol.ValidC64Tape(data) {
+				return computer.ErrArgument
+			}
 		}
 	}
 	if isPCFloppy && format != packagestore.PcFloppyFormat && format != "" {
@@ -1277,6 +1308,8 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 			canonicalLayout = packagestore.LayoutAtariStFloppy
 			if format == packagestore.PcxtFloppyFormat {
 				canonicalLayout = packagestore.LayoutPcxtFloppy
+			} else if format == packagestore.C64DiskFormat {
+				canonicalLayout = packagestore.LayoutC64Disk
 			}
 			canonicalGame = libBinding.GameID
 			canonicalPersistent = true
@@ -1335,11 +1368,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	}
 	p.viewMu.Lock()
 	p.mediaUnits[unit] = st
-	if unit == 0 {
-		view.TapeSHA256, view.TapeBytes = sumHex, len(payload)
-	} else {
-		view.DiskSHA256, view.DiskBytes = sumHex, len(payload)
-	}
+	view.setMediaDigest(unit, format, sumHex, len(payload))
 	p.view = view
 	p.viewMu.Unlock()
 	return nil
@@ -1456,12 +1485,10 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 		return p.fail(err)
 	}
 	p.viewMu.Lock()
-	p.mediaUnits[unit] = programMediaUnitState{}
-	if unit == 0 {
-		view.TapeSHA256, view.TapeBytes = "", 0
-	} else {
-		view.DiskSHA256, view.DiskBytes = "", 0
+	if mounted {
+		view.setMediaDigest(unit, p.mediaUnits[unit].format, "", 0)
 	}
+	p.mediaUnits[unit] = programMediaUnitState{}
 	p.view = view
 	p.viewMu.Unlock()
 	return nil
@@ -1550,6 +1577,16 @@ type writableMediaEndpoint interface {
 	CaptureWritableMediaFrozen(ctx context.Context, unit uint8) ([]byte, bool, bool, error)
 	MarkMediaSaved(ctx context.Context, unit uint8) error
 	ResumeMedia(ctx context.Context, unit uint8) error
+}
+
+// C64 maps the drive to unit 0 and the Datassette to unit 1. Keep the
+// public disk and tape fields tied to the device through save and eject.
+func (v *ProgramServiceStatus) setMediaDigest(unit uint8, format, digest string, size int) {
+	if format == packagestore.C64TapeFormat || (unit == 0 && format != packagestore.C64DiskFormat) {
+		v.TapeSHA256, v.TapeBytes = digest, size
+	} else {
+		v.DiskSHA256, v.DiskBytes = digest, size
+	}
 }
 
 func saveMountedMediaLocked(
@@ -1673,11 +1710,7 @@ func saveMountedMediaLocked(
 	p.viewMu.Lock()
 	p.mediaUnits[unit].bytes = len(data)
 	p.mediaUnits[unit].sha256 = sumHex
-	if unit == 0 {
-		view.TapeSHA256, view.TapeBytes = sumHex, len(data)
-	} else {
-		view.DiskSHA256, view.DiskBytes = sumHex, len(data)
-	}
+	view.setMediaDigest(unit, p.mediaUnits[unit].format, sumHex, len(data))
 	p.view = *view
 	p.viewMu.Unlock()
 	return data, true, !resumeOnSuccess, nil

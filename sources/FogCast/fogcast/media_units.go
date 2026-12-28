@@ -183,6 +183,16 @@ func (s *Service) replaceComputerUnitLocked(ctx, owner context.Context, prior pr
 		admitName = protocol.AdmitDiskMediaName
 		admitSize = func(sz int64) bool { return sz == protocol.Apple2FloppyBytes }
 		reqErr = protocol.DiskMediaRequestError
+	case protocol.C64TapeInterface():
+		want = protocol.C64TapeInterface()
+		expected = &want
+		admitName = func(n string) bool { return n == "" || protocol.AdmitC64TapeName(n) }
+		admitSize = protocol.AdmitC64TapeSize
+		reqErr = protocol.C64TapeRequestError
+		convert = func(_ corepackage.Descriptor, reader io.ReadCloser, sz int64) (int64, io.Reader, error) {
+			tap, err := readC64Tape(reader, sz)
+			return int64(len(tap)), bytes.NewReader(tap), err
+		}
 	case protocol.C64DiskInterface():
 		want = protocol.C64DiskInterface()
 		expected = &want

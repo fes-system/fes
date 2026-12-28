@@ -32,7 +32,7 @@ func RemovableMediaUnit(p *SessionCorePackage) (protocol.MediaUnitStatus, bool) 
 
 func liveMediaUnitInterface(iface protocol.RuntimeContract) bool {
 	switch iface {
-	case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface(),
+	case protocol.C64TapeInterface(), protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface(),
 		protocol.SpectrumDiskInterface(), protocol.Apple2FloppyInterface(),
 		protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(),
 		protocol.PcxtFloppyInterface(), protocol.PcFloppyInterface(),
@@ -68,7 +68,7 @@ func LiveMediaUnits(p *SessionCorePackage) []protocol.MediaUnitStatus {
 // observed live-changeable media unit.
 func LiveMediaUnitLabel(u protocol.MediaUnitStatus) string {
 	switch u.Interface {
-	case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
+	case protocol.C64TapeInterface(), protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
 		return "Cassette"
 	case protocol.SpectrumDiskInterface(), protocol.Apple2FloppyInterface(),
 		protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(),
@@ -102,6 +102,14 @@ func spectrumSnapshotsCapable(p *SessionCorePackage) bool {
 // spectrumDiskCapable reports an active unit-1 Spectrum disk beside the
 // cassette; the host converts .trd and .scl images for a TR-DOS drive and
 // .dsk images for a +3 drive, and refuses one for the other.
+func c64TapeCapable(p *SessionCorePackage) bool {
+	if p == nil {
+		return false
+	}
+	u, ok := protocol.MediaUnit(sessionPackageStatus(p), protocol.C64TapeUnit)
+	return ok && u.Interface == protocol.C64TapeInterface()
+}
+
 func spectrumDiskCapable(p *SessionCorePackage) bool {
 	if p == nil {
 		return false
@@ -117,6 +125,9 @@ func spectrumDiskCapable(p *SessionCorePackage) bool {
 // Spectrum disk goes to the unit-1 disk beside the cassette; without that
 // unit a .dsk is an Apple II disk.
 func AdmitRemovableMedia(p *SessionCorePackage, name string, size int64) bool {
+	if protocol.AdmitC64TapeName(name) && c64TapeCapable(p) {
+		return protocol.AdmitC64TapeSize(size)
+	}
 	if protocol.AdmitSpectrumDiskName(name) && (spectrumDiskCapable(p) || !protocol.AdmitComputerDiskName(name)) {
 		return spectrumDiskCapable(p) && protocol.AdmitSpectrumDiskSize(size)
 	}
@@ -182,6 +193,8 @@ func AdmitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) 
 	switch u.Interface {
 	case protocol.SpectrumDiskInterface():
 		return protocol.AdmitSpectrumDiskName(name) && protocol.AdmitSpectrumDiskSize(size)
+	case protocol.C64TapeInterface():
+		return protocol.AdmitC64TapeName(name) && protocol.AdmitC64TapeSize(size)
 	case protocol.SpectrumTapeInterface():
 		if protocol.AdmitSpectrumSnapshotName(name) && !spectrumSnapshotsCapable(p) {
 			return false
@@ -216,6 +229,8 @@ func UnitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError
 			switch u.Interface {
 			case protocol.SpectrumDiskInterface():
 				err = protocol.SpectrumDiskRequestError()
+			case protocol.C64TapeInterface():
+				err = protocol.C64TapeRequestError()
 			case protocol.SpectrumTapeInterface():
 				err = protocol.CassetteMediaRequestError()
 			case protocol.Apple2FloppyInterface(), protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
@@ -242,7 +257,9 @@ func UnitMediaRequestError(p *SessionCorePackage, unit uint8) *protocol.APIError
 // The host checks the imported object's size and contents against this binding.
 func (c *Client) ReplaceRemovableMediaForSession(ctx context.Context, prior SessionResult, mediaID, name string) (SessionResult, error) {
 	unit := uint8(0)
-	if protocol.AdmitSpectrumDiskName(name) && spectrumDiskCapable(prior.CorePackage) {
+	if protocol.AdmitC64TapeName(name) && c64TapeCapable(prior.CorePackage) {
+		unit = protocol.C64TapeUnit
+	} else if protocol.AdmitSpectrumDiskName(name) && spectrumDiskCapable(prior.CorePackage) {
 		unit = protocol.SpectrumDiskUnit
 	}
 	return c.ReplaceUnitMediaForSession(ctx, prior, unit, mediaID, name)

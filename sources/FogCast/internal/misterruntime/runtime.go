@@ -120,7 +120,7 @@ type protocol2CoreControl interface {
 }
 
 type protocol2ROMLinkMachineControl interface {
-	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
+	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity, *InitialMediaRequest) (Protocol2Response, error)
 }
 
 type protocol2ROMLinkControl interface {

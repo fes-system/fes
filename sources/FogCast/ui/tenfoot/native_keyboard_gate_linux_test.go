@@ -61,6 +61,7 @@ func TestNativeShutdownCanConfirmAfterDisplayContextCancellation(t *testing.T) {
 type gateBoundaryFake struct {
 	gen               uint64
 	permit            bool
+	declined          bool
 	faults            []nativeKeyboardFault
 	edges             []nativeRawEdge
 	repeats           []uint16
@@ -80,6 +81,11 @@ func (f *gateBoundaryFake) requestNativeKeyboardQuarantine(x nativeKeyboardFault
 	f.gen++
 }
 func (f *gateBoundaryFake) nativeKeyboardSnapshotPermit() (uint64, bool) { return f.gen, f.permit }
+func (f *gateBoundaryFake) declineNativeKeyboardSnapshot(gen uint64) {
+	if gen == f.gen {
+		f.permit, f.declined = false, true
+	}
+}
 func (f *gateBoundaryFake) publishNativeKeyboardBoundary(gen uint64, b nativeRawBoundary) error {
 	if gen != f.gen || !f.permit {
 		return errors.New("stale permit")

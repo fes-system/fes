@@ -146,6 +146,53 @@ func TestNDSControllerBinding(t *testing.T) {
 	observe(basic, ports)
 }
 
+func TestModel3ControllerBinding(t *testing.T) {
+	generation := uint64(4)
+	instance, id := strings.Repeat("1", 32), strings.Repeat("a", 64)
+	d := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: protocol.Model3Core, System: "model3"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.Model3Profile},
+		ABI:    corepackage.Contract{ID: "fes.computer", Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: protocol.Model3LoaderInterface, Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+			{ID: "fes.gamepad.ports", Major: 1, Required: true},
+		},
+	}
+	status := misterruntime.Protocol2Response{
+		OK: true, State: "running_development", Execution: "development",
+		RuntimeInstance: &instance, Generation: &generation,
+		ActivePackage: &misterruntime.Protocol2ActivePackage{PackageID: id, Descriptor: d},
+	}
+	observe := func(want *input.ControllerBinding, active ...misterruntime.Protocol2Interface) {
+		t.Helper()
+		status.Capabilities.ActiveInterfaces = active
+		rt := misterruntime.NewRuntime(observationControl{response: status}, "", 0, 0)
+		obs, err := observeRuntimeInput(context.Background(), rt)
+		if err != nil || !reflect.DeepEqual(obs.Binding, want) {
+			t.Fatalf("active %+v: binding %+v, error %v, want %+v", active, obs.Binding, err, want)
+		}
+	}
+	ports := misterruntime.Protocol2Interface{ID: "fes.gamepad.ports", Major: 1}
+	basic := &input.ControllerBinding{PackageID: id, Generation: generation}
+	observe(nil)
+	observe(nil, misterruntime.Protocol2Interface{ID: "fes.gamepad.ports", Major: 1, Minor: 1})
+	observe(basic, misterruntime.Protocol2Interface{ID: "fes.input.gamepad", Major: 1})
+	observe(&input.ControllerBinding{PackageID: id, Generation: generation, XY: true, Shoulders: true}, ports)
+	status.ActivePackage.Descriptor.Interfaces = d.Interfaces[1:] // same core ID, missing the Model 3 loader
+	observe(basic, ports)
+	status.ActivePackage.Descriptor = d
+	status.ActivePackage.Descriptor.Core.ID = "org.model3-alt"
+	observe(&input.ControllerBinding{PackageID: id, Generation: generation, XY: true, Shoulders: true}, ports)
+	status.ActivePackage.Descriptor.Core.ID = ""
+	observe(basic, ports)
+	status.ActivePackage.Descriptor = d
+	status.ActivePackage.Descriptor.Target.ProgrammingProfile = "fes-gp-v1"
+	observe(basic, ports)
+}
+
 func TestObserveRuntimeInputDirectDevelopmentKeepsRuntimeIdentity(t *testing.T) {
 	generation := uint64(4)
 	instance := strings.Repeat("1", 32)

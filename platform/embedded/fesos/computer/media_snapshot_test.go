@@ -10,12 +10,27 @@ import (
 )
 
 func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {
+	checkFloppySnapshot(t, g.FesComputerCapabilityMediaPcxtFloppyWrite, g.FesComputerPcxtFloppyBytes,
+		g.FesComputerPcxtFloppyLayoutTag, g.FesComputerPcxtFloppyLayoutMajor, g.FesComputerPcxtFloppyLayoutMinor)
+}
+
+func TestC64CaptureAll683SectorsIncludingShortChunk(t *testing.T) {
+	checkFloppySnapshot(t, g.FesComputerCapabilityMediaC64Disk|g.FesComputerCapabilityMediaC64DiskWrite|g.FesComputerCapabilityMediaC64Tape,
+		g.FesComputerC64DiskBytes, g.FesComputerC64DiskLayoutTag, g.FesComputerC64DiskLayoutMajor, g.FesComputerC64DiskLayoutMinor)
+}
+
+type droppedSnapshotBatch struct{ IO }
+
+func (droppedSnapshotBatch) WithC64SnapshotBatch(func(IO) error) error { return nil }
+
+func checkFloppySnapshot(t *testing.T, capability, size, layoutTag, major, minor uint32) {
+	t.Helper()
 	want := wanted()
 	want.Minor = 1
-	want.Capabilities |= g.FesComputerCapabilityMediaPcxtFloppyWrite
+	want.Capabilities |= capability
 	f := fixture(want)
 
-	diskData := bytes.Repeat([]byte{0x3c, 0x7e}, int(g.FesComputerPcxtFloppyBytes)/2)
+	diskData := bytes.Repeat([]byte{0x3c, 0x7e}, int(size)/2)
 	flags := uint16(g.FesComputerMediaSnapshotReadyMask | g.FesComputerMediaSnapshotDirtyMask)
 	var chunkOff uint32
 	savedAck := false
@@ -47,15 +62,15 @@ func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {
 			case g.FesComputerMediaSnapshotFlagsField:
 				f.gpi |= uint32(flags)
 			case g.FesComputerMediaSnapshotLayoutTagField:
-				f.gpi |= g.FesComputerPcxtFloppyLayoutTag
+				f.gpi |= layoutTag
 			case g.FesComputerMediaSnapshotLayoutMajorField:
-				f.gpi |= g.FesComputerPcxtFloppyLayoutMajor
+				f.gpi |= major
 			case g.FesComputerMediaSnapshotLayoutMinorField:
-				f.gpi |= g.FesComputerPcxtFloppyLayoutMinor
+				f.gpi |= minor
 			case g.FesComputerMediaSnapshotSizeLoField:
-				f.gpi |= g.FesComputerPcxtFloppyBytes & 0xffff
+				f.gpi |= size & 0xffff
 			case g.FesComputerMediaSnapshotSizeHiField:
-				f.gpi |= (g.FesComputerPcxtFloppyBytes >> 16) & 0xffff
+				f.gpi |= (size >> 16) & 0xffff
 			case g.FesComputerMediaSnapshotChunkMaxField:
 				f.gpi |= g.FesComputerMediaChunkMaxBytes
 			case g.FesComputerMediaSnapshotEpochField:
@@ -89,6 +104,14 @@ func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {
 	}
 	if err := c.MarkMediaSaved(context.Background(), 0); err != nil || !savedAck {
 		t.Fatalf("MarkMediaSaved failed: ack=%t err=%v", savedAck, err)
+	}
+	if capability&g.FesComputerCapabilityMediaC64DiskWrite != 0 {
+		flags |= uint16(g.FesComputerMediaSnapshotDirtyMask)
+		savedAck = false
+		c.io = droppedSnapshotBatch{f}
+		if data, dirty, err := c.CaptureWritableMedia(context.Background(), 0); err != ErrProtocol || data != nil || dirty || savedAck || !c.retired {
+			t.Fatalf("skipped batch returned data=%d dirty=%v ack=%v retired=%v err=%v", len(data), dirty, savedAck, c.retired, err)
+		}
 	}
 }
 

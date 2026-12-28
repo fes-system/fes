@@ -357,7 +357,11 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	perGame := pc386 || pcxt || model
 	disksOnly := machine != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil) &&
 		protocol.DeclaresLaunchDisks(staged.Descriptor) && !perGame && staged.InitialMedia == nil
-	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
+	// A linked ROM with cards still needs the library game that owns the
+	// model settings. Only an initial disk can accompany it.
+	modelSlots := model && staged.SlotComposition != nil && staged.ROMLink != nil && machine != nil &&
+		machine.Disk == nil && len(machine.Floppies) == 0 && machine.CD == nil && machine.MidiEnabled == nil && machine.SoundFont == nil
+	if machine != nil && (libraryID == "" || (composed && !modelSlots) || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -409,7 +413,11 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			}
 		}
 	}
-	if machine != nil && !gd && !m3 && !nds {
+	if modelSlots {
+		if _, ok := r.control.(protocol2MachineDataControl); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+	} else if machine != nil && !gd && !m3 && !nds {
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
 		_, uploads := r.control.(protocol2FirmwareDisksControl)
@@ -432,7 +440,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			mapProtocol2Error(inspection.CompatibilityError)
 	}
 	expectedMode := "volatile"
-	if libraryID != "" && (!composed || parts) {
+	if libraryID != "" && (!composed || parts || modelSlots) {
 		inspector, ok := r.control.(protocol2DataControl)
 		if !ok {
 			return CoreActivation{}, false, unsupportedOperationError()
@@ -560,7 +568,11 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		response, callErr = r.control.(protocol2ROMLinksControl).LoadROMLinksLinkedCore(operationOwner, staged.Directory, staged.PackageID, dataRoot, staged.ExpansionDirectory, staged.PayloadPath, staged.Composition, staged.ProgrammedPath, *staged.ROMLinks)
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil && staged.SlotComposition != nil {
-		response, callErr = r.control.(protocol2ROMSlotControl).LoadROMSlotComposedCore(operationOwner, staged.Directory, staged.PackageID, slotExpansionPaths(staged), staged.PayloadPath, *staged.SlotComposition, staged.ProgrammedPath, *staged.ROMLink)
+		gameID := ""
+		if modelSlots {
+			gameID = machine.GameID
+		}
+		response, callErr = r.control.(protocol2ROMSlotControl).LoadROMSlotComposedCore(operationOwner, staged.Directory, staged.PackageID, slotExpansionPaths(staged), staged.PayloadPath, *staged.SlotComposition, staged.ProgrammedPath, *staged.ROMLink, gameID, nil)
 		r.noteDispatch("load_rom_composed_core", callErr == nil)
 	} else if staged.FirmwarePath != "" {
 		dataRoot, gameID := "", ""
@@ -577,7 +589,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		}
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil && machine != nil {
-		response, callErr = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, staged.ProgrammedPath, *staged.ROMLink)
+		response, callErr = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, staged.ProgrammedPath, *staged.ROMLink, nil)
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil {
 		dataRoot := ""

@@ -14,7 +14,7 @@ import (
 )
 
 // diskShelfState is one computer's disk shelf inside the library picker:
-// the Atari ST's or the PC/XT's. The picker shows one level at a time: the
+// the C64's, Atari ST's or PC/XT's. The picker shows one level at a time: the
 // shelf, one disk's actions, a confirmation, or the new-disk form.
 type diskShelfState struct {
 	CoreID    string
@@ -50,6 +50,7 @@ var diskShelfSizes = []diskShelfSize{
 	{"720K", 80, 2, 9}, {"360K", 80, 1, 9}, {"800K", 80, 2, 10}, {"400K", 80, 1, 10},
 }
 
+var c64ShelfSize = diskShelfSize{Label: "1541 · 35 tracks"}
 var pcxtShelfSize = diskShelfSize{Label: "360K"}
 
 func (s diskShelfSize) bytes() int64 {
@@ -57,6 +58,9 @@ func (s diskShelfSize) bytes() int64 {
 }
 
 func diskShelfSizeLabel(size int64) string {
+	if size == protocol.C64DiskBytes {
+		return c64ShelfSize.Label
+	}
 	if size == protocol.PcxtFloppyBytes {
 		return pcxtShelfSize.Label
 	}
@@ -148,7 +152,9 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 			if m.Role != protocol.DiskRole || m.Format != shelf.Drive {
 				continue
 			}
-			if shelf.Drive == hostclient.ShelfDrivePcxt {
+			if shelf.Drive == hostclient.ShelfDriveC64 {
+				s.Shelf.Sizes = []diskShelfSize{c64ShelfSize}
+			} else if shelf.Drive == hostclient.ShelfDrivePcxt {
 				s.Shelf.Sizes = []diskShelfSize{pcxtShelfSize}
 				if freeDOS {
 					s.Shelf.Contents = append(s.Shelf.Contents, diskShelfContents{"Starts FreeDOS", hostclient.ShelfContentsFreeDOS})

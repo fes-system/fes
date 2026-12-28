@@ -111,15 +111,15 @@ func drawC64CPanel(dev gfx.Device, cx int, right, badges bool) {
 }
 
 // The matching 1541-II appears only while a D64 is mounted.
-func draw1541II(dev gfx.Device, cx int) {
+func draw1541II(dev gfx.Device, cx, y int) {
 	ink := gfx.RGB(54, 51, 47)
-	face := image.Rect(cx-54, 344, cx+54, 419)
-	drawMachineMedium(dev, rectI{cx - 49, 239, 98, 91}, "d64")
+	face := image.Rect(cx-54, y+105, cx+54, y+180)
+	drawMachineMedium(dev, rectI{cx - 49, y, 98, 91}, "d64")
 	drawRoundRect(dev, face.Add(image.Pt(0, 4)), 4, gfx.RGB(135, 127, 105))
 	drawRoundRect(dev, face, 4, gfx.RGB(248, 244, 222))
 	drawRoundRect(dev, face.Inset(2), 3, gfx.RGB(224, 218, 195))
-	caseLegend(dev, cx, 369, "1541-II", 18, ink)
-	fillRectI(dev, image.Rect(cx-46, 379, cx+46, 388), ink)
-	drawRoundRect(dev, image.Rect(cx+18, 374, cx+30, 408), 3, gfx.RGB(40, 38, 36))
-	fillRectI(dev, image.Rect(cx+20, 376, cx+23, 405), gfx.RGB(107, 104, 96))
+	caseLegend(dev, cx, y+130, "1541-II", 18, ink)
+	fillRectI(dev, image.Rect(cx-46, y+140, cx+46, y+149), ink)
+	drawRoundRect(dev, image.Rect(cx+18, y+135, cx+30, y+169), 3, gfx.RGB(40, 38, 36))
+	fillRectI(dev, image.Rect(cx+20, y+137, cx+23, y+166), gfx.RGB(107, 104, 96))
 }

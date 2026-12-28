@@ -115,7 +115,7 @@ func TestSlotComposedLoadRequestShapes(t *testing.T) {
 	romPackage.ROMLink = &identity
 	romReply.ActivePackage = &romPackage
 	romFixture := newSequenceSocketFixture(t, []string{romIdle, responseLine(t, romReply) + "\n"})
-	if _, err := NewClient(romFixture.path).LoadROMSlotComposedCore(context.Background(), "/stage/base", id, paths, "/stage/composition-x/linked.rbf", c, "/stage/rom-link-x/programmed.rbf", identity); err != nil {
+	if _, err := NewClient(romFixture.path).LoadROMSlotComposedCore(context.Background(), "/stage/base", id, paths, "/stage/composition-x/linked.rbf", c, "/stage/rom-link-x/programmed.rbf", identity, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	requests = romFixture.wait(t)

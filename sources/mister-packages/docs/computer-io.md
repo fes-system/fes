@@ -54,6 +54,8 @@ removable media by unit.
 | fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
 | fes.media.atapi-cd | 25 | Unit 3: an ATAPI CD-ROM drive ([ATAPI CD-ROM](#atapi-cd-rom)) |
 | fes.machine.model | 26 | The 4-word model and memory layout of the persistence words, for a core that is a family of machines |
+| fes.media.c64-disk-write | 27 | Writable 1541 sectors and a frozen D64 snapshot on unit 0 |
+| fes.media.c64-tape | 28 | Unit 1 beside the 1541, one C64 TAP v0 or v1 for playback |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
@@ -465,10 +467,36 @@ Unit 0, the same unit number as the Apple II floppy and the Spectrum tape. A
 shell declares one unit-0 medium. The unit accepts exactly 174,848 bytes
 (Info minimum = maximum = 174,848): a 35-track Commodore D64 image, 683
 sectors of 256 bytes with the standard track lengths (21, 19, 18, then 17
-sectors). Byte offset of track 1 sector 0 is 0. Version 1.0 is read only:
-the built-in 1541-compatible device serves LOAD and does not return writes
-to the host. G64, D71 and D81 images are different formats. Capability bit 6
+sectors). Byte offset of track 1 sector 0 is 0. By itself this interface is read only.
+Writing requires the disk-write capability below. G64, D71 and D81 images are different formats. Capability bit 6
 (`0x40`) is this disk. Bit 5 (`0x20`) is the Spectrum tape.
+
+### fes.media.c64-disk-write 1.0
+
+This extension requires fes.computer 1.1 and fes.media.c64-disk 1.0.
+Snapshot commands use the same freeze, ordered reads, resume and saved
+sequence as the ST. The layout is tag 5, version 1.0, exactly 174848 bytes.
+The drive accepts complete GCR data fields for sectors on the mounted
+disk. Freeze holds off new writes and waits for an accepted sector to
+finish. The epoch advances once per completed sector. Eject and replace
+must resolve dirty data first. The record uses magic `FESD6410` and
+layout `fes.c64-disk.image` with the same per-game and per-base image
+binding as the PC/XT floppy. See the [shared byte vector](../testdata/media-data-v1/c64-disk.json).
+
+### fes.media.c64-tape 1.0
+
+This independent unit-1 extension requires fes.computer 1.1 and
+fes.media.c64-disk 1.0. Insert a complete `C64-TAPE-RAW` file of 21 to
+16777216 bytes including the 20-byte header. Byte 12 is version 0 or 1,
+byte 13 selects the C64 (0), byte 14 gives the video standard, byte 15
+is reserved and the little-endian length at 16 counts the remaining bytes.
+Each nonzero byte means eight times its value in machine cycles between
+falling edges. Zero means 2048 cycles in v0 or introduces a nonzero
+24-bit little-endian duration in cycles in v1. A truncated pulse is invalid.
+
+Mount presses PLAY. The processor port controls the motor and CIA1 sees
+the read edges on FLAG. Reinsert to rewind. Eject and end of tape release
+the sense line. Disk snapshot and dirty state belong to unit 0 only.
 
 ### fes.media.atari-st-floppy 1.0
 

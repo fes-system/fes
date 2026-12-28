@@ -224,6 +224,25 @@ An explicit `--agent-config`
 supports nonstandard provisioning. The legacy `make media` path remains available
 for direct-root images.
 
+### Pack the source code of a DE25 card
+
+A public DE25 card needs the source code of what it carries beside it
+([#80](https://github.com/fes-system/fes/issues/80)):
+
+```sh
+python3 scripts/de25_sources_archive.py --factory /path/managed-factory \
+  --cache /path/de25-linux-cache --repositories /path/clones --output /path/fes-de25-sources.tar
+```
+
+The archive belongs to that one factory output. It holds Buildroot's
+`legal-info` for the image and the compiler that built it, the exact Linux,
+U-Boot and Trusted Firmware-A sources, the sources of the free firmware in the
+kit software, FES at every commit the image's own programs came from, and a
+`SOURCE.md` that explains them. The tool runs in the
+builder that made the image, takes that image's own FES commit for the
+configuration, and stops if a package or a source commit is missing. It changes
+no image input, so no image has to be rebuilt for it.
+
 ### Pack a card for public download
 
 `scripts/card_download.py` turns an unprovisioned card image into the files a
@@ -358,13 +377,19 @@ when that write is interrupted is removed on the next stage, before free
 space is measured. After verification, staging
 deletes unreferenced release images oldest first until the new image, margin
 and splash reserve fit, then copies the verified file into the release store.
+If that is not enough, staging gives up the previous image, which confirming
+the new image would drop anyway. It does so only when that makes enough room,
+the known-good and factory images both verify, no update or rollback is
+pending, and the previous image is neither marked to keep nor mounted. Until
+the new image is confirmed, the kit then falls back to known-good and to the
+factory image.
 After publication it prunes superseded releases under the retention policy. It
 keeps the factory image, known-good, previous, pending and trial selections,
 the image named by `boot.json`, and every release image in the store that
 currently backs a loop device. Staging does not change the boot selection and
 does not remove bootloader files. If no qualifying filesystem can hold the
-upload, or those retained images still leave too little free space, staging
-fails with insufficient storage and deletes nothing. The conventional 256 MiB
+upload, or the retained images still leave too little free space, staging
+fails with insufficient storage and keeps every retained image. The conventional 256 MiB
 layout is unchanged and is too small for this appliance update workflow.
 
 Release images remain on FAT. Moving previous, pending and trial release

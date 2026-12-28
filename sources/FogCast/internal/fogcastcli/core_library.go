@@ -231,8 +231,8 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 	case "shelf":
 		method, path = http.MethodGet, "/api/v1/library/disk-shelves/"+url.PathEscape(args[1])
 	case "shelf-new":
-		// An ST disk takes an optional geometry; a PC/XT disk takes what it
-		// holds, blank or freedos.
+		// C64 disks are always blank. ST takes an optional geometry
+		// and PC/XT takes a choice of blank or FreeDOS.
 		disk := map[string]any{"title": args[2], "package_id": args[3]}
 		switch len(args) {
 		case 5:

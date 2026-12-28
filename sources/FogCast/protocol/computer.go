@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/binary"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -62,7 +63,10 @@ const (
 	// Zx81TapeUnit is the media unit fes.media.zx81-tape occupies.
 	Zx81TapeUnit uint8 = uint8(generated.FesComputerZx81TapeUnit)
 	// C64DiskBytes is the exact 35-track D64 image size.
-	C64DiskBytes int64 = int64(generated.FesComputerC64DiskBytes)
+	C64DiskBytes    int64 = int64(generated.FesComputerC64DiskBytes)
+	C64TapeUnit     uint8 = uint8(generated.FesComputerC64TapeUnit)
+	C64TapeMinBytes int64 = int64(generated.FesComputerC64TapeMinBytes)
+	C64TapeMaxBytes int64 = int64(generated.FesComputerC64TapeMaxBytes)
 	// C64DiskUnit is the media unit fes.media.c64-disk occupies.
 	C64DiskUnit uint8 = uint8(generated.FesComputerC64DiskUnit)
 	// AtariStFloppyBytes is an 80-track, two-sided, nine-sector raw ST image.
@@ -218,6 +222,14 @@ func Zx81TapeWriteCapable(p *CorePackageStatus) bool {
 		activeInterface(p, Zx81TapeInterface()) && activeInterface(p, Zx81TapeWriteInterface())
 }
 
+func C64TapeInterface() RuntimeContract {
+	return RuntimeContract{ID: generated.FesComputerInterfaceMediaC64TapeID, Major: generated.FesComputerInterfaceMediaC64TapeMajor, Minor: generated.FesComputerInterfaceMediaC64TapeMinor}
+}
+
+func C64DiskWriteInterface() RuntimeContract {
+	return RuntimeContract{ID: generated.FesComputerInterfaceMediaC64DiskWriteID, Major: generated.FesComputerInterfaceMediaC64DiskWriteMajor, Minor: generated.FesComputerInterfaceMediaC64DiskWriteMinor}
+}
+
 // C64DiskInterface is the unit-0 Commodore D64 contract.
 func C64DiskInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesComputerInterfaceMediaC64DiskID, Major: generated.FesComputerInterfaceMediaC64DiskMajor, Minor: generated.FesComputerInterfaceMediaC64DiskMinor}
@@ -248,7 +260,7 @@ func AdmitAtariStFloppySize(size int64) bool {
 // AdmitLibraryFloppySize is the union for transport boundaries without a live
 // interface. The active unit must still validate its own geometry.
 func AdmitLibraryFloppySize(size int64) bool {
-	return size == PcxtFloppyBytes || AdmitAtariStFloppySize(size)
+	return size == C64DiskBytes || size == PcxtFloppyBytes || AdmitAtariStFloppySize(size)
 }
 
 // ComputerABI reports a fes.computer contract FogCast speaks: 1.0, or 1.1,
@@ -345,7 +357,7 @@ func (u MediaUnitStatus) Valid() bool {
 			return false
 		}
 		switch u.Interface {
-		case AtariStFloppyInterface(), PcxtFloppyInterface():
+		case C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface():
 			if u.Unit != AtariStFloppyUnit {
 				return false
 			}
@@ -388,6 +400,9 @@ func (u MediaUnitStatus) Valid() bool {
 	case Apple2FloppyInterface().ID:
 		return u.Interface == Apple2FloppyInterface() && u.Unit == Apple2FloppyUnit &&
 			int64(u.MinBytes) == Apple2FloppyBytes && int64(u.MaxBytes) == Apple2FloppyBytes
+	case C64TapeInterface().ID:
+		return u.Interface == C64TapeInterface() && u.Unit == C64TapeUnit &&
+			int64(u.MinBytes) == C64TapeMinBytes && int64(u.MaxBytes) == C64TapeMaxBytes
 	case C64DiskInterface().ID:
 		return u.Interface == C64DiskInterface() && u.Unit == C64DiskUnit &&
 			int64(u.MinBytes) == C64DiskBytes && int64(u.MaxBytes) == C64DiskBytes
@@ -450,7 +465,10 @@ func MediaUnit(p *CorePackageStatus, unit uint8) (MediaUnitStatus, bool) {
 	}
 	for _, u := range p.MediaUnits {
 		if u.Unit == unit && u.Valid() && activeInterface(p, u.Interface) {
-			if (u.Interface == PcxtFloppyInterface() || u.Interface == AtapiCdInterface()) && uint32(p.ABI.Minor) < generated.FesComputerExtendedAbiMinor {
+			if (u.Interface == C64TapeInterface() || u.Interface == PcxtFloppyInterface() || u.Interface == AtapiCdInterface()) && uint32(p.ABI.Minor) < generated.FesComputerExtendedAbiMinor {
+				continue
+			}
+			if u.Interface == C64TapeInterface() && !activeInterface(p, C64DiskInterface()) {
 				continue
 			}
 			if u.Interface == AtaDiskInterface() {
@@ -524,6 +542,11 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 			result = append(result, CoreMediaCapability{Role: DiskRole, Format: "apple2-dos-order",
 				MinBytes: Apple2FloppyBytes, MaxBytes: Apple2FloppyBytes, Interface: floppy,
 				Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".dsk", ".do"}})
+		case contract.ID == C64TapeInterface().ID && corepackage.DeclaresC64Tape(descriptor):
+			unit := C64TapeUnit
+			result = append(result, CoreMediaCapability{Role: CassetteRole, Format: "c64-tap",
+				MinBytes: C64TapeMinBytes, MaxBytes: C64TapeMaxBytes, Interface: C64TapeInterface(),
+				Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".tap"}})
 		case contract.ID == disk.ID && contract.Major == int64(disk.Major) && contract.Minor == int64(disk.Minor):
 			unit := C64DiskUnit
 			result = append(result, CoreMediaCapability{Role: DiskRole, Format: "c64-d64",
@@ -756,6 +779,40 @@ func AdmitSpectrumTapeSize(size int64) bool {
 // AdmitZx81TapeSize reports whether a .p image fits the ZX81 tape unit.
 func AdmitZx81TapeSize(size int64) bool {
 	return size >= Zx81TapeMinBytes && size <= Zx81TapeMaxBytes
+}
+
+// A C64 TAP is a pulse stream. It never uses the Spectrum TAP converter.
+func AdmitC64TapeName(name string) bool {
+	return name != "" && !strings.ContainsAny(name, "/\\") && strings.EqualFold(filepath.Ext(name), ".tap")
+}
+
+func AdmitC64TapeSize(size int64) bool {
+	return size >= C64TapeMinBytes && size <= C64TapeMaxBytes
+}
+
+// ValidC64Tape checks every extended pulse before a live insert or a launch.
+// The size in the header excludes the header itself.
+func ValidC64Tape(data []byte) bool {
+	if !AdmitC64TapeSize(int64(len(data))) || string(data[:12]) != "C64-TAPE-RAW" ||
+		data[12] > 1 || data[13] != 0 || data[14] > 3 || data[15] != 0 ||
+		binary.LittleEndian.Uint32(data[16:]) != uint32(len(data)-20) {
+		return false
+	}
+	if data[12] == 1 {
+		for at := 20; at < len(data); at++ {
+			if data[at] == 0 {
+				if at+4 > len(data) || data[at+1]|data[at+2]|data[at+3] == 0 {
+					return false
+				}
+				at += 3
+			}
+		}
+	}
+	return true
+}
+
+func C64TapeRequestError() *APIError {
+	return &APIError{Code: CodeBadRequest, Message: "insert a C64 .tap image (version 0 or 1, up to 16 MiB)", Phase: "request"}
 }
 
 // AdmitC64DiskName accepts a Commodore D64 basename.
