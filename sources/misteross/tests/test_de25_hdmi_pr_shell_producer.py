@@ -1873,7 +1873,6 @@ int main(int argc, char** argv) {{
             return module
 
         persona_paths = {
-            'zx81': MISTEROSS / 'boards/de25nano/zx81/hdmi_pr_persona/persona_zx81.py',
             'pcxt': MISTEROSS / 'boards/de25nano/producers/hdmi_pr_personas/persona_pcxt.py',
         }
         for pid, ppath in persona_paths.items():

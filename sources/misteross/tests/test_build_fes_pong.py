@@ -91,10 +91,7 @@ def _write_fake_tool(
 
 def _nextpnr_option_count_for_lock(lock_path: Path) -> int:
     """Return the CLI schema selected by this fixture's core-local lock."""
-    if lock_path.as_posix().endswith((
-        "cores/fes-pong/toolchain.lock",
-        "cores/fes-zx81/toolchain.lock",
-    )):
+    if lock_path.as_posix().endswith("cores/fes-pong/toolchain.lock"):
         return 105
     return 96
 

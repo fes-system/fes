@@ -68,13 +68,10 @@ boards/de25nano/producers/build_menu_package.py
 boards/de25nano/producers/build_pc386_package.py
 boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
-boards/de25nano/producers/build_zx81_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
-boards/de25nano/zx81/hps/build.py
-boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
 """.split())
 
