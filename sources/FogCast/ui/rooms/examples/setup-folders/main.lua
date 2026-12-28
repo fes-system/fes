@@ -193,6 +193,14 @@ local function drive_items()
   return items
 end
 
+-- Outside setup this is Settings › Games folders: Done hands back to
+-- Settings instead of going on to the next step.
+local function in_setup()
+  return ((room.setup or {}).id or "") ~= ""
+end
+
+local DONE = { label = "Done", action = "games_places_done" }
+
 local function have_games()
   local _, total = games_by_system()
   return total > 0 or #libraries > 0
@@ -200,8 +208,8 @@ end
 
 local function way_buttons()
   local list = {}
-  if have_games() then list[#list + 1] = { label = "Continue", op = "found" } end
-  list[#list + 1] = { label = "Skip for now", action = "setup_continue" }
+  if have_games() then list[#list + 1] = { label = in_setup() and "Continue" or "See what FES found", op = "found" } end
+  list[#list + 1] = in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE
   return list
 end
 
@@ -213,6 +221,9 @@ local function column(c)
 end
 
 local function found_buttons()
+  if not in_setup() then
+    return { DONE, { label = "Add more games", op = "ways" } }
+  end
   local need = false
   for _, row in ipairs((games_by_system())) do
     if not system_installed(row.system) then need = true end
@@ -256,7 +267,7 @@ end
 local function screen_buttons()
   if screen == "ways" then return way_buttons() end
   if screen == "found" then return found_buttons() end
-  if screen == "scanning" then return { { label = "Skip for now", action = "setup_continue" } } end
+  if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
   if screen == "browse" then
     return { { label = "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
@@ -286,7 +297,7 @@ local function publish()
   elseif screen == "found" then
     local rows, list = found_rows(), found_buttons()
     found_at = math.max(1, math.min(found_at, #rows + #list))
-    if found_at <= #rows then
+    if found_at <= #rows and in_setup() then
       local row = rows[found_at]
       destination.set{ kind = "action", action = "games_folders", system = row.system, label = "Change folder", status = row.system ~= "" and system_label(row.system) or "Not sorted" }
       return
@@ -1331,7 +1342,7 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and (where .. "Check the list, then FES offers the systems these games need.") or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
     y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do

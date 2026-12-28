@@ -3,30 +3,30 @@ package tenfoot
 import (
 	"encoding/json"
 	"errors"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type fakeFolderHostServer struct {
 	mu          sync.Mutex
 	settings    hostclient.LibrarySettings
-	suggestions []hostclient.LibraryFolderSuggestion
 	scan        hostclient.LibraryScanStatus
 	nextScan    *hostclient.LibraryScanStatus
 	scanStarts  int
 	scanPolls   int
 	patchBodies []string
-	sugRequests int
 }
 
 func (f *fakeFolderHostServer) handler() http.Handler {
@@ -60,11 +60,6 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 			}
 			_ = json.NewEncoder(w).Encode(f.settings)
 			f.mu.Unlock()
-		case r.URL.Path == "/api/v1/library/suggestions" && r.Method == http.MethodGet:
-			f.mu.Lock()
-			f.sugRequests++
-			_ = json.NewEncoder(w).Encode(map[string]any{"suggestions": f.suggestions})
-			f.mu.Unlock()
 		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodPost:
 			f.mu.Lock()
 			f.scanStarts++
@@ -84,25 +79,27 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 	})
 }
 
-func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
+// Settings › Games folders lists each folder FES reads by its place, with
+// the scan's word on it; X stops reading one, Left/Right then A moves one to
+// another system, and Rescan scans them all.
+func TestSettingsGamesFoldersListFoldersByPlace(t *testing.T) {
 	fh := &fakeFolderHostServer{
 		settings: hostclient.LibrarySettings{
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
+				{ID: "root-zx81", System: "zx81", Root: "/media/fat/games/ZX81"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/run/fogcast/usb/0123-ABCD/Games/Spectrum"},
+				{ID: "root-c64", System: "c64", Root: "/run/fogcast/shares/nas-games/C64"},
 			},
-			Systems: []hostclient.LibrarySystem{{ID: "zx81", Label: "Sinclair ZX81"}},
+			Systems: []hostclient.LibrarySystem{{ID: "zx81", Label: "Sinclair ZX81"}, {ID: "spectrum", Label: "ZX Spectrum"}, {ID: "c64", Label: "Commodore 64"}},
 		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 18},
-		},
-		nextScan: &hostclient.LibraryScanStatus{
+		scan: hostclient.LibraryScanStatus{
 			Generation: 1,
-			Running:    true,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "zx81", State: "done", Checked: 4, Games: 2, Unrecognised: 0},
-				{System: "spectrum", State: "scanning", Checked: 42, Games: 18, Unrecognised: 0},
+				{RootID: "root-zx81", System: "zx81", State: "done", Checked: 4, Games: 2},
+				{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
+				{RootID: "root-c64", System: "c64", State: "offline", Offline: true, Reason: "share offline"},
 			},
 		},
 	}
@@ -114,175 +111,89 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 3
 	})
 	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
 	app.HandleCommand(CmdSelect, now)
-
-	// Wait for suggestions & scan status extras to load.
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+			if r.ID == "library-1" && strings.Contains(r.Value, "18 games") {
 				return true
 			}
 		}
 		return false
 	})
 
-	if row := settingsRowByID(t, app, "family-folder:zx81"); row.Value != "/media/fat/games/ZX81" {
-		t.Fatalf("zx81 row = %#v", row)
+	snap := app.Snapshot()
+	if first := snap.Settings.Rows[0]; first.ID != settingsAddGamesID || first.Label != "Add games" || !strings.Contains(first.Value, "USB drive") {
+		t.Fatalf("first row = %#v, want Add games", first)
 	}
-	if row := settingsRowByID(t, app, "family-folder:c64"); row.Value != "Not set · A choose" {
-		t.Fatalf("c64 row = %#v", row)
+	for id, want := range map[string]string{
+		"library-0": "This FES's card › ZX81 · 2 games",
+		"library-1": "USB drive › Games › Spectrum · 18 games · 3 unrecognised",
+		"library-2": "Network share › C64 · Offline: share offline",
+	} {
+		if row := settingsRowByID(t, app, id); row.Value != want {
+			t.Fatalf("%s = %q, want %q", id, row.Value, want)
+		}
 	}
-	if row := settingsRowByID(t, app, "family-folder:spectrum"); !strings.Contains(row.Value, "18 games") || !strings.Contains(row.Value, "A accept") {
-		t.Fatalf("spectrum row = %#v", row)
+	for _, r := range snap.Settings.Rows {
+		if strings.HasPrefix(r.ID, "family-folder:") || r.ID == "add-library" || r.ID == "save-libraries" {
+			t.Fatalf("old row %#v still listed", r)
+		}
 	}
 
-	// Accepting suggestion on Spectrum saves libraries and starts async scan.
-	focusSettingsRow(t, app, "family-folder:spectrum", now)
+	// Right moves the Spectrum folder to the next system; A saves it.
+	focusSettingsRow(t, app, "library-1", now)
+	app.HandleCommand(CmdRight, now)
+	if row := settingsRowByID(t, app, "library-1"); !strings.Contains(row.Value, "A save") {
+		t.Fatalf("changed row = %#v, want A save", row)
+	}
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Scanning (42 checked)") {
-				return true
-			}
-		}
-		return false
-	})
-	if row := settingsRowByID(t, app, "family-folder:spectrum"); strings.Contains(row.Value, "%") {
-		t.Fatalf("scan progress must not contain %%: %#v", row)
-	}
-	if row := settingsRowByID(t, app, "rescan-folders"); row.Value != "Scanning…" {
-		t.Fatalf("rescan row = %#v, want Scanning…", row)
-	}
-
-	// Finish scan with unrecognised files and tick past poll interval.
-	fh.mu.Lock()
-	fh.scan = hostclient.LibraryScanStatus{
-		Generation: 1,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "zx81", State: "done", Checked: 4, Games: 2, Unrecognised: 0},
-			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
-		},
-	}
-	fh.mu.Unlock()
-	now = now.Add(settingsScanPollInterval + 50*time.Millisecond)
-	app.Tick(now)
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "18 games · 3 unrecognised") {
-				return true
-			}
-		}
-		return false
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return !s.Settings.Busy && len(fh.patchBodies) == 1 && fh.settings.Libraries[1].System != "spectrum"
 	})
 
-	// Clear ZX81 root with X (CmdSortCycle).
-	fh.mu.Lock()
-	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 2,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
-		},
-	}
-	fh.mu.Unlock()
-	focusSettingsRow(t, app, "family-folder:zx81", now)
+	// X stops reading the ZX81 folder at once.
+	focusSettingsRow(t, app, "library-0", now)
 	app.HandleCommand(CmdSortCycle, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		if s.Settings.Busy {
-			return false
-		}
-		app.mu.Lock()
-		scanGen := app.settingsScan.Generation
-		inFlight := app.settingsScanInFlight
-		app.mu.Unlock()
-		if scanGen != 2 || inFlight {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:zx81" && r.Value == "Not set · A choose" {
-				return true
-			}
-		}
-		return false
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return !s.Settings.Busy && len(fh.settings.Libraries) == 2 && s.Settings.LibraryCount == 2
 	})
+	for _, lib := range app.Snapshot().Settings.Rows {
+		if strings.Contains(lib.Value, "ZX81") {
+			t.Fatalf("removed folder still listed: %#v", lib)
+		}
+	}
 
-	// Rescan all folders explicitly and let it settle before configuring PC / XT.
+	// Rescan all folders starts a scan.
 	fh.mu.Lock()
 	startsBefore := fh.scanStarts
-	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 3,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
-		},
-	}
 	fh.mu.Unlock()
 	focusSettingsRow(t, app, "rescan-folders", now)
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		fh.mu.Lock()
-		started := fh.scanStarts > startsBefore
-		fh.mu.Unlock()
-		if !started {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "rescan-folders" && r.Value == "Scan now" {
-				return true
-			}
-		}
-		return false
-	})
-
-	// Configure PC / XT manually via OSK, including an offline root scan result.
-	fh.mu.Lock()
-	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 4,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "pcxt", State: "offline", Offline: true, Reason: "drive disconnected"},
-		},
-	}
-	fh.mu.Unlock()
-	focusSettingsRow(t, app, "family-folder:pcxt", now)
-	app.HandleCommand(CmdSelect, now)
-	if !app.OSKOpen() || app.Snapshot().OSK.Prompt != "PC / XT games folder" {
-		t.Fatalf("unexpected family OSK = %#v", app.Snapshot().OSK)
-	}
-	app.TypeText("/media/fat/games/PCXT", now)
-	app.ConfirmSearch(now)
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		if s.Settings.Busy {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:pcxt" && strings.Contains(r.Value, "/media/fat/games/PCXT") && strings.Contains(r.Value, "Offline: drive disconnected") {
-				return true
-			}
-		}
-		return false
+		defer fh.mu.Unlock()
+		return fh.scanStarts > startsBefore
 	})
 }
 
-// A core that plays two systems gets a folder for each: its own under the
-// machine's name, the other under the system's.
-func TestSettingsFoldersOfferEachSystemACorePlays(t *testing.T) {
-	app := newTestApp(nil, 1280, 720)
-	defer app.Stop()
-	app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
-		CoreID: "mister.gameboy", Label: "Game Boy", System: "gb", CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort,
-		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gbc", ".gb"}},
-		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Nintendo Game Boy", Media: "Cartridge"},
-	}}})
-	app.mu.Lock()
-	mono, color, advance := app.settingsFolderLabelLocked("gb"), app.settingsFolderLabelLocked("gbc"), app.settingsFolderLabelLocked("gba")
-	app.mu.Unlock()
-	if mono != "Nintendo Game Boy" || color != "Game Boy Color" || advance != "" {
-		t.Fatalf("folder labels: gb=%q gbc=%q gba=%q", mono, color, advance)
+func TestSettingsFolderPlaceNamesWhereAFolderIs(t *testing.T) {
+	for root, want := range map[string]string{
+		"/media/fat/games":                      "This FES's card",
+		"/media/fat/games/NES":                  "This FES's card › NES",
+		"/run/fogcast/usb/0123-ABCD/Games/SNES": "USB drive › Games › SNES",
+		"/run/fogcast/shares/nas-games/Retro":   "Network share › Retro",
+		"/home/me/roms":                         "/home/me/roms",
+	} {
+		if got := settingsFolderPlace(root); got != want {
+			t.Errorf("settingsFolderPlace(%q) = %q, want %q", root, got, want)
+		}
 	}
 }
 
@@ -293,9 +204,9 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		settings: hostclient.LibrarySettings{
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
-			Libraries:          []hostclient.LibraryRoot{{ID: "spectrum-usb", System: "spectrum", Root: "/media/fat/games/Spectrum"}},
+			Libraries:          []hostclient.LibraryRoot{{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"}},
 		},
-		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "spectrum", State: "done", Games: 12}}},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 12}}},
 	}
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
@@ -321,7 +232,7 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		return s.Settings.Open && s.Settings.Title == "Games folders" && s.Settings.Index >= 0 &&
-			s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "family-folder:spectrum"
+			s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "library-0"
 	})
 	app.HandleCommand(CmdBack, time.Now())
 	waitFor(t, app, "back on the Found screen", func(s Snapshot) bool {
@@ -346,7 +257,7 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 		t.Fatalf("section = %q", snap.Settings.Title)
 	}
 	for _, r := range snap.Settings.Rows {
-		if strings.HasPrefix(r.ID, settingsFamilyFolderRowPrefix) || r.ID == "rescan-folders" {
+		if strings.HasPrefix(r.ID, "library-") || r.ID == settingsAddGamesID || r.ID == "rescan-folders" {
 			t.Fatalf("paired launcher exposed host row %#v", r)
 		}
 	}
@@ -380,15 +291,11 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 10},
-			{System: "c64", Label: "USB / C64", Path: "/media/fat/games/C64", GameCount: 6},
-		},
 		scan: hostclient.LibraryScanStatus{
 			Generation: 1,
 			Running:    true,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "scanning", Checked: 5},
+				{RootID: "root-spectrum", System: "spectrum", State: "scanning", Checked: 5},
 			},
 		},
 	}
@@ -402,25 +309,17 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
 	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
 	app.HandleCommand(CmdSelect, now)
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
-	})
+	waitFoldersHydrated(t, app)
 
 	// While generation 1 is active, accept C64 suggestion. A new scan must NOT be
 	// posted yet (it would only attach to generation 1 instead of scanning C64).
-	focusSettingsRow(t, app, "family-folder:c64", now)
-	app.HandleCommand(CmdSelect, now)
+	addSettingsFolder(t, app, "c64", "/media/fat/games/C64")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "/media/fat/games/C64") {
+			if folderRowIs(app, r, "c64") && strings.Contains(r.Value, "This FES's card › C64") {
 				return true
 			}
 		}
@@ -432,15 +331,15 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 		Generation: 1,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Games: 10},
+			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 10},
 		},
 	}
 	fh.nextScan = &hostclient.LibraryScanStatus{
 		Generation: 2,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Games: 10},
-			{System: "c64", State: "done", Games: 6},
+			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 10},
+			{RootID: "root-c64", System: "c64", State: "done", Games: 6},
 		},
 	}
 	fh.mu.Unlock()
@@ -453,7 +352,7 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 	app.Tick(now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "6 games") {
+			if folderRowIs(app, r, "c64") && strings.Contains(r.Value, "6 games") {
 				return true
 			}
 		}
@@ -474,9 +373,6 @@ func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 14},
-		},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
@@ -485,7 +381,7 @@ func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Checked: 14, Games: 14},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 14, Games: 14},
 				},
 			}
 			fh.mu.Unlock()
@@ -501,23 +397,15 @@ func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
 	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
 	app.HandleCommand(CmdSelect, now)
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
-	})
+	waitFoldersHydrated(t, app)
 
-	focusSettingsRow(t, app, "family-folder:spectrum", now)
-	app.HandleCommand(CmdSelect, now)
+	addSettingsFolder(t, app, "spectrum", "/media/fat/games/Spectrum")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "14 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "14 games") {
 				return true
 			}
 		}
@@ -536,9 +424,6 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 		settings: hostclient.LibrarySettings{
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
-		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
 		},
 	}
 	patchStarted := make(chan struct{})
@@ -559,7 +444,7 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Games: 12},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 12},
 				},
 			}
 			fh.mu.Unlock()
@@ -587,25 +472,10 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	app.runLauncherActionLocked("games_folders")
 	app.mu.Unlock()
 	waitSnapshot(t, app, func(s Snapshot) bool {
-		if !s.Settings.Open || s.Settings.Title != "Games folders" {
-			return false
-		}
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
+		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
 	})
-
-	for i := 0; i < 32; i++ {
-		snap := app.Snapshot()
-		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
-			break
-		}
-		app.HandleCommand(CmdDown, time.Now())
-	}
-	app.HandleCommand(CmdSelect, time.Now())
+	waitFoldersHydrated(t, app)
+	addSettingsFolder(t, app, "spectrum", "/media/fat/games/Spectrum")
 	<-patchStarted
 
 	// Close Settings while PATCH is still in flight; room must stay un-resumed
@@ -644,14 +514,11 @@ func TestSettingsFoldersReusesCompletedPatchScanWhenPriorGenWasStaleRunning(t *t
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "c64", Label: "USB / C64", Path: "/media/fat/games/C64", GameCount: 8},
-		},
 		scan: hostclient.LibraryScanStatus{
 			Generation: 1,
 			Running:    true,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "scanning", Checked: 4},
+				{RootID: "root-spectrum", System: "spectrum", State: "scanning", Checked: 4},
 			},
 		},
 	}
@@ -663,7 +530,7 @@ func TestSettingsFoldersReusesCompletedPatchScanWhenPriorGenWasStaleRunning(t *t
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "c64", State: "done", Checked: 8, Games: 8},
+					{RootID: "root-c64", System: "c64", State: "done", Checked: 8, Games: 8},
 				},
 			}
 			fh.mu.Unlock()
@@ -679,23 +546,15 @@ func TestSettingsFoldersReusesCompletedPatchScanWhenPriorGenWasStaleRunning(t *t
 	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
 	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
 	app.HandleCommand(CmdSelect, now)
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
-	})
+	waitFoldersHydrated(t, app)
 
-	focusSettingsRow(t, app, "family-folder:c64", now)
-	app.HandleCommand(CmdSelect, now)
+	addSettingsFolder(t, app, "c64", "/media/fat/games/C64")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "8 games") {
+			if folderRowIs(app, r, "c64") && strings.Contains(r.Value, "8 games") {
 				return true
 			}
 		}
@@ -722,7 +581,7 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
@@ -745,7 +604,7 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Checked: 15, Games: 15},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 15, Games: 15},
 				},
 			}
 			fh.mu.Unlock()
@@ -815,7 +674,7 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
@@ -823,7 +682,7 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 			Generation: 2,
 			Running:    true,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "scanning", Checked: 7},
+				{RootID: "root-spectrum", System: "spectrum", State: "scanning", Checked: 7},
 			},
 		},
 	}
@@ -898,7 +757,7 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 		Generation: 2,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 19, Games: 19},
+			{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 19, Games: 19},
 		},
 	}
 	fh.mu.Unlock()
@@ -908,7 +767,7 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		var spectrumOK, rescanOK bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "19 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "19 games") {
 				spectrumOK = true
 			}
 			if r.ID == "rescan-folders" && r.Value == "Scan now" {
@@ -925,12 +784,8 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
+				{ID: "root-zx81", System: "zx81", Root: "/media/fat/games/ZX81"},
 			},
-		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 18},
-			{System: "c64", Label: "USB drive / games/C64", Path: "/media/fat/games/C64", GameCount: 9},
 		},
 		scan: hostclient.LibraryScanStatus{Generation: 0, Running: false},
 	}
@@ -966,7 +821,7 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 					Running:    false,
 					Error:      "usb drive offline",
 					Roots: []hostclient.LibraryScanRoot{
-						{System: "spectrum", State: "offline", Offline: true, Reason: "usb drive offline"},
+						{RootID: "root-spectrum", System: "spectrum", State: "offline", Offline: true, Reason: "usb drive offline"},
 					},
 				}
 				fh.mu.Unlock()
@@ -989,26 +844,17 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
 	app.HandleCommand(CmdSelect, now)
 
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
-				return true
-			}
-		}
-		return false
-	})
+	waitFoldersHydrated(t, app)
 
 	// First PATCH persists spectrum root on host, then fails during sync scan.
-	focusSettingsRow(t, app, "family-folder:spectrum", now)
-	app.HandleCommand(CmdSelect, now)
+	addSettingsFolder(t, app, "spectrum", "/media/fat/games/Spectrum")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" &&
-				!strings.Contains(r.Value, "Suggested") &&
-				strings.Contains(r.Value, "/media/fat/games/Spectrum") &&
+			if folderRowIs(app, r, "spectrum") &&
+				strings.Contains(r.Value, "This FES's card › Spectrum") &&
 				strings.Contains(r.Value, "usb drive offline") {
 				return true
 			}
@@ -1025,14 +871,13 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 	}
 
 	// Second edit (accept C64 suggestion) must preserve spectrum root alongside zx81 and c64.
-	focusSettingsRow(t, app, "family-folder:c64", now)
-	app.HandleCommand(CmdSelect, now)
+	addSettingsFolder(t, app, "c64", "/media/fat/games/C64")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "/media/fat/games/C64") {
+			if folderRowIs(app, r, "c64") && strings.Contains(r.Value, "This FES's card › C64") {
 				return true
 			}
 		}
@@ -1053,14 +898,14 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{
 			Generation: 5,
 			Running:    true,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "scanning", Checked: 4},
+				{RootID: "root-spectrum", System: "spectrum", State: "scanning", Checked: 4},
 			},
 		},
 	}
@@ -1093,7 +938,7 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 		Generation: 1,
 		Running:    true,
 		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "scanning", Checked: 3},
+			{RootID: "root-spectrum", System: "spectrum", State: "scanning", Checked: 3},
 		},
 	}
 	fh.mu.Unlock()
@@ -1134,7 +979,7 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 		Generation: 1,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 21, Games: 21},
+			{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 21, Games: 21},
 		},
 	}
 	fh.mu.Unlock()
@@ -1144,7 +989,7 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		var spectrumOK, rescanOK bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "21 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "21 games") {
 				spectrumOK = true
 			}
 			if r.ID == "rescan-folders" && r.Value == "Scan now" {
@@ -1161,7 +1006,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
@@ -1190,7 +1035,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Checked: 23, Games: 23},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 23, Games: 23},
 				},
 			}
 			fh.mu.Unlock()
@@ -1221,18 +1066,8 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
 	})
 
-	for i := 0; i < 32; i++ {
-		snap := app.Snapshot()
-		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
-			break
-		}
-		app.HandleCommand(CmdDown, time.Now())
-	}
-	app.HandleCommand(CmdSelect, time.Now())
-	if !app.OSKOpen() {
-		t.Fatal("expected OSK to open for family-folder:spectrum")
-	}
-	app.ConfirmSearch(time.Now())
+	waitFoldersHydrated(t, app)
+	saveSettingsFolders(t, app)
 	<-patchStarted
 
 	// Closing Settings during PATCH must defer room resume through the fallback POST /scan.
@@ -1267,8 +1102,8 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-zx81", System: "zx81", Root: "/media/fat/games/ZX81"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{
@@ -1276,8 +1111,8 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 			Running:    false,
 			Error:      "zx81 drive offline",
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "zx81", State: "offline", Offline: true, Reason: "zx81 drive offline"},
-				{System: "spectrum", State: "done", Checked: 5, Games: 5},
+				{RootID: "root-zx81", System: "zx81", State: "offline", Offline: true, Reason: "zx81 drive offline"},
+				{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 5, Games: 5},
 			},
 		},
 	}
@@ -1288,7 +1123,7 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Checked: 12, Games: 12},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 12, Games: 12},
 				},
 			}
 			fh.mu.Unlock()
@@ -1310,7 +1145,7 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		var specOK, rescanErr bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "5 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "5 games") {
 				specOK = true
 			}
 			if r.ID == "rescan-folders" && r.Value == "Last scan: zx81 drive offline" {
@@ -1320,18 +1155,18 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 		return specOK && rescanErr
 	})
 
-	focusSettingsRow(t, app, "family-folder:zx81", now)
+	focusFolderRow(t, app, "zx81", now)
 	app.HandleCommand(CmdSortCycle, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
-		var zx81Cleared, specUpdated, rescanCleared bool
+		zx81Cleared, specUpdated, rescanCleared := true, false, false
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:zx81" && r.Value == "Not set · A choose" {
-				zx81Cleared = true
+			if folderRowIs(app, r, "zx81") {
+				zx81Cleared = false
 			}
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "12 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "12 games") {
 				specUpdated = true
 			}
 			if r.ID == "rescan-folders" && r.Value == "Scan now" {
@@ -1355,7 +1190,7 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
 			},
 			Systems: []hostclient.LibrarySystem{{ID: "spectrum", Label: "ZX Spectrum"}},
 		},
@@ -1364,7 +1199,7 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 			Running:    false,
 			Error:      "old error",
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "done", Checked: 3, Games: 3},
+				{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 3, Games: 3},
 			},
 		},
 	}
@@ -1375,7 +1210,7 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 				Generation: 2,
 				Running:    false,
 				Roots: []hostclient.LibraryScanRoot{
-					{System: "spectrum", State: "done", Checked: 25, Games: 25},
+					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 25, Games: 25},
 				},
 			}
 			fh.mu.Unlock()
@@ -1397,7 +1232,7 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		var specOK, rescanErr bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "3 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "3 games") {
 				specOK = true
 			}
 			if r.ID == "rescan-folders" && r.Value == "Last scan: old error" {
@@ -1407,22 +1242,15 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 		return specOK && rescanErr
 	})
 
-	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/media/fat/games/Spectrum2", now)
-	app.ConfirmSearch(now)
-
-	focusSettingsRow(t, app, "save-libraries", now)
-	app.HandleCommand(CmdSelect, now)
+	replaceSettingsFolder(t, app, "spectrum", "/media/fat/games/Spectrum2")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
 			return false
 		}
 		var specOK, rescanOK bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" &&
-				strings.Contains(r.Value, "/media/fat/games/Spectrum2") &&
+			if folderRowIs(app, r, "spectrum") &&
+				strings.Contains(r.Value, "This FES's card › Spectrum2") &&
 				strings.Contains(r.Value, "25 games") {
 				specOK = true
 			}
@@ -1447,14 +1275,14 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 			AttractIdleSeconds: 60,
 			PreferredRegions:   []string{"usa"},
 			Libraries: []hostclient.LibraryRoot{
-				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/SpectrumOld"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/SpectrumOld"},
 			},
 		},
 		scan: hostclient.LibraryScanStatus{
 			Generation: 1,
 			Running:    false,
 			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "done", Checked: 12, Games: 12},
+				{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 12, Games: 12},
 			},
 		},
 	}
@@ -1492,20 +1320,14 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "12 games") {
+			if folderRowIs(app, r, "spectrum") && strings.Contains(r.Value, "12 games") {
 				return true
 			}
 		}
 		return false
 	})
 
-	focusSettingsRow(t, app, "family-folder:spectrum", now)
-	app.HandleCommand(CmdSelect, now)
-	app.mu.Lock()
-	app.settingsOSKField.Buffer = ""
-	app.mu.Unlock()
-	app.TypeText("/media/fat/games/SpectrumNew", now)
-	app.ConfirmSearch(now)
+	replaceSettingsFolder(t, app, "spectrum", "/media/fat/games/SpectrumNew")
 
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
@@ -1513,8 +1335,8 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 		}
 		var specUpdated, rescanFailed bool
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:spectrum" &&
-				strings.Contains(r.Value, "/media/fat/games/SpectrumNew") &&
+			if folderRowIs(app, r, "spectrum") &&
+				strings.Contains(r.Value, "This FES's card › SpectrumNew") &&
 				!strings.Contains(r.Value, "12 games") {
 				specUpdated = true
 			}
@@ -1524,4 +1346,176 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 		}
 		return specUpdated && rescanFailed
 	})
+}
+
+// waitFoldersHydrated waits for Settings to hold the host's folders.
+func waitFoldersHydrated(t *testing.T, app *App) {
+	t.Helper()
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.settingsHydrated && !app.settingsBusy
+	})
+}
+
+// addSettingsFolder saves one more folder for system, as the games screen
+// does once a folder is picked.
+func addSettingsFolder(t *testing.T, app *App, system, root string) {
+	t.Helper()
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.settingsDraftLibraries = append(app.settingsDraftLibraries, hostclient.LibraryRoot{System: system, Root: root})
+	app.settingsLibrariesDirty = true
+	app.saveSettingsLibrariesLocked()
+}
+
+// replaceSettingsFolder points system's folder somewhere else and saves.
+func replaceSettingsFolder(t *testing.T, app *App, system, root string) {
+	t.Helper()
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	for i := range app.settingsDraftLibraries {
+		if app.settingsDraftLibraries[i].System == system {
+			app.settingsDraftLibraries[i].Root = root
+		}
+	}
+	app.settingsLibrariesDirty = true
+	app.saveSettingsLibrariesLocked()
+}
+
+// saveSettingsFolders saves the folders as they are.
+func saveSettingsFolders(t *testing.T, app *App) {
+	t.Helper()
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.settingsLibrariesDirty = true
+	app.saveSettingsLibrariesLocked()
+}
+
+// folderRowIs reports that r is the Settings row of a folder for system.
+func folderRowIs(app *App, r SettingsRow, system string) bool {
+	index, ok := parseSettingsLibraryRowID(r.ID)
+	if !ok {
+		return false
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return index < len(app.settingsDraftLibraries) && app.settingsDraftLibraries[index].System == system
+}
+
+func folderRowBySystem(t *testing.T, app *App, system string) SettingsRow {
+	t.Helper()
+	for _, r := range app.Snapshot().Settings.Rows {
+		if folderRowIs(app, r, system) {
+			return r
+		}
+	}
+	t.Fatalf("no folder row for %s", system)
+	return SettingsRow{}
+}
+
+func focusFolderRow(t *testing.T, app *App, system string, now time.Time) {
+	t.Helper()
+	focusSettingsRow(t, app, folderRowBySystem(t, app, system).ID, now)
+}
+
+// Settings › Games folders › Add games opens the same games screen as
+// setup's Games step, with Done in place of the setup buttons; Done and B
+// both come back to Settings › Games folders.
+func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "root-nes", System: "nes", Root: "/media/fat/games/NES"},
+				{ID: "root-spectrum", System: "spectrum", Root: "/run/fogcast/usb/0123-ABCD/Games/Spectrum"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "nes", Label: "NES"}, {ID: "spectrum", Label: "ZX Spectrum"}},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{
+			{RootID: "root-nes", System: "nes", State: "done", Games: 2},
+			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 41},
+		}},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.ID == defaultHomeID })
+
+	openAddGames := func() {
+		t.Helper()
+		now := time.Now()
+		app.HandleCommand(CmdSettings, now)
+		waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+		focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+		app.HandleCommand(CmdSelect, now)
+		focusSettingsRow(t, app, settingsAddGamesID, now)
+		app.HandleCommand(CmdSelect, now)
+		shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
+			return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "WHERE ARE YOUR GAMES?") &&
+				roomTextHas(s, "Done") && !roomTextHas(s, "Skip for now") && !roomTextHas(s, "CONTROLS") && !roomTextHas(s, "SETUP") &&
+				roomTextHas(s, "See what FES found")
+		})
+		saveSettingsShot(t, shot, "settings-add-games")
+	}
+	backInSettings := func(why string) {
+		t.Helper()
+		waitSnapshot(t, app, func(s Snapshot) bool {
+			return s.Settings.Open && s.Settings.Title == "Games folders" && s.Room.ID == defaultHomeID && !s.Settings.Loading &&
+				len(s.Settings.Rows) > 2 && !strings.Contains(s.Settings.Rows[2].Value, "loading") &&
+				s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == settingsAddGamesID
+		})
+		if app.Snapshot().Settings.Title != "Games folders" {
+			t.Fatalf("%s: not back in Games folders", why)
+		}
+		saveSettingsShot(t, app.Snapshot(), "settings-games-folders")
+	}
+
+	openAddGames()
+	app.HandleCommand(CmdBack, time.Now())
+	backInSettings("B")
+
+	leaveSettings(t, app, time.Now())
+	openAddGames()
+	app.mu.Lock()
+	app.runLauncherActionLocked("games_places_done")
+	app.mu.Unlock()
+	backInSettings("Done")
+}
+
+// saveSettingsShot writes s as a PNG when FES_ROOM_SCREENSHOT_DIR is set.
+func saveSettingsShot(t *testing.T, s Snapshot, name string) {
+	t.Helper()
+	output := strings.TrimSpace(os.Getenv("FES_ROOM_SCREENSHOT_DIR"))
+	if output == "" {
+		return
+	}
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	presentFrame(dev, s, map[string]gpuTexture{}, map[string]gpuTexture{}, false)
+	if err := os.MkdirAll(output, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(output, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(file, dev.Snapshot())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
