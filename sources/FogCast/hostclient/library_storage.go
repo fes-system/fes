@@ -96,3 +96,13 @@ func (c *Client) SetContentPagePIN(ctx context.Context, required bool) (ContentP
 	err := c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", map[string]bool{"pin_required": required}, &result)
 	return result, err
 }
+
+// SetContentPageSystems tells the kit's LAN games page which systems its
+// installed cores play, so the page offers only those.
+func (c *Client) SetContentPageSystems(ctx context.Context, systems []string) error {
+	if systems == nil {
+		systems = []string{}
+	}
+	var result ContentPage
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", map[string][]string{"systems": systems}, &result)
+}

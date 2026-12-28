@@ -429,8 +429,6 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
             self.assertTrue(hilq.needs_seal(root, pr, head))
             (build / 'seal.result').write_text('DONE /tmp/a.fcore ' + 'a' * 64 + ' fes.menu\n')
             self.assertFalse(hilq.needs_seal(root, pr, head))
-        promoter = (self.dir / 'de25-baseline-auto.sh').read_text()
-        self.assertIn('menu:fes.menu zx81:fes.zx81', promoter)
 
     def test_running_marker_does_not_block_the_license_fallback(self):
         """de25-seal-remote.sh writes RUNNING, then re-invokes the sealer locally."""
@@ -701,7 +699,7 @@ class PrScopeTests(unittest.TestCase):
             cpu,
             'sources/misteross/boards/de25nano/producers/build_c64_package.py',
             'sources/misteross/boards/de25nano/scanout/machine_findings.py',
-            'sources/misteross/boards/de25nano/shared-rtl/fes_c64_core.v',
+            'sources/misteross/boards/de25nano/c64/fes_c64_core.v',
             'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
             'sources/misteross/boards/de25nano/machine/board.py'])
         self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'c64')])

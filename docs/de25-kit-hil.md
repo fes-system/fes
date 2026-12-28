@@ -583,14 +583,11 @@ records a fresh pre-state, then verifies after Stop:
 Only then release the ledger and locks. Failed restore checks keep the ledger
 claimed and trigger the documented recovery path; do not report HIL PASS.
 
-## Main baseline promotion and recovery
+## Restore baseline and recovery
 
-DE25 main promotion is recorded in `current-restore-de25.json` independently
-from the Kit A/B promotion. The DE25 promotion runner serializes on
-`hilq-state/de25-baseline-promote.lock`; it builds from fetched main with the
-DE25 Quartus Pro 26.3 MENU and ZX81 producers, runs both exact packages on J8G,
-and publishes only `current-restore-de25.json` after both smokes and the final
-restore verifier pass. It never edits the Kit A/B baseline.
+Each DE25 kit's restore baseline is its own record, separate from the Kit A/B
+baseline. No timer moves it to a newer `main`: whoever updates a kit's software
+or image also updates that kit's record.
 
 Before each exact-head package smoke, the Powerboat DE25 runner also builds and
 installs a managed DE25 kit-software bundle from that same full FES revision.
@@ -598,10 +595,6 @@ It checks that the active `mister-runtime` executable digest equals the
 bundle manifest, then reactivates the recorded baseline bundle before running
 the restore verifier. Bundle installation and activation use the ordinary
 managed software-release client; no image or boot configuration changes.
-
-The independent DE25 timer stays enabled only after the first promotion passes
-cleanly. A failed promotion leaves the timer disabled and the prior DE25
-baseline unchanged.
 
 ### J8G serial-checked recovery
 

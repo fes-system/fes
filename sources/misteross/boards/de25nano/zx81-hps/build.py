@@ -21,10 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 BOARD = "sources/misteross/boards/de25nano/"
 JTAG_CONTROL_BRIDGE_BASE = 0x00100000
-TIMED_RESET_RELEASE = "timed-bram-system-reset-release-v1"
-TIMED_RESET_INSTANCES = ("soc_inst|rst_controller", "soc_inst|subsys_periph|rst_controller")
 LOCAL = ("build.py", "board.v", "clocks.sdc", "integrate.tcl",
-         "managed_bram.py",
          "fes_de25_computer.v", "fes_de25_computer_hw.tcl", "tape_store.v", "video.v",
          "generated/fes_de25_computer.hpp", "generated/fes_computer.vh")
 SHARED = ("fes_computer_mailbox.v", "fes_de25_computer_transport.v", "generated/fes_de25_computer.vh")
@@ -94,8 +91,6 @@ def capture(revision=None):
     paths |= {"sources/misteross/cores/fes-common/rtl/z80/" + n + ".sv" for n in
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")}
     paths |= {BOARD + "shared-rtl/" + n for n in SHARED}
-    paths |= {BOARD + "scanout/" + name for name in
-              ("build.py", "linux_dma.py", "hdmi_inputs.py", "clocks_min.sdc", "fes_de25_scanout_board.v")}
     return {p: hps_source if p == hps_path else read(p) for p in sorted(paths)}
 
 
@@ -104,29 +99,13 @@ def replace_once(source, before, after):
     return source.replace(before, after)
 
 
-def standard_audio_paths():
-    return [BOARD + "zx81-hps/fes_de25_audio.v"] + [
-        "sources/misteross/cores/fes-common/rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")]
-
-
-def standard_staged_sources(project):
-    local = project / "fes_mailbox"
-    paths = list(local.glob("*")) + list((local / "generated").rglob("*"))
-    return {path.relative_to(project).as_posix(): sha(path.read_bytes()) for path in sorted(paths)
-            if path.is_file() and path.suffix in (".v", ".sv", ".vh", ".py", ".sdc", ".tcl", ".mif")}
-
-
 def transport_constant(source, name):
     values = re.findall(r"^`define FES_DE25_COMPUTER_" + name + r" 32'h([0-9a-f]{8})$", source, re.M)
     if len(values) != 1: raise ValueError("missing/duplicate transport constant: " + name)
     return int(values[0], 16)
 
 
-def prepare(archive, output=None, revision=None, *, hps_first=False, package_build_id=None):
-    if package_build_id is not None and (not hps_first or not revision or
-            not isinstance(package_build_id, str) or not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or
-            package_build_id == "0" * 32):
-        raise ValueError("canonical computer requires committed HPS-first source and a nonzero build identity")
+def prepare(archive, output=None, revision=None, *, hps_first=False):
     sources = capture(revision)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -138,19 +117,13 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, package_bui
         output = Path(tempfile.mkdtemp(prefix="run-", dir=base))
     else:
         output = Path(output).resolve(); output.mkdir(parents=True, exist_ok=False)
-    return prepare_captured(archive, output, sources, selected, hps_first=hps_first,
-                            package_build_id=package_build_id)
+    return prepare_captured(archive, output, sources, selected, hps_first=hps_first)
 
 
-def prepare_captured(archive, output, sources, selected, *, hps_first=False, package_build_id=None):
+def prepare_captured(archive, output, sources, selected, *, hps_first=False):
     """Prepare a caller-owned private output from explicitly captured bytes."""
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
-    if package_build_id is not None and (not hps_first or not selected.get("fes_revision") or
-            selected.get("source_classification") != "committed" or
-            not isinstance(package_build_id, str) or not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or
-            package_build_id == "0" * 32):
-        raise ValueError("canonical computer requires committed HPS-first source and a nonzero build identity")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
     snapshot = output / "functional-source"
     for name, data in sources.items():
@@ -272,196 +245,7 @@ endmodule
         "new_dma_master": False, "inherited_probe_and_debug_masters": True,
         "runtime_admission": "not-qualified", "physical_mmio": "not-established", "warm_reset_ack_n": 1}
     (directory / "inputs.json").write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n")
-    if package_build_id is not None:
-        prepare_canonical(directory, hps, sources, snapshot, package_build_id)
     return output, hps, helpers
-
-
-def prepare_canonical(directory, hps, sources, snapshot, build_id):
-    project = directory / "project"
-    local = project / "fes_mailbox"
-    managed = load(snapshot / BOARD / "zx81-hps/managed_bram.py", "canonical_bram_preparation")
-    dma = load(snapshot / BOARD / "scanout/linux_dma.py", "canonical_bram_debug_constraints")
-    hdmi = load(snapshot / BOARD / "scanout/hdmi_inputs.py", "canonical_bram_hdmi")
-    inputs = json.loads((directory / "inputs.json").read_text())
-    files, hdmi_receipt = hdmi.derive((local / "I2C_HDMI_Config.v").read_bytes(),
-                                     (local / "I2C_Controller.v").read_bytes())
-    board = managed.hdmi_board((local / "board.v").read_text(),
-        sources[BOARD + "scanout/fes_de25_scanout_board.v"].decode())
-    (local / "board.v").write_text(board)
-    for name, data in files.items():
-        (local / name).write_bytes(data)
-    qsf = (project / "golden_top.qsf").read_text()
-    for before, after in (("I2C_HDMI_Config.v", "fes_de25_scanout_hdmi_config.v"),
-                          ("I2C_Controller.v", "fes_de25_scanout_i2c_controller.v")):
-        qsf = replace_once(qsf, "-name VERILOG_FILE fes_mailbox/" + before,
-                           "-name VERILOG_FILE fes_mailbox/" + after)
-        (local / before).unlink()
-    qsf, count = re.subn(r"FES_DE25_COMPUTER_BUILD_ID=128'h[0-9a-f]{32}",
-                         "FES_DE25_COMPUTER_BUILD_ID=128'h" + build_id, qsf)
-    if count != 1:
-        raise ValueError("canonical computer macro identity differs")
-    (project / "golden_top.qsf").write_text(qsf)
-    (directory / "prepared-computer.qsf").write_text(qsf)
-    clock_source = sources[BOARD + "scanout/clocks_min.sdc"].decode()
-    start = clock_source.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
-    stop = clock_source.index("# Retained pixel/config reset-bridge clear pins", start)
-    (local / "clocks.sdc").write_text(timed_computer_sdc(
-        sources[BOARD + "zx81-hps/clocks.sdc"].decode()) + "\n" + clock_source[start:stop])
-    hw = local / "fes_de25_computer_hw.tcl"
-    hw.write_text(replace_once(hw.read_text(), "add_fileset QUARTUS_SYNTH QUARTUS_SYNTH\n",
-        "add_parameter BUILD_ID STD_LOGIC_VECTOR 0x0\n"
-        "set_parameter_property BUILD_ID WIDTH 128\n"
-        "set_parameter_property BUILD_ID HDL_PARAMETER true\n"
-        "set_parameter_property BUILD_ID AFFECTS_GENERATION false\n"
-        "add_fileset QUARTUS_SYNTH QUARTUS_SYNTH\n"))
-    script = project / "integrate-mailbox.tcl"
-    script.write_text(replace_once(script.read_text(), "add_instance fes_computer fes_de25_computer 1.1\n",
-        "add_instance fes_computer fes_de25_computer 1.1\n"
-        "set_instance_parameter_value fes_computer BUILD_ID 0x" + build_id + "\n"))
-    inputs["allowed_hps_parameter_changes"] = managed.configure(project, hps, dma)
-    inputs["f2sdram_master_profile"] = "bram-computer"
-    computer = inputs["computer"]
-    computer.update(build_id=build_id, build_identity_scheme="canonical-functional-record-v2",
-        managed_fabric=managed.POLICY, managed_verifier_sha256=sha(sources[BOARD + "zx81-hps/managed_bram.py"]),
-        reset_timing=TIMED_RESET_RELEASE,
-        inherited_probe_and_debug_masters=False, hdmi_inputs=hdmi_receipt,
-        jtag_control_bridge_base=None, top_sha256=hps.digest(project / "golden_top.v"),
-        integration_sha256=hps.digest(script), qsf_sha256=hps.digest(project / "golden_top.qsf"))
-    computer["source_sha256"] = {name: hps.digest(local / name) for name in computer["source_sha256"]}
-    computer["source_sha256"].update({name: sha(data) for name, data in files.items()})
-    (directory / "inputs.json").write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n")
-
-
-def timed_computer_sdc(source):
-    # The peripheral reset is already released by the same 100 MHz clock as
-    # sys_release. Keep both pixel-domain ingress cuts and time system ingress.
-    for pin in ("aclr", "clrn"):
-        source = replace_once(source, "*|video|sys_release*|" + pin + " ", "")
-    source = replace_once(source, "get_collection_size $owner_reset_pins] != 4",
-                          "get_collection_size $owner_reset_pins] != 2")
-    source = replace_once(source, "4 reset ingress pins", "2 pixel reset ingress pins")
-    return replace_once(source,
-        "# Raw epoch reset enters two per-domain release chains. Recovery/removal from\n"
-        "# their locally synchronized outputs to owner state remain timed.",
-        "# Peripheral reset release and sys_release share the 100 MHz system clock;\n"
-        "# time that ingress and its downstream owner state. Only pixel ingress is asynchronous.")
-
-
-def reset_timing_helper(directory):
-    inputs = json.loads((directory / "inputs.json").read_text())
-    computer = inputs.get("computer", {})
-    if (inputs.get("f2sdram_master_profile") != "bram-computer" or
-            computer.get("build_identity_scheme") != "canonical-functional-record-v2" or
-            computer.get("hps_initialization") != "HPS FIRST" or
-            computer.get("reset_timing") != TIMED_RESET_RELEASE):
-        raise ValueError("same-clock computer reset timing requires canonical HPS-first BRAM ZX81")
-    return load(directory.parent / "functional-source" / BOARD / "scanout/build.py",
-                "canonical_bram_reset_timing")
-
-
-def repair_generated_reset_timing(directory):
-    scanout = reset_timing_helper(directory)
-    project = directory / "project"
-    originals = directory / "reset-timing-originals"
-    originals.mkdir(exist_ok=False)
-    files = {}
-    for path in scanout.reset_sdc_files(project):
-        name = path.relative_to(project).as_posix()
-        original = path.read_bytes()
-        changed = scanout.timed_vendor_reset_sdc(original, timed_instances=TIMED_RESET_INSTANCES)
-        retained = originals / name
-        retained.parent.mkdir(parents=True, exist_ok=True)
-        retained.write_bytes(original)
-        path.write_bytes(changed)
-        files[name] = {"before_sha256": sha(original), "after_sha256": sha(changed)}
-    receipt = {"policy": TIMED_RESET_RELEASE, "clock": "pll_inst|iopll_0_outclk0",
-               "timed_instances": list(TIMED_RESET_INSTANCES), "files": files}
-    (directory / "reset-timing.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-    return verify_generated_reset_timing(directory)
-
-
-def verify_system_reset_receivers(project):
-    for name, clock, reset in (
-            ("qsys_top/synth/qsys_top.v", "clk_100_out_clk_clk", "~rst_in_out_reset_reset"),
-            ("peripheral_subsys/peripheral_subsys/synth/peripheral_subsys.v",
-             "periph_clk_out_clk_clk", "~periph_rst_in_out_reset_reset")):
-        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", (project / name).read_text(), flags=re.S)
-        blocks = re.findall(r"\baltera_reset_controller\s*#\((.*?)\)\s+rst_controller\s*\((.*?)\);", source, re.S)
-        if len(blocks) != 1:
-            raise ValueError("computer system reset receiver inventory differs: " + name)
-        parameters, ports = ({key: value.strip() for key, value in re.findall(r"\.(\w+)\s*\(([^()]*)\)", text)}
-                             for text in blocks[0])
-        if (any(parameters.get(key) != value for key, value in {
-                "NUM_RESET_INPUTS": "1", "OUTPUT_RESET_SYNC_EDGES": '"deassert"', "SYNC_DEPTH": "2"}.items()) or
-                ports.get("clk") != clock or ports.get("reset_in0") != reset):
-            raise ValueError("computer system reset receiver clock/source/release differs: " + name)
-
-
-def verify_generated_reset_timing(directory):
-    scanout = reset_timing_helper(directory)
-    project = directory / "project"
-    verify_system_reset_receivers(project)
-    receipt = json.loads((directory / "reset-timing.json").read_text())
-    names = {p.relative_to(project).as_posix() for p in scanout.reset_sdc_files(project)}
-    if (set(receipt) != {"policy", "clock", "timed_instances", "files"} or
-            receipt["policy"] != TIMED_RESET_RELEASE or receipt["clock"] != "pll_inst|iopll_0_outclk0" or
-            receipt["timed_instances"] != list(TIMED_RESET_INSTANCES) or set(receipt["files"]) != names):
-        raise ValueError("computer same-clock reset timing receipt differs from the selected profile")
-    for name in names:
-        original = (directory / "reset-timing-originals" / name).read_bytes()
-        changed = scanout.timed_vendor_reset_sdc(original, timed_instances=TIMED_RESET_INSTANCES)
-        if (receipt["files"][name] != {"before_sha256": sha(original), "after_sha256": sha(changed)} or
-                (project / name).read_bytes() != changed):
-            raise ValueError("generated computer reset constraints changed: " + name)
-    raw = directory.parent / "functional-source" / BOARD
-    scanout_sdc = (raw / "scanout/clocks_min.sdc").read_text()
-    start = scanout_sdc.index("foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync}")
-    stop = scanout_sdc.index("# Retained pixel/config reset-bridge clear pins", start)
-    expected = timed_computer_sdc((raw / "zx81-hps/clocks.sdc").read_text()) + "\n" + scanout_sdc[start:stop]
-    if (project / "fes_mailbox/clocks.sdc").read_text() != expected:
-        raise ValueError("computer same-clock reset SDC differs from captured source")
-    return receipt
-
-
-def generated_computer_qsf(prepared):
-    # The actual 26.3 Qsys run retires the duplicate vendor version and
-    # registers exactly these three generated IPs. Retain/check every byte.
-    return replace_once(prepared,
-        'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"\n', '') + ''.join(
-        'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/' + name + '.ip\n'
-        for name in ('peripheral_subsys_fes_mailbox', 'peripheral_subsys_fes_computer_pixel_clk',
-                     'peripheral_subsys_fes_computer'))
-
-
-def verify_canonical(directory, hps):
-    inputs = json.loads((directory / "inputs.json").read_text())
-    computer = inputs["computer"]
-    helper = hps.bram_computer_helper(inputs)
-    project = directory / "project"
-    for name, expected in computer["source_sha256"].items():
-        if hps.digest(project / "fes_mailbox" / name) != expected:
-            raise ValueError("canonical computer staged source differs: " + name)
-    for name, field in (("golden_top.v", "top_sha256"),
-                        ("integrate-mailbox.tcl", "integration_sha256")):
-        if hps.digest(project / name) != computer[field]:
-            raise ValueError("canonical computer project input differs: " + name)
-    prepared = directory / "prepared-computer.qsf"
-    if (hps.digest(prepared) != computer["qsf_sha256"] or
-            (project / "golden_top.qsf").read_text() != generated_computer_qsf(prepared.read_text())):
-        raise ValueError("canonical computer generated QSF differs from reviewed preparation")
-    retained = directory.parent / "functional-source" / BOARD / "scanout/build.py"
-    scanout = load(retained, "canonical_bram_identity_review")
-    tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
-    components = [m for m in tree.findall("module") if m.get("path") == "subsys_periph.fes_computer"]
-    if len(components) != 1:
-        raise ValueError("canonical computer instance differs")
-    identity = scanout.endpoint_build_identity(project, components[0], hps, computer["build_id"])
-    hdmi = scanout.verify_hdmi_inputs(project, inputs, hps, profile="computer", board_file="board.v")
-    dma = load(directory.parent / "functional-source" / BOARD / "scanout/linux_dma.py", "canonical_bram_sdc_review")
-    return {"identity": identity, "fabric": helper.verify(project, hps.module_parameters, hps.digest),
-            "hdmi_inputs": hdmi, "retired_debug_constraints": dma.verify_managed_debug_constraints(project),
-            "reset_timing": verify_generated_reset_timing(directory)}
 
 
 def pll_review(folder, expected):
@@ -517,16 +301,10 @@ def verify_computer(project, hps):
     if connections[required[3]].findtext("parameter[@name='clockRateSysInfo']/value") != "74250000":
         raise ValueError("generated computer pixel clock differs")
     lw = connections[("avalon", "subsys_hps_agilex_hps.lwhps2fpga", "subsys_periph_pb_cpu_0.s0")]
-    inputs = json.loads((project.parent / "inputs.json").read_text())
-    canonical = inputs.get("f2sdram_master_profile") == "bram-computer"
     regions = hps.peripheral_slave_map(lw.findtext("parameter[@name='addressMapSysInfo']/value"),
-                                       None if canonical else hps.probe_base())
+                                       hps.probe_base())
     region = [r for r in regions if r["name"] == "subsys_periph.fes_computer.avs"]
     if len(region) != 1 or region[0]["base"] != offset or region[0]["span"] != span: raise ValueError("computer slave span differs")
-    if canonical:
-        return {"instance": component.get("path"), "peripheral_slave_map": regions,
-                "clock_hz": 100000000, "pixel_hz": 74250000,
-                "canonical": verify_canonical(project.parent, hps), "physical_mmio": "not-established"}
     jtag = connections.get(("avalon", "subsys_debug_fpga_m.master", "subsys_periph_pb_cpu_0.s0"))
     if jtag is None or int(jtag.findtext("parameter[@name='baseAddress']/value", "-1"), 0) != JTAG_CONTROL_BRIDGE_BASE:
         raise ValueError("generated JTAG control bridge missing or base differs")
@@ -543,34 +321,11 @@ def verify_computer(project, hps):
 def generate(output, hps, tool, version):
     directory = output / "hps"; project = directory / "project"
     hps.generate_project(directory, tool, version)
-    inputs = json.loads((directory / "inputs.json").read_text())
-    if inputs.get("f2sdram_master_profile") == "bram-computer":
-        repair_generated_reset_timing(directory)
     generation = json.loads((directory / "generation.json").read_text())
     generation["computer"] = verify_computer(project, hps)
     generation["computer"]["pll_reviews"] = {"system": pll_review(project / "ip/pll", 100000000),
                                             "pixel": pll_review(project / "sys_pll", 74250000)}
     (directory / "generation.json").write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
-
-
-def compile_canonical(output, hps, tool):
-    directory = output / "hps"
-    project = directory / "project"
-    expected = json.loads((directory / "generation.json").read_text())["computer"]
-    def review():
-        actual = verify_computer(project, hps)
-        if "canonical" not in actual:
-            raise ValueError("canonical computer compilation requires its managed profile")
-        actual["pll_reviews"] = {"system": pll_review(project / "ip/pll", 100000000),
-                                 "pixel": pll_review(project / "sys_pll", 74250000)}
-        if actual != expected:
-            raise ValueError("canonical computer source/handoff differs from generation")
-    review()
-    artifact = hps.compile_project(directory, tool)
-    review()
-    package_hps_first(output, hps, tool, artifact)
-    return artifact
-
 
 
 def package_hps_first(output, hps, tool, artifact):
