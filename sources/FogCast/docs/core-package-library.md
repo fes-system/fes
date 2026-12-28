@@ -986,7 +986,9 @@ On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
 at your `.neo` cartridges or MAME Neo Geo set zips, and at the folder holding your own Neo Geo BIOS
 files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
 (AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
-`neogeo.zip` serve, unpacked into one folder:
+`neogeo.zip` serve, unpacked into one folder. On a kit, put them in the `BIOS`
+folder of your Neo Geo games folder; the games page's BIOS part takes
+`neogeo.zip` as it is and unpacks them there. Elsewhere, name the folder:
 
 ```toml
 [[libraries]]

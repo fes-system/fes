@@ -852,3 +852,95 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 		t.Fatalf("scans = %d", scans)
 	}
 }
+
+func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+	games := t.TempDir()
+	neoDir := filepath.Join(games, "neogeo")
+	if err := os.MkdirAll(neoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	neo := fogcast.InstalledCorePackage{}
+	neo.Descriptor.Core = corepackage.Core{ID: "mister.neogeo", Name: "MiSTer Neo Geo"}
+	fake := &contentBIOSFake{
+		contentFake: &contentFake{libraries: []catalog.Root{{ID: "neo", System: "neogeo", Path: neoDir}}},
+		packages:    []fogcast.InstalledCorePackage{neo},
+	}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page",
+		strings.NewReader(`{"systems":["neogeo"],"core_systems":{"mister.neogeo":"neogeo"}}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put = %d", recorder.Code)
+	}
+	readBIOS := func() []contentBIOS {
+		response := client.do(http.MethodGet, "/api/state", nil, true)
+		var state contentState
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+			t.Fatalf("state = %d", response.StatusCode)
+		}
+		return state.BIOS
+	}
+	bios := readBIOS()
+	var parts []string
+	for _, need := range bios {
+		if need.CoreID != "mister.neogeo" || !need.Auto || len(need.Files) != 0 || need.Core != "Neo Geo" {
+			t.Fatalf("need = %+v", need)
+		}
+		parts = append(parts, need.ROMID+"="+strings.Join(need.Names, "|"))
+	}
+	if !slices.Equal(parts, []string{"system=sp-s2.sp1|neo-epo.sp1", "lo=000-lo.lo", "sfix=sfix.sfix|sfix.sfx"}) || !strings.Contains(bios[0].Hint, "neogeo.zip") {
+		t.Fatalf("parts = %v hint %q", parts, bios[0].Hint)
+	}
+	// A plain file under another name is refused: the host looks for names.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=lo&name=lo.bin", make([]byte, 128<<10), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong name = %d", response.StatusCode)
+	}
+	// MAME's neogeo.zip as it is: the three parts come out of it, by name.
+	var zipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	for name, size := range map[string]int{"sp-s2.sp1": 128 << 10, "000-lo.lo": 128 << 10, "SFIX.SFIX": 128 << 10, "sm1.sm1": 128 << 10, "uni-bios_4_0.rom": 128 << 10} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=neogeo.zip", zipped.Bytes(), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("neogeo.zip = %d", response.StatusCode)
+	}
+	entries, _ := os.ReadDir(filepath.Join(neoDir, "BIOS"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"000-lo.lo", "sfix.sfix", "sp-s2.sp1"}) {
+		t.Fatalf("BIOS folder = %v", names)
+	}
+	for _, need := range readBIOS() {
+		if len(need.Files) != 1 {
+			t.Fatalf("after zip: %+v", need)
+		}
+	}
+	// A ZIP with none of them says which files it wanted.
+	if response := client.do(http.MethodPut, "/api/bios?core=mister.neogeo&rom=system&name=other.zip", zipHolding(t, "x.bin", 100), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("other zip = %d", response.StatusCode)
+	}
+}

@@ -27,32 +27,35 @@ func de25PCE(d corepackage.Descriptor) bool {
 }
 
 func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directCDSelection, error) {
-	core, profile, name, bios := "mister.pce", "mister-pce-v1", "PC Engine", s.pceCDSystemCard
+	core, profile, name, bios := "mister.pce", "mister-pce-v1", "PC Engine", s.pceCDSystemCardFile()
 	media := "disc"
 	switch game.System {
 	case protocol.PceCDPlatform:
 		if bios == "" {
-			return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware.pce_cd_system_card with a 256 KiB System Card")
+			return directCDSelection{}, missingSystemBIOS(game.System)
 		}
 		if pceISO(game) {
 			name = "DE25 PC Engine"
 		}
 	case protocol.MegaCDPlatform:
-		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
+		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
 		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.misterBootROMs["sega32xcart"], "cartridge"
 	case protocol.NeoGeoPlatform:
-		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOSDir(), "cartridge"
 	case protocol.N64Platform:
-		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64Boot, "cartridge"
+		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64BootDir(), "cartridge"
 	case protocol.DreamcastPlatform:
 		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
 	case protocol.Model3Platform:
 		core, profile, name, media = protocol.Model3Core, protocol.Model3Profile, "Sega Model 3", "arcade set"
 	case protocol.PsxPlatform:
-		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
+		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOSFile()
 	}
 	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
+		if _, ok := systemBIOSSpec(game.System); ok {
+			return directCDSelection{}, missingSystemBIOS(game.System)
+		}
 		return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
@@ -245,7 +248,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		!game.RootOnline || !directMediaFile(game) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCard, "CD disc and BIOS"
+	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCardFile(), "CD disc and BIOS"
 	switch game.System {
 	case protocol.PceCDPlatform:
 		if pceISO(game) {
@@ -258,7 +261,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", directCDPackageError("select a PC Engine CD package")
 		}
 	case protocol.MegaCDPlatform:
-		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
+		open, bios = catalog.OpenMegaCD, s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
 		if !towerCartridgePort(core) {
 			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
@@ -276,7 +279,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		}
 		return media, image.Digest, nil
 	case protocol.NeoGeoPlatform:
-		bios := s.neoGeoBIOS
+		bios := s.neoGeoBIOSDir()
 		var fwSlot *corepackage.FirmwareSlotDescriptor
 		if core.Format == 6 && core.Firmware != nil {
 			for i := range core.Firmware.Slots {
@@ -305,11 +308,11 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		}
 		return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 	case protocol.N64Platform:
-		open, bios, what = catalog.OpenN64, s.n64Boot, "N64 cartridge and boot ROM"
+		open, bios, what = catalog.OpenN64, s.n64BootDir(), "N64 cartridge and boot ROM"
 	case protocol.DreamcastPlatform, protocol.Model3Platform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
-		open, bios = catalog.OpenPsxCD, s.psxBIOS
+		open, bios = catalog.OpenPsxCD, s.psxBIOSFile()
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
 			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))
@@ -338,9 +341,9 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 }
 
 func (s *Service) readPceISO(ctx context.Context, root, name string) (*coreEntryMedia, string, error) {
-	card, err := readMisterBootROMWithSizes(s.pceCDSystemCard, []int64{catalog.PceSystemCardBytes})
+	card, err := readMisterBootROMWithSizes(s.pceCDSystemCardFile(), []int64{catalog.PceSystemCardBytes})
 	if err != nil {
-		return nil, "", protocol.FirmwareAdmissionError("configure firmware.pce_cd_system_card with a 256 KiB System Card")
+		return nil, "", missingSystemBIOS(protocol.PceCDPlatform)
 	}
 	prefix := encodeMisterBootPrefix([]resolvedBootFile{{index: 0, data: card}})
 	image, err := catalog.OpenPceISO(ctx, root, name, protocol.PceCDMaxBytes-int64(len(prefix)))

@@ -628,8 +628,8 @@ host joins the cartridge with the user's own BIOS into one FESNEO1 stream
 (`catalog/neogeo.go`); the runtime loads it through Main_MiSTer's `.neo` ioctl
 order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
 (`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
-and sizes) and resolve it from `[firmware.mister]`; pre-format-6 sealed packages
-fall back to legacy `firmware.neogeo_bios`. The BIOS stays on the user's host. The
+and sizes) and resolve it from `[firmware.mister]`; otherwise the BIOS folder comes
+from `firmware.neogeo_bios`, or the Neo Geo games folder's `BIOS` folder. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -4400,6 +4400,19 @@ before it is kept. The library scanner skips a root's top-level `BIOS` folder
 (any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
 uploaded file is only offered: the person still chooses it in the system's
 Set up on the TV.
+
+Neo Geo, N64, PlayStation, Mega CD and PC Engine CD games are opened by the
+host itself, which reads their BIOS from the same `BIOS` folder
+(`fogcast/system_bios.go`, `SystemBIOSes`) wherever the `[firmware]` setting
+for that system is empty, as it is on every kit. Neo Geo and N64 parts must
+have Main_MiSTer's names (`sp-s2.sp1` or `neo-epo.sp1`, `000-lo.lo`,
+`sfix.sfix`; `boot.rom`, `boot1.rom`); the others are any plain file of the
+BIOS's size. Such a system is launchable once its BIOS folder exists, and a
+launch with a part missing says which file to put there. The page lists each
+part as its own row marked `auto` (nothing to choose on the TV). `PUT
+/api/bios` for one takes a plain file under one of its names, or unpacks a ZIP:
+every file in it that is a part of that system's BIOS is kept under the name
+the host looks for, so MAME's `neogeo.zip` fills all three Neo Geo parts.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
