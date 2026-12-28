@@ -172,6 +172,10 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 				"setRotation",
 				"resolveDisplayAspect",
 				"syncDisplayGeometry",
+				"TARGETS_POLL_INTERVAL_MS",
+				"pollTargets",
+				"reconcileServerTargets",
+				"cleanupMonitor",
 			} {
 				if !strings.Contains(aRec.Body.String(), token) {
 					t.Fatalf("monitor.js missing %q", token)

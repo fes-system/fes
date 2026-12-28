@@ -6598,6 +6598,13 @@ transition lock:
   generation changes before it resolves). An unsupported video latch clears on
   any observed `state|core` change (even while paused, deferring reconnect until
   resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  `monitor.js` also polls `GET /api/v1/targets` (`cache: "no-store"`) every
+  10 seconds (`TARGETS_POLL_INTERVAL_MS`) without overlapping in-flight fetches
+  or manual `Refresh Targets` clicks: when the set of enabled target names is
+  unchanged it performs a no-op, transient errors leave active tiles running,
+  and additions, removals, disables, or renames reconcile server tiles in place
+  while preserving unchanged tiles, saved tile preferences, and direct-kit
+  tiles (`pagehide` stops polling and cleans up resources).
   Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
   status bar with live status polling and zero media streams) and Hide (`×`,
   removing it from the grid and stopping both streams and status polling); kits
