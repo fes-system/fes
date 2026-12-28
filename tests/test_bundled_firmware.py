@@ -385,6 +385,65 @@ class CatalogOpenROMTests(unittest.TestCase):
         entry, = fw.family_firmware(self.root)
         self.assertEqual(fw.assemble_family_rom(entry['builder'], self.root), b'rom')
 
+    def test_family_disk_stages_with_its_sources_and_without_rom_id(self):
+        listing = self.root / 'sources/misteross/cores/fes-demo/notebook.bas'
+        listing.write_text('10 PRINT 42\n')
+        builder = self.root / 'sources/misteross/scripts/build_demo_disk.py'
+        builder.write_text('import sys\nfrom pathlib import Path\n'
+                           'assert sys.argv[1] == "--image"\n'
+                           'Path(sys.argv[2]).write_bytes(b"d" * 174848)\n')
+        declaration = self.root / 'sources/misteross/cores/fes-demo/fes/firmware.toml'
+        declaration.write_text(FAMILY_FIRMWARE + """\n[[disk]]
+id = "demo-notes"
+name = "Demo Notes"
+version = "1.0"
+core_id = "fes.demo"
+file = "NOTES.d64"
+size = 174848
+builder = "scripts/build_demo_disk.py"
+sources = ["cores/fes-demo/notebook.bas", "scripts/build_demo_disk.py"]
+licence = "GPL-2.0-or-later"
+licence_name = "GPL v2 or later"
+licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]
+notice = "An original notebook disk."
+""")
+        git = ['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+        fw.subprocess.run(git + ['add', '.'], check=True)
+        fw.subprocess.run(git + ['commit', '-q', '-m', 'notebook'], check=True)
+        # An assembled tree is not published: its source URLs must name the
+        # family commit instead of the synthetic assembly commit.
+        record = dict(repository='https://github.com/fes-system/fes-demo', commit='a' * 40, fes_ref='f' * 40,
+                      files=['cores/fes-demo/notebook.bas', 'scripts/build_demo_disk.py'])
+        (self.root / 'native-core-assembly.json').write_text(json.dumps(record))
+        rom, disk = fw.family_firmware(self.root)
+        self.assertEqual((rom['kind'], disk['kind']), ('firmware', 'disk'))
+        out = Path(self.tmp.name) / 'disk-out'
+        manifest, = fw.stage_catalog(out, root=self.root, commit='HEAD', firmware=[disk])
+        self.assertEqual((manifest['kind'], manifest['core_id'], manifest['size']), ('disk', 'fes.demo', 174848))
+        self.assertNotIn('rom_id', manifest)
+        self.assertEqual((out / 'demo-notes' / 'NOTES.d64').read_bytes(), b'd' * 174848)
+        self.assertEqual(json.loads((out / 'demo-notes' / 'manifest.json').read_text()), manifest)
+        self.assertEqual(len(manifest['sources']), 2)
+        raw = 'https://raw.githubusercontent.com/fes-system/fes-demo/' + 'a' * 40 + '/'
+        self.assertEqual([item['url'] for item in manifest['sources']],
+                         [raw + 'cores/fes-demo/notebook.bas', raw + 'scripts/build_demo_disk.py'])
+        self.assertEqual(manifest['origins'], manifest['sources'][:1])
+        self.assertEqual((out / 'demo-notes' / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
+        for bad in (dict(disk, rom_id='machine-rom'), dict(disk, kind='other')):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'firmware ROM or a disk'):
+                fw.stage_catalog(Path(self.tmp.name) / ('bad-' + str(len(list(Path(self.tmp.name).glob('bad-*'))))),
+                                 root=self.root, commit='HEAD', firmware=[bad])
+
+    def test_family_disk_declaration_rejects_rom_id_and_unknown_core(self):
+        disk = FAMILY_FIRMWARE.replace('[[firmware]]', '[[disk]]').replace('rom_id = "machine-rom"\n', '')
+        entry, = fw.read_family_firmware(disk, 'firmware.toml', ['fes.demo'])
+        self.assertEqual(entry['kind'], 'disk')
+        with self.assertRaisesRegex(ValueError, 'exactly'):
+            fw.read_family_firmware(disk + 'rom_id = "machine-rom"\n', 'firmware.toml', ['fes.demo'])
+        with self.assertRaisesRegex(ValueError, 'not one of the family'):
+            fw.read_family_firmware(disk.replace('core_id = "fes.demo"', 'core_id = "fes.other"'),
+                                    'firmware.toml', ['fes.demo'])
+
     def test_refuses_a_bad_family_declaration(self):
         for old, new, problem in (
                 ('core_id = "fes.demo"', 'core_id = "fes.c64"', "not one of the family's cores"),

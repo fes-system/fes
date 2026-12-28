@@ -303,9 +303,15 @@ func (g *nativeKeyboardGate) snapshot(capabilities, held func(int) ([]byte, erro
 	if !g.dirty && gen == g.generation {
 		return false, nil
 	}
-	if capabilities == nil || held == nil || reconcile == nil || unknown == nil || len(g.sources) == 0 {
+	if capabilities == nil || held == nil || reconcile == nil || unknown == nil {
 		g.fault(nativeFaultCapability)
 		return false, errors.New("native snapshot is incomplete")
+	}
+	if len(g.sources) == 0 {
+		// No keyboard is plugged in. The pads and mice need the connection
+		// all the same; add starts a new generation when a keyboard comes.
+		g.boundary.declineNativeKeyboardSnapshot(gen)
+		return false, nil
 	}
 	ids := make([]localhid.DeviceID, 0, len(g.sources))
 	for id, source := range g.sources {
@@ -330,7 +336,10 @@ func (g *nativeKeyboardGate) snapshot(capabilities, held func(int) ([]byte, erro
 			})
 		}
 		if err != nil {
-			g.fault(nativeFaultCapability)
+			// Nothing was read or sent, and asking again gives the same
+			// answer until a device comes, goes or resynchronises, each of
+			// which starts a new generation.
+			g.boundary.declineNativeKeyboardSnapshot(gen)
 			return false, err
 		}
 	}

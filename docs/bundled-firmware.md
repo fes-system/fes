@@ -144,9 +144,9 @@ never kit software. `--catalog` stages them instead of the bundled set:
 python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
 ```
 
-It takes a core family's own ROMs from the family's
+It takes a core family's ROMs and starter disks from the family's
 [`fes/firmware.toml`](native-core-repos.md#fesfirmwaretoml), so a family in its
-own repository keeps its ROM there.
+own repository keeps their builders and sources there.
 
 For the ZX81, in [fes-zx81](https://github.com/fes-system/fes-zx81), it
 assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the one

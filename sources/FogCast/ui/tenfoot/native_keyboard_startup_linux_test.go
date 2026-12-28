@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
@@ -377,5 +378,119 @@ func TestNativeKeyboardOptInRejectsNonKitHostAndClosing(t *testing.T) {
 	b.nativeKeyboardBeginShutdown()
 	if _, err := b.nativeKeyboardPrepareBinding([16]byte{1}); err == nil {
 		t.Fatal("shutdown admitted a new recovery")
+	}
+}
+
+// With no keyboard, or one whose capabilities cannot be trusted, there is
+// nothing to take a snapshot of. The connection must stay up all the same:
+// every pad and mouse report goes through it.
+func TestNativeKeyboardServiceKeepsPointerConnectionWithoutKeyboard(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		devices []*nativeInput
+	}{
+		{name: "none"},
+		{name: "unusable", devices: []*nativeInput{{fd: 10, kind: InputKeyboard}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := readyNativeBindingApp(t)
+			defer a.Stop()
+			var dials, begins, mice atomic.Int32
+			feed := localfeed.New("memory", func(string, string, time.Duration) (net.Conn, error) {
+				dials.Add(1)
+				client, peer := net.Pipe()
+				go func() {
+					defer peer.Close()
+					r := bufio.NewReader(peer)
+					for {
+						first, err := r.Peek(1)
+						if err != nil {
+							return
+						}
+						if first[0] != '{' {
+							if _, err := protocol.DecodeInputFrame(r, 4096); err != nil {
+								return
+							}
+							mice.Add(1)
+							continue
+						}
+						req, err := localhid.ReadRequest(r)
+						if err != nil {
+							return
+						}
+						reply := localhid.Reply{Version: 2, Op: req.Op, Request: req.Request, Status: "reader-drained",
+							AgentInstance: req.AgentInstance, TargetID: req.TargetID, BootID: req.BootID}
+						if req.Op == "begin" {
+							begins.Add(1)
+							reply = localhid.Reply{Version: 2, Op: req.Op, Request: req.Request, Status: "ready", Token: strings.Repeat("c", 64)}
+						}
+						wire, err := localhid.EncodeReply(reply)
+						if err != nil {
+							return
+						}
+						if _, err = peer.Write(wire); err != nil {
+							return
+						}
+					}
+				}()
+				return client, nil
+			})
+			a.mu.Lock()
+			a.localFeed = feed
+			a.delegatedV2Active = false
+			a.nativeKeyboardGeneration = 0
+			a.mu.Unlock()
+			inputs := &nativeInputs{devices: test.devices}
+			service, err := configureNativeKeyboardService(a, inputs, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.start()
+			caps := gateCaps(30, 272)
+			poll := func() {
+				_, _ = inputs.localKeyboardGate.snapshot(func(int) ([]byte, error) { return caps, nil },
+					func(int) ([]byte, error) { return gateCaps(), nil }, func(*nativeInput, []uint16) {}, func(*nativeInput) {})
+			}
+			nativeWaitFor(t, "snapshot permit", func() bool { _, ok := a.nativeKeyboardSnapshotPermit(); return ok })
+			settled, lost := dials.Load(), 0
+			for i := 0; i < 100; i++ {
+				poll()
+				if feed.Send(remoteinput.MouseEvent(1, 0, 0), time.Now()) != nil {
+					lost++
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			if n := dials.Load() - settled; n != 0 || lost != 0 {
+				t.Fatalf("%d reconnects, %d of 100 reports lost", n, lost)
+			}
+			if n := mice.Load(); n != 100 {
+				t.Fatalf("agent got %d of 100 reports", n)
+			}
+			if a.mu.Lock(); !a.nativeKeyboardQuarantined || a.nativeGuest.phase != nativeGuestIdle {
+				a.mu.Unlock()
+				t.Fatal("guest keyboard open without a snapshot")
+			}
+			a.mu.Unlock()
+
+			// A keyboard that is plugged in later still gets its own source.
+			caps = gateCaps(30)
+			if err := inputs.localKeyboardGate.add(gateID(9), &nativeInput{fd: 11, kind: InputKeyboard}); err != nil {
+				t.Fatal(err)
+			}
+			nativeWaitFor(t, "keyboard source", func() bool {
+				poll()
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				return a.nativeGuest.phase == nativeGuestReady
+			})
+			if begins.Load() != 1 {
+				t.Fatalf("%d keyboard sources", begins.Load())
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := service.stop(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

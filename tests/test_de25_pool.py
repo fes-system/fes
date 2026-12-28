@@ -136,12 +136,23 @@ def _wait_for_tickets(qdir: Path, count: int, procs: list[subprocess.Popen[str]]
 
 class De25PoolQueueTests(unittest.TestCase):
     def setUp(self) -> None:
-        env = patch.dict(os.environ, {}, clear=False)
-        env.start()
+        # Queue waiters import de25_pool in a fresh process. Keep their kit
+        # inventory and helper local too. kits() supplies its own fake kssh.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="fes-pool-test-")))
+        _make_boards(root)
+        self.enterContext(patch.dict(os.environ, {
+            "DE25_KIT_STATUS_DIR": str(root),
+            "DE25_LOCKS_DIR": str(root / "locks"),
+            "DE25_BASELINES_DIR": str(root / "baselines"),
+            "DE25_QUEUE_DIR": str(root / "queue"),
+            "DE25_CONDITIONS_DIR": str(root / "conditions"),
+            "DE25_SERIAL_BY_ID_DIR": str(root / "by-id"),
+            "DE25_KSSH": str(root / "no-kssh"),
+        }))
+        os.environ.pop("DE25_RUN_DIR", None)
         os.environ.pop("DE25_HDMI_SWITCH", None)
         os.environ.pop("DE25_NO_CAPTURE_KITS", None)
         os.environ.pop("DE25_CAPTURE_KITS", None)
-        self.addCleanup(env.stop)
         switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
         switch.start()
         self.addCleanup(switch.stop)

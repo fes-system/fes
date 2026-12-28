@@ -176,29 +176,33 @@ def tree_path(name):
 
 
 def read_family_firmware(text, name, core_ids):
-    """The open ROMs a family's fes/firmware.toml declares for its cores (docs/native-core-repos.md)."""
+    """The catalog ROMs and disks a family declares for its cores."""
     document = tomllib.loads(text)
-    rows = document.get('firmware')
-    if set(document) != {'firmware'} or not isinstance(rows, list) or not rows:
-        raise ValueError(f'{name}: want [[firmware]] tables only')
+    if not document or set(document) - {'firmware', 'disk'}:
+        raise ValueError(f'{name}: want [[firmware]] and [[disk]] tables only')
     entries = []
-    for row in rows:
-        if not isinstance(row, dict) or set(row) != {*FAMILY_TEXT, *FAMILY_LISTS, 'size'}:
-            raise ValueError(f"{name}: a firmware table has exactly {', '.join((*FAMILY_TEXT, 'size', *FAMILY_LISTS))}")
-        if any(not isinstance(row[key], str) or not row[key] for key in FAMILY_TEXT) or type(row['size']) is not int:
-            raise ValueError(f'{name}: size is a number and the other single values are text')
-        if any(not isinstance(row[key], list) or not row[key] or not all(isinstance(v, str) for v in row[key])
-               for key in FAMILY_LISTS):
-            raise ValueError(f"{name}: {' and '.join(FAMILY_LISTS)} are lists of paths")
-        if any(Path(row[key]).name != row[key] or row[key] in ('.', '..') for key in ('id', 'file')):
-            raise ValueError(f'{name}: id and file are plain names')
-        if row['core_id'] not in core_ids:
-            raise ValueError(f"{name}: {row['core_id']} is not one of the family's cores")
-        entry = dict(row, kind='firmware', builder=tree_path(row['builder']),
-                     family_sources=tuple(map(tree_path, row['sources'])),
-                     licence_paths=tuple(map(tree_path, row['licence_files'])))
-        del entry['sources'], entry['licence_files']
-        entries.append(entry)
+    for kind in ('firmware', 'disk'):
+        rows = document.get(kind, [])
+        if not isinstance(rows, list) or (kind in document and not rows):
+            raise ValueError(f'{name}: {kind} must be a nonempty array of tables')
+        text_fields = FAMILY_TEXT if kind == 'firmware' else tuple(k for k in FAMILY_TEXT if k != 'rom_id')
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {*text_fields, *FAMILY_LISTS, 'size'}:
+                raise ValueError(f"{name}: a {kind} table has exactly {', '.join((*text_fields, 'size', *FAMILY_LISTS))}")
+            if any(not isinstance(row[key], str) or not row[key] for key in text_fields) or type(row['size']) is not int:
+                raise ValueError(f'{name}: size is a number and the other single values are text')
+            if any(not isinstance(row[key], list) or not row[key] or not all(isinstance(v, str) for v in row[key])
+                   for key in FAMILY_LISTS):
+                raise ValueError(f"{name}: {' and '.join(FAMILY_LISTS)} are lists of paths")
+            if any(Path(row[key]).name != row[key] or row[key] in ('.', '..') for key in ('id', 'file')):
+                raise ValueError(f'{name}: id and file are plain names')
+            if row['core_id'] not in core_ids:
+                raise ValueError(f"{name}: {row['core_id']} is not one of the family's cores")
+            entry = dict(row, kind=kind, builder=tree_path(row['builder']),
+                         family_sources=tuple(map(tree_path, row['sources'])),
+                         licence_paths=tuple(map(tree_path, row['licence_files'])))
+            del entry['sources'], entry['licence_files']
+            entries.append(entry)
     return entries
 
 
@@ -377,8 +381,12 @@ def stage_catalog(output, root=ROOT, commit=None, firmware=None):
                             check=True, capture_output=True, text=True).stdout.strip()
     staged = []
     for entry in firmware:
+        if entry['kind'] not in ('firmware', 'disk') or (entry['kind'] == 'disk' and 'rom_id' in entry):
+            raise ValueError('catalog object must be a firmware ROM or a disk without rom_id')
         image, origins, sources = build_open_rom(entry, root, commit)
-        keys = ['kind', 'id', 'name', 'version', 'core_id', 'rom_id', 'file', 'licence', 'licence_name', 'notice']
+        keys = ['kind', 'id', 'name', 'version', 'core_id', 'file', 'licence', 'licence_name', 'notice']
+        if entry['kind'] == 'firmware':
+            keys.insert(5, 'rom_id')
         data = {key: entry[key] for key in keys}
         data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
         data['licence_file'] = 'LICENSE.txt'
