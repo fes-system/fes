@@ -22,7 +22,7 @@ func (client *Client) SendMouseRelative(ctx context.Context, packageID string, g
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	response, err := decodeProtocol2Response(line)
+	response, err := client.decodeReply(line)
 	if err != nil {
 		return Protocol2Response{}, err
 	}
