@@ -415,14 +415,14 @@ def native_options(root):
     return paths
 
 
-def family_options(scratch, registry=cores.REGISTRY):
-    """Declarations of the pinned native families, copied from each repository at its pin into scratch.
+def family_options(scratch, natives=None):
+    """Declarations of the native families (by default the pinned ones), copied from each repository into scratch.
 
     The family's cores share the file in cores/fes-<family>, as an in-tree family's do.
     """
     import native_core
     paths = {}
-    for native in cores.natives(registry):
+    for native in cores.natives() if natives is None else natives:
         work = Path(scratch) / native.family
         family = cores.check_native(native, work)
         name = f"cores/fes-{native.family}/fes/options.json"

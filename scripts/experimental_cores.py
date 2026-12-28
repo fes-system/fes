@@ -271,10 +271,10 @@ class Feed:
                 self.state["cells"][target.core] = dict(built=built)
                 self.save()
                 say(f"{target.core} {target.commit[:12]}: built {built['package_id'][:12]}")
-            elif builds and packages != self.state["live"]:
-                feed = self.sign(builds, Path(tmp) / "feed")
-            if not builds or packages == self.state["live"]:
+            if packages == self.state["live"]:
                 return
+            if not target:
+                feed = self.sign(builds, Path(tmp) / "feed")  # Empty when the last core has left.
             gone = [f"cores/{PLATFORM}/{core}" for core in set(self.state["live"]) - set(packages)]
             result = catalog.upload(feed, self.host, self.origin_root, gone, name=LIVE_NAME, keep=KEEP_GENERATIONS)
         self.state["live"] = packages
@@ -295,9 +295,19 @@ def run(home, feed, live_nightly=catalog.LIVE, jobs=BUILDS, retry=(), dry_run=Fa
         registry = Path(tmp) / "cores.toml"
         commits, unread = head_registry(registry)
         found, unread = targets(home, sha, registry, commits, unread)
+        options = {}
+        for family in cores.natives(registry):
+            if family.repo in unread:
+                continue
+            try:
+                options.update(catalog.family_options(tmp, [family]))
+            except ERRORS as error:
+                say(f"{family.family}: not built this time: {error}")
+                unread = unread | {family.repo}
+                found = {core: target for core, target in found.items() if target.repo != family.repo}
         spec_path = catalog.SPEC
         official = {row["core_id"]: row for row in catalog.official_rows(
-            spec_path, catalog.official_spec(spec_path), catalog.family_options(tmp, registry))
+            spec_path, catalog.official_spec(spec_path), options)
             if row.get("compatibility", {}).get("platform") == PLATFORM}
         found = {core: target for core, target in found.items() if target.port or core in official}
         nightly = {row["core_id"]: row for row in catalog.read_live(

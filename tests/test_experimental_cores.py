@@ -121,7 +121,7 @@ class RunTest(unittest.TestCase):
             self.assertEqual((spec["publisher_id"], spec["channel"]), ("org.fes.experimental", "experimental"))
             self.assertLessEqual(set(spec), {"publisher_id", "channel", "cores"})
             rows = {row["core_id"]: Path(row["archive"]).read_text() for row in spec["cores"]}
-            self.assertEqual({row["release_scope"] for row in spec["cores"]}, {"v2"})
+            self.assertLessEqual({row["release_scope"] for row in spec["cores"]}, {"v2"})
             if self.unpublishable & set(rows.values()):
                 raise ValueError("bad row")
             return rows, None
@@ -227,6 +227,21 @@ class RunTest(unittest.TestCase):
         self.unread = set()
         self.run_once()
         self.assertEqual((set(self.live), self.gone), ({"mister.nes"}, ["cores/de25_nano/mister.gba"]))
+        self.found = {}
+        self.run_once()
+        self.assertEqual((self.live, self.gone), ({}, ["cores/de25_nano/mister.nes"]))
+
+    def test_a_family_that_cannot_be_read_does_not_stop_the_rest(self):
+        self.source("mister.nes")
+        self.source("fes.amiga")
+        self.run_once()
+        self.source("mister.nes", NEWER)
+        self.source("fes.amiga", NEWER)
+        native = experimental.cores.Native("amiga", self.found["fes.amiga"].repo, NEWER)
+        with patch.object(experimental.cores, "natives", lambda *args: [native]), \
+                patch.object(experimental.catalog, "family_options", side_effect=ValueError("offline")):
+            self.run_once()
+        self.assertEqual(self.live, {"mister.nes": NEWER, "fes.amiga": NEW})
 
 
 if __name__ == "__main__":
