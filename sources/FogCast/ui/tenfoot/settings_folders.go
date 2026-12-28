@@ -150,14 +150,16 @@ func settingsFolderPlace(root string) string {
 // system it holds), then Rescan.
 func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	var rows []SettingsRow
-	if !a.kitDisplay {
-		// On a kit, Add games reaches USB drives and shares, and BIOS
-		// files go in a games folder's BIOS folder; elsewhere the file
-		// pickers still browse these drives.
+	hostRows := a.settingsHostRowsLocked()
+	if !a.kitDisplay || !hostRows {
+		// On a kit that manages its own folders, Add games reaches USB
+		// drives and shares, and BIOS files go in a games folder's BIOS
+		// folder. Elsewhere (and on a kit paired to another host, which
+		// has no Add games) the file pickers still browse these drives.
 		rows = append(rows, SettingsRow{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer",
 			Description: "USB drives and network shares the file pickers in a system's Set up can browse for BIOS files, tapes and disks."})
 	}
-	if !a.settingsHostRowsLocked() {
+	if !hostRows {
 		return rows
 	}
 	ways := "Phone or computer, or a USB drive"

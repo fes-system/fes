@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -252,6 +253,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 
 	pairedClient := &Client{Client: hostclient.NewClient(server.URL, server.Client()), paired: true}
 	app := newTestApp(pairedClient, 1280, 720)
+	// A kit launcher paired to another host has no Add games, so it keeps
+	// the drives row for its file pickers.
+	app.kitDisplay = true
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -265,6 +269,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 		if strings.HasPrefix(r.ID, "library-") || r.ID == settingsAddGamesID || r.ID == "rescan-folders" {
 			t.Fatalf("paired launcher exposed host row %#v", r)
 		}
+	}
+	if !slices.ContainsFunc(snap.Settings.Rows, func(r SettingsRow) bool { return r.ID == "drives" }) {
+		t.Fatalf("paired kit launcher lost the drives row: %#v", snap.Settings.Rows)
 	}
 
 	app.mu.Lock()
