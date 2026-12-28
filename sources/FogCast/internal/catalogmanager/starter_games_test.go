@@ -157,7 +157,7 @@ func TestRoomsAdapterListsAndInstallsStarterGames(t *testing.T) {
 	if !snap.CanInstallStarterGames || len(snap.StarterGames) != 1 || snap.StarterGames[0].ID != "thwaite" || snap.StarterGames[0].SourceID != "local.test" {
 		t.Fatalf("snapshot starter games = %+v", snap.StarterGames)
 	}
-	if items := firmwareItems(idx, "fes.atari-st"); len(items) != 1 || items[0].Name != "EmuTOS" {
+	if items := firmwareItems(idx, "fes.atari-st", nil); len(items) != 1 || items[0].Name != "EmuTOS" {
 		t.Fatalf("firmware items = %+v", items)
 	}
 	job, err := adapter.InstallStarterGame(context.Background(), "local.test", "thwaite")

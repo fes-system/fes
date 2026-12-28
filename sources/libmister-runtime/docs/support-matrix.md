@@ -399,11 +399,25 @@ the library game and ROM digest.
 
 ### DE25 Nintendo DS (`fes.fabric.de25-nds-loader` 1.0)
 
-The shared image library and `de25_nds_stream_test` cover direct entry and
-stopped upload through a simulated loader. The DS loader has its own
-64-byte register range at peripheral offset `0x10800`. The GP mailbox
-ABI stays unchanged. Package admission, runtime launch and hardware
-qualification are pending. No firmware or game is bundled.
+The standalone Linux runtime admits a DS computer package with the
+dedicated 64-byte loader at peripheral offset `0x10800`, HPS DDR,
+the HPS window and native capture. The GP mailbox ABI stays unchanged.
+Local Protocol 2 `load_nds_core` supports direct entry with explicit
+backup capacity and optional game-bound saves. Admission creates missing
+per-title save directories under the supplied data root. CPU HDMI stacks the
+two screens. `set_nds_touch` addresses the lower screen in physical
+HDMI coordinates and checks the active generation.
+
+The native loader and simulator take touchscreen calibration from the
+selected user settings at launch. Supplied firmware stores screen points
+starting at (1,1), as described in [GBATEK, Touchscreen Position](https://mgba-emu.github.io/gbatek/#touchscreen-position).
+The built-in FES profile starts at (0,0) and retains its original ADC
+mapping. Both paths preserve the settings bytes presented to the guest.
+Later writes to the guest RAM copy leave the host calibration unchanged.
+
+Host tests use synthetic media, mock registers and simulated display
+devices. No firmware or game is bundled. Timing, sealing and a DE25
+run with verified restore remain open for the DS package.
 
 ### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
 
@@ -420,7 +434,10 @@ packages continue to accept Step 1.0 streams). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves/restores 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. Host unit coverage is in `de25_model3_test`; hardware
+header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
+on clean stop. The loader clears the entire Backup RAM window before loading
+the image if the game has no RAM save, including when only an EEPROM save
+exists. A RAM save is restored after the image while the guest is stopped.
+Host unit coverage is in `de25_model3_test`; hardware
 qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
 on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.

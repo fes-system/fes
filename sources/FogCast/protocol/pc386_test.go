@@ -175,6 +175,44 @@ func TestInferDiskGeometryPaged2GiB(t *testing.T) {
 	}
 }
 
+// Kickstart 3.1 reads an Amiga disk by cylinder, so a sector past the last
+// whole cylinder cannot be read.
+func TestAmigaDiskGeometryCoversTheImage(t *testing.T) {
+	const mib = 1 << 20
+	disk := func(sector int) []byte {
+		start := make([]byte, DiskStartBytes)
+		copy(start[sector*int(AtaDiskSectorBytes):], "RDSK")
+		return start
+	}
+	for _, tc := range []struct {
+		start    []byte
+		size     int64
+		maxBytes int64
+		want     DiskGeometry
+	}{
+		{disk(0), 64 * mib, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 256, Heads: 16, SectorsPerTrack: 32}},
+		{disk(15), 64 * mib, AtaDiskPagedMaxBytes, DiskGeometry{Cylinders: 256, Heads: 16, SectorsPerTrack: 32}},
+		{disk(0), 2048 * mib, AtaDiskPagedMaxBytes, DiskGeometry{Cylinders: 8192, Heads: 16, SectorsPerTrack: 32}},
+		{disk(0), 100 * 1008 * 512, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 100, Heads: 16, SectorsPerTrack: 63}},
+		{disk(0), 19914 * 1008 * 512, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 19914, Heads: 16, SectorsPerTrack: 63}},
+		{disk(0), AtaDiskLargeMaxBytes, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 65535, Heads: 16, SectorsPerTrack: 63}},
+		// Not an Amiga disk: as before.
+		{make([]byte, DiskStartBytes), 64 * mib, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}},
+	} {
+		got, err := InferDiskGeometryFor(tc.start, tc.size, tc.maxBytes)
+		if err != nil || got != tc.want || !got.ValidFor(tc.size, tc.maxBytes) {
+			t.Errorf("%d bytes: got %+v %v, want %+v", tc.size, got, err, tc.want)
+		}
+	}
+	// Any other whole number of MiB up to 8 GiB is covered to its last sector.
+	for size := int64(mib); size <= 8192*mib; size += 7 * mib {
+		g, err := InferDiskGeometryFor(disk(1), size, AtaDiskLargeMaxBytes)
+		if covered := int64(g.Cylinders) * int64(g.Heads) * int64(g.SectorsPerTrack) * AtaDiskSectorBytes; err != nil || covered != size {
+			t.Fatalf("%d bytes: %+v covers %d, %v", size, g, covered, err)
+		}
+	}
+}
+
 func TestMachineSettings(t *testing.T) {
 	if d := DefaultMachineSettings(); !d.Valid() || d.String() != "0,0,0,0,544,7,1" {
 		t.Fatalf("defaults %+v", d)

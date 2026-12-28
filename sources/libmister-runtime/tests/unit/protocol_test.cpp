@@ -2282,8 +2282,49 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(encoded.find("\"personas\":[\"idle\",\"zx81\",\"486sx\"]") != std::string::npos);
 }
 
+static void NdsTouch()
+{
+	const std::string instance(32, 'f'), package(64, 'b');
+	const std::string op = R"({"protocol":2,"operation":"set_nds_touch","runtime_instance":")";
+	const std::string prefix = op + instance + R"(","package_id":")" + package + R"(","expected_generation":)";
+	Request request;
+	assert(Parse(prefix + R"(7,"x":1279,"y":719,"down":true})", &request).ok());
+	assert(request.operation == Operation::set_nds_touch && request.runtime_instance == instance &&
+		request.package_id == package && request.expected_generation == 7 &&
+		request.nds_x == 1279 && request.nds_y == 719 && request.nds_down);
+	assert(Parse(prefix + R"(7,"x":0,"y":0,"down":false})", &request).ok() && !request.nds_down);
+	for (const char* invalid : {
+		R"(0,"x":0,"y":0,"down":false})", R"(1,"x":0,"y":0})", R"(1,"x":0,"down":false})",
+		R"(1,"x":-1,"y":0,"down":true})", R"(1,"x":1280,"y":0,"down":true})",
+		R"(1,"x":0,"y":720,"down":false})", R"(1,"x":0,"y":0,"down":1})",
+		R"(1,"x":0,"y":0,"down":false,"extra":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+	assert(!Parse(op + "bad" + prefix.substr(op.size() + instance.size()) +
+		R"(1,"x":0,"y":0,"down":true})", &request).ok());
+}
+
+static void NdsLaunch()
+{
+	const std::string prefix = R"({"protocol":2,"operation":"load_nds_core","package_path":"/pkg","package_id":")" +
+		std::string(64, 'b') + R"(","image_path":"/games/probe.nds","save_bytes":)";
+	Request request;
+	assert(Parse(prefix + "512}", &request).ok());
+	assert(request.operation == Operation::load_nds_core && request.nds.save_bytes == 512);
+	assert(request.nds.image_path == "/games/probe.nds" && request.nds.game_id.empty());
+	assert(Parse(prefix + R"(8192,"bios7_path":"/7","bios9_path":"/9","firmware_path":"/f","data_root":"/s","game_id":"test-game"})",
+		&request).ok());
+	assert(request.nds.game_id == "test-game" && request.nds.firmware_path == "/f");
+	for (const char* invalid : {"0}", "513}", "16384}", "1048577}", R"(512,"bios7_path":"/7"})",
+		R"(512,"bios9_path":"/9"})", R"(512,"firmware_path":"relative"})",
+		R"(512,"data_root":"/s"})", R"(512,"game_id":"test-game"})",
+		R"(512,"game_id":"a--b","data_root":"/s"})", R"(512,"junk":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+}
+
 int main(int argc, char** argv)
 {
+	NdsTouch();
+	NdsLaunch();
 	TestCoreOptionsAreReadAndSet();
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();

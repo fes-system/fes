@@ -54,7 +54,7 @@ struct Rig {
         tick(false, false, 0);
         cpu.reset = 0;
         cpu.eval();
-        expect("reset pc",cpu.pc,entry & ~1u);
+        expect("reset pc",cpu.pc,entry & (entry & 1 ? ~1u : ~3u));
         expect("reset T",cpu.thumb,entry & 1);
         expect("reset fetch",cpu.valid && cpu.fetch,1);
         expect("CP15 reset",cpu.cp15_control,v5 ? 0x78 : 0);
@@ -244,6 +244,43 @@ static void shift_counts(Rig &r) {
     r.issue(0xe0802830,false); // ADD r2,r0,r0,LSR r8
     r.tick(true,false,0);
     expect("forwarded shift count",r.get(2),value + (value >> 21));
+}
+
+// GBATEK, Mis-aligned LDRH,LDRSH. Use the same word and offsets for
+// ARM and Thumb. On an odd address ARM7 rotates the unsigned result
+// and sign-extends a byte for LDRSH. ARM9 aligns both reads down.
+static void halfword_reads(Rig &r) {
+    constexpr u32 word = 0x7f3b81a5;
+    constexpr u32 half[] = {0x81a5, v5 ? 0x81a5 : 0xa5000081, 0x7f3b, v5 ? 0x7f3b : 0x3b00007f};
+    constexpr u32 sign[] = {0xffff81a5, v5 ? 0xffff81a5 : 0xffffff81, 0x7f3b, v5 ? 0x7f3b : 0x7f};
+    for (u32 offset=0; offset<4; ++offset) {
+        r.reset(0x102); // ARM reset must discard bit 1.
+        r.mem[128] = word;
+        r.set(0,0x200);
+        r.set(1,offset);
+        r.step(0xe19020b1); // LDRH r2,[r0,r1]
+        expect("ARM LDRH register",r.get(2),half[offset]);
+        r.step(0xe19020f1); // LDRSH r2,[r0,r1]
+        expect("ARM LDRSH register",r.get(2),sign[offset]);
+        r.step(0xe1d020b0 | offset);
+        expect("ARM LDRH immediate",r.get(2),half[offset]);
+        r.step(0xe1d020f0 | offset);
+        expect("ARM LDRSH immediate",r.get(2),sign[offset]);
+
+        for (u32 start : {0x101u,0x103u}) {
+            r.reset(start);
+            r.mem[128] = word;
+            r.step(0x2080); // MOVS r0,#128
+            r.step(0x0080); // LSLS r0,r0,#2
+            r.step(0x2100 | offset);
+            r.step(0x5a42); // LDRH r2,[r0,r1]
+            r.step(0x601a); // STR r2,[r3]
+            r.step(0x5e42); // LDRSH r2,[r0,r1]
+            r.step(0x605a); // STR r2,[r3,#4]
+            expect("Thumb LDRH",r.mem[0],half[offset]);
+            expect("Thumb LDRSH",r.mem[1],sign[offset]);
+        }
+    }
 }
 
 static void memory(Rig &r) {
@@ -812,6 +849,7 @@ int main() {
     load_pc(rig);
     paired_writes(rig);
     pc_operands(rig);
+    halfword_reads(rig);
     std::printf("ARMv%d: %u instructions, %u wait cycles, %u checks passed\n",
                 v5 ? 5 : 4, steps, stalls, checks);
 }

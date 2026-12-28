@@ -448,10 +448,10 @@ standard computer core at a 100 MHz system clock with unrelated 74.25 MHz pixels
 The latter uses a modeled DE10 DDR adapter to exercise the shared display plane;
 it does not qualify the DE25 allocation/transport adapters or a DE25 RBF.
 
-The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81-hps/build.py --standard-core`,
+The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81/hps/build.py --standard-core`,
 `prepare_standard_component`, `standard-clocks.sdc`, `zx81-standard` link-proof
 profile, and `--static-expansion` producer have been retired; the standalone DE25
-`fes.zx81` package builds through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
+`fes.zx81` package builds through `boards/de25nano/zx81/hps/min_build.py` and the Option-2 minimal-scanout
 CPU-HDMI (`FVI1`) path (`fes_de25_zx81_min_standard`).
 
 `fes_de25_audio.v` connects the standard coherent stereo PCM/I2S path to
@@ -782,7 +782,7 @@ package, tape delivery or session-display plane. Both capture RAM ports use
 the same board clock; startup/collision/frame-coherence limitations remain. External
 IO timing and physical board acceptance remain open.
 
-[`boards/de25nano/zx81-hps/`](../../boards/de25nano/zx81-hps/README.md) composes
+[`boards/de25nano/zx81/hps/`](../../boards/de25nano/zx81/hps/README.md) composes
 the ZX81 with the preserved GHRD. A 32-bit Avalon endpoint at peripheral offset
 0x10300 stores one atomic GPO command and exposes coherent GPI/status words.
 It reuses the current `fes_computer_mailbox`, HID mapper and CRC-checked tape
@@ -821,7 +821,7 @@ row-count bus without cutting whole clocks. Digital simulation does not accept
 physical M20K timing, MTBF, clock recovery or HDMI.
 
 The same endpoint/machine also serves the native `De25Computer` client through
-the private-socket co-simulation in `zx81-hps/client_proof.py`. It snapshots the
+the private-socket co-simulation in `zx81/hps/client_proof.py`. It snapshots the
 actual runtime and RTL sources, runs native and static AArch64 clients against
 one Verilated model, and checks real BASIC/HID/tape/RAM behavior plus uncertain
 transactions and resets. Simulation controls advance clocks and inspect state;
@@ -829,7 +829,7 @@ they do not generate the client's mailbox commands. The existing board bench
 shares those clock and observation helpers. This remains software/RTL evidence
 with behavioral memory and no physical HPS/MMIO or programming backend.
 
-The endpoint/machine benches in `zx81-hps/sim.py` and the client proof in
+The endpoint/machine benches in `zx81/hps/sim.py` and the client proof in
 `reference-computer/proof.py` expose internal RTL state read-only
 through a generated Verilator configuration. Their C++ benches drive top-level
 pins. This preserves internal observations without turning every internal signal

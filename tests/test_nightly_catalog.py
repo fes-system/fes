@@ -140,7 +140,8 @@ dir = "/store/extra"
         receipt = {"verdict": "PASS", "kit": "N/A", "restored": False, "hil_check_sha256": "f" * 64}
         (obj / "prepared.json").write_text(json.dumps({"archive": {"path": "core.fcore", "sha256": "s"}}))
 
-        def candidate(_path, provenance):
+        def candidate(_path, provenance, *, native=None):
+            self.assertEqual(native, request.get("native"))
             provenance.update(package_id="p", prepared_sha256="d")
 
         with patch.object(nightly_catalog.nq, "tree_identity", return_value=identity), \

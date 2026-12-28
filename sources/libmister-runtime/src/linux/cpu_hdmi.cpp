@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/cpu_hdmi.hpp"
 #include "linux/cpu_hdmi_aarch64_asm.hpp"
+#include "native/de25_nds_display.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -316,8 +317,11 @@ const char* CaptureFormatName(CpuHdmiCaptureFormat format)
 	}
 }
 
+using native::kNdsWidth;
+using native::kNdsHeight;
+
 bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
-	std::uint32_t last_presented, CapturedFrameMeta* out)
+	std::uint32_t last_presented, CapturedFrameMeta* out, bool nds = false)
 {
 	CapturedFrameMeta newest;
 	bool found = false;
@@ -335,6 +339,8 @@ bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
 		const unsigned h = dims >> 16;
 		if (w == 0 || w > CpuHdmiScaler::kMaxSourceWidth ||
 			h == 0 || h > CpuHdmiScaler::kMaxSourceHeight)
+			continue;
+		if (nds && (fmt != CpuHdmiCaptureFormat::rgb565 || w != 2 * kNdsWidth || h != kNdsHeight))
 			continue;
 		newest = {i, seq, w, h, false, h, fmt};
 		found = true;
@@ -1854,13 +1860,18 @@ std::uint64_t CpuHdmiWorker::OverlayFramesComposited() const
 
 MenuRect CpuHdmiWorker::Picture() const
 {
+	switch (nds_layout_.load()) {
+	case CpuHdmiNdsLayout::stacked: return native::kNdsStacked;
+	case CpuHdmiNdsLayout::side_by_side: return native::kNdsSideBySide;
+	case CpuHdmiNdsLayout::none: break;
+	}
 	const unsigned width = picture_width_.load();
 	return {static_cast<std::uint16_t>((CpuHdmiScaler::kOutWidth - width) / 2u), 0u,
 		static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(CpuHdmiScaler::kPictureHeight)};
 }
 
 Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
-	CpuHdmiStatus* result, bool initial_overlay_visible)
+	CpuHdmiStatus* result, bool initial_overlay_visible, CpuHdmiNdsLayout nds_layout)
 {
 	if (!backend || !result)
 		return {ErrorCode::invalid_request, "CPU HDMI requires backend and status output", "menu"};
@@ -1871,6 +1882,14 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 	CpuHdmiRequest normalized = request;
 	normalized.poll_us = std::max<std::uint32_t>(10, std::min<std::uint32_t>(5000, request.poll_us));
 	normalized.stripes = std::max<std::uint32_t>(1, std::min<std::uint32_t>(16, request.stripes));
+	if (nds_layout != CpuHdmiNdsLayout::none) {
+		// The two panels need complete captures. Interpolation or bloom
+		// across the boundary would mix their edge pixels.
+		normalized.mode = CpuHdmiDeliveryMode::frame;
+		normalized.scale = CpuHdmiScaleMode::nearest;
+		normalized.crt = CpuHdmiCrtMode::none;
+		normalized.stripes = 1;
+	}
 	int helper_cpu = -1;
 
 #if defined(__linux__)
@@ -1937,7 +1956,8 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 		return ov_init;
 	}
 
-	picture_width_.store(backend->Picture().width);
+	if (nds_layout == CpuHdmiNdsLayout::none) picture_width_.store(backend->Picture().width);
+	nds_layout_.store(nds_layout);
 	std::array<std::uint32_t, kCaptureSlotCount> initial = {{0, 0, 0}};
 	for (unsigned i = 0; i < kCaptureSlotCount; ++i)
 		initial[i] = LoadTrailerSequence(mapping.capture_trailers[i]);
@@ -2231,6 +2251,17 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 	return true;
 }
 
+// The upper LCD is the left half of every captured row. Copy either
+// packed FV56 words for presentation or RGB24 bytes for auto capture.
+template<typename Copy>
+void StackNdsPanels(unsigned stride, unsigned panel_row, Copy copy)
+{
+	for (unsigned y = 0; y < kNdsHeight; ++y) {
+		copy(y * stride, y * panel_row, panel_row);
+		copy(y * stride + panel_row, (y + kNdsHeight) * panel_row, panel_row);
+	}
+}
+
 // Turns a captured frame as CpuHdmiScaler::RotateFrame turns the shown one.
 void TurnFrameRgb24(CpuHdmiRotation rotation, CapturedFrame* frame)
 {
@@ -2461,8 +2492,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	constexpr std::uint64_t kShapePollNs = 100000000ull;
 	std::uint64_t last_shape_ns = 0;
 	CpuHdmiRotation rotation = CpuHdmiRotation::none;
-	std::vector<std::uint32_t> rotated;
+	const auto layout = nds_layout_.load();
+	const bool nds = layout != CpuHdmiNdsLayout::none;
+	std::vector<std::uint32_t> arranged;
+	if (nds) scaler.SetPictureWidth(Picture().w);
 	auto follow_picture_shape = [&]() {
+		if (nds) return;
 		const std::uint64_t now = NowNs();
 		if (last_shape_ns != 0 && now - last_shape_ns < kShapePollNs) return;
 		last_shape_ns = now;
@@ -2501,7 +2536,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 			}
 			if (!have_raw) {
-				have_raw = ChooseNewestFrame(mapping, initial.data(), 0u, &raw_meta);
+				have_raw = ChooseNewestFrame(mapping, initial.data(), 0u, &raw_meta, nds);
 			}
 			if (have_raw) {
 				CapturedFrame raw_frame;
@@ -2517,8 +2552,19 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					FulfillWaiters(raw_batch, raw_frame);
 					// A viewer that does not ask for the core's own frame gets
 					// it the way up it is shown.
-					if (rotation != CpuHdmiRotation::none && !auto_batch.empty())
+					if (!auto_batch.empty() && layout == CpuHdmiNdsLayout::stacked) {
+						std::string stacked(raw_frame.rgb24.size(), '\0');
+						StackNdsPanels(raw_frame.stride, kNdsWidth * 3,
+							[&](unsigned src, unsigned dst, unsigned bytes) {
+								raw_frame.rgb24.copy(&stacked[dst], bytes, src);
+							});
+						raw_frame.rgb24.swap(stacked);
+						raw_frame.width = kNdsWidth;
+						raw_frame.height = 2 * kNdsHeight;
+						raw_frame.stride = kNdsWidth * 3;
+					} else if (rotation != CpuHdmiRotation::none && !auto_batch.empty()) {
 						TurnFrameRgb24(rotation, &raw_frame);
+					}
 					FulfillWaiters(auto_batch, raw_frame);
 				} else if (++raw_race_retries >= 8u) {
 					raw_race_retries = 0;
@@ -2582,7 +2628,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		// a whole frame at a time.
 		bool whole_frame = request.mode == CpuHdmiDeliveryMode::frame || rotation != CpuHdmiRotation::none;
 		const bool found = whole_frame
-			? ChooseNewestFrame(mapping, initial.data(), last_presented, &frame)
+			? ChooseNewestFrame(mapping, initial.data(), last_presented, &frame, nds)
 			: ChooseStripeCandidate(mapping, initial.data(), last_presented, &seen_progress, &frame);
 
 		(void)raster.Update(mapping.capture_trailers[0], NowNs(), backend_->RefreshHz());
@@ -2739,10 +2785,27 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		const volatile std::uint32_t* picture_src = mapping.capture_slots[frame.slot_index];
 		unsigned picture_stride = cap_stride, picture_w = frame.width, picture_h = frame.height;
 		CpuHdmiCaptureFormat picture_format = frame.format;
-		if (rotation != CpuHdmiRotation::none) {
+		if (nds) {
+			// Each LCD scales to 480x360. For side-by-side, keep the black
+			// rows above and below both panels in the reusable frame.
+			picture_w = layout == CpuHdmiNdsLayout::stacked ? kNdsWidth : 2 * kNdsWidth;
+			picture_h = 2 * kNdsHeight;
+			picture_stride = picture_w / 2;
+			arranged.resize(picture_stride * picture_h);
+			if (layout == CpuHdmiNdsLayout::stacked) {
+				StackNdsPanels(cap_stride, picture_stride, [&](unsigned src, unsigned dst, unsigned words) {
+					LoadCaptureRow(picture_src + src, arranged.data() + dst, words);
+				});
+			} else {
+				for (unsigned y = 0; y < kNdsHeight; ++y)
+					LoadCaptureRow(picture_src + y * cap_stride,
+						arranged.data() + (y + kNdsHeight / 2) * picture_stride, picture_stride);
+			}
+			picture_src = arranged.data();
+		} else if (rotation != CpuHdmiRotation::none) {
 			scaler.RotateFrame(picture_src, cap_stride, frame.width, frame.height, frame.format,
-				active_palette, rotation, &rotated);
-			picture_src = rotated.data();
+				active_palette, rotation, &arranged);
+			picture_src = arranged.data();
 			if (rotation != CpuHdmiRotation::upside_down) std::swap(picture_w, picture_h);
 			picture_stride = picture_w;
 			picture_format = CpuHdmiCaptureFormat::bgrx8888;

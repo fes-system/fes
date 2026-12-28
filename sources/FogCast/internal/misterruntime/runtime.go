@@ -38,6 +38,8 @@ type Runtime struct {
 	coreOptionsRoot        string
 	optionGame             coreOptionGame // protected by computerMu
 	diskImageRoot          string
+	imageUseMu             sync.Mutex
+	imageUse               [diskImagesKept]string
 	soundFontRoot          string
 	discStaging            func(context.Context) (string, error)
 	recoveryReboot         func(context.Context) error

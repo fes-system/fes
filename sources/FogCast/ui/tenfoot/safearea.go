@@ -146,6 +146,9 @@ type tenfootPrefs struct {
 	// Controllers holds kit pads' saved profiles, keyed by the GUID tenfoot
 	// logs when a pad attaches.
 	Controllers map[string]inputmap.Profile `json:"controllers,omitempty"`
+	// PadPlayers holds the player chosen for a pad in Settings ›
+	// Controllers, keyed by PadInfo.ID.
+	PadPlayers map[string]int `json:"pad_players,omitempty"`
 	// FirmwareInfoSeen lists the families whose first-use firmware card
 	// was continued past.
 	FirmwareInfoSeen []string `json:"firmware_info_seen,omitempty"`
@@ -158,6 +161,10 @@ type tenfootPrefs struct {
 	// path Start picked.
 	SetupStep   string `json:"setup_step,omitempty"`
 	SetupGuided bool   `json:"setup_guided,omitempty"`
+	// LastSoftware and LastImage name the FES software and base image the
+	// launcher last ran on. A change means an update went in.
+	LastSoftware string `json:"last_software,omitempty"`
+	LastImage    string `json:"last_image,omitempty"`
 }
 
 func defaultPrefsPath() string {

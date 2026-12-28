@@ -169,7 +169,7 @@ release_scope = "v2"
 core_id = "mister.megacd"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaCD_MiSTer"
-commit = "6465f148f1ab8bdcc634a1531bc0fe98b7c2fd91"
+commit = "4c42f9b018a4edfb7ca48b474e80e46da011d87a"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
