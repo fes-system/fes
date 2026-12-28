@@ -465,6 +465,145 @@ int main()
 		rmdir(dir.c_str());
 	}
 
+	// 5. Vehicle input modes (Shift4 and ShiftUpDown) header validation, encoding, and sticky gears.
+	{
+		std::array<std::uint8_t, FesDe25Model3LoaderStreamHeaderBytes> hdr{};
+		std::memcpy(hdr.data(), "FESM3R1\0", 8);
+		WriteLE32(hdr.data() + 8, FesDe25Model3LoaderStreamVersion);
+		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeVehicleShift4);
+		WriteLE32(hdr.data() + 16, 0x7FFFAFFFu);
+		WriteLE32(hdr.data() + 20, 0x000000FFu);
+		WriteLE32(hdr.data() + 24, 0x00000080u);
+		WriteLE32(hdr.data() + 28, 0x80808080u);
+		WriteLE32(hdr.data() + 32, 1u);
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping15);
+		WriteLE32(hdr.data() + 64, 0x06200000u);
+		WriteLE32(hdr.data() + 68, 16u);
+		Model3Header h;
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShift4);
+
+		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeVehicleShiftUpDown);
+		WriteLE32(hdr.data() + 16, 0x7FFFFFFFu);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShiftUpDown);
+
+		WriteLE32(hdr.data() + 12, 6u);
+		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+
+		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
+		const auto v4_idle = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			0, 0, 0, 0, 1);
+		assert((v4_idle.sys_p1 & 0xFFu) == 0xFFu);
+		assert(((v4_idle.sys_p1 >> 8) & 0xFFu) == 0xAFu);  // Gear 1
+		assert(((v4_idle.sys_p1 >> 24) & 0xFFu) == 0x7Fu); // DSW preserved
+		assert(v4_idle.adc_lo == 0x00000080u);
+
+		const std::uint8_t want_gear_p1[5] = {0xFFu, 0xAFu, 0x9Fu, 0xEFu, 0xDFu};
+		for (std::uint8_t g = 0; g <= 4; ++g) {
+			const auto w = EncodeModel3Input(
+				FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+				0, 0, 0, 0, g);
+			assert(((w.sys_p1 >> 8) & 0xFFu) == want_gear_p1[g]);
+		}
+
+		const auto v4_drive = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x20u | kModel3InputX | kModel3InputY, 0x10u | 0x20u, -64, 0, 3);
+		assert((v4_drive.sys_p1 & 0xFFu) == 0xEEu);         // Start1 + Coin1 low
+		assert(((v4_drive.sys_p1 >> 8) & 0xFFu) == 0xE0u);  // Gear 3 (0xEF) & VR1..VR4 (~0x0F)
+		assert((v4_drive.adc_lo & 0xFFu) == 64u);           // Steer (-64 -> 64)
+		assert(((v4_drive.adc_lo >> 8) & 0xFFu) == 255u);   // Accel (A)
+		assert(((v4_drive.adc_lo >> 16) & 0xFFu) == 255u);  // Brake (B)
+		assert(((v4_drive.adc_lo >> 24) & 0xFFu) == 0u);    // ch3 preserved
+
+		const auto v4_dpad = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShift4, 0x7FFFAFFFu, 0x00000080u, 0x80808080u,
+			0x04u, 0, 0, -64, 2); // Left + analog accel
+		assert((v4_dpad.adc_lo & 0xFFu) == 0u);
+		assert(((v4_dpad.adc_lo >> 8) & 0xFFu) == 128u);
+		assert(((v4_dpad.adc_lo >> 16) & 0xFFu) == 0u);
+		assert(((v4_dpad.sys_p1 >> 8) & 0xFFu) == 0x9Fu);
+
+		// Pure encoding: VehicleShiftUpDown momentary Up/Down.
+		const auto vud_idle = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			0, 0, 0, 0);
+		assert(((vud_idle.sys_p1 >> 8) & 0xFFu) == 0xFFu);
+		const auto vud_up = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			kModel3InputR, 0, 0, 0);
+		assert(((vud_up.sys_p1 >> 8) & 0xFFu) == 0xAFu);
+		const auto vud_dn = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeVehicleShiftUpDown, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			0x02u, 0, 0, 0); // D-pad Down
+		assert(((vud_dn.sys_p1 >> 8) & 0xFFu) == 0x9Fu);
+
+		// Stateful sticky 4-speed gear shifting via De25Model3Loader.
+		const std::string vdir = MakeTempDir();
+		const std::string vpath = vdir + "/scud.fesm3";
+		std::vector<std::uint8_t> vimg_bytes(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+		std::memcpy(vimg_bytes.data(), hdr.data(), FesDe25Model3LoaderStreamHeaderBytes);
+		WriteLE32(vimg_bytes.data() + 12, FesDe25Model3LoaderInputModeVehicleShift4);
+		WriteLE32(vimg_bytes.data() + 16, 0x7FFFAFFFu);
+		const int fd = open(vpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd >= 0);
+		assert(write(fd, vimg_bytes.data(), vimg_bytes.size()) == static_cast<ssize_t>(vimg_bytes.size()));
+		close(fd);
+
+		De25Model3Image vimg;
+		assert(vimg.Open(vpath).ok());
+		FakeModel3Bridge bridge;
+		FakeClock clock;
+		De25Model3Loader loader(bridge, clock);
+		assert(loader.LoadImage(vimg, 500).ok());
+		bridge.bridge_status &= ~FesDe25Model3LoaderBridgeStatusExecHold;
+		assert(loader.StartGuest(500).ok());
+
+		auto p1_byte = [&]() { return (bridge.sys_p1 >> 8) & 0xFFu; };
+		assert(p1_byte() == 0xAFu); // Gear 1
+		assert(loader.ApplyController(0, kModel3InputR, 500).ok());
+		assert(p1_byte() == 0x9Fu); // Gear 2
+		assert(loader.ApplyController(0, kModel3InputR, 500).ok());
+		assert(p1_byte() == 0x9Fu); // Held R does not double-shift
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(p1_byte() == 0x9Fu); // Sticky Gear 2
+		assert(loader.ApplyController(0, 0x01u, 500).ok());
+		assert(p1_byte() == 0xEFu); // Gear 3 via D-pad Up
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, kModel3InputR, 500).ok());
+		assert(p1_byte() == 0xDFu); // Gear 4
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, kModel3InputR, 500).ok());
+		assert(p1_byte() == 0xDFu); // Clamped at Gear 4
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, kModel3InputL, 500).ok());
+		assert(p1_byte() == 0xEFu); // Gear 3
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, 0x02u, 500).ok());
+		assert(p1_byte() == 0x9Fu); // Gear 2 via D-pad Down
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, kModel3InputL, 500).ok());
+		assert(p1_byte() == 0xAFu); // Gear 1
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(loader.ApplyController(0, kModel3InputL, 500).ok());
+		assert(p1_byte() == 0xAFu); // Clamped at Gear 1
+		assert(loader.ApplyController(0, kModel3InputL | kModel3InputR, 500).ok());
+		assert(p1_byte() == 0xFFu); // Neutral chord
+		assert(loader.ApplyController(0, 0, 500).ok());
+		assert(p1_byte() == 0xFFu); // Sticky Neutral
+		assert(loader.ApplyController(0, kModel3InputR, 500).ok());
+		assert(p1_byte() == 0xAFu); // Shift Up from Neutral -> Gear 1
+
+		// Reload resets sticky gear back to Gear 1.
+		bridge.bridge_status |= FesDe25Model3LoaderBridgeStatusExecHold;
+		assert(loader.LoadImage(vimg, 500).ok());
+		assert(p1_byte() == 0xAFu);
+		unlink(vpath.c_str());
+		rmdir(vdir.c_str());
+	}
+
 	std::printf("de25_model3_test: PASS\n");
 	return 0;
 }

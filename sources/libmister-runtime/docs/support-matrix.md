@@ -434,7 +434,7 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
@@ -445,14 +445,17 @@ headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5
 programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`) before clearing and populating
 Bank B while `guest_hold` is asserted, and refuses Step 1.5 streams cleanly
 with `unsupported_target` if `CFG` readback does not latch bit 0 (existing 1.0
-packages continue to accept Step 1.0 streams). It starts the guest after
+and 1.1 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
-inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
-`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. The loader clears the entire Backup RAM window before loading
-the image if the game has no RAM save, including when only an EEPROM save
-exists. A RAM save is restored after the image while the guest is stopped.
-Host unit coverage is in `de25_model3_test`; hardware
-qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
-on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.
+inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
+`InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
+sticky 4-speed shifter, and `InputModeVehicleShiftUpDown` with momentary
+sequential shifting) while preserving header DSW bits, and saves the 93C46
+EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
+entire Backup RAM window before loading the image if the game has no RAM save,
+including when only an EEPROM save exists. A RAM save is restored after the
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`;
+hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`,
+`getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing
+(`scud`, `scudplus`, `lemans24`) qualified in the Step 1.5 racing HIL run.

@@ -179,7 +179,9 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
 		h.input_mode != FesDe25Model3LoaderInputModeBass &&
 		h.input_mode != FesDe25Model3LoaderInputModeBassUpright &&
-		h.input_mode != FesDe25Model3LoaderInputModeSoccer)
+		h.input_mode != FesDe25Model3LoaderInputModeSoccer &&
+		h.input_mode != FesDe25Model3LoaderInputModeVehicleShift4 &&
+		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
 		h.stepping != FesDe25Model3LoaderStepping15)
@@ -296,7 +298,8 @@ Model3InputWords EncodeModel3Input(
 	std::uint16_t p1_buttons,
 	std::uint16_t p2_buttons,
 	std::int8_t stick_x,
-	std::int8_t stick_y)
+	std::int8_t stick_y,
+	std::uint8_t gear)
 {
 	Model3InputWords out;
 	out.sys_p1 = base_sys_p1;
@@ -372,6 +375,56 @@ Model3InputWords EncodeModel3Input(
 		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u); // P2 Start -> Start2
 		p1 = map_soccer(p1_buttons, p1);
 		p2 = map_soccer(p2_buttons, p2);
+	} else if (input_mode == FesDe25Model3LoaderInputModeVehicleShift4 ||
+		input_mode == FesDe25Model3LoaderInputModeVehicleShiftUpDown) {
+		// Racing vehicle mapping (Supermodel Src/Model3/Model3.cpp INPUT_VEHICLE /
+		// INPUT_SHIFT4 / INPUT_SHIFTUPDOWN / INPUT_VR4):
+		//   in_sys_b0: b0=Coin1, b4=Start1 (active-low)
+		//   in_p1:     b0..b3=VR1..VR4 (active-low), b6..b4=shifter (active-low)
+		//   adc_lo:    ch0=Steering (0x80 center), ch1=Accel (0x00 idle), ch2=Brake (0x00 idle)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // Start -> Start1
+		if (p1_buttons & kModel3InputX) p1 &= static_cast<std::uint8_t>(~0x01u); // X -> VR1 (Red)
+		if (p1_buttons & kModel3InputY) p1 &= static_cast<std::uint8_t>(~0x02u); // Y -> VR2 (Blue)
+		if (p2_buttons & 0x10u) p1 &= static_cast<std::uint8_t>(~0x04u);         // P2 A -> VR3 (Yellow)
+		if (p2_buttons & 0x20u) p1 &= static_cast<std::uint8_t>(~0x08u);         // P2 B -> VR4 (Green)
+
+		// Reset active-low shifter bits b6..b4 before encoding current gear so a
+		// pre-seeded base_sys_p1 (e.g. Gear 1 0x7FFFAFFF) never accumulates bits.
+		p1 |= 0x70u;
+		if (input_mode == FesDe25Model3LoaderInputModeVehicleShift4) {
+			switch (gear) {
+			case 1: p1 &= static_cast<std::uint8_t>(~0x50u); break;
+			case 2: p1 &= static_cast<std::uint8_t>(~0x60u); break;
+			case 3: p1 &= static_cast<std::uint8_t>(~0x10u); break;
+			case 4: p1 &= static_cast<std::uint8_t>(~0x20u); break;
+			default: break; // Neutral (0): leave 0x70 high
+			}
+		} else {
+			if (p1_buttons & (kModel3InputR | 0x01u))
+				p1 &= static_cast<std::uint8_t>(~0x50u); // R / Up -> Shift Up
+			else if (p1_buttons & (kModel3InputL | 0x02u))
+				p1 &= static_cast<std::uint8_t>(~0x60u); // L / Down -> Shift Down
+		}
+
+		std::uint8_t steer = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_x != 0) steer = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) steer = 0x00u; // Left
+		else if (p1_buttons & 0x08u) steer = 0xFFu; // Right
+
+		std::uint8_t accel = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (p1_buttons & 0x10u) accel = 0xFFu; // A -> full throttle
+		else if (stick_y < 0) accel = static_cast<std::uint8_t>(std::min(255, -static_cast<int>(stick_y) * 2));
+
+		std::uint8_t brake = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (p1_buttons & 0x20u) brake = 0xFFu; // B -> full brake
+		else if (stick_y > 0) brake = static_cast<std::uint8_t>(std::min(255, static_cast<int>(stick_y) * 2));
+
+		const std::uint8_t ch3 = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		out.adc_lo = static_cast<std::uint32_t>(steer) |
+			(static_cast<std::uint32_t>(accel) << 8) |
+			(static_cast<std::uint32_t>(brake) << 16) |
+			(static_cast<std::uint32_t>(ch3) << 24);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
@@ -633,6 +686,8 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 	p2_buttons_ = 0;
 	stick_x_ = 0;
 	stick_y_ = 0;
+	gear_ = 1;
+	prev_shift_buttons_ = 0;
 	err = RegWrite(FesDe25Model3LoaderInputSysP1Offset, base_sys_p1_);
 	if (err.ok()) err = RegWrite(FesDe25Model3LoaderInputSysB1Offset, base_sys_b1_);
 	if (err.ok()) err = RegWrite(FesDe25Model3LoaderInputAdcLoOffset, base_adc_lo_);
@@ -688,9 +743,29 @@ Error De25Model3Loader::StartGuest(std::uint64_t deadline_ms, const Model3Persis
 
 Error De25Model3Loader::FlushInputsLocked()
 {
+	if (input_mode_ == FesDe25Model3LoaderInputModeVehicleShift4) {
+		constexpr std::uint16_t kShiftUpMask = kModel3InputR | 0x01u;
+		constexpr std::uint16_t kShiftDownMask = kModel3InputL | 0x02u;
+		const std::uint16_t cur_shift = static_cast<std::uint16_t>(
+			p1_buttons_ & (kShiftUpMask | kShiftDownMask));
+		if ((p1_buttons_ & kModel3InputL) && (p1_buttons_ & kModel3InputR)) {
+			gear_ = 0; // Neutral chord
+		} else {
+			const bool up_edge = (cur_shift & kShiftUpMask) != 0 &&
+				(prev_shift_buttons_ & kShiftUpMask) == 0;
+			const bool down_edge = (cur_shift & kShiftDownMask) != 0 &&
+				(prev_shift_buttons_ & kShiftDownMask) == 0;
+			if (up_edge && !down_edge) {
+				if (gear_ < 4) ++gear_;
+			} else if (down_edge && !up_edge) {
+				if (gear_ > 1) --gear_;
+			}
+		}
+		prev_shift_buttons_ = cur_shift;
+	}
 	const Model3InputWords next = EncodeModel3Input(
 		input_mode_, base_sys_p1_, base_adc_lo_, base_adc_hi_,
-		p1_buttons_, p2_buttons_, stick_x_, stick_y_);
+		p1_buttons_, p2_buttons_, stick_x_, stick_y_, gear_);
 	Error err;
 	if (!inputs_initialized_ || next.sys_p1 != last_written_.sys_p1) {
 		err = RegWrite(FesDe25Model3LoaderInputSysP1Offset, next.sys_p1);
