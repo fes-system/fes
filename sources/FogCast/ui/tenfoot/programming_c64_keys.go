@@ -25,7 +25,7 @@ func c64ProgrammingKeys(hid programmingChord) programmingChord {
 	return keys
 }
 
-// Follow the native C64 legends and firmware/c64/keymap.asm. Control
+// Follow the native C64 legends and cores/fes-c64/openrom/keymap.asm. Control
 // takes priority. Commodore + Shift changes the character set.
 func (c programmingChord) c64Legend(key guestKey, readout bool) string {
 	u := key.usage

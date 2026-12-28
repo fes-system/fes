@@ -332,6 +332,9 @@ func (a *App) closeAllRoomsLocked() {
 // room, opens Home. Home itself stays; a failed root Home is reopened as a
 // fresh instance.
 func (a *App) leaveRoomLocked() {
+	if a.room != nil {
+		defer a.reopenGamesFoldersAfterRoomLocked(a.room.ID())
+	}
 	a.closeRoomOverlaysLocked()
 	if n := len(a.roomStack); n > 0 {
 		parent := a.roomStack[n-1]

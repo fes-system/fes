@@ -769,7 +769,7 @@ standalone `display/` and `combined/` `.sof` diagnostics and from `fes.menu`
 (`/idle.rbf`); it is consumed opt-in via `--boot-splash` or
 `APPLIANCE_BOOT_SPLASH` to stage `/splash.rbf` and `/boot.scr.uimg`.
 
-[`boards/de25nano/zx81/`](../../boards/de25nano/zx81/README.md) combines the real
+[`boards/de25nano/zx81/`](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/README.md) combines the real
 ZX81 machine/NMOS Z80 and its existing 720p capture renderer with that board's
 HDMI pins and FPGA-side transmitter initializer. A native Agilex PLL targets
 74.25 MHz for machine and video, with rational enables at 26/297 preserving
@@ -782,7 +782,7 @@ package, tape delivery or session-display plane. Both capture RAM ports use
 the same board clock; startup/collision/frame-coherence limitations remain. External
 IO timing and physical board acceptance remain open.
 
-[`boards/de25nano/zx81/hps/`](../../boards/de25nano/zx81/hps/README.md) composes
+[`boards/de25nano/zx81/hps/`](https://github.com/fes-system/fes-zx81/blob/main/boards/de25nano/zx81/hps/README.md) composes
 the ZX81 with the preserved GHRD. A 32-bit Avalon endpoint at peripheral offset
 0x10300 stores one atomic GPO command and exposes coherent GPI/status words.
 It reuses the current `fes_computer_mailbox`, HID mapper and CRC-checked tape

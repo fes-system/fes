@@ -74,7 +74,7 @@ class BuildLogTest(unittest.TestCase):
 class RemoteBuildTest(unittest.TestCase):
     """A DE25 cell is prepared on a Quartus host through quartus_jobs remote."""
 
-    def command(self, core="fes.zx81", native=None):
+    def command(self, core="fes.pcxt-dos", native=None):
         recipe = nightly.recipes.recipe_for(core, board="de25-nano")
         argv = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200, native)
         split = argv.index("--")
@@ -90,7 +90,7 @@ class RemoteBuildTest(unittest.TestCase):
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
-        self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
+        self.assertIn("core_dev.py prepare --board de25-nano --core fes.pcxt-dos --output '{run}/package'", script)
         # Keep the authenticated toolchain and downloads shared.
         run = "/data/projects/fes-quartus/runs/one"
         shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]

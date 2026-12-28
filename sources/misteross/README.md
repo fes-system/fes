@@ -40,9 +40,9 @@ go through FogCast as described packages; the contained development-RBF path
 serves experiments.
 
 ZX81, C64, Spectrum and Atari ST seal format-3 packages
-containing a blank base RBF and an authenticated ROM map. ZX81 requires an
-exact 8192-byte firmware input (`make zx81-openrom` builds a free one into
-`build/zx81-openrom`; see [FES ZX81](../../docs/fes-zx81.md#open-rom)). The factory
+containing a blank base RBF and an authenticated ROM map. The Spectrum, the
+Atari ST and the ZX81 live in their own
+[family repositories](../../docs/native-core-repos.md). The factory
 Coleco producer seals format-4 packages with an exact 8192-byte `coleco-bios`
 and 16384-byte `coleco-cart`. Map extraction checks the selected Mistral
 database, routed ROM placements and blank INIT bits. ROM-less producers
@@ -50,7 +50,7 @@ retain format 2. The Coleco MegaCart development producer emits format 4.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
 contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
-[FES Open C64](firmware/c64/README.md) supplies the single 36 KiB
+[FES Open C64](cores/fes-c64/openrom/README.md) supplies the single 36 KiB
 `c64-firmware` file for DE10 and DE25. `make c64-openrom` builds it without
 vendor ROMs. `make sim-fes-c64-openrom` boots the C64 RTL and loads a
 three-sector program through the 1541.
@@ -75,7 +75,7 @@ builds the video variant. The shared RTL contract is owned by
 
 The bootstrap image installs `fes.menu` only (fes#919). First-party playable
 offerings install through the core library; `config/core-library.toml` registers
-`fes.pong`, `fes.zx81`, `fes.coleco` and `fes.ramtest` as supported, and
+`fes.pong`, `fes.coleco` and `fes.ramtest` as supported, and
 `fes.spectrum`, `fes.atari-st` and `fes.c64`
 as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
@@ -194,16 +194,7 @@ The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-
 by default.
 `build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
 as a format 2 package of the same form.
-The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
-The one package is the ZX81, ZX80, TS1000 and TS1500: `fes.machine.model` words
-choose the model and its RAM (16 KiB, or as sold, mirrored through
-`$4000`–`$7FFF`) at launch, and the open ZX81 and ZX80 ROMs are both built in.
-It selects the shared computer core, allocated session
-display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
-actual Quartus tools and source before generation, keeps scanout as the sole
-fabric memory initiator and verifies the generated topology before and after
-compilation. Package export requires complete numerical/signoff coverage,
-fresh fitted input/output-reference review and an independently identical RBF.
+The ZX81's DE25 producer is in [fes-zx81](https://github.com/fes-system/fes-zx81).
 Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
@@ -276,18 +267,10 @@ the HIP tools from `make toolchain-fes`, not the GPU-off build.
 | --- | --- | --- | --- | --- |
 | `fes.menu` | `python3 scripts/sim_fes_menu.py` | `make build-fes-menu-package` | none | image idle display, not a playable core |
 | `fes.pong` | `make sim-fes-pong` | `make build-fes-pong` | none on the product path | library, supported |
-| `fes.zx81` | `make sim-fes-zx81` (includes live session display) | `make build-fes-zx81` (advisory) | `make build-fes-zx81-quartus` (registered) | library, supported |
 | `fes.coleco` | `make sim-fes-coleco` | `make build-fes-coleco` | `make build-fes-coleco-quartus` (oracle) | library, supported |
 | `fes.spectrum` (48K, 128K/+2, +2A/+3, Pentagon) | `make sim-fes-spectrum` | `make build-fes-spectrum` | none | library, experimental |
 | `fes.ramtest` | `make sim-fes-ramtest` | `make build-fes-ramtest-100` | `make build-fes-ramtest-quartus` (oracle) | library utility, supported, OSS 100 MHz |
 | splash / idle | `make sim-fes-splash` | `make build-fes-splash` | none | `sealed/fes-splash.rbf`, not a play package |
-
-Set `FES_ZX81_ROM` to the user-supplied edition 3 BASIC image for the BASIC,
-expansion and SAVE simulations. No ZX81-family package build takes a ROM: the
-OSS and Quartus producers both seal blank ROM lanes, and the user's ROM is
-linked at launch. Pull-request CI runs
-`make sim-fes-zx81-smoke`, which boots the open diagnostic firmware and runs the
-ROM-independent model and ZX80 tape-load probes.
 
 Core details are in [Cores](docs/cores.md).
 
@@ -295,7 +278,6 @@ Sealed outputs:
 
 ```text
 build/fes-pong/core.rbf
-build/fes-zx81-oss/core.rbf
 build/fes-coleco-socket-v2/core.rbf
 build/packages/<package-id>/manifest.toml
 build/packages/<package-id>/core.rbf
@@ -303,21 +285,9 @@ build/fes-splash/core.rbf
 sealed/fes-splash.rbf
 ```
 
-The Quartus column has two kinds of command. A `(registered)` entry is the
-package producer that `config/core-recipes.toml` selects for that core: the
-ZX81 family is sealed by Quartus Lite, its seeds come from that row's
-`[recipes.quartus].seeds`, and its nextpnr build is advisory. An `(oracle)`
-entry is a bring-up check whose `build/fes-<name>-quartus/core.rbf` is not a
-product artifact. Neither kind is a fallback when an OSS producer fails.
-
-The ZX81 1.7.0 source drives HDMI through the shared `fes.video.session-display`
-plane, which blends runtime-owned DDR frames over the machine picture for
-in-session HDMI controls. Opening and returning preserve CPU, RAM, firmware, expansion, capture
-and audio. Simulation covers complete-frame presentation, asynchronous display
-control, live cassette operations and ordered drain/fault handling. A scoped
-zero-build-ID route demonstrates three-clock feasibility with the locked ZX81
-tools; it is not a sealed package or kit acceptance. A new clean-source seal and
-exact-artifact HDMI/machine-state check remain required before hardware acceptance.
+An `(oracle)` entry in the Quartus column is a bring-up check whose
+`build/fes-<name>-quartus/core.rbf` is not a product artifact. It is not a
+fallback when an OSS producer fails.
 
 ## Toolchains
 
@@ -333,11 +303,7 @@ matching `toolchain-fes-<core>` target that provisions its
 `cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco,
 C64, Spectrum, RAM Tester and Atari ST. Without a
 cache, each producer reads the local install that its own target writes.
-The ZX81 family's registered lock is `cores/fes-zx81/quartus.lock`
-(Quartus Lite through `QUARTUS_ROOTDIR`). Its `make toolchain-fes-zx81`
-target provisions `cores/fes-zx81/toolchain.lock`, which supplies the pinned
-Mistral ROM database that producer reads and the advisory nextpnr shell and
-carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Atari ST uses
+Menu pins nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Atari ST uses
 nextpnr `5fe55f3d` from nextpnr #276; its shell validator requires that
 producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
 Spectrum and C64 use nextpnr main `bd7a1c0d`,

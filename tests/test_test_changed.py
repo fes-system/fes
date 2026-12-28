@@ -76,7 +76,7 @@ class TestChangedTest(unittest.TestCase):
         self.change("sources/misteross/cores/fes-common/sim/z80/cpu_tb.cpp")
         self.change("sources/misteross/scripts/sim_fes_z80.py")
         result = self.plan()
-        # ColecoVision and ZX81 consume the Z80; the nightly suite covers them.
+        # ColecoVision consumes the Z80; the nightly suite covers it.
         self.assertEqual(result["impact"]["cores"], ["z80"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
@@ -97,7 +97,7 @@ class TestChangedTest(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result["impact"]["cores"], ["menu"])
         self.assertTrue(any("sim-fes-menu" in c["argv"] for c in result["commands"]))
-        self.assertFalse(any("sim-fes-zx81" in c["argv"] for c in result["commands"]))
+        self.assertFalse(any("sim-fes-coleco-board" in c["argv"] for c in result["commands"]))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

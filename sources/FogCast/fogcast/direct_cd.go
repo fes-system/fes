@@ -90,6 +90,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		case protocol.MegaCDPlatform:
 			match = match || (d.Core.ID == core && got == protocol.MisterShellProfile &&
 				d.ABI.ID == "fes.mister-shell" && d.ABI.Major == 1 && d.ABI.Minor >= 6)
+		case protocol.Model3Platform:
+			match = protocol.DeclaresModel3(d)
 		}
 		if !match || (d.Format != 2 && d.Format != 6) || !directCDPackageTakesDisc(d) {
 			continue
@@ -173,8 +175,8 @@ func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
 	if d.Core.ID == protocol.DreamcastCore {
 		return protocol.DeclaresDreamcast(d)
 	}
-	if d.Core.ID == protocol.Model3Core {
-		return protocol.DeclaresModel3(d)
+	if protocol.DeclaresModel3(d) {
+		return true
 	}
 	if d.ABI.ID == "fes.mister-shell" {
 		for _, capability := range protocol.DeclaredCoreMediaCapabilities(d) {

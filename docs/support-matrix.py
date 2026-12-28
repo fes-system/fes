@@ -33,9 +33,6 @@ DE25 = Path('sources/misteross/boards/de25nano')
 SKIP_CORE_DIRS = frozenset({'fes-common'})
 DE10_DEVICE = '5CSEBA6U23I7'
 POLICY_CITE = 'policy: Deano 2026-10-29'
-# The ZX81 family moved to Quartus under the later decision to use Quartus
-# wherever nextpnr closure is hard (DeanoC/fes#1873).
-ZX81_POLICY_CITE = 'policy: Deano 2026-11-15'
 QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
 # Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
@@ -44,12 +41,12 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 # is a Kit D25 receipt (Deano 2026-12-07).
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
-# acceptance must show a save round-trip: ZX81-family tape-write, PC/XT disk Save and pc386 `fes.persistence.words`.
-# C64 and the Spectrum declare no write interface.
-DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.pcxt-dos', 'fes.pc386'})
+# acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.
+# The C64 declares no write interface.
+DE25_PERSISTENT = frozenset({'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
-QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos', 'fes.zx81'})
+QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos'})
 BOARDS = frozenset({'de10', 'device', 'none'})
 # Human-table feature words. The long `features` string stays in the JSON.
 HIGHLIGHTS = {
@@ -57,7 +54,6 @@ HIGHLIGHTS = {
     'splash': 'HDMI',
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
-    'fes.zx81': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
     'fes.c64': 'disk, keys, HDMI',
     'sim.pong': '—',
@@ -86,7 +82,6 @@ DETAILS = {
     'splash': ('sources/misteross/cores/fes-splash/README.md', 'README'),
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
-    'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
@@ -126,7 +121,6 @@ LADDER_HEADING = '## Tiers'
 LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.zx81',
         'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco'}),
@@ -479,7 +473,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum and fes-atari-st keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st and fes-zx81 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
         '',
         'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
         '',
@@ -496,7 +490,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         lines.append(f"| {cell(tier['label'])} | {cell(tier['meaning'])} |")
     lines += [
         '',
-        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are {QUARTUS_PRIMARY} ({POLICY_CITE}), and so is the ZX81 family ({ZX81_POLICY_CITE}, where nextpnr closure is hard). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.',
+        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are {QUARTUS_PRIMARY} ({POLICY_CITE}). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.',
         '',
         f'**DE25-Nano** (Agilex 5) follows {DE25_CELL} ({POLICY_CITE}). Quartus marks a registered DE25 recipe or a development producer profile; a dash means neither is present. A group with only some profiles names those core IDs. A producer is not hardware acceptance. Agilex 5 has no OSS reverse-engineering.',
         '',
@@ -972,7 +966,7 @@ def validate(root: Path, data: dict) -> list[str]:
         )
     for core_id in sorted(QUARTUS_PRIMARY_IDS & set(by_id)):
         recorded = by_id[core_id].get('quartus') or ''
-        if QUARTUS_PRIMARY not in recorded or not any(cite in recorded for cite in (POLICY_CITE, ZX81_POLICY_CITE)):
+        if QUARTUS_PRIMARY not in recorded or POLICY_CITE not in recorded:
             errors.append(f'{core_id} JSON toolchain is missing the Quartus-primary policy')
     ids = {row['id'] for row in rows}
     if set(HIGHLIGHTS) != ids:
