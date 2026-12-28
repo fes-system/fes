@@ -282,6 +282,73 @@ func TestWorkerCropUnsupportedStripeAndFormats(t *testing.T) {
 	}
 }
 
+func TestWorkerStripeInterlacedWaitsForCommit(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	w := NewWorker(nil, fb)
+	ctx := context.Background()
+	if err := w.Start(ctx, Config{Mode: ModeStripe, Scale: ScaleNearest, Stripes: 4, PollUS: 200}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	publishProgress := func(slot int, seq uint32, w, h int) {
+		hi := uint32(1<<31) | uint32(1<<30) | (uint32(h) << 20) | (uint32(w) << 10) | uint32(h/2)
+		fb.capTrailers[slot][formatTokenWord].Store(seq)
+		fb.capTrailers[slot][formatMagicWord].Store(CaptureMagicBGRX)
+		fb.capTrailers[slot][progressLoWord].Store(seq)
+		fb.capTrailers[slot][progressHiWord].Store(hi)
+	}
+	fillSlot := func(slot int, fill uint32) {
+		fb.mu.Lock()
+		for y := 0; y < 8; y++ {
+			base := y * CaptureStrideWordsBGRX
+			for x := 0; x < 16; x++ {
+				fb.capSlots[slot][base+x] = fill
+			}
+		}
+		fb.mu.Unlock()
+	}
+	publishField := func(slot int, seq uint32, fieldOdd bool) {
+		fb.capTrailers[slot][trailerDimsWord].Store(PackCaptureDims(16, 8, true, fieldOdd))
+		fb.capTrailers[slot][trailerMagicWord].Store(CaptureMagicBGRX)
+		fb.capTrailers[slot][trailerSeqWord].Store(seq)
+	}
+
+	// A new interlaced session must not present the in-progress field as 240p.
+	fillSlot(0, 0x00aabbcc)
+	publishProgress(0, 1, 16, 8)
+	time.Sleep(20 * time.Millisecond)
+	if seq := w.Status().LastSourceSequence; seq != 0 {
+		t.Fatalf("in-progress interlaced field presented as sequence %d", seq)
+	}
+	publishField(0, 1, false)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 1 }, "committed even field")
+
+	// After 240p, a same-sized 480i field may be striped, but commit must
+	// reclassify it and keep the next in-progress field from presenting early.
+	fillSlot(1, 0x00112233)
+	fb.capTrailers[1][trailerDimsWord].Store(PackCaptureDims(16, 8, false, false))
+	fb.capTrailers[1][trailerMagicWord].Store(CaptureMagicBGRX)
+	fb.capTrailers[1][trailerSeqWord].Store(2)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 2 }, "progressive frame")
+	fillSlot(2, 0x00aabbcc)
+	publishProgress(2, 3, 16, 8)
+	time.Sleep(10 * time.Millisecond)
+	publishField(2, 3, true)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 3 }, "mode-switch odd field")
+	fillSlot(0, 0x00aabbcc)
+	publishProgress(0, 4, 16, 8)
+	time.Sleep(20 * time.Millisecond)
+	if seq := w.Status().LastSourceSequence; seq != 3 {
+		t.Fatalf("in-progress field after 480i presented as sequence %d, want 3", seq)
+	}
+	publishField(0, 4, false)
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 4 }, "committed even field after switch")
+
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestWorkerInterlacedFieldsPresent(t *testing.T) {
 	fb := newFakeWorkerBackend(t)
 	w := NewWorker(nil, fb)

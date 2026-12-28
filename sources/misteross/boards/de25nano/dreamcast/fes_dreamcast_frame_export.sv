@@ -35,7 +35,7 @@ module fes_dreamcast_frame_export (
     logic [31:0] sequence_number;
     logic [31:0] format_magic;
     logic expand555;
-    logic interlaced_sticky, saw_field, prev_field, latched_interlaced, latched_field;
+    logic interlaced_sticky, saw_field, prev_field, stable_field, latched_interlaced, latched_field;
     logic [8:0] source_rows, output_rows, row;
     logic [7:0] row_beats, column;
     logic double_stride;
@@ -186,6 +186,7 @@ module fes_dreamcast_frame_export (
             interlaced_sticky <= 0;
             saw_field <= 0;
             prev_field <= 0;
+            stable_field <= 0;
             latched_interlaced <= 0;
             latched_field <= 0;
         end else begin
@@ -207,14 +208,26 @@ module fes_dreamcast_frame_export (
                     // only after a woven stride or a field_number toggle so
                     // 240p stays progressive.
                     latched_field <= field_number;
-                    latched_interlaced <= field_mode && (woven || interlaced_sticky ||
-                                                         (saw_field && field_number != prev_field));
+                    // 240p can stay in field_mode with a linear stride. Clear
+                    // sticky interlace after two progressive captures so a
+                    // single dropped 480i field does not look like 240p.
+                    latched_interlaced <= field_mode && (woven ||
+                        (saw_field && field_number != prev_field) ||
+                        (interlaced_sticky && !(saw_field && !woven &&
+                                                field_number == prev_field && stable_field)));
                     if (!field_mode) begin
                         interlaced_sticky <= 0;
                         saw_field <= 0;
+                        stable_field <= 0;
                     end else begin
-                        if (woven || (saw_field && field_number != prev_field))
+                        if (woven || (saw_field && field_number != prev_field)) begin
                             interlaced_sticky <= 1;
+                            stable_field <= 0;
+                        end else if (saw_field && !woven && field_number == prev_field) begin
+                            if (stable_field)
+                                interlaced_sticky <= 0;
+                            stable_field <= 1;
+                        end
                         prev_field <= field_number;
                         saw_field <= 1;
                     end

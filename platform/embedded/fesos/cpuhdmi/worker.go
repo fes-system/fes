@@ -602,10 +602,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		overlayOnlyRefresh := false
-		if found && frame.inProgress && (frame.interlaced || lastInterlaced) {
-			// Interlace flags live in the committed dims word. Stripe an
-			// in-progress field only after that commit, and keep a 480i
-			// session from scaling a half-written field as 240p.
+		if found && frame.inProgress && (frame.interlaced || lastInterlaced || !hasLastFrame) {
+			// Interlace flags live in the committed dims word. Until a
+			// committed frame classifies the stream, and for every field
+			// of a 480i session, wait for that commit before scaling.
 			found = false
 		}
 		if !found {
@@ -1054,17 +1054,39 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			continue
 		}
 
-		// Wait for full commit before ending stripe/beam frame.
-		commitSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
-		commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-		if commitSeq != frame.sequence || !commitOK || commitFmt != frame.format {
+		// Wait for full commit before ending stripe/beam frame. Dims,
+		// including interlaced flags, are written with that commit.
+		for !w.stopReq.Load() {
+			commitSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+			commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+			if commitSeq == frame.sequence && commitOK && commitFmt == frame.format {
+				break
+			}
 			prog := readCaptureProgress(w.backend, frame.slotIndex)
 			if !prog.valid || prog.token != frame.sequence {
 				w.mu.Lock()
 				w.status.SlotRaces++
 				w.mu.Unlock()
-				continue
+				frameRaced = true
+				break
 			}
+			time.Sleep(spinDur)
+		}
+		if w.stopReq.Load() {
+			break
+		}
+		if frameRaced {
+			continue
+		}
+		_, _, committedInterlaced, committedFieldOdd := ParseCaptureDims(w.backend.ReadTrailerWord(frame.slotIndex, trailerDimsWord))
+		if committedInterlaced {
+			// A 240p stripe session can switch to 480i at the same field
+			// size. Drop the progressive stripe result and reconsider the
+			// committed field through the deinterlace path.
+			lastInterlaced = true
+			frame.interlaced = true
+			frame.fieldOdd = committedFieldOdd
+			continue
 		}
 
 		afterScaleNS := nowNS()
