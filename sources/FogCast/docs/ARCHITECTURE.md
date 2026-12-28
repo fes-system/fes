@@ -712,7 +712,11 @@ paired DE25's profile and advertised ABI and interfaces. It binds the
 chosen package, card digest and save size to the same stamped session
 request as the CLI. This operation creates no saved core entry.
 Closing Details cancels the lookup. Retry reads the same edition afresh
-and requires a new confirmation.
+and requires a new confirmation. After the host confirms an active game
+and the selected DS package, the paired launcher keeps up to 1024 recent
+card SHA-256 and capacity pairs in `tenfoot.json` under `nds_saves`.
+These local hints only set the initial highlight. The runtime still
+checks the actual save length on every launch.
 
 The service reopens the raw `.nds` under its catalog root, checks its scan
 fingerprint and hashes the same open file it streams. The usual target

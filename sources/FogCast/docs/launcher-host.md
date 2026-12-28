@@ -296,6 +296,11 @@ first. Select the installed core by version and package ID, choose the
 save chip type and size for this card, and confirm **Play**. Back returns
 to the previous choice.
 
+After an active launch, this launcher marks the save size **Last used**
+and highlights it next time you open the same card. You can pick a
+different size before confirming Play. The marker records your choice
+even if the game never wrote a save.
+
 The game expects a particular chip. A wrong choice can leave the
 screens blank or prevent saving. The first three sizes use EEPROM
 and the larger three use flash. For the original homebrew, use

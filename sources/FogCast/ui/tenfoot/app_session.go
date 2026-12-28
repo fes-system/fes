@@ -215,6 +215,12 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 	a.hostPresentsPaused = false
 	a.launchLeaseRefusal = false
 	a.launch.Message = fmt.Sprintf("host accepted launch for %s", game.ID)
+	// LaunchNDSStamped has already checked the game, DS core and selected
+	// package against the response. A pending launch is not an acceptance.
+	if plan.nds != nil && ctx.Err() == nil && a.externalNDSPickerLocked() &&
+		result.State == "active" && result.HTTPStatus >= 200 && result.HTTPStatus < 300 {
+		a.rememberNDSSaveLocked(plan.nds.NDSCard)
+	}
 	a.applySessionLocked(result)
 	if a.session.State == "active" && a.session.GameID == "" {
 		a.session.GameID = game.ID

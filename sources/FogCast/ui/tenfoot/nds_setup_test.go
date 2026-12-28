@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,6 +82,7 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 	abi, d := ndsSetupFixture()
 	pkgs := []corepackage.Inspection{{PackageID: strings.Repeat("f", 64), Descriptor: d}, {PackageID: pkg, Descriptor: d}}
 	var reads, launches atomic.Int32
+	var replacement atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sofa" || r.Header.Get("X-FogCast-Target-ID") != "paired" {
 			t.Error("lost pairing")
@@ -90,7 +93,11 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 		switch r.URL.RequestURI() {
 		case "/api/v1/games/nds-beacon?nds_card=1":
 			reads.Add(1)
-			fmt.Fprintf(w, `{"id":"nds-beacon","kind":"raw","system":"nds","state":"available","root_online":true,"nds_card_sha256":"%s"}`, card)
+			digest := card
+			if replacement.Load() {
+				digest = strings.Repeat("a", 63) + "e"
+			}
+			fmt.Fprintf(w, `{"id":"nds-beacon","kind":"raw","system":"nds","state":"available","root_online":true,"nds_card_sha256":"%s"}`, digest)
 		case "/api/v1/target/capabilities":
 			out.Encode(protocol.TargetCapabilities{Platform: "de25_nano", ProgrammingProfiles: []string{protocol.NDSProfile}, ABIs: []protocol.RuntimeABI{abi}})
 		case "/api/v1/library/core-entries":
@@ -124,9 +131,11 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 	}))
 	defer server.Close()
 	a := ndsSetupApp(t, server)
+	path := filepath.Join(t.TempDir(), "tenfoot.json")
+	a.SetPrefsPath(path)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	wait := func(done func() bool) {
+	wait := func(a *App, done func() bool) {
 		t.Helper()
 		until := time.Now().Add(4 * time.Second)
 		for !done() {
@@ -143,7 +152,7 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 	}
 	a.handleRoomDetailLocked(CmdSelect)
 	for attempt := int32(0); attempt < 2; attempt++ {
-		wait(func() bool { return a.ndsSetup != nil && a.ndsSetup.step == ndsCore })
+		wait(a, func() bool { return a.ndsSetup != nil && a.ndsSetup.step == ndsCore })
 		a.handleRoomDetailLocked(CmdDown)
 		a.handleRoomDetailLocked(CmdSelect)
 		snap := a.pointerSnapshotLocked()
@@ -167,16 +176,43 @@ func TestNDSSetupRequiresExplicitChoices(t *testing.T) {
 		}
 		a.handleRoomDetailLocked(CmdSelect)
 		a.handleRoomDetailLocked(CmdSelect)
-		wait(func() bool { return a.launch.Phase != "launching" })
+		wait(a, func() bool { return a.launch.Phase != "launching" })
 		if attempt == 0 {
 			if a.launch.ErrorCode != "DIGEST_MISMATCH" || a.ndsSetup != nil {
 				t.Fatal(a.launch)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("refused launch persisted a choice: %v", err)
 			}
 			a.retryLaunchOverlayLocked()
 		}
 	}
 	if a.launch.Phase != "ok" || a.session.GameID != "nds-beacon" || a.detailOpen || launches.Load() != 2 {
 		t.Fatal(a.launch)
+	}
+	// A new launcher, even with a different package selected. Replacing
+	// the card in the same library entry must not inherit its hint.
+	for _, changed := range []bool{false, true} {
+		replacement.Store(changed)
+		b := ndsSetupApp(t, server)
+		b.SetPrefsPath(path)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.handleRoomDetailLocked(CmdSelect)
+		wait(b, func() bool { return b.ndsSetup != nil && b.ndsSetup.step == ndsCore })
+		b.handleRoomDetailLocked(CmdSelect)
+		v := b.pointerSnapshotLocked().Detail.nds
+		want := 3
+		if changed {
+			want = 0
+		}
+		if b.ndsSetup.step != ndsSave || v.index != want || strings.Contains(v.rows[3], "Last used") == changed {
+			t.Fatalf("replaced %t, save picker %+v", changed, v)
+		}
+		b.handleRoomDetailLocked(CmdSelect)
+		if b.ndsSetup.step != ndsConfirm || launches.Load() != 2 {
+			t.Fatal("remembered choice bypassed Play")
+		}
 	}
 }
 
@@ -381,5 +417,59 @@ func TestNDSHomeSetupLabel(t *testing.T) {
 				t.Fatal("Confirm must open Details for the exact browse-only card")
 			}
 		})
+	}
+}
+
+func TestNDSSaveHints(t *testing.T) {
+	first := protocol.NDSCard{SHA256: strings.Repeat("a", 64), SaveBytes: 8192}
+	sibling := protocol.NDSCard{SHA256: strings.Repeat("b", 64), SaveBytes: 65536}
+	data, err := encodeTenfootPrefs(tenfootPrefs{
+		ReducedMotion: true,
+		NDSSaves:      []protocol.NDSCard{{SHA256: first.SHA256, SaveBytes: 42}, sibling},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &queuedPreferenceStore{data: data}
+	a := &App{preferenceStore: store}
+	if a.ndsSaveHintLocked(first.SHA256) != 0 {
+		t.Fatal("invalid capacity suggested")
+	}
+	a.rememberNDSSaveLocked(first)
+	if !store.state.Pending || a.prefsWriteWarned || a.ndsSaveHintLocked(first.SHA256) != 8192 || a.ndsSaveHintLocked(sibling.SHA256) != 65536 {
+		t.Fatal("queued hints missing or treated as a failed write")
+	}
+	first.SaveBytes = 512
+	a.rememberNDSSaveLocked(first)
+	prefs, err := a.readPreferencesLocked()
+	if err != nil || !prefs.ReducedMotion || len(prefs.NDSSaves) != 2 || prefs.NDSSaves[0] != first || prefs.NDSSaves[1] != sibling {
+		t.Fatalf("preferences lost or duplicated: %+v, %v", prefs, err)
+	}
+	// A failed read must never trigger a write of just the new card.
+	broken := &testPreferenceStore{data: []byte("{")}
+	a.preferenceStore = broken
+	a.rememberNDSSaveLocked(sibling)
+	if a.ndsSaveHintLocked(sibling.SHA256) != 0 || broken.writeCalls != 0 {
+		t.Fatal("overwrote unreadable settings")
+	}
+}
+
+func TestNDSSaveHintHistory(t *testing.T) {
+	prefs := tenfootPrefs{NDSSaves: make([]protocol.NDSCard, ndsSaveHistoryLimit)}
+	for i := range prefs.NDSSaves {
+		prefs.NDSSaves[i] = protocol.NDSCard{SHA256: fmt.Sprintf("%064x", i+1), SaveBytes: 512}
+	}
+	data, err := encodeTenfootPrefs(prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &testPreferenceStore{data: data}
+	a := &App{preferenceStore: store}
+	newest := protocol.NDSCard{SHA256: strings.Repeat("d", 64), SaveBytes: 1048576}
+	a.rememberNDSSaveLocked(newest)
+	a.rememberNDSSaveLocked(newest)
+	got, err := a.readPreferencesLocked()
+	if err != nil || store.writeCalls != 1 || len(got.NDSSaves) != ndsSaveHistoryLimit || got.NDSSaves[0] != newest || got.NDSSaves[ndsSaveHistoryLimit-1] != prefs.NDSSaves[ndsSaveHistoryLimit-2] {
+		t.Fatalf("history length %d, writes %d, err %v", len(got.NDSSaves), store.writeCalls, err)
 	}
 }

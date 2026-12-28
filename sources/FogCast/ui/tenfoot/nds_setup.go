@@ -4,6 +4,8 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,7 +76,44 @@ type ndsSetup struct {
 	options           hostclient.NDSOptions
 	step              ndsStep
 	index, core, save int
+	lastSave          uint32
 	message           string
+}
+
+const ndsSaveHistoryLimit = 1024
+
+// A hint only. The player still chooses the package and capacity and
+// confirms Play. A replacement at the same path has a different digest.
+func (a *App) ndsSaveHintLocked(sha string) uint32 {
+	prefs, err := a.readPreferencesLocked()
+	if err == nil {
+		for _, c := range prefs.NDSSaves {
+			if c.SHA256 == sha && c.Valid() {
+				return c.SaveBytes
+			}
+		}
+	}
+	return 0
+}
+
+func (a *App) rememberNDSSaveLocked(card protocol.NDSCard) {
+	if a.preferenceStore == nil && a.prefsPath == "" {
+		return
+	}
+	prefs, err := a.readPreferencesLocked()
+	if err != nil {
+		if a.preferenceStore != nil || !os.IsNotExist(err) {
+			return
+		}
+		prefs.SafeAreaPct = DefaultSafeAreaPct
+	}
+	if len(prefs.NDSSaves) > 0 && prefs.NDSSaves[0] == card {
+		return
+	}
+	rest := slices.DeleteFunc(prefs.NDSSaves, func(c protocol.NDSCard) bool { return c.SHA256 == card.SHA256 || !c.Valid() })
+	prefs.NDSSaves = slices.Insert(rest[:min(len(rest), ndsSaveHistoryLimit-1)], 0, card)
+	// Preference failures are reported independently of the active game.
+	a.writePreferencesLocked(a.prefsPath, prefs)
 }
 
 func (a *App) closeNDSSetupLocked() {
@@ -116,6 +155,13 @@ func (a *App) openNDSSetupLocked() {
 			p.step, p.message = ndsRetry, "Install a DS core compatible with your paired DE25."
 		default:
 			p.step, p.options = ndsCore, options
+			p.lastSave = a.ndsSaveHintLocked(options.CardSHA256)
+			for i, b := range ndsBackups {
+				if b.bytes == p.lastSave {
+					p.save = i
+					break
+				}
+			}
 		}
 	}()
 }
@@ -209,7 +255,11 @@ func (p *ndsSetup) view(kind InputKind, title string) *ndsSetupView {
 		v.title = "Choose the card's save size"
 		v.status = "Use the save type and capacity required by this card."
 		for _, b := range ndsBackups {
-			v.rows = append(v.rows, b.label)
+			label := b.label
+			if b.bytes == p.lastSave {
+				label += "   Last used"
+			}
+			v.rows = append(v.rows, label)
 		}
 	case ndsConfirm:
 		v.title = "Start Nintendo DS"
