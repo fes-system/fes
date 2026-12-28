@@ -515,9 +515,10 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // were not installed through this manager, such as factory cores or cores
 // installed before entries were kept. installed maps core id to package id.
 // ctx bounds the icon downloads that recording starts.
-// platform is the target's platform. For each core the first loaded index
-// with a matching entry wins (see corecatalog.InstalledEntry), but an entry recorded from
-// one source is only refreshed from that same source.
+// platform is the target's platform. A source that lists the exact installed
+// package wins. Otherwise a recorded entry is only refreshed from its own
+// source, and an unrecorded core takes the first loaded index with a matching
+// entry (see corecatalog.InstalledEntry).
 func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
@@ -532,8 +533,15 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			errs = append(errs, err)
 			continue
 		}
+		from := ""
+		if have {
+			from = existing.SourceID
+		}
+		if exact := sourceListing(states, coreID, packageID, from); exact != "" {
+			from = exact
+		}
 		for _, st := range states {
-			if st.Index == nil || (have && existing.SourceID != st.Source.ID) {
+			if st.Index == nil || (from != "" && from != st.Source.ID) {
 				continue
 			}
 			entry, ok := corecatalog.InstalledEntry(*st.Index, coreID, packageID, platform)
@@ -555,6 +563,24 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sourceListing is the loaded source that lists this exact package of a core,
+// preferred when it is one of several, or "" when none does.
+func sourceListing(states []SourceState, coreID, packageID, preferred string) string {
+	found := ""
+	for _, st := range states {
+		if st.Index == nil || packageID == "" || (found != "" && st.Source.ID != preferred) {
+			continue
+		}
+		for _, core := range st.Index.Cores {
+			if core.CoreID == coreID && core.Artifact.PackageID == packageID {
+				found = st.Source.ID
+				break
+			}
+		}
+	}
+	return found
 }
 
 // followedSource is the source whose row of coreID stands for the installed

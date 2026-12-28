@@ -29,6 +29,7 @@ func TestCoreFollowsTheSourceItWasInstalledFrom(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		from         string // the recorded source; "" when nothing is recorded
+		over         string // the recorded package when it is not the installed one
 		installed    string
 		experimental func(*SourceState)
 		wantSource   string // the row that shows as installed
@@ -45,12 +46,17 @@ func TestCoreFollowsTheSourceItWasInstalledFrom(t *testing.T) {
 		{name: "no longer in the feed", from: experimental, installed: pushedPkg, wantSource: official, wantUpdate: true,
 			experimental: func(s *SourceState) { s.Index.Cores = nil }},
 		{name: "unrecorded core is matched by its package", installed: pushedPkg, wantSource: experimental},
+		{name: "nightly package put over an experimental one", from: experimental, over: pushedPkg, installed: nightlyPkg, wantSource: official},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info := coreinfo.New(t.TempDir())
 			if tc.from != "" {
-				entry := experimentalTestIndex("stable", tc.installed).Cores[0]
-				if err := info.Put(coreinfo.Entry{SourceID: tc.from, PackageID: tc.installed, Core: entry}); err != nil {
+				recorded := tc.installed
+				if tc.over != "" {
+					recorded = tc.over
+				}
+				entry := experimentalTestIndex("stable", recorded).Cores[0]
+				if err := info.Put(coreinfo.Entry{SourceID: tc.from, PackageID: recorded, Core: entry}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -66,6 +72,10 @@ func TestCoreFollowsTheSourceItWasInstalledFrom(t *testing.T) {
 			mgr.sources[1].Index = experimentalTestIndex("experimental", pushedPkg)
 			if tc.experimental != nil {
 				tc.experimental(&mgr.sources[1])
+			}
+			// As a refresh does before it lists the cores.
+			if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.pong": tc.installed}, "de25_nano"); err != nil {
+				t.Fatal(err)
 			}
 			adapter := &RoomsAdapter{Manager: mgr,
 				Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
