@@ -610,8 +610,8 @@ class PnrRecipeTests(unittest.TestCase):
         with self.assertRaises(pnr_recipe.RecipeError):
             pnr_recipe.build("fes.pong", SLOT, SYNTH, 1, 0, output=OUTPUT,
                              env={**ENV, "NEXTPNR_MISTRAL_PLACED_TIMEOUT": "30"})
-        self.assertIn("CUDA_DEVICE_ORDER", pnr_recipe.recipe_for("fes.c64")["optional_env"])
-        pnr_recipe.environment("fes.c64", {**ENV, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"})
+        self.assertIn("CUDA_DEVICE_ORDER", pnr_recipe.recipe_for("fes.coleco")["optional_env"])
+        pnr_recipe.environment("fes.coleco", {**ENV, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"})
 
     def test_registered_build_accepts_the_exact_active_gpu_run_lease(self):
         recipe = pnr_recipe.recipe_for("fes.menu")
