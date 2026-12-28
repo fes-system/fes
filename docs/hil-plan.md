@@ -30,7 +30,9 @@ Each changed path gets a class and a component:
   `mister-agent`, `fogcast-tenfoot`, other FogCast Go), a host binary
   (`host:fogcast-api`, `host:fogcast`) or a core package (`core:<name>`,
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
-  `bin/fogcast-kit`, the kit's FogCast host.
+  `bin/fogcast-kit`, the kit's FogCast host. The native capture reader
+  `scripts/pc386_native_capture_reader.c` is the same overlay: `kit_software.py`
+  compiles it into the kit software bundle.
 - [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) runs on
   both `core:c64` and `core:de25-c64`. Test the exact 36 KiB firmware through
   each package's normal launch path with no saved ROM choice. A smoke with
