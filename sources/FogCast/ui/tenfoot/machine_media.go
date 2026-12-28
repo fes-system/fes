@@ -75,10 +75,17 @@ func drawMachineMedia(dev gfx.Device, s Snapshot, p listPanel, labels map[string
 	for i, text := range gfx.WrapTextWeight(status, 19, w-52, 2, gfx.WeightRegular) {
 		drawRetroLine(dev, labels, used, fmt.Sprintf("drive-status-%d", i), x+26, by+i*23, w-52, 19, gfx.WeightRegular, ink, text)
 	}
-	hint := selectWord(s.Affinity) + " select     " + detailsWord(s.Affinity) + " info     " + backWord(s.Affinity) + " back"
-	line("drive-hint", x+26, by+56, w-146, 20, ink, s.padHint(hint))
+	hintWidth := w - 52
 	if len(m.Rows) > p.Visible {
 		count := fmt.Sprintf("%d / %d", m.Index+1, len(m.Rows))
-		line("drive-index", x+w-26-retroMeasure(count, 20, gfx.WeightBold), by+56, 124, 20, ink, count)
+		width := retroMeasure(count, 20, gfx.WeightBold)
+		line("drive-index", x+w-26-width, by+56, width, 20, ink, count)
+		hintWidth -= width + 18
 	}
+	hint := s.padHint(m.Hint)
+	size := 20
+	for size > 15 && retroMeasure(hint, size, gfx.WeightBold) > hintWidth {
+		size--
+	}
+	line("drive-hint", x+26, by+56, hintWidth, size, ink, hint)
 }

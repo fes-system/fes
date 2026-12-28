@@ -75,6 +75,12 @@ func tapePickerHint(kind InputKind) string {
 	return selectWord(kind) + " insert  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
 }
 
+// S is a menu command only while the picker owns input. Esc navigates back
+// through folders and slots without stopping the running machine.
+func mediaControlsHint(kind InputKind) string {
+	return selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back  S Stop → Tenfoot"
+}
+
 func appendTapePickerFilesystemRoot(rows []TapePickerRow, name, path string) []TapePickerRow {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if path == "" || path == "." || pickerSkipsPath(path) {
@@ -269,6 +275,10 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	}
 	var medium, device string
 	keys := ""
+	hint := tapePickerHint(a.affinity.current.Kind)
+	if a.mediaControlsDirect {
+		hint = mediaControlsHint(a.affinity.current.Kind)
+	}
 	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
@@ -302,7 +312,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 		Rows:         append([]TapePickerRow(nil), a.tapePickerRows...),
 		Status:       status,
 		Busy:         a.tapePickerBusy,
-		Hint:         tapePickerHint(a.affinity.current.Kind),
+		Hint:         hint,
 	}
 }
 
