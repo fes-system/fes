@@ -138,6 +138,7 @@ void SystemFiles(const std::string& card, const std::string& directory)
 	Put(profile,0x3fe5c,0x0eee4040);
 	Put(profile,0x3fe60,0xbfff0ddd);
 	profile[0x3fe00] = 0x7a;
+	Put(profile,0x3fe70,0x864f0000);
 	WriteFile(files.firmware,profile);
 	assert(image.Open(card,8192,files).ok());
 	TestClock clock;

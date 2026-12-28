@@ -296,23 +296,30 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before software activation the runner checks all five source files at the
-package's family revision and builds both original diagnostics with ARM
-bare-metal binutils and Python. On a runner without the binutils, first run
-this command on a build host with the tools.
+Before activating software, the runner verifies fifteen source files at the
+package's family revision and builds ten original diagnostics with ARM
+bare-metal binutils and Python. If the runner lacks the binutils, prepare
+the cards on a build host in a new directory.
 
 ```sh
-python3 scripts/de25_nds_fixture.py --package "$PKG" \
-  --output touch.nds --save-output save.nds
+python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 ```
 
-Set `FES_DE25_NDS_BEACON` and `FES_DE25_NDS_SAVE` to the respective absolute
-paths on the runner. Both paths check the source and card digests. The
-runner still needs access to the pinned family source.
+Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
+on the runner. Both workflows require access to the pinned family source
+and check all source and card digests. A family revision that lacks any
+of the ten programs fails preflight.
 
-One target lease covers these three launches of the same archive. Each
-launch must confirm a fresh generation in the same runtime. Each Stop
-must return idle and a second status read must confirm it.
+The runner derives a companion in memory from the verified `save.nds`.
+At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
+its 256-byte pattern. The runner verifies that instruction and changes
+the initial value to 0xA6. Every byte of the new record is different.
+Preflight checks the companion's pinned SHA-256 too. No extra file is
+needed on the runner.
+
+One target lease covers fourteen launches of the same archive and eighteen raw
+captures. Each launch must confirm a newer generation in the same runtime.
+Each Stop must return idle and a second status read must confirm it.
 
 1. Beacon must show its initial picture, score once on A, score again on a
    pen press at lower LCD (192,128), and return to the exact initial picture
@@ -325,15 +332,85 @@ must return idle and a second status read must confirm it.
    left, widen green as in `nds_display.sv`, and expand RGB565 by bit
    replication as in `cpu_hdmi.cpp`. Review the source pins, card digests
    and full RGB24 hashes together when changing a guest.
+   For each input, keep one FESA stream open from the same package and
+   generation. Require uninterrupted 128-pair PCM2 blocks at 48 kHz,
+   including 100 ms of silence before input. Read the pairs recorded
+   while waiting for the press receipt (`InFlight`, rounded up at 48 kHz)
+   plus at least 700 ms more. Beacon scores on an edge, so hold the press
+   until after the audio check and the raw picture. Release even if
+   either check fails. A and pen each start one frame of centered noise
+   on channel 14.
+   The 10-bit DAC rounds down to −1024 and +960. Require 797–803 contiguous
+   equal-channel pairs starting negative. Check all 83 sign changes against
+   the channel 14 noise sequence. Each bit lasts 2,048 guest bus ticks.
+   The first change falls 41 or 42 pairs after onset depending on the tap
+   phase. Require one tap phase consistent with the whole burst, including
+   its end after 544–547 DAC ticks. Allow two 100 MHz clocks for divider
+   rounding. Require at least 100 ms of silence after the burst. B stays
+   silent. A new stream can start on the last block of trailing silence
+   or later. Reject an earlier block. Keep only the measurements
+   in `result.json`. This checks the captured stream. HDMI needs a separate
+   test.
 2. The EEPROM diagnostic must turn both panels green after programming and
    checking two pages in an erased 64 KiB backup. The runner generates a
    fresh game ID so an earlier save cannot satisfy this check.
-3. Relaunch the same diagnostic with that same ID. Both panels must turn
-   blue after the guest verifies the restored bytes. This leaves an
-   isolated test backup under that ID in the kit's core data.
+3. Kites must show three bands of 3D geometry with different edge
+   treatments on the upper LCD and a fourfold enlargement on the lower.
+   Use simulator frame 7 as the reference.
+4. Launch the companion under the same game ID with the same 64 KiB
+   capacity. Both panels must turn green. A shared record or a swap
+   on either reload turns the panels red and leaves the record intact.
+5. Reload the original EEPROM card under that ID. It must still find
+   its own two pages and turn both panels blue.
+6. Launch the flash diagnostic under that ID with a 256 KiB backup.
+   The guest checks the chip ID, deep sleep and wake. Both panels must
+   turn green after it programs the final page.
+7. Reload the companion under the same ID. It must verify the two
+   restored pages and turn both panels blue.
+8. Ribbons must match both LCDs at frame 4. It uses HBlank DMA to
+   update the upper affine steps and the lower horizontal origin.
+9. Reload the flash diagnostic under the same ID. It must verify its
+   own page and turn both panels blue. Three separate test backups
+   remain under this ID, one per card digest.
+10. Loopback must turn both panels green after verifying the PCM16 and
+    PCM8 mixer captures and buffer guards. Use frame 6. The guest mutes
+    the output, so this checks internal capture only.
+11. Capacity must report the size of a trimmed 64 MiB image. The
+    fixture sets header offset 0x14 to 9 before checking the card digest.
+    ARM9 compares all four RAM IDs and the 0x90 and 0xB8 replies to
+    0x3FC2. The guest checks three plain reads at the end of the
+    4,194,815-byte upload. The last three bytes must survive, an
+    unaligned read must join them with the preceding byte, and a word
+    after the end must be all ones. The upper LCD must be RGB555
+    0x13E0 and the lower 0x7C04 by frame 2 in simulation. A mismatch
+    leaves both panels red.
+12. Regatta must show two successive wind phases with A released. The
+    upper LCD has 28 right-facing pennants. On the lower LCD the four
+    rows have 3, 2, 1 and 0 pennants. Match the first phase and then
+    the opposite phase at a higher capture sequence in the same
+    generation. The guest changes phase every eight VBlanks. The two
+    reference pictures differ at 1,008 upper and 216 lower pixels.
+13. Clock must show cyan above (RGB555 0x7FE0) and magenta below
+    (0x7C1F) by frame 2 in simulation. ARM7 sets a leap date, rolls
+    it back and checks the RTC interrupt gate. ARM9 checks both date
+    snapshots after the IPC reply. A mismatch or missing reply leaves
+    both panels red. Both processors use `clock9.S`. Assemble it with
+    `--defsym ARM7=1` for ARM7 and extract `.text` without linking.
+14. WDepth must show three 64-row bands on the upper LCD and a solid
+    green lower LCD by frame 6 in simulation. Each half of a Z band
+    starts with 85 red pixels followed by 43 green pixels. The middle
+    band uses W depth and reverses the colors. Both draw orders must
+    agree. The guest turns the lower LCD green only after checking the
+    crossings and the blue rear plane captured after an empty swap.
 
-Keep `boot.ppm`, `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`,
-`save-write.ppm` and `save-reload.ppm` as private 512×192 raw evidence.
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
+512-byte backup, give no input and use the same FV56 conversion as
+for Beacon. Keep `boot.ppm`,
+`a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
+`kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
+`companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
+`loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
+`clock.ppm` and `wdepth.ppm` as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
 the outer verdict, serial-bound restore verification and MENU checks too.
