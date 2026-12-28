@@ -251,6 +251,7 @@ func (r *Instance) scanStatusTable(scan hostclient.LibraryScanStatus) *lua.LTabl
 	t.RawSetString("started_at", lua.LString(scan.StartedAt))
 	t.RawSetString("completed_at", lua.LString(scan.CompletedAt))
 	t.RawSetString("error", lua.LString(scan.Error))
+	t.RawSetString("library_revision", lua.LNumber(scan.LibraryRevision))
 
 	rootsTbl := L.NewTable()
 	type agg struct {

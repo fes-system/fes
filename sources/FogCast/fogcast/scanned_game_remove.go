@@ -75,6 +75,9 @@ func (s *Service) RemoveScannedGame(parent context.Context, gameID string) error
 	if err != nil && !errors.As(err, &apiErr) {
 		return canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
+	if err == nil {
+		s.libraryChanged()
+	}
 	return err
 }
 
@@ -98,6 +101,7 @@ func (s *Service) clearRemovedScannedGame(ctx context.Context, gameID string) er
 	if err != nil {
 		return canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
+	s.libraryChanged()
 	return nil
 }
 

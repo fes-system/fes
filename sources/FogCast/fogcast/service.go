@@ -257,6 +257,7 @@ type Service struct {
 	scanCancel              context.CancelFunc
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus
+	libraryRevision         int64 // moves when the games the library lists change
 	suggestionRoots         []string
 	catalogCloseWait        time.Duration
 	activeExecution         string
