@@ -611,7 +611,6 @@ void TestPc386CoreDataProtocol()
 		std::string("\"serial\":{\"mode\":\"tcp_listen\",\"listen_port\":0}"),
 		std::string("\"serial\":{\"mode\":\"modem\",\"listen_port\":70000}"),
 		std::string("\"serial\":{\"mode\":\"modem\",\"extra\":1}"),
-for (const std::string& bad : {
 		std::string("\"net\":true"),
 		std::string("\"net\":{}"),
 		std::string("\"net\":{\"mode\":\"bogus\"}"),
