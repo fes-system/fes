@@ -6183,7 +6183,13 @@ on multi-unit cores (for example Spectrum +3 cassette and disk, or pc386 floppy
 A:, floppy B:, and CD-ROM), showing each slot's label and observed state/name.
 Opening a slot filters filesystem and saved-drive rows strictly by that slot's
 interface and limits, loads that slot's own disk set from `entry.Slot(unit)`,
-and preserves per-slot navigation state while switching between slots. On
+and preserves per-slot navigation state while switching between slots. A set
+disk chosen there, or with the core screen's Next disk, goes in by media ID:
+through `/api/v1/session/disk/insert` for a `fes.media.pc-floppy` drive (PC and
+Amiga), which binds the game's saved changes to that disk, and through the live
+media replace for every other unit. That insert records no file name, so the
+picker and the core screen find the set disk in such a drive by the unit's
+observed `persistence.base_media_id`, and by `media_names[unit]` elsewhere. On
 single-unit cores it opens directly into that slot. The selector header shows
 `media_names[unit]` (with legacy unit-0 fallback to `media_name`) from the last
 confirmed live-media insert, retained by the target's session coordinator for
