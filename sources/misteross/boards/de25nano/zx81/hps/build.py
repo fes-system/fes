@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+ROOT = HERE.parents[5]
 BOARD = "sources/misteross/boards/de25nano/"
 JTAG_CONTROL_BRIDGE_BASE = 0x00100000
 LOCAL = ("build.py", "board.v", "clocks.sdc", "integrate.tcl",
@@ -33,7 +33,7 @@ SHARED_CORE_FILES = frozenset(("zx81_machine_clock.v", "fes_zx81_core.v", "top.v
 
 def core_source_path(name):
     if name in SHARED_CORE_FILES:
-        return BOARD + "shared-rtl/" + {"top.v": "zx81_top.v"}.get(name, name)
+        return BOARD + "zx81/rtl/" + {"top.v": "zx81_top.v"}.get(name, name)
     return "sources/misteross/cores/fes-zx81/rtl/" + name
 
 
@@ -47,7 +47,7 @@ def load(path, name):
     return module
 
 
-ZX81 = load(HERE.parent / "zx81/build.py", "de25_computer_zx81_helpers")
+ZX81 = load(HERE.parent / "build.py", "de25_computer_zx81_helpers")
 retarget_ram = ZX81.retarget_ram
 
 
@@ -84,9 +84,9 @@ def capture(revision=None):
             or ".." in Path(n).parts for n in names): raise ValueError("unsafe HPS source closure")
     paths = {BOARD + "hps/" + n for n in names} | {BOARD + "build.py", BOARD + "zx81/build.py",
         BOARD + "display/build.py", BOARD + "display/vendor.lock.toml"}
-    paths |= {BOARD + "zx81-hps/" + n for n in LOCAL}
+    paths |= {BOARD + "zx81/hps/" + n for n in LOCAL}
     paths |= {core_source_path(n) for n in CORE_FILES}
-    firmware = load(HERE.parent / 'zx81/firmware.py', 'de25_computer_firmware_inputs')
+    firmware = load(HERE.parent / 'firmware.py', 'de25_computer_firmware_inputs')
     paths |= {p.relative_to(ROOT).as_posix() for p in firmware.source_paths(revision)}
     paths |= {"sources/misteross/cores/fes-common/rtl/z80/" + n + ".sv" for n in
               ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")}
@@ -112,7 +112,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False):
         selected = {"base_revision": selected.get("fes_revision", selected.get("base_revision")),
                     "source_classification": "working-copy-diagnostic"}
     if output is None:
-        base = ROOT / "sources/misteross/build/diagnostic/de25nano-zx81-hps"
+        base = ROOT / "sources/misteross/build/diagnostic/de25nano-zx81/hps"
         base.mkdir(parents=True, exist_ok=True)
         output = Path(tempfile.mkdtemp(prefix="run-", dir=base))
     else:
@@ -155,8 +155,8 @@ def prepare_captured(archive, output, sources, selected, *, hps_first=False):
         if not re.search(pattern, config): raise ValueError("vendor I2C divider contract changed")
     pll, pll_change = display.retarget_pll(vendor["sys_pll.ip"])
     local = project / "fes_mailbox"
-    files = {n: sources[BOARD + "zx81-hps/" + n] for n in LOCAL if n not in ("build.py", "integrate.tcl")}
-    files["computer-build.py"] = sources[BOARD + "zx81-hps/build.py"]
+    files = {n: sources[BOARD + "zx81/hps/" + n] for n in LOCAL if n not in ("build.py", "integrate.tcl")}
+    files["computer-build.py"] = sources[BOARD + "zx81/hps/build.py"]
     for name in CORE_FILES:
         files[name] = sources[core_source_path(name)]
     firmware_record = None
@@ -201,7 +201,7 @@ endmodule
 """)
     (project / "golden_top.v").write_text(top)
     script = (project / "integrate-mailbox.tcl").read_text()
-    extra = sources[BOARD + "zx81-hps/integrate.tcl"].decode()
+    extra = sources[BOARD + "zx81/hps/integrate.tcl"].decode()
     definition = files["generated/fes_de25_computer.vh"].decode()
     offset = transport_constant(definition, "PERIPHERAL_OFFSET")
     extra = extra.replace("@COMPUTER_BASE@", hex(offset))

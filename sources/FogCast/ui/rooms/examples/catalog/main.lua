@@ -37,6 +37,12 @@ local status_msg = ""
 local last_poll = 0
 local prev_job_phase = {}
 local initialized_jobs = false
+-- Installs started here whose end the status line still owes, by job id, and
+-- the one whose progress it shows.
+local followed = {}
+local shown_job = nil
+-- An install that failed stays on the status line until the next one starts.
+local failure = nil
 local ready_queue = {}
 local queued_ready_ids = {}
 local detecting_folders = false
@@ -62,6 +68,55 @@ local function has_active_jobs()
     end
   end
   return false
+end
+
+local function job_label(j)
+  return (j.label and j.label ~= "") and j.label or j.target_id
+end
+
+local function job_progress(j)
+  if j.phase == "queued" then return "waiting to start" end
+  if j.phase == "verifying" then return "checking the download" end
+  if j.phase ~= "downloading" then return "installing" end
+  if (j.total or 0) > 0 then
+    return string.format("downloading %d%%", math.floor((j.downloaded * 100) / j.total))
+  end
+  return "downloading"
+end
+
+-- follow_job puts an install started here on the status line until it ends.
+local function follow_job(job)
+  followed[job.id] = true
+  shown_job = job.id
+  failure = nil
+  status_msg = job_label(job) .. ": " .. job_progress(job)
+end
+
+-- report_jobs moves the status line on: progress of the shown install, then
+-- how each followed one ended. A failure stays over another's success.
+local function report_jobs()
+  for _, j in ipairs(snap.jobs or {}) do
+    if followed[j.id] then
+      if is_active_phase(j.phase) then
+        if shown_job == j.id then status_msg = job_label(j) .. ": " .. job_progress(j) end
+      else
+        followed[j.id] = nil
+        if shown_job == j.id then shown_job = nil end
+        if j.phase == "failed" then
+          local why = (j.error and j.error ~= "") and j.error or "no reason given"
+          failure = job_label(j) .. " didn't install: " .. why
+          status_msg = failure
+          shown_job = nil
+        elseif failure then
+          -- keep it
+        elseif j.phase == "canceled" then
+          status_msg = job_label(j) .. " canceled"
+        else
+          status_msg = job_label(j) .. " installed"
+        end
+      end
+    end
+  end
 end
 
 local function current_items()
@@ -185,6 +240,7 @@ local function refresh(force)
     end
     prev_job_phase = next_phases
     initialized_jobs = true
+    report_jobs()
     process_ready_queue()
     clamp_selection()
     publish_destination()
@@ -258,7 +314,7 @@ local function trigger_primary()
         if job and job.id and prev_job_phase[job.id] == nil then
           prev_job_phase[job.id] = is_active_phase(job.phase) and job.phase or "queued"
         end
-        status_msg = "Queued " .. (job.label or item.core_id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()
@@ -270,7 +326,7 @@ local function trigger_primary()
       if err ~= nil then
         status_msg = err
       else
-        status_msg = "Queued " .. (job.label or item.id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()
@@ -291,7 +347,7 @@ local function trigger_primary()
       if err ~= nil then
         status_msg = err
       else
-        status_msg = "Queued " .. (job.label or item.id)
+        follow_job(job)
         refresh(false)
       end
       publish_destination()

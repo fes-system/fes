@@ -450,7 +450,7 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 }
 
 func TestSetupScreensReuseAnUnchangedFrame(t *testing.T) {
-	for _, id := range []string{"controllers", "network", "update", "start"} {
+	for _, id := range []string{"controllers", "network", "update", "start", "folders", "ready"} {
 		t.Run(id, func(t *testing.T) {
 			opts := Options{Setup: Setup{Step: 1, Steps: 6, ID: id}, ReducedMotion: true, KitName: func() string { return "J8G" }}
 			r := newRoom(t, examplePack(t, "example.setup-"+id), opts)
@@ -469,10 +469,21 @@ func TestSetupScreensReuseAnUnchangedFrame(t *testing.T) {
 			}
 			first, _ := draw()
 			settled, call := draw()
+			for i := 0; i < 2 && &settled.Ops[0] != &first.Ops[0]; i++ {
+				// A page that lays itself out from its first draw may draw
+				// once more.
+				first = settled
+				settled, call = draw()
+			}
 			if call.kind != "draw" || call.instructions > 2000 || &settled.Ops[0] != &first.Ops[0] {
 				t.Fatalf("unchanged %s screen drew again (%d instructions)", id, call.instructions)
 			}
-			r.Input("right")
+			// The games step opens on its button row; Up moves onto a card.
+			move := "right"
+			if id == "folders" {
+				move = "up"
+			}
+			r.Input(move)
 			if moved, _ := draw(); reflect.DeepEqual(moved.Ops, first.Ops) {
 				t.Fatalf("%s screen kept its frame after focus moved", id)
 			}

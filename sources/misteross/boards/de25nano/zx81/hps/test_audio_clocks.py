@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+ROOT = HERE.parents[5]
 
 
 @unittest.skipUnless(shutil.which("verilator"), "Verilator is required")

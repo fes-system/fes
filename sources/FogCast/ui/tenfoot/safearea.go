@@ -161,6 +161,10 @@ type tenfootPrefs struct {
 	// path Start picked.
 	SetupStep   string `json:"setup_step,omitempty"`
 	SetupGuided bool   `json:"setup_guided,omitempty"`
+	// LastSoftware and LastImage name the FES software and base image the
+	// launcher last ran on. A change means an update went in.
+	LastSoftware string `json:"last_software,omitempty"`
+	LastImage    string `json:"last_image,omitempty"`
 }
 
 func defaultPrefsPath() string {
