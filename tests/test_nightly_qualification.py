@@ -1037,7 +1037,7 @@ class NightlyTest(unittest.TestCase):
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH})
             core_requirements = nightly.hil_requirements(
-                nightly.recipes.recipe_for("fes.c64", board="de25-nano"))
+                nightly.recipes.recipe_for("fes.pc386", board="de25-nano"))
             self.assertEqual(set(core_requirements["smoke_adapters"]),
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH})

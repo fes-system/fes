@@ -71,6 +71,7 @@ RULES = [
         'config/de25-hil-games.toml',
         'scripts/de25_boot_screen.py',
         'scripts/de25_conformance.py',
+        'scripts/de25_nds_fixture.py',
         'scripts/de25_pc386_smoke.py',
         'scripts/de25_quake_benchmark.py',
         'scripts/pcxt_game_audio_capture.py',
@@ -171,7 +172,8 @@ RULES = [
     ('sources/misteross/boards/de25nano/producers/build_ramtest_package.py', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/boards/de25nano/zx81/hps/**', 'overlay', 'core:de25-zx81'),
     ('sources/misteross/boards/de25nano/zx81/rtl/**', 'overlay', 'core:de25-zx81'),
-    # The packaged ZX81 loads both.
+    # The packaged ZX81 loads these.
+    ('sources/misteross/boards/de25nano/zx81/audio_review.py', 'overlay', 'core:de25-zx81'),
     ('sources/misteross/boards/de25nano/zx81/build.py', 'overlay', 'core:de25-zx81'),
     ('sources/misteross/boards/de25nano/zx81/firmware.py', 'overlay', 'core:de25-zx81'),
     # These remaining diagnostics have no deployed package consumer.
