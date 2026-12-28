@@ -426,6 +426,8 @@ var (
 			// 0x00082C / 0x100A28: Sega's SetCROMBank encodes cmp with L=1 (ignored by 32-bit
 			// MPC603e hardware, trapped as illegal by ppc603e_decode); clear L to cmpw (L=0).
 			// 0x0D8C4C: standalone comm mode; 0x13FE38: game code loop increment fix.
+			// 0x13F210 / 0x13F238 / 0x13F2C0 / 0x13F418: clear 8251 cmd_reg RxE (bit 2) so
+			// Sound Board MIDI RX replies do not hold mainboard TxRDY-only IRQ 0x40 asserted.
 			// 0x1403E8: skip NetBoard 0xC0000000 RAM probe so it does not clobber 53C810A SCNTL0..3.
 			// 0x145168: skip 93C46 EEPROM DO==0 busy-phase spin when writes complete immediately,
 			// preserving the subsequent DO==1 ready check and all EEPROM reads/writes.
@@ -434,6 +436,10 @@ var (
 				{Offset: 0x00082C, Value: 0x7C051800},
 				{Offset: 0x0D8C4C, Value: 0x00000002},
 				{Offset: 0x100A28, Value: 0x7C083800},
+				{Offset: 0x13F210, Value: 0x39400033},
+				{Offset: 0x13F238, Value: 0x39400023},
+				{Offset: 0x13F2C0, Value: 0x38C00023},
+				{Offset: 0x13F418, Value: 0x39000002},
 				{Offset: 0x13FE38, Value: 0x38840004},
 				{Offset: 0x1403E8, Value: 0x4E800020},
 				{Offset: 0x145168, Value: 0x60000000},

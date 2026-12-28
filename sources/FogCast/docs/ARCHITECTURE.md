@@ -652,7 +652,7 @@ descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
 optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
-loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
+`8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
 `512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
@@ -696,7 +696,7 @@ write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
 verified native FogCast launch, `source=raw` video progression, live 48 kHz
 stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
 Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5
-(`vs215`) on DE25-Nano.
+(`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
