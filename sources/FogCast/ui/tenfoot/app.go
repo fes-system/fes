@@ -557,6 +557,7 @@ type App struct {
 	nativePadDeviceBlocked            map[localhid.DeviceID]bool
 	nativePadMappingFenced            bool
 	nativeGuestSnapshotAllowed        bool
+	nativeGuestSnapshotDeclined       bool // this generation has no usable keyboard; pads and mice keep the connection
 	nativeGuestBeginRequest           *localhid.Request
 	nativeKeyboardGeneration          uint64
 	nativeKeyboardGenerationExhausted bool
