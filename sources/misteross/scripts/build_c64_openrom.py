@@ -7,7 +7,7 @@ from pathlib import Path
 import runpy
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'firmware/c64'
+SOURCE = ROOT / 'cores/fes-c64/openrom'
 DIAGNOSTIC = ROOT / 'cores/fes-c64/diagnostic'
 OUTPUT = ROOT / 'build/c64-openrom'
 

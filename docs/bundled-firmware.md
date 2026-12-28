@@ -155,7 +155,7 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 
 ### FES Open C64
 
-`--catalog` also builds [FES Open C64](../sources/misteross/firmware/c64/README.md)
+`--catalog` also builds [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.

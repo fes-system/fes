@@ -163,7 +163,7 @@ ZX81_SOURCES = (
 )
 ZX81_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
                    'software under GPL-2.0-or-later; its source is listed with it.')
-C64_ROOT = 'sources/misteross/firmware/c64'
+C64_ROOT = 'sources/misteross/cores/fes-c64/openrom'
 C64_LICENCES = ('LICENSE', f'{C64_ROOT}/LICENSE.microsoft', f'{C64_ROOT}/LICENSE.fes')
 C64_FIRMWARE = dict(
     kind='firmware', id='fes-open-c64', name='FES Open C64',

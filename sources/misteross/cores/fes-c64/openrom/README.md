@@ -11,7 +11,7 @@ make -C sources/misteross c64-openrom
 Select `sources/misteross/build/c64-openrom/c64-firmware.bin` in the
 C64 workbench as the **one** firmware file. On a Linux channel carrying
 the `fes-open-c64` catalog object, installing the core supplies that default.
-An explicit firmware choice still wins. See [catalog staging](../../../../docs/bundled-firmware.md#fes-open-c64)
+An explicit firmware choice still wins. See [catalog staging](../../../../../docs/bundled-firmware.md#fes-open-c64)
 for the publication step. The core package, OS and SD card stay unchanged.
 
 ## Try it
@@ -151,7 +151,7 @@ and IEC loader do not establish compatibility with every game or demo.
 ## Source and redistribution
 
 First-party system and drive code and the new glyphs are GPL-3.0-or-later
-([COPYING](../../../../LICENSE)). The combined image includes MIT code and
+([COPYING](../../../../../LICENSE)). The combined image includes MIT code and
 artwork. Distribute the licence texts and make the corresponding sources
 available at the build revision. The catalog recipe supplies the notices,
 licences, source paths and hashes.
@@ -169,8 +169,8 @@ licences, source paths and hashes.
   moves the math tail into the system bank. FES supplies startup, the
   editor, the board-specific callbacks and file statements. The build
   uses the port directly and needs no upstream download or preprocessing.
-* [asm6502.py](../../cores/fes-c64/diagnostic/asm6502.py) and the
-  [FES block face](../../cores/fes-c64/diagnostic/font.py) are MIT
+* [asm6502.py](../diagnostic/asm6502.py) and the
+  [FES block face](../diagnostic/font.py) are MIT
   ([LICENSE.fes](LICENSE.fes)). `characters.py` draws additional letters,
   signs, line graphics and block patterns, then derives both inverse banks.
 * Functional references include the
@@ -188,7 +188,7 @@ licences, source paths and hashes.
 
 ## Image and tests
 
-[The builder](../../scripts/build_c64_openrom.py) links the computer and
+[The builder](../../../scripts/build_c64_openrom.py) links the computer and
 drive address spaces separately. The combined image is the DE10 ROM-link
 and DE25 firmware-upload input. The separate files and symbol maps help
 debug the same bytes in a simulator.
@@ -211,7 +211,7 @@ eleven keyboard chords at every possible column sample during key-down
 and release, with interrupts both enabled and masked. It checks the
 SCNKEY jump-table entry, stack balance and resulting PETSCII bytes.
 
-[The machine test](../../scripts/sim_c64_openrom.py) cold boots the FES
+[The machine test](../../../scripts/sim_c64_openrom.py) cold boots the FES
 RTL, types `?6*7` and Shift+RUN/STOP via HID and uses a synthetic D64.
 It releases Shift before the other key in each chord.
 It checks the screen, region flag, every loaded byte, a SYS store from

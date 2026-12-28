@@ -631,8 +631,6 @@ def fpga_cores(path):
     """
     relative = Path(path).relative_to(MODULE_ROOTS['fpga'])
     parts = relative.parts
-    if parts[:2] == ('firmware', 'c64'):
-        return ('c64',), 'C64 catalog firmware'
     if relative.as_posix() == 'tools/identity.py':
         return (), 'read-only build record report; no compiler or RTL consumer'
     if relative.as_posix() == 'tools/audit_video_part_reads.py':

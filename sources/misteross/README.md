@@ -50,7 +50,7 @@ retain format 2. The Coleco MegaCart development producer emits format 4.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
 contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
-[FES Open C64](firmware/c64/README.md) supplies the single 36 KiB
+[FES Open C64](cores/fes-c64/openrom/README.md) supplies the single 36 KiB
 `c64-firmware` file for DE10 and DE25. `make c64-openrom` builds it without
 vendor ROMs. `make sim-fes-c64-openrom` boots the C64 RTL and loads a
 three-sector program through the 1541.
