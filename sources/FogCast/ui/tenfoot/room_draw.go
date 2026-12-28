@@ -388,6 +388,13 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if hint == "" {
 		hint = tapePickerHint(snap.Affinity)
 	}
+	if keys := snap.TapePicker.KeyboardHint; keys != "" {
+		step := l.step(firmwareCardText, l.pal.bodyFace)
+		panel.H -= step
+		panel.FooterH -= step
+		drawRetroLine(dev, labels, used, "tape-keys", panel.X+8*l.s, panel.Y+panel.H-4*l.s,
+			panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.ink, snap.padHint(keys))
+	}
 	drawRetroListFooter(dev, labels, used, l, panel, "tape", status, snap.padHint(hint))
 }
 

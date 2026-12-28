@@ -6269,6 +6269,10 @@ mounted formats separately in top-level `media_units`. Those observations
 only supply artwork. Live swaps still require the existing package contracts.
 The focused picker uses the selected slot's interface to choose its illustration.
 
+The machine surround shows an F12 Menu key below the left badge while
+playing with controls available. On a capable native display the media
+picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
+With Programming enabled the same shortcut returns to full screen.
 The X shortcut switches between media and the machine keyboard within
 one focused plane. The picker retains its unit and navigation state.
 `guest_keyboard.go` describes physical keys, USB usages, geometry and
