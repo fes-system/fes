@@ -160,14 +160,6 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 				snap.Masked = true
 				snap.Buffer = shared.MaskSecret(a.settingsOSKField.Buffer)
 			}
-		case settingsOSKLibraryPath:
-			snap.Prompt = "Library path"
-		case settingsOSKFamilyFolder:
-			if label := a.settingsFolderLabelLocked(a.settingsFamilyOSKSystem); label != "" {
-				snap.Prompt = label + " games folder"
-			} else {
-				snap.Prompt = "Games folder path"
-			}
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
 		case settingsOSKKitName:

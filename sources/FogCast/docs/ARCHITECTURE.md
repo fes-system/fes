@@ -7087,12 +7087,22 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; Settings › Games folders lists the computer families
-(`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`), then every system an installed
-machine plays from files (the Games step's rows) and any other system with a
-folder or suggestion, with host suggestions, OSK editing, `X`
-removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
-out on paired kit launchers where `client.paired` is true).
+`on_resume()` on close; that action focuses the first folder of the system
+the Found screen row names. Settings › Games folders opens on **Add games**,
+which opens the same `example.setup-folders` room over Home outside setup
+(`room.setup.id` empty, so the header names the screen instead of the setup
+tabs and `room.setup_status()` is kept fresh for the games page address and
+PIN). Outside setup its Skip and Continue buttons become **Done**, the
+allowlisted `"games_places_done"` launcher action, and Found screen rows
+publish no destination; Done and B both close the room and reopen Settings ›
+Games folders on Add games. Below Add games, one row per folder FES reads,
+named by its place (this FES's card under `/media/fat/games`, a network share
+under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
+scan's word on that folder (matched by root id), `X` to stop reading it at
+once, Left/Right then A to file it under another system, and `Rescan all
+folders` with `Tick` polling while a scan runs (left out on paired kit
+launchers where `client.paired` is true). Typing a folder path on the pad and
+the per-family suggestion rows are gone.
 
 `example.catalog` (**Get More**) draws in the retro look with
 `destination_panel = "none"` and publishes no destination (`destination.clear`),

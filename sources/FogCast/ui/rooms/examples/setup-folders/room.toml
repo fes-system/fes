@@ -1,7 +1,7 @@
 id = "example.setup-folders"
 title = "Games folders"
 author = "FES"
-description = "First-run setup, guided path (under Start): choose or confirm your games folders and scan what is there."
+description = "Where your games are: the games page, network shares and USB drives. First-run setup's Games step, and Settings › Games folders."
 version = 1
 main = "main.lua"
 destination_panel = "none"
