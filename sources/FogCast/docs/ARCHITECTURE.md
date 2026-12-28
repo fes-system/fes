@@ -7134,8 +7134,14 @@ publish no destination; Done and B both close the room and reopen Settings ›
 Games folders on Add games. Below Add games, one row per folder FES reads,
 named by its place (this FES's card under `/media/fat/games`, a network share
 under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
-scan's word on that folder (matched by root id), `X` to stop reading it at
-once, Left/Right then A to file it under another system, and `Rescan all
+scan's word on that folder (matched by root id). A on a folder shows its
+choices under it: **Change folder** opens the same room with
+`room.setup_status()` naming the folder (`replace_id`, `replace_system`,
+`replace_root`); its drive card then offers this FES's card too, Use this
+folder saves the picked folder in that folder's place for the same system
+with no plan, and Cancel or B leave it as it was. **System** takes
+Left/Right then A to file it under another system, and **Remove** (or `X`
+on the folder) stops reading it at once. Then `Rescan all
 folders` with `Tick` polling while a scan runs (left out on paired kit
 launchers where `client.paired` is true). Typing a folder path on the pad and
 the per-family suggestion rows are gone.

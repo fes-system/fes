@@ -131,6 +131,7 @@ func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 	a.gamesPlacesFromSettings = false
 	replaced := a.gamesPlacesReplace
 	a.gamesPlacesReplace = nil
+	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
 	if replaced != nil {
@@ -189,9 +190,9 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 		})
 		if a.settingsFolderOpen == i+1 {
 			rows = append(rows,
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "   Change folder", Value: "Card, USB drive or network share"},
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "   System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "   Remove", Value: "FES stops reading it; your files stay"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
 			)
 		}
 	}

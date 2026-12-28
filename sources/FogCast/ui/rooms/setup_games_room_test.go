@@ -303,3 +303,60 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 		t.Fatalf("destination = %+v, want setup_continue", d)
 	}
 }
+
+// Settings › Games folders › Change folder: the picked folder takes the
+// place of that games folder, for the same system, and the room goes back.
+func TestGamesScreenChangesOneFolder(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		drives: []hostclient.USBGameDrive{{ID: "u1", Label: "GAMES", Present: true}},
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/usb/u1": {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9}}},
+			"/run/fogcast/usb/u1/PSX": {Path: "/run/fogcast/usb/u1/PSX"},
+		},
+	}
+	svc.settings.Libraries = []hostclient.LibraryRoot{
+		{ID: "nes", System: "nes", Root: "/media/fat/games/NES"},
+		{ID: "psx", System: "psx", Root: "/media/fat/games/psx"},
+	}
+	status := func() SetupStatus {
+		return SetupStatus{ReplaceID: "psx", ReplaceSystem: "psx", ReplaceRoot: "/media/fat/games/psx"}
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, SetupStatus: status})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "A NEW FOLDER FOR", "THIS FES'S CARD", "GAMES\n")
+	// The drive card: this FES's card first, then the USB drive.
+	press(t, r, "up")
+	press(t, r, "down")
+	press(t, r, "select")
+	waitText(t, r, "9 files\n")
+	press(t, r, "select") // into PSX
+	waitText(t, r, "This folder is empty.\n")
+	press(t, r, "down") // past Up one level
+	press(t, r, "select")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.savedRoots) == 1
+	})
+	svc.mu.Lock()
+	saved := svc.savedRoots[0]
+	planned := svc.planned
+	svc.mu.Unlock()
+	if len(saved) != 2 || saved[0].Root != "/media/fat/games/NES" || saved[1].ID != "psx" || saved[1].System != "psx" || saved[1].Root != "/run/fogcast/usb/u1/PSX" {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if len(planned) != 0 {
+		t.Fatalf("a changed folder needs no plan, planned %v", planned)
+	}
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionBack {
+				return true
+			}
+		}
+		return false
+	})
+}

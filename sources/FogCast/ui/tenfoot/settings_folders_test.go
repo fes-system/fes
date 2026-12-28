@@ -1531,3 +1531,72 @@ func saveSettingsShot(t *testing.T, s Snapshot, name string) {
 		t.Fatal(err)
 	}
 }
+
+// A on a games folder shows its choices under it; Change folder opens the
+// games screen to pick a new place for that folder, and comes back.
+func TestSettingsGamesFolderChoicesChangeTheFolder(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "root-nes", System: "nes", Root: "/media/fat/games/NES"},
+				{ID: "root-psx", System: "psx", Root: "/media/fat/games/psx"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "nes", Label: "NES"}, {ID: "psx", Label: "PlayStation"}},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{
+			{RootID: "root-nes", System: "nes", State: "done", Games: 2},
+			{RootID: "root-psx", System: "psx", State: "done", Games: 4},
+		}},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-test")
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.ID == defaultHomeID })
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	focusSettingsRow(t, app, "library-1", now)
+	// Left/Right on the folder itself no longer changes its system.
+	app.HandleCommand(CmdRight, now)
+	if row := settingsRowByID(t, app, "library-1"); row.Label != "PlayStation" {
+		t.Fatalf("row = %+v", row)
+	}
+	saveSettingsShot(t, app.Snapshot(), "games-folder-row")
+	app.HandleCommand(CmdSelect, now)
+	for _, id := range []string{"library-1-change", "library-1-system", "library-1-remove"} {
+		settingsRowByID(t, app, id)
+	}
+	if got := app.Snapshot().Settings.Rows[app.Snapshot().Settings.Index].ID; got != "library-1-change" {
+		t.Fatalf("focus = %s", got)
+	}
+	if row := settingsRowByID(t, app, "library-1-system"); row.Value != "‹ PlayStation ›" {
+		t.Fatalf("system row = %+v", row)
+	}
+	saveSettingsShot(t, app.Snapshot(), "games-folder-choices")
+
+	app.HandleCommand(CmdSelect, now) // Change folder
+	shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "A NEW FOLDER FOR") && roomTextHas(s, "THIS FES'S CARD")
+	})
+	saveSettingsShot(t, shot, "games-folder-change")
+	app.HandleCommand(CmdBack, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Title == "Games folders" && s.Room.ID == defaultHomeID && !s.Settings.Loading &&
+			s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "library-1"
+	})
+	if st := app.shownSetupStatus(); st.ReplaceID != "" {
+		t.Fatalf("still changing a folder after leaving: %+v", st)
+	}
+}
