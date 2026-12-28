@@ -82,6 +82,7 @@ type Computer struct {
 	identity     Identity
 	active       atomic.Bool
 	retired      bool
+	retireReason string
 	resetHeld    bool
 	gpo          uint32
 	hasKeyboard  bool
@@ -163,7 +164,11 @@ func (c *Computer) begin(ctx context.Context, name string) (*operation, error) {
 		return nil, ErrBusy
 	}
 	if c.retired {
+		reason := c.retireReason
 		c.active.Store(false)
+		if reason != "" {
+			return nil, fmt.Errorf("%w: %s", ErrRetired, reason)
+		}
 		return nil, ErrRetired
 	}
 	if err := ctx.Err(); err != nil {
@@ -179,6 +184,9 @@ func (o *operation) finish(err error) {
 	// never replayed and a partial input/media update is not called atomic.
 	if err != nil {
 		o.c.retired = true
+		// A later display request may be the first visible failure. Keep the
+		// original command for diagnosis without changing error classification.
+		o.c.retireReason = fmt.Sprintf("operation=%s phase=%s opcode=%d index=%d: %v", o.name, o.phase, o.opcode, o.index, err)
 	}
 	o.c.active.Store(false)
 }
