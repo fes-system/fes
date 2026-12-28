@@ -2,7 +2,7 @@
 import hashlib
 
 # The linked ROM lanes become the uploaded firmware RAM, with the same read
-# ports and latencies (shared-rtl/fes_c64_firmware_rom.v).
+# ports and latencies (fes_c64_firmware_rom.v).
 ROM_BEFORE = (b"    c64_rom rom (\n"
               b"        .clk(clk_sys), .address(rom_address), .data(rom_q),\n"
               b"        .video_clk(clk_sys), .video_address(video_ram_addr[11:0]), .video_data(video_char_q),\n"

@@ -397,7 +397,7 @@ class RecipeDataTest(unittest.TestCase):
         families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
                     if row.get('board') == 'de25-nano'}
         self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
-                         {'fes.menu', 'fes.zx81', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.

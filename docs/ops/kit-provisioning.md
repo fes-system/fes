@@ -357,8 +357,7 @@ in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
   (`DE25_BASELINES_DIR`, default `/home/deano/fes-hil/baselines`)
 
 J8G still accepts the legacy name `current-restore-de25.json` when the
-serial-bound file is absent. Do not reuse another kit's baseline. J8G's
-promotion runner does not update other kits' records.
+serial-bound file is absent. Do not reuse another kit's baseline.
 
 ### Kits that join by themselves
 
@@ -600,19 +599,8 @@ DE10 / shared host baseline ([AGENTS.md](../../AGENTS.md#kit-hil-baseline-tracki
   A failed candidate is latched and reported rather than retried
   automatically.
 
-DE25 baseline
-([`scripts/powerboat/de25-baseline-auto.sh`](../../scripts/powerboat/de25-baseline-auto.sh)):
-
-- Serializes on `~/fes-hil/hilq-state/de25-baseline-promote.lock`.
-- Requires J8G `FREE` (`KIT D25 FREE (baseline verified)`).
-- Builds exact-main MENU and ZX81 with Quartus Pro 26.3, runs both
-  packages on J8G, and publishes `current-restore-de25.json` only after
-  both smokes and the restore verifier pass.
-- Does not update CBL or any other serial's
-  `current-restore-de25-<SERIAL>.json`.
-- The independent DE25 timer stays enabled only after the first
-  promotion passes cleanly. A failed promotion leaves the prior DE25
-  baseline unchanged.
+DE25 kits have no promotion timer. Each kit's own restore baseline changes when
+somebody updates that kit.
 
 ## Roll back
 

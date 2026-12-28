@@ -4,7 +4,10 @@
 version = 1
 # In-tree native family files (ADR 0013): their recipe rows live beside the
 # family's cores and are read as part of this registry.
-families = ["sources/misteross/cores/fes-c64/fes/core.toml"]
+families = [
+    "sources/misteross/cores/fes-c64/fes/core.toml",
+    "sources/misteross/cores/fes-zx81/fes/core.toml",
+]
 
 [[recipes]]
 core_id = "fes.menu"
@@ -206,27 +209,6 @@ mistral_dsp_signed_lanes = false
 set = []
 gpu_required = false
 router2_profile = "unset"
-
-[[recipes]]
-core_id = "fes.zx81"
-identity_version = 2
-toolchain = "quartus"
-front_end = "quartus-lite"
-producer_script = "scripts/build_fes_zx81_quartus.py"
-producer_module = "scripts.build_fes_zx81_quartus"
-authenticate = "authenticate_tools"
-lock_path = "cores/fes-zx81/quartus.lock"
-selection_filename = "fes-zx81.package-selection.toml"
-package_dir_env = "FES_ZX81_PACKAGE_DIR"
-package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
-quartus_role = "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
-
-[recipes.quartus]
-version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
-edition = "lite"
-device_family = "cyclonev"
-seeds = [1, 2, 3]
-threads = 4
 
 [[recipes]]
 core_id = "fes.coleco"
@@ -459,28 +441,6 @@ selection_filename = "fes-menu.package-selection.toml"
 package_dir_env = "FES_MENU_PACKAGE_DIR"
 package_selection_env = "FES_MENU_PACKAGE_SELECTION"
 quartus_role = "primary DE25 MENU package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
-threads = 2
-
-[[recipes]]
-core_id = "fes.zx81"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_zx81_package.py"
-producer_module = "boards.de25nano.producers.build_zx81_package"
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-zx81.package-selection.toml"
-package_dir_env = "FES_ZX81_PACKAGE_DIR"
-package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
-quartus_role = "primary DE25 BRAM ZX81 package producer"
 
 [recipes.quartus]
 version = "26.3.0"

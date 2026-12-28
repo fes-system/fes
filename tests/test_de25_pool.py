@@ -1135,9 +1135,6 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_489_powerboat_callers_pass_and_validate_explicit_run_dir(self) -> None:
         import subprocess
         scripts_dir = Path(__file__).resolve().parents[1] / "scripts/powerboat"
-        baseline_auto = (scripts_dir / "de25-baseline-auto.sh").read_text(encoding="utf-8")
-        self.assertIn('env DE25_RUN_DIR="$run" /bin/bash "$Q/hil-de25-core.sh"', baseline_auto)
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = root / "run"
