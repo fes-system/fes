@@ -3,6 +3,7 @@
 #include "de25_nds_bootstrap.hpp"
 #include "generated/fes_de25_nds_loader.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <utility>
@@ -96,6 +97,7 @@ struct BootImage {
         store(ram, 0x3ffcdc, 0x0ef20000);
         store(ram, 0x3ffce0, 0xbfff0e6e);
         ram[0x3ffce4] = 1;
+        capture_calibration(0); // FES synthetic profile uses zero-based pixels.
     }
 
     void bios(bool arm7, const Bytes& data) {
@@ -113,14 +115,14 @@ struct BootImage {
         store(ram, 0x3ff874, word(firmware, 0x26), 3);
         if (((firmware[base+0x70]+1) & 127) == firmware[base+0x170]) base += 256;
         std::copy_n(firmware.begin()+base, 0x70, ram.begin()+0x3ffc80);
+        capture_calibration(1); // GBATEK, Touchscreen Position: firmware points start at (1,1).
     }
 
     unsigned adc(unsigned axis, int pixel) const {
-        const size_t base = 0x3ffcd8;
-        int a = word(ram, base+axis*2) & 4095, b = word(ram, base+6+axis*2) & 4095;
-        int x = ram[base+4+axis], y = ram[base+10+axis];
-        if (x == y) return 256 + pixel*(axis ? 18 : 14);
-        return std::max(0, std::min(4095, a + (pixel-x)*(b-a)/(y-x)));
+        const auto& c = touch.at(axis);
+        if (c.pixel1 == c.pixel2) return 256 + pixel*(axis ? 18 : 14);
+        int raw = c.adc1 + (pixel-c.pixel1)*(c.adc2-c.adc1)/(c.pixel2-c.pixel1);
+        return std::max(0, std::min(4095, raw));
     }
 
     static constexpr size_t max_size = mister::native::generated::FesDe25NdsLoaderCardMaxBytes;
@@ -134,6 +136,19 @@ struct BootImage {
     }
 
 private:
+    // The guest can reuse the settings copy in RAM. Keep the same launch
+    // calibration for later simulator input as the native loader's ADC tables.
+    struct Axis { int adc1, adc2, pixel1, pixel2; };
+    std::array<Axis, 2> touch;
+
+    void capture_calibration(int origin) {
+        constexpr size_t base = 0x3ffcd8;
+        for (size_t i = 0; i < 2; ++i) {
+            touch[i] = {int(word(ram, base+2*i) & 4095), int(word(ram, base+6+2*i) & 4095),
+                        ram[base+4+i]-origin, ram[base+10+i]-origin};
+        }
+    }
+
     // The upper 2 KiB of the main RAM mirror carry the bootstrap and header.
     // ARM7 images may span the shared/private WRAM boundary at 0x03800000.
     static std::pair<size_t,size_t> program_range(const Bytes& rom, size_t size,

@@ -34,6 +34,10 @@ func (s *controllerPortsSink) applyWithBinding(ctx context.Context, source input
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Only a generation-bound remote source can send a DS sample.
+	if f.Device == protocol.InputDeviceNDSTouch {
+		return bridge.RejectInput("DS touch requires the bound launcher")
+	}
 	if validate == nil {
 		validate = matrixGuardFrom(ctx)
 	}
