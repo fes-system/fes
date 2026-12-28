@@ -79,6 +79,10 @@ type SetupStatus struct {
 	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
 	// off); GamesPage is "" without a page or a network address.
 	GamesPage, GamesPagePIN string
+	// ReplaceID, ReplaceSystem and ReplaceRoot name the games folder the
+	// games screen picks a new place for (Settings › Games folders ›
+	// Change folder); all "" otherwise.
+	ReplaceID, ReplaceSystem, ReplaceRoot string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.

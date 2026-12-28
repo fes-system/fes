@@ -522,6 +522,9 @@ func settingsRowWaitsOnHost(id string) bool {
 	if _, _, ok := parseSettingsTargetRowID(id); ok {
 		return true
 	}
+	if _, _, ok := parseSettingsFolderChoiceID(id); ok {
+		return true
+	}
 	_, ok := parseSettingsLibraryRowID(id)
 	return ok
 }

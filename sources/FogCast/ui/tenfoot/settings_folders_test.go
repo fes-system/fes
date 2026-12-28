@@ -148,8 +148,11 @@ func TestSettingsGamesFoldersListFoldersByPlace(t *testing.T) {
 		}
 	}
 
-	// Right moves the Spectrum folder to the next system; A saves it.
+	// A shows the folder's choices; Right on System moves it to the next
+	// system, and A saves it.
 	focusSettingsRow(t, app, "library-1", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-1-system", now)
 	app.HandleCommand(CmdRight, now)
 	if row := settingsRowByID(t, app, "library-1"); !strings.Contains(row.Value, "A save") {
 		t.Fatalf("changed row = %#v, want A save", row)
