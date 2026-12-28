@@ -204,6 +204,29 @@ func (a *App) notePreviewError(gen int, err error) {
 	a.previewNext = time.Now().Add(previewRetryDelay(a.previewFails))
 }
 
+// Player one can aim before the pointer has ever moved. DS play consumes
+// pad input directly, so the launcher's last input device can still be a mouse.
+func (a *App) ndsHintLocked() string {
+	const mouse = "Click or drag on the lower screen"
+	if p := a.nds.pen; p != nil && p.down && !p.pad {
+		return mouse
+	}
+	for id, pad := range a.pads {
+		if pad.Player != 1 {
+			continue
+		}
+		if !pad.NoGuide {
+			return "R stick aims. RT taps. Guide stops."
+		}
+		keys := a.padPrompts[id]
+		if padSettingsComboEnabled(pad, a.padProfilesLocked()[pad.GUID]) && keys["SELECT"] != "" && keys["START"] != "" {
+			return "R stick. RT taps. Select+Start stop"
+		}
+		return "Right stick aims. RT touches."
+	}
+	return mouse
+}
+
 func (a *App) previewSnapshotLocked() PreviewSnapshot {
 	wanted := a.previewWantedLocked()
 	if !wanted && a.previewImage == nil && !a.previewLive {
@@ -214,12 +237,9 @@ func (a *App) previewSnapshotLocked() PreviewSnapshot {
 	var cursor ndsCursor
 	if a.nds != nil {
 		captured = a.nds.captured
-		label = "Click or drag on the lower screen"
+		label = a.ndsHintLocked()
 		if a.ndsPenReadyLocked(a.nds, time.Now()) {
 			cursor = a.nds.cursor
-			if cursor.visible {
-				label = "Right stick aims. RT touches."
-			}
 		}
 		if a.nds.pen != nil && a.nds.pen.lidOnly {
 			label = "Lid closed. Release to open."

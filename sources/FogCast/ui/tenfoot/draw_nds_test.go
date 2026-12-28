@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
 func TestNDSPlayingLayout(t *testing.T) {
@@ -110,4 +111,40 @@ func TestNDSCursorStaysOnTouchPanel(t *testing.T) {
 		}
 		dev.Close()
 	}
+}
+
+func TestNDSControllerHint(t *testing.T) {
+	a := ndsInputFixture(t, nil)
+	ndsInputQueue(a)
+	check := func(want string) {
+		t.Helper()
+		got := a.previewSnapshotLocked().Label
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		// drawNDSGuide gives the cue two lines at this width.
+		for size := 10; size <= 30; size++ {
+			lines := gfx.WrapTextWeight(got, size, 9*size, 2, gfx.WeightBold)
+			if strings.Join(lines, " ") != got {
+				t.Fatalf("clipped %q at size %d: %q", got, size, lines)
+			}
+		}
+	}
+	a.SetPadInfo(2, PadInfo{Player: 2})
+	check("Click or drag on the lower screen")
+	a.SetPadInfo(1, PadInfo{Player: 1})
+	check("R stick aims. RT taps. Guide stops.")
+	a.nds.pen.down = true
+	check("Click or drag on the lower screen")
+	a.nds.pen.down = false
+	a.nds.pen.lidOnly = true
+	check("Lid closed. Release to open.")
+	a.nds.pen.lidOnly = false
+	a.SetPadInfo(1, PadInfo{Player: 1, NoGuide: true})
+	check("R stick. RT taps. Select+Start stop")
+	a.padProfiles["pad"] = inputmap.Profile{SettingsCombo: inputmap.SettingsComboOff}
+	a.SetPadInfo(1, PadInfo{Player: 1, GUID: "pad", NoGuide: true})
+	check("Right stick aims. RT touches.")
+	a.DetachInput(InputGamepad, 1)
+	check("Click or drag on the lower screen")
 }
