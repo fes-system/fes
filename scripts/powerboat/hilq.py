@@ -712,6 +712,19 @@ def kit_free(k):
     for p in KITS[k].get("locks") or (KITS[k]["lock"],):
         if lock_held(p, held): return False, f"kit lock held: {p}"
     return True, ""
+RUN_UNIT = re.compile(r"hilq-run-([A-Z0-9]+)-(\d+-[0-9a-f]{8})-(\d{8}-\d{6})\.service")
+def run_waits_for_de25(unit):
+    """Whether this run unit is a DE25 job that de25_pool.py has not given a kit yet. hilq-de25-pool.py writes
+    pool-watch-started once the job has its kit. A DE10 run or an unknown unit name is never a waiting one."""
+    m = RUN_UNIT.fullmatch(unit)
+    if not m or m[1] in ("A", "B"): return False
+    run_dir = Q / f"runs/{m[2]}-{m[1]}-{m[3]}"
+    return run_dir.is_dir() and not (run_dir / "pool-watch-started").exists()
+def dispatch_order(running):
+    """Kits to offer the next run, given the active run units: the DE25 pool first, then the DE10 kits. Runs start
+    one at a time, but a DE25 job that only waits for a kit uses none, so it leaves the DE10 kits to other jobs."""
+    if not all(run_waits_for_de25(u) for u in running): return ()
+    return (() if running else ("D25",)) + de10_kit_order()
 def job_fogcast(e, baseline):
     """fogcast tool for a DE10 core test: the one built with the job's software, or for a core-only job the one built
     with the baseline host it runs against. Never checked here: hil-core.sh ends NOTSTARTED when the file is missing."""
@@ -892,8 +905,8 @@ def main():
         r = sh(str(Path.home() / "bin/lander-fixjob"), "fes-system/fes", n, str(tf), "--tool", "codex")
         e["autofix"] = (r.stdout.split("started ")[1].split()[0] if "started " in r.stdout else "LAUNCH-FAILED: " + r.stderr[-150:])
         gate(f"#{n} HIL FAIL x{len(fails)} @ {e['head'][:8]}: stopped re-running, Codex fix {e['autofix']}")
-    # Dispatch remains one run at a time overall, including DE25's private host.
-    running = active_units("hilq-run-")
+    # Dispatch starts one run at a time overall, including DE25's private host, except next to a waiting DE25 job.
+    order = dispatch_order(active_units("hilq-run-"))
     promote_lock = None
     try:
         if DRY:
@@ -907,13 +920,13 @@ def main():
         blocked = None
     if blocked is None: print("baseline promote/rollback active; dispatch waits")
     elif blocked: print(f"baseline promote/rollback active on kits {','.join(sorted(blocked))}; dispatch to those kits waits")
-    if not running and blocked is not None:
+    if order and blocked is not None:
         q = dispatch_queue(st)
         manual = manual_job_prs()
         for n, _ in q:
             if n in manual: print(f"#{n} not dispatched: live manual job {manual[n]} owns its kit HIL")
         q = [x for x in q if x[0] not in manual]
-        for k in ("D25",) + de10_kit_order():
+        for k in order:
             if k in blocked: continue
             board = None; untied = False
             if k == "D25":
