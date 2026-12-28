@@ -637,10 +637,10 @@ local function key_label(k)
   return k.text
 end
 
--- ask opens the keys: heading and hint say what to type, secret hides it,
+-- ask opens the keys: heading and hint say what to type, hidden masks it,
 -- done(value) runs on DONE, and B on an empty field goes back to back_to.
-local function ask(heading, hint, value, secret, done)
-  keys = { heading = heading, hint = hint, value = value or "", secret = secret, done = done, back_to = screen, at = 1, shift = false }
+local function ask(heading, hint, value, hidden, done)
+  keys = { heading = heading, hint = hint, value = value or "", hidden = hidden, done = done, back_to = screen, at = 1, shift = false }
   room.text_input(true)
   go("keys")
 end
@@ -1227,7 +1227,7 @@ end
 local function draw_keys(g, x, y, w)
   local t = th()
   retro.bevel(g, x, y, w, 20)
-  local shown = keys.secret and string.rep("•", #keys.value) or keys.value
+  local shown = keys.hidden and string.rep("•", #keys.value) or keys.value
   retro.text(g, retro.fit(g, shown .. (retro.cursor_on() and "_" or ""), w - 12), x + 6, y + 6, { color = t.on_accent, on = "raised" })
   y = y + 28
   local cols = 10
