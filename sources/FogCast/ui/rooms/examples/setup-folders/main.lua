@@ -1150,8 +1150,17 @@ local function draw_page_card(g, x, y, w, h)
   local st = room.setup_status()
   local page = st.games_page or ""
   local ix, iw = x + 8, w - 16
+  -- "Arrived so far" sits at the bottom of the card; the text above gets
+  -- only the lines left over, so nothing runs past the card on a small
+  -- screen.
+  local arrived = S.wrap(g, arrived_line(), iw, 2)
+  local ay = y + h - 5 - 13 * (#arrived + 1)
+  local function lines_above(top) return math.max(0, math.floor((ay - 4 - top) / 13)) end
   if page == "" then
-    cy = card_text(g, "Turn on this FES's games page in Settings › Storage to drop games in from a browser.", ix, cy + 4, iw, { on = "raised" })
+    local n = lines_above(cy + 4)
+    if n > 0 then
+      card_text(g, "Turn on this FES's games page in Settings › Storage to drop games in from a browser.", ix, cy + 4, iw, { on = "raised", max_lines = n })
+    end
   else
     local side = draw_qr(g, ix, cy + 2, math.min(72, math.floor(iw * 0.42)), page) or 0
     local tx = ix + side + 8
@@ -1164,11 +1173,15 @@ local function draw_page_card(g, x, y, w, h)
     end
     cy = cy + math.max(side, 64) + 6
     retro.text(g, retro.fit(g, (page:gsub("^https?://", "")), iw), ix, cy, { title = true, color = t.on_accent, on = "raised" })
-    cy = card_text(g, "Drop game files into the page. They land on this FES's card, sorted by system.", ix, cy + 14, iw, { on = "raised", dim = true, max_lines = 4 })
+    local n = math.min(4, lines_above(cy + 14))
+    if n > 0 then
+      card_text(g, "Drop game files into the page. FES sorts them by system.", ix, cy + 14, iw, { on = "raised", dim = true, max_lines = n })
+    end
   end
-  local ay = math.max(cy + 4, y + h - 44)
   retro.text(g, "Arrived so far", ix, ay, { color = t.on_accent, on = "raised", dim = true })
-  card_text(g, arrived_line(), ix, ay + 13, iw, { on = "raised", max_lines = 2 })
+  for i, line in ipairs(arrived) do
+    retro.text(g, line, ix, ay + 13 * i, { color = t.on_accent, on = "raised" })
+  end
   if card_focus(1, 1) then retro.focus(g, x, y, w, h) end
 end
 
