@@ -808,11 +808,18 @@ class HilPlanTest(unittest.TestCase):
     def test_nightly_release_tooling_set_does_not_request_hardware(self):
         planner = hil_module()
         paths = ['scripts/bundle.py', 'scripts/core_catalog.py',
-                 'scripts/nightly_qualification.py']
+                 'scripts/nightly_qualification.py', 'scripts/native_core.py']
         result = planner.plan(paths, texts={})
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         self.assertEqual(result['kit_targets'], [])
         self.assertTrue(all(row['class'] == 'none' for row in result['rows']))
+        # Assembling a checkout is host work. Changing a producer still
+        # requires the package it builds, even in the same diff.
+        producer = 'sources/misteross/boards/de25nano/producers/build_ramtest_package.py'
+        self.assertEqual(planner.plan([*paths, producer], texts={})['decision'],
+                         'OVERLAY core:de25-ramtest')
+        self.assertEqual(planner.plan([*paths, 'image/buildroot/config'], texts={})['decision'],
+                         'FULL_IMAGE')
 
     def test_go_vet_gate_change_set_does_not_request_hardware(self):
         planner = hil_module()

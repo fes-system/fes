@@ -227,9 +227,9 @@ values (the same numerical enums used by the existing bridge client):
 ```
 
 The first example presses gamepad A; `{}` is a heartbeat. Send a heartbeat at
-least every 250 ms while attached. The host permits only known gamepad buttons
-and axes, bounds each line to 4096 bytes, and ends the stream after one second
-without a complete line. Keyboard injection is not part of this endpoint.
+least every 250 ms while idle. The host validates each device report,
+bounds each line to 4096 bytes, and ends the stream after one second
+without a complete line. See [DS stylus](#ds-stylus) for absolute touch.
 
 For event receipts, add `&receipts=1` to the POST URL and require the ready
 response to include `"receipts":true`. Give each event a strictly increasing,
@@ -263,3 +263,36 @@ session status, and establish a fresh source after reconnect. It must discard
 queued input across that boundary. Kit tenfoot does not open this route for
 kit-local pads or keyboards. Its Stop chord remains `POST /api/v1/session/stop`.
 Failures of that Stop stay visible and retain the retry path.
+
+## DS stylus
+
+On a paired external launcher, start with a running DS game in play
+focus. Use its provisioned `launcher.json` for the host origin, target and
+bearer. Keep the file private. The command rejects `--api` and `--config`.
+
+```sh
+fogcast nds-touch ./launcher.json status
+```
+
+Check the playing session and use its reported `session_id` for each gesture.
+The same identifier is `input.session_id` in the session launch response.
+For example, if it is `ab12`, tap the center, then draw a line with a bend.
+
+```sh
+fogcast nds-touch ./launcher.json ab12 tap 128 96
+fogcast nds-touch ./launcher.json ab12 drag 32 150 128 32 224 150
+```
+
+Coordinates are native lower LCD pixels, x from 0 to 255 and y from 0
+to 191, with the origin at top left. A drag accepts two to five points.
+The command inserts intermediate positions up to eight pixels apart on
+each axis and holds both endpoints for at least 60 ms while acknowledged.
+It uses the stacked 1280×720 presenter. A tap holds for 60 ms.
+
+Each gesture rechecks the paired DS attachment and claims its exclusive
+input stream. A busy controller or changed identifier stops the command.
+The command sends a neutral lift before closing. Ctrl-C requests a lift
+while the stream is healthy. If a receipt is lost the command closes the
+stream for host cleanup and reports the uncertainty. Check play before
+deciding whether to try again. `accepted` counts bridge acknowledgments,
+including the lift. The game may ignore input while a menu has focus.

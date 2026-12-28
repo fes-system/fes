@@ -187,9 +187,49 @@ func (a *App) supersedeKitInventoryLocked() uint64 {
 	return a.localInstallGen
 }
 
+func coreUsesOf(listed []localcores.Core) localCoreUses {
+	var uses localCoreUses
+	for _, core := range listed {
+		uses.videoParts = uses.videoParts || core.VideoParts
+		uses.cpuPicture = uses.cpuPicture || core.CPUPicture
+		uses.midi = uses.midi || core.MIDI
+	}
+	return uses
+}
+
+// refreshCoreUsesLocked rereads what the installed cores use when Settings
+// opens, so a core installed since the last inventory read (from Get More,
+// say) shows its settings. Only the uses change; the installed list keeps
+// its own refresh rules.
+func (a *App) refreshCoreUsesLocked() {
+	cores := a.localCores
+	if cores == nil || !a.localInstallKnown {
+		return
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		listed, err := cores.List(readCtx)
+		if err != nil {
+			return
+		}
+		uses := coreUsesOf(listed)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.localCores == cores {
+			a.localUses = uses
+		}
+	}()
+}
+
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]string, len(listed))
 	carts := map[string]string{}
+	uses := coreUsesOf(listed)
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
@@ -206,6 +246,7 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 	}
 	a.localInstalled = ids
 	a.localCartridges = carts
+	a.localUses = uses
 	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
@@ -310,4 +351,12 @@ func systemLabel(system string) string {
 		return row.Label
 	}
 	return strings.ToUpper(strings.TrimSpace(system))
+}
+
+// localCoreUses is what any installed core uses that some Settings rows are
+// only for.
+type localCoreUses struct {
+	videoParts bool // a linked video part (Video preference)
+	cpuPicture bool // a picture the CPU draws (Picture effects)
+	midi       bool // the PC's General MIDI synth
 }

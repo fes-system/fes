@@ -137,5 +137,9 @@ class ZX81ProducerTests(unittest.TestCase):
             key='sources/misteross/boards/de25nano/'+name
             self.assertEqual(captured[key],(ROOT/'boards/de25nano'/name).read_bytes())
 
+    def test_a_missing_quartus_install_is_refused(self):
+        with self.assertRaisesRegex(producer.BuildError, 'Quartus rebuild unavailable'):
+            producer.common.authenticate_tools(producer.computer(ROOT), '')
+
 
 if __name__=='__main__':unittest.main()

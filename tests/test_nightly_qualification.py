@@ -986,6 +986,42 @@ class NightlyTest(unittest.TestCase):
                 self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
                 target.write_text("old")
 
+    def test_nds_smoke_sources_are_in_the_kit_request(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        recipe = replace(menu, core_id="fes.nds")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_NDS_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            hil = nightly.hil_requirements(recipe)
+            self.assertEqual(hil["kits"], ["DE25"])
+            self.assertIsNone(hil["check"])
+            self.assertEqual(set(hil["smoke_adapters"]), set(paths) - {
+                nightly.HIL_WORKER_PATH, nightly.DE25_MENU_SMOKE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            other = SOURCE_KEY(self.store, menu)
+            for path in nightly.DE25_NDS_SMOKE_INPUTS:
+                (self.store / path).write_text("new")
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
+    def test_nds_smoke_uses_the_pinned_family_source(self):
+        repo = "https://github.com/fes-system/fes-nds"
+        native = dict(repo=repo, commit="c" * 40, assembled="a" * 40)
+        manifest = dict(core=dict(id="fes.nds"), source=dict(repository=repo, revision=native["commit"]),
+                        build=dict(repository=repo, revision=native["assembled"]))
+        self.assertEqual(nightly.check_package_revision(manifest, self.sha, native), native["assembled"])
+        for section in ("source", "build"):
+            for bad in ({}, dict(manifest[section], revision="b" * 40),
+                        dict(manifest[section], repository=repo + "-other")):
+                with self.subTest(section=section, bad=bad), self.assertRaises(ValueError):
+                    nightly.check_package_revision({**manifest, section: bad}, self.sha, native)
+
     def test_de25_cells_bind_the_d25_adapter_and_runner(self):
         recipe = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
         paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
@@ -1001,7 +1037,7 @@ class NightlyTest(unittest.TestCase):
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH})
             core_requirements = nightly.hil_requirements(
-                nightly.recipes.recipe_for("fes.c64", board="de25-nano"))
+                nightly.recipes.recipe_for("fes.pc386", board="de25-nano"))
             self.assertEqual(set(core_requirements["smoke_adapters"]),
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH})

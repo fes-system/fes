@@ -15,14 +15,16 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/bridge"
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const streamDialTimeout = 2 * time.Second
 
 type Spec struct {
-	Session uint64
-	Token   []byte
-	Core    string
+	NDSTouch *protocol.RuntimeInputIdentity
+	Session  uint64
+	Token    []byte
+	Core     string
 	// ExecutionGeneration is internal target authority, never supplied in the
 	// attach body. The guarded request context selects it.
 	ExecutionGeneration string
@@ -180,6 +182,7 @@ func (c *TargetController) SetLocalLeaseManager(leases *kitlease.Manager) {
 }
 
 type lease struct {
+	ndsTouch            protocol.RuntimeInputIdentity
 	session             uint64
 	token               []byte
 	core                string

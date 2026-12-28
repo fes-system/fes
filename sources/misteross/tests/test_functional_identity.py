@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import build_fes_c64_oss, build_fes_coleco_oss as coleco, build_fes_pong
+from scripts import build_fes_coleco_oss as coleco, build_fes_pong
 from scripts.export_core_package import MAX_BUILD_RECORD_SIZE, PackageExportError, build_identity
 from scripts.input_identity import input_role
 from scripts.functional_execution import _gpu_machine_files, execution_environment, execution_digest
@@ -23,7 +23,6 @@ class ModuleRootIdentityTests(unittest.TestCase):
     producers = {
         build_fes_pong: (),
         coleco: ("cores/fes-common/rtl/z80/fes_z80_engine.sv", "cores/fes-coleco/toolchain.lock"),
-        build_fes_c64_oss: ("cores/fes-c64/toolchain.lock",),
     }
 
     def test_all_producers_support_real_module_root_without_relabeling(self):

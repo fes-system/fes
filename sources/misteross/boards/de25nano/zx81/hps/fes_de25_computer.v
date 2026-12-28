@@ -122,7 +122,7 @@ module fes_de25_computer #(
         .tape_ready(tape_ready_stored), .tape_size(tape_size), .tape_data(tape_data));
     zx81_machine #(.EXTERNAL_RAM(EXTERNAL_RAM), .FIRMWARE_INIT(FIRMWARE_INIT),
         .CLOCK_NUMERATOR(13), .CLOCK_DENOMINATOR(200)) machine (
-        .clk_sys(clk), .reset(machine_reset), .model(`ZX81_MODEL_ID_ZX81), .ram_16k(1'b0),
+        .clk_sys(clk), .reset(machine_reset), .model(`ZX81_MODEL_ID_ZX81), .ram_16k(1'b1),
         .rom_address(), .external_rom_data(8'd0),
         .keyboard(keyboard), .tape_ready(tape_ready), .tape_size(tape_size), .tape_data(tape_data),
         .tape_addr_out(tape_addr), .tape_busy(tape_busy),

@@ -127,7 +127,7 @@ class RegistryTests(unittest.TestCase):
 
 
     def test_parent_registry_must_be_committed(self) -> None:
-        # Also the guard the advisory OSS producer applies to advisory-pnr-recipes.toml.
+        # Also the guard the advisory OSS producer applies to its parent files.
         import subprocess
         import tempfile
 

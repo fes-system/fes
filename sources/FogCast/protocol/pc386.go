@@ -318,9 +318,44 @@ func InferDiskGeometry(mbr []byte, size int64) (DiskGeometry, error) {
 	return InferDiskGeometryFor(mbr, size, AtaDiskMaxBytes)
 }
 
+// DiskStartBytes is how much of an image's start InferDiskGeometryFor reads: an
+// Amiga's rigid disk block may be in any of the first 16 sectors.
+const DiskStartBytes = 16 * AtaDiskSectorBytes
+
+// hasRigidDiskBlock reports an Amiga partition table in the start of an image.
+func hasRigidDiskBlock(start []byte) bool {
+	for at := 0; at+4 <= len(start) && at < int(DiskStartBytes); at += int(AtaDiskSectorBytes) {
+		if string(start[at:at+4]) == "RDSK" {
+			return true
+		}
+	}
+	return false
+}
+
+// coveringDiskGeometry is the geometry that leaves the fewest sectors past its
+// last cylinder, with the largest cylinders of those that are equal.
+func coveringDiskGeometry(sectors, maxCylinders int64) DiskGeometry {
+	var best DiskGeometry
+	var covered int64
+	for heads := int64(generated.FesComputerAtaDiskMaxHeads); heads >= 1; heads-- {
+		for track := int64(generated.FesComputerAtaDiskMaxSectorsPerTrack); track >= 1; track-- {
+			size := heads * track
+			cylinders := min(sectors/size, maxCylinders)
+			if cylinders*size > covered || cylinders*size == covered && size > int64(best.Heads)*int64(best.SectorsPerTrack) {
+				covered = cylinders * size
+				best = DiskGeometry{Cylinders: uint16(cylinders), Heads: uint16(heads), SectorsPerTrack: uint16(track)}
+			}
+		}
+	}
+	return best
+}
+
 // InferDiskGeometryFor derives the physical geometry (and, when maxBytes
 // permits DE25 paged ATA above 504 MiB, the BIOS CMOS 39h translation mode)
-// an image's partition table was written with.
+// an image's partition table was written with. An Amiga's partitions are
+// counted in blocks, but Kickstart 3.1's driver reaches them by cylinder, so
+// its disk gets a geometry that covers the whole image. mbr is the image's
+// first DiskStartBytes; the master boot record alone finds no Amiga disk.
 func InferDiskGeometryFor(mbr []byte, size, maxBytes int64) (DiskGeometry, error) {
 	if !AdmitAtaDiskSizeFor(size, maxBytes) {
 		return DiskGeometry{}, fmt.Errorf("hard-disk image must be 1 to %d MiB in whole 512-byte sectors", maxBytes>>20)
@@ -354,6 +389,9 @@ func InferDiskGeometryFor(mbr []byte, size, maxBytes int64) (DiskGeometry, error
 				preferred = DiskGeometry{Heads: uint16(e[5]) + 1, SectorsPerTrack: uint16(e[6] & 0x3f)}
 			}
 		}
+	}
+	if len(fields) == 0 && hasRigidDiskBlock(mbr) {
+		return coveringDiskGeometry(sectorsTotal, ataDiskMaxCylinders(maxBytes)), nil
 	}
 	if len(fields) == 0 {
 		heads, sectors := uint16(16), uint16(63)
@@ -552,6 +590,7 @@ type LibraryMachineBinding struct {
 	GameID         string
 	DreamcastImage string
 	Model3Image    string
+	NDSCard        *NDSCard
 	Disk           *StagedDisk
 	Floppies       []StagedFloppy
 	CD             *StagedCD
@@ -560,6 +599,10 @@ type LibraryMachineBinding struct {
 }
 
 func (b LibraryMachineBinding) Valid() bool {
+	if b.NDSCard != nil {
+		return ValidMediaGameID(b.GameID) && b.NDSCard.Valid() && b.DreamcastImage == "" && b.Model3Image == "" &&
+			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
 	if b.DreamcastImage != "" {
 		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
 			b.Model3Image == "" && b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
@@ -585,6 +628,9 @@ func (b LibraryMachineBinding) Valid() bool {
 // staged file's; the kit reads it, not a header.
 func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
+	if b.NDSCard != nil {
+		h.Set(NDSCardHeader, b.NDSCard.header())
+	}
 	if b.DreamcastImage != "" {
 		h.Set(DreamcastImageHeader, b.DreamcastImage)
 	}
@@ -625,6 +671,16 @@ func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
+	if cards := h.Values(NDSCardHeader); len(cards) != 0 {
+		if len(cards) != 1 || len(games) != 1 || len(gd)+len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 {
+			return nil, false
+		}
+		card, ok := parseNDSCard(cards[0])
+		if !ok || !ValidMediaGameID(games[0]) {
+			return nil, false
+		}
+		return &LibraryMachineBinding{GameID: games[0], NDSCard: card}, true
+	}
 	if len(gd) > 0 {
 		if len(gd) != 1 || len(games) != 1 || len(m3)+len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
 			return nil, false

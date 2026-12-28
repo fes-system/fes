@@ -103,6 +103,34 @@ func TestHardDiskImportReportsGeometry(t *testing.T) {
 	_ = source.Close()
 }
 
+// An Amiga's rigid disk block need not be in the first sector.
+func TestAmigaHardDiskGetsACoveringGeometry(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s := &Service{catalog: store}
+	image := make([]byte, 4<<20)
+	copy(image[2*512:], "RDSK")
+	image[len(image)-1] = 1
+	want := protocol.DiskGeometry{Cylinders: 16, Heads: 16, SectorsPerTrack: 32}
+	media, _, err := s.ImportHardDiskMedia(ctx, int64(len(image)), bytes.NewReader(image))
+	if err != nil || media.Geometry == nil || *media.Geometry != want {
+		t.Fatalf("import %+v %v", media, err)
+	}
+	slot := catalog.SlotMedia{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: media.MediaID}
+	source, err := s.readHardDisk(ctx, slot, nil, protocol.AtaDiskLargeMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if data, err := io.ReadAll(source.reader); err != nil || source.disk.Geometry != want || !bytes.Equal(data, image) {
+		t.Fatalf("launch %+v, %d bytes, %v", source.disk, len(data), err)
+	}
+}
+
 func TestHardDiskLaunchGeometryAndStaging(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))

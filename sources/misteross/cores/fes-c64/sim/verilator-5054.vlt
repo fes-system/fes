@@ -1,0 +1,30 @@
+`verilator_config
+// The C64's lint waivers for Verilator 5.054 (see sim/verilator-5054.vlt in
+// fes). scripts/verilator_waivers.py passes every family's file.
+//
+// PROCASSINIT: a register with an initial value assigned again in an always
+// block. That value is the FPGA power-on state the core relies on.
+lint_off -rule PROCASSINIT -file "*/c64_sid_8580_audio.sv"
+lint_off -rule PROCASSINIT -file "*/c64_sid_output_filter.sv"
+lint_off -rule PROCASSINIT -file "*/fes-c64/rtl/c64_vic.v"
+lint_off -rule PROCASSINIT -file "*/c64_vic_de25.v"
+lint_off -rule PROCASSINIT -file "*/fes-c64/sim/session_video_top.sv"
+lint_off -rule PROCASSINIT -file "*/fes_c64/c64_machine.sv"
+lint_off -rule PROCASSINIT -file "*/fes_c64/c64_pr_disk_store.v"
+lint_off -rule PROCASSINIT -file "*/c64_drive1541.sv"
+lint_off -rule PROCASSINIT -file "*/c64_frame_store.sv"
+lint_off -rule PROCASSINIT -file "*/c64_frame_store_de25.sv"
+lint_off -rule PROCASSINIT -file "*/c64_machine_de25.sv"
+lint_off -rule PROCASSINIT -file "*/c64_sid.v"
+lint_off -rule PROCASSINIT -file "*/c64_sid_envelope.sv"
+lint_off -rule PROCASSINIT -file "*/c64_sid_oscillator.sv"
+lint_off -rule PROCASSINIT -file "*/c64_sid_svf.sv"
+lint_off -rule PROCASSINIT -file "*/c64_sid_wave_tables.sv"
+lint_off -rule PROCASSINIT -file "*/c64_vic.v"
+lint_off -rule PROCASSINIT -file "*/fes_c64_core.v"
+lint_off -rule PROCASSINIT -file "*/fes_de25_c64_standard.v"
+lint_off -rule PROCASSINIT -file "*/fes_media_sdram.v"
+//
+// Not lint: 5.054 no longer inlines the two 1541 VIAs, and the drive
+// testbench reads their pcr registers by flattened name.
+inline -module "c64_via"

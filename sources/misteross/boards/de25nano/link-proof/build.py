@@ -13,7 +13,6 @@ import re
 import sys
 import shutil
 import subprocess
-import types
 import xml.etree.ElementTree as ET
 
 BOARD = Path(__file__).resolve().parent
@@ -22,7 +21,6 @@ if str(BOARD.parents[2]) not in sys.path:
 from scripts.quartus_tools import hold_quartus_lease  # noqa: E402
 DEVICE = "A5EB013BB23BE4SCS"
 PROJECT = "fes_link_proof"
-PROFILE = None
 SOURCE_NAMES = ("build.py", "build_timing.tcl", "clocks.sdc", "fpga/shell.v", "fpga/personas.v",
                 "fpga/fes_de25_pr_control_hw.tcl", "fpga/persona_a.hex", "fpga/persona_b.hex",
                 "generated/fes_de25_pr_control.vh")
@@ -97,47 +95,13 @@ def verify_project(directory: Path, inputs: dict) -> None:
     verify_source_closure(inputs)
 
 
-def bind_package_identity(project: Path, build_id: str) -> None:
-    """Bind the computer identity before generation, retaining the PR identity.
-
-    The functional package record contains the independently derived controller
-    ID. Making both IDs equal would make that record self-referential.
-    """
-    if (PROFILE is None or PROFILE.identity != "fes.de25-standard-zx81-empty-ram16k.v1"
-            or re.fullmatch(r"[0-9a-f]{32}", build_id) is None):
-        raise BuildError("package identity requires the standard PR profile and a canonical build ID")
-    inputs = json.loads((project / "inputs.json").read_bytes())
-    verify_project(project, inputs)
-    if (inputs.get("source_committed") is not True or "package_build_id" in inputs
-            or any((project / name).exists() for name in
-                   ("generated-inputs.json", "tools.json", "compile-complete.json", "build.json"))):
-        raise BuildError("package identity must bind committed inputs exactly once before generation")
-    allowed = {"integrate-mailbox.tcl", "fes_link/standard-base-inputs.json"}
-    if not allowed <= inputs["project_sha256"].keys():
-        raise BuildError("package identity lost its sealed preparation inputs")
-    PROFILE.bind_identity(project, build_id)
-    verify_files(project, {n: h for n, h in inputs["project_sha256"].items() if n not in allowed})
-    for name in allowed:
-        inputs["project_sha256"][name] = sha((project / name).read_bytes())
-    inputs["package_build_id"] = build_id
-    reseal_source_closure(inputs)
-    (project / "inputs.json").write_bytes(canonical(inputs) + b"\n")
-    verify_project(project, inputs)
-
-
 def proof_root(project: Path) -> Path:
-    """The selected base recipe owns its layout; all share one frozen source set."""
-    if PROFILE is not None and hasattr(PROFILE, "proof_root"):
-        return PROFILE.proof_root(project)
     return project.parent.parent
 
 
 def verify_hps_inputs(project: Path) -> None:
     hps = load_hps(proof_root(project) / "functional-source/sources/misteross/boards/de25nano/hps/build.py")
     preserved = json.loads((project.parent / "inputs.json").read_bytes())
-    additions = getattr(PROFILE, "generated_hps_parameters", {})
-    if set(additions) - set(preserved["vendor_hps_emif_parameters"]):
-        raise BuildError("generated HPS parameter policy names an unknown module")
     changes = {}
     for name, expected in preserved["vendor_hps_emif_parameters"].items():
         actual = hps.module_parameters(project / name)
@@ -145,8 +109,7 @@ def verify_hps_inputs(project: Path) -> None:
                  for key, value in expected.items() if actual.get(key) != value}
         if delta:
             changes[name] = delta
-        extra = {key: actual[key] for key in actual.keys() - expected.keys()}
-        if extra != additions.get(name, {}) or expected.keys() - actual.keys():
+        if actual.keys() != expected.keys():
             raise BuildError("changed preserved HPS/EMIF parameter inventory: " + name)
     # Reuse the existing closed canonical Linux policy. Legacy bases still
     # require an empty delta; this does not introduce a new parameter waiver.
@@ -314,36 +277,11 @@ def design_assistant_findings(output: Path, revision: str) -> list[dict]:
     return failures
 
 
-def convert_base_rbf(output: Path, directory: Path, enriched: Path,
-                     tools: dict[str, Path], packaging: dict) -> tuple[str, ...]:
-    if PROFILE is None or not hasattr(PROFILE, "linux_base_artifacts"):
-        run([str(tools["quartus_pfg"]), "-c", str(enriched), str(directory / "base.rbf")],
-            output, "base-convert.log")
-        return ("base-convert.log",)
-    conversion = PROFILE.linux_base_artifacts(output, tools)
-    source = output.parent / "linux-boot.core.rbf"
-    selected = conversion.get("artifacts", {}).get(source.name, {})
-    if (conversion.get("hps_initialization") != "HPS FIRST" or
-            conversion.get("compiled_sof_sha256") != packaging["compiled_sof"]["sha256"] or
-            conversion.get("bootloader_sha256") != packaging["bootloader"]["sha256"] or
-            selected.get("role") != "Linux-fabric-configuration-candidate" or
-            source.is_symlink() or not source.is_file() or not source.stat().st_size or
-            selected.get("size") != source.stat().st_size or
-            selected.get("sha256") != sha(source.read_bytes())):
-        raise BuildError("selected Linux fabric artifact differs from its shared HPS-first conversion")
-    shutil.copyfile(source, directory / "base.rbf")
-    packaging.update(strategy="shared-hps-first-linux-core", linux_phase_conversion=conversion)
-    return ("../linux-enrich.log", "../linux-split.log")
-
-
 def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
     verifier = capture()
     if not verifier["committed"]:
         raise BuildError("verification requires committed recipe source")
     inputs = json.loads((output / "inputs.json").read_text())
-    selected_profile = PROFILE.identity if PROFILE is not None else None
-    if inputs.get("profile") != selected_profile:
-        raise BuildError("selected verifier/compiler profile differs from captured inputs")
     verify_project(output, inputs)
     generated = json.loads((output / "generated-inputs.json").read_text())
     verify_files(output, generated)
@@ -369,8 +307,7 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
         target = verification / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    timing_script = verification / (PROFILE.timing_path if PROFILE is not None else
-        "sources/misteross/boards/de25nano/link-proof/build_timing.tcl")
+    timing_script = verification / "sources/misteross/boards/de25nano/link-proof/build_timing.tcl"
     directory = output / "artifacts"
     directory.mkdir(exist_ok=False)
     summaries = {}
@@ -387,7 +324,7 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
     packaging["enriched_sof"] = blob(output, enriched)
     run([str(tools["quartus_pfg"]), "-i", str(enriched)], output, "base-enriched-info.log")
     packaging["enriched_sof_pof"] = vendor_pof(output / "base-enriched-info.log")
-    conversion_logs = convert_base_rbf(output, directory, enriched, tools, packaging)
+    run([str(tools["quartus_pfg"]), "-c", str(enriched), str(directory / "base.rbf")], output, "base-convert.log")
     run([str(tools["quartus_pfg"]), "-i", str(directory / "base.rbf")], output, "base-info.log")
     base_pof = vendor_pof(output / "base-info.log")
     for previous in (packaging["compiled_sof_inspection"]["vendor_pof"], packaging["enriched_sof_pof"]):
@@ -402,9 +339,7 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
         fit = (output / "output_files" / f"{revision}.fit.rpt").read_text()
         all_memories = report_table(fit, "Fitter RAM Summary")
         memories = [row for row in all_memories if row.get("Name", "").startswith("slot_inst|")]
-        if PROFILE is not None:
-            PROFILE.verify_memories(revision, all_memories)
-        elif (len(memories) != 1 or memories[0].get("Type") != "M20K"
+        if (len(memories) != 1 or memories[0].get("Type") != "M20K"
                 or memories[0].get("Logical Size") != "8192" or memories[0].get("M20K blocks") != "1.000"
                 or memories[0].get("MLABs") != "0.000"):
             raise BuildError(f"{revision}: expected exactly one 256x32 M20K inside the PR slot")
@@ -440,7 +375,7 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
         if 'Loading "final" snapshot for partition "root_partition"' not in log:
             raise BuildError(f"{revision}: no actual final-root import evidence")
         source = output / "output_files" / f"{revision}.slot0.rbf"
-        target = directory / ((PROFILE.persona_names[revision[-1]] if PROFILE is not None else f"counter_{revision[-1]}") + ".rbf")
+        target = directory / f"counter_{revision[-1]}.rbf"
         shutil.copyfile(source, target)
         run([str(tools["quartus_pfg"]), "-i", str(target)], output, f"{revision}-info.log")
         run([str(tools["quartus_pfg"]), "--check_integrity", str(target)], output, f"{revision}-integrity.log")
@@ -453,17 +388,6 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
         # unsigned files. Preserve its output; POF matching above is separate.
         run([str(tools["quartus_pfg"]), "--compare", str(directory / "base.rbf"),
              str(output / "output_files" / f"{revision}.slot0.pmsf")], output, f"{revision}-compare.log")
-    profile_audit_path = None
-    if PROFILE is not None and getattr(PROFILE, "audit_path", None) is not None:
-        repository = Path(subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"], cwd=BOARD, text=True).strip())
-        frozen_audit = proof_root(output) / "functional-source" / PROFILE.audit_path.resolve().relative_to(repository)
-        if not frozen_audit.is_file():
-            raise BuildError("profile audit source is missing from the frozen source set")
-        audit = load_hps(frozen_audit)
-        audit_receipt = audit.audit_project(output)
-        profile_audit_path = directory / "memory-audit.json"
-        profile_audit_path.write_bytes(canonical(audit_receipt) + b"\n")
     if tool_hashes(tools) != selected_tools:
         raise BuildError("Quartus executable closure changed during verification")
     verify_project(output, inputs)
@@ -495,7 +419,7 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
     descriptor["shell"]["id"] = sha(b"fes-de25-pr-shell-v2\0" + canonical(
         {key: descriptor[key] for key in ("device", "tool", "shell", "region")}))
     for suffix in ("a", "b"):
-        name = PROFILE.persona_names[suffix] if PROFILE is not None else f"counter_{suffix}"
+        name = f"counter_{suffix}"
         persona = {"id": name, "entity": f"fes_link_persona_{suffix}",
                    "revision": f"persona_{suffix}", "hardware_id": 0xc001a001 if suffix == "a" else 0xc002b002, **blob(output, directory / (name + ".rbf")),
                    "root_qdb_sha256": root_qdb["sha256"], "interface_sha256": interface_hash,
@@ -519,15 +443,13 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
              "timing": summaries, "compiled_report_sha256": raw_hashes,
              "compatibility_scope": "matching vendor-decoded POF0 region/hash and exact imported root QDB; no SDM execution",
              "pfg_compare_scope": "retained vendor output; unsigned owner-key field absent, not a complete pairing check"}
-    if profile_audit_path is not None:
-        build["profile_audit"] = blob(output, profile_audit_path)
     build["verification_recipe"] = {"source_revision": verifier["revision"],
         "source_committed": verifier["committed"],
         "source_sha256": {name: sha(data) for name, data in verifier["files"].items()},
         "snapshot": str(verification.relative_to(output)), "timing_script": blob(output, timing_script)}
     packaging["logs_sha256"] = {name: sha((output / name).read_bytes()) for name in
         ("base-compiled-info.log", "base-enrich.log", "base-enriched-info.log",
-         "base-info.log", "base-integrity.log", *conversion_logs)}
+         "base-info.log", "base-integrity.log", "base-convert.log")}
     build["packaging"] = packaging
     (output / "build.json").write_bytes(canonical(build) + b"\n")
     return manifest
@@ -606,33 +528,14 @@ def remove_duplicate_emif_clock(project: Path) -> dict:
             "port": "LPDDR4A_REFCLK_p", "verified_by": ["fes_link/clocks.sdc", "fes_link/build_timing.tcl"]}
 
 
-def load_profile(path: Path, source: bytes | None = None):
-    source = path.read_bytes() if source is None else source
-    module = types.ModuleType("de25_pr_selected_profile")
-    module.__file__ = str(path)
-    exec(compile(source, str(path), "exec"), module.__dict__)
-    module.selected_source_bytes = source
-    return module
-
-
 def capture() -> dict:
-    global PROFILE
     repository = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=BOARD, text=True).strip())
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BOARD, text=True).strip()
     hps = load_hps(BOARD.parent / "hps/build.py")
     paths = [BOARD / name for name in SOURCE_NAMES]
     paths += [BOARD.parent / "hps" / name for name in hps.SOURCES]
     paths += [BOARD.parent / "build.py"]
-    if PROFILE is not None:
-        paths += PROFILE.source_paths()
     files = {p.relative_to(repository).as_posix(): p.read_bytes() for p in paths}
-    if PROFILE is not None:
-        profile_path = Path(PROFILE.__file__)
-        name = profile_path.relative_to(repository).as_posix()
-        if files[name] != PROFILE.selected_source_bytes:
-            raise BuildError("profile source changed after selection")
-        # Execute the captured bytes; callbacks and recorded source are identical.
-        PROFILE = load_profile(profile_path, files[name])
     committed = True
     for name, data in files.items():
         result = subprocess.run(["git", "show", f"{revision}:{name}"], cwd=repository,
@@ -662,8 +565,6 @@ def write_revisions(project: Path, region: dict, build_id: str) -> None:
         'set_global_assignment -name SDC_FILE fes_link/clocks.sdc\n'
         'set_instance_assignment -name NOT_GATE_PUSH_BACK OFF -to "soc_inst|subsys_periph|fes_pr_control|fes_pr_control|slot_reset"\n'
         f'set_global_assignment -name VERILOG_MACRO "FES_DE25_PR_BUILD_ID=128\'h{build_id}"\n')
-    if PROFILE is not None:
-        common += PROFILE.qsf(build_id)
     lines = common.splitlines()
     constraints = "\n".join(line for line in lines if line.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
     common = "\n".join(line for line in lines if not line.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
@@ -708,13 +609,9 @@ def prepare(output: Path, placement: str, routing: str, archive: Path | None = N
     retained.write_bytes(archive.read_bytes())
     hps.source_identity = lambda: {"fes_revision": frozen["revision"],
         "source_classification": "committed" if frozen["committed"] else "working-copy-diagnostic"}
-    if PROFILE is not None and hasattr(PROFILE, "prepare_base"):
-        hps_output = PROFILE.prepare_base(retained, output, frozen)
-    else:
-        hps_output = hps.prepare_project(retained, output / "hps")
+    hps_output = hps.prepare_project(retained, output / "hps")
     project = hps_output / "project"
-    emif_reference_clock = (PROFILE.emif_reference_clock(project)
-        if PROFILE is not None and hasattr(PROFILE, "emif_reference_clock") else remove_duplicate_emif_clock(project))
+    emif_reference_clock = remove_duplicate_emif_clock(project)
     local = project / "fes_link"
     local.mkdir()
     for name in SOURCE_NAMES:
@@ -726,8 +623,6 @@ def prepare(output: Path, placement: str, routing: str, archive: Path | None = N
             target = local / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(frozen["files"]["sources/misteross/boards/de25nano/link-proof/" + name])
-    if PROFILE is not None:
-        PROFILE.prepare(local, project, frozen)
     for suffix in ("a", "b"):
         shutil.copyfile(local / f"persona_{suffix}.hex", project / f"persona_{suffix}.hex")
     top = (project / "golden_top.v").read_text()
@@ -750,8 +645,6 @@ qsys_top soc_inst (
 .rsp_valid(pr_rsp_valid), .rsp_data(pr_rsp_data));
 endmodule
 """)
-    if PROFILE is not None:
-        top = PROFILE.top(top)
     (project / "golden_top.v").write_text(top)
     script = (project / "integrate-mailbox.tcl").read_text()
     insert = """add_instance fes_pr_control fes_de25_pr_control 1.0
@@ -790,23 +683,12 @@ set_interface_property fes_pr_diagnostic EXPORT_OF subsys_periph.fes_pr_diagnost
               "emif_reference_clock": emif_reference_clock,
               "control_peripheral_offset": control_offset,
               "interface": INTERFACE, "clock_reset": CLOCK_RESET, "region": region}
-    if PROFILE is not None:
-        inputs["profile"] = PROFILE.identity
-        inputs["interface"] = PROFILE.interface
     inputs["control_build_id"] = sha(canonical(inputs))[:32]
-    if PROFILE is not None and hasattr(PROFILE, "bind_identity"):
-        PROFILE.bind_identity(project, inputs["control_build_id"])
     write_revisions(project, region, inputs["control_build_id"])
     inputs["project_sha256"] = {path.relative_to(project).as_posix(): sha(path.read_bytes())
         for path in local.rglob("*") if path.is_file()}
     for name in ("base.qsf", "persona_a.qsf", "persona_b.qsf", "golden_top.v", "ghrd_timing.sdc", "persona_a.hex", "persona_b.hex"):
         inputs["project_sha256"][name] = sha((project / name).read_bytes())
-    if PROFILE is not None:
-        for name in ("zx8x.hex", "zx8x.mif"):
-            inputs["project_sha256"][name] = sha((project / name).read_bytes())
-    if PROFILE is not None and hasattr(PROFILE, "extra_project_inputs"):
-        for path in PROFILE.extra_project_inputs(project):
-            inputs["project_sha256"][path.relative_to(project).as_posix()] = sha(path.read_bytes())
     inputs["qpf"] = verify_qpf(project)
     reseal_source_closure(inputs)
     (project / "inputs.json").write_bytes(canonical(inputs) + b"\n")
@@ -826,10 +708,7 @@ def generate_hps(project: Path, tools: dict[str, Path], version: str) -> None:
         project, "hps-generation.log")
     verify_hps_inputs(project)
     handoff = hps.verify_mailbox_handoff(project)
-    if PROFILE is not None and hasattr(PROFILE, "verify_memory_handoff"):
-        memory = handoff["managed_memory"] = PROFILE.verify_memory_handoff(project, hps)
-    else:
-        memory = handoff["ddr_probe"] = hps.verify_probe_handoff(project)
+    memory = handoff["ddr_probe"] = hps.verify_probe_handoff(project)
     inputs = json.loads((project / "inputs.json").read_bytes())
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = [item for item in tree.findall("module") if item.get("path") == "subsys_periph.fes_pr_control"]
@@ -852,8 +731,6 @@ def generate_hps(project: Path, tools: dict[str, Path], version: str) -> None:
         raise BuildError("actual HPS bridge PR control aperture differs")
     handoff["pr_control"] = {"module": modules[0].get("path"), "peripheral_offset": inputs["control_peripheral_offset"],
                              "clock_hz": 100000000, "physical_mmio": "not-established"}
-    if PROFILE is not None and hasattr(PROFILE, "verify_generation"):
-        handoff["profile"] = PROFILE.verify_generation(project, hps)
     (project / "hps-handoff.json").write_bytes(canonical(handoff) + b"\n")
     write_revisions(project, inputs["region"], inputs["control_build_id"])
     for name in ("base.qsf", "persona_a.qsf", "persona_b.qsf"):
@@ -873,9 +750,6 @@ def generate_hps(project: Path, tools: dict[str, Path], version: str) -> None:
 
 def compile_project(output: Path, tools: dict[str, Path], version: str, only: str | None) -> None:
     inputs = json.loads((output / "inputs.json").read_text())
-    selected_profile = PROFILE.identity if PROFILE is not None else None
-    if inputs.get("profile") != selected_profile:
-        raise BuildError("selected verifier/compiler profile differs from captured inputs")
     verify_project(output, inputs)
     selected_tools = tool_hashes(tools)
     (output / "tools.json").write_bytes(canonical({"version": version, "sha256": selected_tools}) + b"\n")
@@ -889,13 +763,6 @@ def compile_project(output: Path, tools: dict[str, Path], version: str, only: st
         verify_files(output, generated)
         if tool_hashes(tools) != selected_tools:
             raise BuildError("selected Quartus executable changed")
-        if PROFILE is not None:
-            run([str(tools["quartus_syn"]), "--read_settings_files=on", "--write_settings_files=off",
-                 PROJECT, "-c", revision], output, f"{revision}-synthesis-preflight.log")
-            preflight = PROFILE.verify_synthesis(output / "output_files" / f"{revision}.syn.rpt")
-            (output / f"{revision}-synthesis-preflight.json").write_bytes(canonical(preflight) + b"\n")
-            verify_project(output, inputs)
-            verify_files(output, generated)
         run([str(tools["quartus_sh"]), "--flow", "compile", PROJECT, "-c", revision],
             output, f"{revision}-compile.log")
         verify_project(output, inputs)
@@ -907,19 +774,6 @@ def compile_project(output: Path, tools: dict[str, Path], version: str, only: st
                 "phase": "after-base-before-personas"}) + b"\n")
         elif root_qdb_hash != actual_root_hash:
             raise BuildError("implementation changed the exported base root QDB")
-        if revision == "base" and PROFILE is not None:
-            script = proof_root(output) / "functional-source" / PROFILE.timing_path
-            report_hashes = {path.relative_to(output).as_posix(): sha(path.read_bytes())
-                for path in (output / "output_files").glob("base.*") if path.is_file()}
-            report_hashes["root_partition.qdb"] = root_qdb_hash
-            run([str(tools["quartus_sta"]), "-t", str(script), str(output), revision,
-                 str(output / "timing-base-preflight")], output, "base-boundary-preflight.log")
-            verify_files(output, report_hashes)
-            verify_project(output, inputs)
-            (output / "base-boundary-preflight.json").write_bytes(canonical({
-                "status": "passed", "timing_script_sha256": sha(script.read_bytes()),
-                "paths_sha256": sha((output / "timing-base-preflight/boundary-paths.tsv").read_bytes()),
-                "quartus_sta_sha256": selected_tools["quartus_sta"], "root_qdb_sha256": root_qdb_hash}) + b"\n")
         if revision == "base":
             # Internal CDC/reset/boundary failures must stop before personas.
             design_assistant_findings(output, revision)
@@ -967,15 +821,9 @@ def main() -> int:
     parser.add_argument("--placement")
     parser.add_argument("--routing")
     parser.add_argument("--only", choices=("base",))
-    parser.add_argument("--profile", choices=("zx81-ram", "zx81-computer"))
     args = parser.parse_args()
-    if args.profile:
-        global PROFILE
-        PROFILE = load_profile(BOARD / args.profile / "profile.py")
     try:
         if args.action == "sim":
-            if PROFILE is not None:
-                raise BuildError("run zx81-ram/sim.py for the actual ZX81 machine")
             simulate(args.output.resolve())
         elif args.action == "verify":
             tools, version = toolchain(args.quartus_root)

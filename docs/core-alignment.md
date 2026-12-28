@@ -62,7 +62,7 @@ of the current tree.
    nextpnr `bec82e36`. The ZX81 family, PC/XT and pc386
    registered DE10 recipes select their per-core `quartus.lock` (Quartus Lite
    17.0.2), with ZX81's advisory nextpnr lock on `1eecf877`
-   (`config/advisory-pnr-recipes.toml`) and PC/XT's unregistered diagnostic on
+   (`advisory_recipes` in its family file) and PC/XT's unregistered diagnostic on
    nextpnr `2fa5ec4c` / Mistral `9ab65220`. pc386's Yosys is the same
    `a4f4f071` pin. The 2026-11-23 yosys#81 exclusions
    (`sources/misteross/docs/validation/2026-11-23-yosys81-shared-lock.md`) are

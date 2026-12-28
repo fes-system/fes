@@ -18,6 +18,7 @@ from boards.de25nano.zx81 import firmware
 from scripts import build_fes_zx81_oss as zx81, link_static_rbf as link, zx81_rom
 from tests import test_de25_production_identity as identity_tests
 from tests import test_de25_quartus_license as license_tests
+from tests import test_de25_quartus_tools as tool_tests
 from tests import test_fes_hip_lane as lane_tests
 from tests import test_fes_package_only as package_tests
 from tests import test_functional_identity as functional_tests
@@ -68,6 +69,10 @@ class Zx81ModuleRootIdentityTests(functional_tests.ModuleRootIdentityTests):
 
 
 class Zx81QuartusLicenseTests(license_tests.QuartusLicenseTests):
+    producers = (zx81_de25,)
+
+
+class Zx81QuartusToolLookupTests(tool_tests.QuartusToolLookupTests):
     producers = (zx81_de25,)
 
 
