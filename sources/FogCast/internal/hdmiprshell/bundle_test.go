@@ -457,7 +457,7 @@ work = pathlib.Path(sys.argv[2])
 rec = p.create_build_record(
     misteross, "https://github.com/fes-system/fes.git", "1"*40,
     {k: "Version 26.3.0 sha256:" + "b"*64 for k in ("quartus", "qsys", "ipgenerate", "pfg")},
-    {"version": 2, "toolchain": "quartus"}, personas=("idle", "zx81"),
+    {"version": 2, "toolchain": "quartus"}, personas=("idle", "pong"),
 )
 static_shell = p.static_shell_for_record(misteross, rec)
 pof = "d" * 64
@@ -466,16 +466,16 @@ signoff = p.signoff_check({
                    "pfg": {"sof": {"region_id": p.EXPECTED_REGION_ID, "hash": pof}}},
     "persona_idle_b2": {"status": "pass", "sta_rows": 19, "sta_negative_rows": [], "sta_worst_slack": 0.033,
                         "root_partition_reused": True, "pfg": {"slot0_rbf": {"integrity": "OK", "device": p.DEVICE, "region_id": p.EXPECTED_REGION_ID, "hash": pof}}},
-    "persona_zx81_b2": {"status": "pass", "sta_rows": 19, "sta_negative_rows": [], "sta_worst_slack": 0.015,
+    "persona_pong_b2": {"status": "pass", "sta_rows": 19, "sta_negative_rows": [], "sta_worst_slack": 0.015,
                         "root_partition_reused": True, "pfg": {"slot0_rbf": {"integrity": "OK", "device": p.DEVICE, "region_id": p.EXPECTED_REGION_ID, "hash": pof}}},
-}, ("idle", "zx81"))
+}, ("idle", "pong"))
 shell = work / "shell.rbf"; shell.write_bytes(b"py-shell-rbf")
 idle = work / "idle.rbf"; idle.write_bytes(b"py-idle-rbf")
-zx81 = work / "zx81.rbf"; zx81.write_bytes(b"py-zx81-rbf")
+pong = work / "pong.rbf"; pong.write_bytes(b"py-pong-rbf")
 bundle = work / "bundle"
 p.export_bundle(bundle, record_bytes=rec, signoff=signoff, shell_rbf=shell,
-                persona_rbfs={"idle": idle, "zx81": zx81}, root_qdb_sha256="e"*64,
-                pof0={"region_id": p.EXPECTED_REGION_ID, "hash": pof}, static_shell=static_shell, personas=("idle", "zx81"))
+                persona_rbfs={"idle": idle, "pong": pong}, root_qdb_sha256="e"*64,
+                pof0={"region_id": p.EXPECTED_REGION_ID, "hash": pof}, static_shell=static_shell, personas=("idle", "pong"))
 p.pack_archive(bundle, pathlib.Path(sys.argv[3]), signing_key=pathlib.Path(sys.argv[4]))
 print(json.loads((bundle / "manifest.json").read_text())["package_id"])
 `
