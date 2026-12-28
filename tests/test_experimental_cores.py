@@ -66,8 +66,9 @@ class WantedTest(unittest.TestCase):
 
 class SpareSlotsTest(unittest.TestCase):
     def test_one_free_slot_is_left(self):
-        for ready, free, spare in ((True, (1, 2), 2), (True, (1, 0), 0), (False, (1, 1), 0)):
-            answer = dict(ready=ready, probes=[dict(free=count) for count in free] + [dict(error="unreachable")])
+        for fits, spare in (((1, 2), 2), ((1, 0), 0), ((0, 0), 0)):
+            # A free slot on a host that can't take the build doesn't count.
+            answer = dict(probes=[dict(free=3, fits=count) for count in fits] + [dict(free=1), dict(error="unreachable")])
             with patch.object(experimental.subprocess, "check_output", return_value=json.dumps(answer)):
                 self.assertEqual(experimental.spare_slots(), spare)
 

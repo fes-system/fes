@@ -190,8 +190,8 @@ def spare_slots():
     answer = json.loads(subprocess.check_output(
         [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "pick", "--edition", "pro",
          "--needs-vendor", "de25", "--json"], cwd=nq.ROOT, text=True, timeout=600))
-    # Not ready: no host has both a slot and the memory for one more build.
-    return max(0, sum(probe.get("free", 0) for probe in answer["probes"]) - 1) if answer["ready"] else 0
+    # A host that can't take a DE25 build, or has no memory for one, reports none.
+    return max(0, sum(probe.get("fits", 0) for probe in answer["probes"]) - 1)
 
 
 def catalog_row(target, official):

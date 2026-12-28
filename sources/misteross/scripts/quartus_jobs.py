@@ -419,6 +419,18 @@ def is_ready(p: dict, edition: str, workload: dict | None = None) -> bool:
     return not_ready_reason(p, edition, workload) is None
 
 
+def jobs_that_fit(p: dict, edition: str, workload: dict) -> int:
+    """How many such jobs a probed host can admit now, by slots and memory."""
+    need = workload["reserved_peak_gib"] * 1024 ** 2
+    count = 0
+    for count in range(1, p.get("free", 0) + 1):
+        if not is_ready(p, edition, workload):
+            return count - 1
+        p = dict(p, free=p["free"] - 1, reserved_kib=p.get("reserved_kib", 0) + need,
+                 committed_kib=p.get("committed_kib", 0) + need)
+    return count
+
+
 def dispatch_claim_still_fits(p: dict, edition: str, workload: dict | None = None) -> bool:
     """Whether a host can still admit the job after this dispatcher's claim.
 
@@ -753,7 +765,8 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = False,
          exclude: frozenset[str] = frozenset()) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
-    are always preferred when ready; among ready local hosts, fes-hetzner is
+    are always preferred when ready, and an eligible probe's ``fits`` says how
+    many such jobs it can admit now; among ready local hosts, fes-hetzner is
     chosen first when it can admit the job. Configured burst hosts are probed
     only with ``allow_burst`` and when no local host can admit the job. A job
     that declares ``--needs-vendor de25`` runs only on a host whose Terasic
@@ -771,7 +784,9 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = False,
     def ready(p):
         workload = _workload_for(command, edition, p["host"], revision)
         p["workload"] = workload
-        return is_ready(p, edition, workload) and check_toolchain(p)
+        fits = is_ready(p, edition, workload) and check_toolchain(p)
+        p["fits"] = jobs_that_fit(p, edition, workload) if fits else 0
+        return fits
 
     def rank(p):
         # A free slot below the memory threshold counts for nothing.
