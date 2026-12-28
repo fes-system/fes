@@ -37,6 +37,23 @@ func (s *Service) DiscProgress() DiscProgress {
 	return DiscProgress{}
 }
 
+// healthDuringDiscCopy asks the kit without waiting for the lifecycle, which a
+// copy holds far longer than a health request may take. It leaves the
+// connection's record alone.
+func (s *Service) healthDuringDiscCopy(ctx context.Context) (protocol.Health, error) {
+	s.targetMu.RLock()
+	client, ok := s.selectedClientLocked()
+	s.targetMu.RUnlock()
+	if !ok {
+		return protocol.Health{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+	}
+	health, err := client.Health(ctx)
+	if err != nil {
+		return protocol.Health{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	return health, nil
+}
+
 // PrepareDisc copies a game's disc to the kit without touching the running
 // core, so the menu can stay on screen until the disc is ready. The launch
 // after it finds the copy. A game without such a disc needs no preparation.
@@ -55,6 +72,8 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 		return err
 	}
 	defer release()
+	s.discProgress.Store(&DiscProgress{GameID: gameID})
+	defer s.discProgress.Store(nil)
 	if _, err := s.directCDEntry(ctx, game); err != nil {
 		return err
 	}

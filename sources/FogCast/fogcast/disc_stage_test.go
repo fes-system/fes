@@ -88,6 +88,11 @@ func TestAPsxDiscIsCopiedOnceBeforeItsLaunches(t *testing.T) {
 		if got := s.DiscProgress(); got.GameID != game.ID || got.DoneBytes < 16 || got.DoneBytes > size || got.TotalBytes != size {
 			t.Errorf("progress during the copy: %+v", got)
 		}
+		// The menu asks for health all the time, and a late answer makes it
+		// say that the host is unreachable.
+		if _, err := s.Health(ctx); err != nil {
+			t.Errorf("health during the copy: %v", err)
+		}
 	}
 	done, polled := make(chan struct{}), make(chan struct{})
 	go func() {
