@@ -22,6 +22,39 @@ func (f *fakeKitRebootController) PrepareKitReboot(ctx context.Context) (func(co
 	return f.prepare(ctx)
 }
 
+func (f *fakeKitRebootController) PrepareKitShutdown(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	return f.prepare(ctx)
+}
+
+func TestKitShutdownEndpoint(t *testing.T) {
+	finishCalls := 0
+	shutdown := &fakeKitRebootController{prepare: func(context.Context) (func(context.Context) error, *protocol.APIError) {
+		return func(context.Context) error { finishCalls++; return nil }, nil
+	}}
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager), httpapi.WithKitShutdown(shutdown))
+	post := func(handler http.Handler, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/kit/shutdown", nil)
+		req.Header.Set("Authorization", "Bearer bearer")
+		req.Header.Set(httpapi.KitLeaseHeader, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+	if resp := post(handler, "someone-else"); resp.Code != http.StatusForbidden || finishCalls != 0 {
+		t.Fatalf("without the lease: %d, finish calls %d", resp.Code, finishCalls)
+	}
+	if resp := post(handler, grant.Token); resp.Code != http.StatusAccepted || !resp.Flushed || finishCalls != 1 || resp.Body.String() != "{\"shutting_down\":true}\n" {
+		t.Fatalf("shutdown: %d %q, finish calls %d", resp.Code, resp.Body, finishCalls)
+	}
+	guarded, _, _, token, _ := updateFixture(t, true, nil, httpapi.WithKitShutdown(shutdown))
+	if resp := post(guarded, token); resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), `"UPDATE_CONFLICT"`) {
+		t.Fatalf("during an update: %d %q", resp.Code, resp.Body)
+	}
+}
+
 func TestKitRebootEndpoint(t *testing.T) {
 	t.Run("requires empty body and flushes 202 before finish", func(t *testing.T) {
 		manager := kitlease.New(time.Minute, func(context.Context) error { return nil })

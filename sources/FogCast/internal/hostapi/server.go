@@ -148,6 +148,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	session := newSessionCoordinator(service, config.remoteInput, config.media)
 	session.remoteInputFactory = config.remoteInputFactory
 	registerHardware(mux, service, session)
+	registerKitPower(mux, service, session)
 	uiEvents := newUIEventRing(uiEventRingCapacity)
 	registerDebugUIRoutes(mux, uiEvents)
 	streamHub := NewStreamHub()

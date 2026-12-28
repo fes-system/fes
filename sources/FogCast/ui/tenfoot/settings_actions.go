@@ -310,6 +310,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			}
 			a.factoryResetLocked()
 		}
+	case settingsPowerRestart, settingsPowerShutDown:
+		if cmd == CmdSelect {
+			a.selectPowerLocked(id)
+		}
 	case "add-target":
 		if cmd == CmdSelect {
 			a.addSettingsTargetLocked()

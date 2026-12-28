@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 
@@ -60,6 +61,7 @@ const (
 	developmentCoreRoot     = "/tmp/fogcast-development/core-packages"
 	targetIDFile            = "/media/fat/fogcast/target-id"
 	rebootCommand           = "/sbin/reboot"
+	poweroffCommand         = "/sbin/poweroff"
 	bootIDFile              = "/proc/sys/kernel/random/boot_id"
 	maintenanceMarkerFile   = "/run/fogcast/kit-maintenance.json"
 	maintenanceLockFile     = "/run/fogcast/kit-maintenance.lock"
@@ -495,6 +497,13 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 			func(ctx context.Context) error { return checkRebootCommand(ctx, rebootCommand) },
 			func(ctx context.Context) error { return guardedRebootFor(ctx, rebootCommand, "kit") },
 		),
+		// No reboot backstop here: its watchdog would start the kit again.
+		agent.WithKitShutdown(
+			func(ctx context.Context) error { return checkRebootCommand(ctx, poweroffCommand) },
+			func(ctx context.Context) error {
+				return exec.CommandContext(context.WithoutCancel(ctx), poweroffCommand).Run()
+			},
+		),
 	}
 	if dependencies.displayControl {
 		coordinatorOptions = append(coordinatorOptions, agent.WithSessionDisplayIPC(sessiondisplayipc.LauncherSocket, targetID))
@@ -504,7 +513,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithQuiet(kitquiet.Job), httpapi.WithStarting(kitstarting.Watch(ctx))}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithKitShutdown(coordinator), httpapi.WithQuiet(kitquiet.Job), httpapi.WithStarting(kitstarting.Watch(ctx))}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}
