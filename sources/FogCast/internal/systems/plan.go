@@ -18,6 +18,9 @@ type FolderPlan struct {
 	// outside every folder a system's name matched (a .bin or .zip at the
 	// top, say). Capped like the counts.
 	Unplaced int
+	// TimedOut is set when the plan ran out of time before it had listed
+	// every folder: it holds what was read by then.
+	TimedOut bool
 }
 
 // A PlannedFolder is one system's games in a folder plan. Path is the
@@ -60,6 +63,7 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 		if err := ctx.Err(); err != nil {
 			truncated = true
+			plan.TimedOut = true
 			return nil, err
 		}
 		entries, err := os.ReadDir(dir)

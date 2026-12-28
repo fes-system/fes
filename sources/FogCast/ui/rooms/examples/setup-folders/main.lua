@@ -35,6 +35,7 @@ local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
 local planning = nil     -- the folder being planned, until its answer comes
+local cut_short = nil    -- the place whose plan ran out of time, for the Found screen
 
 local function changed() generation = generation + 1 end
 
@@ -486,9 +487,14 @@ local function use_folder(path)
       changed(); publish()
       return
     end
+    cut_short = plan.timed_out and place_name(path) or nil
     if #(plan.systems or {}) == 0 then
       busy = false
-      note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      if plan.timed_out then
+        note = place_name(path) .. " took too long to look through. Pick a folder further in."
+      else
+        note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      end
       changed(); publish()
       return
     end
@@ -1362,8 +1368,8 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local sub = total > 0 and ((cut_short and ("FES ran out of time in " .. cut_short .. ": add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = cut_short and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

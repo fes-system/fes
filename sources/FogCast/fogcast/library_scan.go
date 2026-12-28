@@ -526,6 +526,9 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
+	// TimedOut: the host ran out of time listing the folder, and the plan
+	// holds only what it read.
+	TimedOut bool `json:"timed_out,omitempty"`
 }
 
 // GamesFolderPlanned is one system's part of a GamesFolderPlan. Path is the
@@ -577,7 +580,7 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 	defer cancel()
 	plan := systems.PlanFolder(planCtx, clean, order, exts, defaultSuggestionMaxCount)
 	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced}
+	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced, TimedOut: plan.TimedOut}
 	for _, p := range plan.Systems {
 		added := false
 		if info, err := os.Stat(p.Path); err == nil {

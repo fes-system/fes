@@ -142,3 +142,15 @@ func TestPlanFolderStopsListingWhenTimeRunsOut(t *testing.T) {
 		t.Fatalf("plan after time ran out = %+v", plan)
 	}
 }
+
+func TestPlanFolderSaysWhenItRanOutOfTime(t *testing.T) {
+	root := planTree(t, "NES/mario.nes")
+	if plan := PlanFolder(t.Context(), root, planOrder, planExts, 100); plan.TimedOut {
+		t.Fatalf("plan = %+v", plan)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if plan := PlanFolder(ctx, root, planOrder, planExts, 100); !plan.TimedOut {
+		t.Fatalf("plan after time ran out = %+v", plan)
+	}
+}

@@ -99,6 +99,7 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
+	TimedOut bool                 `json:"timed_out,omitempty"`
 }
 
 // GamesFolderPlanned is one system's folder in a GamesFolderPlan.
