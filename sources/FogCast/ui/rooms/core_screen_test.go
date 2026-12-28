@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
@@ -1286,5 +1287,37 @@ func TestCoreScreenStartsAnInstalledCoreWithNoLibraryEntry(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 0 {
 		t.Fatalf("Start on a blocked core = %+v", acts)
+	}
+}
+
+// The local package action cannot supply the DS card or its backup size.
+// Even with a reachable host the player needs to pick a game first.
+func TestCoreScreenNDSRequiresCardSelection(t *testing.T) {
+	d := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: protocol.NDSCore, Name: "Nintendo DS"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.NDSProfile},
+		ABI:    corepackage.Contract{ID: protocol.ComputerABIID, Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: protocol.NDSLoaderInterface, Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+		},
+	}
+	if !protocol.DeclaresNDS(d) {
+		t.Fatal("missing DS package contract")
+	}
+	core := localcores.FromInspection(corepackage.Inspection{PackageID: coreZXID, Descriptor: d}, "/installed/package")
+	local := &fakeLocalCores{cores: []localcores.Core{core}}
+	r := loadCoreScreen(t, &homeServices{}, "", protocol.NDSCore, Options{Local: local})
+	f := stepUntil(t, r, coreScreenSettled)
+	if core.Launchable || !frameHas(f, "paired launcher") || frameHas(f, "Ready") ||
+		frameHas(f, "Cassette") || frameHas(f, "Set it up") {
+		t.Errorf("DS package with no card: %+v\n%s", core, frameText(f))
+	}
+	r.Activate("start")
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("DS start without a card: %+v", acts)
 	}
 }

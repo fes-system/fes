@@ -420,6 +420,11 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 			return "parts", "Needs a video part", false
 		}
 	}
+	// The package alone cannot start a DS session. The paired launcher
+	// supplies both a scanned card and its backup capacity.
+	if d.Core.ID == protocol.NDSCore {
+		return "unsupported", "Choose a DS game in the paired launcher", false
+	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
 	// library path splices the machine ROM after package identity is fixed, but
 	// the local path only loads the installed archive.

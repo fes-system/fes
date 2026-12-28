@@ -705,6 +705,9 @@ including raw cards added beside an indexed archive. Installation
 returns the player to card selection on Home. DS packages cannot
 create title-only library entries through generic core setup. Their
 launch identity comes from a scanned card and its explicit selection.
+The kit reports this package as unsupported for a standalone launch.
+Its core screen directs the player to the paired launcher. That launcher
+checks the installed package against the target before offering it.
 
 The [paired SDL launcher](launcher-host.md#ds-play-in-the-paired-sdl-launcher)
 offers explicit selection on the Details screen of an online raw card.
