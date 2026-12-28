@@ -34,7 +34,7 @@ func (f *fakeGamesPlaces) ForgetUSBGameDrive(id string) error {
 	return nil
 }
 
-func (f *fakeGamesPlaces) BrowseGamesFolder(path string) (fogcast.GamesFolderListing, error) {
+func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (fogcast.GamesFolderListing, error) {
 	if path != "/run/fogcast/usb/AAAA" {
 		return fogcast.GamesFolderListing{}, fogcast.ErrBrowseOutside
 	}

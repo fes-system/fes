@@ -67,7 +67,10 @@ func (c *Client) BrowseGamesFolder(ctx context.Context, path string) (GamesFolde
 	values := url.Values{}
 	values.Set("path", path)
 	var result GamesFolderListing
-	if err := c.getJSON(ctx, "/api/v1/library/browse?"+values.Encode(), &result); err != nil {
+	// Listing a folder on a slow share and counting what its folders hold
+	// can take the host up to browseCountBudget and more: wait as long as
+	// for a launch.
+	if err := c.doJSONWith(ctx, c.launchHTTP, http.MethodGet, "/api/v1/library/browse?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
 		return GamesFolderListing{}, err
 	}
 	if result.Folders == nil {

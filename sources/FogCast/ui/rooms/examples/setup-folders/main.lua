@@ -1204,6 +1204,7 @@ local function draw_list(g, x, y, w, bottom, rows, focus_at)
 end
 
 local function folder_detail(f)
+  if f.uncounted then return "" end -- the share took too long to count it
   if (f.files or 0) > 0 then return plural(f.files, "file") end
   if (f.folders or 0) > 0 then return plural(f.folders, "folder") end
   return "empty"

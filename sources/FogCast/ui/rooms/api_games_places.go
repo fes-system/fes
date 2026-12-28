@@ -32,9 +32,10 @@ var errNoGamesPlaces = errors.New("network shares and USB drives are not availab
 // two seconds, and a slow share can take a while to list.
 const gamesPlaceCallTimeout = 30 * time.Second
 
-// planFolderCallTimeout is longer: the host lists the folders of a share to
-// plan it, for up to 40 s, and hostclient waits 60 s for that answer.
-const planFolderCallTimeout = 70 * time.Second
+// slowShareCallTimeout is longer, for calls that list a share: the host
+// plans a folder for up to 40 s and counts a listing's folders for up to
+// 20 s after listing it, and hostclient waits 60 s for either answer.
+const slowShareCallTimeout = 70 * time.Second
 
 func (r *Instance) installGamesPlacesAPI(t *lua.LTable) {
 	r.L.SetFuncs(t, map[string]lua.LGFunction{
@@ -211,7 +212,7 @@ func (r *Instance) libraryBrowse(L *lua.LState) int {
 	// Opening a folder means the plan of the folder before is no longer
 	// wanted; on a share it would hold up this listing.
 	r.stopPlan()
-	r.gamesPlaceCall("library.browse", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+	r.gamesPlaceCallWithin("library.browse", slowShareCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		return svc.BrowseGamesFolder(ctx, path)
 	})
 	return 0
@@ -225,7 +226,7 @@ func (r *Instance) libraryPlanFolder(L *lua.LState) int {
 	r.stopPlan()
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.planCancel = cancel
-	r.gamesPlaceCallIn(ctx, "library.plan_folder", planFolderCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+	r.gamesPlaceCallIn(ctx, "library.plan_folder", slowShareCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		defer cancel()
 		return svc.PlanGamesFolder(ctx, path)
 	})
