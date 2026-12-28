@@ -230,12 +230,12 @@ The update manifest keeps its existing field set; build-pass evidence lives in
 `evidence.json`, bound to the verified image receipts. Source revisions identify
 provenance, not a requirement for matching host software.
 
-An optional core, currently Atari ST, can miss timing without failing
+An optional core (`optional = true` in its recipe) can miss timing without failing
 `make build` or `make dev`. The build prints a `WARNING:` block
 naming the core, the reason (`timing-not-met`, `build-failed`, or `skipped`),
 and any seeds and clock figures, then continues. `FES_SKIP_OPTIONAL_CORES=1`
-or `FES_SKIP_CORES=fes.atari-st` skips that producer before place-and-route,
-which is the fast path for an image of a pull request that does not change ST.
+or `FES_SKIP_CORES=<core id>` skips that producer before place-and-route,
+which is the fast path for an image of a pull request that does not change that core.
 `FES_REQUIRE_ALL_CORES=1` makes any optional miss fatal. Set it for a release
 or factory image that must contain every selected core, and on `make verify`
 when that image must be rejected if an optional core was left out. Verify
@@ -373,8 +373,8 @@ For an image that selects supported playable packages, it checks every selected
 package's exact identity, verifies that it is installed and selected by exactly
 one matching host-library entry, launches each entry through the persistent
 session API, sends its core-specific input sequence, and stops back to idle.
-The full expanded package set retains all seven current Pong, ZX81, Coleco,
-SMS, SG-1000, C64 and Spectrum lanes. Missing or unexpected selection files
+The full expanded package set retains the Pong, ZX81, Coleco,
+C64 and Spectrum lanes. Missing or unexpected selection files
 and selections that disagree with `inputs.json` are errors. `inputs.json` is
 required; older selection directories without it are rejected. The runner
 always stops an active session during cleanup. It does not infer video

@@ -44,7 +44,7 @@ def prepare(bench, output=None):
     runtime = ROOT.parent / "libmister-runtime/src/native/generated/fes_computer.hpp"
     (output / "fes_computer.hpp").write_bytes(runtime.read_bytes())
     sources = [HERE / "fes_de25_computer.v", HERE / "video.v",
-               SHARED_RTL / "fes_computer_mailbox.v",
+               SHARED_RTL / "fes_de25_computer_transport.v", SHARED_RTL / "fes_computer_mailbox.v",
                ZX81 / "zx81_keyboard.v", SHARED_RTL / "zx81_machine_clock.v",
                ZX81 / "zx81_machine.sv", *adapted]
     sources += [Z80 / (name + ".sv") for name in
@@ -70,7 +70,7 @@ def run(bench):
                     str(observers), "-O3", "--top-module", "fes_de25_computer",
                     "-Wno-UNOPTFLAT", "-Wno-CASEINCOMPLETE", "-Wno-WIDTHTRUNC",
                     "-Wno-WIDTHEXPAND", "-Wno-PINCONNECTEMPTY", "-Wno-IMPLICITSTATIC",
-                    "-Wno-CASEX", "-I" + str(HERE), "-I" + str(HERE / "generated"),
+                    "-Wno-CASEX", "-I" + str(HERE), "-I" + str(HERE / "generated"), "-I" + str(SHARED_RTL),
                     "-I" + str(COMMON / "generated"), "-I" + str(ZX81), "-I" + str(Z80),
                     "-MAKEFLAGS", "OPT_FAST=-O3",
                     "-CFLAGS", "-O3 -I" + str(output) + " -I" + str(HERE) + " -I" + str(HERE / "generated"),
@@ -113,7 +113,7 @@ def run_min_standard():
     # 2. Full-system simulation of fes_de25_zx81_min_standard with real OpenROM.
     sources = [
         HERE / "fes_de25_zx81_min_standard.v",
-        HERE / "fes_de25_computer.v",
+        SHARED_RTL / "fes_de25_computer_transport.v",
         SHARED_RTL / "fes_zx81_min_core.v",
         SHARED_RTL / "fes_zx81_raw_capture.v",
         SHARED_RTL / "fes_computer_mailbox.v",

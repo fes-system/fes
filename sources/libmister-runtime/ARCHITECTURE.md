@@ -1945,6 +1945,38 @@ Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
 
+### DE25 Linux PC Engine CD
+
+The `mister.fes-pce` package runs its own drive in RTL. Its MiSTer shell
+advertises up to 900 MiB for a bound library disc, including firmware
+and metadata. A normal cartridge keeps the shell's ordinary size checks.
+The runtime accepts two disc extensions from FogCast.
+
+* `iso` contains one `FESBOOT1` download of a 256 KiB System Card on index
+  0 followed by complete 2048-byte Mode 1 sectors. The digest covers only
+  those sectors, as with other shell boot ROMs.
+* `pcd` is the internal stream type for a BIN/CUE or CHD launch. The
+  `FESPCD2` table, 256 KiB System Card and all raw sectors share the same
+  digest and validation as on DE10. At least one data track is required.
+
+The runtime checks the staged file and the core's wide PCE identity, file
+slot 0 and matching SD slot 0 before sending the card. Only a drive listing
+`PCD` on that slot accepts the raw stream. The shell keeps the console in
+reset during the card download and read-only mount. Its normal SD worker
+serves bursts from the verified descriptor even after the agent unlinks
+the staged path. Stop joins the worker and closes the file. Replacing a
+disc during a session also pulses the shell reset to discard any pending SD
+request before the new media takes over. No save record is created.
+
+An ISO maps directly to 512-byte SD blocks. For mixed discs, block 0 holds
+little-endian 32-bit words. Word 0 stores the track count in the high byte
+and sector count in the low 24 bits. Words 1 through N store each track's
+index-1 LBA and set bit 31 for data tracks. Sector L starts at block
+`1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
+from raw offset 16) or five for audio (2352 PCM bytes and 208 zero bytes).
+Pregaps and the rest of each 4096-byte stride read as zeros. The worker
+rejects unreadable sectors and requests that cross a stride or lead-out.
+
 ### MiSTer Sega CD on DE10 and DE25 Linux
 
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A

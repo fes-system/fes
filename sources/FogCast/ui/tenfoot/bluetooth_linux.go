@@ -43,6 +43,7 @@ type btAgentStatusJSON struct {
 	PairingRemainingMS int64               `json:"pairing_remaining_ms"`
 	ConnectedCount     int                 `json:"connected_count"`
 	Devices            []btAgentDeviceJSON `json:"devices"`
+	PairedAddress      string              `json:"paired_address,omitempty"`
 }
 
 type linuxBluetoothController struct {
@@ -144,6 +145,7 @@ func (c *linuxBluetoothController) applyWireStatus(wire btAgentStatusJSON) {
 		DongleName:      wire.AdapterName,
 		PairingActive:   wire.PairingActive,
 		ConnectedCount:  wire.ConnectedCount,
+		PairedAddress:   wire.PairedAddress,
 	}
 	var until time.Time
 	if wire.PairingActive && wire.PairingRemainingMS > 0 {

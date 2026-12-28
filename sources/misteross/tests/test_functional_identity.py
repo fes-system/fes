@@ -74,8 +74,8 @@ class FunctionalColecoTests(unittest.TestCase):
                 record()
 
     def test_all_producers_support_real_module_root_without_relabeling(self):
-        from scripts import build_fes_pong, build_fes_zx81_oss, build_fes_sms_oss, build_fes_sg1000_oss
-        producers = (build_fes_pong, build_fes_zx81_oss, coleco, build_fes_sms_oss, build_fes_sg1000_oss)
+        from scripts import build_fes_pong, build_fes_zx81_oss, build_fes_c64_oss
+        producers = (build_fes_pong, build_fes_zx81_oss, coleco, build_fes_c64_oss)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = Path(__file__).resolve().parents[1]
@@ -85,9 +85,6 @@ class FunctionalColecoTests(unittest.TestCase):
                 if source_path.is_dir():
                     shutil.copytree(source_path, root / relative, ignore=de10_copy_ignore(source))
             shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in build_fes_zx81_oss.PARENT_CONFIG:
-                (root / relative).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source.parents[1] / relative, root / relative)
             def git(*args):
                 return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
             git("init", "-q")
@@ -105,6 +102,9 @@ class FunctionalColecoTests(unittest.TestCase):
                 path = root / name
                 if path.exists():
                     path.rename(module / name)
+            for relative in build_fes_zx81_oss.PARENT_CONFIG:
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source.parents[1] / relative, root / relative)
             git("add", "-A")
             git("commit", "-qm", "import")
             (root / "unrelated-user-work").write_text("preserve")
@@ -118,12 +118,8 @@ class FunctionalColecoTests(unittest.TestCase):
                     self.assertEqual(json.loads(record)["source_path"], "sources/misteross")
                     self.assertEqual(build_identity(old[producer]), build_identity(record))
                     self.assertEqual(producer._require_clean_source(module), (repository, revision))
-                    if producer is build_fes_sms_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
-                                     "cores/fes-sms/toolchain.lock")
-                    elif producer is build_fes_sg1000_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
-                                     "cores/fes-sg1000/toolchain.lock")
+                    if producer is build_fes_c64_oss:
+                        relatives = ("scripts/fes_build_common.py", "cores/fes-c64/toolchain.lock")
                     elif producer is coleco:
                         relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/z80/fes_z80_engine.sv",
                                      "cores/fes-coleco/toolchain.lock")

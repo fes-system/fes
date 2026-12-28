@@ -3,7 +3,7 @@
 Use this lane to prove that a small Cyclone V design synthesizes, places and
 routes with the pinned Yosys, nextpnr-mistral and Mistral tools.
 
-This is not how you change Coleco, SMS, ZX81, Pong or any other described
+This is not how you change Coleco, ZX81, Pong or any other described
 package. That job is [Cores](cores.md). The stitch rules and compiler identity
 live in [the architecture](architecture.md). What each existing experiment
 proved is the [experiment catalog](oss-experiments.md).
@@ -54,7 +54,7 @@ Leave the HIP prefix for Pong and for freeze-scaffold pass 2. After
 `make toolchain-fes`, run `make toolchain` again before a generic experiment
 if you need the GPU-off tools back.
 
-Coleco, SMS, SG-1000 and ZX81 HIP tools install under other prefixes. They
+Coleco and ZX81 HIP tools install under other prefixes. They
 are not this lane. See [Cores](cores.md).
 
 `make sim` and `make oss` reject a set `FES_TOOLCHAIN_CACHE_ROOT`. The shared
@@ -236,12 +236,10 @@ does not seal `fes.zx81`.
 
 Each package's functional key covers the `scripts/` source closure. Its 128-bit
 `BUILD_ID` is chparam'd into the netlist, so an unrelated script edit changes
-placement. On main's #436 closure, SG-1000 seed 3 reached 48.93 MHz against
+placement. On main's #436 closure, the since removed SG-1000 core's seed 3 reached 48.93 MHz against
 the 52.224 MHz system constraint. At the PR closure, the 12-seed sweep passed
-10 seeds; seeds 2 and 11 failed. The SG-1000 producer now tries seeds 12, 5, 4, 8, 10, 1, 6, 9
-in order and keeps the first route meeting its 52.224 MHz system, 12.288 MHz
-audio and 74.25 MHz pixel constraints.
-Pong similarly tries seeds 1 through 8 for its pixel constraint. The described
+10 seeds; seeds 2 and 11 failed.
+Pong tries seeds 1 through 8 for its pixel constraint. The described
 menu package tries seed 5 first, then 1, 2, 3, 4, 6, 7, 8. Each winner still
 passes the producer's full timing, resource, and package evidence checks.
 

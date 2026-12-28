@@ -73,8 +73,6 @@ Absent from `official.toml` today:
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
   [config/cores.toml](../config/cores.toml), never from this spec.
-- `fes.sms` and `fes.sg1000`. Their development recipes remain; they are
-  outside the first-party catalog.
 - `fes.menu`. MENU is factory display firmware, installed with the
   default image.
 
@@ -155,7 +153,7 @@ The steps, in the order `setup.go` walks them:
 | Network | `example.setup-network` | Shown only when the kit has no wired address. Continue appears once DHCP gives an address. Continue offline skips Update. When the host can set a static address, the step also offers **Set a static address**. |
 | Update | `example.setup-update` | Shown only when setup is not offline. Setup grows the data partition to fill the card, then updates kit software, the system image, and installed cores. The lane button on this step switches Stable or Nightly. Experimental stays in Settings. |
 | Start | `example.setup-start` | **Get me playing** walks the guided steps. **Set up myself** goes straight to Ready. |
-| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. Ticked rows install together with their starter games when the catalog lists those games. |
+| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. Ticked rows install together with their starter games when the catalog lists those games. Opening it refreshes the catalog, which also brings installed systems any free files listed since; their rows name the free files they hold, and a system still missing one can be installed again. |
 | Games folders | `example.setup-folders` | Guided path. Choose or confirm a games folder for each computer family, then scan. FES only reads chosen folders; it never moves, renames or creates files. |
 | Ready | `example.setup-ready` | Summary of games, machines ready to start, machines that still need firmware files, and games per machine. Finish writes the first-run marker and opens Home. |
 
@@ -206,7 +204,7 @@ More use the catalog table the launcher injects as the global
 
 | Call | Role |
 | --- | --- |
-| `catalog.snapshot([refresh,] fn)` | Sources, cores, rooms, themes, jobs and starter games. Each core row can carry `firmware_file` and the `firmware` objects the catalog serves for it. |
+| `catalog.snapshot([refresh,] fn)` | Sources, cores, rooms, themes, jobs and starter games. Each core row can carry `firmware_file` and the `firmware` objects the catalog serves for it, each with a `state` of `held` or `missing` after a refresh (empty when not known). |
 | `catalog.install_core(source_id, core_id, fn)` | Queue a core install. The catalog manager also installs that core's catalog firmware when entries exist. |
 | `catalog.install_starter_game(source_id, game_id, fn)` | Queue a starter-game install on kits that keep starter games in their own folders. |
 | `catalog.remove_core(core_id)` | Remove an installed core where the snapshot says removal is allowed. |

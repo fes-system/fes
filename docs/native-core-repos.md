@@ -97,6 +97,21 @@ It counts each failed rule once, including rules with both a display
 crossing and a memory or audio crossing. A compile-only run retains the
 raw findings and cannot qualify a package.
 
+The DS audio source shares the Bank B port reset. Its timed release
+destinations identify the live bits in the held stereo sample. With
+direct DAC output, bits 6–15 and 22–31 carry the two 10-bit channels.
+Selectable speaker attenuation can shift each channel right by six,
+so all 32 positions can carry data. Only the original reviewed pair
+of bus and mixer sources may use the narrower set. Check the staged
+bytes against both inventories and require all 32 bits on any change
+to either source. The fitted query follows every live bit to its matching
+PCM bit on the audio PLL. It checks setup, hold and data delay in
+each of four operating conditions, including
+the effective 10 ns maximum, 0 ns minimum and 10 ns data delay.
+The [scanout review](../sources/misteross/boards/de25nano/scanout/min_scanout_findings.py)
+requires the same width in the two-stage stereo crossing. A missing
+bit, a different combination of bits or a mismatch stops export.
+
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
 reads that file from the family repository at its pin.
@@ -255,10 +270,26 @@ Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
 
+## The Atari ST
+
+The Atari ST followed the same steps into
+[fes-atari-st](https://github.com/fes-system/fes-atari-st). Two things were new:
+
+- **A factory video part.** Its recipe has a `[recipes.video_part]` table that
+  names the part's producer and an adapter module, so
+  `scripts/factory_video_parts.py` checks the part without importing the core.
+- **Verilator waivers.** A family keeps its own in
+  `cores/fes-<family>/sim/verilator-5054.vlt`; `verilator_waivers.lint_config()`
+  adds that file to fes's.
+
+The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
+fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
+the runtime descriptors.
+
 ## Contributor how-to
 
 An in-tree family is one that `config/core-recipes.toml` lists in `families`
-(the C64 while it moves). A family repository must pin `fes_ref`;
+(the C64 and the ZX81 while they move). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word

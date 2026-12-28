@@ -11,18 +11,19 @@ import (
 	"strings"
 )
 
-// ROM describes a single MAME ROM entry required by a Model 3 Step 1.0 set.
+// ROM describes a single MAME ROM entry required by a Model 3 set.
 type ROM struct {
 	Name string
 	Size int64
 	CRC  uint32
 }
 
-// Set describes a supported Sega Model 3 Step 1.0 MAME ROM set.
+// Set describes a supported Sega Model 3 Step 1.0 or Step 1.5 MAME ROM set.
 type Set struct {
 	Name         string
 	Title        string
 	Parent       string
+	Stepping     uint32
 	InputMode    uint32
 	InitSysP1    uint32
 	InitAdcLo    uint32
@@ -52,7 +53,7 @@ func (s *Set) allROMs() []ROM {
 	return out
 }
 
-// LookupSet returns the Model 3 Step 1.0 definition for a set name (case-insensitive).
+// LookupSet returns the Model 3 definition for a set name (case-insensitive).
 func LookupSet(name string) *Set {
 	key := strings.ToLower(strings.TrimSuffix(path.Base(name), path.Ext(name)))
 	if s, ok := setsByName[key]; ok {
@@ -61,10 +62,11 @@ func LookupSet(name string) *Set {
 	return nil
 }
 
-// MergedClones returns all Step 1.0 clone sets whose Parent matches parentName,
-// sorted by set name.
+// MergedClones returns all supported clone sets whose Parent matches parentName,
+// sorted by set name. parentName may be an unsupported Step 2.0 merged archive
+// (for example "vs2.zip" hosting Step 1.5 "vs215" and "vs215o").
 func MergedClones(parentName string) []*Set {
-	key := strings.ToLower(parentName)
+	key := strings.ToLower(strings.TrimSuffix(path.Base(parentName), path.Ext(parentName)))
 	var out []*Set
 	for _, s := range setsByName {
 		if s.Parent != "" && strings.ToLower(s.Parent) == key {
@@ -73,6 +75,11 @@ func MergedClones(parentName string) []*Set {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// HasMergedClones reports whether parentName hosts any supported merged clones.
+func HasMergedClones(parentName string) bool {
+	return len(MergedClones(parentName)) > 0
 }
 
 // HasAllROMs checks ZIP directory metadata (CRC32+size then basename+size) to
@@ -152,6 +159,25 @@ var (
 	bassSoundPrg     = ROM{"epr-20313.21", 512 << 10, 0x863a7857}
 	bassSoundSamples = [2]ROM{{"mpr-20268.22", 4 << 20, 0x3631e93e}, {"mpr-20269.24", 4 << 20, 0x105a3181}}
 
+	vs2VROM = [16]ROM{
+		{"mpr-19787.26", 2 << 20, 0x856cc4ad}, {"mpr-19788.27", 2 << 20, 0x72ef970a},
+		{"mpr-19789.28", 2 << 20, 0x076add9a}, {"mpr-19790.29", 2 << 20, 0x74ce238c},
+		{"mpr-19791.30", 2 << 20, 0x75a98f96}, {"mpr-19792.31", 2 << 20, 0x85c81633},
+		{"mpr-19793.32", 2 << 20, 0x7f288cc4}, {"mpr-19794.33", 2 << 20, 0xe0c1c370},
+		{"mpr-19795.34", 2 << 20, 0x90989b20}, {"mpr-19796.35", 2 << 20, 0x5d1aab8d},
+		{"mpr-19797.36", 2 << 20, 0xf5edc891}, {"mpr-19798.37", 2 << 20, 0xae2da90f},
+		{"mpr-19799.38", 2 << 20, 0x92b18ad7}, {"mpr-19800.39", 2 << 20, 0x4a57b16c},
+		{"mpr-19801.40", 2 << 20, 0xbeb79a00}, {"mpr-19802.41", 2 << 20, 0xf2c3a7b7},
+	}
+	vs2Banks = [][4]ROM{
+		{{"mpr-19772.4", 4 << 20, 0x6db7b9d0}, {"mpr-19771.3", 4 << 20, 0x189c510f}, {"mpr-19770.2", 4 << 20, 0x91f690b0}, {"mpr-19769.1", 4 << 20, 0xdc020031}},
+		{{"mpr-19776.8", 4 << 20, 0x5b31c7c1}, {"mpr-19775.7", 4 << 20, 0xa6b32bd9}, {"mpr-19774.6", 4 << 20, 0x1d61d287}, {"mpr-19773.5", 4 << 20, 0x4e381ae7}},
+		{{"mpr-19780.12", 4 << 20, 0x38508791}, {"mpr-19779.11", 4 << 20, 0x2242b21b}, {"mpr-19778.10", 4 << 20, 0x2192b189}, {"mpr-19777.9", 4 << 20, 0xc8f216a6}},
+		{{"mpr-19784.16", 4 << 20, 0xa1cc70be}, {"mpr-19783.15", 4 << 20, 0x47c3d726}, {"mpr-19782.14", 4 << 20, 0x43b43eef}, {"mpr-19781.13", 4 << 20, 0x783213f4}},
+	}
+	vs2SoundPrg     = ROM{"epr-19807.21", 512 << 10, 0x9641cbaf}
+	vs2SoundSamples = [2]ROM{{"mpr-19785.22", 4 << 20, 0xe7d190e3}, {"mpr-19786.24", 4 << 20, 0xb08d889b}}
+
 	setsByName = map[string]*Set{
 		"vf3": {
 			Name: "vf3", Title: "Virtua Fighter 3 (Revision D)",
@@ -227,6 +253,61 @@ var (
 			VROM:         bassVROM,
 			SoundPrg:     bassSoundPrg,
 			SoundSamples: bassSoundSamples,
+		},
+		"vs215": {
+			Name: "vs215", Title: "Virtua Striker 2 (Step 1.5)", Parent: "vs2",
+			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-19897.20", 512 << 10, 0x25a722a9}, {"epr-19898.19", 512 << 10, 0x4389d9ce}, {"epr-19899.18", 512 << 10, 0x8cc2be9f}, {"epr-19900.17", 512 << 10, 0x8fb6045d}},
+			BankedCrom:   vs2Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs2SoundPrg,
+			SoundSamples: vs2SoundSamples,
+		},
+		"vs215o": {
+			Name: "vs215o", Title: "Virtua Striker 2 (Step 1.5, older)", Parent: "vs2",
+			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-19803.20", 512 << 10, 0x1e55a5b8}, {"epr-19804.19", 512 << 10, 0xbbaca578}, {"epr-19805.18", 512 << 10, 0xd9e40606}, {"epr-19806.17", 512 << 10, 0x95e1b970}},
+			BankedCrom:   vs2Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs2SoundPrg,
+			SoundSamples: vs2SoundSamples,
+		},
+		"vs29815": {
+			Name: "vs29815", Title: "Virtua Striker 2 '98 (Step 1.5)", Parent: "vs298",
+			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom: [4]ROM{{"epr-20912.20", 512 << 10, 0xcd2c0538}, {"epr-20911.19", 512 << 10, 0xacb8fd97}, {"epr-20910.18", 512 << 10, 0xdc75a2e3}, {"epr-20909.17", 512 << 10, 0x3dff0d7e}},
+			BankedCrom: [][4]ROM{
+				{{"mpr-20894.4", 4 << 20, 0x09c065cc}, {"mpr-20893.3", 4 << 20, 0x5c83dcaa}, {"mpr-20892.2", 4 << 20, 0x8e5d3fe7}, {"mpr-20891.1", 4 << 20, 0x9ecb0b39}},
+				vs2Banks[1],
+				{{"mpr-20898.12", 4 << 20, 0x94040d37}, {"mpr-20897.11", 4 << 20, 0xc5cf067a}, {"mpr-20896.10", 4 << 20, 0xbf1cbd5e}, {"mpr-20895.9", 4 << 20, 0x9b51cbf5}},
+				{{"mpr-20902.16", 4 << 20, 0xf4d3ff3a}, {"mpr-20901.15", 4 << 20, 0x3492ddc8}, {"mpr-20900.14", 4 << 20, 0x7a38b571}, {"mpr-20899.13", 4 << 20, 0x65422425}},
+			},
+			VROM:         vs2VROM,
+			SoundPrg:     ROM{"epr-20921.21", 512 << 10, 0x30f032a7},
+			SoundSamples: [2]ROM{{"mpr-20903.22", 4 << 20, 0xe343e131}, {"mpr-20904.24", 4 << 20, 0x21a91b84}},
+		},
+		"vs29915": {
+			Name: "vs29915", Title: "Virtua Striker 2 '99.1 (Step 1.5)", Parent: "vs2v991",
+			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom: [4]ROM{{"epr-21534b.20", 512 << 10, 0xf38c3e61}, {"epr-21533b.19", 512 << 10, 0x7b1c05a1}, {"epr-21532b.18", 512 << 10, 0xbbeaa8c2}, {"epr-21531b.17", 512 << 10, 0x62de9df5}},
+			BankedCrom: [][4]ROM{
+				{{"mpr-21500.4", 4 << 20, 0x8c43964b}, {"mpr-21499.3", 4 << 20, 0x2cc4c1f1}, {"mpr-21498.2", 4 << 20, 0x4f53d6e0}, {"mpr-21497.1", 4 << 20, 0x8ea759a1}},
+				{{"mpr-21504.8", 4 << 20, 0x7aae557e}, {"mpr-21503.7", 4 << 20, 0xc9e1de6b}, {"mpr-21502.6", 4 << 20, 0x921486be}, {"mpr-21501.5", 4 << 20, 0x08bc2185}},
+				{{"mpr-21508.12", 4 << 20, 0x2e8f798e}, {"mpr-21507.11", 4 << 20, 0x1d8eb68b}, {"mpr-21506.10", 4 << 20, 0x2c1477c7}, {"mpr-21505.9", 4 << 20, 0xe169ff72}},
+				{{"mpr-21512.16", 4 << 20, 0x7cb2b05c}, {"mpr-21511.15", 4 << 20, 0x5ad9660c}, {"mpr-21510.14", 4 << 20, 0xf47489a4}, {"mpr-21509.13", 4 << 20, 0x9a65e6b4}},
+			},
+			VROM: [16]ROM{
+				{"mpr-21515.26", 2 << 20, 0x8ce9910b}, {"mpr-21516.27", 2 << 20, 0x8971a753},
+				{"mpr-21517.28", 2 << 20, 0x55a4533b}, {"mpr-21518.29", 2 << 20, 0x4134026c},
+				{"mpr-21519.30", 2 << 20, 0xef6757de}, {"mpr-21520.31", 2 << 20, 0xc53be8cc},
+				{"mpr-21521.32", 2 << 20, 0xabb501dc}, {"mpr-21522.33", 2 << 20, 0xe3b79973},
+				{"mpr-21523.34", 2 << 20, 0xfe4d1eac}, {"mpr-21524.35", 2 << 20, 0x8633b6e9},
+				{"mpr-21525.36", 2 << 20, 0x3c490167}, {"mpr-21526.37", 2 << 20, 0x5fe5f9b0},
+				{"mpr-21527.38", 2 << 20, 0x10d0fe7e}, {"mpr-21528.39", 2 << 20, 0x4e346a6c},
+				{"mpr-21529.40", 2 << 20, 0x9a731a00}, {"mpr-21530.41", 2 << 20, 0x78400d5e},
+			},
+			SoundPrg:     ROM{"epr-21539a.21", 512 << 10, 0xa1d3e00e},
+			SoundSamples: [2]ROM{{"mpr-21513.22", 4 << 20, 0xcca1cc00}, {"mpr-21514.24", 4 << 20, 0x6cedd292}},
 		},
 	}
 )
@@ -373,6 +454,7 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	hdr := Header{
 		Version:   Version,
 		InputMode: s.InputMode,
+		Stepping:  s.Stepping,
 		InitSysP1: s.InitSysP1,
 		InitSysB1: DefaultSysB1,
 		InitAdcLo: initAdcLo,
