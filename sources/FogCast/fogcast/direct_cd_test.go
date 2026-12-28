@@ -130,7 +130,7 @@ func TestPceCDScannedDE25DiscStreams(t *testing.T) {
 	if err != nil || len(games) != 2 {
 		t.Fatalf("scanned %+v, %v", games, err)
 	}
-	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "pce_cd_system_card") || s.PlatformLaunchable(protocol.PceCDPlatform) {
+	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "BIOS folder of your PC Engine CD games folder") || s.PlatformLaunchable(protocol.PceCDPlatform) {
 		t.Fatalf("launched without System Card: %v", err)
 	}
 	s.pceCDSystemCard = filepath.Join(t.TempDir(), "syscard.pce")

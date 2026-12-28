@@ -132,7 +132,8 @@ sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. PSX
 launches discs
 ([core package library](../sources/FogCast/docs/core-package-library.md)).
 Neo Geo launches `.neo` cartridges and MAME set zips only with the user's own
-BIOS folder (FogCast `[firmware] neogeo_bios`); FES never ships the BIOS.
+BIOS: the `BIOS` folder of the Neo Geo games folder, which the games page fills
+from MAME's `neogeo.zip`, or FogCast `[firmware] neogeo_bios`; FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at

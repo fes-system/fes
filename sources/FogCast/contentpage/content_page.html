@@ -91,7 +91,7 @@ pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-
 
   <div id="bios-part" class="hidden">
     <h2>BIOS files</h2>
-    <p class="muted">Some systems need a BIOS or system ROM from the real machine. Upload yours here (a ZIP holding it works too), then choose it on the TV in the system's Set up.</p>
+    <p class="muted">Some systems need a BIOS or system ROM from the real machine. Upload yours here; a ZIP holding it works too. Where a row says FES uses it by itself, that's all. Otherwise choose it on the TV in the system's Set up.</p>
     <table>
       <thead><tr><th>System</th><th>Takes</th><th>On this FES</th><th></th></tr></thead>
       <tbody id="bios"></tbody>
@@ -328,13 +328,19 @@ function render() {
   biosBody.replaceChildren();
   for (const need of bios) {
     const row = biosBody.insertRow();
-    row.insertCell().textContent = need.core;
+    row.insertCell().textContent = need.core + (need.label ? " · " + need.label : "") + (need.optional ? " (optional)" : "");
     const takes = row.insertCell();
     takes.className = "muted";
-    takes.textContent = need.sizes.map(size).join(" or ");
+    const sizes = need.sizes.map(size).join(" or ");
+    takes.textContent = need.names && need.names.length ? need.names.join(" or ") + " · " + sizes : sizes;
+    if (need.hint) {
+      const hint = document.createElement("div");
+      hint.textContent = "Tip: " + need.hint + ".";
+      takes.append(hint);
+    }
     const here = row.insertCell();
     if (need.files.length) {
-      here.textContent = need.files.join(", ");
+      here.textContent = need.files.join(", ") + (need.auto ? " · FES uses it by itself" : "");
     } else {
       here.className = "muted";
       here.textContent = need.built_in ? "None yet · FES uses " + need.built_in : "None yet";
@@ -580,12 +586,16 @@ async function biosChosen() {
   setBusy(true);
   try {
     const query = new URLSearchParams({ core: need.core_id, rom: need.rom_id, name: file.name });
-    if (need.files.includes(file.name)) {
+    if (!need.auto && need.files.includes(file.name)) {
       if (!confirm("Replace " + file.name + " in the BIOS folder?")) return;
       query.set("replace", "1");
     }
-    await upload(file, query.toString(), "/api/bios");
-    say(file.name + " added for " + need.core + ". Choose it on the TV in the system's Set up.");
+    const result = await upload(file, query.toString(), "/api/bios");
+    if (need.auto) {
+      say(((result && result.name) || file.name) + " added for " + need.core + ". FES uses it by itself.");
+    } else {
+      say(file.name + " added for " + need.core + ". Choose it on the TV in the system's Set up.");
+    }
   } catch (err) {
     say(err.message, true);
   } finally {

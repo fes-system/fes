@@ -588,7 +588,8 @@ stream to the game and selects its Mega-CD drive and internal backup
 protocol. An unbound stream is rejected.
 
 A format-6 DE25 shell package can declare the optional `sega32x` firmware
-slot. Setting `firmware.mister.sega32x` to a local folder enables the
+slot. Setting `firmware.mister.sega32x` to a local folder, or putting the
+files in a 32X or Mega CD games folder's `BIOS` folder, enables the
 expansion for the slot's matching disc extensions. The folder supplies
 `32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
@@ -599,7 +600,8 @@ DE10 and packages without the slot.
 
 The `32x` library can use a DE25 `mister.megacd` package that also
 declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
-a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes).
+a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes), or
+put them in the 32X games folder's `BIOS` folder.
 This setting only applies to `.32x`. Raw, big-endian cartridges must
 have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
 sends the three ROMs in one `FESBOOT1` prefix followed by the linear
@@ -628,8 +630,8 @@ host joins the cartridge with the user's own BIOS into one FESNEO1 stream
 (`catalog/neogeo.go`); the runtime loads it through Main_MiSTer's `.neo` ioctl
 order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
 (`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
-and sizes) and resolve it from `[firmware.mister]`; pre-format-6 sealed packages
-fall back to legacy `firmware.neogeo_bios`. The BIOS stays on the user's host. The
+and sizes) and resolve it from `[firmware.mister]`; otherwise the BIOS folder comes
+from `firmware.neogeo_bios`, or the Neo Geo games folder's `BIOS` folder. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -4404,6 +4406,28 @@ before it is kept. The library scanner skips a root's top-level `BIOS` folder
 (any case, `catalog.BIOSFolder`), so a BIOS is never listed as a game. An
 uploaded file is only offered: the person still chooses it in the system's
 Set up on the TV.
+
+Neo Geo, N64, PlayStation, Mega CD, PC Engine CD, Dreamcast and Nintendo DS
+games are opened by the host itself, which reads their BIOS from the same
+`BIOS` folder (`fogcast/system_bios.go`, `protocol.SystemBIOSes`) wherever the
+`[firmware]` setting for that system is empty, as it is on every kit. Neo Geo,
+N64 and DS parts must have their usual names (`sp-s2.sp1` or `neo-epo.sp1`,
+`000-lo.lo`, `sfix.sfix`; `boot.rom` or `pif.ntsc.rom`, `boot1.rom` or
+`pif.pal.rom`; `bios7.bin`, `bios9.bin`, `firmware.bin`); the others are any
+plain file of the BIOS's size. MiSTer port boot ROMs (the packages'
+`mister-ioctl` firmware slots, such as the GBA BIOS, the Famicom Disk System
+BIOS and the 32X SH-2 ROMs) work the same way where `[firmware.mister]` has
+no entry for the slot (`misterBootFiles`): the BIOS folders of the launched
+game's system and the port's systems are searched first, then any other
+BIOS folder for a file the slot names, or the only file there of its size.
+Such a system is launchable once its BIOS folder exists, and a launch with a
+file missing says which file to put there. The page lists each part, and
+each port boot ROM, as its own row marked `auto` (nothing to choose on the
+TV). A core the host opens this way gets no row for its package's own firmware
+ROM, which that launch never reads. `PUT /api/bios` for one takes a plain file under one of its names, or
+unpacks a ZIP: every file in it that is a part of that system's BIOS is kept
+under the name the host looks for, so MAME's `neogeo.zip` fills all three
+Neo Geo parts.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned

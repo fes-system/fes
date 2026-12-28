@@ -149,9 +149,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				return coreLoadSource{}, err
 			}
 			card := *snap.directCD.ndsCard
-			system, images, err := catalog.ReadNDSSystem(s.ndsSystemDir)
+			system, images, err := catalog.ReadNDSSystem(s.ndsSystemFolder())
 			if err != nil {
-				return coreLoadSource{}, directCDPackageError("check the BIOS pair and firmware in nds_system_dir")
+				return coreLoadSource{}, directCDPackageError("put bios7.bin, bios9.bin and firmware.bin in the BIOS folder of your Nintendo DS games folder")
 			}
 			card.System = system
 			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, nds: append(images, nds),
