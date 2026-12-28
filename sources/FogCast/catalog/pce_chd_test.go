@@ -40,7 +40,7 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 		signature string
 		open      func(context.Context, string, string, string) (*PceCDImage, error)
 	}{
-		{"PC Engine CD", pceSystemCardBytes, "FESPCD2\x00", OpenPceCD},
+		{"PC Engine CD", PceSystemCardBytes, "FESPCD2\x00", OpenPceCD},
 		{"Sega CD", 128 << 10, "FESMCD1\x00", OpenMegaCD},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 	root := t.TempDir()
 	bios := filepath.Join(root, "system.pce")
-	if err := os.WriteFile(bios, bytes.Repeat([]byte{7}, pceSystemCardBytes), 0o600); err != nil {
+	if err := os.WriteFile(bios, bytes.Repeat([]byte{7}, PceSystemCardBytes), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,7 +120,7 @@ func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 		{"non-CD units", func(h []byte) { binary.BigEndian.PutUint32(h[60:64], 512) }},
 		{"parent", func(h []byte) { h[104] = 1 }},
 		{"oversized geometry", func(h []byte) {
-			maxFrames := uint64((protocol.PceCDMaxBytes-pceSystemCardBytes)/pceSectorBytes) + 1000
+			maxFrames := uint64((protocol.PceCDMaxBytes-PceSystemCardBytes)/pceSectorBytes) + 1000
 			binary.BigEndian.PutUint64(h[32:40], maxFrames*chd.FrameBytes)
 		}},
 	} {

@@ -803,7 +803,7 @@ func (a *App) settingsOverrideRowsLocked() []SettingsRow {
 			ID:          "override-none",
 			Label:       "No active overrides",
 			Value:       "All systems and games use defaults",
-			Description: "Press " + a.padHintLocked("LB/RB") + " on Settings to choose a system or game and customize Display or Screen FX.",
+			Description: "On Settings, move up to Scope and press Left/Right to choose a system or game, then customize Display or Screen FX.",
 		})
 	}
 	return rows
@@ -848,8 +848,6 @@ func (a *App) handleSettingsOverrideRowLocked(cmd Command, id string) {
 
 func settingsRowDescription(id string) string {
 	switch id {
-	case "resolution":
-		return "HDMI output resolution · fixed at 1280×720."
 	case "refresh-rate":
 		return "HDMI output rate · 50 Hz suits PAL games · 15s revert guard."
 	case "safe-area":
@@ -863,15 +861,15 @@ func settingsRowDescription(id string) string {
 	case "surround":
 		return "Draws the TV bezel surround around a running machine on HDMI · next start."
 	case "pc-midi-synth":
-		return "Enables the built-in pc386 MPU-401 General MIDI SoundFont synth · next launch."
+		return "Plays the PC's music through a General MIDI synth · next start."
 	case "video-profile":
 		return "Selects the linked FPGA video part (Direct or Scanlines) for next launch."
 	case "cpu-hdmi-crt":
-		return "DE25 real-time AArch64 NEON CRT shader (CRT full adds 5-tap phosphor bloom)."
+		return "Makes the picture look like a CRT TV: scanlines, aperture grille, shadow mask or bloom."
 	case "cpu-hdmi-scale":
-		return "DE25 CPU HDMI scaling filter: Bilinear softens pixels; Nearest keeps sharp edges."
+		return "Bilinear softens pixels; Nearest keeps sharp edges."
 	case "cpu-hdmi-mode":
-		return "DE25 CPU HDMI sync schedule: Beam chases the raster for lowest latency."
+		return "Beam follows the picture as it is drawn, for the lowest delay."
 	default:
 		return ""
 	}
@@ -882,9 +880,9 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionCoreOptions:
 		return "Change the core's own settings. Override them for one title or a shared hard disk when available."
 	case settingsSectionDisplay:
-		return "HDMI resolution, refresh rate (Hz), TV safe area, surround bezel and UI theme."
+		return "Refresh rate (Hz), TV safe area, surround bezel and theme."
 	case settingsSectionEffects:
-		return "DE25 CPU HDMI CRT filters (scanlines, aperture grille, shadow mask, bloom), scale and sync."
+		return "CRT picture filters (scanlines, aperture grille, shadow mask, bloom), scaling and latency."
 	case settingsSectionControllers:
 		return "Connected gamepads, live button test, visual remapping and A/B swap."
 	case settingsSectionBluetooth:
@@ -900,7 +898,7 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionUpdates:
 		return "Get More catalog, OS image channel, FES software bundles and core updates."
 	case settingsSectionAbout:
-		return "Versions, FES name, FES ID, Run setup again, Diagnostics and Factory reset."
+		return "FES name, FES ID, Run setup again and Factory reset."
 	case settingsSectionBrowse:
 		return "Library layout, Home room, attract mode and preferred regions."
 	default:

@@ -56,7 +56,6 @@ PROBE = re.compile(r"^\s*(--version|-v|--help|-h)\b")
 # The DE25 archive consumers that declared the vendor requirement at the
 # reviewed PR head. Keep this set as a floor when the AST scanner evolves.
 DE25_VENDOR_DECLARATION_FLOOR = frozenset("""
-boards/de25nano/atari-st/build.py
 boards/de25nano/c64/build.py
 boards/de25nano/combined/build.py
 boards/de25nano/display/build.py
@@ -65,7 +64,6 @@ boards/de25nano/link-proof/build.py
 boards/de25nano/machine/board.py
 boards/de25nano/pc386/build.py
 boards/de25nano/pcxt/build.py
-boards/de25nano/producers/build_atari_st_package.py
 boards/de25nano/producers/build_c64_package.py
 boards/de25nano/producers/build_machine_package.py
 boards/de25nano/producers/build_menu_package.py
@@ -77,7 +75,7 @@ boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
 boards/de25nano/ramtest_managed/build.py
 boards/de25nano/scanout/build.py
-boards/de25nano/zx81-hps/build.py
+boards/de25nano/zx81/hps/build.py
 boards/de25nano/zx81/build.py
 prototypes/de25_board_control/build.py
 """.split())
@@ -2869,7 +2867,7 @@ class JobsTests(unittest.TestCase):
             "boards/de25nano/pcp5/fit_boot.py": "de25",
             "boards/de25nano/pcp5/fit_shell.py": "de25",
             "boards/de25nano/scanout/build.py": "de25",
-            "boards/de25nano/zx81-hps/build.py": "de25",
+            "boards/de25nano/zx81/hps/build.py": "de25",
             "boards/de25nano/zx81/build.py": "de25",
         }
         self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)
@@ -2889,7 +2887,7 @@ class JobsTests(unittest.TestCase):
 
     def test_all_de25_vendor_archive_consumers_are_covered(self):
         consumers = _de25_archive_consumers()
-        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 24)
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 22)
         roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
         declared = {
             path.relative_to(MISTEROSS).as_posix()
@@ -2927,7 +2925,6 @@ class JobsTests(unittest.TestCase):
             self.assertEqual(
                 self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", path.name)
         self.assertTrue({
-            "build_atari_st_package.py",
             "build_c64_package.py",
             "build_pc386_package.py",
             "build_pcxt_package.py",

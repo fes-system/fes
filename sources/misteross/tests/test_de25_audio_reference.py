@@ -79,7 +79,7 @@ class AudioReferenceTests(unittest.TestCase):
                 audio.eligible(fit)
 
             rec = write_rec()
-            rec['source_inputs']['boards/de25nano/zx81-hps/min_build.py'] = '0' * 64
+            rec['source_inputs']['boards/de25nano/zx81/hps/min_build.py'] = '0' * 64
             (root / 'build-inputs.json').write_text(json.dumps(rec))
             with self.assertRaises(audio.BuildError):
                 audio.eligible(fit)

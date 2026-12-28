@@ -328,7 +328,7 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
                                        initial_tape=False, shared_core_shell=False,
                                        spectrum48_build=None, spectrum48_package=None,
                                        spectrum48_rom=None, spectrum48_tape=None)
-                with self.subTest(program=program), patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}), \
+                with self.subTest(program=program), \
                      patch.object(context, 'derive', return_value=retired):
                     spec_orig = importlib.util.spec_from_file_location
                     def fake_spec(name, path, *a, **kw):
@@ -357,9 +357,8 @@ assert not missing, 'owned firmware omitted from boot identity: '+str(sorted(mis
                          ['probe', '--board', 'de25-nano', '--profile', str(NANO/'probe-profile.json'),
                           '--hps-first-project', 'absent']):
                 with self.subTest(args=args):
-                    result = subprocess.run(common+args, env=dict(os.environ,FES_EXPERIMENTAL_DE25_EMBEDDED="1"), capture_output=True, text=True, timeout=10)
+                    result = subprocess.run(common+args, capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 2, result.stderr)
-                    self.assertNotIn("FES_EXPERIMENTAL_DE25_EMBEDDED", result.stderr)
                     self.assertFalse(output.exists())
 
     def test_invalid_project_cannot_change_a_callers_firmware_imports(self):

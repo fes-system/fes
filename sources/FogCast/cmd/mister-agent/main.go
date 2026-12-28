@@ -217,6 +217,9 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 				return nativeRuntime.SetController(ctx, misterruntime.ControllerRequest{PackageID: packageID, Generation: generation, Port: port, Buttons: buttons, Axes: &axes})
 			})
 		}
+		if touch, ok := controller.(interface{ SetNDSTouchPoster(input.NDSTouchPoster) }); ok {
+			touch.SetNDSTouchPoster(nativeRuntime.SetNDSTouch)
+		}
 		if mouse, ok := controller.(interface{ SetMousePoster(input.MousePoster) }); ok {
 			mouse.SetMousePoster(func(ctx context.Context, packageID string, generation uint64, dx, dy int16, buttons uint8) error {
 				if ctx == nil {
@@ -343,6 +346,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		if status.ActivePackage != nil {
 			observation.CoreID = status.ActivePackage.Descriptor.Core.ID
 			observation.PackageID = status.ActivePackage.PackageID
+			observation.NDSTouch = status.NDSTouchActive()
 			observation.Matrix = joymatrix.Declared(status.ActivePackage.Descriptor.Interfaces)
 		}
 		observation.Generation = *status.Generation

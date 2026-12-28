@@ -3329,6 +3329,86 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 
+	// The admitted loader, not a core name alone, selects the two DS panels.
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.nds";
+	mister::NdsLaunchFiles card{"/games/homebrew.nds", 512, "", "", "", "/data", "homebrew"};
+	hardware.core_info.descriptor.interfaces.push_back({"fes.fabric.de25-nds-loader", 1, 0, false});
+	for (bool required : {false, true}) {
+		hardware.core_info.descriptor.interfaces.back().required = required;
+		if (required) {
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).ok());
+			assert(hardware.nds_launch_files.game_id == card.game_id);
+			assert(runtime.status().core_data.mode == "persistent");
+			assert(runtime.status().core_data.layout.id.empty());
+			// A generic load or failed DS admission must not retire the
+			// current game, even if the package IDs match.
+			const auto generation = runtime.status().generation;
+			const auto calls = hardware.core_calls, flushes = hardware.flush_calls;
+			assert(runtime.LoadCore("/fixture", pkg).code == ErrorCode::invalid_request);
+			hardware.nds_prepare_result = {ErrorCode::save_failed, "unwritable save directory"};
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).code == ErrorCode::save_failed);
+			hardware.nds_prepare_result = {};
+			assert(runtime.status().generation == generation && !rig.closed);
+			assert(hardware.core_calls == calls && hardware.flush_calls == flushes);
+		} else {
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).code == ErrorCode::invalid_request);
+			assert(runtime.LoadCore("/fixture", pkg).ok());
+		}
+		assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+		assert(st.state == "running");
+		assert(st.mode == (required ? mister::CpuHdmiDeliveryMode::frame : mister::CpuHdmiDeliveryMode::beam));
+		assert(st.scale == (required ? mister::CpuHdmiScaleMode::nearest : mister::CpuHdmiScaleMode::bilinear));
+		if (required) {
+			auto filters = default_req;
+			filters.crt = mister::CpuHdmiCrtMode::crt_full;
+			const auto transitions = hardware.presenter_suppress_history.size();
+			assert(runtime.CpuHdmi(filters, &st).ok());
+			assert(hardware.presenter_suppress_history.size() == transitions);
+			assert(st.crt == mister::CpuHdmiCrtMode::none);
+		}
+		assert(runtime.CpuHdmi(req, &st).ok());
+		assert(st.mode == (required ? mister::CpuHdmiDeliveryMode::frame : mister::CpuHdmiDeliveryMode::stripe));
+		assert(st.crt == (required ? mister::CpuHdmiCrtMode::none : mister::CpuHdmiCrtMode::scanlines));
+		const auto ds = runtime.status();
+		const auto touch = [&](unsigned x, unsigned y, bool down) {
+			return runtime.SetNdsTouch(ds.runtime_instance, pkg, ds.generation, x, y, down);
+		};
+		if (!required) {
+			assert(touch(520, 480, true).code == ErrorCode::unsupported_interface);
+		} else {
+			assert(runtime.SetNdsTouch("", pkg, ds.generation, 1, 2, true).code == ErrorCode::invalid_request);
+			assert(runtime.SetNdsTouch(ds.runtime_instance, std::string(64, 'a'), ds.generation,
+				1, 2, true).code == ErrorCode::invalid_request);
+			assert(runtime.SetNdsTouch(ds.runtime_instance, pkg, ds.generation - 1,
+				1, 2, false).code == ErrorCode::invalid_request);
+			assert(touch(1280, 480, true).code == ErrorCode::invalid_request && !hardware.nds_touch_calls);
+			assert(touch(520, 480, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{64,64,1}));
+			assert(touch(520, 359, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{0,0,0}));
+			assert(runtime.SetSessionDisplay(pkg, ds.generation, true, true).ok());
+			const auto writes = hardware.nds_touch_calls;
+			assert(touch(879, 719, true).ok() && hardware.nds_touch_calls == writes);
+			assert(runtime.SetSessionDisplay(pkg, ds.generation, false, false).ok());
+			assert(touch(879, 719, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{255,191,1}));
+			assert(runtime.CpuHdmi(stop_req, &st).ok() && !hardware.nds_touch.back());
+			assert(touch(879, 719, true).code == ErrorCode::busy);
+			assert(touch(879, 719, false).ok());
+			hardware.flush_result = {ErrorCode::save_failed, "injected flush failure"};
+			assert(runtime.Stop().code == ErrorCode::save_failed);
+			assert(runtime.status().core_data.mode == "persistent");
+			hardware.flush_result = {};
+			assert(runtime.Stop().ok());
+			card.data_root.clear();
+			card.game_id.clear();
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).ok());
+			assert(runtime.status().core_data.mode == "volatile");
+		}
+		assert(runtime.Stop().ok());
+	}
+	hardware.core_info.descriptor.interfaces.pop_back();
+
 	// A Dreamcast package using the shared capture interface takes its screenshot
 	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
 	rig.closed = false;

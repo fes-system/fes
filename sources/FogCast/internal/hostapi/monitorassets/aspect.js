@@ -121,8 +121,9 @@ export function resolveDisplayAspect({
       darH = 3;
       ratio = 4 / 3;
       label = "4:3";
-    } else if (src === "menu" || src === "display") {
-      // Already composited square-pixel HDMI scanout.
+    } else if (src === "menu" || src === "display" ||
+               (coreId === "fes.nds" && ((w === 512 && h === 192) || (w === 256 && h === 384)))) {
+      // Square pixels on HDMI and on both native DS layouts (paired or stacked).
       darW = w;
       darH = h;
       ratio = w / h;

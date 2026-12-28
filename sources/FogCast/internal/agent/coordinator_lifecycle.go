@@ -286,7 +286,7 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	stopping.LastError = nil
 	c.set(stopping)
 	stopBudget := c.stopTimeout
-	if protocol.PersistentMediaBound(current.CorePackage) {
+	if protocol.SaveOnStop(current.CorePackage) {
 		stopBudget = max(stopBudget, 135*time.Second)
 	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile ||
 		protocol.MisterShellActive(current.CorePackage) {

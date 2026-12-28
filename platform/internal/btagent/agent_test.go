@@ -703,6 +703,13 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 			}
 			startDiscoveryCount++
 			_ = startDiscoveryCount
+		case "StopDiscovery":
+			if !pairCompleted {
+				return errors.New("pairing window closed before a device had paired")
+			}
+			if err := reply(conn, next(), msg.Serial, "", nil); err != nil {
+				return err
+			}
 		case "GetManagedObjects":
 			body := sampleObjects()
 			if err := reply(conn, next(), msg.Serial, "a{oa{sa{sv}}}", body); err != nil {

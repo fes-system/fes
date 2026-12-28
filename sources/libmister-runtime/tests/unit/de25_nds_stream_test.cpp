@@ -44,6 +44,41 @@ void TestAdmission() {
     Reject([&] { Image alias(card, 512); });
 }
 
+void TestTouchCalibration() {
+    Card card;
+    nds::BootImage image(card.file_size(), [&](size_t offset, uint8_t* out, size_t count) {
+        assert(card.ReadExact(offset, out, count).ok());
+    });
+    for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 256u + 14*x);
+    for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 256u + 18*y);
+
+    Put(image.ram, 0x3ffcd8, 0);
+    assert(image.adc(0, 0) == 256 && image.adc(1, 0) == 256);
+
+    // Counter wrap selects the second slot. Its one-based screen points
+    // (33,25) and (225,169) correspond to LCD pixels (32,24) and (224,168).
+    Bytes firmware(0x40000);
+    Put(firmware, 0x20, 0x7fc0);
+    firmware[0x3fe70] = 127;
+    Put(firmware, 0x3ff58, 736 | (824 << 16));
+    Put(firmware, 0x3ff5c, 33 | (25 << 8) | (3232 << 16));
+    Put(firmware, 0x3ff60, 3272 | (225 << 16) | (169u << 24));
+    image.profile(firmware);
+    assert(std::equal(firmware.begin()+0x3ff00, firmware.begin()+0x3ff70, image.ram.begin()+0x3ffc80));
+    auto verify = [&] {
+        for (int x = 0; x < 256; ++x) assert(image.adc(0, x) == 320u + 13*x);
+        for (int y = 0; y < 192; ++y) assert(image.adc(1, y) == 416u + 17*y);
+    };
+    verify();
+    std::fill_n(image.ram.begin()+0x3ffcd8, 12, 0);
+    verify();
+
+    // A missing span keeps the synthetic fallback on that axis only.
+    firmware[0x3ff62] = firmware[0x3ff5c];
+    image.profile(firmware);
+    assert(image.adc(0, 32) == 704 && image.adc(1, 24) == 824);
+}
+
 void TestStream(unsigned tail) {
     Card card;
     card.bytes.resize(16384 + tail, 0xa5);
@@ -89,6 +124,7 @@ void TestStream(unsigned tail) {
 
 int main() {
     TestAdmission();
+    TestTouchCalibration();
     for (unsigned tail = 0; tail < 4; ++tail) TestStream(tail);
     std::puts("PASS DS direct entry, version check, staged transfer, readback and card tails");
 }

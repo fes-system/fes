@@ -110,6 +110,13 @@ and that package records the earlier main as its build revision. Its request
 names that revision as `package_revision` (an ancestor of `main`), and the
 smoke checks the package against it.
 
+A native family package records the assembled tree as its producer.
+Its kit request takes both the FES main revision and the distribution
+commit from the simulation receipt staged with the package. A pending
+request keeps its identity across unrelated nightly updates. A change
+to the kit checks can select a newer `policy_main` while keeping the
+same package and simulation evidence.
+
 A DE25 kit runs the host and kit software of `policy_main` (`main` when the
 request names none), not those of the package's own commit. That is what a user
 runs the package with, and a fault fixed in newer kit software cannot fail an

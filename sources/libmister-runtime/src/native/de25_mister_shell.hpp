@@ -9,6 +9,7 @@
 #include "native/menu_display_channel.hpp"
 #include "native/mister_keyboard.hpp"
 #include "native/mister_megacd.hpp"
+#include "native/mister_pce_cd.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
 
@@ -283,9 +284,16 @@ public:
 	// runs the game; a worker serves it until the core is held.
 	Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* backup,
 		std::uint64_t deadline) override;
+	// The PCE drive in RTL reads a data ISO or a mixed-mode disc from slot 0.
+	Error LoadPceDisc(const std::vector<std::uint8_t>& card, std::unique_ptr<MisterPceDisc>,
+		std::uint64_t deadline);
 	// Mount the CD BIOS and internal backup RAM, then serve CDD and CDDA.
 	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
 		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
+	// A 32X cartridge takes the Mega-CD port's cartridge bus, without the
+	// CD drive, internal backup RAM or a save file.
+	Error Load32XCartridge(const std::vector<std::uint8_t>& bytes, const std::string& base_media_id,
+		std::uint64_t deadline);
 	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
 	// psx_mount_cd does, then serves its SD and heartbeat requests from a
 	// worker until the core is held or the session ends.
@@ -354,6 +362,7 @@ private:
 	void StartSd();
 	void RunSd();
 	void StopSd();
+	Error RetireMedia(std::uint64_t deadline);
 	void SetAudioRunning(bool running);
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
@@ -400,6 +409,7 @@ private:
 	// first pause after a read, or at a write.
 	bool save_loaded_ = false;
 	std::uint64_t save_read_ms_ = 0;
+	std::unique_ptr<MisterPceDisc> pce_disc_;
 	std::unique_ptr<MisterDiskImage> disk_;
 	// The save disk_ was launched with; empty for none.
 	std::vector<std::uint8_t> disk_save_;

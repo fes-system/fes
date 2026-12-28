@@ -184,6 +184,9 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		})
 	}
 	if config.CorePackages.Kit {
+		if err := service.openNetworkShares(context.Background()); err != nil {
+			return fail("open network shares", err)
+		}
 		service.corePackages = kitpackages.NewView(openKitCorePackages, kitpackages.NewFactory(kitpackages.FactoryRoot))
 	} else {
 		packageRoot := paths.CorePackages
@@ -239,6 +242,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		n64Boot:                  config.Firmware.N64Boot,
 		psxBIOS:                  config.Firmware.PsxBIOS,
 		dreamcastBIOS:            config.Firmware.DreamcastBIOS,
+		ndsSystemDir:             config.Firmware.NDSSystemDir,
 		dreamcastFlash:           config.Firmware.DreamcastFlash,
 		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,
@@ -277,6 +281,9 @@ func (s *Service) Close() error {
 	s.closeOnce.Do(func() {
 		if view, ok := s.corePackages.(*kitpackages.View); ok {
 			view.Close()
+		}
+		if s.networkShares != nil {
+			_ = s.networkShares.Close()
 		}
 		if s.monitorCancel != nil {
 			s.monitorCancel()

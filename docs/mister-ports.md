@@ -14,7 +14,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v4` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v8` | FES |
 
 ## Steps
 
@@ -209,15 +209,15 @@ keeps the crossing's constraint in `fes/port.sdc` either way.
 
 ### Check, pin and sync
 
-Forks call the reusable workflows at tag `port-workflows-v4`:
+Forks call the reusable workflows at tag `port-workflows-v8`:
 
 | Workflow | Role |
 | --- | --- |
 | `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
-| `.github/workflows/port-pin.yml` | On push to `fes`, open a fes PR that moves the pin |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a draft fes PR that moves the pin |
 
-`port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
+`port-ci.yml` defaults `fes_ref` to `port-workflows-v8`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
 `FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
 
@@ -229,6 +229,11 @@ Every pin needs its own package and its own kit test. The package's build
 identity covers the port's commit and its `fes/` tables, and it is compiled into
 the FPGA design: two pins never give the same bitstream, even with the same RTL.
 So collect a port's small changes into one pin.
+
+The pin workflow opens its PR as a draft and lists what is left: a Codex review,
+the package and the kit test. The kit queue does not test pin PRs. Whoever
+merged the fork PR does these, marks the pin PR ready and adds `lane:lander`, or
+says in it that the pin waits for the port's next change.
 
 In this repository:
 

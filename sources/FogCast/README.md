@@ -92,8 +92,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   changes families; title editions remain a separate choice. It chooses
   installed package versions and sealed ROMs, saves declared media for the next
   start, and imports/selects expansion cards using the package's real sockets.
-  Installed-package setup needs no published catalogue. **Settings → Systems**
-  and **Browse published systems** also install and set up published packages.
+  Installed-package setup needs no published catalogue. On a PC
+  launcher, **Settings → Systems** and **Browse published systems** also install
+  and set up published packages; an FES installs its cores from
+  **Settings → Updates → Get More** instead.
   Gamepad, keyboard and pointer use the existing file picker and on-screen
   keyboard; BIOS replacement is explicit. ZX81 keeps its specialist expansion
   shelf and starter cassettes. Live media controls follow the active package's
@@ -494,7 +496,8 @@ second requests Stop. Each kit pad applies the profile `tenfoot.json` saves
 under its GUID (`ui/inputmap`: the `swap-ab` preset, single-control bindings,
 and step-by-step `mapping` configured through **Settings › Controllers** or the
 first-run Controllers step). On the Linux kit, evdev gamepads allocate the two
-local controller ports (`P1..P2`, leaving additional pads menu-only) and
+local controller ports (`P1..P2`, leaving additional pads menu-only; **Settings
+› Controllers › Player** chooses which pad is which and is remembered) and
 synchronize kernel sysfs player LEDs (`:player-1..5`, `:rgb:indicator`,
 `:red/:green/:blue`, and `xpad<N>`) with their assigned port (off when
 unassigned) across attach, detach, and yielding-fixture handoffs; desktop SDL3

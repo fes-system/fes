@@ -104,17 +104,17 @@ class ZX81ProducerTests(unittest.TestCase):
         # zx81_machine.sv loads non-ZX80 tapes at tape_addr+8 in a 14-bit
         # address, so .p images of 16,376-16,384 bytes must not be admitted.
         self.assertEqual(producer.DE25_ZX81_TAPE_MAX_BYTES,16384-9)
-        core=(ROOT/'boards/de25nano/shared-rtl/fes_zx81_min_core.v').read_text()
+        core=(ROOT/'boards/de25nano/zx81/rtl/fes_zx81_min_core.v').read_text()
         self.assertIn('parameter [31:0] UNIT0_MAX',core)
         self.assertIn('.UNIT0_MAX(UNIT0_MAX)',core)
-        wrapper=(ROOT/'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v').read_text()
+        wrapper=(ROOT/'boards/de25nano/zx81/hps/fes_de25_zx81_min_standard.v').read_text()
         self.assertEqual(re.findall(r'\.UNIT0_MAX\((.*)\)',wrapper),['`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES'])
-        header=(ROOT/'boards/de25nano/zx81-hps/generated/fes_de25_computer.vh').read_text()
+        header=(ROOT/'boards/de25nano/shared-rtl/generated/fes_de25_computer.vh').read_text()
         value=re.search(r"`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h([0-9a-f]+)\b",header)
         self.assertEqual(int(value[1],16),producer.DE25_ZX81_TAPE_MAX_BYTES)
 
     def test_core_offers_every_model_and_memory_named_in_its_options(self):
-        core=(ROOT/'boards/de25nano/shared-rtl/fes_zx81_min_core.v').read_text()
+        core=(ROOT/'boards/de25nano/zx81/rtl/fes_zx81_min_core.v').read_text()
         limits=re.search(r"fes_machine_model #\(\.MODEL_MAX\(4'd(\d+)\), \.MEMORY_MAX\(4'd(\d+)\)\)",core)
         options=json.loads((ROOT/'cores/fes-zx81/fes/options.json').read_text())['options']
         self.assertEqual([[c['value'] for c in option['choices']] for option in options],
@@ -130,10 +130,10 @@ class ZX81ProducerTests(unittest.TestCase):
 
     def test_capture_contains_the_real_profile_and_hdmi_helpers(self):
         captured=producer.computer(ROOT).capture_standard_board()
-        for name in ('zx81-hps/managed_bram.py','scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
-                     'zx81-hps/fes_de25_zx81_min_standard.v','zx81-hps/fes_de25_audio.v',
-                     'zx81-hps/standard-min-clocks.sdc','shared-rtl/fes_zx81_min_core.v',
-                     'shared-rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):
+        for name in ('scanout/hdmi_inputs.py','scanout/build.py','hps/build.py',
+                     'zx81/hps/fes_de25_zx81_min_standard.v','zx81/hps/fes_de25_audio.v',
+                     'zx81/hps/standard-min-clocks.sdc','zx81/rtl/fes_zx81_min_core.v',
+                     'zx81/rtl/fes_zx81_raw_capture.v','scanout/fes_de25_min_scanout.v'):
             key='sources/misteross/boards/de25nano/'+name
             self.assertEqual(captured[key],(ROOT/'boards/de25nano'/name).read_bytes())
 

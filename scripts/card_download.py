@@ -8,6 +8,7 @@ release.json and README.txt. It uploads nothing and writes no block device.
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import json
 import mmap
 from pathlib import Path
@@ -24,9 +25,16 @@ BOARD_LAYOUTS = {'de10-nano': [0x0C, 0xA2], 'de25-nano': [0x0B, 0x83]}
 # FAT is case-insensitive, so compare lower-case paths.
 PRIVATE_FILES = {'fogcast/agent.toml', 'fogcast/launcher.json', 'fogcast/target-id',
                  'fogcast/dev-mode.json', 'fes/agent.jsn', 'fes/agent.tok',
-                 'fes/bootseed.bin', 'fes/ssh.json', 'fes/ssh_host.key', 'fes/net.json'}
+                 'fes/bootseed.bin', 'fes/ssh.json', 'fes/ssh_host.key', 'fes/net.json',
+                 'fes/trial.cfg', 'fes/upload.bak', 'fes/upload.new',
+                 'fes/fsck.req', 'fes/fsck.log', 'fes/prefs.json'}
 PRIVATE_DIRECTORIES = ('fogcast/ssh/',)
 BOOT_ENVIRONMENT = 'linux/u-boot.txt'
+DUALBOOT_CFG = 'fes/boot.cfg'
+DUALBOOT_CFG_MAX_BYTES = 256
+DUALBOOT_TRIGGER_FILES = {DUALBOOT_CFG, 'fes/upload.bin', 'fes/linux.itb'}
+DUALBOOT_REQUIRED_FILES = {'u-boot.itb', *DUALBOOT_TRIGGER_FILES}
+DUALBOOT_OSES = ('fesos', 'linux')
 # Matched against the raw image, so a deleted file is found too. A long value is
 # a credential anywhere. The agent accepts a token of any length, so next to its
 # listen_address any literal value counts; elsewhere that would match program text.
@@ -84,14 +92,71 @@ def mtools(*arguments):
     return result.stdout
 
 
+def parse_dualboot_cfg(content):
+    """Validate FES/BOOT.CFG against selector.c's fes_dualboot_parse_cfg contract."""
+    if len(content) > DUALBOOT_CFG_MAX_BYTES:
+        raise ValueError(f'{DUALBOOT_CFG} exceeds {DUALBOOT_CFG_MAX_BYTES} bytes')
+    for byte in content:
+        if (byte < 0x20 and byte not in (0x09, 0x0A, 0x0D)) or byte >= 0x7F:
+            raise ValueError(f'{DUALBOOT_CFG} contains non-ASCII or control byte')
+    text = content.decode('ascii')
+    default_os = None
+    saw_format = False
+    saw_next = False
+    for raw_line in text.split('\n'):
+        if raw_line.endswith('\r'):
+            raw_line = raw_line[:-1]
+        line = raw_line.strip(' \t')
+        if not line or line.startswith('#'):
+            continue
+        if '=' not in line:
+            raise ValueError(f'{DUALBOOT_CFG} contains malformed line: {line}')
+        key, value = (part.strip(' \t') for part in line.split('=', 1))
+        if key == 'format':
+            if saw_format or value != '1':
+                raise ValueError(f'{DUALBOOT_CFG} has invalid format={value}')
+            saw_format = True
+        elif key == 'next':
+            if saw_next:
+                raise ValueError(f'{DUALBOOT_CFG} repeats next=')
+            if value:
+                raise ValueError(f'the image belongs to one card: {DUALBOOT_CFG} contains a next= override')
+            saw_next = True
+        elif key == 'default':
+            if value not in DUALBOOT_OSES:
+                raise ValueError(f'{DUALBOOT_CFG} has invalid default={value}')
+            if default_os is not None:
+                raise ValueError(f'{DUALBOOT_CFG} repeats default=')
+            default_os = value
+        else:
+            raise ValueError(f'{DUALBOOT_CFG} contains unknown key: {key}')
+    if not saw_format:
+        raise ValueError(f'{DUALBOOT_CFG} is missing format=1')
+    if default_os is None:
+        raise ValueError(f'{DUALBOOT_CFG} is missing default=')
+    return default_os
+
+
+def _load_dualboot_assembler():
+    path = Path(__file__).resolve().parents[1] / 'platform/embedded/nano/dualboot_image.py'
+    spec = importlib.util.spec_from_file_location('fes_card_download_dualboot_image', path)
+    if spec is None or spec.loader is None:
+        raise ValueError(f'unable to load dual-boot assembler: {path}')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_fat(image, start):
-    """Refuse one card's own files; return the SHA-256 of every FAT file."""
+    """Refuse one card's own files; return (SHA-256 map, dual-boot metadata or None)."""
     fat = f'{image}@@{start * SECTOR}'
     listing = mtools('mdir', '-a', '-/', '-b', '-i', fat, '::/').decode('utf-8', 'surrogateescape')
     paths = [line.strip().removeprefix('::/') for line in listing.splitlines() if line.strip()]
     if not paths:
         raise ValueError('the card FAT is empty')
     files = {}
+    lower_names = set()
+    boot_cfg = None
     for path in paths:
         name = path.lower()
         if name in PRIVATE_FILES or (name.startswith(PRIVATE_DIRECTORIES) and not name.endswith('/')):
@@ -101,8 +166,17 @@ def check_fat(image, start):
         content = mtools('mcopy', '-i', fat, '::/' + path, '-')
         if name == BOOT_ENVIRONMENT and re.search(rb'(?m)^\s*ethaddr=', content):
             raise ValueError(f'the image belongs to one card: {path} sets an Ethernet address')
+        if name == DUALBOOT_CFG:
+            boot_cfg = content
+        lower_names.add(name)
         files[path] = hashlib.sha256(content).hexdigest()
-    return files
+    dualboot = None
+    if lower_names & DUALBOOT_TRIGGER_FILES:
+        missing = sorted(DUALBOOT_REQUIRED_FILES - lower_names)
+        if missing:
+            raise ValueError('incomplete dual-boot card: missing ' + ', '.join(missing))
+        dualboot = {'default_os': parse_dualboot_cfg(boot_cfg)}
+    return files, dualboot
 
 
 def check_credentials(image):
@@ -125,9 +199,9 @@ def check_image(image, board):
     layout = partitions(image)
     if [kind for kind, _, _ in layout] != BOARD_LAYOUTS[board]:
         raise ValueError(f'partition table is not a new {board} card: a download has no data partition')
-    files = check_fat(image, layout[0][1])
+    files, dualboot = check_fat(image, layout[0][1])
     check_credentials(image)
-    return files
+    return files, dualboot
 
 
 def digest(path):
@@ -135,7 +209,10 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def pack(image, board, version, revision, output, *, level=6):
+def pack(image, board, version, revision, output, *, level=6,
+         selector_uboot_build=None, fesos_uboot_build=None,
+         fesos_staging=None, default_os=None,
+         boot_splash=None, no_boot_splash=False):
     image, output = regular(image), Path(output).absolute()
     if board not in BOARD_LAYOUTS:
         raise ValueError(f'unknown board: {board}')
@@ -143,16 +220,55 @@ def pack(image, board, version, revision, output, *, level=6):
         raise ValueError('version or source revision is malformed')
     if output.exists() or output.is_symlink():
         raise ValueError(f'output already exists: {output}')
-    files = check_image(image, board)
-    image_sha256 = digest(image)
+    dualboot_requested = selector_uboot_build is not None or fesos_uboot_build is not None
+    if dualboot_requested:
+        if board != 'de25-nano':
+            raise ValueError('dual-boot assembly is only supported for de25-nano')
+        if selector_uboot_build is None or fesos_uboot_build is None:
+            raise ValueError('dual-boot assembly requires both --selector-uboot-build and --fesos-uboot-build')
+        if boot_splash is not None and no_boot_splash:
+            raise ValueError('--boot-splash and --no-boot-splash are mutually exclusive')
+        effective_default_os = 'fesos' if default_os is None else default_os
+        if effective_default_os not in DUALBOOT_OSES:
+            raise ValueError(f'invalid dual-boot default OS: {effective_default_os}')
+    elif any(opt is not None for opt in (fesos_staging, default_os, boot_splash)) or no_boot_splash:
+        raise ValueError('dual-boot options require --selector-uboot-build and --fesos-uboot-build')
+
+    files, dualboot_info = check_image(image, board)
     name = f'fes-{board}-{version}.img.gz'
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.card-download-', dir=output.parent) as temporary:
+        source_image = image
+        dualboot_record = None
+        if dualboot_requested:
+            assembler = _load_dualboot_assembler()
+            dualboot_dir = Path(temporary) / 'dualboot'
+            manifest = assembler.assemble(
+                linux_image=image,
+                selector_uboot_build=Path(selector_uboot_build),
+                fesos_uboot_build=Path(fesos_uboot_build),
+                output=dualboot_dir,
+                fesos_staging=Path(fesos_staging) if fesos_staging is not None else None,
+                boot_splash=Path(boot_splash) if boot_splash is not None else None,
+                no_boot_splash=no_boot_splash,
+                default_os=effective_default_os,
+            )
+            source_image = dualboot_dir / assembler.IMAGE_NAME
+            files, dualboot_info = check_image(source_image, board)
+            dualboot_record = {
+                'default_os': manifest['default_os'],
+                'selector_uboot_fit_sha256': manifest['inputs']['selector_uboot_fit_sha256'],
+                'fesos_uboot_fit_sha256': manifest['inputs']['fesos_uboot_fit_sha256'],
+            }
+        elif dualboot_info is not None:
+            dualboot_record = {'default_os': dualboot_info['default_os']}
+
+        image_sha256 = digest(source_image)
         bundle = Path(temporary) / 'bundle'
         bundle.mkdir()
         packed = bundle / name
         # No name or time in the header, so equal images give equal downloads.
-        with (image.open('rb') as source, packed.open('wb') as raw,
+        with (source_image.open('rb') as source, packed.open('wb') as raw,
               gzip.GzipFile('', 'wb', level, raw, mtime=0) as target):
             shutil.copyfileobj(source, target, 1 << 20)
         # What a user will flash must be exactly what was checked above.
@@ -163,9 +279,11 @@ def pack(image, board, version, revision, output, *, level=6):
         (bundle / (name + '.sha256')).write_text(f'{packed_sha256}  {name}\n')
         release = {'format': 1, 'kind': 'fes-card-download', 'board': board, 'version': version,
                    'source_revision': revision,
-                   'image': {'size': image.stat().st_size, 'sha256': image_sha256},
+                   'image': {'size': source_image.stat().st_size, 'sha256': image_sha256},
                    'download': {'file': name, 'size': packed.stat().st_size, 'sha256': packed_sha256},
                    'boot_volume_sha256': files}
+        if dualboot_record is not None:
+            release['dualboot'] = dualboot_record
         (bundle / 'release.json').write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
         first_start = f'\n{FIRST_START[board].read_text()}\n' if FIRST_START[board] else '\n'
         (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision,
@@ -181,9 +299,25 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--revision', required=True, help='FES commit the image was built from')
     parser.add_argument('--output', required=True, type=Path, help='new directory')
+    parser.add_argument('--selector-uboot-build', type=Path, help='DE25 dual-boot selector U-Boot build directory')
+    parser.add_argument('--fesos-uboot-build', type=Path, help='DE25 FesOS U-Boot build directory')
+    parser.add_argument('--fesos-staging', type=Path, help='optional FesOS FAT staging directory')
+    parser.add_argument('--default-os', choices=DUALBOOT_OSES, default=None,
+                        help='dual-boot default OS (defaults to fesos when assembling dual-boot)')
+    splash_group = parser.add_mutually_exclusive_group()
+    splash_group.add_argument('--boot-splash', type=Path, help='optional dual-boot splash.rbf override')
+    splash_group.add_argument('--no-boot-splash', action='store_true', help='omit default splash.rbf in dual-boot assembly')
     args = parser.parse_args()
     try:
-        release = pack(args.image, args.board, args.version, args.revision, args.output)
+        release = pack(
+            args.image, args.board, args.version, args.revision, args.output,
+            selector_uboot_build=args.selector_uboot_build,
+            fesos_uboot_build=args.fesos_uboot_build,
+            fesos_staging=args.fesos_staging,
+            default_os=args.default_os,
+            boot_splash=args.boot_splash,
+            no_boot_splash=args.no_boot_splash,
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f'card download: {error}\n')
     print(args.output / release['download']['file'])

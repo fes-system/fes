@@ -145,6 +145,9 @@ func (s *controllerPortsSink) releaseAllContext(ctx context.Context) error {
 	if s.mouse != nil {
 		mouseErr = s.mouse.releaseAllContext(ctx)
 	}
+	if err := s.touch.release(ctx, protocol.RuntimeInputIdentity{}); err != nil {
+		mouseErr = errors.Join(mouseErr, err)
+	}
 	if s.hid != nil {
 		hidErr = s.hid.releaseAllContext(ctx)
 	}
@@ -272,6 +275,7 @@ func (s *controllerPortsSink) Close() error {
 // releases only the remote source, so a kit-local hold survives a host
 // reconnect. Lease expiry and core replacement call ReleaseAll on the sink.
 type remoteSourceSink struct {
+	ndsTouch   protocol.RuntimeInputIdentity
 	ports      *controllerPortsSink
 	matrix     *MatrixBinding
 	hid        *KeyboardHIDBinding
@@ -307,6 +311,9 @@ func (s *remoteSourceSink) ApplyContext(ctx context.Context, f protocol.InputFra
 	if err := validate(ctx); err != nil {
 		return err
 	}
+	if f.Device == protocol.InputDeviceNDSTouch {
+		return s.applyTouch(ctx, f, validate)
+	}
 	return s.ports.applyWithBinding(ctx, sourceRemote, f, s.matrix, s.hid, validate, true)
 }
 
@@ -315,6 +322,9 @@ func (s *remoteSourceSink) ReleaseAll() error {
 }
 
 func (s *remoteSourceSink) ReleaseAllContext(ctx context.Context) error {
+	if s.ndsTouch.Generation != 0 {
+		return errors.Join(s.ports.touch.release(ctx, s.ndsTouch), s.ports.releaseSourceContext(ctx, sourceRemote))
+	}
 	return s.ports.releaseSourceContext(ctx, sourceRemote)
 }
 

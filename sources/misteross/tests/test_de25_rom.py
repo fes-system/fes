@@ -12,6 +12,8 @@ HERE=ROOT/'prototypes/de25_board_control'
 spec=importlib.util.spec_from_file_location('de25_rom_seal',HERE/'seal.py')
 seal=importlib.util.module_from_spec(spec);spec.loader.exec_module(seal)
 rom=seal.rom_transport
+spec=importlib.util.spec_from_file_location('de25_rom_verify',HERE/'verify_rom.py')
+verify_rom=importlib.util.module_from_spec(spec);spec.loader.exec_module(verify_rom)
 
 
 class ROMProducerTests(unittest.TestCase):
@@ -30,7 +32,7 @@ class ROMProducerTests(unittest.TestCase):
             'rom_transport':rom.selection(True,'zx81')}
         self.sources={'sources/misteross/prototypes/de25_board_control/'+name:(HERE/name).read_bytes() for name in rom.FILES}
         for path in rom.CORE_INPUTS:
-            self.sources[path]=(ROOT.parents[1]/path).read_bytes()
+            self.sources[path]=verify_rom.machine_source(path)
         self.sources[rom.VIDEO_SOURCE]=(HERE/'video.v').read_bytes()
         self.sources[rom.COMPONENT]=subprocess.check_output(['git','-C',str(ROOT.parents[1]),'show',rom.BOARD_REVISION+':'+rom.COMPONENT])
         (self.local/'fes_de25_computer_hw.tcl').write_bytes(self.sources[rom.COMPONENT])

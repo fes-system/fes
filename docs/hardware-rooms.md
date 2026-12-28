@@ -13,7 +13,7 @@ Sinclair workbench.
 
 `example.system` covers the ZX81 family, Commodore 64, the Spectrum 48K/128K/+3
 and Pentagon models, Apple II, Atari ST, ColecoVision, Sega Master System,
-SG-1000, Pong, RAM Tester and RISC-V. **Next system** chooses one of
+SG-1000, Pong and RAM Tester. **Next system** chooses one of
 the system families. **Variant** chooses a model within that family's workbench:
 Spectrum has 48K, 128K, +3 and Pentagon 128. Each family remembers its last browsed variant. Single-core
 families, such as the ZX81, have no variant selector. The family stays in the header while the
@@ -35,7 +35,8 @@ template with its exact selected core and entry; there is no separate C64 room.
 reads their sealed ROM requirements. Choose the required files and add a
 library entry. The installed-package route needs no published catalogue;
 **Browse published systems** and **Settings → Systems** also provide the
-published installation and setup route. Firmware replacement remains an
+published installation and setup route on a PC host. An FES has neither: it
+installs systems from **Get More**. Firmware replacement remains an
 explicit household action. File selection uses the launcher's existing local
 and saved-drive picker. Setup does not start a machine.
 
