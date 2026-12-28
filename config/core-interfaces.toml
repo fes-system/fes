@@ -13,7 +13,6 @@ version = 1
 "fes.arcade.rotation" = 1
 "fes.capture.de25-native" = 1
 "fes.capture.pc386-native" = 1
-"fes.expansion.apple2-bus" = 1
 "fes.expansion.atari-st-bus" = 1
 "fes.expansion.c64-bus" = 1
 "fes.expansion.coleco-bus" = 2

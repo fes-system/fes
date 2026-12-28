@@ -618,16 +618,25 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                 raise ValueError("damaged previous qualification")
             verify_evidence(store, read(prior / "qualification.json")["receipt"])
             return previous
-    # A native cell's package is built in its assembled tree; its kit runs the
-    # nightly main's host and kit software, like a MiSTer port's.
-    request = dict(hil=hil, main=sha if native else result["sources"]["misteross"], board=recipe.board,
+    # A retained candidate keeps the simulation receipt it was staged with.
+    # Its main and distribution pins must travel together (ADR 0015). A
+    # native package records the assembled tree as its producer revision.
+    raw = (candidate / "simulations.json").read_bytes()
+    receipt = json.loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid staged simulation receipt")
+    main = result["sources"]["misteross"]
+    if native:
+        main = receipt.get("main")
+        if (not isinstance(main, str) or not re.fullmatch("[0-9a-f]{40}", main)
+                or receipt.get("producers_sha") != main or not is_ancestor(native["fes_ref"], main)
+                or not is_ancestor(main, sha)):
+            raise ValueError("native candidate has an invalid simulation main")
+    request = dict(hil=hil, main=main, board=recipe.board,
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
-                   simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
-    # The kit reads this cell's recipe from the pins its receipt names (ADR
-    # 0015). A reused candidate keeps the receipt it was staged with, so the
-    # request names that receipt's distribution commit, not today's.
-    distribution = read(candidate / "simulations.json").get("distribution")
+                   simulations_sha256=digest(raw))
+    distribution = receipt.get("distribution")
     if distribution is not None:
         request["distribution"] = distribution
     if native:
@@ -798,7 +807,6 @@ SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
     "fes.coleco": ("coleco", *_AUDIO),
-    "fes.apple2": ("apple2", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),

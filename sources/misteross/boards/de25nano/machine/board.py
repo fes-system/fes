@@ -11,6 +11,7 @@ timing review and runtime admission are separate gates.
 QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -22,6 +23,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 BOARD_DIR = HERE.parent
+ROOT = HERE.parents[4]
 BOARD = "sources/misteross/boards/de25nano/"
 COMMON = "sources/misteross/cores/fes-common/"
 OFFSET = 0x10300
@@ -64,9 +66,29 @@ def load(path, name):
     return module
 
 
-ZX81 = load(BOARD_DIR / "zx81-hps/build.py", "de25_machine_board_helpers")
-ROOT = ZX81.ROOT
-sha, identity, replace_once = ZX81.sha, ZX81.identity, ZX81.replace_once
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def identity():
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, text=True)
+    return {"base_revision" if dirty else "fes_revision": revision,
+            "source_classification": "working-copy-diagnostic" if dirty else "committed"}
+
+
+def replace_once(source, before, after):
+    if source.count(before) != 1:
+        raise ValueError("DE25 GHRD patch target changed: " + before[:100])
+    return source.replace(before, after)
+
+
+def staged_sources(project):
+    """The digest of every source file staged for the machine's Qsys component."""
+    local = project / "fes_mailbox"
+    paths = list(local.glob("*")) + list((local / "generated").rglob("*"))
+    return {path.relative_to(project).as_posix(): sha(path.read_bytes()) for path in sorted(paths)
+            if path.is_file() and path.suffix in (".v", ".sv", ".vh", ".py", ".sdc", ".tcl", ".mif")}
 
 
 def per_model_clocks(spec):
@@ -148,7 +170,7 @@ def capture(spec, revision=None, *, model=None):
     paths |= {BOARD + "machine/board.py", clocks(spec, model)[1], sdc_path(spec, model),
               BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
               BOARD + "shared-rtl/generated/fes_de25_computer.vh",
-              BOARD + "zx81-hps/build.py", BOARD + "zx81/build.py", COMMON + "rtl/fes_display_cdc.v"}
+              COMMON + "rtl/fes_display_cdc.v"}
     if is_window:
         paths |= {BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
                   BOARD + "shared-rtl/fes_de25_hps_window_control.v",
@@ -564,7 +586,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         "standard_sdc_sha256": sha((local / "machine-clocks.sdc").read_bytes()),
         "derivations": derived,
         "machine_pll": {"sha256": sha(machine_ip), "parameters": machine_parameters},
-        "staged_source_sha256": ZX81.standard_staged_sources(project)}
+        "staged_source_sha256": staged_sources(project)}
     if external:
         inputs[RECORD]["external_sha256"] = dict(external)
     if is_window:
@@ -693,7 +715,7 @@ def verify(spec, output, scanout, hps, display):
     if (inputs["scanout"]["build_id"] != selected["build_id"] or
             sha((project / "golden_top.v").read_bytes()) != inputs["scanout"]["compiled_top_sha256"] or
             sha((project / "integrate-mailbox.tcl").read_bytes()) != inputs["scanout"]["rendered_integration_sha256"] or
-            ZX81.standard_staged_sources(project) != selected["staged_source_sha256"]):
+            staged_sources(project) != selected["staged_source_sha256"]):
         raise ValueError("machine compiled top, integration, identity or staged source changed")
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = {m.get("path"): m for m in tree.findall("module")}
