@@ -25,6 +25,7 @@ const (
 	SystemAtari2600       System = "a2600"
 	SystemAtari7800       System = "a7800"
 	SystemColecoVision    System = "coleco"
+	SystemSG1000          System = "sg1000"
 	SystemAtariLynx       System = "lynx"
 	SystemWonderSwan      System = "ws"
 	SystemWonderSwanColor System = "wsc"
