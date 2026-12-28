@@ -54,15 +54,15 @@ func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body i
 	}
 	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, HardDiskImportBudget(size)))
 	defer cancel()
-	// The catalog hashes every byte it stores, so the master boot record is
-	// kept as it streams past rather than read back.
-	var first sectorCapture
+	// The catalog hashes every byte it stores, so the partition table is kept
+	// as it streams past rather than read back.
+	var first startCapture
 	value, created, err := store.ImportHardDiskMediaStream(ctx, size, io.TeeReader(body, &first))
 	if err != nil {
 		return HardDiskMedia{}, false, mapCoreMediaError(err)
 	}
 	media := HardDiskMedia{CoreMedia: value}
-	if geometry, err := protocol.InferDiskGeometryFor(first.sector, value.Size, protocol.AtaDiskLargeMaxBytes); err != nil {
+	if geometry, err := protocol.InferDiskGeometryFor(first.start, value.Size, protocol.AtaDiskLargeMaxBytes); err != nil {
 		media.GeometryError = err.Error()
 	} else {
 		media.Geometry = &geometry
@@ -70,12 +70,12 @@ func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body i
 	return media, created, nil
 }
 
-// sectorCapture keeps the first sector written to it.
-type sectorCapture struct{ sector []byte }
+// startCapture keeps the first DiskStartBytes written to it.
+type startCapture struct{ start []byte }
 
-func (c *sectorCapture) Write(p []byte) (int, error) {
-	if room := int(protocol.AtaDiskSectorBytes) - len(c.sector); room > 0 {
-		c.sector = append(c.sector, p[:min(room, len(p))]...)
+func (c *startCapture) Write(p []byte) (int, error) {
+	if room := int(protocol.DiskStartBytes) - len(c.start); room > 0 {
+		c.start = append(c.start, p[:min(room, len(p))]...)
 	}
 	return len(p), nil
 }
@@ -124,7 +124,7 @@ func (d *hardDiskSource) Close() error {
 }
 
 // readHardDisk opens a hard-disk slot with its launch geometry: the entry's
-// override or the one its master boot record implies. A table that implies
+// override or the one its partition table implies. A table that implies
 // none refuses the launch with the reason.
 func (s *Service) readHardDisk(ctx context.Context, slot catalog.SlotMedia, override *protocol.DiskGeometry, maxBytes int64) (*hardDiskSource, error) {
 	if slot.Role != protocol.HardDiskRole || protocol.ValidateDigest(slot.MediaID) != nil {
@@ -142,11 +142,11 @@ func (s *Service) readHardDisk(ctx context.Context, slot catalog.SlotMedia, over
 	if media.MediaID != slot.MediaID || !protocol.AdmitAtaDiskSizeFor(media.Size, maxBytes) {
 		return nil, errors.Join(protocol.HardDiskRequestErrorFor(maxBytes), reader.Close())
 	}
-	sector := make([]byte, protocol.AtaDiskSectorBytes)
-	if _, err := io.ReadFull(reader, sector); err != nil {
+	start := make([]byte, protocol.DiskStartBytes)
+	if _, err := io.ReadFull(reader, start); err != nil {
 		return nil, errors.Join(canonicalError(protocol.CodeInternal, safeContextError(err)), reader.Close())
 	}
-	geometry, err := protocol.InferDiskGeometryFor(sector, media.Size, maxBytes)
+	geometry, err := protocol.InferDiskGeometryFor(start, media.Size, maxBytes)
 	if override != nil {
 		geometry, err = *override, nil
 	}
@@ -157,7 +157,7 @@ func (s *Service) readHardDisk(ctx context.Context, slot catalog.SlotMedia, over
 	if !disk.ValidFor(maxBytes) {
 		return nil, errors.Join(protocol.HardDiskRequestErrorFor(maxBytes), reader.Close())
 	}
-	return &hardDiskSource{disk: disk, reader: readCloser{Reader: io.MultiReader(bytes.NewReader(sector), reader), Closer: reader}}, nil
+	return &hardDiskSource{disk: disk, reader: readCloser{Reader: io.MultiReader(bytes.NewReader(start), reader), Closer: reader}}, nil
 }
 
 // machineCoreClient is the kit surface of AT library launches.
