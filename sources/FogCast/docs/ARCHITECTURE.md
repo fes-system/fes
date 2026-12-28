@@ -5139,8 +5139,14 @@ two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
 have twelve buttons, including X, Y, L and R. The DE25 Dreamcast library
 package uses `fes.gamepad.ports` 1.0. With that interface active and the
 descriptor verified by `protocol.DeclaresDreamcast`, the agent also accepts X
-and Y on the Maple pad and sends them in snapshot bits 8 and 9. L and R
-remain exclusive to the MiSTer shell. Other ports cores reject all four.
+and Y on the Maple pad and sends them in snapshot bits 8 and 9.
+
+The DE25 Nintendo DS package requires both active `fes.gamepad.ports` 1.0
+and a descriptor matching `protocol.DeclaresNDS` for twelve-button input.
+On each port the agent sends Up, Down, Left, Right, A, B, Select, Start,
+X, Y, L and R in bits 0 through 11 of the `set_controller` snapshot.
+Other ports cores reject X, Y, L and R. Only the MiSTer shell can bind
+the additional sticks and buttons from `fes.gamepad.analog`.
 
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public

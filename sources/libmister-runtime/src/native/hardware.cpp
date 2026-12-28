@@ -1930,6 +1930,14 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_package_ && DeclaresDe25NdsLoader(active_package_->info().descriptor)) {
+		// The computer mailbox takes eight bits per port. Keep the whole
+		// snapshot together in the DS loader, independently of keyboard HID.
+		if (!nds_loader_ || keypad != 0 || !DeclaresMachineInterface(
+				active_package_->info().descriptor, generated::FesComputerInterfaceGamepadPortsID))
+			return {ErrorCode::unsupported_interface, "DS gamepad ports are inactive or keypad requested", "input"};
+		return nds_loader_->ApplyController(port, buttons, Deadline(clock_, timeouts_.core_io_ms));
+	}
 	if (active_package_ && DeclaresDe25Model3Loader(active_package_->info().descriptor)) {
 		if (!model3_loader_ || !model3_loader_->active() || keypad != 0)
 			return {ErrorCode::unsupported_interface, "Model 3 loader supports two gamepad ports without keypad", "input"};

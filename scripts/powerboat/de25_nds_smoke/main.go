@@ -31,6 +31,7 @@ import (
 // scripts/de25_nds_fixture.py authenticates the family's inputs. Check the
 // resulting private cards again when opening the bytes that will be uploaded.
 var cardSHA = map[string]string{
+	"buttons":   "e596527531fb2cd7bdf84bacb4536ec2bd8c66b3783f7bea1998efffbb0b24f7",
 	"touch":     "59d503177d3a5fe1a9c61940927fe9c6aa6dab5a0db288a9134fd4e2e45c6e1a",
 	"save":      "22b20e0bd63556a4f2dbd2f7764e831154d14fda91abcb4f67951564c5c37bdb",
 	"companion": "589c36ded10c8d8ae73f82fea6d38af18ab09f378204e8a1d62d470a893465ed",
@@ -274,6 +275,7 @@ func (s *smoke) play(ctx context.Context) (err error) {
 		{"regatta", "regatta", regattaRGB[0]},
 		{"clock", "clock", clockRGB},
 		{"wdepth", "wdepth", wdepthRGB},
+		{"buttons", "buttons", ""},
 	} {
 		card := protocol.NDSCard{SHA256: cardSHA[step.card], SaveBytes: 512}
 		gameID := "hil-" + step.name + "-" + card.SHA256
@@ -323,8 +325,8 @@ func (s *smoke) boot(ctx context.Context, prev *protocol.RuntimeInputIdentity, n
 	}
 	*prev = id
 	s.report[name+"_session"] = id
-	if name == "beacon" {
-		return s.beacon(ctx, id)
+	if name == "beacon" || name == "buttons" {
+		return s.withInput(ctx, id, name)
 	}
 	frame, err := s.observe(ctx, id, name, expected, 0)
 	if err == nil && name == "regatta" {
@@ -516,7 +518,7 @@ func (a *beaconAudio) measure(body io.Reader, sequence string, lastBlock uint32,
 	return nil
 }
 
-func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (err error) {
+func (s *smoke) withInput(ctx context.Context, id protocol.RuntimeInputIdentity, name string) (err error) {
 	if err = s.pad.AttachInput(ctx, host.RemoteInputAttachment{Core: protocol.NDSCore, Ports: true, NDSTouch: id}); err != nil {
 		return err
 	}
@@ -532,6 +534,9 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 		return err
 	}
 	defer func() { err = errors.Join(err, source.Close()) }()
+	if name == "buttons" {
+		return s.buttons(ctx, id, source)
+	}
 	f, err := s.observe(ctx, id, "boot", beaconRGB[0], 0)
 	if err != nil {
 		return err
@@ -573,6 +578,74 @@ func (s *smoke) beacon(ctx context.Context, id protocol.RuntimeInputIdentity) (e
 		}
 	}
 	return nil
+}
+
+// The guest displays bit 14 plus the twelve active-high keys and pen.
+// Match the board's RGB555 to FV56 conversion on both LCDs.
+func keysRGB(mask uint16) string {
+	color := mask | 0x4000
+	r, g, b := byte(color&31), byte(color>>5&31), byte(color>>10&31)
+	g = g<<1 | g>>4
+	return digestOf(bytes.Repeat([]byte{r<<3 | r>>2, g<<2 | g>>4, b<<3 | b>>2}, 512*192))
+}
+
+func (s *smoke) buttons(ctx context.Context, id protocol.RuntimeInputIdentity, source host.RemoteInputEventSource) error {
+	f, err := s.observe(ctx, id, "buttons", keysRGB(0), 0)
+	if err != nil {
+		return err
+	}
+	send := func(name string, event remoteinput.Event, want uint16) error {
+		if err := source.SendEvent(ctx, event, time.Now()); err != nil {
+			return fmt.Errorf("%s input: %w", name, err)
+		}
+		f, err = s.observe(ctx, id, name, keysRGB(want), f.Meta.Sequence)
+		return err
+	}
+	// These are DS KEYINPUT and EXTKEYIN positions, independent of
+	// the host button numbering. Check the release after every press.
+	for _, k := range []struct {
+		name string
+		code remoteinput.Code
+		mask uint16
+	}{
+		{"x", remoteinput.ButtonX, 1 << 10}, {"y", remoteinput.ButtonY, 1 << 11},
+		{"l", remoteinput.ButtonL, 1 << 9}, {"r", remoteinput.ButtonR, 1 << 8},
+		{"a", remoteinput.ButtonA, 1}, {"b", remoteinput.ButtonB, 2},
+		{"select", remoteinput.ButtonSelect, 4}, {"start", remoteinput.ButtonStart, 8},
+		{"right", remoteinput.ButtonDPadRight, 16}, {"left", remoteinput.ButtonDPadLeft, 32},
+		{"up", remoteinput.ButtonDPadUp, 64}, {"down", remoteinput.ButtonDPadDown, 128},
+	} {
+		if err := send("key-"+k.name, remoteinput.EventForCode(k.code, remoteinput.ActionPress), k.mask); err != nil {
+			return err
+		}
+		if err := send("release-"+k.name, remoteinput.EventForCode(k.code, remoteinput.ActionRelease), 0); err != nil {
+			return err
+		}
+	}
+	// Exercise the second port while the first and the stylus are held.
+	// Clearing one port must leave the other port and the stylus alone.
+	y := remoteinput.EventForCode(remoteinput.ButtonY, remoteinput.ActionPress)
+	y.Player = 1
+	pen := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
+	down := pen
+	down.Code, down.Value = 1, 760|600<<16
+	if err := send("chord-pen", down, 0x1000); err != nil {
+		return err
+	}
+	if err := send("chord-l", remoteinput.EventForCode(remoteinput.ButtonL, remoteinput.ActionPress), 0x1200); err != nil {
+		return err
+	}
+	if err := send("chord-ly", y, 0x1a00); err != nil {
+		return err
+	}
+	if err := send("chord-y", remoteinput.EventForCode(remoteinput.ButtonL, remoteinput.ActionRelease), 0x1800); err != nil {
+		return err
+	}
+	if err := send("chord-lift", pen, 0x800); err != nil {
+		return err
+	}
+	y.Action = remoteinput.ActionRelease
+	return send("chord-clear", y, 0)
 }
 
 func run(in inputs, report map[string]any) error {
@@ -638,9 +711,9 @@ func main() {
 		"companion_card_sha256": cardSHA["companion"], "flash_card_sha256": cardSHA["flash"],
 		"kites_card_sha256": cardSHA["kites"], "ribbons_card_sha256": cardSHA["ribbons"], "loopback_card_sha256": cardSHA["loopback"],
 		"capacity_card_sha256": cardSHA["capacity"], "regatta_card_sha256": cardSHA["regatta"], "clock_card_sha256": cardSHA["clock"],
-		"wdepth_card_sha256": cardSHA["wdepth"],
-		"software_revision":  os.Getenv("C_SOFTWARE_HEAD"),
-		"serial":             os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
+		"wdepth_card_sha256": cardSHA["wdepth"], "buttons_card_sha256": cardSHA["buttons"],
+		"software_revision": os.Getenv("C_SOFTWARE_HEAD"),
+		"serial":            os.Getenv("SERIAL"), "target_id": os.Getenv("TARGET_ID"), "build_id": in.Descriptor.Build.ID,
 		"build_revision": in.Descriptor.Build.Revision, "family_revision": in.Descriptor.Source.Revision, "verdict": "PASS"}
 	err = run(in, report)
 	if err != nil {
