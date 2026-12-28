@@ -385,9 +385,9 @@ class LiveChannelTest(unittest.TestCase):
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         import native_core
-        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-open-zx81"))]), \
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-open-c64"))]), \
                 self.assertRaisesRegex(ValueError, "two declarations"):
-            self.stage(cells, firmware=["generated-firmware/fes-open-zx81"])
+            self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
         with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
                 patch.object(native_core, "assemble", side_effect=assemble), \
                 patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build), \

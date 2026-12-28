@@ -73,6 +73,14 @@ system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/ffight.zip", to = "mame/ffight.zip" }]
 mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Final Fight (World, set 1).mra", sha256 = "96ed7888a78ab4a9e862f56ead610a68564528cdd6f4cfe1ac0b714884fb85bf" }
 
+[cores."mister.jtcps15"]
+system = "arcade"
+files = [
+  { from = "Arcade/MAME/0.256/roms/dino.zip", to = "mame/dino.zip" },
+  { from = "Arcade/MAME/0.202/bios-devices/qsound.zip", to = "mame/qsound.zip" },
+]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Cadillacs and Dinosaurs (World 930201).mra", sha256 = "a29e4513fd8e1c335d41cd2bc8b4df695d624bbfb0ef7a26048089e432fe81f6" }
+
 [cores."mister.jtcps2"]
 system = "arcade"
 files = [

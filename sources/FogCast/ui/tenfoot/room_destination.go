@@ -525,6 +525,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 		a.openRoomControllersLocked()
 	case "games_folders":
 		a.openRoomGamesFoldersLocked(system)
+	case "games_places_done":
+		a.gamesPlacesDoneLocked()
 	case "kit_hold":
 		a.toggleKitHoldLocked()
 	case "local_shell":

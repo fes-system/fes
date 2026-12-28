@@ -107,15 +107,15 @@ class SelectionTests(unittest.TestCase):
                 sp.parse_selection(bad, self.recipes)
 
     def test_auto_selects_only_moved_models(self):
-        base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
+        base = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.pcxt-dos': {'xt': ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
-            ('fes.zx81', 'toolchain selection changed'),
+            ('fes.ramtest', 'toolchain selection changed'),
             ('fes.example-48', 'design identity changed'),
             ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertEqual(jobs[1]['model'], '48')
@@ -129,7 +129,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([j['slug'] for j in sp.plan(recipes, head, None, base)], ['fes.pcxt-dos-xt'])
 
     def test_no_moved_input_falls_back_to_menu(self):
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, head)
         self.assertEqual([j['slug'] for j in jobs], ['fes.menu'])
@@ -148,7 +148,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_broken_head_producer_fails_closed(self):
         head = probed(**{'fes.menu': {None: ids()}})
-        head['fes.zx81'] = {'models': None, 'identities': {}, 'error': 'BuildError: boom'}
+        head['fes.ramtest'] = {'models': None, 'identities': {}, 'error': 'BuildError: boom'}
         recipes = {k: self.recipes[k] for k in head}
         with self.assertRaisesRegex(sp.PlanError, 'cannot describe this head'):
             sp.plan(recipes, head, None, head)
@@ -164,13 +164,13 @@ class SelectionTests(unittest.TestCase):
             sp.plan(recipes, head, [('fes.example', 'pentagon')])
 
     def test_plan_carries_the_per_model_package_core_id(self):
-        head = probed(**{'fes.zx81': {None: ids()},
+        head = probed(**{'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
         head['fes.example']['package_core_ids'] = {'48': 'fes.example', '128': 'fes.example128'}
         recipes = {k: self.recipes[k] for k in head}
-        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.example', '128'), ('fes.menu', None)])
+        jobs = sp.plan(recipes, head, [('fes.ramtest', None), ('fes.example', '128'), ('fes.menu', None)])
         self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
-            ('fes.zx81', 'fes.zx81', 'fes.zx81'),
+            ('fes.ramtest', 'fes.ramtest', 'fes.ramtest'),
             ('fes.example-128', 'fes.example', 'fes.example128'),
             ('fes.menu', 'fes.menu', 'fes.menu')])
 
@@ -180,12 +180,12 @@ import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from boards.de25nano.producers import build_zx81_package as zx81
+from boards.de25nano.producers import build_ramtest_package as ramtest
 from boards.de25nano.producers import build_menu_package as menu
 from scripts import de25_seal_plan as sp
 
 print(json.dumps([
-    sp.package_core_id(zx81, 'fes.zx81', None),
+    sp.package_core_id(ramtest, 'fes.ramtest', None),
     sp.package_core_id(menu, 'fes.menu', None),
 ]))
 '''
@@ -193,7 +193,7 @@ print(json.dumps([
             [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), [
-            'fes.zx81', 'fes.menu'])
+            'fes.ramtest', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
@@ -201,9 +201,9 @@ print(json.dumps([
             sp.plan({'fes.menu': self.recipes['fes.menu']}, head, None, None)
 
     def test_auto_uses_the_base_registry_when_a_producer_already_exists(self):
-        head_recipes = {core_id: self.recipes[core_id] for core_id in ('fes.menu', 'fes.zx81')}
+        head_recipes = {core_id: self.recipes[core_id] for core_id in ('fes.menu', 'fes.ramtest')}
         base_recipes = {'fes.menu': self.recipes['fes.menu']}
-        same_identities = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()}})
+        same_identities = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()}})
 
         with tempfile.TemporaryDirectory() as directory:
             base_root = Path(directory) / 'base'
@@ -212,7 +212,7 @@ print(json.dumps([
             base_registry.parent.mkdir(parents=True)
             base_registry.write_text('base recipe registry fixture\n')
             # Model an existing producer file that was not registered at the base.
-            base_producer = base_root / 'sources/misteross' / self.recipes['fes.zx81'].producer_script
+            base_producer = base_root / 'sources/misteross' / self.recipes['fes.ramtest'].producer_script
             base_producer.parent.mkdir(parents=True)
             base_producer.write_text('# producer already exists at base\n')
 
@@ -239,7 +239,7 @@ print(json.dumps([
             plan_record = json.loads((output_dir / 'de25-plan.json').read_text())
             self.assertEqual(
                 [(job['core_id'], job['reason']) for job in plan_record['jobs']],
-                [('fes.zx81', 'new or undescribed at the merge base')])
+                [('fes.ramtest', 'new or undescribed at the merge base')])
             self.assertEqual(set(plan_record['base']), {'fes.menu'})
 
 
@@ -672,7 +672,7 @@ return 0
 def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
-        'fes.zx81': {None: ids()},
+        'fes.ramtest': {None: ids()},
         'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
@@ -689,12 +689,12 @@ class PrScopeTests(unittest.TestCase):
         jobs, scope = sp.plan_pr(self.recipes, self.head, paths, **kwargs)
         return jobs, scope
 
-    def test_zx81_producer_plans_its_one_package(self):
+    def test_ramtest_producer_plans_its_one_package(self):
         jobs, scope = self.jobs([
-            'sources/misteross/boards/de25nano/producers/build_zx81_package.py',
-            'sources/misteross/tests/test_build_de25_zx81_package.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.zx81', None)])
-        self.assertEqual(jobs[0]['slug'], 'fes.zx81')
+            'sources/misteross/boards/de25nano/producers/build_ramtest_package.py',
+            'sources/misteross/tests/test_build_de25_ramtest_package.py'])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.ramtest', None)])
+        self.assertEqual(jobs[0]['slug'], 'fes.ramtest')
         self.assertFalse(scope['capped'])
         self.assertEqual(len(scope['selection']), 1)
 
@@ -779,16 +779,16 @@ class PrScopeTests(unittest.TestCase):
         self.assertTrue(scoped['capped'])
 
     def test_nightly_full_plan_is_unchanged(self):
-        base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
+        base = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids()},
                          'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.pcxt-dos': {'xt': ids()}})
-        head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
+        head = probed(**{'fes.menu': {None: ids()}, 'fes.ramtest': {None: ids(toolchain='t2')},
                          'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.pcxt-dos': {'xt': ids()}})
         recipes = {core: self.recipes[core] for core in head if core != 'fes.example'}
         recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
-            ('fes.zx81', 'toolchain selection changed'),
+            ('fes.ramtest', 'toolchain selection changed'),
             ('fes.example-48', 'design identity changed'),
             ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertIsNone(sp.parse_selection('auto', self.recipes))

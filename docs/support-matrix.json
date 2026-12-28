@@ -313,99 +313,6 @@
       "quality_tier": "utility"
     },
     {
-      "id": "fes.zx81",
-      "label": "`fes.zx81`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [
-        "fes-zx81"
-      ],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "primary ZX81 package producer; nextpnr is advisory (advisory_recipes in this file)",
-      "recipe_gpu_router": null,
-      "producer_script": "scripts/build_fes_zx81_quartus.py",
-      "library_standing": "supported",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "1eecf877"
-      },
-      "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `advisory_recipes` in its family file and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Settings: model (ZX81, ZX80, TS1000 or TS1500) and memory (16K or as sold), `fes.machine.model`. Media: format-3 `machine-rom` (the 8 KiB ZX81 ROM, then the 4 KiB ZX80 ROM) plus `fes.media.zx81-tape` and tape-write (`.p`, `.o` as a ZX80). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `supported`. Not in the bootstrap image. One core for the ZX81, ZX80, TS1000 and TS1500.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "sources/misteross/scripts/build_fes_zx81_oss.py",
-        "sources/misteross/scripts/build_fes_zx81_quartus.py",
-        "sources/misteross/cores/fes-zx81/quartus.lock",
-        "sources/misteross/cores/fes-zx81/fes/core.toml"
-      ],
-      "tier_role": "play",
-      "family": "zx81",
-      "variant": "ZX81",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-25",
-        "last_rtl_sha": "6442d2ec0",
-        "last_rtl_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "6442d2ec0",
-        "last_host_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_hil_pass": "2026-10-22",
-        "hil_note": "docs/validation/2026-10-22-spectrum-tape-ddr.md",
-        "hil_scope": "kit pass for fes.zx81, no tape; not image acceptance",
-        "open_issues": [
-          "#370",
-          "#1239"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "supported"
-      },
-      "quality_tier": "1",
-      "quartus_lock": {
-        "path": "sources/misteross/cores/fes-zx81/quartus.lock",
-        "version": "17.0.2 Build 602"
-      },
-      "primary_toolchain": "quartus",
-      "variants": [
-        {
-          "name": "ZX81",
-          "kind": "model"
-        },
-        {
-          "name": "ZX80",
-          "kind": "model"
-        },
-        {
-          "name": "TS1000",
-          "kind": "model"
-        },
-        {
-          "name": "TS1500",
-          "kind": "model"
-        }
-      ]
-    },
-    {
       "id": "fes.coleco",
       "label": "`fes.coleco`",
       "tier": "aging",
@@ -1089,8 +996,8 @@
       "oss_lock": null,
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
-      "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), Coleco and the Spectrum. No product core selects `fes_z80_fast`.",
+      "quartus": "No Quartus flow for the shared CPU. Coleco and RAM Tester have their own oracle targets.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for Coleco, and for the ZX81 and the Spectrum in their family repositories. No product core selects `fes_z80_fast`.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -1504,7 +1411,7 @@
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared library. Each consumer qualifies it in its own build.",
       "features": "Not a system package. Shared AY-3-8912 / YM2149 sound engine (`zonx_ay`, `YM2149` parameter): three tones, noise and envelopes, used by the ZX81 ZonX expansion, the Spectrum 128 AY and the Atari ST YM2149.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/ay` (moved from `cores/fes-zx81/expansions` for ADR 0013), checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/ay`, checked by `sources/misteross/tests/test_zonx_ay.py` and by each consumer's sims. No toolchain lock of its own.",
       "evidence": [
         "sources/misteross/tests/test_zonx_ay.py"
       ],
@@ -1574,14 +1481,7 @@
     "Revisit the pending tier 2 placement when Coleco meets the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
-  "display_groups": [
-    {
-      "label": "ZX81 (ZX81, ZX80, TS1000, TS1500)",
-      "ids": [
-        "fes.zx81"
-      ]
-    }
-  ],
+  "display_groups": [],
   "quality_policy": {
     "ladder_source": "docs/plans/forward-plan.md",
     "note": [
@@ -1634,21 +1534,6 @@
       }
     ],
     "machines": [
-      {
-        "label": "ZX81 family",
-        "cells": {
-          "fes.zx81": "builds"
-        },
-        "issues": [
-          2262,
-          1568,
-          1875,
-          2527,
-          2659
-        ],
-        "proven": "nothing for the one core yet. The four packages it replaces, one per model with stock RAM, passed claim K12, 4–5 December 2026 (`docs/validation/2026-12-05-de25-zx81-family-k12/`): ZX81, ZX80 and TS1500 were kit-accepted and TS1000 was sealed.",
-        "missing": "a smoke and conformance run of the one core, then the game corpus on its models. The 2 KiB TS1000 dropped typed keys in K12 (#2659), and one TS1500 smoke `home_after_stop` was black in K12s7. Zon X and 16K carts wait on expansions."
-      },
       {
         "label": "C64",
         "cells": {

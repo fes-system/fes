@@ -121,13 +121,13 @@ class RomPackagePipelineTest(unittest.TestCase):
             self.assertEqual((cached / 'rom-map.json').read_bytes(), b'ROM map')
             self.assertEqual(artifact_cache.publish(root / 'cache', record_path, package), cached)
             inspected = {'package_id': package.name, 'manifest': {
-                'format': 3, 'core': {'id': 'fes.zx81'},
+                'format': 3, 'core': {'id': 'fes.pc286'},
                 'payload': {'sha256': bundle.digest(package / 'core.rbf')},
                 'build': {'revision': record['revision']}}}
             for name, field in [('manifest.toml', 'manifest_sha256'), ('core.rbf', 'core_rbf_sha256'), ('rom-map.json', 'rom_map_sha256')]:
                 inspected[field] = bundle.digest(package / name)
             with patch.object(bundle, 'ARTIFACT_CACHE_ROOT', root / 'cache'), patch.object(bundle, 'canonical_package_record', return_value=encoded), patch.object(bundle, '_inspect_package_candidate', return_value=inspected):
-                result = bundle.resolve_core_package(source, '2' * 40, root / 'selection.toml', recipe=bundle.recipe_for('fes.zx81'))
+                result = bundle.resolve_core_package(source, '2' * 40, root / 'selection.toml', recipe=bundle.recipe_for('fes.pc286'))
             self.assertEqual(result['inputs']['rom_map_sha256'], inspected['rom_map_sha256'])
             self.assertNotIn('rom_map_sha256', result['inputs']['source_selection'])
             self.assertEqual(result['inputs']['selection']['format'], 2)

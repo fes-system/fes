@@ -73,6 +73,7 @@ func (a *App) fetchLibrarySettings(ctx context.Context, gen int) {
 	a.applyHostSettingsLocked(settings)
 	a.settingsHydrated = true
 	a.settingsStatus = ""
+	a.focusSettingsFolderSystemLocked()
 }
 
 func (a *App) hydrateSettingsFromAppliedLocked() {
@@ -81,6 +82,7 @@ func (a *App) hydrateSettingsFromAppliedLocked() {
 	}
 	a.applyHostSettingsLocked(a.hostSettings)
 	a.settingsStatus = ""
+	a.focusSettingsFolderSystemLocked()
 }
 
 func (a *App) refreshSettingsDraftsFromAppliedLocked(prev hostclient.LibrarySettings, seq int) {

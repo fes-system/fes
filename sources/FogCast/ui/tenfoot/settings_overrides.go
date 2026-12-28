@@ -888,7 +888,7 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionBluetooth:
 		return "USB Bluetooth adapter status, 30-second controller pairing and bonded devices."
 	case settingsSectionFolders:
-		return "Read-only games folders per computer, USB and SMB media drives, and rescan."
+		return "Add games from a phone, a network share or a USB drive, the folders FES reads, and rescan."
 	case settingsSectionFirmware:
 		return "Built-in open firmware licences and user-supplied system ROMs per computer."
 	case settingsSectionStorage:
@@ -929,7 +929,7 @@ func settingsSectionIconID(id string) string {
 func settingsSectionShortBadge(id, summary string) string {
 	switch id {
 	case settingsSectionFolders:
-		return "Drives"
+		return "Games"
 	case settingsSectionFirmware:
 		if strings.Contains(strings.ToLower(summary), "needs your files") {
 			return "Needs ROM"

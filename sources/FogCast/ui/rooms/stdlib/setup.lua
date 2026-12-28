@@ -53,7 +53,7 @@ end
 
 -- The background, the header (FES, SETUP and the six tabs, the open
 -- step's on the selection bar) and the footer with legend and the kit name.
--- Outside setup the header names the screen instead of the steps.
+-- Outside setup the header names the screen instead of SETUP and the steps.
 function M.frame(g, title, legend)
   gfx.clear(th().background)
   M.chrome(g, title, legend)
@@ -67,12 +67,13 @@ function M.chrome(g, title, legend)
   retro.rect(g, 0, 0, g.w, 20, t.header_bar)
   retro.rect(g, 0, 20, g.w, 1, t.secondary)
   retro.text(g, "FES", 8, 6, { title = true, color = t.highlight, on = "header_bar" })
-  retro.text(g, "SETUP", 44, 6, { title = true, color = t.secondary, on = "header_bar" })
   local open = TAB_OF[room.setup.id or ""]
   local x = 104
   if not open then
-    retro.text(g, string.upper(title or ""), x, 6, { title = true, color = t.bevel_light, on = "header_bar", dim = true })
+    -- Outside setup (Settings › Games folders) the header is just the screen.
+    retro.text(g, string.upper(title or ""), 44, 6, { title = true, color = t.secondary, on = "header_bar" })
   else
+    retro.text(g, "SETUP", 44, 6, { title = true, color = t.secondary, on = "header_bar" })
     for i, name in ipairs(TABS) do
       local label = i .. " " .. name
       local w = retro.measure(g, label, 8, t.title_face) + 12

@@ -1018,7 +1018,7 @@ class Spec(unittest.TestCase):
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps2",
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2",
                 "pacman", "pengo", "timepilot", "arkanoid", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.

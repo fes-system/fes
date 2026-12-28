@@ -80,6 +80,9 @@ var launcherActions = map[string]struct{}{
 	"controllers": {},
 	// Settings › Games folders, which returns to the room when it closes.
 	"games_folders": {},
+	// The games screen's Done, opened from Settings › Games folders: back
+	// to that list.
+	"games_places_done": {},
 	// First-run setup (ui/tenfoot/setup.go): the next step, the step
 	// before, Skip setup, Finish, and Home's Finish setup.
 	"setup_continue": {},

@@ -106,7 +106,7 @@ direct message.
 ## Select and claim
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
-`core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
+`core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
 the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
@@ -470,18 +470,23 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
-Several cores show and play nothing without a game: the Neo Geo,
-PlayStation, Nintendo 64, Mega Drive, SVI-328 and Sega Model 3, and the CPS-1, CPS-2,
-Pac-Man, Pengo, Time Pilot and Arkanoid boards. Their conformance steps play one from this host's own files,
-named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
-name other folders). The runner fetches hash-checked MRA metadata from a
-fixed commit in each port's fork or, for Final Fight and Progear, from
-`jotego/jtbin`. Progear uses the host's QSound archive containing
-`dl-1425.bin`. The Game Boy shows its own boot logo without a game, but plays two
-of them too, one for each of its modes. The runner copies the game to a library that goes when the run
-ends, and does not start when a file is missing. The steps start the game, with
-coins where it needs them, and fail on a black or still picture, on silence,
-and when no sound could be recorded.
+Neo Geo, PlayStation, Nintendo 64, Mega Drive, SVI-328, Sega Model 3,
+CPS-1, CPS-1.5, CPS-2, Pac-Man, Pengo, Time Pilot and Arkanoid need a
+game to show a picture and play sound. Their conformance checks use the
+host's own files listed in `config/de25-hil-games.toml`. Set `FES_DE25_GAMES`
+and `FES_DE25_BIOS` to use other folders. Game Boy shows a boot logo on
+its own and runs two games, one for each mode.
+
+The runner checks the hash of each MRA against the pinned metadata.
+For *Final Fight*, *Cadillacs and Dinosaurs* and *Progear* it fetches
+the MRA from a fixed commit in `jotego/jtbin`. Other ports use their own
+forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
+containing `dl-1425.bin`.
+
+The runner copies each game to a temporary library and stops before
+launch if a file is missing. It starts the game, inserting coins where
+needed. A black or still picture, silence or a missing audio recording
+fails the check. The runner removes the library when the run ends.
 
 Mega-CD stages the Lunar BIN/CUE pair without the adjacent save, and
 extracts a single 128 KiB US BIOS from the kit host's ZIP outside the
