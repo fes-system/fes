@@ -191,6 +191,7 @@ user's own ROM sets. CPS-2 also needs the QSound data named by the MRA.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
