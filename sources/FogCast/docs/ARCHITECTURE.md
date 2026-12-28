@@ -874,7 +874,10 @@ gated by `when_extensions`. `readCoreEntrySlot` puts matching `mister-ioctl`
 boot ROMs ahead of the streamed file as one `FESBOOT1` stream, and the
 runtime's `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
-the file alone and the core keeps its built-in firmware. Boot ROM overhead is
+the file alone and the core keeps its built-in firmware. A `mister-snes-chip`
+slot is one of the SNES's NEC DSP chips: `fogcast/snes_chip.go` reads the
+cartridge's header, sends the file only with a game that has the chip, and
+refuses that game without it. Boot ROM overhead is
 budgeted separately from the 32 MiB game stream limit
 (`MaxMisterBootOverheadBytes`, 4 MiB, mirrored by `kMisterBootOverheadBytes` in
 `libmister-runtime`), so a 32 MiB cartridge such as GBA launches alongside its

@@ -783,6 +783,11 @@ void TestFormat6DeclarativeSlots()
 	hash.Update(payload.data(), payload.size());
 	assert(opened.package_id == mister::native::Sha256Hex(hash.Final()));
 
+	mister::native::OpenedCorePackage chip;
+	const std::string chip_slot = "\n[[firmware.slots]]\nid = \"snes_dsp1\"\nrequired = false\ndelivery = \"mister-snes-chip\"\n"
+		"\n[[firmware.slots.files]]\nrole = \"dsp1\"\ntarget_index = 128\ncandidates = [\"dsp1.rom\"]\nsizes = [8192, 10240]\n";
+	assert(open_format(6, chip_slot, &chip).ok() && chip.descriptor.firmware.slots[0].delivery == "mister-snes-chip");
+
 	// Format 6 without media/firmware is also allowed.
 	mister::native::OpenedCorePackage bare;
 	assert(open_format(6, "", &bare).ok() && !bare.descriptor.has_media && !bare.descriptor.has_firmware);
