@@ -57,22 +57,22 @@ def stereo_config(original):
     # ADV7513 Rev. B sections 4.4.1.1 and 4.4.3–4.4.4. Leave the existing
     # word length, sampling, video, and I2C controller sequencing untouched.
     for index, before, after in ((6, b"0cbc", b"0c84"), (16, b"7307", b"7301"), (17, b"761f", b"7600")):
-        row = rb"(?m)^([ \t]*0?" + str(index).encode() + rb"[ \t]*:[ \t]*LUT_DATA[ \t]*<=[ \t]*16'h)" + before + rb";[^\r\n]*"
+        row = rb"(?m)^([ \t]*6'd" + str(index).encode() + rb":[ \t]*setting = 16'h)" + before + rb";[^\r\n]*"
         candidate, count = re.subn(row, rb"\g<1>" + after + b"; // Two-channel audio", candidate)
         if count != 1:
-            raise ValueError(f"Terasic transmitter I2S table row changed: {index}")
+            raise ValueError(f"HDMI transmitter I2S table row changed: {index}")
     return candidate
 
 
 def configure_transmitter(project, receipt):
     config = project / "fes_mailbox" / HDMI_CONFIG
     original = config.read_bytes()
-    hashes = receipt["scanout"]["hdmi_inputs"]["derived_source_sha256"]
-    if hashes[HDMI_CONFIG] != sha256(original).hexdigest():
-        raise ValueError("DE25 transmitter table differs from the original scanout derivation")
+    recorded = receipt["scanout"]["hdmi_inputs"]
+    if recorded["config_sha256"] != sha256(original).hexdigest():
+        raise ValueError("DE25 transmitter table differs from the recorded scanout source")
     derived = stereo_config(original)
-    result = {"policy": POLICY, "original_config_sha256": hashes[HDMI_CONFIG],
+    result = {"policy": POLICY, "original_config_sha256": recorded["config_sha256"],
               "stereo_config_sha256": sha256(derived).hexdigest(), "pins": PINS}
     config.write_bytes(derived)
-    hashes[HDMI_CONFIG] = result["stereo_config_sha256"]
+    recorded["config_sha256"] = result["stereo_config_sha256"]
     return result

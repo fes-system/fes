@@ -115,7 +115,6 @@ class SplashBuildTests(unittest.TestCase):
             "fes_splash/fes_de25_splash_board.v",
             "fes_splash/fes_splash_core.v",
             "fes_splash/fes_de25_scanout_hdmi_config.v",
-            "fes_splash/fes_de25_scanout_i2c_controller.v",
         ):
             self.assertIn(name, qsf)
 
@@ -141,14 +140,8 @@ class SplashBuildTests(unittest.TestCase):
         self.assertIn("remove_instance ocm", tcl)
         self.assertNotIn("fes_ddr_probe", tcl)
 
-        # Verify hdmi_inputs.py derivation ran on vendor I2C sources.
-        hdmi_cfg = (project / "fes_splash/fes_de25_scanout_hdmi_config.v").read_text()
-        self.assertIn("module fes_de25_scanout_hdmi_config (I2C_SDAT_IN,", hdmi_cfg)
-        self.assertIn("sda_hold", hdmi_cfg)
-
         # Verify clocks.sdc matches the splash board hierarchy and ADV7513 delays.
         sdc = (project / "fes_splash/clocks.sdc").read_text()
-        self.assertIn("fes_video_inst|hdmi_config|mI2C_CTRL_CLK", sdc)
         self.assertIn("create_generated_clock -name HDMI_TX_CLK", sdc)
         self.assertIn("-invert [get_ports {HDMI_TX_CLK}]", sdc)
 

@@ -544,8 +544,7 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
             wave_clear = name == 'fabric' and latch == wave_clocks.get(target) and wave_key in wave_paths
             require(name in releases and kind in ('recovery', 'removal') and source == releases[name][0] and
                     launch == releases[name][2] and target in loads[name] and
-                    (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
-                                         target.startswith('fes_video_inst|hdmi_config|')) or wave_clear),
+                    (latch == launch or wave_clear),
                     'unexpected reset timing path')
             if wave_clear:
                 require(a.number(slack, name + ' ' + kind) == wave_paths[wave_key],

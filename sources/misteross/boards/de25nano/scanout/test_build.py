@@ -316,18 +316,16 @@ class ScanoutBuildTests(unittest.TestCase):
                 B.verify_managed_fabric(directory, hps)
             load.assert_not_called()
 
-    def test_retained_hdmi_derivation_and_input_binding_fail_closed(self):
+    def test_hdmi_setup_source_and_input_binding_fail_closed(self):
         output, _, hps, _ = self.prepare()
         project = output / "combined/hps/project"
         inputs = json.loads((project.parent / "inputs.json").read_text())
         checked = B.verify_hdmi_inputs(project, inputs, hps)
         self.assertEqual(checked["input_clock_hz"], 50000000)
         self.assertEqual(checked["input_stages"], 2)
-        self.assertEqual(checked["acknowledge_samples_redirected"], ["ACK1", "ACK2", "ACK3"])
-        self.assertTrue((output / "hdmi-vendor-inputs/I2C_Controller.v").is_file())
-        self.assertFalse((project / "fes_combined/I2C_Controller.v").exists())
+        self.assertFalse((project / "fes_combined" / B.HDMI_CONFIG).exists())
         qsf = (project / "golden_top.qsf").read_text()
-        self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_scanout_i2c_controller.v", qsf)
+        self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_scanout_hdmi_config.v", qsf)
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
         original = board.read_text()
         for before, after in ((".I2C_SDAT_IN(hdmi_sda_sync[1])", ".I2C_SDAT_IN(HDMI_I2C_SDA)"),
@@ -337,35 +335,10 @@ class ScanoutBuildTests(unittest.TestCase):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 B.verify_hdmi_inputs(project, inputs, hps)
         board.write_text(original)
-        controller = project / "fes_mailbox/fes_de25_scanout_i2c_controller.v"
-        controller.write_bytes(controller.read_bytes() + b"\n")
-        with self.assertRaisesRegex(ValueError, "derived source changed"):
+        config = project / "fes_mailbox" / B.HDMI_CONFIG
+        config.write_bytes(config.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "HDMI setup source changed"):
             B.verify_hdmi_inputs(project, inputs, hps)
-
-    def test_hdmi_derivation_refuses_unknown_raw_reads_and_incomplete_handshake(self):
-        output, _, _, _ = self.prepare()
-        helper = B.load(B.HERE / "hdmi_inputs.py", "hdmi_input_test")
-        raw = output / "hdmi-vendor-inputs"
-        config = (raw / "I2C_HDMI_Config.v").read_bytes()
-        controller = (raw / "I2C_Controller.v").read_bytes()
-        for changed in (controller + b"wire extra = I2C_SDAT;\n",
-                        controller.replace(b"ACK2=I2C_SDAT;", b"ACK2=1'b0;"),
-                        controller + b"always @(*) ACK1=I2C_SDAT;\n"):
-            with self.subTest(changed=changed[-40:]), self.assertRaises(ValueError):
-                helper.derive(config, changed)
-        with self.assertRaises(ValueError):
-            helper.derive(config.replace(b"mSetup_ST <= 1;", b"mSetup_ST <= 2;"), controller)
-
-    def test_hdmi_clear_first_is_one_exact_permutation_with_strict_mutations(self):
-        output,_,_,_=self.prepare()
-        helper=B.load(B.HERE / "hdmi_inputs.py", "clear_first_test")
-        raw=(output / "hdmi-vendor-inputs/I2C_HDMI_Config.v").read_text()
-        rows=lambda text:[v.lower() for _,v in sorted(re.findall(r"(?m)^\s*(\d+)\s*:\s*LUT_DATA\s*<=\s*16'h([0-9a-fA-F]{4})",text),key=lambda x:int(x[0]))]
-        original=rows(raw);ordered=rows(helper.clear_first(raw))
-        self.assertEqual(ordered,[original[15],*original[:15],*original[16:]])
-        self.assertEqual(sorted(original),sorted(ordered))
-        for changed in [raw.replace("16'h4110","16'h4150"),raw.replace("16'h96f6","16'h96f7"),raw+"\n33: LUT_DATA <= 16'h0000;\n"]:
-            with self.subTest(change=changed[-40:]),self.assertRaises(ValueError):helper.clear_first(changed)
 
     def test_package_identity_rejects_wrong_profile_dirty_source_zero_and_invalid_ids(self):
         for revision, linux_dma, value in ((None, True, "a" * 32), ("b" * 40, False, "a" * 32),

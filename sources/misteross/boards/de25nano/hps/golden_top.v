@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Top level of the DE25-Nano's processor-system design.
 //
 // The module and project are both called golden_top because the vendor's
