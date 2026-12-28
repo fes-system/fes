@@ -184,9 +184,12 @@ devices:
 				}
 				if typ == 0 && code == 3 && in.kind == InputMouse && in.mapper != nil {
 					// The kernel dropped reports. What was lost is only motion;
-					// the buttons are read again.
+					// the buttons are read again. That also takes the button
+					// events still queued, so the ones already read are older
+					// than the answer and go too.
 					if keys, err := nativeKeyboardBitmap(in.fd, true, ins.mouseKeysIOCTL()); err == nil {
-						in.mapper.ResyncMouse(nativeHasKey(keys, 272), nativeHasKey(keys, 273))
+						in.pending = in.pending[:0]
+						motion.add(app, in.fd, in.mapper.ResyncMouse(nativeHasKey(keys, 272), nativeHasKey(keys, 273)))
 						continue
 					}
 				}

@@ -143,25 +143,31 @@ func TestFramebufferMouseSendsOneVectorPerReadAndButtonState(t *testing.T) {
 
 func TestFramebufferMouseSurvivesDroppedEvents(t *testing.T) {
 	a, feed, ins, w := playingMouse(t)
-	// The left button went down in the reports the kernel dropped.
+	// The left button is down by the time the launcher asks.
 	ins.mouseKeys = func(_ int, _ uintptr, bitmap []byte) (int, error) {
 		bitmap[272/8] |= 1 << (272 % 8)
 		return len(bitmap), nil
 	}
-	for _, v := range [][3]int32{
-		{2, 0, 9},                        // cut short by the drop
-		{0, 3, 0}, {2, 1, 50}, {0, 0, 0}, // the rest of a lost report
-		{2, 0, 4}, {0, 0, 0},
-	} {
-		w.Write(nativeTestEvent(uint16(v[0]), uint16(v[1]), v[2]))
+	write := func(events ...[3]int32) {
+		for _, v := range events {
+			w.Write(nativeTestEvent(uint16(v[0]), uint16(v[1]), v[2]))
+		}
 	}
-	if _, err := ins.poll(a, time.Now()); err != nil {
-		t.Fatal(err)
+	poll := func() {
+		if _, err := ins.poll(a, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// A report cut short, then one that is older than the answer: its right
+	// button has been released since, and that release is no longer queued.
+	write([3]int32{2, 0, 9}, [3]int32{0, 3, 0}, [3]int32{1, 273, 1}, [3]int32{2, 1, 50}, [3]int32{0, 0, 0})
+	poll()
 	if len(ins.devices) != 1 {
 		t.Fatal("dropped events unplugged the mouse")
 	}
-	if got, want := sentMouse(t, a, feed), []mouseVector{{4, 0, 1}}; !slices.Equal(got, want) {
+	write([3]int32{2, 0, 4}, [3]int32{0, 0, 0}, [3]int32{1, 272, 0}, [3]int32{0, 0, 0})
+	poll()
+	if got, want := sentMouse(t, a, feed), []mouseVector{{0, 0, 1}, {4, 0, 1}, {0, 0, 0}}; !slices.Equal(got, want) {
 		t.Fatalf("sent %v, want %v", got, want)
 	}
 }

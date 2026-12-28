@@ -17,13 +17,11 @@ type Mapper struct {
 	mouseButtons           uint8
 	mouseX, mouseY         int32
 	mouseDirty, mouseFault bool
-	// mouseResync skips the rest of a report the kernel cut short.
-	mouseResync bool
-	layout      layout
-	mapping     string
-	learned     bool
-	axes        map[uint16]Range
-	suppressed  map[uint16]bool
+	layout                 layout
+	mapping                string
+	learned                bool
+	axes                   map[uint16]Range
+	suppressed             map[uint16]bool
 	// The left stick and a D-pad hat share left-x/left-y but keep separate
 	// state, so stick jitter cannot cancel a held hat. The right stick's two
 	// axes follow; no hat feeds them.
@@ -353,12 +351,6 @@ func (c *Chord) Ready(now time.Time) bool {
 // A report outside the signed16 transport range faults and reconnects instead
 // of silently wrapping counts. Wheel and extra buttons are not in this ABI.
 func (m *Mapper) mapMouse(typ, code uint16, value int32) (remoteinput.Event, bool) {
-	if m.mouseResync {
-		if typ != 0 || code != 0 {
-			return remoteinput.Event{}, false
-		}
-		m.mouseResync = false
-	}
 	if typ == 2 && (code == 0 || code == 1) {
 		if value < -32768 || value > 32767 {
 			m.mouseFault = true
@@ -396,13 +388,9 @@ func (m *Mapper) mapMouse(typ, code uint16, value int32) (remoteinput.Event, boo
 }
 
 // ResyncMouse carries on after the kernel dropped reports: the motion in them
-// is gone, the buttons are as given, and events up to the next SYN_REPORT
-// belong to a report that lost its start.
-func (m *Mapper) ResyncMouse(left, right bool) {
-	if m == nil || !m.mouse {
-		return
-	}
-	m.mouseX, m.mouseY, m.mouseButtons = 0, 0, 0
+// is gone and the buttons are as given. The event it returns says so.
+func (m *Mapper) ResyncMouse(left, right bool) remoteinput.Event {
+	m.mouseX, m.mouseY, m.mouseButtons, m.mouseDirty = 0, 0, 0, false
 	for code, down := range map[uint16]bool{272: left, 273: right} {
 		if !down {
 			delete(m.suppressed, code)
@@ -410,7 +398,7 @@ func (m *Mapper) ResyncMouse(left, right bool) {
 			m.mouseButtons |= 1 << (code - 272)
 		}
 	}
-	m.mouseResync, m.mouseDirty = true, true
+	return remoteinput.MouseEvent(0, 0, m.mouseButtons)
 }
 
 // MouseFault reports lost relative counts; reconnect instead of silently wrapping.
