@@ -384,7 +384,7 @@ one over SSH, and writes the restore record, the status file and
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
-  pass brings it up to date. After a failed restore the kit stays out until its
+  pass brings it up to date, and the pool does the same just before a job gets the kit. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
   delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
 - **Its status file** has the `joined-` prefix so that older copies of

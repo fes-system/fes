@@ -124,10 +124,10 @@ reads that file from the family repository at its pin.
 
 ## `fes/firmware.toml`
 
-A family that writes its own free ROM can offer it to the
+A family can offer a free ROM or starter disk to the
 [firmware catalog](bundled-firmware.md) from
-`cores/fes-<family>/fes/firmware.toml`. The file is optional and has one table
-per ROM. Its paths are from `sources/misteross`:
+`cores/fes-<family>/fes/firmware.toml`. The optional file has one `[[firmware]]`
+table per ROM and one `[[disk]]` table per disk. Paths are from `sources/misteross`:
 
 ```toml
 [[firmware]]
@@ -146,8 +146,14 @@ licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]    # joined into LICENS
 notice = "An original ROM written for FES."
 ```
 
-`scripts/nightly_catalog.py` builds it in the family's assembled tree, when the
-catalog spec lists `generated-firmware/<id>`. The published source list names
+A `[[disk]]` table has the same fields as a `[[firmware]]` table except that it
+has no `rom_id`. Its builder writes the complete disk bytes to the `--image`
+path. List non-assembly source files, such as a BASIC listing, explicitly in
+`sources`; a directory entry includes only its `.asm` and `.inc` files. The
+catalog manifest records `kind = "disk"` and the licence and source records.
+
+`scripts/nightly_catalog.py` builds each declared object in the family's
+assembled tree when the catalog spec lists `generated-firmware/<id>`. The published source list names
 the family's files in the family's repository at the pin, and the other files
 in fes at `fes_ref`.
 
