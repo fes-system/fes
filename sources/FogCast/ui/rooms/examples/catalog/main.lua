@@ -31,6 +31,8 @@ local scroll_i = 1
 -- What an item shows, by item: kept for one snapshot (see prepared below).
 local shown_rows, shown_details = {}, {}
 local snap = { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
+-- What a row says first when its feed holds untested builds, by source id.
+local untested = {}
 local loading = true
 local load_err = nil
 local status_msg = ""
@@ -231,6 +233,10 @@ local function refresh(force)
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
     shown_rows, shown_details = {}, {}
+    untested = {}
+    for _, s in ipairs(snap.sources or {}) do
+      if s.channel == "experimental" then untested[s.id] = "Experimental  ·  " end
+    end
     local next_phases = {}
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
@@ -560,7 +566,7 @@ end
 -- The row's right-hand word and its second line.
 local function row_text(tab, item)
   if tab == "cores" then
-    return status_badge(item), origin_prefix(item) .. "v" .. (item.version or "")
+    return status_badge(item), (untested[item.source_id] or "") .. origin_prefix(item) .. "v" .. (item.version or "")
   elseif tab == "rooms" or tab == "themes" then
     return item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size)),
       "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")

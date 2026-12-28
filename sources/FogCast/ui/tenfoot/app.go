@@ -533,6 +533,8 @@ type App struct {
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
+	// powerAction is the restart or shutdown under way, "" for none.
+	powerAction        string
 	kitV2InputDisabled bool
 	// SDL cannot obtain authoritative held-key state per physical keyboard.
 	// This gates only the kit-local delegated HID keyboard route.

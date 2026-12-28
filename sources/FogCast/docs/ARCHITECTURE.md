@@ -1630,7 +1630,16 @@ body, non-hostless kit lease ownership, no active appliance-update exclusion,
 and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
 before running the guarded reboot command. `targetclient.Client.RebootKit`
 automatically acquires the kit lease when the kit is idle and refuses if
-another session holds the lease. Bare-metal FesOS kits do not run SSH or the
+another session holds the lease. `POST /v1/kit/shutdown` is the same route for
+`/sbin/poweroff` and answers `{"shutting_down":true}`. It arms no reboot
+backstop, because the watchdog would start the kit again, and runs the command
+five seconds after the answer, so the menu can say when the power may go off.
+Neither board can switch off its own power: a kit that shut down stays halted until its power is
+switched off and on. A host on the kit offers both to its own menu
+(Settings > Power) as `POST /api/v1/kit/power` with `{"action":"restart"}` or
+`{"action":"shutdown"}`. It refuses while another host holds the lease, then
+stops the running game the way Stop does, so saves are written; when that stop
+fails the kit keeps running. Bare-metal FesOS kits do not run SSH or the
 full native agent; OS-switch reboots there use `POST /v1/boot/os`.
 
 ## FPGA product admission
@@ -7053,7 +7062,11 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
-`update_channel` in `tenfoot.json` still accepts it). **Settings ›
+`update_channel` in `tenfoot.json` still accepts it). **Experimental cores** on
+the same page turns the built-in `org.fes.experimental` source on or off. That
+source lists untested builds of single cores, ignores the update channel, and
+can't be removed; an installed core is updated only from the source it came
+from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
@@ -7061,7 +7074,8 @@ check found or why it failed),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
-`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
+`catalog-sources.json` (protecting `org.fes.official` and
+`org.fes.experimental`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
