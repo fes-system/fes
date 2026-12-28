@@ -146,6 +146,9 @@ type tenfootPrefs struct {
 	// Controllers holds kit pads' saved profiles, keyed by the GUID tenfoot
 	// logs when a pad attaches.
 	Controllers map[string]inputmap.Profile `json:"controllers,omitempty"`
+	// PadPlayers holds the player chosen for a pad in Settings ›
+	// Controllers, keyed by PadInfo.ID.
+	PadPlayers map[string]int `json:"pad_players,omitempty"`
 	// FirmwareInfoSeen lists the families whose first-use firmware card
 	// was continued past.
 	FirmwareInfoSeen []string `json:"firmware_info_seen,omitempty"`

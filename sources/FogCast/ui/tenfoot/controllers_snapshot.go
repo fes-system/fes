@@ -79,7 +79,7 @@ func (a *App) controllersSnapshotLocked() ControllersSnapshot {
 		snap.PortPicker.Open = true
 		snap.PortPicker.Index = c.portPicker.index
 		padIDs := a.padIDsLocked()
-		for p := 1; p <= controllerPlayerPortCount; p++ {
+		for p := 1; p <= a.padPortCount; p++ {
 			opt := ControllerPortOption{
 				Player: p,
 				Now:    info.Player == p,
