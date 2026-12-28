@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Route the i386 timing spikes on the DE10-Nano; never generate or deploy RBFs.
 
-A CPU-only routed harness like the RISC-V QoR one (cores/fes-riscv/qor.md):
+A CPU-only routed harness like the removed RISC-V core's (fes 031009ae, cores/fes-riscv/qor.md):
 each spike is a block of fes_i386_cpu inside a stimulus/signature envelope
 (cores/fes-common/sim/i386/spike) with one clock, KEY0 and LED0 on pads.
 

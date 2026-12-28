@@ -50,6 +50,8 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
+		ScopeFocus:          a.settingsScopeFocus,
+		Places:              a.topBarPlacesLocked(),
 		Rows:                rows,
 		Loading:             a.settingsLoading,
 		Busy:                a.settingsBusy,
@@ -253,10 +255,10 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	}
 	save := "saved"
 	if a.settingsLibrariesDirty {
-		save = "A save"
+		save = a.padHintLocked("A save")
 	}
 	return append(rows,
-		SettingsRow{ID: "add-library", Label: "Add library", Value: "A add"},
+		SettingsRow{ID: "add-library", Label: "Add library", Value: a.padHintLocked("A add")},
 		SettingsRow{ID: "save-libraries", Label: "Save libraries", Value: save},
 	)
 }
@@ -348,7 +350,7 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	}
 	rows = append(rows,
 		SettingsRow{ID: "target", Label: "Target", Value: target},
-		SettingsRow{ID: "prepare-target", Label: "Prepare target", Value: "A generate identity"},
+		SettingsRow{ID: "prepare-target", Label: "Prepare target", Value: a.padHintLocked("A generate identity")},
 	)
 	for i, draft := range a.settingsDraftTargets {
 		name := strings.TrimSpace(draft.Name)
@@ -376,10 +378,10 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	}
 	saveTargets := "saved"
 	if a.settingsTargetsDirty {
-		saveTargets = "A save"
+		saveTargets = a.padHintLocked("A save")
 	}
 	return append(rows,
-		SettingsRow{ID: "add-target", Label: "Add target", Value: "A add"},
+		SettingsRow{ID: "add-target", Label: "Add target", Value: a.padHintLocked("A add")},
 		SettingsRow{ID: "save-targets", Label: "Save targets", Value: saveTargets},
 	)
 }
@@ -414,7 +416,7 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 	}
 	reset := "Erases settings, not your files"
 	if a.settingsConfirm == "factory-reset" {
-		reset = "A again to erase"
+		reset = a.padHintLocked("A again to erase")
 	}
 	return append(rows,
 		SettingsRow{ID: "setup-again", Label: "Run setup again", Value: "Start again from Controls"},
@@ -428,13 +430,13 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 	if a.allCores {
 		allCores = "On"
 	}
-	devValue := "A type path · not a game"
+	devValue := a.padHintLocked("A type path · not a game")
 	if path := strings.TrimSpace(a.developmentRBFPath); path != "" {
 		devValue = path
 	}
 	release := "free"
 	if a.retainedIdleLease || a.stopResponseLost {
-		release = "A release"
+		release = a.padHintLocked("A release")
 	}
 	rows := []SettingsRow{
 		{ID: "all-cores", Label: "Show all cores · not in this release", Value: allCores},
@@ -442,7 +444,7 @@ func (a *App) settingsDiagnosticRowsLocked() []SettingsRow {
 		{ID: "release-kit", Label: "Release kit", Value: release},
 	}
 	if a.localShell != nil {
-		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: "A open"})
+		rows = append(rows, SettingsRow{ID: "local-shell", Label: "FesOS Workbench", Value: a.padHintLocked("A open")})
 	}
 	return rows
 }
@@ -478,9 +480,13 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	if a.catalogSvc != nil {
 		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
 	}
+	rows = append(rows, SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"})
+	if !a.kitHost {
+		// The page lists a PC host's published cores, which an FES has none
+		// of: its cores come from Get More.
+		rows = append(rows, SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()})
+	}
 	rows = append(rows,
-		SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
-		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
 	if a.kitSoftware != nil {
@@ -520,7 +526,7 @@ func (a *App) settingsThemeValueLocked() string {
 	base := a.settingsThemeBaseNameLocked()
 	if a.themeRevertActive {
 		secs := a.themeRevertRemainingSecondsLocked(a.clockNowLocked())
-		return fmt.Sprintf("%s  ·  A keep / B revert (%ds)", base, secs)
+		return fmt.Sprintf("%s  ·  %s (%ds)", base, a.padHintLocked("A keep  B revert"), secs)
 	}
 	return base
 }
@@ -699,7 +705,10 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "change", extra, leave)
 	}
 	if strings.HasPrefix(id, settingsSectionRowPrefix) {
-		base := settingsActionHint(kind, "open", "LB/RB scope", leave)
+		base := settingsActionHint(kind, "open", topBarHint(kind), leave)
+		if a.settingsScopeFocus {
+			base = "Left/Right scope  Down settings  " + topBarHint(kind) + "  " + backWord(kind) + " " + leave
+		}
 		return formatScopeOverrideHint(base, a.settingsOverrides.ScopeCount(), false)
 	}
 	if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
@@ -823,6 +832,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "open system shell", "Local console (no SSH/network)", leave)
 	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
+	case "storage-page-pin":
+		if a.storage.page.PINRequired != nil && *a.storage.page.PINRequired {
+			return settingsActionHint(kind, "turn the PIN off", "", leave)
+		}
+		return settingsActionHint(kind, "turn the PIN on", "", leave)
 	case "storage-unused":
 		if a.settingsConfirm == "storage-unused" {
 			return settingsActionHint(kind, "remove unused media", "Up/Down cancel", leave)

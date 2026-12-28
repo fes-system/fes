@@ -32,6 +32,15 @@ ENABLED = ("FES_DE25_DMA", "FES_DE25_DMA_PLATFORM", "OF_OVERLAY", "OF_CONFIGFS",
            "RFKILL", "BT", "BT_BREDR", "BT_LE", "BT_RFCOMM", "BT_RFCOMM_TTY", "BT_HIDP",
            "BT_HCIBTUSB", "BT_HCIBTUSB_BCM", "BT_HCIBTUSB_RTL", "BT_INTEL", "BT_BCM", "BT_RTL",
            "INPUT_EVDEV", "INPUT_UINPUT", "UHID", "HID_GENERIC", "USB_HID")
+# PS4 and PS5 pads. The driver depends on the multicolor LED class, which the
+# vendor configuration builds as a module. Only a new kernel build requires
+# these: verify_config also reads the kernels of images that are kept, such as
+# the DE25 kit software base, and those stay usable without them.
+PAD_DRIVERS = ("LEDS_CLASS_MULTICOLOR", "HID_PLAYSTATION", "PLAYSTATION_FF")
+# FUSE, built in so /dev/fuse exists: FES mounts network-share games folders
+# through it. New kernel builds only, for the same reason as PAD_DRIVERS.
+SHARE_MOUNTS = ("FUSE_FS",)
+NEW_BUILD_ONLY = (*PAD_DRIVERS, *SHARE_MOUNTS)
 DISABLED = ("LOCALVERSION_AUTO", "FES_DE25_DMA_KUNIT_TEST")
 # All non-FPGA users of the pinned service controller, including FCS consumers
 # which can select its HAL. A client reference is not an idle-transaction proof.
@@ -184,6 +193,12 @@ def verify_config(text, static_expansion=False, sdm_containment=False):
                 raise ValueError("SDM containment requires exclusive FPGA service: " + name)
 
 
+def verify_new_build_settings(text):
+    for name in NEW_BUILD_ONLY:
+        if "CONFIG_" + name + "=y\n" not in text:
+            raise ValueError("required built-in setting for new builds missing: " + name)
+
+
 def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     work, export = Path("/build"), Path("/export")
     kernel, build, sdk = work / "linux", work / "kernel-build", work / "sdk"
@@ -203,7 +218,7 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     config = build / ".config"
     shutil.copyfile(vendor, config)
     change = [kernel / "scripts/config", "--file", config, "--set-str", "LOCALVERSION", "-fes-de25-owner"]
-    for name in ENABLED:
+    for name in (*ENABLED, *NEW_BUILD_ONLY):
         change.extend(("--enable", name))
     for name in DISABLED:
         change.extend(("--disable", name))
@@ -222,6 +237,7 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     dep.checked([*command, "olddefconfig"], env=env)
     shutil.copyfile(config, export / "configured.config")
     verify_config(config.read_text(), static_expansion, sdm_containment)
+    verify_new_build_settings(config.read_text())
     dep.checked([*command, "-j" + str(jobs), "Image", DTB], env=env)
     if dep.config_from_image((build / "arch/arm64/boot/Image").read_bytes()) != config.read_bytes():
         raise ValueError("built Image configuration differs from selected configuration")
@@ -233,7 +249,7 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
     symbols = (build / "System.map").read_text()
     for name in ("fes_de25_owner_probe", "fes_de25_dma_create", "s10_probe", "of_fpga_region_probe",
                  "simple_pm_bus_probe", "hci_register_dev", "btusb_probe", "rfkill_register",
-                 "uhid_misc_init", "uinput_misc_init", "ddebug_proc_open",
+                 "uhid_misc_init", "uinput_misc_init", "ps_probe", "ddebug_proc_open",
                  "ddebug_exec_queries"):
         if not re.search(r" [tT] " + name + r"(?:\.[^\s]+)?$", symbols, re.M):
             raise ValueError("required built-in symbol missing: " + name)

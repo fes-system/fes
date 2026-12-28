@@ -1945,6 +1945,38 @@ Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
 
+### DE25 Linux PC Engine CD
+
+The `mister.fes-pce` package runs its own drive in RTL. Its MiSTer shell
+advertises up to 900 MiB for a bound library disc, including firmware
+and metadata. A normal cartridge keeps the shell's ordinary size checks.
+The runtime accepts two disc extensions from FogCast.
+
+* `iso` contains one `FESBOOT1` download of a 256 KiB System Card on index
+  0 followed by complete 2048-byte Mode 1 sectors. The digest covers only
+  those sectors, as with other shell boot ROMs.
+* `pcd` is the internal stream type for a BIN/CUE or CHD launch. The
+  `FESPCD2` table, 256 KiB System Card and all raw sectors share the same
+  digest and validation as on DE10. At least one data track is required.
+
+The runtime checks the staged file and the core's wide PCE identity, file
+slot 0 and matching SD slot 0 before sending the card. Only a drive listing
+`PCD` on that slot accepts the raw stream. The shell keeps the console in
+reset during the card download and read-only mount. Its normal SD worker
+serves bursts from the verified descriptor even after the agent unlinks
+the staged path. Stop joins the worker and closes the file. Replacing a
+disc during a session also pulses the shell reset to discard any pending SD
+request before the new media takes over. No save record is created.
+
+An ISO maps directly to 512-byte SD blocks. For mixed discs, block 0 holds
+little-endian 32-bit words. Word 0 stores the track count in the high byte
+and sector count in the low 24 bits. Words 1 through N store each track's
+index-1 LBA and set bit 31 for data tracks. Sector L starts at block
+`1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
+from raw offset 16) or five for audio (2352 PCM bytes and 208 zero bytes).
+Pregaps and the rest of each 4096-byte stride read as zeros. The worker
+rejects unreadable sectors and requests that cross a stride or lead-out.
+
 ### MiSTer Sega CD on DE10 and DE25 Linux
 
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
@@ -1961,6 +1993,28 @@ polls, controller traffic and saves with its existing mutex. It uses file
 index 0 for the BIOS, 2 for data sectors and 4 for CD audio. The worker
 waits for the core's audio FIFO before priming two sectors. Region changes
 apply to the next load because they can retune the SDRAM clock.
+
+A format-6 DE25 shell package with the paired `sega32x` firmware slot
+also accepts a `FESBOOT1` prefix. Its only allowed entries are the
+2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
+The raw disc reader verifies the header and reads both ROMs from the
+same open file as the disc. It checks the digest over the complete
+`FESMCD1` part, so adding the pair leaves disc identity and saves intact.
+The shell driver clears RUN and verifies readback for an expansion launch.
+The adapter checks emu.RESET, which the console's status bit 0 cannot assert.
+The drive sends the pair as one wide file after loading the CD BIOS and
+backup RAM. The driver restores RUN before releasing console reset.
+A transfer failure leaves reset asserted and requires a fresh session.
+A bare disc leaves RUN unchanged and skips file 6.
+
+On DE25 a bound `32x` stream selects the separate cartridge bus when
+the package also declares the required `sega32xcart` slot. The runtime
+requires an additional 256-byte vector ROM after the master and slave,
+checks the linear image header and hashes only the cartridge bytes.
+With RUN low, FileIO 64 loads the game first and selects cartridge
+mode. FileIO 6 then sends the three ROMs as one 3,328-byte transfer.
+Failure requires a fresh session. The cartridge path opens no drive
+or backup file and starts no CD polling worker.
 
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it

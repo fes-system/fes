@@ -36,7 +36,6 @@ class ClktestBuildTests(unittest.TestCase):
         self.assertIn('fes_de25_clktest_standard_hw.tcl', files)
         self.assertEqual(spec.TELEMETRY_OFFSET, 0x10400)
         self.assertIn(b'telemetry telemetry_ clk_sys system_reset 6 64', tcl)
-        self.assertIn('fes_de25_computer_transport.v', derived)
         self.assertNotIn('fes_menu_reader_de25.v', derived)
         plls = spec.verify_pll_ips(
             display,

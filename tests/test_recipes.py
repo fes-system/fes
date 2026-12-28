@@ -163,17 +163,6 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertTrue(recipes.FORMAT2_RECIPES)
         self.assertEqual({r.identity_version for r in recipes.FORMAT2_RECIPES.values()}, {2})
 
-    def test_riscv_is_registered_on_the_shared_lane_as_package_only(self):
-        recipe = recipes.recipe_for("fes.riscv")
-        self.assertEqual(recipe.producer_module, "scripts.build_fes_riscv")
-        self.assertEqual(recipe.producer_script, "scripts/build_fes_riscv.py")
-        self.assertEqual(recipe.authenticate, "_authenticate_tools")
-        self.assertEqual(recipe.lock_path, "cores/fes-riscv/toolchain.lock")
-        self.assertEqual(recipe.selection_filename, "fes-riscv.package-selection.toml")
-        self.assertEqual(recipe.package_dir_env, "FES_RISCV_PACKAGE_DIR")
-        self.assertNotIn("fes.riscv", build.selected_packages(
-            {"fpga_packages": [{"core_id": "fes.pong"}]}, "native-integration-dev"))
-
     def test_pcxt_dos_is_quartus_without_dummy_gpu_fields(self):
         recipe = recipes.recipe_for("fes.pcxt-dos")
         self.assertEqual(recipe.producer_module, "scripts.build_fes_pcxt_quartus")
@@ -283,7 +272,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.zx81", "fes.coleco", "fes.sms", "fes.sg1000", "fes.apple2", "fes.c64", "fes.pcxt-dos"}
+            {"fes.pong", "fes.zx81", "fes.coleco", "fes.c64", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -303,33 +292,6 @@ class RecipeRegistryTest(unittest.TestCase):
                 "authenticate": "authenticate_tools",
                 "package_dir_env": "FES_COLECO_PACKAGE_DIR",
                 "package_selection_env": "FES_COLECO_PACKAGE_SELECTION",
-            },
-            "fes.sms": {
-                "producer_script": "scripts/build_fes_sms_oss.py",
-                "producer_module": "scripts.build_fes_sms_oss",
-                "lock_path": "cores/fes-sms/toolchain.lock",
-                "selection_filename": "fes-sms.package-selection.toml",
-                "authenticate": "_authenticate_sms_tools",
-                "package_dir_env": "FES_SMS_PACKAGE_DIR",
-                "package_selection_env": "FES_SMS_PACKAGE_SELECTION",
-            },
-            "fes.sg1000": {
-                "producer_script": "scripts/build_fes_sg1000_oss.py",
-                "producer_module": "scripts.build_fes_sg1000_oss",
-                "lock_path": "cores/fes-sg1000/toolchain.lock",
-                "selection_filename": "fes-sg1000.package-selection.toml",
-                "authenticate": "_authenticate_sg1000_tools",
-                "package_dir_env": "FES_SG1000_PACKAGE_DIR",
-                "package_selection_env": "FES_SG1000_PACKAGE_SELECTION",
-            },
-            "fes.apple2": {
-                "producer_script": "scripts/build_fes_apple2_oss.py",
-                "producer_module": "scripts.build_fes_apple2_oss",
-                "lock_path": "cores/fes-apple2/toolchain.lock",
-                "selection_filename": "fes-apple2.package-selection.toml",
-                "authenticate": "_authenticate_apple2_tools",
-                "package_dir_env": "FES_APPLE2_PACKAGE_DIR",
-                "package_selection_env": "FES_APPLE2_PACKAGE_SELECTION",
             },
             "fes.c64": {
                 "producer_script": "scripts/build_fes_c64_oss.py",
@@ -356,16 +318,14 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipe.cache_root, recipes.TOOLCHAIN_CACHE_ROOT)
             self.assertEqual(recipe.quartus_role, {
                 "fes.pong": "check only when a twin exists",
-                "fes.apple2": "no oracle required",
                 "fes.c64": "no oracle required"}.get(core_id, "bring-up/check oracle"))
         pong = recipes.recipe_for("fes.pong")
         coleco = recipes.recipe_for("fes.coleco")
-        sms = recipes.recipe_for("fes.sms")
-        for core_id in ("fes.pong", "fes.coleco", "fes.sms",
-                        "fes.sg1000", "fes.apple2", "fes.c64"):
+        c64 = recipes.recipe_for("fes.c64")
+        for core_id in ("fes.pong", "fes.coleco", "fes.c64"):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
-        self.assertEqual(len({r.lock_path for r in (pong, coleco, sms)}), 3)
+        self.assertEqual(len({r.lock_path for r in (pong, coleco, c64)}), 3)
         # ZX81 selects its Quartus Lite producer; its nextpnr table is
         # advisory (config/advisory-pnr-recipes.toml).
         zx81 = recipes.recipe_for("fes.zx81")
@@ -378,7 +338,7 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(zx81.quartus["seeds"], [1, 2, 3])
         self.assertEqual(zx81.selection_filename, "fes-zx81.package-selection.toml")
         self.assertEqual(pong.cache_root, coleco.cache_root)
-        self.assertEqual(pong.cache_root, sms.cache_root)
+        self.assertEqual(pong.cache_root, c64.cache_root)
         with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
             recipes.recipe_for("fes.unknown")
 
@@ -390,8 +350,8 @@ class RecipeRegistryTest(unittest.TestCase):
             "native-integration-dev"), ("fes.pong", "fes.zx81"))
         self.assertEqual(build.selected_packages({}, "native-dev"), ())
         self.assertEqual(build.selected_packages(
-            {"fpga_packages": [{"core_id": "fes.sms"}]},
-            "native-integration-dev"), ("fes.sms",))
+            {"fpga_packages": [{"core_id": "fes.c64"}]},
+            "native-integration-dev"), ("fes.c64",))
         cases = (
             ({"fpga_packages": [{"core_id": "fes.unknown"}]}, "unknown"),
             ({"fpga_packages": [{"core_id": "fes.pong"}, {"core_id": "fes.pong"}]}, "duplicate"),
@@ -437,7 +397,7 @@ class RecipeDataTest(unittest.TestCase):
         families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
                     if row.get('board') == 'de25-nano'}
         self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
-                         {'fes.menu', 'fes.zx81', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+                         {'fes.menu', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.
@@ -607,6 +567,30 @@ class RecipeDataTest(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.load_document(document)
 
+    def test_a_family_declares_its_own_video_part_producer(self):
+        part = {"adapter": "scripts.example_factory_video", "producer": "scripts/build_example_video_part.py",
+                "output": "build/example-video-parts", "map": "fes.example-video.socket/1",
+                "shell_output": "build/fes-example-oss", "shell_members": ["rom-map.json"], "placer_seed": 5}
+
+        def load(value, profiles=("direct", "scanlines")):
+            document = self.document()
+            coleco = next(row for row in document["recipes"] if row["core_id"] == "fes.coleco")
+            coleco.update(video_part=value, video_profiles=list(profiles))
+            return self.load_document(document)
+
+        self.assertEqual(load(part)["fes.coleco"].video_part, part)
+        self.assertIsNone(recipes.recipe_for("fes.coleco").video_part)
+        for change in ({"adapter": "os.path"}, {"adapter": "scripts/x.py"}, {"producer": "../x.py"},
+                       {"output": "/tmp/x"}, {"shell_output": "build/../x"}, {"map": "fes.example"},
+                       {"shell_members": ["../x.json"]}, {"shell_members": ["a.json", "a.json"]},
+                       {"placer_seed": 0}, {"placer_seed": True}, {"extra": 1}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "video_part"):
+                load({**part, **change})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load({name: value for name, value in part.items() if name != "map"})
+        with self.assertRaisesRegex(ValueError, "video_part"):
+            load(part, profiles=())
+
     def test_invalid_field_values_rejected(self):
         cases = {
             "core_id": ["", "pong", "fes.Pong", 1],
@@ -694,7 +678,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_each_descriptor_dispatches_its_producer_with_explicit_cache_root(self):
         module = self.module()
-        for core_id in ("fes.pong", "fes.sms", "fes.coleco", "fes.sg1000"):
+        for core_id in ("fes.pong", "fes.c64", "fes.coleco"):
             with self.subTest(core_id=core_id), tempfile.TemporaryDirectory() as temporary:
                 source = Path(temporary)
                 recipe = recipes.recipe_for(core_id)
@@ -739,7 +723,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_canonical_record_passes_cache_root_and_keeps_hip_identity(self):
         module = self.module()
-        recipe = recipes.recipe_for("fes.sms")
+        recipe = recipes.recipe_for("fes.c64")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'

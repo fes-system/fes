@@ -150,6 +150,15 @@ lst.package_core = function()
   if lst.built_in and (families.host_starts(k, lst.built_in) or k.needs == "firmware") then return nil end
   return k
 end
+-- firmware_core is the selected model's installed kit core when all it
+-- lacks is firmware the host fills itself: Start then makes its library
+-- entry and starts it, with nothing to set up first.
+lst.firmware_core = function()
+  local k = lst.kit_cores and lst.kit_cores[selected_core]
+  if not k or k.launchable or k.needs ~= "firmware" or not (lst.built_in and lst.built_in[selected_core]) then return nil end
+  if (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
+  return k
+end
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
 local right_focus = "game"
@@ -650,6 +659,7 @@ local function readiness()
     if k.launchable then return "Ready", "" end
     return "Unavailable", (k.block or "") ~= "" and k.block or "This core can't start yet."
   end
+  if lst.firmware_core() then return "Ready", "" end
   local c = computers[selected_core]
   if c and not c.ready then
     local why = c.unavailable_reason or ""
@@ -812,6 +822,12 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware", enabled = known, fn = function() menu = nil firmware_info(false) end}
+  local kit_core = lst.kit_cores and lst.kit_cores[selected_core]
+  if kit_core and kit_core.needs == "firmware" then
+    -- Another entry with a ROM of the player's own.
+    out[#out + 1] = {id = "setup", label = "Set up system", enabled = play_state() == "idle" and not hardware_unavailable,
+      fn = function() menu = nil hardware.setup({core_id = selected_core}) end}
+  end
   if family().id == "zx81" then
     -- The workshop reads the machine itself, so it opens in any state.
     out[#out + 1] = {id = "expansions", label = "Expansions", enabled = known, fn = function()
@@ -947,9 +963,10 @@ local function left_buttons()
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
   elseif game_count() == 0 and lst.cart_systems() then
     out[#out + 1] = {id = "start", label = "No games yet", enabled = false, primary = true}
-  elseif lst.package_core() and not hardware_unavailable and state ~= "active" then
-    local k = lst.package_core()
-    out[#out + 1] = {id = "start", label = "Start", enabled = k.launchable and idle, primary = true, fn = function()
+  elseif (lst.package_core() or lst.firmware_core()) and not hardware_unavailable and state ~= "active" then
+    local k = lst.package_core() or lst.firmware_core()
+    local can = k.launchable or (library_loaded and lst.firmware_core() ~= nil)
+    out[#out + 1] = {id = "start", label = "Start", enabled = can and idle, primary = true, fn = function()
       session.launch_core(k.package_id, model_name(spec()))
       rev = rev + 1
     end}
@@ -1289,8 +1306,9 @@ local function footer()
   end
   local x = 8
   for _, p in ipairs(parts) do
-    local w = text_width(p[1], 8, BODY)
-    text(p[1], x, H - 15, 8, ink(T.text, "footer_bar"), 0, BODY)
+    local word = room.hint(p[1])
+    local w = text_width(word, 8, BODY)
+    text(word, x, H - 15, 8, ink(T.text, "footer_bar"), 0, BODY)
     if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
     x = x + w + 16
   end
@@ -1400,7 +1418,7 @@ local function upper_sig()
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    tostring(lst.package_core()), room.width, room.height, icon_state(),
+    tostring(lst.package_core()), tostring(lst.firmware_core()), room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)
@@ -1448,7 +1466,8 @@ local function refresh()
   local hs, us = head_sig(), upper_sig()
   local menu_at = menu and (menu .. menu_i) or ""
   local ls = rev .. (overlay and "|overlay" or "") .. "|" .. (menu and "" or focus)
-  local ts = rev .. "|" .. focus .. "|" .. menu_at
+  -- The footer's glyphs change with the pad in use.
+  local ts = rev .. "|" .. focus .. "|" .. menu_at .. "|" .. room.hint("A  B  X  Y  LB/RB")
   -- The list follows the drive part, which places it.
   local function gs() return ls .. "|" .. games_y end
   local stale = (head.sig ~= hs and 1 or 0) + (upper.sig ~= us and 1 or 0) + (lower.sig ~= ls and 1 or 0) +

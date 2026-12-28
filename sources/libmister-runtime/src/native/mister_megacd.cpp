@@ -30,10 +30,50 @@ void Msf(unsigned frames, std::uint8_t* result)
 
 } // namespace
 
+static bool TowerFirmware(const CoreFirmwareSlot& slot, bool cartridge)
+{
+	if (slot.delivery != "mister-ioctl" || slot.region_keyed || slot.required != cartridge) return false;
+	if (cartridge) {
+		if (slot.id != "sega32xcart" || slot.when_extensions != std::vector<std::string>{".32x"} ||
+			slot.files.size() != 3) return false;
+	} else if (slot.id != "sega32x" || slot.when_extensions != std::vector<std::string>{".cue", ".chd"} ||
+		slot.files.size() != 2) return false;
+	constexpr const char* roles[] = {"master", "slave", "vector"};
+	constexpr std::uint64_t sizes[] = {2048, 1024, 256};
+	for (std::size_t i = 0; i < slot.files.size(); ++i) {
+		const auto& file = slot.files[i];
+		if (file.role != roles[i] || file.target_index != 6 || file.sizes.size() != 1 ||
+			file.sizes[0] != sizes[i]) return false;
+	}
+	return true;
+}
+
+const RawCdBoot* MisterMegaCdBoot(const CoreDescriptor& descriptor)
+{
+	if (descriptor.format != 6 || descriptor.core.id != kMisterMegaCdCoreId ||
+		descriptor.target.programming_profile != "de25-mister-shell-v1" ||
+		descriptor.abi.id != "fes.mister-shell" || descriptor.abi.major != 1 ||
+		descriptor.abi.minor < 6 || !descriptor.has_firmware) return nullptr;
+	const auto& slots = descriptor.firmware.slots;
+	if (slots.empty() || slots.size() > 2 || !TowerFirmware(slots.front(), false) ||
+		(slots.size() == 2 && !TowerFirmware(slots.back(), true))) return nullptr;
+	// FESBOOT1 with exactly two ordered file-6 entries. Reject any other
+	// count, destination or length before the core sees the CD or boot ROMs.
+	static const RawCdBoot boot{{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1', 2, 0, 0, 0,
+		6, 0, 0, 0, 0, 8, 0, 0, 6, 0, 0, 0, 0, 4, 0, 0}, 3072};
+	return &boot;
+}
+
+bool Mister32XCartridge(const CoreDescriptor& descriptor)
+{
+	return descriptor.firmware.slots.size() == 2 && MisterMegaCdBoot(descriptor);
+}
+
 Error MisterMegaCd::Mount(const std::vector<std::uint8_t>& bios, std::vector<std::uint8_t>& backup,
 	std::uint64_t deadline)
 {
-	if (!media_ || bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
+	if (!media_ || bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes ||
+		(!media_->boot().empty() && media_->boot().size() != 3072))
 		return {ErrorCode::invalid_request, "invalid Sega CD launch"};
 	// The boot ROM goes to index 0. Mount internal BRAM on slot 0 while
 	// index 5 is downloading, then wait for the core to consume all 16 sectors.
@@ -54,6 +94,19 @@ Error MisterMegaCd::Mount(const std::vector<std::uint8_t>& bios, std::vector<std
 	if (error.ok()) error = MisterSdMount(spi_, 0, backup.size(), false, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (error.ok()) error = MisterFixedBackup(spi_, true, true, backup, deadline);
+	// File 0 clears the adapter. Send the pair as one wide transaction
+	// after the CD BIOS and BRAM, while the console is still held in reset.
+	const auto& expansion = media_->boot();
+	if (error.ok() && !expansion.empty()) {
+		std::vector<std::uint16_t> words(1 + expansion.size() / 2);
+		words[0] = 0x54;
+		for (std::size_t i = 0; i < expansion.size(); i += 2)
+			words[1 + i / 2] = expansion[i] | (std::uint16_t(expansion[i + 1]) << 8);
+		error = spi_.Exchange(kFileIoTarget, {0x55, 6}, nullptr, deadline);
+		if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+		if (error.ok()) error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+		if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	}
 	return error;
 }
 

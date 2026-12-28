@@ -4,10 +4,6 @@ This guide explains how the Linux-free DE25-Nano stack is constructed today:
 its boot chain, privilege boundaries, Go package delegation, core launch/return
 lifecycle, and QEMU vs DE25-Nano board split.
 
-> **Opt-in status:** Building native Go, entry, BL31, U-Boot or flash images
-> requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Host Go tests and CI suites need
-> no opt-in and touch no hardware.
-
 ---
 
 ## 1. Boot Chain and Privilege Levels
@@ -243,6 +239,13 @@ session display and HID keyboard, and for ZX81 with CPU HDMI running. Tenfoot dr
 1280×720 plane that shows the surround during play. A short Select still goes
 to the guest. Home and the configured Stop chord retain their gameplay roles.
 
+For cores with `fes.machine.model`, Tenfoot gets the running model through
+`ProgramService.RunningMachineModel`. The service remembers the model the
+core accepted under reset after title and media overrides. A fresh launch
+without a restore starts at model zero. The lookup checks the running core,
+package and generation against the cached session view. It reads no settings
+and sends no mailbox commands during gameplay.
+
 While Tenfoot has focus, the input poller neutralizes the guest and routes
 physical keyboard and gamepad events to the UI. The local
 [`TapGuestKey`](fesos/nativefabric/program_guest_key.go) callback can then
@@ -262,9 +265,11 @@ changes. Device disconnects follow the hub's merged keyboard report, so
 unplugging one device preserves the keys still held on the others.
 
 The CPU-HDMI worker scales the complete guest raster above the keyboard
-to 640×480 on Spectrum or 720×540 on ZX81. Raw capture stays at the source
-resolution. Each changed overlay and its picture rectangle are published
-together. The worker snapshots the pixels once per revision so a subsequent
+to 640×480 on Spectrum, 720×540 on ZX81 or 768×544 on C64. This doubles
+the C64 PAL raster in both directions. The NTSC raster uses the same
+viewport and vertical filter. Raw capture stays at the source resolution.
+Each changed overlay and its picture rectangle are published together.
+The worker snapshots the pixels once per revision so a subsequent
 keypress cannot change a frame halfway through scanout. Fixed scanout
 and other machines keep their ordinary display controls.
 

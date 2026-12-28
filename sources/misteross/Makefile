@@ -4,6 +4,11 @@ EXP ?= 010_blinky
 BUILD ?= oss
 PYTHON ?= python3
 VERILATOR ?= verilator
+# On a listed build host, recipe lines that compile or run a Verilator sim
+# take a slot of that host's pool. Other machines keep the default shell.
+ifeq ($(origin FES_VERILATOR_MAKE_SHELL),undefined)
+SHELL := $(CURDIR)/scripts/verilator_make_shell
+endif
 # Older supported Verilator releases do not define these warning categories.
 VERILATOR_PROCASSINIT = $(shell $(VERILATOR) -Wno-PROCASSINIT --version >/dev/null 2>&1 && echo -Wno-PROCASSINIT)
 VERILATOR_SIMILARNAME = $(shell $(VERILATOR) -Wno-SIMILARNAME --version >/dev/null 2>&1 && echo -Wno-SIMILARNAME)
@@ -58,11 +63,7 @@ help:
 		"  toolchain-fes-pong  Provision the FES Pong toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-zx81  Build the repository-local HIP toolchain for the standard FES ZX81 socket" \
 		"  toolchain-fes-coleco  Build the Coleco v2 SGM toolchain" \
-		"  toolchain-fes-sms  Provision the FES SMS HIP toolchain (per-core lock)" \
-		"  toolchain-fes-sg1000  Provision the FES SG-1000 HIP toolchain (per-core lock)" \
-		"  toolchain-fes-apple2  Provision the FES Apple II HIP toolchain (per-core lock)" \
 		"  toolchain-fes-c64  Provision the FES C64 HIP toolchain (per-core lock)" \
-		"  toolchain-fes-riscv  Provision the FES RISC-V toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-pc386  Provision the pc386 toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-i386  Provision the i386 lock's shared slot, OFF lane, whose Verilator the i386 sims use (needs CACHE_ROOT)" \
 		"  doctor     Report host, toolchain, optional Quartus, and hardware readiness" \
@@ -77,7 +78,6 @@ help:
 		"  sim-fes-sdram    Check the shared SDRAM controller at every board rate (-smoke: short set)" \
 		"  build-fes-ramtest-100  Seal the OSS 100 MHz SDRAM and HPS DDR tester (GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  toolchain-fes-ramtest  Provision the FES RAM Tester toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
-		"  toolchain-fes-atari-st  Provision the Atari ST OSS toolchain (per-core lock)" \
 		"  build-fes-ramtest-quartus  Quartus (cores/fes-ramtest/quartus.lock) SDRAM and HPS DDR tester at 100 MHz (RAMTEST_MHZ=50|120|133|143|167 for a sweep rate)" \
 		"  sim-fes-splash  Test HDMI splash logo, motion and ADV7513 I2C board path" \
 		"  build-fes-splash  Produce splash RBF + native-inputs provenance (OSS, not a play package)" \
@@ -107,16 +107,15 @@ help:
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
+		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
 		"  sim-fes-de25-combined-full  Run the DE25 client proof on the reference computer with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
-		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
 		"  sim-fes-cdi     Test the CD-i processor and system controller" \
-		"  build-fes-riscv  Seal FES RISC-V (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-tms9918-timing  Check the shared ~60 Hz NTSC raster enable across Coleco clock rates" \
 		"  sim-fes-coleco-oss  Test the OSS-conditional ColecoVision RAM and shell paths" \
 		"  sim-fes-coleco-sgm-integrated  Test the v2 SGM module and shell RAM through CPU/socket cycles" \
@@ -129,28 +128,8 @@ help:
 		"  build-fes-zx81  Seal FES ZX81 HIP (CACHE_ROOT=; BEST_FMAX=1 GPU_DEVICES=1 uses one selected GPU)" \
 		"  build-fes-coleco-quartus  Quartus oracle (quartus.lock) package for FES ColecoVision" \
 		"  build-fes-coleco  Seal FES ColecoVision v2 socket with HIP (CACHE_ROOT=)" \
-		"  sim-fes-sg1000  Test the FES application SG-1000 machine (Coleco sibling)" \
-		"  sim-fes-sg1000-oss  Test OSS-conditional SG-1000 registered media, RAM and VDP" \
-		"  sim-fes-sg1000-rom-link  Test the sealed 16 KiB SG-1000 ROM path" \
-		"  sim-fes-sg1000-quartus  Test SG-1000 RAM/media with supplied Quartus 17 models and Icarus" \
-		"  sg1000-diagnostic  Generate the open SG-1000 Graphics I cartridge and reference image" \
-		"  build-fes-sg1000-quartus  Quartus oracle (quartus.lock) package for FES SG-1000" \
-		"  build-fes-sg1000  Seal FES SG-1000 with HIP nextpnr/Mistral (Coleco lock; CACHE_ROOT= for shared cache)" \
-		"  sim-fes-sms  Test the FES SMS blob-stream mailbox, 32KiB map, SN76489 and HDMI I2S (fes.sms)" \
-		"  sim-fes-sms-oss  Test SMS ROM-link mailbox capabilities/rejections and OSS-conditional media, RAM and VDP" \
-		"  sim-fes-sms-rom-link-mailbox  Test SMS ROM-link mailbox capabilities and rejected media commands" \
-		"  sim-fes-sms-quartus  Test SMS RAM/media with supplied Quartus 17 models and Icarus" \
-		"  sms-diagnostic  Generate the open Master System Mode 4 cartridge and reference image" \
-		"  build-fes-sms-quartus  Quartus oracle (quartus.lock) package for FES Master System (fes.sms)" \
-		"  build-fes-sms  Seal FES Master System with HIP nextpnr/Mistral (Coleco lock; CACHE_ROOT= for shared cache)" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
-		"  apple2-diagnostic  Generate the open Apple II firmware, synthetic disk and reference frames" \
-		"  sim-fes-apple2  Test the fes.computer mailbox, Apple II machine/Disk II and board shell" \
-		"  sim-fes-apple2-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
-		"  sim-fes-apple2-machine  Boot the open diagnostic and synthetic disk; compare every frame" \
-		"  sim-fes-apple2-board  Drive top.v through the mailbox: HID keys, live disk insert/eject, reset" \
-		"  sim-fes-apple2-cpu  Check IRQ, JSR and read-modify-write on the Apple II motherboard" \
-		"  build-fes-apple2  Seal FES Apple II (format 3 firmware map, four slot sockets) with HIP (CACHE_ROOT=)" \
+		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
 		"  c64-diagnostic  Generate the open C64 firmware, font and synthetic D64" \
 		"  sim-fes-c64-session  Check actual C64 VIC raster and the shared DDR session plane" \
 		"  sim-fes-c64  Boot the open C64 diagnostic: cartridges, keyboard, joystick and D64" \
@@ -197,12 +176,6 @@ help:
 		"  sim-fes-pc386-vbe  Check pc386 DISPI VBE register limits and display output against Bochs" \
 		"  synth-fes-pc386  Synthesize and pack the pc386 machine without the CPU (needs CACHE_ROOT)" \
 		"  build-fes-pcxt-dos  Quartus PC/XT DOS package (QUARTUS_ROOTDIR and pinned Yosys)" \
-		"  sim-fes-atari-st  Test the Atari 520ST CPU, memory, peripherals, media and video" \
-		"  build-fes-atari-st  Seal the Atari 520ST with HIP nextpnr (ST_VIDEO_OUTPUT=direct|scanlines)" \
-		"  build-fes-atari-st-card  Seal a probe in ST_SHELL/ST_PACKAGE socket 1" \
-		"  fetch-fes-atari-st-emutos  Fetch the pinned free 192 KiB EmuTOS test ROM" \
-		"  sim-fes-atari-st-emutos-memory  Boot EMUTOS_ROM through SDRAM and capture HDMI RGB" \
-		"  atari-st-diagnostic  Generate two original 192 KiB 68000 firmware inputs" \
 		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
@@ -210,7 +183,7 @@ help:
 		"  clean      Remove generated output for an experiment" \
 		"" \
 		"Variables: EXP=010_blinky BUILD=oss PYTHON=python3" \
-		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong/zx81/coleco/sg1000/sms" \
+		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong/zx81/coleco" \
 		"  PACKAGE_MANIFEST/PACKAGE_RBF required for export-core-package; PACKAGE_OUTPUT defaults to build/packages" \
 		"  PROGRAM_TRANSPORT=jtag; normal package loads use FogCast" \
 		"  PROGRAM_EXPECTED_BOARD is required for every non-dry action (de10nano)" \
@@ -245,13 +218,13 @@ FES_SHARED_MAKE_ENV = $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),MAKEFL
 # ROM generation) can write output; the recipe guard above also covers an
 # indirect invocation through a future aggregate target.
 ifneq ($(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),)
-_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-riscv sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sim-fes-splash sim-fes-ramtest sim-fes-apple2 sim-fes-apple2-% sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
+_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-splash sim-fes-ramtest sim-fes-computer-mailbox sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
 ifneq ($(strip $(_SHARED_LEGACY_SIM_GOALS)),)
 $(error misteross: shared toolchain cache is unsupported for Make simulation targets; unset FES_TOOLCHAIN_CACHE_ROOT for the local simulation lane)
 endif
 endif
 
-.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-zx81 toolchain-fes-coleco toolchain-fes-sg1000 toolchain-fes-sms toolchain-fes-apple2 toolchain-fes-c64 toolchain-fes-riscv toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-session sim-fes-zx81-rom sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-sg1000 sim-fes-sg1000-oss sim-fes-sg1000-rom-link sim-fes-sg1000-quartus sg1000-diagnostic sim-fes-sms sim-fes-sms-oss sim-fes-sms-rom-link-mailbox sim-fes-sms-quartus sms-diagnostic sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-zx81-quartus build-fes-zx81 build-fes-coleco-quartus build-fes-coleco build-fes-sg1000-quartus build-fes-sg1000 build-fes-sms-quartus build-fes-sms build-fes-pong build-fes-c64 oss export-core-package program clean
+.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-zx81 toolchain-fes-coleco toolchain-fes-c64 toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-session sim-fes-zx81-rom sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-zx81-quartus build-fes-zx81 build-fes-coleco-quartus build-fes-coleco build-fes-pong build-fes-c64 oss export-core-package program clean
 
 sim-pong:
 	$(require_local_sim)
@@ -279,6 +252,11 @@ sim-fes-arm:
 sim-fes-m68020:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68020 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68020"
+
+.PHONY: sim-fes-m68882
+sim-fes-m68882:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
@@ -400,7 +378,6 @@ sim-fes-splash:
 build-fes-splash:
 	$(PYTHON) scripts/build_fes_splash.py
 
-
 sim-fes-pong:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-pong-gp
@@ -425,168 +402,6 @@ sim-fes-pong:
 		cores/pong/rtl/pong_game.sv "$(CURDIR)/cores/fes-pong/sim/board_tb.cpp"
 	@build/sim/fes-pong-board/Vtop
 
-.PHONY: sim-fes-zx81-bus sim-fes-zx81-expansion
-sim-fes-zx81-bus:
-	$(require_local_sim)
-	@for cart in ram16k zonx qs_chrs; do \
-		name=$$cart; if [ $$cart = qs_chrs ]; then name=qs; fi; \
-		mkdir -p build/sim/fes-zx81-bus-$$name; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module expansion_bus_harness -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND \
-		-Wno-PINCONNECTEMPTY -Wno-DECLFILENAME -Wno-UNUSEDPARAM \
-		$(VERILATOR_SIMILARNAME) \
-		-Icores/fes-zx81/rtl -Icores/fes-zx81/expansions \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-bus-$$name" \
-		cores/fes-zx81/sim/expansion_bus_harness.v \
-		cores/fes-zx81/expansions/$$cart.v cores/fes-common/rtl/ay/zonx_ay.v \
-		experiments/901_plugged_base/sim/mistral_ff_model.v \
-		cores/fes-zx81/rtl/zx81_expansion_socket.v cores/fes-zx81/rtl/zx81_dpram.v \
-		cores/fes-zx81/rtl/zx81_ram_pack.v \
-		"$(CURDIR)/cores/fes-zx81/sim/bus_tb.cpp" || exit $$?; \
-		build/sim/fes-zx81-bus-$$name/Vexpansion_bus_harness $$name || exit $$?; \
-	done
-
-# These benches boot ZX81 BASIC from the user-supplied edition 3 ROM. No ROM
-# bytes are committed; set FES_ZX81_ROM to the 8 KiB image, or the targets skip.
-.PHONY: zx81-rom-hex sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save
-ZX81_ROM_HEX := $(CURDIR)/build/sim/zx81-rom/zx81.hex
-sim-fes-zx81-expansion: sim-fes-zx81-bus
-ifneq ($(strip $(FES_ZX81_ROM)),)
-zx81-rom-hex:
-	$(PYTHON) scripts/zx81_rom.py --rom "$(FES_ZX81_ROM)" --hex "$(ZX81_ROM_HEX)"
-
-sim-fes-zx81-expansion: zx81-rom-hex
-	$(require_local_sim)
-	@for cart in 0 1; do \
-		mkdir -p build/sim/fes-zx81-expansion-$$cart; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module expansion_machine -Wall \
-		-GCART_PRESENT=$$cart -GFIRMWARE_INIT='"$(ZX81_ROM_HEX)"' \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_SIMILARNAME) $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/rtl -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-expansion-$$cart" \
-		cores/fes-zx81/sim/expansion_machine.v \
-		cores/fes-zx81/expansions/ram16k.v \
-		experiments/901_plugged_base/sim/mistral_ff_model.v \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v cores/fes-zx81/rtl/zx81_expansion_socket.v \
-		cores/fes-zx81/rtl/zx81_ram_pack.v \
-		"$(CURDIR)/cores/fes-zx81/sim/expansion_tb.cpp" || exit $$?; \
-		if [ $$cart = 0 ]; then ramtop=0x4400; else ramtop=0x8000; fi; \
-		build/sim/fes-zx81-expansion-$$cart/Vexpansion_machine $$ramtop || exit $$?; \
-	done
-
-sim-fes-zx81-rom: zx81-rom-hex
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-rom
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module rom_init_window -Wall \
-		-GROM_INIT='"$(ZX81_ROM_HEX)"' \
-		-Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY \
-		-Icores/fes-zx81/rtl \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-rom" \
-		cores/fes-zx81/sim/rom_init_window.v \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/rom_init_tb.cpp"
-	@build/sim/fes-zx81-rom/Vrom_init_window "$(ZX81_ROM_HEX)"
-
-sim-fes-zx81-machine: zx81-rom-hex
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		-GFIRMWARE_INIT='"$(ZX81_ROM_HEX)"' \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-machine" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/machine_tb.cpp"
-	@build/sim/fes-zx81-machine/Vzx81_machine
-
-sim-fes-zx81-save: zx81-rom-hex
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-save
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		-GFIRMWARE_INIT='"$(ZX81_ROM_HEX)"' \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-save" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/save_tb.cpp"
-	@build/sim/fes-zx81-save/Vzx81_machine
-else
-sim-fes-zx81-expansion sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save:
-	@echo "SKIP $@: set FES_ZX81_ROM to the ZX81 edition 3 BASIC ROM"
-endif
-
-# The open diagnostic firmware (cores/fes-zx81/diagnostic/firmware.py) needs
-# no ROM. It runs through the ROM port, the machine with LOAD and SAVE, and
-# the expansion edge with the vacant 1 KiB and the 16 KiB pack.
-ZX81_DIAGNOSTIC := build/diagnostics/fes-zx81
-ZX81_DIAGNOSTIC_HEX := $(CURDIR)/$(ZX81_DIAGNOSTIC)/firmware.hex
-.PHONY: zx81-diagnostic sim-fes-zx81-diagnostic
-zx81-diagnostic:
-	$(PYTHON) cores/fes-zx81/diagnostic/firmware.py --output-dir $(ZX81_DIAGNOSTIC)
-
-sim-fes-zx81-diagnostic: zx81-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-diagnostic-rom build/sim/fes-zx81-diagnostic
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module rom_init_window -Wall \
-		-GROM_INIT='"$(ZX81_DIAGNOSTIC_HEX)"' \
-		-Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY \
-		-Icores/fes-zx81/rtl \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-diagnostic-rom" \
-		cores/fes-zx81/sim/rom_init_window.v \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/rom_init_tb.cpp"
-	@build/sim/fes-zx81-diagnostic-rom/Vrom_init_window "$(ZX81_DIAGNOSTIC_HEX)"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		-GFIRMWARE_INIT='"$(ZX81_DIAGNOSTIC_HEX)"' \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-diagnostic" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/diagnostic_tb.cpp"
-	@build/sim/fes-zx81-diagnostic/Vzx81_machine "$(ZX81_DIAGNOSTIC_HEX)" 0x8000
-	@for cart in 0 1; do \
-		mkdir -p build/sim/fes-zx81-diagnostic-expansion-$$cart; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module expansion_machine -Wall \
-		-GCART_PRESENT=$$cart -GFIRMWARE_INIT='"$(ZX81_DIAGNOSTIC_HEX)"' \
-		-CFLAGS -DDIAGNOSTIC_EXPANSION \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_SIMILARNAME) $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/rtl -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-diagnostic-expansion-$$cart" \
-		cores/fes-zx81/sim/expansion_machine.v \
-		cores/fes-zx81/expansions/ram16k.v \
-		experiments/901_plugged_base/sim/mistral_ff_model.v \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v cores/fes-zx81/rtl/zx81_expansion_socket.v \
-		cores/fes-zx81/rtl/zx81_ram_pack.v \
-		"$(CURDIR)/cores/fes-zx81/sim/diagnostic_tb.cpp" || exit $$?; \
-		if [ $$cart = 0 ]; then ramtop=0x4400; else ramtop=0x8000; fi; \
-		build/sim/fes-zx81-diagnostic-expansion-$$cart/Vexpansion_machine "$(ZX81_DIAGNOSTIC_HEX)" $$ramtop || exit $$?; \
-	done
-
 .PHONY: sim-fes-machine-model
 sim-fes-machine-model:
 	$(require_local_sim)
@@ -596,118 +411,6 @@ sim-fes-machine-model:
 		--top-module machine_model_tb cores/fes-common/rtl/fes_machine_model.sv \
 		cores/fes-common/sim/machine_model_tb.sv
 	@build/sim/fes-machine-model/Vmachine_model_tb
-
-.PHONY: sim-fes-zx81-variants
-sim-fes-zx81-variants:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-variants
-	@# The same probe for both ROMs: the ZX81's at 0, the ZX80's 4 KiB at 8192.
-	@{ cat cores/fes-zx81/sim/variant_probe.hex; echo '@2000'; \
-		sed -n 1,4096p cores/fes-zx81/sim/variant_probe.hex; } > build/sim/fes-zx81-variants/probe.hex
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		-GEXTERNAL_RAM=1 \
-		-GFIRMWARE_INIT='"$(CURDIR)/build/sim/fes-zx81-variants/probe.hex"' \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-variants" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/variant_tb.cpp"
-	@for model in zx81 zx80 ts1000 ts1500; do \
-		build/sim/fes-zx81-variants/Vzx81_machine $$model || exit $$?; \
-	done
-	@mkdir -p build/sim/fes-zx81-variant-zx80-load
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		-GEXTERNAL_RAM=1 \
-		-GFIRMWARE_INIT='"$(CURDIR)/cores/fes-zx81/sim/zx80_load_probe.hex"' \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-variant-zx80-load" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/tape_load_tb.cpp"
-	@build/sim/fes-zx81-variant-zx80-load/Vzx81_machine
-
-.PHONY: zx81-openrom sim-fes-zx81-openrom
-zx81-openrom:
-	@$(PYTHON) scripts/build_zx81_openrom.py
-
-# The open ROM on the real machine RTL. One build, three machines:
-# 1k, the stock ZX81; 16k, with 16 KiB; ts1000, the 2 KiB NTSC TS1000. Each
-# runs the full check. Tapes made by other tools (the FogCast starter shelf,
-# when this checkout has it) then load on 1 KiB and 16 KiB.
-ZX81_TAPES ?= $(CURDIR)/../FogCast/internal/zx81tapes/assets
-# Keep objects built with the former size policy out of the speed build.
-ZX81_OPENROM_SIM_DIR := build/sim/fes-zx81-openrom-cxx-o3
-sim-fes-zx81-openrom: zx81-openrom
-	$(require_local_sim)
-	@mkdir -p $(ZX81_OPENROM_SIM_DIR)
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' --top-module zx81_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-GEXTERNAL_RAM=1 '-GFIRMWARE_INIT="$(CURDIR)/build/zx81-openrom/zx81-openrom.hex"' \
-		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-		--Mdir "$(CURDIR)/$(ZX81_OPENROM_SIM_DIR)" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-		$(FES_Z80_NMOS_RTL) \
-		cores/fes-zx81/rtl/zx81_dpram.v \
-		"$(CURDIR)/cores/fes-zx81/sim/openrom_tb.cpp"
-	@for machine in 1k 16k ts1000; do \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine $$machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
-	done
-	@for machine in 1k ts1000; do \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine $$machine sysvar-code || exit 1; \
-	done
-	@$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 1k check & one=$$!; \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine ts1000 check & ntsc=$$!; \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 16k check; sixteen=$$?; \
-		wait $$one; one=$$?; wait $$ntsc; ntsc=$$?; \
-		test $$one = 0 && test $$ntsc = 0 && test $$sixteen = 0
-	@if [ -f "$(ZX81_TAPES)/guess-number.p" ]; then \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 1k load "$(ZX81_TAPES)/guess-number.p" && \
-		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 16k load "$(ZX81_TAPES)/aritm.p"; \
-	else echo "SKIP tape loads: no FogCast starter tapes at $(ZX81_TAPES)"; fi
-
-.PHONY: zx80-openrom sim-fes-zx80-openrom
-zx80-openrom:
-	@python3 scripts/build_zx81_openrom.py --model zx80
-
-# The open ZX80 ROM on the ZX80 machine RTL (16 KiB): each script recorded
-# with Sinclair's ROM (openrom-zx80/dev/ref) must leave the same program,
-# variables, edit line and screen. The checked-in prog3.o LOAD fixture also
-# exercises the machine's $0207 trap and is compared against regress.expected.
-sim-fes-zx80-openrom: zx80-openrom
-	$(require_local_sim)
-	@VERILATOR="$(VERILATOR)" cores/fes-zx81/openrom-zx80/dev/build_probe.sh "$(CURDIR)/build/zx80-openrom/zx80-openrom.hex" \
-		"$(CURDIR)/build/sim/fes-zx80-openrom" >/dev/null
-	@python3 cores/fes-zx81/openrom-zx80/dev/rtl_compare.py build/sim/fes-zx80-openrom/Vzx81_machine
-
-# The open ROM checks take two hours: they run when a ZX81 change lands on main
-# (scripts/long_simulations.py), not here.
-sim-fes-zx81: sim-fes-machine-model sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-expansion sim-fes-display-plane sim-fes-zx81-session sim-fes-zx81-variants sim-fes-zx81-save
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-video
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_video_720p -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-video" \
-		cores/fes-zx81/rtl/zx81_video_720p.v \
-		"$(CURDIR)/cores/fes-zx81/sim/video_tb.cpp"
-	@build/sim/fes-zx81-video/Vzx81_video_720p
-
-.PHONY: sim-fes-zx81-session
-sim-fes-zx81-session:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_zx81_session.py --verilator "$(VERILATOR)"
 
 .PHONY: coleco-diagnostic coleco-sprite-diagnostic
 .PHONY: sim-fes-coleco-quartus
@@ -786,7 +489,7 @@ sim-fes-coleco-vdp-io sim-fes-coleco-vdp-io-oss: coleco-vdp-diagnostic
 	@build/sim/$@/Vcoleco_machine build/diagnostics/fes-coleco/vdp-io.rom \
 		build/diagnostics/fes-coleco/vdp-io-16k.rom
 
-# The coherent output check is consumed by Coleco, SG-1000 and SMS.
+# The coherent output check of the shared audio output.
 .PHONY: sim-fes-audio-output
 sim-fes-audio-output:
 	$(require_local_sim)
@@ -1157,53 +860,14 @@ sim-fes-coleco-board-sprites sim-fes-coleco-board-sprites-oss: coleco-sprite-dia
 	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop --sprites build/diagnostics/fes-coleco/sprites.rom \
 		build/diagnostics/fes-coleco/sprites-16k.rom build/diagnostics/fes-coleco/sprites.rom
 
-build-fes-zx81-quartus:
-	$(PYTHON) scripts/build_fes_zx81_quartus.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-zx81:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_zx81_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)$(if $(filter 1,$(BEST_FMAX)), --best-fmax$(if $(strip $(GPU_DEVICES)), --gpu-devices "$(GPU_DEVICES)",),)
-
 build-fes-coleco-quartus:
 	$(PYTHON) scripts/build_fes_coleco.py --root "$(CURDIR)"
 
 build-fes-coleco:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_coleco_socket_v2.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: sg1000-diagnostic
-APPLE2_DIAGNOSTIC := build/diagnostics/fes-apple2
-APPLE2_VERILATOR_FLAGS := -Wall -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHEXPAND \
-	-Wno-WIDTHTRUNC -Wno-CASEX -Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM \
-	-Wno-CASEINCOMPLETE -Wno-CASEOVERLAP -Wno-SYNCASYNCNET \
-	-Icores/fes-apple2/rtl -Icores/fes-common/generated
-APPLE2_RTL := cores/fes-apple2/rtl/apple2_machine.sv cores/fes-apple2/rtl/apple2_ram.v \
-	cores/fes-apple2/rtl/apple2_rom.v cores/fes-apple2/rtl/apple2_video.v \
-	cores/fes-apple2/rtl/apple2_disk2_card.v cores/fes-apple2/rtl/apple2_disk2_drive.v \
-	cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v
-
-.PHONY: apple2-diagnostic sim-fes-apple2 sim-fes-apple2-mailbox sim-fes-apple2-machine sim-fes-apple2-board sim-fes-apple2-cpu
-apple2-diagnostic:
-	@mkdir -p $(APPLE2_DIAGNOSTIC)
-	$(PYTHON) cores/fes-apple2/diagnostic/font.py --verilog $(APPLE2_DIAGNOSTIC)/font.vh
-	@cmp -s $(APPLE2_DIAGNOSTIC)/font.vh cores/fes-apple2/rtl/apple2_font.vh || \
-		{ echo 'cores/fes-apple2/rtl/apple2_font.vh is stale; regenerate it with diagnostic/font.py' >&2; exit 1; }
-	$(PYTHON) cores/fes-apple2/diagnostic/probe_card.py --verilog $(APPLE2_DIAGNOSTIC)/probe_rom.vh
-	@cmp -s $(APPLE2_DIAGNOSTIC)/probe_rom.vh cores/fes-apple2/expansions/probe_rom.vh || \
-		{ echo 'cores/fes-apple2/expansions/probe_rom.vh is stale; regenerate it with diagnostic/probe_card.py' >&2; exit 1; }
-	$(PYTHON) cores/fes-apple2/diagnostic/firmware.py --output-dir $(APPLE2_DIAGNOSTIC)
-	$(PYTHON) cores/fes-apple2/diagnostic/render.py --output-dir $(APPLE2_DIAGNOSTIC)
-
-sim-fes-apple2: sim-fes-apple2-mailbox sim-fes-apple2-machine sim-fes-apple2-board sim-fes-apple2-cpu
-
-sim-fes-apple2-cpu:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-apple2-cpu/run
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module apple2_cpu_sim_top $(APPLE2_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-apple2-cpu" \
-		cores/fes-apple2/sim/cpu_sim_top.sv $(APPLE2_RTL) \
-		"$(CURDIR)/cores/fes-apple2/sim/cpu_tb.cpp"
-	@cd build/sim/fes-apple2-cpu/run && ../Vapple2_cpu_sim_top
-
-sim-fes-apple2-mailbox:
+.PHONY: sim-fes-computer-mailbox
+sim-fes-computer-mailbox:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-computer-mailbox-input build/sim/fes-computer-mailbox-media
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_mailbox -Wall -Wno-DECLFILENAME \
@@ -1261,8 +925,7 @@ sim-fes-core-mailbox:
 sim-fes-de25-core-pilot:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-de25-core-pilot/generated
-	@python3 -c 'import pathlib, sys; sys.path.insert(0, "."); from boards.de25nano.machine import transport; src = pathlib.Path("boards/de25nano/zx81-hps/fes_de25_computer.v").read_bytes(); out, _ = transport.transport(src); pathlib.Path("build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v").write_bytes(out)'
-	@cp boards/de25nano/zx81-hps/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
+	@cp boards/de25nano/shared-rtl/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
 	@cp boards/de25nano/scanout/generated/fes_de25_scanout.vh build/sim/fes-de25-core-pilot/generated/
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_de25_core_pilot_standard -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY -Wno-SYNCASYNCNET \
 		-GBUILD_ID=128\'h0123456789abcdef0011223344556677 \
@@ -1279,33 +942,9 @@ sim-fes-de25-core-pilot:
 		boards/de25nano/shared-rtl/fes_menu_control.v \
 		boards/de25nano/scanout/fes_de25_min_session_display.v \
 		boards/de25nano/scanout/fes_de25_min_scanout.v \
-		build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v \
+		boards/de25nano/shared-rtl/fes_de25_computer_transport.v \
 		"$(CURDIR)/boards/de25nano/core_pilot/sim/core_pilot_tb.cpp"
 	@build/sim/fes-de25-core-pilot/Vfes_de25_core_pilot_standard
-
-sim-fes-apple2-machine: apple2-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-apple2-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module apple2_sim_top $(APPLE2_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-apple2-machine" \
-		-Icores/fes-apple2/expansions \
-		cores/fes-apple2/sim/apple2_sim_top.sv $(APPLE2_RTL) \
-		cores/fes-apple2/rtl/apple2_slot_sockets.v cores/fes-apple2/expansions/probe.v \
-		"$(CURDIR)/cores/fes-apple2/sim/machine_tb.cpp"
-	@build/sim/fes-apple2-machine/Vapple2_sim_top --require-refs
-
-sim-fes-apple2-board: apple2-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-apple2-board
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module top $(APPLE2_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-apple2-board" \
-		cores/fes-apple2/sim/board_models.v cores/fes-apple2/rtl/top.v $(APPLE2_RTL) \
-		cores/fes-common/rtl/fes_computer_mailbox.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-common/rtl/fes_audio_i2s.v cores/fes-apple2/rtl/apple2_disk_store.v \
-		cores/fes-apple2/rtl/apple2_keyboard.v cores/fes-apple2/rtl/apple2_audio.v \
-		cores/fes-apple2/rtl/apple2_slot_sockets.v \
-		"$(CURDIR)/cores/fes-apple2/sim/board_tb.cpp"
-	@build/sim/fes-apple2-board/Vtop $(APPLE2_DIAGNOSTIC)/disk.dsk build/sim/fes-apple2-board
 
 FES_Z80_NMOS_RTL := cores/fes-common/rtl/z80/fes_z80_alu.sv \
 	cores/fes-common/rtl/z80/fes_z80_engine.sv cores/fes-common/rtl/z80/fes_z80_bus.sv \
@@ -1314,334 +953,6 @@ FES_Z80_NMOS_RTL := cores/fes-common/rtl/z80/fes_z80_alu.sv \
 # Native core families' targets (ADR 0013): in-tree or assembled by
 # scripts/native_core.py from a family repository's fes/core.mk.
 include $(sort $(wildcard cores/*/core.mk))
-
-C64_SID_AUDIO_SOURCES := cores/fes-c64/rtl/c64_sid_8580_lookup.sv cores/fes-c64/rtl/c64_sid_8580_audio.sv cores/fes-c64/rtl/c64_sid_svf.sv cores/fes-c64/rtl/c64_sid_filter_rom.sv cores/fes-c64/rtl/c64_sid_filter_table.sv cores/fes-c64/rtl/c64_sid_vcr_shared.sv cores/fes-c64/rtl/c64_sid_integrator.sv cores/fes-c64/rtl/c64_sid_filter.sv cores/fes-c64/rtl/c64_sid_output_filter.sv cores/fes-c64/rtl/c64_sid_dac.sv cores/fes-c64/rtl/c64_sid_audio.sv
-C64_DIAGNOSTIC := build/diagnostics/fes-c64
-C64_VERILATOR_FLAGS := -DFES_SIMULATION -Wall -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHEXPAND \
-	-Wno-WIDTHTRUNC -Wno-CASEX -Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM \
-	-Wno-CASEINCOMPLETE -Wno-CASEOVERLAP -Wno-SYNCASYNCNET -Wno-UNOPTFLAT \
-	$(VERILATOR_PROCASSINIT) \
-	-Icores/fes-c64/rtl -Icores/fes-c64/expansions -Icores/fes-common/generated
-# Full writable visibility remains available for deep internal diagnostics.
-C64_BOOT_FULL_VISIBILITY ?= 0
-C64_BOOT_VISIBILITY := $(if $(filter 1,$(C64_BOOT_FULL_VISIBILITY)),--public-flat-rw,cores/fes-c64/sim/observe.vlt)
-C64_RTL := cores/fes-c64/rtl/c64_machine.sv cores/fes-c64/rtl/c64_ram.v \
-	cores/fes-c64/rtl/c64_color_ram.v \
-	cores/fes-c64/rtl/c64_rom.v cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv \
-	cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv cores/fes-c64/rtl/c64_frame_store.sv cores/fes-c64/rtl/c64_sid_envelope.sv cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid.v $(C64_SID_AUDIO_SOURCES) \
-	cores/fes-c64/rtl/c64_cia.v cores/fes-c64/rtl/c64_disk_store.v \
-	cores/fes-c64/rtl/c64_drive1541.sv cores/fes-c64/rtl/c64_via.v cores/fes-c64/rtl/c64_gcr_read.v cores/fes-c64/rtl/c64_d64_medium.sv \
-	cores/fes-c64/rtl/c64_keyboard.v cores/fes-c64/rtl/c64_slot_sockets.v \
-	cores/fes-c64/expansions/probe.v \
-	cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v
-
-.PHONY: c64-diagnostic sim-fes-c64 sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram
-c64-diagnostic:
-	@mkdir -p $(C64_DIAGNOSTIC)
-	$(PYTHON) cores/fes-c64/diagnostic/firmware.py --output-dir $(C64_DIAGNOSTIC)
-	$(PYTHON) cores/fes-c64/diagnostic/disk.py --output $(C64_DIAGNOSTIC)/disk.d64 \
-		--hex-output $(C64_DIAGNOSTIC)/disk.hex
-
-sim-fes-c64-cia:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-cia
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_cia $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-cia" \
-		cores/fes-c64/rtl/c64_cia.v "$(CURDIR)/cores/fes-c64/sim/cia_tb.cpp"
-	@build/sim/fes-c64-cia/Vc64_cia
-
-sim-fes-c64-cia-reference:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-cia-reference
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_cia $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-cia-reference" \
-		cores/fes-c64/rtl/c64_cia.v "$(CURDIR)/cores/fes-c64/sim/cia_timing_tb.cpp"
-	@build/sim/fes-c64-cia-reference/Vc64_cia
-
-.PHONY: sim-fes-c64-d021
-sim-fes-c64-d021:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-d021
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module d021_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-d021" \
-		cores/fes-c64/sim/d021_sim_top.sv $(C64_RTL) "$(CURDIR)/cores/fes-c64/sim/d021_tb.cpp" \
-		-CFLAGS '-O2 -std=c++17' -MAKEFLAGS 'OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3'
-	@for fixture in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do \
-		build/sim/fes-c64-d021/Vd021_sim_top $$fixture \
-		build/sim/fes-c64-d021/firmware.hex build/sim/fes-c64-d021/disk.hex || exit $$?; \
-	done
-
-C64_VIC_TIMING_RTL := cores/fes-c64/rtl/c64_vic.v \
-		cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv \
-		cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv \
-		cores/fes-c64/rtl/c64_vic_sprite_fetch.sv cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_color_ram.v
-
-.PHONY: sim-fes-c64-vic-timing
-sim-fes-c64-vic-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-vic-timing
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module vic_timing_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-vic-timing" \
-		cores/fes-c64/sim/vic_timing_sim_top.sv $(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/vic_timing_tb.cpp" \
-		-CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-vic-timing/Vvic_timing_sim_top
-
-.PHONY: sim-fes-c64-ntsc-display
-sim-fes-c64-ntsc-display:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-ntsc-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-ntsc-display" \
-		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/ntsc_display_tb.cpp"
-	@build/sim/fes-c64-ntsc-display/Vc64_vic
-
-.PHONY: sim-fes-c64-paln-display
-sim-fes-c64-paln-display:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-paln-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-paln-display" \
-		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/paln_display_tb.cpp"
-	@build/sim/fes-c64-paln-display/Vc64_vic
-
-.PHONY: sim-fes-c64-ntsc-timing
-sim-fes-c64-ntsc-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-ntsc-timing
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module ntsc_timing_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-ntsc-timing" \
-		cores/fes-c64/sim/ntsc_timing_sim_top.sv $(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/ntsc_timing_tb.cpp" \
-		-CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-ntsc-timing/Vntsc_timing_sim_top
-
-.PHONY: sim-fes-c64-paln-timing
-sim-fes-c64-paln-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-paln-timing
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module paln_timing_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-paln-timing" \
-		cores/fes-c64/sim/paln_timing_sim_top.sv $(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/paln_timing_tb.cpp" \
-		-CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-paln-timing/Vpaln_timing_sim_top
-
-.PHONY: sim-fes-c64-early-ntsc-timing
-sim-fes-c64-early-ntsc-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-early-ntsc-timing
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module early_ntsc_timing_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-early-ntsc-timing" \
-		cores/fes-c64/sim/early_ntsc_timing_sim_top.sv $(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/early_ntsc_timing_tb.cpp" \
-		-CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-early-ntsc-timing/Vearly_ntsc_timing_sim_top
-
-.PHONY: sim-fes-c64-vic
-.PHONY: sim-fes-c64-so sim-fes-c64-drive-so sim-fes-c64-via sim-fes-c64-drive sim-fes-c64-drive-build
-sim-fes-c64-drive-so:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-drive-so
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module drive_so_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-drive-so" \
-		cores/fes-c64/sim/drive_so_sim_top.sv cores/fes-c64/rtl/c64_drive1541.sv \
-		cores/fes-c64/rtl/c64_via.v cores/fes-common/rtl/cpu6502/cpu6502.v \
-		cores/fes-common/rtl/cpu6502/cpu6502_alu.v "$(CURDIR)/cores/fes-c64/sim/drive_so_tb.cpp"
-	@build/sim/fes-c64-drive-so/Vdrive_so_sim_top
-
-sim-fes-c64-so:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-so build/sim/fes-c64-so-disabled
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) --public-flat-rw -GENABLE_SO=1 \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-so" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/so_tb.cpp"
-	@build/sim/fes-c64-so/Vcpu6502
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-so-disabled" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/so_tb.cpp"
-	@build/sim/fes-c64-so-disabled/Vcpu6502 +SO_DISABLED=1
-
-sim-fes-c64-via:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-via
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_via $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-via" \
-		cores/fes-c64/rtl/c64_via.v "$(CURDIR)/cores/fes-c64/sim/via_tb.cpp"
-	@build/sim/fes-c64-via/Vc64_via
-
-sim-fes-c64-drive-build:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-drive
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_drive_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-drive" \
-		cores/fes-c64/sim/c64_drive_sim_top.sv cores/fes-c64/rtl/c64_rom.v \
-		cores/fes-c64/rtl/c64_drive1541.sv cores/fes-c64/rtl/c64_via.v \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/drive_tb.cpp"
-
-sim-fes-c64-drive: sim-fes-c64-so sim-fes-c64-drive-so sim-fes-c64-via sim-fes-c64-drive-build
-	$(PYTHON) cores/fes-c64/diagnostic/drive_firmware.py --output-dir build/diagnostics/fes-c64-drive
-	@cd build/sim/fes-c64-drive && ./Vc64_drive_sim_top \
-		+C64_FIRMWARE_HEX=$(CURDIR)/build/diagnostics/fes-c64-drive/combined-firmware.hex \
-		+C64_DRIVE_DIAGNOSTIC=1 +C64_DRIVE_CYCLES=1000000
-
-sim-fes-c64-vic:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-vic
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-vic" \
-		cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv cores/fes-c64/rtl/c64_frame_store.sv cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/vic_tb.cpp"
-	@build/sim/fes-c64-vic/Vc64_vic
-
-.PHONY: sim-fes-c64-keyboard
-sim-fes-c64-keyboard:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-keyboard
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_keyboard $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-keyboard" \
-		cores/fes-c64/rtl/c64_keyboard.v "$(CURDIR)/cores/fes-c64/sim/keyboard_tb.cpp"
-	@build/sim/fes-c64-keyboard/Vc64_keyboard
-
-sim-fes-c64-color-ram:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-color-ram
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_color_ram $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-color-ram" \
-		cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/color_ram_tb.cpp"
-	@build/sim/fes-c64-color-ram/Vc64_color_ram
-
-.PHONY: c64-openrom sim-fes-c64-openrom sim-fes-c64-openrom-ntsc
-c64-openrom:
-	@$(PYTHON) scripts/build_c64_openrom.py
-
-sim-fes-c64-openrom: sim-fes-c64-boot-build
-	@$(PYTHON) scripts/sim_c64_openrom.py
-
-sim-fes-c64-openrom-ntsc: sim-fes-c64-boot-ntsc-build
-	@$(PYTHON) scripts/sim_c64_openrom.py --ntsc
-
-C64_BOOT_SIM_NAME = $(patsubst sim-%-build,%,$@)
-C64_BOOT_TARGETS := sim-fes-c64-boot-build sim-fes-c64-boot-ntsc-build \
-                    sim-fes-c64-boot-oracle-build sim-fes-c64-boot-oracle-ntsc-build
-C64_BOOT_TARGETS += $(C64_BOOT_TARGETS:-build=-8580-build)
-.PHONY: $(C64_BOOT_TARGETS) sim-fes-c64-gcr
-$(C64_BOOT_TARGETS):
-	$(require_local_sim)
-	@mkdir -p build/sim/$(C64_BOOT_SIM_NAME)
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_boot_sim_top $(C64_VERILATOR_FLAGS) $(C64_BOOT_VISIBILITY) --savable \
-		$(if $(findstring -ntsc-,$@),-GREGION=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
-		$(if $(findstring -oracle-,$@),-DFES_C64_EXTERNAL_MEDIUM_SIM -CFLAGS -DFES_C64_EXTERNAL_MEDIUM_SIM) \
-		-MAKEFLAGS 'OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3' \
-		--Mdir "$(CURDIR)/build/sim/$(C64_BOOT_SIM_NAME)" \
-		cores/fes-c64/sim/c64_boot_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/boot_tb.cpp"
-
-C64_MEDIUM_FIXTURE := build/sim/fes-c64-medium-fixture
-.PHONY: c64-medium-fixture sim-fes-c64-medium sim-fes-c64-medium-mailbox
-c64-medium-fixture:
-	$(PYTHON) cores/fes-c64/sim/medium_fixture.py --output-dir $(C64_MEDIUM_FIXTURE)
-
-sim-fes-c64-medium: c64-medium-fixture
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-medium
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module medium_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-medium" \
-		cores/fes-c64/sim/medium_top.sv cores/fes-c64/rtl/c64_d64_medium.sv \
-		cores/fes-c64/rtl/c64_disk_store.v "$(CURDIR)/cores/fes-c64/sim/medium_tb.cpp"
-	@build/sim/fes-c64-medium/Vmedium_top $(C64_MEDIUM_FIXTURE)/disk1.g64 \
-		$(C64_MEDIUM_FIXTURE)/disk2.g64 $(C64_MEDIUM_FIXTURE)/disk2.d64 \
-		+C64_DISK_HEX=$(C64_MEDIUM_FIXTURE)/disk1.hex
-
-sim-fes-c64-medium-mailbox: c64-medium-fixture
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-medium-mailbox
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module mailbox_medium_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-medium-mailbox" \
-		cores/fes-c64/sim/mailbox_medium_top.sv cores/fes-c64/rtl/c64_d64_medium.sv \
-		cores/fes-c64/rtl/c64_disk_store.v cores/fes-common/rtl/fes_computer_mailbox.v \
-		"$(CURDIR)/cores/fes-c64/sim/mailbox_medium_tb.cpp"
-	@build/sim/fes-c64-medium-mailbox/Vmailbox_medium_top $(C64_MEDIUM_FIXTURE)/disk1.d64 \
-		$(C64_MEDIUM_FIXTURE)/disk1.g64 $(C64_MEDIUM_FIXTURE)/disk2.d64 \
-		$(C64_MEDIUM_FIXTURE)/disk2.g64 +C64_DISK_HEX=$(C64_MEDIUM_FIXTURE)/empty.hex
-
-
-.PHONY: sim-fes-c64-sprite
-sim-fes-c64-sprite:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sprite
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_sprite_fetch $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sprite" \
-		cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sprite_tb.cpp"
-	@build/sim/fes-c64-sprite/Vc64_vic_sprite_fetch
-
-.PHONY: sim-fes-c64-ba-timing
-sim-fes-c64-ba-timing:
-	$(require_local_sim)
-	$(PYTHON) cores/fes-c64/sim/ba_timing_cases.py --verilator "$(VERILATOR)" \
-		--build-dir build/sim/fes-c64-ba-timing -- $(C64_VERILATOR_FLAGS) $(C64_RTL)
-
-.PHONY: sim-fes-c64-ready
-sim-fes-c64-ready: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-ready
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module ready_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-ready" \
-		cores/fes-c64/sim/ready_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/ready_tb.cpp"
-	@build/sim/fes-c64-ready/Vready_sim_top "$(CURDIR)/build/sim/fes-c64-ready/firmware.hex"
-
-.PHONY: sim-fes-c64-joyports
-sim-fes-c64-joyports: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-joyports
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module joyports_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-joyports" \
-		cores/fes-c64/sim/joyports_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/joyports_tb.cpp"
-	@build/sim/fes-c64-joyports/Vjoyports_sim_top "$(CURDIR)/build/sim/fes-c64-joyports/firmware.hex"
-
-.PHONY: sim-fes-c64-push
-sim-fes-c64-push: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-push-bus build/sim/fes-c64-push
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-push-bus" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/push_bus_tb.cpp"
-	@build/sim/fes-c64-push-bus/Vcpu6502
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module ready_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-push" \
-		cores/fes-c64/sim/ready_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/push_tb.cpp"
-	@build/sim/fes-c64-push/Vready_sim_top "$(CURDIR)/build/sim/fes-c64-push/firmware.hex"
-
-.PHONY: sim-fes-c64-jsr
-sim-fes-c64-jsr: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-jsr-bus build/sim/fes-c64-jsr
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-jsr-bus" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/jsr_bus_tb.cpp"
-	@build/sim/fes-c64-jsr-bus/Vcpu6502
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module ready_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-jsr" \
-		cores/fes-c64/sim/ready_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/jsr_tb.cpp"
-	@build/sim/fes-c64-jsr/Vready_sim_top "$(CURDIR)/build/sim/fes-c64-jsr/firmware.hex"
-
-.PHONY: sim-fes-c64-nmi
-sim-fes-c64-nmi:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-nmi
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-nmi" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/nmi_tb.cpp"
-	@build/sim/fes-c64-nmi/Vcpu6502
 
 .PHONY: sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors
 sim-fes-6502-vectors:
@@ -1670,424 +981,7 @@ sim-fes-6502-functional:
 		cores/fes-common/rtl/cpu6502/cpu6502_alu.v "$(CURDIR)/cores/fes-common/sim/cpu6502_functional_tb.cpp"
 	@build/sim/fes-6502-functional/Vcpu6502 "$(FUNCTIONAL_6502_BIN)"
 
-.PHONY: sim-fes-c64-irq
-sim-fes-c64-irq:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-irq
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-irq" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/irq_tb.cpp"
-	@build/sim/fes-c64-irq/Vcpu6502
 
-.PHONY: sim-fes-c64-clock
-sim-fes-c64-clock: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-clock
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module clock_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-clock" \
-		cores/fes-c64/sim/clock_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/clock_tb.cpp"
-	@build/sim/fes-c64-clock/Vclock_sim_top
-
-.PHONY: sim-fes-c64-cadence
-sim-fes-c64-cadence:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-cadence
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cadence_sim_top $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-O2" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-cadence" \
-		cores/fes-c64/sim/cadence_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/cadence_tb.cpp"
-	@build/sim/fes-c64-cadence/Vcadence_sim_top
-
-.PHONY: sim-fes-c64-sax
-sim-fes-c64-sax:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sax
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sax" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/sax_tb.cpp"
-	@build/sim/fes-c64-sax/Vcpu6502
-
-.PHONY: sim-fes-c64-axs
-sim-fes-c64-axs:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-axs
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-axs" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/axs_tb.cpp"
-	@build/sim/fes-c64-axs/Vcpu6502
-
-.PHONY: sim-fes-c64-axs-oracle
-sim-fes-c64-axs-oracle:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-axs-oracle
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-axs-oracle" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/axs_oracle_tb.cpp"
-	@build/sim/fes-c64-axs-oracle/Vcpu6502
-
-.PHONY: sim-fes-c64-rmw
-sim-fes-c64-rmw:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-rmw
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module cpu6502 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-rmw" \
-		cores/fes-common/rtl/cpu6502/cpu6502.v cores/fes-common/rtl/cpu6502/cpu6502_alu.v \
-		"$(CURDIR)/cores/fes-c64/sim/rmw_tb.cpp"
-	@build/sim/fes-c64-rmw/Vcpu6502
-
-sim-fes-c64-gcr:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-gcr
-	$(PYTHON) cores/fes-c64/sim/gcr_fixture.py --output build/sim/fes-c64-gcr
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_gcr_read $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-gcr" cores/fes-c64/rtl/c64_gcr_read.v \
-		"$(CURDIR)/cores/fes-c64/sim/gcr_read_tb.cpp"
-	@build/sim/fes-c64-gcr/Vc64_gcr_read build/sim/fes-c64-gcr/track-1.hex build/sim/fes-c64-gcr/blocks-1.hex 3 21
-	@build/sim/fes-c64-gcr/Vc64_gcr_read build/sim/fes-c64-gcr/track-18.hex build/sim/fes-c64-gcr/blocks-18.hex 2 19
-	@build/sim/fes-c64-gcr/Vc64_gcr_read build/sim/fes-c64-gcr/track-25.hex build/sim/fes-c64-gcr/blocks-25.hex 1 18
-	@build/sim/fes-c64-gcr/Vc64_gcr_read build/sim/fes-c64-gcr/track-31.hex build/sim/fes-c64-gcr/blocks-31.hex 0 17
-
-.PHONY: sim-fes-c64-checkpoint
-sim-fes-c64-checkpoint: sim-fes-c64-boot-build sim-fes-c64-boot-oracle-build
-	$(PYTHON) cores/fes-c64/sim/checkpoint_tb.py
-	$(PYTHON) cores/fes-c64/sim/observer_tb.py
-
-.PHONY: sim-fes-c64-video sim-fes-c64-rom sim-fes-c64-fetch sim-fes-c64-frame
-sim-fes-c64-video:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-video
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-video" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/video_tb.cpp"
-	@build/sim/fes-c64-video/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-rom-primitive
-sim-fes-c64-rom-primitive:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-rom-primitive
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_rom $(C64_VERILATOR_FLAGS) -UVERILATOR \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-rom-primitive" cores/fes-c64/rtl/c64_rom.v \
-		cores/fes-c64/sim/rom_primitives.sv "$(CURDIR)/cores/fes-c64/sim/rom_tb.cpp"
-	@build/sim/fes-c64-rom-primitive/Vc64_rom
-
-sim-fes-c64-rom: c64-diagnostic sim-fes-c64-rom-primitive
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-rom
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_rom $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-rom" cores/fes-c64/rtl/c64_rom.v \
-		"$(CURDIR)/cores/fes-c64/sim/rom_tb.cpp"
-	@build/sim/fes-c64-rom/Vc64_rom +C64_FIRMWARE_HEX=build/diagnostics/fes-c64/rom-test.hex
-
-.PHONY: sim-fes-c64-fetch sim-fes-c64-frame
-sim-fes-c64-fetch:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-fetch build/sim/fes-c64-fetch-dynamic
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_fetch $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-fetch" cores/fes-c64/rtl/c64_vic_fetch.sv \
-		"$(CURDIR)/cores/fes-c64/sim/fetch_tb.cpp"
-	@build/sim/fes-c64-fetch/Vc64_vic_fetch
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_fetch $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-fetch-dynamic" cores/fes-c64/rtl/c64_vic_fetch.sv \
-		"$(CURDIR)/cores/fes-c64/sim/fetch_dynamic_tb.cpp"
-	@build/sim/fes-c64-fetch-dynamic/Vc64_vic_fetch
-
-sim-fes-c64-frame:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-frame
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_frame_store $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-frame" cores/fes-c64/rtl/c64_frame_store.sv \
-		"$(CURDIR)/cores/fes-c64/sim/frame_tb.cpp"
-	@build/sim/fes-c64-frame/Vc64_frame_store
-	@mkdir -p build/sim/fes-c64-frame-m10k
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_frame_store $(filter-out -DFES_SIMULATION,$(C64_VERILATOR_FLAGS)) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-frame-m10k" cores/fes-c64/rtl/c64_frame_store.sv cores/fes-c64/sim/frame_m10k.sv \
-		"$(CURDIR)/cores/fes-c64/sim/frame_tb.cpp"
-	@build/sim/fes-c64-frame-m10k/Vc64_frame_store
-
-# The full c64 suite in four independent groups, so CI runs them as parallel
-# matrix rows; sim-fes-c64 still runs everything.
-.PHONY: sim-fes-c64-cpu-group sim-fes-c64-video-a-group sim-fes-c64-video-b-group sim-fes-c64-system-group sim-fes-c64-machine
-sim-fes-c64-cpu-group: sim-fes-6502 sim-fes-c64-rmw sim-fes-c64-sax sim-fes-c64-axs sim-fes-c64-axs-oracle sim-fes-c64-jsr sim-fes-c64-push sim-fes-c64-irq sim-fes-c64-nmi sim-fes-c64-ready sim-fes-c64-clock sim-fes-c64-cadence
-sim-fes-c64-video-a-group: sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-d021 sim-fes-c64-ba-timing sim-fes-c64-vic-timing sim-fes-c64-sprite-pal sim-fes-c64-open-graphics sim-fes-c64-graphics sim-fes-c64-border-position sim-fes-c64-scroll sim-fes-c64-graphics-modes
-sim-fes-c64-video-b-group: sim-fes-c64-ntsc-display sim-fes-c64-collision-cpu sim-fes-c64-collisions sim-fes-c64-sprite-video sim-fes-c64-border sim-fes-c64-readback sim-fes-c64-vic sim-fes-c64-sprite sim-fes-c64-video sim-fes-c64-fetch sim-fes-c64-frame
-sim-fes-c64-system-group: sim-fes-c64-openrom sim-fes-c64-session sim-fes-c64-medium sim-fes-c64-medium-mailbox sim-fes-c64-sid c64-diagnostic sim-fes-c64-cia sim-fes-c64-cia-reference sim-fes-c64-color-ram sim-fes-c64-keyboard sim-fes-c64-joyports sim-fes-c64-drive sim-fes-c64-gcr sim-fes-c64-checkpoint sim-fes-c64-rom sim-fes-c64-machine
-sim-fes-c64: sim-fes-c64-cpu-group sim-fes-c64-video-a-group sim-fes-c64-video-b-group sim-fes-c64-system-group
-sim-fes-c64-machine: c64-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-machine" \
-		cores/fes-c64/sim/c64_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/machine_tb.cpp"
-	$(PYTHON) cores/fes-c64/sim/diagnostic_cases.py \
-		--model build/sim/fes-c64-machine/Vc64_sim_top --diagnostic-dir $(C64_DIAGNOSTIC)
-
-sg1000-diagnostic:
-	@mkdir -p build/diagnostics/fes-sg1000
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py \
-		--output build/diagnostics/fes-sg1000/graphics-i.rom \
-		--preview build/diagnostics/fes-sg1000/graphics-i.ppm
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/graphics-i-16k.rom \
-		--hex-output build/diagnostics/fes-sg1000/graphics-i-16k.hex
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --controllers \
-		--output build/diagnostics/fes-sg1000/controller.rom \
-		--preview build/diagnostics/fes-sg1000/controller.ppm
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --controllers --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/controller-16k.rom
-	$(PYTHON) cores/fes-sg1000/diagnostic/generate.py --sound --pad-to 16384 \
-		--output build/diagnostics/fes-sg1000/sound-16k.rom
-
-sim-fes-sg1000: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-machine" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-machine/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i.rom \
-		build/diagnostics/fes-sg1000/controller.rom
-
-sim-fes-sg1000-oss: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-machine-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-DFES_SG1000_OSS=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SG1000_OSS=1 -DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-machine-oss" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-machine-oss/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i.rom \
-		build/diagnostics/fes-sg1000/controller.rom
-
-sim-fes-sg1000-rom-link: sim-fes-z80-timing sg1000-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-rom-link
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_machine -Wall \
-		-DFES_SG1000_OSS=1 -DFES_SG1000_ROM_LINK=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SG1000_ROM_LINK=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-rom-link" \
-		cores/fes-sg1000/rtl/sg1000_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sg1000/rtl/sg1000_rom_link.v \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sg1000/sim/machine_tb.cpp"
-	@build/sim/fes-sg1000-rom-link/Vsg1000_machine \
-		build/diagnostics/fes-sg1000/graphics-i-16k.rom
-
-.PHONY: sim-fes-sg1000-gp-audio
-sim-fes-sg1000-gp-audio: sim-fes-sg1000-gp-media
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-gp-audio
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_application_gp -Wall \
-		-DFES_SG1000_ROM_LINK=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Icores/fes-common/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-gp-audio" \
-		cores/fes-sg1000/rtl/sg1000_application_gp.v cores/fes-common/rtl/fes_application_gp.v \
-		cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sg1000/sim/gp_audio_tb.cpp"
-	@build/sim/fes-sg1000-gp-audio/Vsg1000_application_gp
-
-.PHONY: sim-fes-sg1000-gp-media
-sim-fes-sg1000-gp-media:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sg1000-gp-media
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sg1000_application_gp -Wall \
-		-DFES_COLECO_OSS=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Icores/fes-common/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sg1000-gp-media" \
-		cores/fes-sg1000/rtl/sg1000_application_gp.v cores/fes-common/rtl/fes_application_gp.v \
-		cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sg1000/sim/gp_media_tb.cpp"
-	@build/sim/fes-sg1000-gp-media/Vsg1000_application_gp
-
-.PHONY: sim-fes-sg1000-quartus
-sim-fes-sg1000-quartus:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_sg1000_quartus.py
-
-build-fes-sg1000-quartus:
-	$(PYTHON) scripts/build_fes_sg1000.py --root "$(CURDIR)"
-
-build-fes-sg1000:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_sg1000_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-.PHONY: build-fes-apple2
-build-fes-apple2:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_apple2_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-.PHONY: build-fes-c64
-build-fes-c64:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-.PHONY: sms-diagnostic
-sms-diagnostic:
-	@mkdir -p build/diagnostics/fes-sms
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py \
-		--output build/diagnostics/fes-sms/mode4.rom \
-		--preview build/diagnostics/fes-sms/mode4.ppm
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --pad-to 32768 \
-		--output build/diagnostics/fes-sms/mode4-32k.rom \
-		--hex-output build/diagnostics/fes-sms/mode4-32k.hex
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --interactive \
-		--output build/diagnostics/fes-sms/mode4-hil.rom \
-		--preview build/diagnostics/fes-sms/mode4-hil.ppm
-	$(PYTHON) cores/fes-sms/diagnostic/generate.py --interactive --pad-to 32768 \
-		--output build/diagnostics/fes-sms/mode4-hil-32k.rom
-
-sim-fes-sms: sim-fes-z80-timing sms-diagnostic sim-fes-audio-output
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall $(VERILATOR_UNOPTPUBLIC) --public \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_STREAM=1 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/stream_tb.cpp"
-	@build/sim/fes-sms-gp/Vfes_computer_gp \
-		"$(CURDIR)/cores/fes-sms/generated/stream-exchanges.json"
-	@mkdir -p build/sim/fes-sms-vdp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_vdp -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-vdp" \
-		cores/fes-sms/rtl/sms_vdp.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/vdp_tb.cpp"
-	@build/sim/fes-sms-vdp/Vsms_vdp
-	@mkdir -p build/sim/fes-sms-psg
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_psg -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-psg" \
-		cores/fes-sms/rtl/sms_psg.sv \
-		"$(CURDIR)/cores/fes-sms/sim/psg_tb.cpp"
-	@build/sim/fes-sms-psg/Vsms_psg
-	@mkdir -p build/sim/fes-sms-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-machine" \
-		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_vdp.sv \
-		cores/fes-sms/rtl/sms_psg.sv \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
-	@build/sim/fes-sms-machine/Vsms_machine \
-		build/diagnostics/fes-sms/mode4.rom
-
-sim-fes-sms-rom-link-mailbox:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp-rom-link
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_BLOB=0 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp-rom-link" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/no_media_tb.cpp"
-	@build/sim/fes-sms-gp-rom-link/Vfes_computer_gp
-
-sim-fes-sms-oss: sim-fes-z80-timing sms-diagnostic sim-fes-sms-rom-link-mailbox sim-fes-audio-output
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-sms-gp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall $(VERILATOR_UNOPTPUBLIC) --public \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL \
-		-Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
-		-GENABLE_MEDIA_STREAM=1 -GENABLE_AUDIO=1 \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-gp-oss" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/stream_tb.cpp"
-	@build/sim/fes-sms-gp-oss/Vfes_computer_gp \
-		"$(CURDIR)/cores/fes-sms/generated/stream-exchanges.json"
-	@mkdir -p build/sim/fes-sms-vdp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_vdp -Wall \
-		-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-vdp-oss" \
-		cores/fes-sms/rtl/sms_vdp.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-sms/sim/vdp_tb.cpp"
-	@build/sim/fes-sms-vdp-oss/Vsms_vdp
-	@mkdir -p build/sim/fes-sms-machine-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sms_machine -Wall \
-		-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_SMS_OSS=1 -DFES_SMS_ROM_LINK=1 -DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ \
-		-Icores/fes-sms/generated -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-sms-machine-oss" \
-		cores/fes-sms/rtl/sms_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-sms/rtl/sms_rom_link.v cores/fes-sms/rtl/sms_vdp.sv \
-		cores/fes-sms/rtl/sms_psg.sv \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-sms/sim/machine_tb.cpp"
-	@build/sim/fes-sms-machine-oss/Vsms_machine \
-		build/diagnostics/fes-sms/mode4-32k.rom
-
-.PHONY: sim-fes-sms-quartus
-sim-fes-sms-quartus:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_sms_quartus.py
-
-build-fes-sms-quartus:
-	$(PYTHON) scripts/build_fes_sms.py --root "$(CURDIR)"
-
-build-fes-sms:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_sms_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 
 build-fes-pong:
@@ -2116,45 +1010,12 @@ toolchain-fes-ramtest:
 	FES_TOOLCHAIN_GPU_ROUTER=$(if $(strip $(GPU_ROUTER)),$(GPU_ROUTER),HIP) \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
-toolchain-fes-zx81: toolchain-zx81-expansion
-
-.PHONY: toolchain-zx81-expansion
-toolchain-zx81-expansion:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-zx81/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/zx81-expansion") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
 toolchain-fes-coleco: toolchain-fes-coleco-sgm
 
 .PHONY: toolchain-fes-coleco-sgm
 toolchain-fes-coleco-sgm:
 	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-coleco/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-coleco-socket-v2") \
 	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-sg1000:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-sg1000/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-sg1000") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-apple2:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-apple2/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-apple2") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-c64:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-c64/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-c64") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-sms:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-sms/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-sms") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-riscv:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-riscv/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-riscv") \
-	FES_TOOLCHAIN_GPU_ROUTER=$(if $(strip $(GPU_ROUTER)),$(GPU_ROUTER),HIP) \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
 toolchain-fes-pc386:
@@ -2265,17 +1126,6 @@ build-fes-menu-ddr:
 build-fes-menu-package:
 	$(FES_SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_menu_package.py $(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE),--cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)
 
-.PHONY: sim-fes-zx81-clock sim-fes-zx81-ay
-sim-fes-zx81-clock:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-zx81-clock
-	@$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine_clock -Wall -Wno-UNUSEDSIGNAL \
-		--Mdir "$(CURDIR)/build/sim/fes-zx81-clock" \
-		cores/fes-zx81/rtl/zx81_machine_clock.v "$(CURDIR)/cores/fes-zx81/sim/clock_tb.cpp"
-	@build/sim/fes-zx81-clock/Vzx81_machine_clock
-sim-fes-zx81-ay:
-	@python3 -m unittest tests.test_zonx_ay tests.test_zonx_firmware -v
-
 .PHONY: sim-fes-z80-timing
 sim-fes-z80-timing:
 	$(require_local_sim)
@@ -2307,303 +1157,6 @@ sim-fes-aica-sdram:
 	$(MAKE) -C boards/de25nano/dreamcast test-aica-sdram VERILATOR="$(VERILATOR)" \
 		BUILD_DIR="$(CURDIR)/build/sim/fes-aica-sdram"
 
-# Original RV32I CPU lane and the fes.riscv package built on it.
-.PHONY: sim-fes-riscv build-fes-riscv
-sim-fes-riscv:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_riscv.py --verilator "$(VERILATOR)"
-
-build-fes-riscv:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_riscv.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)
-
-.PHONY: sim-fes-c64-sprite-video
-sim-fes-c64-sprite-video:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sprite-video
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sprite-video" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/sprite_video_tb.cpp"
-	@build/sim/fes-c64-sprite-video/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-border
-sim-fes-c64-border:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-border
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-border" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/border_tb.cpp"
-	@build/sim/fes-c64-border/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-readback
-sim-fes-c64-readback:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-readback
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-readback" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/readback_tb.cpp"
-	@build/sim/fes-c64-readback/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-collisions
-sim-fes-c64-collisions:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-collisions
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_collisions $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-collisions" cores/fes-c64/rtl/c64_vic_collisions.sv \
-		"$(CURDIR)/cores/fes-c64/sim/collision_tb.cpp" -CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-collisions/Vc64_vic_collisions
-
-.PHONY: sim-fes-c64-collision-cpu
-sim-fes-c64-collision-cpu:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-collision-cpu
-	$(PYTHON) cores/fes-c64/sim/collision_cpu_program.py --output build/sim/fes-c64-collision-cpu/program.bin
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module ready_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-collision-cpu" \
-		cores/fes-c64/sim/ready_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/collision_cpu_tb.cpp"
-	@build/sim/fes-c64-collision-cpu/Vready_sim_top "$(CURDIR)/build/sim/fes-c64-collision-cpu/firmware.hex" "$(CURDIR)/build/sim/fes-c64-collision-cpu/program.bin"
-
-.PHONY: sim-fes-c64-border-position
-sim-fes-c64-border-position:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-border-position
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-border-position" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/border_position_tb.cpp"
-	@build/sim/fes-c64-border-position/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-scroll
-sim-fes-c64-scroll:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-scroll
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-scroll" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/scroll_tb.cpp"
-	@build/sim/fes-c64-scroll/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-graphics-modes
-sim-fes-c64-graphics-modes:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-graphics-modes
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-graphics-modes" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/graphics_modes_tb.cpp"
-	@build/sim/fes-c64-graphics-modes/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-graphics
-sim-fes-c64-graphics:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-graphics
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_graphics_pixels $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-graphics" cores/fes-c64/rtl/c64_vic_graphics_pixels.sv \
-		"$(CURDIR)/cores/fes-c64/sim/graphics_tb.cpp" -CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-graphics/Vc64_vic_graphics_pixels
-
-.PHONY: sim-fes-c64-open-graphics
-sim-fes-c64-open-graphics:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-open-graphics
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_video_sim_top $(C64_VERILATOR_FLAGS) --public-flat-rw \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-open-graphics" \
-		cores/fes-c64/sim/video_sim_top.sv cores/fes-c64/rtl/c64_vic.v cores/fes-c64/rtl/c64_vic_graphics_pixels.sv cores/fes-c64/rtl/c64_vic_sprite_pixels.sv cores/fes-c64/rtl/c64_vic_collisions.sv cores/fes-c64/rtl/c64_vic_fetch.sv cores/fes-c64/rtl/c64_vic_sprite_fetch.sv \
-		cores/fes-c64/rtl/c64_frame_store.sv \
-		cores/fes-c64/rtl/c64_ram.v cores/fes-c64/rtl/c64_color_ram.v \
-		"$(CURDIR)/cores/fes-c64/sim/open_graphics_tb.cpp"
-	@build/sim/fes-c64-open-graphics/Vc64_video_sim_top
-
-.PHONY: sim-fes-c64-sid-audio
-sim-fes-c64-sid-audio:
-	$(require_local_sim)
-	@for prepared in 0 1; do \
-		mkdir -p "$(CURDIR)/build/sim/fes-c64-sid-audio-$$prepared"; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -O2 $(C64_VERILATOR_FLAGS) \
-			-CFLAGS "-std=c++17 -O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-			--top-module sid_audio_sim_top -GPREPARED=$$prepared \
-			--Mdir "$(CURDIR)/build/sim/fes-c64-sid-audio-$$prepared" \
-			cores/fes-c64/sim/sid_audio_sim_top.sv \
-			cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv \
-			cores/fes-c64/rtl/c64_sid_envelope.sv $(C64_SID_AUDIO_SOURCES) \
-			"$(CURDIR)/cores/fes-c64/sim/sid_audio_tb.cpp" || exit $$?; \
-		build/sim/fes-c64-sid-audio-$$prepared/Vsid_audio_sim_top || exit $$?; \
-	done
-
-
-# Production voice scheduling with the development MOS8580 audio stage.
-.PHONY: sim-fes-c64-sid-8580
-sim-fes-c64-sid-8580:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-8580
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -O2 $(C64_VERILATOR_FLAGS) \
-		--top-module c64_sid -GFILTER_AUDIO=1 \
-		-GSEQUENCE_VOICES=1 -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-8580" \
-		cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv \
-		cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		$(C64_SID_AUDIO_SOURCES) "$(CURDIR)/cores/fes-c64/sim/sid_8580_tb.cpp"
-	@gzip -dc cores/fes-c64/sim/sid_8580_reference.bin.gz > build/sim/fes-c64-sid-8580/reference.bin
-	@build/sim/fes-c64-sid-8580/Vc64_sid build/sim/fes-c64-sid-8580/reference.bin
-
-.PHONY: sim-fes-c64-sid-6581-regions
-sim-fes-c64-sid-6581-regions: sim-fes-c64-boot-build sim-fes-c64-boot-ntsc-build
-	$(PYTHON) cores/fes-c64/sim/sid_6581_regions_tb.py
-
-.PHONY: sim-fes-c64-sid
-sim-fes-c64-sid: sim-fes-c64-sid-6581-regions sim-fes-c64-sid-8580 sim-fes-c64-sid-audio sim-fes-c64-sid-envelope-prepared sim-fes-c64-sid-prepared sim-fes-c64-sid-envelope sim-fes-c64-sid-oscillator sim-fes-c64-sid-osc3 sim-fes-c64-sid-coupling sim-fes-c64-sid-phase sim-fes-c64-sid-sequenced sim-fes-c64-sid-sequenced-osc3 sim-fes-c64-sid-sequenced-mix sim-fes-c64-sid-svf
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid" \
-		cores/fes-c64/sim/sid_sim_top.sv cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_tb.cpp"
-	@build/sim/fes-c64-sid/Vc64_sid_sim_top
-
-.PHONY: sim-fes-c64-sid-oscillator sim-fes-c64-sid-osc3
-sim-fes-c64-sid-oscillator:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-oscillator
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module oscillator_sim_top $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-oscillator" \
-		cores/fes-c64/sim/sid_oscillator_sim_top.sv cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_oscillator_tb.cpp"
-	@build/sim/fes-c64-sid-oscillator/Voscillator_sim_top
-
-sim-fes-c64-sid-osc3:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-osc3
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_sim_top $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-osc3" \
-		cores/fes-c64/sim/sid_sim_top.sv cores/fes-c64/rtl/c64_sid.v \
-		cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_oscillator_bus_tb.cpp"
-	@build/sim/fes-c64-sid-osc3/Vc64_sid_sim_top
-
-.PHONY: sim-fes-c64-sid-coupling
-sim-fes-c64-sid-coupling:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-coupling
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module sid_coupling_sim_top $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-coupling" \
-		cores/fes-c64/sim/sid_coupling_sim_top.sv cores/fes-c64/rtl/c64_sid.v \
-		cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_coupling_tb.cpp"
-	@build/sim/fes-c64-sid-coupling/Vsid_coupling_sim_top
-
-.PHONY: sim-fes-c64-sid-phase
-sim-fes-c64-sid-phase:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-phase
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module sid_coupling_sim_top -GPREPARE_PHASE=1 $(C64_VERILATOR_FLAGS) -CFLAGS "-DC64_PREPARED_PHASE" \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-phase" \
-		cores/fes-c64/sim/sid_coupling_sim_top.sv cores/fes-c64/rtl/c64_sid.v \
-		cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_coupling_tb.cpp"
-	@build/sim/fes-c64-sid-phase/Vsid_coupling_sim_top
-
-
-.PHONY: sim-fes-c64-sid-svf
-sim-fes-c64-sid-svf:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-svf
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module sid_svf_sim_top $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-svf" \
-		cores/fes-c64/sim/sid_svf_sim_top.sv cores/fes-c64/rtl/c64_sid_svf.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_svf_tb.cpp"
-	@build/sim/fes-c64-sid-svf/Vsid_svf_sim_top
-
-.PHONY: sim-fes-c64-sid-sequenced sim-fes-c64-sid-sequenced-osc3 sim-fes-c64-sid-sequenced-mix
-# Sequenced voices: the same pinned reSID coupling, OSC3 and mix fixtures with
-# each voice's waveform stage one SYS edge after Phi (the motherboard build).
-sim-fes-c64-sid-sequenced:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-sequenced
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module sid_coupling_sim_top -GPREPARE_PHASE=1 -GSEQUENCE_VOICES=1 $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-DC64_PREPARED_PHASE -DC64_SEQUENCED_VOICES" \
-		-CFLAGS "-O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-sequenced" \
-		cores/fes-c64/sim/sid_coupling_sim_top.sv cores/fes-c64/rtl/c64_sid.v \
-		cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_coupling_tb.cpp"
-	@build/sim/fes-c64-sid-sequenced/Vsid_coupling_sim_top
-
-sim-fes-c64-sid-sequenced-osc3:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-sequenced-osc3
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_sim_top -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 -GSEQUENCE_VOICES=1 $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-DC64_SEQUENCED_VOICES -O3" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-sequenced-osc3" \
-		cores/fes-c64/sim/sid_sim_top.sv cores/fes-c64/rtl/c64_sid.v \
-		cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_oscillator_bus_tb.cpp"
-	@build/sim/fes-c64-sid-sequenced-osc3/Vc64_sid_sim_top
-
-sim-fes-c64-sid-sequenced-mix:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-sequenced-mix
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_sim_top -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 -GSEQUENCE_VOICES=1 $(C64_VERILATOR_FLAGS) \
-		-CFLAGS "-DC64_SEQUENCED_VOICES" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-sequenced-mix" \
-		cores/fes-c64/sim/sid_sim_top.sv cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_tb.cpp"
-	@build/sim/fes-c64-sid-sequenced-mix/Vc64_sid_sim_top
-
-.PHONY: sim-fes-c64-sid-envelope
-sim-fes-c64-sid-envelope:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-envelope
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_envelope $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-envelope" \
-		cores/fes-c64/rtl/c64_sid_envelope.sv "$(CURDIR)/cores/fes-c64/sim/sid_envelope_tb.cpp"
-	@build/sim/fes-c64-sid-envelope/Vc64_sid_envelope
-
-.PHONY: sim-fes-c64-sid-envelope-prepared sim-fes-c64-sid-prepared
-sim-fes-c64-sid-envelope-prepared:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-envelope-prepared
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_envelope -GPREPARE_STATE=1 $(C64_VERILATOR_FLAGS) -CFLAGS "-DC64_PREPARED_ENVELOPE" \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-envelope-prepared" \
-		cores/fes-c64/rtl/c64_sid_envelope.sv "$(CURDIR)/cores/fes-c64/sim/sid_envelope_tb.cpp"
-	@build/sim/fes-c64-sid-envelope-prepared/Vc64_sid_envelope
-
-sim-fes-c64-sid-prepared:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-sid-prepared
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sid_sim_top -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-prepared" \
-		cores/fes-c64/sim/sid_sim_top.sv cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv cores/fes-c64/rtl/c64_sid_wave_tables.sv cores/fes-c64/rtl/c64_sid_envelope.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sid_tb.cpp"
-	@build/sim/fes-c64-sid-prepared/Vc64_sid_sim_top
-
-
-.PHONY: sim-fes-c64-sprite-pal
-sim-fes-c64-sprite-pal:
-	$(require_local_sim)
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic_sprite_pixels $(C64_VERILATOR_FLAGS) -GROW_DATA_DOT=5 \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-sprite-pal" cores/fes-c64/rtl/c64_vic_sprite_pixels.sv \
-		"$(CURDIR)/cores/fes-c64/sim/sprite_pal_tb.cpp" -CFLAGS '-O2 -std=c++17'
-	@build/sim/fes-c64-sprite-pal/Vc64_vic_sprite_pixels
 
 .PHONY: sim-fes-pcxt sim-fes-pcxt-machine
 sim-fes-pcxt:
@@ -3133,28 +1686,10 @@ toolchain-fes-pcxt:
 build-fes-pcxt-dos:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_pcxt_quartus.py$(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE), --cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",) $(PCXT_BUILD_ARGS)
 
-.PHONY: sim-fes-c64-session
-sim-fes-c64-session:
-	$(require_local_sim)
-	$(PYTHON) -m scripts.sim_fes_c64_session --verilator "$(VERILATOR)"
-
 # PR-tier smoke simulations (scripts/ci_simulations.py SMOKE_TARGETS): each
 # proves boot or a few frames in a couple of minutes on a CI runner. The full
 # targets above run in the nightly/manual regression; pushes use smoke.
-.PHONY: sim-fes-zx81-smoke sim-fes-c64-smoke sim-fes-pcxt-smoke
-# The ZX81 diagnostic needs no ROM; the BASIC benches run when FES_ZX81_ROM is set.
-sim-fes-zx81-smoke: sim-fes-machine-model sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-variants
-
-sim-fes-c64-smoke: c64-diagnostic sim-fes-c64-paln-timing sim-fes-c64-paln-display sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-sid-8580
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-c64-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_sim_top $(C64_VERILATOR_FLAGS) \
-		--Mdir "$(CURDIR)/build/sim/fes-c64-machine" \
-		cores/fes-c64/sim/c64_sim_top.sv $(C64_RTL) \
-		"$(CURDIR)/cores/fes-c64/sim/machine_tb.cpp"
-	$(PYTHON) cores/fes-c64/sim/diagnostic_cases.py --case positive \
-		--model build/sim/fes-c64-machine/Vc64_sim_top --diagnostic-dir $(C64_DIAGNOSTIC)
-
+.PHONY: sim-fes-pcxt-smoke
 sim-fes-pcxt-smoke:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt.py --suite system --verilator "$(VERILATOR)"

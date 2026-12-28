@@ -216,7 +216,7 @@ session display and fixed audio. The model and its RAM (16 KiB, or as sold: 1 Ki
 `fes.machine.model` words.
 The package declares `de25-linux-computer-v1` and its required interfaces,
 including cassette SAVE, the model setting and scanout1.3. It declares no reserved HPS DDR window.
-The reduced BRAM project remains a separate diagnostic.
+The reduced project (`build.py`) is a maintenance diagnostic and makes no package.
 
 The complete machine/reader/audio closure, controlled execution and compiler
 identities supply the functional BUILD_ID before generation. Board, ZX81, menu, splash, Z80 and generated-definition

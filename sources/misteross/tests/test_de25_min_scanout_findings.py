@@ -215,8 +215,17 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             audio_clock_reference_policy=vendor_reference.NDS_AUDIO_POLICY)
         record['source_inputs']['boards/de25nano/dreamcast/audio.py'] = _sha(
             self.scanout_dir.parent / 'dreamcast/audio.py')
+        staged = {}
+        for name in ('nds_bus.sv', 'nds_audio_mixer.sv'):
+            source = self.mailbox / name
+            source.write_text('direct ' + name)
+            record['source_inputs']['cores/fes-nds/rtl/' + name] = _sha(source)
+            staged['fes_mailbox/' + name] = _sha(source)
+        (self.mailbox.parent.parent / 'inputs.json').write_text(json.dumps(
+            {'standard_zx81': {'staged_source_sha256': staged}}))
         path.write_text(json.dumps(record))
-        bank = dict(policy=nds_bank.POLICY, calibration_row=nds_bank.CDC_ROW)
+        bank = dict(policy=nds_bank.POLICY, calibration_row=nds_bank.CDC_ROW,
+                    coverage={'pcm': {'bits': [*range(6, 16), *range(22, 32)]}})
         stereo = dict(policy=vendor_reference.NDS_AUDIO_POLICY)
         return dict(bank=bank, stereo=stereo)
 
@@ -228,22 +237,55 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         sdc.write_text('set fes_de25_min_scanout_base {' + m.STANDARD_BASE[:-1] + '}\n'
                        'source [file join [file dirname [info script]] clocks.sdc]\n')
         report = self._single_path_crop_drc(m.STANDARD_BASE)
-        for header, extra in ((m.CDC_50002_HEADER, m.NDS_CAL), (m.CDC_50102_HEADER, m.NDS_PCM)):
+        direct_pcm = (*m.NDS_PCM, '20', '')
+        for header, extra in ((m.CDC_50002_HEADER, m.NDS_CAL), (m.CDC_50102_HEADER, direct_pcm)):
             anchor = '; ' + ' ; '.join(header) + ' ;\n'
             i = report.rindex(anchor) + len(anchor)
             report = report[:i] + '; ' + ' ; '.join(extra) + ' ;\n' + report[i:]
         report = report.replace('High ; 1 ;', 'High ; 2 ;').replace('Low ; 3 ;', 'Low ; 4 ;')
         report = report.replace('violations:\t1\n; CDC-50002', 'violations:\t2\n; CDC-50002')
         report = report.replace('violations:\t3\n; CDC-50102', 'violations:\t4\n; CDC-50102')
-        with mock.patch.object(audio_reference, 'NDS_SDC', _sha(sdc)):
+        direct = {name: _sha(self.mailbox / name) for name in ('nds_bus.sv', 'nds_audio_mixer.sv')}
+        with (mock.patch.object(audio_reference, 'NDS_SDC', _sha(sdc)),
+              mock.patch.object(m, 'NDS_DIRECT_DAC', direct)):
             result = m.findings(self.root, report, **args)
             self.assertEqual({r['id']: r['violations'] for r in result},
                              {'CDC-50001': 2, 'CDC-50002': 2, 'CDC-50008': 2, 'CDC-50102': 4})
+            self.assertEqual(result[-1]['crossings'][-1]['transfer_width'], 20)
+            wide = report.replace('CE-Type CDC Bus ; 20 ;', 'CE-Type CDC Bus ; 32 ;')
+            with self.assertRaises(producer.BuildError):
+                m.findings(self.root, wide, **args)
+            lanes = args['bank']['coverage']['pcm']
+            original_bits = lanes['bits']
+            # Timing and DRC can agree on the wrong width. Only the
+            # reviewed direct pair may omit the two six-bit groups.
+            bus = self.mailbox / 'nds_bus.sv'
+            old = bus.read_bytes()
+            bus.write_text('selectable attenuation')
+            with self.assertRaises(producer.BuildError):
+                m.findings(self.root, report, **args)
+            bus.write_bytes(old)
+            lanes['bits'] = list(range(32))
+            with self.assertRaises(producer.BuildError):
+                m.findings(self.root, wide, **args)
+            with mock.patch.object(m, 'NDS_DIRECT_DAC', {**direct, bus.name: 'other'}):
+                result = m.findings(self.root, wide, **args)
+                self.assertEqual(result[-1]['crossings'][-1]['transfer_width'], 32)
+                with self.assertRaises(producer.BuildError):
+                    m.findings(self.root, report, **args)
+                lanes['bits'] = original_bits
+                with self.assertRaises(producer.BuildError):
+                    m.findings(self.root, report, **args)
+                for invalid in ([], [0] * 32, list(range(31)), list(range(20)), [False, *range(1, 32)]):
+                    lanes['bits'] = invalid
+                    with self.subTest(bits=invalid), self.assertRaises(producer.BuildError):
+                        m.findings(self.root, wide, **args)
+            lanes['bits'] = original_bits
             for key in args:
                 for evidence in (None, {}, dict(policy='other')):
                     with self.subTest(key=key, evidence=evidence), self.assertRaises(producer.BuildError):
                         m.findings(self.root, report, **dict(args, **{key: evidence}))
-            for extra in (m.NDS_CAL, m.NDS_PCM):
+            for extra in (m.NDS_CAL, direct_pcm):
                 original = '; ' + ' ; '.join(extra) + ' ;\n'
                 for invalid in ('', original * 2, *(original.replace(c, 'other') for c in extra[:-1]),
                                 original.replace(' ;  ;', ' ; Yes ;')):

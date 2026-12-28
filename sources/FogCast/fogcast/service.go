@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"github.com/fes-system/fes/sources/software/internal/sharemount"
 	"io"
 	"net"
 	"net/http"
@@ -303,14 +304,17 @@ type Service struct {
 	// firmwareInstallMu one catalog install.
 	firmwareBundledDir string
 	firmwareCatalogDir string
-	firmwareInstallMu  sync.Mutex
-	firmwareLoadMu     sync.Mutex
-	midiMu             sync.Mutex
-	midiEnabled        bool
-	midiSoundFont      string
-	midiCache          midiDigestCache
-	serialMu           sync.Mutex
-	serial             protocol.SerialSettings
+	// networkShares mounts the remembered network shares on a kit host;
+	// nil elsewhere.
+	networkShares     *sharemount.Manager
+	firmwareInstallMu sync.Mutex
+	firmwareLoadMu    sync.Mutex
+	midiMu            sync.Mutex
+	midiEnabled       bool
+	midiSoundFont     string
+	midiCache         midiDigestCache
+	serialMu          sync.Mutex
+	serial            protocol.SerialSettings
 	// kitHost is [core_packages] kit: this host drives only the kit's own
 	// agent at its loopback address. It never looks the agent up by mDNS
 	// and refuses settings edits to its target.

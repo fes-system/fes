@@ -2,7 +2,7 @@
 
 Two synthesizable Z80 variants written from published behavior specifications.
 The new RTL does not instantiate, translate or include T80, TV80 or an emulator.
-Coleco, SMS, SG-1000, ZX81 and Spectrum select the NMOS variant at native
+Coleco, ZX81 and Spectrum select the NMOS variant at native
 cadence. No product core selects `fes_z80_fast`. See
 [core alignment](../../../../../../docs/core-alignment.md). Each consumer
 requires its own full-system timing and hardware qualification.
@@ -253,7 +253,7 @@ together with their memory and peripheral logic.
 
 Complete physical-chip equivalence, edge-coincident interrupt apertures,
 all unstrobed pin traces, firmware/game compatibility and exact-artifact
-hardware acceptance remain separate qualification. SG-1000, ZX81 and the
+hardware acceptance remain separate qualification. ZX81 and the
 Spectrum models select the native first-party CPU.
 
 ## Behavior sources and provenance
@@ -277,8 +277,8 @@ GPL-2.0-or-later RTL. Existing third-party CPU notices are untouched.
 
 The shared engine currently follows current-main (#533) datapath structure:
 parallel `reg8` / ALU candidate decode and `next_bc!=0` block-repeat flags,
-with a single ALU driver set. That is the production consumer for Spectrum and
-SG-1000. A revised engine is not accepted from the historical AlphaMister
+with a single ALU driver set. That is the production consumer for Coleco, ZX81
+and Spectrum. A revised engine is not accepted from the historical AlphaMister
 handoff SHA-256
 `53187e407acee070bc6a48f43acb3cae05599dd912fe2d2a456ce4ce103fe5ee`; that hash
 is frozen evidence against an older consumer, not authority to discard main.

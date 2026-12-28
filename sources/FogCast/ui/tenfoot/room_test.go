@@ -368,6 +368,8 @@ type roomHost struct {
 	pairedLeaseBody string
 	// inputs counts pad posts that must stay on the kit socket.
 	inputs int
+	// contentPage, when set, is the kit's games page reply.
+	contentPage string
 }
 
 func newRoomHost(t *testing.T) *roomHost {
@@ -620,6 +622,8 @@ func newRoomHost(t *testing.T) *roomHost {
 			h.mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
+			_, _ = io.WriteString(w, h.contentPage)
 		default:
 			http.NotFound(w, r)
 		}

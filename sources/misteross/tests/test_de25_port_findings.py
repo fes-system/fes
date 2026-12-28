@@ -175,7 +175,8 @@ class PortTableTests(unittest.TestCase):
 class PortFindingsTests(unittest.TestCase):
     """The review reads the table the build copied into its project, checked against the record."""
 
-    def run_findings(self, copy, digest, synthesis='Quartus Prime Synthesis was successful.\n'):
+    def run_findings(self, copy, digest, synthesis='Quartus Prime Synthesis was successful.\n', *,
+                     core_id='mister.demo', drc='Status: Passed\n'):
         import hashlib
         import json
         with tempfile.TemporaryDirectory() as directory:
@@ -191,11 +192,40 @@ class PortFindingsTests(unittest.TestCase):
             shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
             inputs = dict(shell.SOURCES)
             inputs[shell.TABLE] = hashlib.sha256((m.HERE.parents[2] / shell.TABLE).read_bytes()).hexdigest()
-            record = {'parameters': {'core_id': 'mister.demo', 'signoff_findings_review_policy': m.PORT_POLICY,
+            record = {'parameters': {'core_id': core_id, 'signoff_findings_review_policy': m.PORT_POLICY,
                                      'port_signoff_sha256': digest},
                       'source_inputs': inputs}
             (Path(directory) / 'build-inputs.json').write_text(json.dumps(record))
-            return m.findings(output, 'Status: Passed\n')
+            return m.findings(output, drc)
+
+    def test_ddram_command_mapping_follows_the_recorded_port(self):
+        import hashlib
+        table = 'version = 1\n'
+        digest = hashlib.sha256(table.encode()).hexdigest()
+        node = E + 'ddram|cmd_fifo|memory_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
+
+        def findings(core_id, rows):
+            drc = (f'; FLP-10000 - RAM usage ; Medium ; {len(rows)} ; 0 ; area ;\n'
+                   'Status: Failed\n; FLP-10000 - RAM usage ;\n'
+                   '; Physical RAM Location ; Physical RAM Usage Bits ; Physical RAM Usage Percentage ; '
+                   'Logical RAM Name ; Waived ;\n' +
+                   ''.join(f'; M20K_X29_Y{35+i}_N0 ; {bits} ; {pct} ; {path} ; {waiver} ;\n'
+                           for i, (bits, pct, path, waiver) in enumerate(rows)))
+            return self.run_findings(table, digest, core_id=core_id, drc=drc)
+
+        wide = (416, '2', node, '')
+        narrow = (384, '1.9', node, '')
+        for port, expected, other in (('mister.megacd', wide, narrow), ('mister.fes-pce', narrow, wide),
+                                      ('mister.megacd-test', narrow, wide)):
+            [entry] = findings(port, [expected])
+            self.assertEqual(entry['violations'], 1)
+            for rows in ([other], [narrow, wide], [expected, expected], [(expected[0], other[1], node, '')]):
+                with self.subTest(port=port, rows=rows), self.assertRaises(m.BuildError):
+                    findings(port, rows)
+        for changed in ((417, '2', node, ''), (416, '2', node.replace('cmd_fifo', 'wdata_fifo'), ''),
+                        (416, '2', node.replace('ddram|', 'emu|ddram|'), ''), (416, '2', node, 'yes')):
+            with self.subTest(row=changed), self.assertRaises(m.BuildError):
+                findings('mister.megacd', [changed])
 
     def test_the_copy_must_be_the_table_the_record_pinned(self):
         import hashlib

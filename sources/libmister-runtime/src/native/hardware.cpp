@@ -122,11 +122,11 @@ Error WithPhase(Error error, const char* phase)
 	return error;
 }
 
-// Both JTFRAME CPS ports need a program download before reset is released.
+// JTFRAME CPS ports need a program download before reset is released.
 // Check the small blob path too, so a mod or DIP file alone never boots.
 Error CheckCpsMedia(const std::string& core, const std::vector<std::uint8_t>& bytes)
 {
-	if (core != kMisterCps1CoreId && core != kMisterCps2CoreId) return {};
+	if (core != kMisterCps1CoreId && core != kMisterCps15CoreId && core != kMisterCps2CoreId) return {};
 	MisterArcadeLoad load;
 	const Error error = MisterArcadePlan(bytes, &load);
 	if (!error.ok()) return error;
@@ -1646,13 +1646,14 @@ Capabilities NativeHardware::capabilities() const
     if (item.id == generated::FesSimpleComputerInterfaceMediaBlobStreamID && item.required) {
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-     // Bound PSX and Sega CD discs are raw CD streams; a bound Neo Geo cartridge is
+     // PSX, PC Engine and Sega CD share the bound disc limit. A bound Neo Geo cartridge is
      // its FESNEO1 container. N64 cartridges and bound CPS-2 FESMRA1
      // streams reach 64 MiB. Other MiSTer ports
      // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
      // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
-     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
+     result.media_stream.max_bytes = (core == kMisterPsxCoreId || core == kMisterPceCoreId ||
+      core == kMisterMegaCdCoreId) ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
       core == kMisterN64CoreId ? kMisterN64MaximumBytes :
       core == kMisterCps2CoreId ? kMisterCps2MaximumBytes :
@@ -2051,8 +2052,17 @@ Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
-	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId)
-		return LoadMegaCd(path, size, cartridge);
+	if (active_package_ && active_package_->info().descriptor.core.id == kMisterMegaCdCoreId) {
+		if (cartridge.extension != "32x") return LoadMegaCd(path, size, cartridge);
+		if (cartridge.game_id.empty() || !Mister32XCartridge(active_package_->info().descriptor))
+			return {ErrorCode::invalid_request, "32X requires a bound cartridge and its firmware slot", "request"};
+		const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+		std::vector<std::uint8_t> bytes;
+		const Error error = ReadBoundMisterMedia(path, size, kSega32XStreamBytes, clock_, deadline, &bytes);
+		if (!error.ok()) return error;
+		auto* driver = static_cast<De25MisterShellCoreDriver*>(active_driver_);
+		return driver->Load32XCartridge(bytes, cartridge.base_media_id, deadline);
+	}
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
 	// Put the running game's save away first: this may be the same game again.
@@ -2066,8 +2076,23 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		cartridge_record_ = {};
 		cartridge_sync_pending_ = false;
 	};
-	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	const bool pce = active_package_ && active_package_->info().descriptor.core.id == kMisterPceCoreId;
+	if (pce && (cartridge.extension == "pcd" || cartridge.extension == "iso")) {
+		if (cartridge.game_id.empty())
+			return {ErrorCode::invalid_request, "PC Engine CD requires a bound library disc", "request"};
+		std::vector<std::uint8_t> card;
+		std::unique_ptr<MisterPceDisc> disc;
+		auto error = MisterPceDisc::Open(path, size, cartridge.base_media_id, cartridge.extension == "pcd",
+			clock_, deadline, &card, &disc);
+		if (!error.ok()) return error;
+		auto* driver = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_);
+		if (!driver) return {ErrorCode::unsupported_interface, "PC Engine CD requires a MiSTer shell", "request"};
+		error = driver->LoadPceDisc(card, std::move(disc), deadline);
+		if (error.ok()) release_save();
+		return error;
+	}
+	active_driver_->NameMedia(cartridge.extension);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
 	if (!cartridge.game_id.empty() && active_package_ &&
@@ -2357,8 +2382,9 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	std::vector<std::uint8_t> bios;
 	std::unique_ptr<RawCdFile> media;
+	const auto* boot = ActiveMisterShell() ? MisterMegaCdBoot(active_package_->info().descriptor) : nullptr;
 	auto error = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, size,
-		binding.base_media_id, clock_, deadline, &bios, &media);
+		binding.base_media_id, clock_, deadline, &bios, &media, boot);
 	if (!error.ok()) return error;
 	if (!media || !media->tracks().front().data || media->tracks().front().start != 0)
 		return {ErrorCode::invalid_request, "Sega CD requires a Mode 1 boot track at LBA zero", "request"};
@@ -5197,6 +5223,12 @@ Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,
  if(!driver||active_driver_!=driver)
   return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
  return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
+}
+std::string NativeHardware::PausedButton() const
+{
+ // Only a running arcade game sets it, so the active driver need not be asked for.
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

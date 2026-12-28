@@ -38,7 +38,16 @@ module fes_arm #(
     assign mode = cpsr[4:0];
     assign thumb = cpsr[5];
     assign next_pc = pc + (thumb ? 2 : 4);
-    assign arch_pc = pc + (thumb ? 4 : 8);
+
+    // Read R15 alongside the other operands. Both PC biases are known
+    // during FETCH, before EXEC selects the operands and barrel shift.
+    logic [31:0] store_pc;
+    always_ff @(posedge clk) begin
+        if (ce && state == FETCH && ready) begin
+            arch_pc <= pc + (thumb ? 4 : 8);
+            store_pc <= pc + (thumb ? 8 : 12);
+        end
+    end
 
     // r0..r14 USR/SYS, r8..r14 FIQ, then separate SP/LR pairs.
     function automatic [4:0] slot(input [4:0] m, input [3:0] r);
@@ -182,6 +191,8 @@ module fes_arm #(
     wire [31:0] fetch_op = thumb ? expand(fetch_half) : rdata;
     wire [31:0] operands [0:3];
     wire [31:0] rm_value = operands[0], rs_value = operands[1];
+    wire [7:0] shift_count;
+    wire unwritten_count;
     wire [3:0] rn = op[19:16], rd = op[15:12], rm = op[3:0];
     wire [3:0] alu_op = op[24:21];
     wire [4:0] rn_slot = slot(mode,rn), rd_slot = slot(mode,rd), lr_slot = slot(mode,14);
@@ -200,33 +211,39 @@ module fes_arm #(
         ror = (value >> amount) | (value << (5'd0 - amount));
     endfunction
     function automatic [32:0] barrel(input [31:0] value, input [1:0] kind,
-                                    input [7:0] amount, input by_reg, carry);
-        logic [32:0] tmp;
-        logic [31:0] rotated;
-        tmp = 0;
-        rotated = ror(value, amount[4:0]);
-        if (by_reg && amount == 0) barrel = {carry, value};
-        else case (kind)
-            0: barrel = {carry, value} << amount;
-            1,2: begin
-                if (kind == 1) tmp = {value,carry} >> (amount == 0 ? 8'd32 : amount);
-                else tmp = $signed({value,carry}) >>> (amount == 0 ? 8'd32 : amount);
-                barrel = {tmp[0], tmp[32:1]};
-            end
-            3: barrel = amount == 0 ? {value[0],carry,value[31:1]} : {rotated[31],rotated};
+                                    input [7:0] amount, input by_reg, carry, unwritten);
+        logic [32:0] shifted;
+        logic [31:0] fill;
+        logic sign, large_count;
+        // Only the low five bits drive the barrels. The upper half
+        // supplies zeros for LSR, sign bits for ASR or wraparound for ROR.
+        sign = kind == 2 && value[31];
+        fill = kind == 3 ? value : {32{sign}};
+        shifted = 33'({fill,value,carry} >> amount[4:0]);
+        large_count = |amount[7:5];
+        case (kind)
+            0: barrel = large_count ? {amount == 32 && value[0],32'd0}
+                                    : {carry,value} << amount[4:0];
+            1,2: barrel = large_count || amount == 0 ?
+                {sign || (value[31] && (amount == 0 || amount == 32)), {32{sign}}} :
+                {shifted[0], shifted[32:1]};
+            3: barrel = amount == 0 ? {value[0],carry,value[31:1]} :
+                                     {shifted[32],shifted[32:1]};
         endcase
+        if (by_reg && (unwritten || amount == 0)) barrel = {carry, value};
     endfunction
     logic [31:0] lhs, rhs, alu_value, add_lhs, add_rhs;
     logic carry_in, sh_c, alu_c, alu_v, is_math;
     logic [32:0] sum;
     always_comb begin
-        lhs = reg_shift && rn == 15 ? arch_pc + 4 : base;
+        lhs = reg_shift && rn == 15 ? store_pc : base;
         if (op[27:25] == 3'b001) begin
             rhs = ror({24'd0,op[7:0]}, {op[11:8],1'b0});
             sh_c = op[11:8] == 0 ? cpsr[29] : rhs[31];
         end else begin
-            {sh_c,rhs} = barrel(reg_shift && rm == 15 ? arch_pc + 4 : rm_value,
-                op[6:5], reg_shift ? rs_value[7:0] : {3'd0,op[11:7]}, reg_shift, cpsr[29]);
+            {sh_c,rhs} = barrel(reg_shift && rm == 15 ? store_pc : rm_value,
+                op[6:5], reg_shift ? shift_count : {3'd0,op[11:7]},
+                reg_shift, cpsr[29], unwritten_count);
         end
         add_lhs = lhs;
         add_rhs = rhs;
@@ -300,7 +317,6 @@ module fes_arm #(
     wire [31:0] shared_value = operands[3];
     wire [31:0] rd_value = rd == 15 ? arch_pc : shared_value;
     wire [15:0] residue = remaining & (remaining - 1'b1);
-    wire [31:0] store_pc = arch_pc + 4;
     always_comb begin
         fetch = !reset && state == FETCH;
         valid = fetch || (!reset && (state == MEMORY || state == MULTIPLE));
@@ -365,6 +381,12 @@ module fes_arm #(
                 forward <= !store && pending.valid && pending.index == index;
             end
         end
+        // An unwritten Rs means a zero register count. Use the existing
+        // shifter bypass so the validity mux need not drive the barrel.
+        if (n == 1) begin : shift_source
+            assign shift_count = use_pc ? arch_pc[7:0] : forward ? pending.value[7:0] : data[7:0];
+            assign unwritten_count = !use_pc && !forward && !valid_data;
+        end
         assign operands[n] = use_pc ? arch_pc : forward ? pending.value :
                              valid_data ? data : 0;
     end
@@ -407,12 +429,21 @@ module fes_arm #(
     // c0,c0,2 gives each physical size as 512 bytes shifted by its field.
     localparam logic [31:0] TCM_ID = 32'h00140180; // 16 KiB data, 32 KiB code
     logic [31:0] regions [0:7];
-    logic [31:0] attributes [0:6];
+    logic [1:0][7:0] cacheable;
+    logic [7:0] bufferable;
+    logic [1:0][31:0] permissions;
     logic [1:0][31:0] lockdown;
     logic [31:0] cp_read;
     wire [2:0] cp_op = op[7:5];
-    wire [2:0] attrib = rn == 2 ? {2'd0,cp_op[0]} :
-                        rn == 3 ? 3'd2 : 3'd3 + {1'b0,cp_op[1:0]};
+    // The standard and extended c5 encodings address the same eight
+    // regions. A standard write clears both high bits in every field.
+    wire [31:0] extended_ap = permissions[cp_op[0]];
+    wire [15:0] standard_ap;
+    wire [31:0] expanded_ap;
+    for (genvar n = 0; n < 8; n++) begin : g_access
+        assign standard_ap[n*2+:2] = extended_ap[n*4+:2];
+        assign expanded_ap[n*4+:4] = {2'd0,rd_value[n*2+:2]};
+    end
     always_comb begin
         case (rn)
             0: case (cp_op)
@@ -421,7 +452,9 @@ module fes_arm #(
                 default: cp_read = 32'h41059461;
             endcase
             1: cp_read = cp15_control;
-            2,3,5: cp_read = attributes[attrib];
+            2: cp_read = {24'd0,cacheable[cp_op[0]]};
+            3: cp_read = {24'd0,bufferable};
+            5: cp_read = cp_op[1] ? extended_ap : {16'd0,standard_ap};
             6: cp_read = regions[rm[2:0]];
             9: case ({rm,cp_op})
                 7'b0000_000,7'b0000_001: cp_read = lockdown[cp_op[0]];
@@ -492,7 +525,9 @@ module fes_arm #(
             pending.valid <= 0;
             for (integer k = 0; k < 5; k = k+1) spsr[k] <= 0;
             for (integer k = 0; k < 8; k = k+1) regions[k] <= 0;
-            for (integer k = 0; k < 7; k = k+1) attributes[k] <= 0;
+            cacheable <= 0;
+            bufferable <= 0;
+            permissions <= 0;
         end else if (ce) case (state)
             SLEEP: if (irq || fiq) state <= FETCH;
             FETCH: if (ready) begin
@@ -643,8 +678,10 @@ module fes_arm #(
                             // ARM946E-S c1 has fixed ones in [6:3] and fixed
                             // zeros in [31:20], [11:8] and [1] (DDI 0201D, Table 2-9).
                             1: cp15_control <= (rd_value & 32'h000f_f085) | 32'h78;
-                            2,3,5: attributes[attrib] <= rd_value;
-                            6: regions[rm[2:0]] <= rd_value;
+                            2: cacheable[cp_op[0]] <= rd_value[7:0];
+                            3: bufferable <= rd_value[7:0];
+                            5: permissions[cp_op[0]] <= cp_op[1] ? rd_value : expanded_ap;
+                            6: regions[rm[2:0]] <= rd_value & 32'hffff_f03f;
                             7: if (rm == 0 && cp_op == 4) state <= SLEEP;
                             15: if (rm == 8 && cp_op == 2) state <= SLEEP;
                             9: case ({rm,cp_op})

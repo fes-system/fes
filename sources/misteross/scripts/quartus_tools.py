@@ -1043,7 +1043,9 @@ def _expanded_command(tokens: list[str]) -> bool:
             continue
         # Parameter and command expansion, and pathname expansion (globs):
         # the shell, not this text, decides what such a word names.
-        expanded = "$" in token or "`" in token or any(c in token for c in "*?[{")
+        # Standalone "[" / "[[" is the test command / conditional keyword, not a glob.
+        expanded = (token not in ("[", "[[")
+                    and ("$" in token or "`" in token or any(c in token for c in "*?[{")))
         if wrapped and expanded:
             # Under a wrapper (env -u X $Q, timeout -s KILL 5 $Q) the command
             # is somewhere among its arguments: any expansion may be it.

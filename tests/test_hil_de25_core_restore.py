@@ -152,13 +152,77 @@ class De25CoreRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "logs").mkdir()
-            for core, code in (("fes.c64", 0), ("mister.nes", 0), ("mister.neogeo", 3)):
+            for core, code in (("fes.c64", 0), ("mister.nes", 0), ("mister.neogeo", 3), ("fes.model3", 3)):
                 run = subprocess.run(
                     ["bash", "-c", f"CORE_IDS=({core}); HIL_GAMES=$D/{core}; {staging}"], capture_output=True, text=True,
-                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(ROOT / "scripts"), FES_DE25_BIOS=str(root)))
+                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(ROOT / "scripts"),
+                             FES_DE25_GAMES=str(root), FES_DE25_BIOS=str(root)))
                 self.assertEqual(run.returncode, code, run.stdout + run.stderr)
-            self.assertIn("sp-s2.sp1", run.stdout)
+            self.assertIn("vf3.zip", run.stdout)
             self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
+
+    def test_model3_smoke_scans_and_selects_staged_game(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index('python3 - "$SMOKE_DRIVER" <<\'PY\'')
+        start = source.index("\n", start) + 1
+        patcher = source[start:source.index("\nPY\n", start)]
+        base_hilcore = "\n".join((
+            "import json, os, subprocess, sys, time",
+            "from pathlib import Path",
+            'ORIGIN = "http://127.0.0.1:8787"',
+            "R = {'checks': {}}",
+            "PKG = Path('/tmp/core.fcore')",
+            "TARGET = 'de25'",
+            "VID = '/dev/null'",
+            "FOGCAST = '/bin/false'",
+            "OUT = Path(os.environ['TEST_OUT'])",
+            "FR = OUT / 'fr'; FR.mkdir(parents=True, exist_ok=True)",
+            "EVENTS = []",
+            "def grab(name, attempts=1, settle_bad_shas=None): return {'w': 496, 'h': 384, 'center_sha': name, 'bright_frac': 0.5}",
+            "def core_video_ready(frame, bad, home): return bool(frame)",
+            "def check(name, ok, detail=''): R['checks'][name] = bool(ok)",
+            "def cli(name, *args): EVENTS.append(('cli', name, list(args))); return {'package_id': 'a' * 64}",
+            "def req(path, label, data=None):",
+            "    EVENTS.append(('req', path, label, data))",
+            "    if path.startswith('/api/v1/games?'):",
+            "        return {'games': [{'id': 'clone-id', 'system': 'model3', 'relative_path': 'vf3.zip#vf3a'},",
+            "                          {'id': 'parent-id', 'system': 'model3', 'relative_path': 'vf3.zip'}]}",
+            "    if path == '/api/v1/library/core-entries': return {'game_id': 'bare-id', 'core_id': os.environ['C_CORE_ID']}",
+            "    return {'state': 'idle'}",
+            "def kit(cmd): return 0, '\"phase\":\"idle\"'",
+            "def run():",
+            "    title = 'HILQ'; bad = []",
+            '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+            '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
+            '    if False:\n        pass\n    else:\n        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]',
+            '    for rom in []:',
+            '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)',
+            '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
+            '    ok = core_video_ready(s1, bad, {(HOME or {}).get("center_sha")})',
+            '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
+            '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
+            '    check("idle_after_stop", \'"phase":"idle"\' in lc, lc[:160])',
+            '    if True:',
+            '        s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+            "    R['game_id'] = game; R['events'] = EVENTS",
+            "run()",
+            "(OUT / 'result.json').write_text(json.dumps(R))",
+        )) + "\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            driver = root / "hil-de25-core.py"
+            driver.write_text(base_hilcore)
+            subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
+            for core_id, expect_game, expect_scan in (("fes.model3", "parent-id", True), ("fes.zx81", "bare-id", False)):
+                with self.subTest(core_id=core_id):
+                    out = root / core_id
+                    out.mkdir()
+                    env = {**os.environ, "C_API": "http://127.0.0.1:19789", "C_CORE_ID": core_id,
+                           "C_KIT": "D25", "C_PKG": "/tmp/core.fcore", "TEST_OUT": str(out)}
+                    subprocess.run(["python3", str(driver)], check=True, env=env)
+                    result = json.loads((out / "result.json").read_text())
+                    self.assertEqual(result["game_id"], expect_game)
+                    self.assertEqual(any(e[0] == "cli" and e[2] == ["scan"] for e in result["events"]), expect_scan)
 
     def test_only_a_native_package_asks_its_family_for_a_smoke_rom(self) -> None:
         source = DRIVER.read_text()
@@ -1113,7 +1177,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
     def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
-        # de25-baseline-auto.sh and hil-de25-watch.sh run a copy at
+        # hil-de25-watch.sh runs a copy at
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
         # directory, not scripts/. The copy must find the checkout helper
         # and refuse a missing one before the kit claim.

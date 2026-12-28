@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"context"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -139,10 +140,15 @@ type SettingsSnapshot struct {
 	// Section is "" on the Control Panel icon grid, else the open section ID.
 	Section string
 	// Title is "Settings" on the Control Panel root, else the section's name.
-	Title               string
-	LiveCore            bool
-	LiveCoreGameID      string // Current cartridge confirmed by the kit, which can differ from the launch.
-	Index               int
+	Title          string
+	LiveCore       bool
+	LiveCoreGameID string // Current cartridge confirmed by the kit, which can differ from the launch.
+	Index          int
+	// ScopeFocus is set while focus is on the Control Panel's scope bar
+	// rather than on a tile.
+	ScopeFocus bool
+	// Places is the top bar, in the order L1/R1 step through it.
+	Places              []string
 	Rows                []SettingsRow
 	Loading             bool
 	Busy                bool
@@ -231,6 +237,7 @@ func (a *App) openSettingsLocked() {
 	a.settingsPendingResumeSeq = 0
 	a.settingsPendingScanResume = false
 	a.settingsSection = settingsSectionList
+	a.settingsScopeFocus = false
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
 	a.settingsStatus = ""
@@ -373,22 +380,43 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	case CmdBack:
 		a.settingsBackLocked()
 		return
-	case CmdFilterPrev:
-		if a.settingsSection == settingsSectionList || settingsSectionOverridable(a.settingsSection) {
-			a.settingsConfirm = ""
-			a.cycleSettingsScopeLocked(-1)
+	case CmdFilterPrev, CmdFilterNext:
+		delta := 1
+		if cmd == CmdFilterPrev {
+			delta = -1
+		}
+		if a.settingsSection == settingsSectionList {
+			a.stepTopBarLocked(delta)
 			return
 		}
-	case CmdFilterNext:
-		if a.settingsSection == settingsSectionList || settingsSectionOverridable(a.settingsSection) {
+		if settingsSectionOverridable(a.settingsSection) {
 			a.settingsConfirm = ""
-			a.cycleSettingsScopeLocked(1)
+			a.cycleSettingsScopeLocked(delta)
 			return
 		}
 	}
 	rows := a.settingsRowsLocked()
 	if len(rows) == 0 {
 		return
+	}
+	if a.settingsScopeFocus {
+		switch cmd {
+		case CmdLeft, CmdRight:
+			if cmd == CmdLeft {
+				a.cycleSettingsScopeLocked(-1)
+			} else {
+				a.cycleSettingsScopeLocked(1)
+			}
+			// The bar itself shows the scope, so the footer keeps its hint.
+			a.settingsStatus = ""
+			return
+		case CmdDown, CmdSelect, CmdTab, CmdTabPrev:
+			a.settingsScopeFocus = false
+			return
+		case CmdDetails:
+		default:
+			return
+		}
 	}
 	if a.settingsSection == settingsSectionList {
 		switch cmd {
@@ -402,11 +430,11 @@ func (a *App) handleSettingsLocked(cmd Command) {
 			return
 		case CmdDown:
 			a.settingsConfirm = ""
-			a.settingsIndex = stepSettingsGridVertical(rows, a.settingsIndex, 1)
+			a.settingsIndex = settingsGridDown(rows, a.settingsIndex)
 			return
 		case CmdUp:
 			a.settingsConfirm = ""
-			a.settingsIndex = stepSettingsGridVertical(rows, a.settingsIndex, -1)
+			a.settingsIndex, a.settingsScopeFocus = settingsGridUp(rows, a.settingsIndex)
 			return
 		case CmdDetails:
 			a.openSettingsSectionLocked(settingsSectionOverrides)
@@ -447,65 +475,44 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	a.handleSettingsRowLocked(cmd, id)
 }
 
-// stepSettingsGridVertical moves vertically between the two Control Panel icon
-// groups (Hardware & Picture on row 0, Library & System on row 1) while
-// wrapping column-by-column so repeated Down/Up traverses every tile.
-func stepSettingsGridVertical(rows []SettingsRow, idx, delta int) int {
-	n := len(rows)
-	if n <= 1 {
-		return 0
-	}
-	var g0, g1 []int
+// settingsGridGroups splits the Control Panel's tiles into its two rows:
+// Hardware & Picture, then Library & System.
+func settingsGridGroups(rows []SettingsRow) (top, bottom []int) {
 	for i, r := range rows {
 		if r.Group == 0 {
-			g0 = append(g0, i)
+			top = append(top, i)
 		} else {
-			g1 = append(g1, i)
+			bottom = append(bottom, i)
 		}
 	}
-	if len(g0) == 0 || len(g1) == 0 {
-		return (idx + delta + n) % n
+	return top, bottom
+}
+
+// settingsGridUp moves up a row of tiles. From the top row focus goes to the
+// scope bar, which the second result reports.
+func settingsGridUp(rows []SettingsRow, idx int) (int, bool) {
+	top, bottom := settingsGridGroups(rows)
+	col := slices.Index(bottom, idx)
+	if col < 0 || len(top) == 0 {
+		return idx, true
 	}
-	// Build a 2-row visual grid (up to maxCols columns); wrap column-major so
-	// Up/Down jumps between rows AND repeated Down visits every tile.
-	cols := len(g0)
-	if len(g1) > cols {
-		cols = len(g1)
-	}
-	// Find current (row, col)
-	row, col := 0, 0
-	for c, i := range g0 {
-		if i == idx {
-			row, col = 0, c
-			break
+	return top[min(col, len(top)-1)], false
+}
+
+// settingsGridDown moves down column by column, wrapping, so repeated Down
+// visits every tile.
+func settingsGridDown(rows []SettingsRow, idx int) int {
+	top, bottom := settingsGridGroups(rows)
+	var order []int
+	for c := range max(len(top), len(bottom)) {
+		if c < len(top) {
+			order = append(order, top[c])
+		}
+		if c < len(bottom) {
+			order = append(order, bottom[c])
 		}
 	}
-	for c, i := range g1 {
-		if i == idx {
-			row, col = 1, c
-			break
-		}
-	}
-	// Flatten in column-major order across the two rows.
-	order := make([]int, 0, n)
-	for c := 0; c < cols; c++ {
-		if c < len(g0) {
-			order = append(order, g0[c])
-		}
-		if c < len(g1) {
-			order = append(order, g1[c])
-		}
-	}
-	_ = row
-	_ = col
-	pos := 0
-	for i, v := range order {
-		if v == idx {
-			pos = i
-			break
-		}
-	}
-	return order[(pos+delta+len(order))%len(order)]
+	return order[(slices.Index(order, idx)+1)%len(order)]
 }
 
 // settingsRowWaitsOnHost reports whether a row is held while a host settings
@@ -550,6 +557,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 		a.settingsStatus = settingsSectionTitles[id] + " applies to all systems — switched to All Systems"
 	}
 	a.settingsSection = id
+	a.settingsScopeFocus = false
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
 	if id == settingsSectionFolders && a.settingsHostRowsLocked() {

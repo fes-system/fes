@@ -17,6 +17,10 @@ const (
 	InputModeVF3         uint32 = 0
 	InputModeBass        uint32 = 1
 	InputModeBassUpright uint32 = 2
+	InputModeSoccer      uint32 = 3
+
+	Stepping10 uint32 = 0
+	Stepping15 uint32 = 1
 
 	BankBFixedCromOffset    uint32 = 0x00800000
 	BankBFixedCromSize      uint32 = 8 << 20
@@ -36,6 +40,7 @@ const (
 	DefaultAdcHi uint32 = 0x80808080
 
 	VF3InitSysP1         uint32 = 0xFFFFFFFF
+	VS2InitSysP1         uint32 = 0xFFFFFFFF
 	BassInitSysP1        uint32 = 0x01FFCFFF
 	BassUprightInitSysP1 uint32 = 0x01FFFFFF
 	BassInitAdcLo        uint32 = 0x00008080
@@ -57,6 +62,7 @@ type Region struct {
 type Header struct {
 	Version   uint32
 	InputMode uint32
+	Stepping  uint32
 	InitSysP1 uint32
 	InitSysB1 uint32
 	InitAdcLo uint32
@@ -90,7 +96,7 @@ func EncodeHeader(h Header) ([]byte, error) {
 	binary.LittleEndian.PutUint32(buf[24:28], h.InitAdcLo)
 	binary.LittleEndian.PutUint32(buf[28:32], h.InitAdcHi)
 	binary.LittleEndian.PutUint32(buf[32:36], uint32(len(h.Regions)))
-	binary.LittleEndian.PutUint32(buf[36:40], 0)
+	binary.LittleEndian.PutUint32(buf[36:40], h.Stepping)
 	for i, r := range h.Regions {
 		off := headerRegionsOffset + i*regionDescBytes
 		binary.LittleEndian.PutUint32(buf[off:off+4], r.BankBOffset)
@@ -109,9 +115,6 @@ func ParseHeader(data []byte) (Header, error) {
 	if !bytes.Equal(data[:len(Magic)], []byte(Magic)) {
 		return Header{}, errors.New("model3 header has invalid magic")
 	}
-	if binary.LittleEndian.Uint32(data[36:40]) != 0 {
-		return Header{}, errors.New("model3 header reserved field must be zero")
-	}
 	count := binary.LittleEndian.Uint32(data[32:36])
 	if count == 0 || count > MaxRegions {
 		return Header{}, fmt.Errorf("model3 header region count %d out of range 1..%d", count, MaxRegions)
@@ -129,6 +132,7 @@ func ParseHeader(data []byte) (Header, error) {
 	h := Header{
 		Version:   binary.LittleEndian.Uint32(data[8:12]),
 		InputMode: binary.LittleEndian.Uint32(data[12:16]),
+		Stepping:  binary.LittleEndian.Uint32(data[36:40]),
 		InitSysP1: binary.LittleEndian.Uint32(data[16:20]),
 		InitSysB1: binary.LittleEndian.Uint32(data[20:24]),
 		InitAdcLo: binary.LittleEndian.Uint32(data[24:28]),
@@ -156,8 +160,12 @@ func validateHeader(h Header) error {
 	if h.Version != Version {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
-	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass && h.InputMode != InputModeBassUpright {
+	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass &&
+		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
+	}
+	if h.Stepping != Stepping10 && h.Stepping != Stepping15 {
+		return fmt.Errorf("unsupported model3 stepping %d", h.Stepping)
 	}
 	if len(h.Regions) == 0 || len(h.Regions) > MaxRegions {
 		return fmt.Errorf("model3 region count %d out of range 1..%d", len(h.Regions), MaxRegions)

@@ -278,30 +278,23 @@ A physical FESDATA3 apply is limited to the DE25 reader
 
 **DE25 FesOS launcher card** ([FesOS guide](../fesos-guide.md),
 [launcher](../../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)).
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1` is still required on `main`.
-`platform/embedded/experiment.py` refuses any other value.
-
 ```sh
 export DE25_EMBEDDED_ARGS="--uboot-build /absolute/native-uboot \
   --entry-build /absolute/native-entry --native-build /absolute/native-sdk \
   --recovery-kit /absolute/recovery-kit --launcher-staging /absolute/new-launcher-staging"
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-embedded-image
+make de25-embedded-image
 make verify-de25-embedded-image
 ```
 
-`make de25-embedded-image` calls `experiment.py`.
-`make verify-de25-embedded-image` runs `launcher_image_verify.py` only
-and does not call `experiment.py`. Output defaults to
+`make verify-de25-embedded-image` runs `launcher_image_verify.py`. Output defaults to
 `out/de25-nano-embedded/` (`native-launcher-sd.img`).
 
-**DE25 dual-boot card** ([DE25 dual-boot](../de25-dualboot.md)). The same
-interlock applies. `make verify-de25-dualboot-image` calls
-`require_experiment` inside `dualboot_image_verify.py`.
+**DE25 dual-boot card** ([DE25 dual-boot](../de25-dualboot.md)).
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
+make de25-dualboot-image \
   DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
+make verify-de25-dualboot-image \
   DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
 ```
 
@@ -364,8 +357,7 @@ in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
   (`DE25_BASELINES_DIR`, default `/home/deano/fes-hil/baselines`)
 
 J8G still accepts the legacy name `current-restore-de25.json` when the
-serial-bound file is absent. Do not reuse another kit's baseline. J8G's
-promotion runner does not update other kits' records.
+serial-bound file is absent. Do not reuse another kit's baseline.
 
 ### Kits that join by themselves
 
@@ -505,8 +497,7 @@ python3 platform/embedded/fesos/deploy.py \
   --artifact /absolute/path/u-boot.itb --wait-ready
 ```
 
-`--build` builds the FIT first and sets
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1` for that build. `--no-reboot` stages
+`--build` builds the FIT first. `--no-reboot` stages
 `FES/UPLOAD.BIN` without rebooting. Channel updates use the same upload
 path (`platform/embedded/fesos/osimage`).
 
@@ -577,19 +568,8 @@ DE10 / shared host baseline ([AGENTS.md](../../AGENTS.md#kit-hil-baseline-tracki
   A failed candidate is latched and reported rather than retried
   automatically.
 
-DE25 baseline
-([`scripts/powerboat/de25-baseline-auto.sh`](../../scripts/powerboat/de25-baseline-auto.sh)):
-
-- Serializes on `~/fes-hil/hilq-state/de25-baseline-promote.lock`.
-- Requires J8G `FREE` (`KIT D25 FREE (baseline verified)`).
-- Builds exact-main MENU and ZX81 with Quartus Pro 26.3, runs both
-  packages on J8G, and publishes `current-restore-de25.json` only after
-  both smokes and the restore verifier pass.
-- Does not update CBL or any other serial's
-  `current-restore-de25-<SERIAL>.json`.
-- The independent DE25 timer stays enabled only after the first
-  promotion passes cleanly. A failed promotion leaves the prior DE25
-  baseline unchanged.
+DE25 kits have no promotion timer. Each kit's own restore baseline changes when
+somebody updates that kit.
 
 ## Roll back
 

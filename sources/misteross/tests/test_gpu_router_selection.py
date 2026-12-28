@@ -1,6 +1,6 @@
 """Router selection for the producers that previously hard-coded HIP.
 
-Menu, Pong, RAM Tester and RISC-V took only ``--gpu-device``. They requested
+Menu, Pong and RAM Tester took only ``--gpu-device``. They requested
 the HIP lane unconditionally and wrote the literal ``hip`` into the sealed
 build record, so on a CUDA-only host they demanded a hipcc-built nextpnr that
 cannot exist there, and a CUDA build would have attested a backend that did
@@ -25,7 +25,6 @@ from scripts import build_fes_menu as menu
 from scripts import build_fes_menu_package as menu_package
 from scripts import build_fes_pong as pong
 from scripts import build_fes_ramtest as ramtest
-from scripts import build_fes_riscv as riscv
 from scripts import fes_build_common as board
 from scripts import fes_de10nano_evidence as board_evidence
 from tests.producer_fixture import EXECUTION
@@ -39,7 +38,6 @@ PRODUCERS = (
     ("menu_package", menu_package, menu.gpu_choice),
     ("pong", pong, pong.gpu_choice),
     ("ramtest", ramtest, ramtest.gpu_choice),
-    ("riscv", riscv, riscv.gpu_choice),
 )
 
 PRODUCER_SCRIPTS = (
@@ -47,7 +45,6 @@ PRODUCER_SCRIPTS = (
     "build_fes_menu_package.py",
     "build_fes_pong.py",
     "build_fes_ramtest.py",
-    "build_fes_riscv.py",
 )
 
 
@@ -117,8 +114,7 @@ class GpuRouterSelectionTests(unittest.TestCase):
         import inspect
 
         for name, build in (("menu", menu.build), ("menu_package", menu_package.build),
-                            ("pong", pong.build), ("ramtest", ramtest.build),
-                            ("riscv", riscv.build)):
+                            ("pong", pong.build), ("ramtest", ramtest.build)):
             with self.subTest(producer=name):
                 parameter = inspect.signature(build).parameters["gpu_router"]
                 self.assertEqual(parameter.default, board.FES_GPU_ROUTER)
@@ -140,15 +136,6 @@ class RecordRouterTests(unittest.TestCase):
         hip = ramtest.record_fields(ROOT, "repo", "a" * 40, {})
         cuda = ramtest.record_fields(ROOT, "repo", "a" * 40, {},
                                      gpu_router="CUDA")
-        self.assertEqual(self._parameters(hip)["gpu_backend"], "hip")
-        self.assertEqual(self._parameters(hip)["gpu_architectures"],
-                         board.FES_GPU_ARCHITECTURES)
-        self.assertEqual(self._parameters(cuda)["gpu_backend"], "cuda")
-        self.assertEqual(self._parameters(cuda)["gpu_architectures"], "unused")
-
-    def test_riscv_record_fields_follow_the_router(self):
-        hip = riscv.record_fields(ROOT, "repo", "a" * 40, {})
-        cuda = riscv.record_fields(ROOT, "repo", "a" * 40, {}, gpu_router="CUDA")
         self.assertEqual(self._parameters(hip)["gpu_backend"], "hip")
         self.assertEqual(self._parameters(hip)["gpu_architectures"],
                          board.FES_GPU_ARCHITECTURES)
@@ -222,8 +209,6 @@ class AuthenticationLaneTests(unittest.TestCase):
              lambda **kw: pong._authenticate_tools(ROOT, **kw)),
             ("ramtest", board, "_authenticate_tools",
              lambda **kw: ramtest._authenticate_tools(ROOT, **kw)),
-            ("riscv", board, "_authenticate_tools",
-             lambda **kw: riscv._authenticate_tools(ROOT, **kw)),
             ("menu", board, "_authenticate_tools",
              lambda **kw: menu.authenticate(ROOT, None, "ddr", kw["gpu_router"])),
             ("menu_package", board, "_authenticate_tools",
@@ -243,8 +228,6 @@ class AuthenticationLaneTests(unittest.TestCase):
              lambda: pong._authenticate_tools(ROOT)),
             ("ramtest", board, "_authenticate_tools",
              lambda: ramtest._authenticate_tools(ROOT)),
-            ("riscv", board, "_authenticate_tools",
-             lambda: riscv._authenticate_tools(ROOT)),
             ("menu", board, "_authenticate_tools",
              lambda: menu.authenticate(ROOT, None, "ddr")),
             ("menu_package", board, "_authenticate_tools",

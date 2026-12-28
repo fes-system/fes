@@ -80,9 +80,9 @@ MINIMAL_SOURCES = {
     'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
     'boards/de25nano/shared-rtl/fes_zx81_min_core.v': 'eaa5daf1fe862a2726191934d71a1eec99df141c737119e674c11fee0ae3b3b1',
     'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v': '589b3f93821bc439717065238919762cbf28af5bedb137ec795e8fbdde588d7d',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': 'f7993c17fc2675585b1bcd17b157b9eb7b77e515897e2f3991c13f3376cbbc33',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl': '61f17f12daeb9f01f77d59476a0badd7a1bccabb542a75f7b91c99b2d59fcdc3',
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': '7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41',
-    'boards/de25nano/zx81-hps/min_build.py': '3427380231a80b58a1e0ce61a5f41026293761e8a1b291bd348325a62d3d1c4b',
+    'boards/de25nano/zx81-hps/min_build.py': '1978aca515bfad0098d2e71a1ba2f2888aa405969fcf827dbd8ab05ff76ff0b5',
 }
 MINIMAL_STAGED_NAMES = {
     'boards/de25nano/zx81-hps/standard-min-clocks.sdc': 'standard-clocks.sdc',
@@ -123,7 +123,7 @@ MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's.
-AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-cd32')
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-1200-030-fpu', '-cd32')
                     for standard in ('', '-ntsc'))
 PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
                   'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',

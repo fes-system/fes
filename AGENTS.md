@@ -8,6 +8,8 @@ Running a core never needs a new SD card or OS image. Send its `.fcore` package 
 
 GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Full rules: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
+Every Verilator build and simulation on a listed build host goes through the Verilator queue. For a pushed commit, dispatch with `python3 scripts/verilator_jobs.py remote --host auto -- ...` from `sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a local tree, or a job that must stay on this host (`--stay` when the tree or outputs are local). Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat or the other listed hosts. `fes-hetzner` is preferred when it has Verilator and capacity; Verilator 5.032 is installed at `/usr/local/bin/verilator` there, and `pick` still skips a host that has no `verilator`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
+
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 
 A core's locked nextpnr is only its last known good, not a required pin. If a newer nextpnr closes that core's timing, move the lock forward instead of changing RTL to fit the old version. Timing and seal checks still apply.
@@ -113,7 +115,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### Kit HIL baseline tracking
 - The kit HIL baseline (shared host plus kit agent and software, recorded in `current.json` in Powerboat's hil-queue) tracks main. Do not pin it to an old host.
-- DE25 kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. Each kit has its own ledger, locks and restore baseline. J8G's promotion runner builds exact-main MENU and ZX81 with Quartus Pro 26.3, requires both exact-main smokes and verified restore, and updates J8G's record. The DE25 timer remains enabled only after a clean promotion. Recover a kit on its own serial-by-id console, as `docs/de25-kit-hil.md` describes.
+- DE25 kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. Each kit has its own ledger, locks and restore baseline. Nothing moves a DE25 record to a newer `main` on its own. Recover a kit on its own serial-by-id console, as `docs/de25-kit-hil.md` describes.
 - Powerboat's `lander-baseline-promote.timer` checks every 15 minutes; `lander-baseline-nightly.timer` is the 02:30 Europe/Sofia backstop. Both start `lander-baseline-promote.service`, which runs `baseline-auto.py`. The [tracked poller and its adoption procedure](docs/kit-sharing.md#baseline-promoter-source-and-adoption) compare the complete range from the published baseline commit to `origin/main`, passing that baseline as `--since` to `post-merge-promote.sh`. Merging the tracked source does not install it; verify adoption on Powerboat before relying on this behavior. Let this automation handle main updates; do not run a manual promote after each qualifying merge. The promotion lock is non-blocking: if another run holds it, the timer records `AUTO_WAIT` and leaves the candidate for a later pass. A direct run without `--since` checks only the tip commit, so it does not catch up multiple unchecked commits. Kit add, flash, re-image, image update, promote and rollback steps are in [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 - Baseline promotion considers every non-documentation, non-test file under `sources/FogCast/`, `sources/libmister-runtime/`, `sources/mister-packages/`, `platform/` and `image/`, plus `Makefile`, `scripts/build.py`, `scripts/kit_software.py` and `scripts/environment.py`. ABI or capability changes, and any `abi_path` edit, select hil-queue `core+sw`; that classification does not decide whether to promote the baseline.
 - `promote-baseline.sh` builds from fetched main only. It smokes available kits and logs busy kits as `BUSY`; if neither kit is free, maintenance waits for Kit B's lock until it is `FREE`, then continues. It publishes `current.json` only after smoke and activation succeed and keeps the previous baseline. A failed candidate is latched and reported rather than retried automatically.
@@ -125,6 +127,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### Toolchains
 - Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set). For a pushed commit, dispatch with `quartus_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Burst still needs `--burst`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Every Verilator build and simulation on a listed build host takes a `verilator_jobs.py` lease. For a pushed commit, dispatch with `verilator_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat. Multi-target remote simulations still use `scripts/sim_jobs.py remote`, which runs each target under the Verilator lease when that checkout has the queue. Burst still needs `--burst`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).
@@ -141,7 +144,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 
 ### Ops & Machines
-- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
+- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/Verilator/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-hetzner`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
 
 ## PR scope
 

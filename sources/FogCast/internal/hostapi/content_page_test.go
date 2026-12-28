@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,11 +138,12 @@ func contentPageFixture(t *testing.T) (*ContentPage, *contentFake, *contentClien
 	t.Cleanup(func() { contentPageFailureDelay = previous })
 	games := t.TempDir()
 	fake := &contentFake{}
-	page, err := NewContentPage(context.Background(), fake, games)
+	page, err := NewContentPage(context.Background(), fake, games, filepath.Join(t.TempDir(), "content-page.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	return page, fake, &contentClient{t: t, server: server}, games
@@ -389,11 +391,12 @@ func TestContentPageDoesNotCreateMissingFolderThroughEscapingSymlink(t *testing.
 	}
 
 	fake := &contentFake{}
-	page, err := NewContentPage(t.Context(), fake, gamesLink)
+	page, err := NewContentPage(t.Context(), fake, gamesLink, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	client := &contentClient{t: t, server: server}
@@ -469,11 +472,12 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	}
 	t.Cleanup(func() { _ = service.Close() })
 
-	page, err := NewContentPage(t.Context(), service, gamesDir)
+	page, err := NewContentPage(t.Context(), service, gamesDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page.SetPort(8080)
+	page.SetSystems(contentSystems())
 	contentServer := httptest.NewServer(page.Handler())
 	t.Cleanup(contentServer.Close)
 	apiServer := httptest.NewServer(New(service))
@@ -602,5 +606,127 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	}
 	if len(updated.Libraries) != 1 || updated.LibrariesRevision == "" || updated.LibrariesRevision == currentRev {
 		t.Fatalf("updated = %+v, want 1 library and updated revision != %q", updated, currentRev)
+	}
+}
+
+func TestContentPageSaysWhenAnArcadeZipIsNoGame(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	client.login(contentPIN(t, page))
+	for name, noted := range map[string]bool{"arkanoid.zip": false, "Game.mra": false, "dkong.zip": true} {
+		response := client.do(http.MethodPut, "/api/upload?system=arcade&name="+name, []byte("rom"), true)
+		var result struct{ Note string }
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&result) != nil {
+			t.Fatalf("upload %s = %d", name, response.StatusCode)
+		}
+		if noted != strings.Contains(result.Note, name) {
+			t.Errorf("%s: note %q", name, result.Note)
+		}
+	}
+}
+
+func setContentPIN(t *testing.T, page *ContentPage, required bool) ContentPageInfo {
+	t.Helper()
+	body := fmt.Sprintf(`{"pin_required":%v}`, required)
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	var info ContentPageInfo
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &info) != nil || info.PINRequired != required {
+		t.Fatalf("set pin_required=%v: %d %s", required, recorder.Code, recorder.Body.String())
+	}
+	return info
+}
+
+func TestContentPageWithThePINOff(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	setContentPIN(t, page, false)
+	if response := client.do(http.MethodGet, "/api/state", nil, false); response.StatusCode != http.StatusForbidden {
+		t.Fatalf("state without the header = %d", response.StatusCode)
+	}
+	response := client.do(http.MethodGet, "/api/state", nil, true)
+	var state contentState
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil || !state.PINOff {
+		t.Fatalf("state with the PIN off = %d %+v", response.StatusCode, state)
+	}
+	// The choice is saved: a new page on the same file keeps it.
+	again, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), page.settingsPath)
+	if err != nil || again.pinRequired() {
+		t.Fatalf("saved choice not read back: %v required=%v", err, again.pinRequired())
+	}
+	// Back on: the browser needs the PIN again.
+	setContentPIN(t, page, true)
+	if response := client.do(http.MethodGet, "/api/state", nil, true); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("state after the PIN came back = %d", response.StatusCode)
+	}
+}
+
+func TestContentPageSessionsEndWhenThePINComesBack(t *testing.T) {
+	page, _, client, _ := contentPageFixture(t)
+	if code := client.login(contentPIN(t, page)); code != http.StatusOK {
+		t.Fatalf("login = %d", code)
+	}
+	setContentPIN(t, page, false)
+	setContentPIN(t, page, true)
+	if response := client.do(http.MethodGet, "/api/state", nil, true); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old session after the PIN came back = %d", response.StatusCode)
+	}
+}
+
+func TestContentPageAsksForThePINByDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "content-page.json")
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), path)
+	if err != nil || !page.pinRequired() {
+		t.Fatalf("unreadable choice: %v required=%v", err, page.pinRequired())
+	}
+}
+
+func contentStateSystems(t *testing.T, client *contentClient) []protocol.System {
+	t.Helper()
+	response := client.do(http.MethodGet, "/api/state", nil, true)
+	var state contentState
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
+		t.Fatalf("state = %d", response.StatusCode)
+	}
+	var ids []protocol.System
+	for _, system := range state.Systems {
+		ids = append(ids, system.ID)
+	}
+	return ids
+}
+
+func TestContentPageOffersOnlyTheSystemsTheCoresPlay(t *testing.T) {
+	page, fake, client, games := contentPageFixture(t)
+	if client.login(page.pin) != http.StatusOK {
+		t.Fatal("login")
+	}
+	// Until the launcher says, only systems with a games folder show.
+	page.mu.Lock()
+	page.offered, page.offeredKnown = nil, false
+	page.mu.Unlock()
+	fake.mu.Lock()
+	fake.libraries = []catalog.Root{{ID: "nes", System: protocol.SystemNES, Path: filepath.Join(games, "NES")}}
+	fake.mu.Unlock()
+	if got := contentStateSystems(t, client); !slices.Equal(got, []protocol.System{protocol.SystemNES}) {
+		t.Fatalf("systems before the launcher's list = %v", got)
+	}
+	// The launcher's list wins; ids the library can't scan are dropped.
+	body := `{"systems":["snes","atari-st","pc386","nes"]}`
+	recorder := httptest.NewRecorder()
+	page.LoopbackHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/content-page", strings.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("put systems = %d %s", recorder.Code, recorder.Body.String())
+	}
+	want := []protocol.System{"atari-st", protocol.SystemNES, protocol.SystemSNES}
+	if got := contentStateSystems(t, client); !slices.Equal(got, want) {
+		t.Fatalf("systems = %v, want %v (label order)", got, want)
+	}
+	if response := client.do(http.MethodPut, "/api/upload?system=gba&name=A.gba", []byte("x"), true); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("upload for a system no core plays = %d", response.StatusCode)
+	}
+	// Setting systems leaves the PIN alone.
+	if !page.pinRequired() {
+		t.Fatal("systems PUT turned the PIN off")
 	}
 }
