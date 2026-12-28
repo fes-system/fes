@@ -257,7 +257,7 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 // userBootSlot reports whether slot is a file of the user's that the host
 // sends ahead of a game.
 func userBootSlot(slot corepackage.FirmwareSlotDescriptor) bool {
-	return slot.Delivery == "mister-ioctl" || slot.Delivery == snesChipDelivery
+	return slot.Delivery == "mister-ioctl" || isSNESChipDelivery(slot.Delivery)
 }
 
 // findMisterBootSlot is the file (one-file slot) or folder (several files)

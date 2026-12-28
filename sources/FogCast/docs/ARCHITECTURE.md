@@ -877,7 +877,9 @@ Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
 the file alone and the core keeps its built-in firmware. A `mister-snes-chip`
 slot is one of the SNES's NEC DSP chips: `fogcast/snes_chip.go` reads the
 cartridge's header, sends the file only with a game that has the chip, and
-refuses that game without it. Boot ROM overhead is
+refuses that game without it. A `mister-snes-chip-optional` slot does the
+same when the user supplies a file, but lets the game launch with no prefix
+so the core runs its built-in clean replacement when no file is present. Boot ROM overhead is
 budgeted separately from the 32 MiB game stream limit
 (`MaxMisterBootOverheadBytes`, 4 MiB, mirrored by `kMisterBootOverheadBytes` in
 `libmister-runtime`), so a 32 MiB cartridge such as GBA launches alongside its
