@@ -45,8 +45,12 @@ func (a *App) programmingEnabledLocked() bool {
 	return p != nil && a.programming.enabled[p.CoreID] && !a.programmingPictureLocked().Empty()
 }
 
+func (a *App) programmingAvailableLocked() bool {
+	return samePlayHIDSession(a.sessionDisplayBinding, a.session) && !a.playHIDFailClosedLocked() && !a.programmingPictureLocked().Empty()
+}
+
 func (a *App) toggleProgrammingLocked() {
-	if a.programmingPictureLocked().Empty() || !samePlayHIDSession(a.sessionDisplayBinding, a.session) || a.playHIDFailClosedLocked() {
+	if !a.programmingAvailableLocked() {
 		return
 	}
 	id := a.session.CorePackage.CoreID
@@ -68,7 +72,7 @@ func (a *App) toggleProgrammingLocked() {
 func (a *App) programmingSnapshotLocked(s *Snapshot, now time.Time) {
 	m := &a.programming
 	p := a.session.CorePackage
-	if s.GuestKeyboard.Machine != "" && !a.programmingPictureLocked().Empty() {
+	if s.GuestKeyboard.Machine != "" && a.programmingAvailableLocked() {
 		s.GuestKeyboard.ProgrammingAvailable = true
 		s.GuestKeyboard.ProgrammingEnabled = m.enabled[p.CoreID]
 	}

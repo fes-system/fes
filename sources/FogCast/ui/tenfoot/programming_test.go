@@ -77,6 +77,48 @@ func TestProgrammingToggleReturnsInputAndPersistsByCore(t *testing.T) {
 	}
 }
 
+func TestSpectrumProgrammingShortcutFromF12(t *testing.T) {
+	prior := programmingSession("spectrum")
+	p := prior.CorePackage
+	media := plus3SessionPackage(p.PackageID, "empty", "empty")
+	p.MediaUnits = media.MediaUnits
+	p.ActiveInterfaces = append(p.ActiveInterfaces, media.ActiveInterfaces...)
+	_, app, _ := newSurroundKit(t, prior)
+	programmingTestApp(app)
+	app.NoteInput(InputKeyboard, 1)
+	waitFor(t, app, "playing", func(s Snapshot) bool { return s.Surround.Active && s.Session.HardwareRoom })
+	for _, action := range []string{"F Programming", "F Full screen"} {
+		for _, down := range []bool{true, false} {
+			if !app.HandlePlayHIDScancode("f12", hidKeyboardF12, down, time.Now()) {
+				t.Fatal("F12 forwarded")
+			}
+		}
+		waitFor(t, app, "drive picker", func(s Snapshot) bool { return machineMediaPanel(s) && !s.TapePicker.Busy })
+		s := app.Snapshot()
+		if !strings.Contains(s.TapePicker.Hint, "S Stop → Tenfoot") {
+			t.Fatalf("no Stop hint on drive picker: %q", s.TapePicker.Hint)
+		}
+		if got := s.TapePicker.KeyboardHint; got != "X Keyboard → "+action {
+			t.Fatalf("drive shortcut %q", got)
+		}
+		s.Screen = Screen{Width: 690, Height: 390}
+		panel, _ := tapePickerPanel(s)
+		b := s.keyboardShortcutRect(panel)
+		if b.X < panel.X+200 || !b.contains(panel.X+panel.W-25, panel.Y+25) {
+			t.Fatalf("shortcut overlaps title or misses header: %+v", b)
+		}
+		app.HandleCommand(CommandFromKey("x"), time.Now())
+		s = app.Snapshot()
+		if !strings.Contains(s.GuestKeyboard.hints(s), action) {
+			t.Fatalf("keyboard hints %q", s.GuestKeyboard.hints(s))
+		}
+		app.HandleCommand(CommandFromKey("f"), time.Now())
+		waitFor(t, app, "playing again", func(s Snapshot) bool {
+			return s.Surround.Active && !s.Session.ControlsOpen && (s.Programming.Machine != "") == (action == "F Programming")
+		})
+	}
+}
+
 func TestProgrammingPadFromMediaPicker(t *testing.T) {
 	for _, machine := range []string{"zx81", "c64"} {
 		t.Run(machine, func(t *testing.T) {
@@ -95,16 +137,29 @@ func TestProgrammingPadFromMediaPicker(t *testing.T) {
 			for _, enabled := range []bool{true, false} {
 				app.HandleCommand(CmdHome, time.Now())
 				waitFor(t, app, "media picker", func(s Snapshot) bool {
-					return s.TapePicker.Keyboard && !s.TapePicker.Busy
+					return s.TapePicker.KeyboardHint != "" && !s.TapePicker.Busy
 				})
 				s := app.Snapshot()
+				want := "X Keyboard → Y Programming"
+				if !enabled {
+					want = "X Keyboard → Y Full screen"
+				}
+				if got := s.TapePicker.KeyboardHint; got != want {
+					t.Fatalf("pad shortcut %q, want %q", got, want)
+				}
 				// The 1541 panel draws the X shortcut in its header.
 				if machine == "c64" {
 					if !machineMediaPanel(s) || s.TapePicker.Medium != "d64" {
 						t.Fatal("expected the 1541 picker")
 					}
-				} else if !strings.Contains(s.TapePicker.Hint, "X Keyboard") {
-					t.Fatalf("no keyboard shortcut in media picker %q", s.TapePicker.Hint)
+				} else {
+					withKeys, _ := tapePickerPanel(s)
+					s.TapePicker.KeyboardHint = ""
+					withoutKeys, _ := tapePickerPanel(s)
+					l := retroLookFor(s)
+					if withKeys.FooterH-withoutKeys.FooterH != l.step(firmwareCardText, l.pal.bodyFace) {
+						t.Fatal("no room for the keyboard shortcut below the picker controls")
+					}
 				}
 				// Native multi-input sends X and Y as the x and i menu keys.
 				app.HandleCommand(CommandFromKey("x"), time.Now())

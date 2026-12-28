@@ -193,7 +193,7 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if panel, ok := tapePickerPanel(snap); ok {
-		if machineMediaPanel(snap) && snap.TapePicker.Keyboard && keyboardShortcutRect(panel).contains(x, y) {
+		if machineMediaPanel(snap) && snap.TapePicker.KeyboardHint != "" && snap.keyboardShortcutRect(panel).contains(x, y) {
 			return PointerHit{Kind: PointerKeyboardShortcut}
 		}
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.TapePicker.Rows) {
