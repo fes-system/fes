@@ -135,6 +135,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_dreamcast_core:
 		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
 		break;
+	case Operation::load_nds_core:
+		result = runtime_.LoadNdsCore(request.package_path, request.package_id, request.nds);
+		break;
 	case Operation::load_model3_core:
 		result = runtime_.LoadModel3Core(request.package_path, request.package_id, request.model3);
 		break;
@@ -233,6 +236,10 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_media_stream:
 		result = runtime_.LoadComputerMediaStream(request.media_path,
 			request.expected_package_id, request.expected_generation, request.media_size, request.media_query);
+		break;
+	case Operation::set_nds_touch:
+		result = runtime_.SetNdsTouch(request.runtime_instance, request.package_id, request.expected_generation,
+			request.nds_x, request.nds_y, request.nds_down);
 		break;
 	case Operation::send_mouse_relative:
 		result = runtime_.SendMouseRelative(request.package_id, request.expected_generation,

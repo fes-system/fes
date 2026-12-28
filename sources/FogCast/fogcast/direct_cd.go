@@ -14,6 +14,7 @@ import (
 type directCDSelection struct {
 	catalog.CoreEntry
 	packages map[string]catalog.CoreEntry // programming profile to installed core and package
+	ndsCard  *protocol.NDSCard
 }
 
 func pceISO(game catalog.Game) bool {

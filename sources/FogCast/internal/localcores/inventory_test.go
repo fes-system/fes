@@ -832,3 +832,28 @@ func TestDE25FirmwareUploadCoreNeedsFirmware(t *testing.T) {
 		}
 	}
 }
+
+// The inventory says which installed cores use the Settings rows only some
+// cores need: a video part socket, a picture the CPU draws, the PC's MIDI.
+func TestInventorySaysWhatACoreUses(t *testing.T) {
+	inspect := func(ifaces ...string) Core {
+		var d corepackage.Descriptor
+		d.Core.ID = "fes.test"
+		for _, id := range ifaces {
+			d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: id, Major: 1, Required: true})
+		}
+		return FromInspection(corepackage.Inspection{PackageID: strings.Repeat("a", 64), Descriptor: d}, "/installed/package")
+	}
+	if got := inspect("fes.keyboard.hid"); got.VideoParts || got.CPUPicture || got.MIDI {
+		t.Fatalf("plain core uses %+v", got)
+	}
+	if got := inspect("fes.fabric.video.native-pixels"); !got.VideoParts {
+		t.Fatal("video socket not seen")
+	}
+	if got := inspect("fes.capture.pc386-native"); !got.CPUPicture {
+		t.Fatal("CPU picture not seen")
+	}
+	if got := inspect("fes.capture.de25-native"); !got.CPUPicture {
+		t.Fatal("native capture picture not seen")
+	}
+}

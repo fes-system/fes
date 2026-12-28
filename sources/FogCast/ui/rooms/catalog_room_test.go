@@ -101,6 +101,81 @@ func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
 	}
 }
 
+// The status line follows an install started in Get More to its end.
+func TestCatalogRoomStatusFollowsAnInstall(t *testing.T) {
+	for _, tc := range []struct {
+		end  CatalogJobItem
+		want string
+	}{
+		{CatalogJobItem{Phase: "ready"}, "NES installed"},
+		{CatalogJobItem{Phase: "failed", Error: "no space left"}, "NES didn't install: no space left"},
+	} {
+		svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+			Cores: []CatalogCoreItem{{SourceID: "official", CoreID: "mister.nes", Label: "NES", CoreClass: "console", Status: "ready"}},
+		}}
+		inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+		if err := inst.Load(); err != nil {
+			t.Fatal(err)
+		}
+		stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "NES") })
+		job := CatalogJobItem{ID: "job-1", Kind: "core", TargetID: "mister.nes", Label: "NES", Phase: "downloading", Downloaded: 40, Total: 100}
+		svc.mu.Lock()
+		svc.snap.Jobs = []CatalogJobItem{job}
+		svc.mu.Unlock()
+		// The room does not know the job yet, so Select starts the install.
+		inst.Input("select")
+		stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "NES: downloading 40%") })
+		job.Phase, job.Error = tc.end.Phase, tc.end.Error
+		svc.mu.Lock()
+		svc.snap.Jobs = []CatalogJobItem{job}
+		svc.mu.Unlock()
+		stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), tc.want) })
+	}
+}
+
+// An install that failed stays on the line when a later one succeeds.
+func TestCatalogRoomKeepsAFailureOverALaterSuccess(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Cores: []CatalogCoreItem{{SourceID: "official", CoreID: "mister.nes", Label: "NES", CoreClass: "console", Status: "ready"}},
+		Rooms: []CatalogPackItem{{SourceID: "official", ID: "example.console", Title: "Console Shelf"}},
+	}}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	set := func(jobs ...CatalogJobItem) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		svc.snap.Jobs = jobs
+	}
+	shows := func(want string) {
+		t.Helper()
+		stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), want) })
+	}
+	press := func(cmds ...string) {
+		for _, cmd := range cmds {
+			inst.Input(cmd)
+		}
+	}
+	shows("NES")
+	nes := CatalogJobItem{ID: "job-1", Kind: "core", TargetID: "mister.nes", Label: "NES", Phase: "downloading"}
+	shelf := CatalogJobItem{ID: "job-2", Kind: "room", TargetID: "example.console", Label: "Shelf", Phase: "downloading"}
+	set(nes)
+	inst.Input("select")
+	shows("NES: downloading")
+	set(nes, shelf)
+	press("up", "up", "right", "down", "select") // past the filters to the tabs, then Rooms
+	shows("Shelf: downloading")
+	nes.Phase, nes.Error = "failed", "no space left"
+	set(nes, shelf)
+	shows("NES didn't install: no space left")
+	shelf.Phase = "ready"
+	set(nes, shelf)
+	press("up", "right", "right", "down") // Activity lists the job as ready
+	shows("ready")
+	shows("NES didn't install: no space left")
+}
+
 func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
 	pack := examplePack(t, "example.catalog")
 	svc := &fakeOnboardingCatalogSvc{

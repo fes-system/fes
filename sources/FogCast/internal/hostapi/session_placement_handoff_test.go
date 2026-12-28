@@ -123,7 +123,7 @@ func TestOmittedPlacementHandoffMovesFlightAndStopOwnership(t *testing.T) {
 	}
 	a := root.forTarget("kit-a")
 	a.execution, a.flightID = "previous-a", "flight-a"
-	result, err := a.launch(context.Background(), "placed-game", "", clientStamp{})
+	result, err := a.launch(context.Background(), "placed-game", "", clientStamp{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestPlacementHandoffCleanupFailureRollsBackPlacedPlayAndKeepsOldMedia(t *te
 	a, b := root.forTarget("kit-a"), root.forTarget("kit-b")
 	old := &handoffMediaHandle{err: errors.New("stop failed")}
 	b.execution, b.mediaHandle, b.mediaState = fogcast.ExecutionFPGANative, old, "active"
-	_, err := a.launch(context.Background(), "placed-game", "", clientStamp{})
+	_, err := a.launch(context.Background(), "placed-game", "", clientStamp{}, nil)
 	if err == nil {
 		t.Fatal("launch succeeded despite B media cleanup failure")
 	}
@@ -172,7 +172,7 @@ func TestPackagePlacementBusyCoordinatorStopsPlacedPlay(t *testing.T) {
 	b.busy = true
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := a.launch(ctx, "placed-game", "", clientStamp{})
+	_, err := a.launch(ctx, "placed-game", "", clientStamp{}, nil)
 	if err == nil || service.stops != 1 || service.stopTarget != "kit-b" || service.state.State != protocol.StateIdle {
 		t.Fatalf("busy admission rollback: err=%v stops=%d target=%q status=%s", err, service.stops, service.stopTarget, service.state.State)
 	}
@@ -306,7 +306,10 @@ func TestPlacementPathsDoNotInstallAfterStopWinsAdmission(t *testing.T) {
 			b.remoteInput = input
 			b.execution = fogcast.ExecutionFPGANative
 			launchDone := make(chan error, 1)
-			go func() { _, err := a.launch(context.Background(), "placed-game", "", clientStamp{}); launchDone <- err }()
+			go func() {
+				_, err := a.launch(context.Background(), "placed-game", "", clientStamp{}, nil)
+				launchDone <- err
+			}()
 			<-placed
 			stopDone := make(chan error, 1)
 			go func() { _, err := b.stop(context.Background(), clientStamp{}, false, false, nil); stopDone <- err }()

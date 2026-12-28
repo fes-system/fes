@@ -61,7 +61,7 @@ RULES = [
         'scripts/consistency.py', 'scripts/generate.py',
         'scripts/host_affected.py', 'scripts/runtime_tests.py', 'scripts/input_diagnostic.py',
         'scripts/bundle.py', 'scripts/core_catalog.py', 'scripts/nightly_qualification.py',
-        'scripts/archive_validation.py',
+        'scripts/native_core.py', 'scripts/archive_validation.py',
     )],
     # Host-side HIL capture, conformance, smoke, and benchmark tools: they read
     # frames/audio or drive the FogCast CLI/API from the host and deploy zero
