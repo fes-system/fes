@@ -182,10 +182,10 @@ class PrepareTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_de25_producer_failure_preserves_failure_without_switching_recipe(self):
-        selected = core_dev.recipes.recipe_for("fes.zx81", board="de25-nano")
-        self.resolve.side_effect = ValueError("DE25 ZX81 package blocked by timing/signoff findings")
+        selected = core_dev.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        self.resolve.side_effect = ValueError("DE25 PC/XT package blocked by timing/signoff findings")
         with patch("sys.stderr", new=io.StringIO()):
-            result = core_dev.main(["prepare", "--board", "de25-nano", "--core", "fes.zx81",
+            result = core_dev.main(["prepare", "--board", "de25-nano", "--core", "fes.pcxt-dos",
                                     "--output", str(self.output)])
         self.assertEqual(result, 1)
         self.assertEqual(self.resolve.call_args.kwargs["recipe"], selected)
@@ -504,7 +504,7 @@ toolchain = "test"
 
 class DE25CachedPreparationTest(CachedPreparationTest):
     """Unqualified package fixtures exercise the real parser and archive path."""
-    core_id = "fes.zx81"
+    core_id = "fes.pcxt-dos"
     board = "de25-nano"
     target_platform = "de25_nano"
     target_device = "A5EB013BB23BE4SCS"
@@ -512,7 +512,7 @@ class DE25CachedPreparationTest(CachedPreparationTest):
     abi_id = "fes.computer"
     interfaces = '[' + ', '.join(
         '{id = "' + name + '", major = 1, minor = 0, required = true}'
-        for name in ("fes.video.fixed-720p60", "fes.keyboard.hid", "fes.media.zx81-tape")) + ']'
+        for name in ("fes.video.fixed-720p60", "fes.keyboard.hid", "fes.media.floppy")) + ']'
 
     def test_independently_selected_de10_reader_rejects_de25_package(self):
         other = replace(self.recipe, board='de10-nano')

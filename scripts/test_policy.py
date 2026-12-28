@@ -152,7 +152,7 @@ VIDEO_ROOTS = ('sources/misteross/scripts', 'sources/misteross/expansion',
                'sources/misteross/toolchain.lock', 'sources/misteross/toolchains',
                'sources/misteross/cores/fes-common', 'sources/misteross/cores/fes-coleco',
                'sources/misteross/cores/fes-c64',
-               'sources/misteross/cores/fes-ramtest', 'sources/misteross/cores/fes-zx81',
+               'sources/misteross/cores/fes-ramtest',
                'sources/FogCast/corepackage', 'sources/FogCast/corecatalog')
 # Host consumers of package/video admission; their *_test.go files stay routine.
 VIDEO_CONSUMER_ROOTS = ('sources/FogCast/catalog', 'sources/FogCast/fogcast')

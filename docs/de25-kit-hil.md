@@ -106,7 +106,7 @@ direct message.
 ## Select and claim
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
-`core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
+`core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
 the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
 it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name

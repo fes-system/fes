@@ -237,7 +237,7 @@ class GateTests(unittest.TestCase):
         validate_plan(lanes, ['de25-combined'])
         require_success(results_for(('parent', 'host', 'runtime'), ('de25-combined',),
                                     tier='smoke'), 'pull_request')
-        for cores in (['zx81'], ['de25-combined', 'zx81']):
+        for cores in (['pong'], ['de25-combined', 'pong']):
             with self.subTest(cores=cores), self.assertRaises(ValueError):
                 validate_plan(lanes, cores)
 

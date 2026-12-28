@@ -47,10 +47,11 @@ from two places:
 
 The move out of fes is under way, not finished:
 
-- [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
-  [fes-atari-st](https://github.com/fes-system/fes-atari-st) have moved. fes no
-  longer has a copy of either. Their pins in fes-distribution wait for the
-  fes pin there to pass each removal.
+- [fes-spectrum](https://github.com/fes-system/fes-spectrum),
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st) and
+  [fes-zx81](https://github.com/fes-system/fes-zx81) have moved. fes no longer
+  has a copy of any of them. fes-distribution pins the first two; the ZX81's
+  pin waits for the fes pin there to pass its removal.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -100,7 +101,7 @@ so it waits for the DE25-Nano to reach tier 1.
 
 | Core | Machine | Boards | State |
 | --- | --- | --- | --- |
-| `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog |
+| `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog; built from fes-zx81 |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
 | `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
 | `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |

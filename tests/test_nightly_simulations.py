@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.long_simulations import LONG_SIMULATIONS
+from scripts.long_simulations import LONG_SIMULATIONS, LongSimulation
 from scripts.nightly_simulations import (PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, fetch_long_runs,
                                          long_results, merge_runs)
 from unittest import mock
@@ -37,26 +37,27 @@ class LongResultsTest(unittest.TestCase):
         return long_results([dict(head_sha=sha) for sha in table], jobs_of,
                             lambda name, sha: (name, sha) not in changed)
 
-    def test_each_simulation_uses_its_own_newest_run(self):
-        self.assertEqual(self.results({'pcxt-com': 'success'}, {'pcxt-com': 'failure', 'zx81-openrom': 'success'}),
-                         {'pcxt-com': 'success', 'zx81-openrom': 'success'})
-        self.assertEqual(self.results({'pcxt-com': 'failure'}, {'pcxt-com': 'success', 'zx81-openrom': 'success'}),
-                         {'pcxt-com': 'failure', 'zx81-openrom': 'success'})
+    def test_the_newest_run_decides(self):
+        self.assertEqual(self.results({'pcxt-com': 'success'}, {'pcxt-com': 'failure'}), {'pcxt-com': 'success'})
+        self.assertEqual(self.results({'pcxt-com': 'failure'}, {'pcxt-com': 'success'}), {'pcxt-com': 'failure'})
+        # A run that planned other simulations says nothing about this one.
+        self.assertEqual(self.results({}, {'pcxt-com': 'success'}), {'pcxt-com': 'success'})
 
     def test_other_inputs_missing_and_unfinished_runs_do_not_pass(self):
         self.assertEqual(self.results(), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
-        self.assertEqual(self.results(dict.fromkeys(LONG_SIMULATIONS, 'success'), changed={('pcxt-com', '0')}),
-                         {'pcxt-com': 'failure', 'zx81-openrom': 'success'})
+        self.assertEqual(self.results({'pcxt-com': 'success'}, changed={('pcxt-com', '0')}), {'pcxt-com': 'failure'})
         self.assertEqual(self.results(dict.fromkeys(LONG_SIMULATIONS)), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
 
     def test_every_target_of_a_simulation_must_pass(self):
-        rows = [dict(name='long-simulation (zx81-openrom, sim-fes-zx81-openrom)', conclusion='success')]
-        self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['zx81-openrom'],
-                         'failure')
+        table = {'pair': LongSimulation(('sim-a', 'sim-b'), ())}
+        rows = [dict(name='long-simulation (pair, sim-a)', conclusion='success')]
+        with mock.patch.dict(LONG_SIMULATIONS, table, clear=True):
+            self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['pair'], 'failure')
+            rows.append(dict(name='long-simulation (pair, sim-b)', conclusion='success'))
+            self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['pair'], 'success')
 
     def test_a_long_simulation_holds_back_only_its_own_cores(self):
-        for name, cores in (('pcxt-com', {'fes.pcxt-dos'}),
-                            ('zx81-openrom', {'fes.zx81'})):
+        for name, cores in (('pcxt-com', {'fes.pcxt-dos'}),):
             receipt = dict(families=dict(family_results(jobs()), **dict.fromkeys(LONG_SIMULATIONS, 'success')))
             receipt['families'][name] = 'failure'
             self.assertEqual({core for board in recipes.BOARDS
@@ -115,11 +116,11 @@ class FamilyResultsTest(unittest.TestCase):
         self.assertEqual(family_results(rows, native)['demo'], 'failure')
         self.assertNotIn('demo', family_results(rows))
         with self.assertRaisesRegex(ValueError, 'also declared by fes'):
-            family_results(rows, [dict(native[0], simulation='zx81')])
+            family_results(rows, [dict(native[0], simulation='pong')])
 
     def test_missing_target_or_rerun_failure_fails_closed(self):
-        rows = [row for row in jobs() if '(zx81,' not in row['name']]
-        self.assertEqual(family_results(rows)['zx81'], 'failure')
+        rows = [row for row in jobs() if '(pong,' not in row['name']]
+        self.assertEqual(family_results(rows)['pong'], 'failure')
         rows = jobs() + [dict(name='regression / fpga-simulation (menu, sim-fes-menu)', conclusion='failure')]
         self.assertEqual(family_results(rows)['menu'], 'failure')
         self.assertEqual(family_results([])['pong'], 'failure')

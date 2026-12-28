@@ -505,7 +505,7 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertEqual(policy.platform_modules([tamago]), policy.FESOS_GO_MODULES)
         self.assertLess(policy.FESOS_GO_MODULES, everything)
         for other in ('scripts/build.py', 'platform/embedded/nano/launcher.md',
-                      'sources/misteross/cores/fes-zx81/rtl/top.v', 'sources/FogCastOther/x.go',
+                      'sources/misteross/cores/fes-pcxt/rtl/top.v', 'sources/FogCastOther/x.go',
                       'sources/libmister-runtime/src/runtime.cpp'):
             with self.subTest(other=other):
                 self.assertEqual(policy.platform_modules([host_only, other]), everything)
