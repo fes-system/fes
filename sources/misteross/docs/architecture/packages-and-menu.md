@@ -61,7 +61,7 @@ manifest to format 3 with the map's declared source size and exact digest/length
 Alternatively supply an already encoded format-3 manifest and `rom_map=path`.
 The CLI equivalents are `--rom-map`, `--rom-id`, and `--rom-role`. The map is
 snapshotted, validated, sealed read-only and compared during reuse alongside the
-manifest and RBF. Format-3 exporters are ZX81, SMS, SG-1000, Apple II, C64,
+manifest and RBF. Format-3 exporters are ZX81, C64,
 Spectrum and Atari ST. The factory Coleco and Coleco MegaCart development
 producers export format 4. ROM-less producers export format 2.
 
@@ -118,7 +118,7 @@ oracle.
 ## Shared FPGA producer and RTL ownership
 
 Build entrypoints remain per core: `scripts/build_fes_pong.py` and the
-ZX81/Coleco/SMS/SG-1000 OSS producers own their recipes and package metadata.
+ZX81/Coleco OSS producers own their recipes and package metadata.
 `scripts/fes_build_common.py` owns authenticated tools, clean input checks,
 controlled tool invocation and shared evidence primitives. Tool invocations
 explicitly name their output directory. `scripts/fes_de10nano_evidence.py`
@@ -126,12 +126,11 @@ validates the fixed video/audio board profile with resource expectations supplie
 by each producer; those policies are not universal core limits.
 
 `cores/fes-common/rtl` owns the clock enables and NMOS Z80 implementation used by
-Coleco, SMS and SG-1000, their shared PLLs, RAMs, TMS9918 video path and legacy
+Coleco, the shared PLLs, RAMs, TMS9918 video path and legacy
 simple-computer mailbox. Core-specific machines, reset ROMs, diagnostics,
 and constraints remain in their existing directories. The old Coleco producer
-selects the repository-level `toolchain.lock`. Registered Coleco, SMS and
-SG-1000 producers select per-core locks. SMS and SG-1000 match the repository
-lock and share its installs. Every lock pins Yosys `a4f4f071`, so Coleco
+selects the repository-level `toolchain.lock`. The registered
+Coleco producer selects its per-core lock. Every lock pins Yosys `a4f4f071`, so Coleco
 shares that Yosys install. Its nextpnr pin still has its own slot.
 Per-core generated simple-computer headers remain checked against mister-packages;
 consumers use their own generated include directory.
@@ -151,7 +150,7 @@ The contained `scripts/benchmark_fes_z80.py` diagnostic targets Cyclone V and
 records routed timing from exact source/tool snapshots without producing an
 RBF. Its optional `--require-target` timing gate fails if any selected seed
 misses the requested clock, after preserving the reports.
-Coleco, SMS, SG-1000, ZX81 and the Spectrum models select the NMOS variant. The synthetic raw-pin replay self-test is included in
+Coleco, ZX81 and the Spectrum models select the NMOS variant. The synthetic raw-pin replay self-test is included in
 `make sim-fes-z80`; operator-supplied genuine-chip captures use the same
 strict half-edge comparator. No physical-chip equivalence is inferred from
 software vectors, synthetic waveforms or a timing-passing FPGA build.
@@ -166,7 +165,7 @@ routed-RBF or hardware acceptance on newly built packages.
 Simulation Makefile targets probe whether Verilator recognizes the optional
 PROCASSINIT warning category before suppressing it.
 
-Pong, ZX81, Coleco, SMS and SG-1000 board tops name their endpoint instance `gp_mailbox`
+Pong, ZX81 and Coleco board tops name their endpoint instance `gp_mailbox`
 to avoid the SystemVerilog `mailbox` keyword collision in Verilator 5.032.
 Module names and wiring remain unchanged. This input change also requires a
 new artifact identity and qualification.

@@ -88,7 +88,6 @@ class ManagedRamtestBuildTests(unittest.TestCase):
                        'fes_menu_video.v', 'fes_menu_reader_de25.v', 'fes_display_plane.v'):
             self.assertNotIn(legacy, files)
             self.assertNotIn(legacy, tcl_tokens)
-        self.assertIn('fes_de25_computer_transport.v', derived)
         # The board SDRAM is on fes_sdram (#2451 S3), not the old controller.
         self.assertNotIn('fes_de25_sdram.v', files)
         self.assertNotIn(b'fes_de25_sdram.v', tcl)

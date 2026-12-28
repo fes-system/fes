@@ -1,8 +1,11 @@
 package tenfoot
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/storage"
 	"github.com/fes-system/fes/sources/software/ui/shared"
@@ -24,21 +28,21 @@ type setupSlotSelection struct {
 }
 
 type coreLibraryState struct {
-	Open, Busy, Online                                bool
-	Cancel                                            context.CancelFunc
-	Gen, Index                                        int
-	Cores                                             []hostclient.AvailableCore
-	Ref                                               *hostclient.CoreReference
-	Setup                                             *hostclient.CoreSetup
-	ROMs                                              map[string]string
-	Label, Title, Status, Path, PickID                string
-	Files                                             []FirmwarePickerRow
-	FilterCoreID, HardwareMode                        string
-	HardwareGameID, HardwarePackageID string
-	ExpectedMediaID                                   string
-	ExpectedMediaUnit                                 uint8
-	ExpectedMediaByUnit                               map[uint8]string
-	SlotMediaByUnit                                   map[uint8]hostclient.SlotMedia
+	Open, Busy, Online                 bool
+	Cancel                             context.CancelFunc
+	Gen, Index                         int
+	Cores                              []hostclient.AvailableCore
+	Ref                                *hostclient.CoreReference
+	Setup                              *hostclient.CoreSetup
+	ROMs                               map[string]string
+	Label, Title, Status, Path, PickID string
+	Files                              []FirmwarePickerRow
+	FilterCoreID, HardwareMode         string
+	HardwareGameID, HardwarePackageID  string
+	ExpectedMediaID                    string
+	ExpectedMediaUnit                  uint8
+	ExpectedMediaByUnit                map[uint8]string
+	SlotMediaByUnit                    map[uint8]hostclient.SlotMedia
 	// MediaByUnit holds the media selected for each unit during new-game setup,
 	// with optional disk-set members per unit.
 	MediaByUnit map[uint8]setupSlotSelection
@@ -54,6 +58,10 @@ type coreLibraryState struct {
 	Tapes             []hostclient.HardwareTape
 	// BuiltIn is the bundled firmware preselected for a ROM, by ROM ID.
 	BuiltIn map[string]protocol.BundledFirmware
+	// ROMNames is the file name of each ROM chosen from a file, by ROM ID.
+	ROMNames map[string]string
+	// FoundROMs are the files on this FES that fit the ROM being chosen.
+	FoundROMs []FirmwarePickerRow
 	// Shelf is a computer's disk shelf (Atari ST or PC/XT), shown when
 	// HardwareMode is "disk-shelf".
 	Shelf diskShelfState
@@ -93,7 +101,8 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 			return rows
 		}
 		add("Refresh systems", "refresh")
-		if s.InstalledSetup {
+		// The published list is a PC host's; an FES installs from Get More.
+		if s.InstalledSetup && !a.kitHost {
 			add("Browse published systems", "published")
 		}
 		for _, r := range s.Cores {
@@ -114,13 +123,17 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 		return rows
 	}
 	for _, r := range s.Setup.ROMs {
-		status := "choose file"
+		// What is chosen comes first: a long row loses its end.
+		status := "choose a file"
 		if fw, ok := s.BuiltIn[r.ID]; ok && s.ROMs[r.ID] == fw.MediaID {
-			status = "built in: " + fw.Name
+			status = fw.Name + " (built in)"
 		} else if s.ROMs[r.ID] != "" {
-			status = "selected"
+			status = "chosen"
+			if name := s.ROMNames[r.ID]; name != "" {
+				status = name
+			}
 		}
-		add(fmt.Sprintf("%s · %s · %s bytes · %s", r.ID, r.Role, protocol.ROMFileSizeText(r.ID, r.SourceSize), status), "rom:"+r.ID)
+		add(setupROMLabel(s.Setup.ROMs, r)+" · "+status, "rom:"+r.ID)
 	}
 	for _, m := range s.Setup.Capabilities.Media {
 		unit := mediaCapUnit(m)
@@ -179,7 +192,10 @@ func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
 				title = "Choose " + strings.TrimPrefix(s.PickID, "media:")
 			}
 		} else {
-			title = "Choose " + strings.TrimPrefix(strings.TrimPrefix(s.PickID, "rom:"), "media:")
+			title = "Choose " + strings.TrimPrefix(s.PickID, "media:")
+			if r, ok := s.pickedROM(); ok {
+				title = "Choose " + strings.ToLower(setupROMLabel(s.Setup.ROMs, r))
+			}
 		}
 	}
 	return FirmwarePickerSnapshot{Open: true, Title: title, Path: a.pickerDisplayPathLocked(s.Path), Rows: a.coreLibraryRowsLocked(), Index: s.Index, Busy: s.Busy, Status: s.Status, Hint: selectWord(a.affinity.current.Kind) + " choose  " + backWord(a.affinity.current.Kind) + " back"}
@@ -257,12 +273,29 @@ func (a *App) coreLibraryAsyncDisksLocked(disks int, work func(context.Context) 
 		a.coreLibrary.Busy = false
 		a.coreLibrary.Cancel = nil
 		if err != nil {
-			a.coreLibrary.Status = err.Error()
+			a.coreLibrary.Status = coreLibraryErrorText(err)
 			return
 		}
 		done()
 	}()
 }
+
+// coreLibraryErrorText is a failed library action in words for the player:
+// the host's message without its status and code.
+func coreLibraryErrorText(err error) string {
+	var status *hostclient.HTTPStatusError
+	if !errors.As(err, &status) {
+		return err.Error()
+	}
+	if status.Code == string(protocol.CodeUnsupportedOperation) {
+		return "This isn't available here."
+	}
+	if _, message, ok := strings.Cut(status.Error(), status.Code+": "); ok && status.Code != "" && message != "" {
+		return strings.ToUpper(message[:1]) + message[1:]
+	}
+	return "The library didn't answer. Please retry."
+}
+
 func (a *App) refreshCoreLibraryLocked() {
 	a.coreLibrary.Online = false
 	a.coreLibrary.Setup = nil
@@ -321,6 +354,7 @@ func (a *App) loadCoreSetupLocked(install bool) {
 		}
 		a.coreLibrary.Setup = &setup
 		a.coreLibrary.ROMs = map[string]string{}
+		a.coreLibrary.ROMNames = map[string]string{}
 		a.coreLibrary.BuiltIn = map[string]protocol.BundledFirmware{}
 		for _, r := range setup.ROMs {
 			if fw, ok := hostclient.BundledFirmwareFor(bundled, setup.CoreID, r.ID, r.SourceSize); ok && r.Binding == "entry" && r.Role == protocol.FirmwareRole {
@@ -332,6 +366,10 @@ func (a *App) loadCoreSetupLocked(install bool) {
 		a.coreLibrary.Status = "Check the title, then add the game."
 		if len(setup.ROMs) != 0 {
 			a.coreLibrary.Status = "Choose the required ROMs, then add the game."
+			if len(a.coreLibrary.BuiltIn) == len(setup.ROMs) {
+				a.coreLibrary.Status = "The firmware is built in. Add the game now, or choose your own files first."
+				a.coreLibrary.Index = len(a.coreLibraryRowsLocked()) - 1
+			}
 		}
 	})
 }
@@ -490,9 +528,11 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 	if strings.HasPrefix(row.Kind, "rom:") || strings.HasPrefix(row.Kind, "media:") {
 		s.PickID = row.Kind
 		s.Path = ""
-		s.Files = a.storagePickerRootsLocked(a.corePickerPurposeLocked())
+		s.FoundROMs = nil
+		s.Files = a.corePickerRootsLocked()
 		a.refreshStorageRootsLocked()
 		s.Index = 0
+		a.findSetupROMsLocked()
 		return
 	}
 	if row.Kind == "title" {
@@ -514,6 +554,16 @@ func (a *App) coreLibraryFileLocked(row FirmwarePickerRow) {
 		a.settingsOSKField.OSK.CyclePage(1)
 		return
 	}
+	if row.Kind == firmwarePickerKindBuiltIn {
+		id := strings.TrimPrefix(s.PickID, "rom:")
+		if fw, ok := s.BuiltIn[id]; ok {
+			s.ROMs[id] = fw.MediaID
+			delete(s.ROMNames, id)
+		}
+		s.PickID, s.Path, s.Index, s.Files = "", "", 0, nil
+		s.Status = "Review selections before adding the game."
+		return
+	}
 	if row.Kind == firmwarePickerKindDir || row.Kind == firmwarePickerKindRoot || row.Kind == firmwarePickerKindParent {
 		a.coreLibraryDirLocked(row.Path)
 		return
@@ -525,7 +575,7 @@ func (a *App) coreLibraryFileLocked(row FirmwarePickerRow) {
 func (a *App) coreLibraryDirLocked(path string) {
 	if path == "" {
 		a.coreLibrary.Path = ""
-		a.coreLibrary.Files = a.storagePickerRootsLocked(a.corePickerPurposeLocked())
+		a.coreLibrary.Files = a.corePickerRootsLocked()
 		a.coreLibrary.Index = 0
 		return
 	}
@@ -652,6 +702,14 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 			return err
 		}
 		defer f.Close()
+		var content io.Reader = f
+		if !isMediaPick && romfiles.IsZIP(name) {
+			data, err := romfiles.FromZIP(f, size, romSizes)
+			if err != nil {
+				return err
+			}
+			content, size = bytes.NewReader(data), int64(len(data))
+		}
 		if size < min || size > max {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
 		}
@@ -661,12 +719,17 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
 			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)
 		}
-		media, err = a.importSetupMedia(ctx, role, size, f)
+		media, err = a.importSetupMedia(ctx, role, size, content)
 		disks = []importedDisk{{MediaID: media.MediaID, Name: name}}
 		return err
 	}, func() {
 		if strings.HasPrefix(pick, "rom:") {
-			s.ROMs[strings.TrimPrefix(pick, "rom:")] = media.MediaID
+			id := strings.TrimPrefix(pick, "rom:")
+			s.ROMs[id] = media.MediaID
+			if s.ROMNames == nil {
+				s.ROMNames = map[string]string{}
+			}
+			s.ROMNames[id] = disks[0].Name
 		} else {
 			if s.MediaByUnit == nil {
 				s.MediaByUnit = map[uint8]setupSlotSelection{}

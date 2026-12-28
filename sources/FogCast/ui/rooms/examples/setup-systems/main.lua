@@ -55,6 +55,16 @@ local function needs_rom(c)
   return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
 end
 
+-- complete says whether an installed core also has the free files the catalog
+-- serves for it. A list that arrives after the core can add one.
+local function complete(c)
+  if not c.installed then return false end
+  for _, fw in ipairs(c.firmware or {}) do
+    if fw.state == "missing" then return false end
+  end
+  return true
+end
+
 local function megabytes(bytes)
   local mb = math.floor(bytes / 1048576 + 0.5)
   if mb < 1 then return "under 1 MB" end
@@ -95,10 +105,13 @@ local function build_rows(snap)
     local first = row.cores[1]
     row.fam = family_art(row.id, first.label, first.system)
     row.label = (row.fam.label and row.fam.label ~= "") and row.fam.label or first.label
-    local free, rom, installed = {}, {}, 0
+    local free, rom, installed, held = {}, {}, 0, {}
     for _, c in ipairs(row.cores) do
-      if c.installed then
+      if complete(c) then
         installed = installed + 1
+        for _, fw in ipairs(c.firmware or {}) do
+          if fw.state == "held" then held[#held + 1] = fw.name end
+        end
       elseif needs_rom(c) then
         rom[#rom + 1] = c
       else
@@ -124,6 +137,7 @@ local function build_rows(snap)
     end
     if row.installed then
       row.detail = "Already on this FES"
+      if #held > 0 then row.detail = row.detail .. "  ·  free " .. table.concat(held, ", ") .. " included" end
     elseif row.needs_rom then
       row.detail = "Needs your ROM files"
     elseif fw then
@@ -415,7 +429,8 @@ end
 function load()
   S.prepare(S.grid(), buttons())
   read_found()
-  fetch(false)
+  -- A refresh also brings installed systems the free files listed since.
+  fetch(true)
 end
 
 function update(dt)

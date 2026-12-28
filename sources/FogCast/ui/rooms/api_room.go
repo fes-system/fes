@@ -336,6 +336,16 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionHome})
 			return 0
 		},
+		"place": func(L *lua.LState) int {
+			place := L.CheckString(1)
+			switch place {
+			case PlaceGames, PlaceSystems, PlaceCatalog, PlaceSettings:
+			default:
+				L.ArgError(1, "unknown place")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionPlace, Place: place})
+			return 0
+		},
 		"open": func(L *lua.LState) int {
 			id := strings.TrimSpace(L.CheckString(1))
 			if id == "" {

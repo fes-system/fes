@@ -58,6 +58,33 @@ func TestSetupSystemsRoomListsFamiliesAndInstallsTicked(t *testing.T) {
 	}
 }
 
+// An installed system says which free files came with it, and one that lacks
+// a file the catalog now serves can be installed again to get it.
+func TestSetupSystemsRoomShowsFreeFilesOfInstalledSystems(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready", Installed: true,
+			Firmware: []CatalogFirmwareItem{{ID: "emutos-192us", Name: "EmuTOS", Licence: "GPL-2.0-only", State: CatalogFirmwareHeld}}},
+		{SourceID: "official", CoreID: "fes.pcxt-dos", System: "pcxt", FamilyID: "pcxt", Label: "PC/XT", Status: "ready", Installed: true,
+			Firmware: []CatalogFirmwareItem{{ID: "freedos-xt-360", Name: "FreeDOS", Licence: "GPL-2.0-only", State: CatalogFirmwareMissing}}},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Atari ST") })
+	for _, want := range []string{"Already on this FES  ·  free EmuTOS included", "Free FreeDOS included", "Install 1"} {
+		if !strings.Contains(frameText(f), want) {
+			t.Errorf("screen lacks %q:\n%s", want, frameText(f))
+		}
+	}
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1 && svc.installed[0] == "core:official:fes.pcxt-dos"
+	})
+}
+
 func TestSetupSystemsRoomTicksAndUnticks(t *testing.T) {
 	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
 		{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "ROMs"},

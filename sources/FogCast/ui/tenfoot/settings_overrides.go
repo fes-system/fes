@@ -803,7 +803,7 @@ func (a *App) settingsOverrideRowsLocked() []SettingsRow {
 			ID:          "override-none",
 			Label:       "No active overrides",
 			Value:       "All systems and games use defaults",
-			Description: "Press " + a.padHintLocked("LB/RB") + " on Settings to choose a system or game and customize Display or Screen FX.",
+			Description: "On Settings, move up to Scope and press Left/Right to choose a system or game, then customize Display or Screen FX.",
 		})
 	}
 	return rows

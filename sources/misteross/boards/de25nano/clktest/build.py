@@ -38,6 +38,7 @@ COMPONENT_VERILOG = (
     COMMON + "rtl/fes_display_cdc.v",
     BOARD + "scanout/fes_de25_min_scanout.v",
     BOARD + "shared-rtl/fes_gp_crossing.v",
+    BOARD + "shared-rtl/fes_de25_computer_transport.v",
 )
 COMPONENT_SV = (
     BOARD + "shared-rtl/fes_computer_mailbox.v",
@@ -49,7 +50,7 @@ COMPONENT_HEADERS = (
     COMMON + "generated/fes_application.vh",
     COMMON + "generated/fes_display_plane.vh",
     BOARD + "scanout/generated/fes_de25_scanout.vh",
-    BOARD + "zx81-hps/generated/fes_de25_computer.vh",
+    BOARD + "shared-rtl/generated/fes_de25_computer.vh",
 )
 TOP_WRAP_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_pll_wrap.v",
@@ -114,10 +115,6 @@ def capture(revision=None):
         BOARD + "clktest/clktest_pll2.ip",
         BOARD + "display/build.py",
         BOARD + "ramtest_managed/build.py",
-        BOARD + "machine/transport.py",
-        BOARD + "zx81-hps/fes_de25_computer.v",
-        BOARD + "zx81-hps/build.py",
-        BOARD + "zx81/build.py",
     })
     for path in sorted(paths):
         sources.setdefault(path, read(path))
@@ -126,15 +123,12 @@ def capture(revision=None):
 
 def component_files(sources):
     display = module(sources, BOARD + "display/build.py", "clktest_selected_display")
-    transport = module(sources, BOARD + "machine/transport.py", "clktest_selected_transport")
     files, derived = {}, {}
     for path in COMPONENT_VERILOG + COMPONENT_SV:
         files[Path(path).name] = sources[path]
     for path in COMPONENT_HEADERS:
         files["generated/" + Path(path).name] = sources[path]
     files["fes_de25_clktest_standard_hw.tcl"] = sources[BOARD + "clktest/fes_de25_clktest_standard_hw.tcl"]
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived, display
 
 

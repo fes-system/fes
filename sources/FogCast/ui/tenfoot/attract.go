@@ -7,6 +7,7 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -138,6 +139,7 @@ func (a *App) persistPrefsLocked(field string) error {
 				existing.Controllers[guid] = profile
 			}
 		}
+		existing.PadPlayers = maps.Clone(a.padPlayers)
 	case "all-cores":
 		existing.AllCores = a.allCores
 	case "kit-name":

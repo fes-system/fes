@@ -74,21 +74,6 @@ preparation grants no native kit acceptance. See the
 [DE25 development plan](design/de25-linux-platform.md) for remaining factory
 and hardware acceptance.
 
-SMS and SG-1000 are development packages outside the first-party catalog. For
-format-3 builds, prepare the package without a startup media blob:
-
-```sh
-make core-dev CORE_DEV_ARGS='prepare --core fes.sms --output out/core-dev/sms-001'
-make core-dev CORE_DEV_ARGS='prepare --core fes.sg1000 --output out/core-dev/sg1000-001'
-```
-
-The SMS library entry must bind an exact 32 KiB `cartridge-rom`; the SG-1000
-entry must bind an exact 16 KiB `cartridge-rom` through the
-named-ROM selection API. The prepared-candidate acceptance adapter below
-still supports only ordinary blob media and cannot select a format-3 ROM;
-use the isolated host library and kit lease directly for ROM diagnostics.
-Preparation does not infer mapper support or hardware success from a filename.
-
 ## Exercise the frozen candidate
 
 After obtaining exclusive kit use and authorization, use the existing isolated
@@ -126,7 +111,7 @@ No `--execute` means no acceptance execution. The original
 [package acceptance guide](package-acceptance.md) defines the lease, version,
 failure, cleanup and Docker-image requirements; all still apply.
 
-For SMS stream-media diagnostics, explicitly add `--timeout 300 --runner-timeout 600`
+For stream-media diagnostics, explicitly add `--timeout 300 --runner-timeout 600`
 as described there. No ambiguous mutation is automatically retried.
 
 Acceptance imports the package/media into a private host catalog, performs
@@ -277,8 +262,7 @@ publishes a local catalog and verified archives from frozen candidates. Repeat
 `--prepared` for other catalog cores. Catalog entries without candidates remain
 visible but cannot be installed. Publication never builds cores, contacts a
 host or uses a kit. `config/core-library.toml` selects the first-party offerings
-and supplies display metadata; manifests retain ABI and ROM authority. SMS and
-SG-1000 retain development recipes but are not in this catalog.
+and supplies display metadata; manifests retain ABI and ROM authority.
 
 Configure FogCast `[core_catalog] path` to the resulting `catalog.json` and set a stable `library_source_id` unique to that host library. The publication namespace can be shared across hosts; their game-library namespaces must be distinct.
 
