@@ -418,6 +418,60 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	}
 }
 
+// An arcade game whose MAME zip is missing says which zip to add, in words
+// the launch box shows; names an MRA gives that are not plain file names
+// stay behind the general answer.
+func TestAnArcadeGameWithoutItsZipNamesTheZip(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	library := t.TempDir()
+	writeMRA := func(zip string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(library, "Pac-Man.mra"),
+			[]byte(`<x><rbf>Pacman</rbf><rom index="0" zip="`+zip+`"><part name="pacman.6e"/></rom></x>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMRA("pacman.zip|puckman.zip")
+	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: library}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games %+v, %v", games, err)
+	}
+	core := misterShellPort("pacman", "mister.pacman", true).Descriptor
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || !apiErr.ForUser || apiErr.Phase != "admission" {
+		t.Fatalf("launch without the zip: %#v", err)
+	}
+	want := "this game needs its MAME zip pacman.zip or puckman.zip: add it to Arcade on the games page"
+	if message, _ := SafeTargetDiagnostic(apiErr); message != want {
+		t.Fatalf("the player reads %q, want %q", message, want)
+	}
+
+	// Only the file name of a zip shows, and only a plain one.
+	writeMRA("../private/secret.zip")
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Message, "private") {
+		t.Fatalf("a zip's folder reached the player: %#v", err)
+	}
+	writeMRA("pac man <b>.zip")
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	if !errors.As(err, &apiErr) || apiErr.ForUser {
+		t.Fatalf("a zip name that is not plain reached the player: %#v", err)
+	}
+}
+
 func TestMegaCDOptional32XBoot(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) {

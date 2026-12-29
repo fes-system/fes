@@ -429,6 +429,16 @@ lst.slot_noun = function(slot)
   if w ~= "" then return string.lower(w) end
   return string.lower((spec().media or ""):match("^%a+") or "media")
 end
+-- media_kind is the kind of medium the system's catalog row names ("Cassette"
+-- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
+-- snapshot"), or nil.
+lst.media_kind = function()
+  local media = spec().media or ""
+  local kind = (media:match("^([%a ]-)%s*%.") or ""):gsub("%s+$", "")
+  -- "Tape or snapshot" names two media with no file type: the first leads.
+  if kind == "" then kind = media:match("^(%a+) or ") or "" end
+  return kind ~= "" and kind or nil
+end
 lst.slot_lead = function(slot)
   local role = slot and slot.role or ""
   if role == "disk" then return spec().drive or "Drive" end
@@ -437,7 +447,7 @@ lst.slot_lead = function(slot)
   if role == "hard-disk" then return "Hard disk" end
   if role == "floppy" then return systems.floppy_name(spec(), slot.unit) end
   if role == "cd" then return "CD-ROM" end
-  return spec().disk and "Media" or spec().drive or "Cassette"
+  return spec().disk and "Media" or spec().drive or lst.media_kind() or "Cassette"
 end
 lst.slot_by_unit = function(g, unit)
   for _, s in ipairs((g and g.media) or {}) do
@@ -1210,10 +1220,14 @@ local function drive_part()
   else
     local role = drive_role(game)
     local k = lst.package_core()
+    -- With nothing in the drive yet, the slot is named for the medium the
+    -- system takes: a ZX81 that starts folder tapes has a cassette, not a
+    -- cartridge, and a PC 386 a hard disk.
     local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
-      or ((role == "cartridge" or lst.cart_systems()) and "Cartridge")
+      or (role == "cartridge" and "Cartridge")
+      or (lst.cart_systems() and (lst.media_kind() or "Cartridge"))
       or (k and k.needs == "unsupported" and "Media")
-      or (spec().disk and "Media" or spec().drive or "Cassette")
+      or (spec().disk and "Media" or spec().drive or lst.media_kind() or "Cassette")
     local name = drive_name(game)
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
     local saves = name and media_saves(game and game.package_id, role)
