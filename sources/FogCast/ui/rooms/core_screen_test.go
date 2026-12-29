@@ -1546,6 +1546,45 @@ func TestCoreScreenStartKeptForTheRereadFollowsTheGamesNewRow(t *testing.T) {
 	}
 }
 
+// A press made after moving during the reread is for the row moved to, not
+// the saved place the list was looking for.
+func TestCoreScreenStartAfterAMoveDuringTheRereadIsForTheNewRow(t *testing.T) {
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+		{ID: "gb-beta", Title: "Beta Racer", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Beta Racer") })
+	r.Input("down")
+	stepUntil(t, r, func(Frame) bool { return true })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Beta Racer") })
+	r.Input("up")
+	r.Input("select")
+	svc.mu.Lock()
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge || a.Kind == ActionLaunch {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].Kind != ActionLaunchCartridge || started[0].GameID != "gb-alpha" {
+		t.Fatalf("started %+v", started)
+	}
+}
+
 // A start kept for the reread is for that game: another title that takes its
 // row (a rescan removed it) is not started, and a move cancels the start.
 func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {
@@ -1562,6 +1601,7 @@ func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {
 			svc.mu.Unlock()
 		}},
 		{"moved up to the machine row", func(r *Instance, _ *gatedGames) { r.Input("up") }},
+		{"pointer on the machine row", func(r *Instance, _ *gatedGames) { r.Hover("game:1") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{

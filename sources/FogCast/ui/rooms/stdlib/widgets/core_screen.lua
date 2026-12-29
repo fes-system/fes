@@ -1867,6 +1867,7 @@ local function pointer(id)
     return "game", function()
       if i <= game_count() and i ~= game_i then
         game_i = i
+        lst.start_pending, lst.seek = nil, nil
         rev = rev + 1
       end
     end
@@ -2013,8 +2014,10 @@ function on_input(cmd)
     return true
   end
   if cmd == "select" then return activate(focus) end
-  -- Any other press moves away from a start that waits for the list.
+  -- Any other press moves away from a start that waits for the list, and
+  -- Up or Down takes the cursor from the saved place being looked for.
   lst.start_pending = nil
+  if cmd == "up" or cmd == "down" then lst.seek = nil end
   if cmd == "sort" then return lst.jump_letter() end
   if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" and cmd ~= "tab" and cmd ~= "tab_prev" then
     return false
